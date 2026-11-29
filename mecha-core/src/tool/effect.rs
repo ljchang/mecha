@@ -61,6 +61,12 @@ pub enum Effect {
     StoreWrite,
     /// Draws a picture or a clip.
     Render,
+    /// Acts on a physical device the owner wired in: a lamp, a lock, a
+    /// thermostat. The class says only that the call reaches hardware.
+    /// Whether one may run without being asked is the approval gate's
+    /// question, per tool, and `destructiveHint` still resolves
+    /// `Irreversible` over it.
+    Device,
     /// Changes something outside mecha that cannot be taken back.
     Irreversible,
 }
@@ -85,6 +91,7 @@ pub enum EffectClass {
     Workspace,
     StoreWrite,
     Render,
+    Device,
     Irreversible,
     /// Nobody has classified it. Unknown is never safe: a rollout halts at it
     /// and a program never sees it.
@@ -93,13 +100,14 @@ pub enum EffectClass {
 
 impl EffectClass {
     /// Every class, in §3.2's table order.
-    pub const ALL: [EffectClass; 8] = [
+    pub const ALL: [EffectClass; 9] = [
         EffectClass::Read,
         EffectClass::ReadThatRecords,
         EffectClass::Staged,
         EffectClass::Workspace,
         EffectClass::StoreWrite,
         EffectClass::Render,
+        EffectClass::Device,
         EffectClass::Irreversible,
         EffectClass::Undeclared,
     ];
@@ -114,6 +122,7 @@ impl EffectClass {
             EffectClass::Workspace => "workspace",
             EffectClass::StoreWrite => "store_write",
             EffectClass::Render => "render",
+            EffectClass::Device => "device",
             EffectClass::Irreversible => "irreversible",
             EffectClass::Undeclared => "undeclared",
         }
@@ -139,6 +148,7 @@ impl From<Effect> for EffectClass {
             Effect::Workspace => EffectClass::Workspace,
             Effect::StoreWrite => EffectClass::StoreWrite,
             Effect::Render => EffectClass::Render,
+            Effect::Device => EffectClass::Device,
             Effect::Irreversible => EffectClass::Irreversible,
         }
     }
@@ -175,8 +185,10 @@ impl<'de> Deserialize<'de> for EffectClass {
 ///    through the two capability rows; without it `calendar_hold`,
 ///    `docs_create` and the graph's writes, none of them `destructive` or
 ///    `Chosen`, would fall through to a read.
-/// 6. to 9. What the tool declared: `Render`, `StoreWrite`,
-///    `ReadThatRecords`, `Read`.
+/// 6. to 10. What the tool declared: `Device`, `Render`, `StoreWrite`,
+///    `ReadThatRecords`, `Read`. `Device` sits below the destructive row on
+///    purpose: a device tool its server marks `destructiveHint` is
+///    `Irreversible`, and the owner's word cannot talk it back down.
 ///
 /// `routed` is the caller's: whether this tool's name is in the operator's
 /// `[outbox] tools` for the run being asked about.
@@ -197,6 +209,7 @@ pub fn resolve(declared: Option<Effect>, caps: Capabilities, routed: bool) -> Ef
         return EffectClass::Irreversible;
     }
     match declared {
+        Effect::Device => EffectClass::Device,
         Effect::Render => EffectClass::Render,
         Effect::StoreWrite => EffectClass::StoreWrite,
         Effect::ReadThatRecords => EffectClass::ReadThatRecords,
@@ -325,13 +338,14 @@ mod tests {
         }
     }
 
-    const DECLARED: [Option<Effect>; 7] = [
+    const DECLARED: [Option<Effect>; 8] = [
         None,
         Some(Effect::Read),
         Some(Effect::ReadThatRecords),
         Some(Effect::Workspace),
         Some(Effect::StoreWrite),
         Some(Effect::Render),
+        Some(Effect::Device),
         Some(Effect::Irreversible),
     ];
 
@@ -342,7 +356,7 @@ mod tests {
     #[test]
     fn the_table_is_a_partition_in_the_designed_order() {
         type Rule = (EffectClass, fn(Option<Effect>, Capabilities, bool) -> bool);
-        let rules: [Rule; 9] = [
+        let rules: [Rule; 10] = [
             (EffectClass::Staged, |_, _, r| r),
             (EffectClass::Undeclared, |d, _, _| d.is_none()),
             (EffectClass::Irreversible, |_, c, _| {
@@ -354,6 +368,7 @@ mod tests {
             (EffectClass::Irreversible, |d, c, _| {
                 c.destructive || d == Some(Effect::Irreversible)
             }),
+            (EffectClass::Device, |d, _, _| d == Some(Effect::Device)),
             (EffectClass::Render, |d, _, _| d == Some(Effect::Render)),
             (EffectClass::StoreWrite, |d, _, _| {
                 d == Some(Effect::StoreWrite)
@@ -445,6 +460,45 @@ mod tests {
         );
     }
 
+    /// A device tool is its own class only while nothing more cautious
+    /// applies: the owner's word names it, and the server's hints, the
+    /// outbox and a model-chosen destination all still outrank it.
+    #[test]
+    fn a_device_tool_is_a_device_until_something_more_cautious_applies() {
+        // A lamp the owner declared: neither a read nor a render.
+        assert_eq!(
+            resolve(Some(Effect::Device), caps(Egress::None, false), false),
+            EffectClass::Device
+        );
+        // A lock whose server marks it `destructiveHint`.
+        assert_eq!(
+            resolve(Some(Effect::Device), caps(Egress::None, true), false),
+            EffectClass::Irreversible
+        );
+        // A device tool whose destination the model names.
+        assert_eq!(
+            resolve(Some(Effect::Device), caps(Egress::Chosen, false), false),
+            EffectClass::Irreversible
+        );
+        // Routed through the outbox, it is drafted and never run.
+        assert_eq!(
+            resolve(Some(Effect::Device), caps(Egress::None, false), true),
+            EffectClass::Staged
+        );
+        // In the caution order it sits above a render and below
+        // `Irreversible`, so neither side of `server_tool_effect` can talk
+        // the other down across it.
+        assert!(Effect::Render < Effect::Device && Effect::Device < Effect::Irreversible);
+        assert_eq!(
+            server_tool_effect(Some(Effect::Device), Some(Effect::Read)),
+            Some(Effect::Device)
+        );
+        assert_eq!(
+            server_tool_effect(Some(Effect::Device), Some(Effect::Irreversible)),
+            Some(Effect::Irreversible)
+        );
+    }
+
     #[test]
     fn an_unknown_name_on_the_wire_degrades_to_undeclared() {
         for class in EffectClass::ALL {
@@ -475,6 +529,7 @@ mod tests {
             effect: Effect,
         }
         assert!(toml::from_str::<Entry>("effect = \"read_that_records\"").is_ok());
+        assert!(toml::from_str::<Entry>("effect = \"device\"").is_ok());
         // Config is not a wire: a typo is an error naming the valid ones.
         let typo = toml::from_str::<Entry>("effect = \"raed\"")
             .err()

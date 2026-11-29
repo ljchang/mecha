@@ -184,6 +184,7 @@ program by this class, so the table is built once, for both.
 | `Workspace` | Executes against a **scratch copy** of the workspace taken at branch time. Shell runs sandboxed against the copy. The copy lives where run workspaces already live, under `~/.mecha/work/<producer>/` (`work.rs`). The rule it must obey is `work::ensure_outside_mecha_home`'s: a jail may never *contain* the mecha home. A root under it is the normal case | `fs_write`, `fs_edit`, confined `shell` |
 | `StoreWrite` | Not executed: the rollout **halts** at the call, and the halt is recorded (ruling **W2**). No synthetic "recorded, not delivered" answer. `message_send` is the exception, delivered through a scratch `MailboxRoute` into a store nobody reads | `message_send`, `ask_user` (headless), `hud_propose`, `persona_propose`, `image_library_propose`/`_reference` |
 | `Render` | Not executed: the rollout halts at the call (a render costs the GPU, and a fake picture misleads the continuation) | `image_generate`, video |
+| `Device` | Not executed: the rollout halts at the call. A dry world must not move anything physical, and a pretended answer would mislead the continuation as a fake picture does. Added 2026-11-29 | a third-party tool the operator's `[[mcp]] effects` names `device`: a lamp, a lock, a thermostat. No built-in declares it |
 | `Irreversible` | The rollout **halts before the call**, and the halt is recorded with the tool's name. A halt is information, not a failure | `calendar_hold`, `mail_triage`, `docs_create`, `docs_trash`, graph writes, unconfined `shell`, any `Egress::Chosen` call (`http_fetch`) |
 | *(undeclared)* | Halts. Unknown is never safe | MCP tools without annotations |
 
@@ -202,13 +203,22 @@ Its rows overlap as written: `mail_send` is routed *and* declares
    their egress. So this row must come **before** the destructive one, or
    the scratch-workspace half of the design is unreachable.
 5. **Any other `destructive` tool: `Irreversible`.**
-6. `Render`.
-7. `StoreWrite`, by name. This includes `image_library_reference`, which
+6. `Device`. After the destructive row on purpose: a device tool its
+   server marks `destructiveHint` is `Irreversible`, and the operator's
+   word cannot talk it back down.
+7. `Render`.
+8. `StoreWrite`, by name. This includes `image_library_reference`, which
    declares `destructive` but writes only to the library store.
-8. `ReadThatRecords`, by name (the graph's reads).
-9. `Read`.
+9. `ReadThatRecords`, by name (the graph's reads).
+10. `Read`.
 
-Eight classes, with `Irreversible` reached from two rules.
+Nine classes, with `Irreversible` reached from two rules.
+
+**`Device` says what a call touches, never whether it may run unasked.** A
+lamp and a lock are the same class. Which of them needs the operator's yes is
+the approval gate's question, answered per tool as for every other tool
+(`read_only()`, the approval rules, a persona's own allowlist), and no
+consumer of this table may read `Device` as permission.
 
 **Approval inside a rollout.** The dry world **narrows the run's
 configured guards; it never replaces them.** These are the losses §1.1

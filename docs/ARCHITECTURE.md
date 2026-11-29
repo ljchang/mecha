@@ -6818,6 +6818,12 @@ gate", and `message_send`, `image_generate`, `persona_propose`,
   outranks `destructive`. Annotations move a class only toward caution:
   `destructiveHint` and `openWorldHint` reach it through `Capabilities`, and
   `readOnlyHint` is read by nothing here.
+- **`Device` is hardware the owner wired in** (a lamp, a lock, a
+  thermostat), a class only an operator's `[[mcp]] effects` gives today.
+  It says what a call touches and nothing about whether it may run unasked:
+  a lamp and a lock are one class, and which needs a yes is the approval
+  gate's, per tool. A program never gets one, and `destructiveHint` still
+  resolves `Irreversible` over it.
 - **Metadata, for now.** Nothing reads the class to loosen the interlock,
   the jail, approval or taint. A consumer that admits by it must keep every
   existing guard and add this one.

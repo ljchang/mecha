@@ -811,8 +811,9 @@ folder name, its library character and its voice-library voice. It never sends t
 display name or anything the persona said.
 
 `effects` says what each of the server's tools does to the world, one class per tool:
-`read`, `read_that_records`, `store_write`, `render` or `irreversible`. `mecha tools
---json` prints the result as each tool's `effect`. A server you did not write has no
+`read`, `read_that_records`, `store_write`, `render`, `device` or `irreversible`.
+`device` is for a tool that acts on hardware you wired in, such as a lamp, a lock or a
+thermostat. `mecha tools --json` prints the result as each tool's `effect`. A server you did not write has no
 class until you name one: its own annotations never give it one, so a tool marked
 `readOnlyHint` is still `undeclared`. They can only make a named class more cautious:
 a tool you call `read` that the server marks `destructiveHint` or `openWorldHint` is
@@ -829,6 +830,7 @@ command = "~/.local/bin/sketch-mcp"
 [mcp.effects]
 look = "read"
 draw = "render"
+lamp = "device"
 ```
 
 ### `[[mcp]].capabilities`

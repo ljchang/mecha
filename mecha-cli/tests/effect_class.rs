@@ -140,6 +140,8 @@ fn sketch() -> Value {
         tool("wipe", json!({"destructiveHint": true})),
         tool("post", json!({"openWorldHint": true})),
         tool("queue", json!({})),
+        tool("lamp", json!({"readOnlyHint": true})),
+        tool("lock", json!({"destructiveHint": true})),
     ])
 }
 
@@ -202,6 +204,8 @@ look = "read"
 draw = "render"
 wipe = "read"
 post = "read"
+lamp = "device"
+lock = "device"
 "#
         ),
     )
@@ -267,6 +271,11 @@ fn every_registered_tool_resolves_to_its_class() {
         // The operator's word, moved toward caution by the server's hints.
         ("sketch__wipe", "irreversible"),
         ("sketch__post", "irreversible"),
+        // A device the operator wired in. `readOnlyHint` lets it skip the
+        // approval gate and says nothing about its class.
+        ("sketch__lamp", "device"),
+        // The same class, moved to caution by the server's own hint.
+        ("sketch__lock", "irreversible"),
         // Routed, though nobody classified it: a routed call never runs.
         ("sketch__queue", "staged"),
         // A first-party server's tool mecha's table does not list.
