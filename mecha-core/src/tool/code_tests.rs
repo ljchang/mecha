@@ -1290,9 +1290,9 @@ fn the_ending_survives_the_cut() {
 
 /// Reach is the registered set: a tool outside the admitted set cannot be
 /// called by name, by `getattr`, or from a string through `eval`/`exec`
-/// (monty 1.4 has both), and `message_send`, `image_generate` and
-/// `ask_user` — each `read_only()`, each kept out by its effect class —
-/// are absent from a program. None of them ran.
+/// (monty 1.4 has both), and `message_send`, `image_generate`, `ask_user`
+/// and a device tool — each `read_only()`, each kept out by its effect
+/// class — are absent from a program. None of them ran.
 #[cfg(feature = "monty")]
 #[tokio::test]
 async fn a_tool_outside_the_admitted_set_cannot_be_reached() {
@@ -1306,6 +1306,7 @@ async fn a_tool_outside_the_admitted_set_cannot_be_reached() {
         ("image_generate", Effect::Render),
         ("ask_user", Effect::StoreWrite),
         ("fs_write", Effect::Workspace),
+        ("lamp_set", Effect::Device),
     ] {
         let mut f = Fake::read(name, "ran");
         f.effect = Some(effect);
@@ -1318,7 +1319,13 @@ async fn a_tool_outside_the_admitted_set_cannot_be_reached() {
     let agent = with_code(outside, interp);
 
     let mut src = String::from("refused = 0\n");
-    for name in ["message_send", "image_generate", "ask_user", "fs_write"] {
+    for name in [
+        "message_send",
+        "image_generate",
+        "ask_user",
+        "fs_write",
+        "lamp_set",
+    ] {
         for route in [
             format!("{name}()"),
             format!("getattr(allowed, '{name}')()"),
@@ -1335,7 +1342,7 @@ async fn a_tool_outside_the_admitted_set_cannot_be_reached() {
     let (d, _) = run(&agent, &src).await;
     assert!(!d.is_error, "{}", d.content);
     assert!(!d.content.contains("REACHED"), "{}", d.content);
-    assert!(d.content.ends_with("20"), "{}", d.content);
+    assert!(d.content.ends_with("25"), "{}", d.content);
     for c in counters {
         assert_eq!(c.load(Ordering::SeqCst), 0, "an outside tool ran");
     }
