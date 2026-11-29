@@ -185,7 +185,7 @@ impl<'de> Deserialize<'de> for EffectClass {
 ///    through the two capability rows; without it `calendar_hold`,
 ///    `docs_create` and the graph's writes, none of them `destructive` or
 ///    `Chosen`, would fall through to a read.
-/// 6. to 10. What the tool declared: `Device`, `Render`, `StoreWrite`,
+/// 6. to 10. What the tool declared: `Render`, `Device`, `StoreWrite`,
 ///    `ReadThatRecords`, `Read`. `Device` sits below the destructive row on
 ///    purpose: a device tool its server marks `destructiveHint` is
 ///    `Irreversible`, and the owner's word cannot talk it back down.
@@ -209,8 +209,8 @@ pub fn resolve(declared: Option<Effect>, caps: Capabilities, routed: bool) -> Ef
         return EffectClass::Irreversible;
     }
     match declared {
-        Effect::Device => EffectClass::Device,
         Effect::Render => EffectClass::Render,
+        Effect::Device => EffectClass::Device,
         Effect::StoreWrite => EffectClass::StoreWrite,
         Effect::ReadThatRecords => EffectClass::ReadThatRecords,
         Effect::Read => EffectClass::Read,
@@ -368,8 +368,8 @@ mod tests {
             (EffectClass::Irreversible, |d, c, _| {
                 c.destructive || d == Some(Effect::Irreversible)
             }),
-            (EffectClass::Device, |d, _, _| d == Some(Effect::Device)),
             (EffectClass::Render, |d, _, _| d == Some(Effect::Render)),
+            (EffectClass::Device, |d, _, _| d == Some(Effect::Device)),
             (EffectClass::StoreWrite, |d, _, _| {
                 d == Some(Effect::StoreWrite)
             }),

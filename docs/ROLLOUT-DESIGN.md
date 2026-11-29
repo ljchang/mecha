@@ -203,10 +203,10 @@ Its rows overlap as written: `mail_send` is routed *and* declares
    their egress. So this row must come **before** the destructive one, or
    the scratch-workspace half of the design is unreachable.
 5. **Any other `destructive` tool: `Irreversible`.**
-6. `Device`. After the destructive row on purpose: a device tool its
+6. `Render`.
+7. `Device`. After the destructive row on purpose: a device tool its
    server marks `destructiveHint` is `Irreversible`, and the operator's
    word cannot talk it back down.
-7. `Render`.
 8. `StoreWrite`, by name. This includes `image_library_reference`, which
    declares `destructive` but writes only to the library store.
 9. `ReadThatRecords`, by name (the graph's reads).
@@ -218,7 +218,12 @@ Nine classes, with `Irreversible` reached from two rules.
 lamp and a lock are the same class. Which of them needs the operator's yes is
 the approval gate's question, answered per tool as for every other tool
 (`read_only()`, the approval rules, a persona's own allowlist), and no
-consumer of this table may read `Device` as permission.
+consumer of this table may read `Device` as permission. That gate is the
+only thing standing there, and a server's own `readOnlyHint` clears it: a
+device tool so marked runs unasked, with `Egress::None` the interlock does
+not refuse it, and a run holding injected content can call it. An operator
+who wants the gate back forces `destructive` in `[mcp.capabilities]`, which
+also resolves the tool `Irreversible`.
 
 **Approval inside a rollout.** The dry world **narrows the run's
 configured guards; it never replaces them.** These are the losses §1.1

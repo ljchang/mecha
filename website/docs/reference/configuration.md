@@ -813,9 +813,9 @@ display name or anything the persona said.
 `effects` says what each of the server's tools does to the world, one class per tool:
 `read`, `read_that_records`, `store_write`, `render`, `device` or `irreversible`.
 `device` is for a tool that acts on hardware you wired in, such as a lamp, a lock or a
-thermostat. `mecha tools --json` prints the result as each tool's `effect`. A server you did not write has no
-class until you name one: its own annotations never give it one, so a tool marked
-`readOnlyHint` is still `undeclared`. They can only make a named class more cautious:
+thermostat. `mecha tools --json` prints the result as each tool's `effect`. A server
+you did not write has no class until you name one: its own annotations never give it
+one, so a tool marked `readOnlyHint` is still `undeclared`. They can only make a named class more cautious:
 a tool you call `read` that the server marks `destructiveHint` or `openWorldHint` is
 `irreversible`. `mecha-mail`, `mecha-docs` and the knowledge graph are classed by
 mecha itself, and naming one of their tools here can only make it more cautious.
