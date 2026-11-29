@@ -222,8 +222,12 @@ consumer of this table may read `Device` as permission. That gate is the
 only thing standing there, and a server's own `readOnlyHint` clears it: a
 device tool so marked runs unasked, with `Egress::None` the interlock does
 not refuse it, and a run holding injected content can call it. An operator
-who wants the gate back forces `destructive` in `[mcp.capabilities]`, which
-also resolves the tool `Irreversible`.
+who wants the gate back writes a `prompt` approval rule on the tool's name
+(`[[rule]]` with no `pattern` covers every call): a rule existing puts even
+a `read_only()` tool in front of the approver, and the tool keeps its class,
+because `resolve` never reads the policy. Or, to also move it out of the
+class, force `destructive` in `[mcp.capabilities]`, which resolves it
+`Irreversible`.
 
 **Approval inside a rollout.** The dry world **narrows the run's
 configured guards; it never replaces them.** These are the losses §1.1
