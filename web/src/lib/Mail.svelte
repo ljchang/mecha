@@ -7,7 +7,7 @@
   import { MailQueue, HOLD_MS, VERB_PAST, VERB_LABEL, UNSEEN } from './mail-queue.svelte.js';
   import MailBody from './MailBody.svelte';
   import RecipientInput from './RecipientInput.svelte';
-  import { recipientLine } from './recipients.js';
+  import { recipientLine, addressList } from './recipients.js';
   import { features } from './features.svelte.js';
   import { isShown } from './features.js';
   import { offerRuleFrom } from './mail-rules-handoff.svelte.js';
@@ -159,7 +159,7 @@
     if (a.required && !askText.trim()) return;
     const extra = {};
     if (askText.trim()) extra.text = askText.trim();
-    if (a.wantTo) extra.to = askTo.trim();
+    if (a.wantTo) extra.to = addressList(askTo);
     asking = null;
     run(a.verb, a.rows, extra);
   }
@@ -203,7 +203,7 @@
       const res = await fetch('/api/mail/compose', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ to: cTo.trim(), subject: cSubject.trim(), body: cBody, account: cAccount.trim() || null }),
+        body: JSON.stringify({ to: addressList(cTo), subject: cSubject.trim(), body: cBody, account: cAccount.trim() || null }),
       });
       const text = await res.text();
       if (!res.ok) throw new Error(text.trim());
@@ -707,8 +707,11 @@
   .btn:disabled { opacity: 0.5; cursor: default; }
   .editbox { width: 100%; background: var(--surface); border: 1px solid var(--accent-700); border-radius: var(--radius); color: var(--text); font-family: var(--sans); font-size: 15px; line-height: 1.5; padding: 12px 14px; resize: vertical; box-sizing: border-box; }
   .writerow { display: flex; gap: 8px; align-items: stretch; }
-  .writerow .editline { flex: 1; min-width: 0; border-style: dashed; }
   .sheet :global(.editline), .editline { width: 100%; background: var(--surface); border: 1px solid var(--accent-700); border-radius: var(--radius); color: var(--text); font-family: var(--mono); font-size: 13px; padding: 12px 14px; box-sizing: border-box; }
+  /* After the rule above, which sets `border` (a shorthand that resets the
+     style) at equal specificity: the later rule wins, so this one comes
+     second or the dashed cue is lost (found in review of #931). */
+  .writerow .editline { flex: 1; min-width: 0; border-style: dashed; }
   /* Above the scrim (5) and the fab (4), matching Tasks/Frontdoor — at
      z auto the scrim paints over the sheet and swallows every tap. */
   .sheet { position: absolute; left: 0; right: 0; bottom: 0; background: var(--bg); border-top: 1px solid var(--accent-500); border-radius: 16px 16px 0 0; padding: 14px var(--gutter) 28px; display: flex; flex-direction: column; gap: 12px; z-index: 6; }
