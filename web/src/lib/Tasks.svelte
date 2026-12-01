@@ -303,6 +303,7 @@
   let dragId = $state(null);
   let dropBefore = $state(null); // the row index the drop would land before
   async function reorder(id, to) {
+    if (!canOrder) return;
     const { order, moves } = placeMove(tasks, id, to);
     if (!moves.length) return;
     const at = new Map(moves.map((m) => [m.task, m.position]));
@@ -1117,7 +1118,15 @@
         role="group"
         aria-label={t.name}
         draggable={canOrder && selected !== t.id}
-        ondragstart={(e) => { dragId = t.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', t.id); }}
+        ondragstart={(e) => {
+          // Only the card itself, in a view with an order: a text or link
+          // drag from inside the card bubbles here too, and in Done or Review
+          // it would have written positions (found in review of #935).
+          if (!canOrder || e.target !== e.currentTarget) return;
+          dragId = t.id;
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', t.id);
+        }}
         ondragover={(e) => {
           if (!dragId) return;
           e.preventDefault();
