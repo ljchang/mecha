@@ -178,6 +178,15 @@
   }
 
   /** The cached detail at once when there is one; the fetched one always. */
+  /** The banner's "Open it": the draft, with the reason it was not sent. */
+  async function openUnsent() {
+    const u = unsent;
+    if (!u) return;
+    await open(u.id, { keepError: true, fresh: true });
+    // `open` clears the banner; the reason moves to the draft's own error
+    // line rather than being lost on the way (found in review of #932).
+    error = u.why;
+  }
   async function open(id, { keepError = false, fresh = false } = {}) {
     if (unsent?.id === id) unsent = null;
     selectedId = id;
@@ -666,7 +675,7 @@
       {#if unsent}
         <div class="notice failed" role="alert">
           <span class="grow">{unsent.why}</span>
-          <button class="undo" onclick={() => open(unsent.id, { fresh: true })}>Open it</button>
+          <button class="undo" onclick={openUnsent}>Open it</button>
         </div>
       {/if}
       {#if held}
