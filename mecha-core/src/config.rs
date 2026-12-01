@@ -1243,7 +1243,7 @@ pub struct McpServerConfig {
     /// does not list is warned about at every start, never ignored quietly.
     pub disabled_tools: Vec<String>,
     /// The effect class of this server's tools, by the server's own
-    /// (unprefixed) names: `{ draw = "render", scene = "read" }`
+    /// (unprefixed) names: `{ draw = "render", scene = "read", lamp = "device" }`
     /// (`docs/ROLLOUT-DESIGN.md` §3.2, `tool::effect`). A third-party tool
     /// has no class until this names one, and the server's own annotations
     /// can never give it one: `readOnlyHint` promotes nothing, and
