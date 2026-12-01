@@ -279,7 +279,9 @@
   });
   const count = (name) => {
     const pred = filters.find(([n]) => n === name)?.[1];
-    return (data?.items ?? []).filter((t) => pred(t) && !isJob(t)).length;
+    // The held row has already left the list (`tasks`), so it leaves the
+    // count too, or the chip contradicts what is under it for HOLD_MS.
+    return (data?.items ?? []).filter((t) => t.id !== heldTask?.id && pred(t) && !isJob(t)).length;
   };
 
   // ---- keys and held changes (keymap.js) ----
@@ -314,8 +316,32 @@
   $effect(() => () => {
     if (heldTask) commitHeldTask();
   });
+  // Closing, reloading or backgrounding the tab inside the hold must not drop
+  // a change the banner already announced: commit it with `keepalive`, which
+  // outlives the page — the mail desk's own `pagehide` flush, which this hold
+  // borrowed HOLD_MS from (found in review of #934).
+  function flushOnLeave() {
+    const h = heldTask;
+    if (!h) return;
+    clearTimeout(h.timer);
+    heldTask = null;
+    fetch('/api/tasks/set', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ task: h.id, status: h.status }),
+      keepalive: true,
+    }).catch(() => {});
+  }
+  $effect(() => {
+    window.addEventListener('pagehide', flushOnLeave);
+    return () => window.removeEventListener('pagehide', flushOnLeave);
+  });
   function onKey(e) {
     if (OWN_VIEWS.includes(filter)) return;
+    // Not while the capture sheet is open: its box is not focused at first,
+    // and `a` or ⌫ would close a task hidden behind the scrim (found in
+    // review of #934; the Outbox and the desk gate their modes the same way).
+    if (adding) return;
     const tg = e.target;
     const typing = tg && (tg.tagName === 'INPUT' || tg.tagName === 'TEXTAREA' || tg.tagName === 'SELECT' || tg.isContentEditable);
     if (typing) return;

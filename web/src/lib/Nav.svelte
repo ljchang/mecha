@@ -26,7 +26,12 @@
   // board off there is no To do, so Review keeps its own entry and the
   // Outbox stays one tap away.
   const boardOn = $derived(isShown(features.rows, VIEW_FEATURE.tasks));
-  const lit = (label) => view === label || (boardOn && label === 'tasks' && view === 'review');
+  // Both directions: with the board off, `#tasks/jobs` (Home's Questions
+  // card) still opens, and Review is the entry it belongs under.
+  const lit = (label) =>
+    view === label ||
+    (boardOn && label === 'tasks' && view === 'review') ||
+    (!boardOn && label === 'review' && view === 'tasks');
   const shown = $derived(
     items
       .filter(([label]) => isShown(features.rows, VIEW_FEATURE[label]))

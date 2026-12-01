@@ -11,6 +11,7 @@
 // card can show a dash, and never a zero it did not measure.
 
 import { laneOf, sortRows } from './mail-desk.js';
+import { CLOSED_STATUSES } from './background.js';
 
 /** The threads in mail's "Needs you" lane, in the order the desk shows them. */
 export function needsYou(rows) {
@@ -40,7 +41,7 @@ export const isActionable = (t) => (t.status === 'next' || t.status === 'inbox')
  * same source `stateOf` reads. Closing it — your verdict — returns it to the
  * board's Done, which is where a ruled-on delegation belongs.
  */
-export const isJob = (t) => !!t?.session && t.status !== 'done' && t.status !== 'dropped';
+export const isJob = (t) => !!t?.session && !CLOSED_STATUSES.includes(t.status);
 
 /**
  * Due-date order, To do's default: the soonest due first, undated after,

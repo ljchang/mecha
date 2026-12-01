@@ -55,10 +55,11 @@
       <Outbox />
     {:else if tab === 'review' && view === 'review'}
       <Review initial={sub} {navigate} embedded />
-    {:else if tab === 'review'}
-      <Tasks initial={sub} scope="jobs" {navigate} />
     {:else}
-      <Tasks initial={sub} scope="todo" {navigate} />
+      <!-- One instantiation site, so To do ↔ Review is a prop change, never
+           a remount: a remount dropped typed answers and leaked the board's
+           run-watching poll loop (found in review of #934). -->
+      <Tasks initial={sub} scope={tab === 'review' ? 'jobs' : 'todo'} {navigate} />
     {/if}
   </div>
 </div>
