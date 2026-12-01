@@ -1032,7 +1032,7 @@
       {#if canOrder}
         <span class="sortby" role="group" aria-label="Sort">
           {#each SORTS as [key, label] (key)}
-            <button class="sortbtn" class:on={taskSort.by === key} onclick={() => (taskSort.by = key)}>{label}</button>
+            <button class="sortbtn" class:on={taskSort.by === key} aria-pressed={taskSort.by === key} onclick={() => (taskSort.by = key)}>{label}</button>
           {/each}
         </span>
       {/if}
@@ -1302,6 +1302,22 @@
           {/if}
           <div class="grouprow">
             <span class="grouplabel">move it</span>
+            <!-- The touch route to a manual order: HTML5 drag fires nothing
+                 for a finger on Android and is unreliable on iOS, and ⌥↑/⌥↓
+                 need a keyboard — so an open card moves up or down a place
+                 (found in review of #935). The same save as a drag. -->
+            {#if canOrder && !closed(t)}
+              <button
+                class="statusbtn"
+                disabled={i === 0}
+                onclick={(e) => { e.stopPropagation(); reorder(t.id, i - 1); }}
+              >move up</button>
+              <button
+                class="statusbtn"
+                disabled={i === tasks.length - 1}
+                onclick={(e) => { e.stopPropagation(); reorder(t.id, i + 1); }}
+              >move down</button>
+            {/if}
             {#each LIFECYCLE.filter(([status]) => status !== t.status) as [status, verb]}
               <button
                 class="statusbtn"
