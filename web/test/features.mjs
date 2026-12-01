@@ -73,11 +73,11 @@ t('a disabled rules deep link bounces even with mail on', bounceFor(mailRulesOff
 t('mail rules waiting remain visible while disabled', queueCardShown(mailRulesOff, 'mail rules', 1) && !queueCardShown(mailRulesOff, 'mail rules', 0));
 
 console.log('routes that open anyway');
-t('a run\'s question opens on the board\'s page with the board off', opensAnyway('tasks', 'waiting'));
+t('a run\'s question opens on the board\'s page with the board off', opensAnyway('tasks', 'jobs'));
 t('so do the workflows', opensAnyway('tasks', 'workflows'));
 t('but not a queue card\'s landing, which goes flat when off', !opensAnyway('library', 'candidates'));
 t('the board itself does not', !opensAnyway('tasks', null) && !opensAnyway('tasks', 'actionable'));
-t('a hidden view offers only what opens', opens(rows, 'tasks', 'waiting') && !opens(new Map([['tasks', row('tasks', 'blocked', { on: 'graph' })]]), 'tasks', 'done'));
+t('a hidden view offers only what opens', opens(rows, 'tasks', 'jobs') && !opens(new Map([['tasks', row('tasks', 'blocked', { on: 'graph' })]]), 'tasks', 'done'));
 t('a shown view offers everything', opens(rows, 'tasks', 'done') && opens(rows, 'graph', null));
 t('an unanswered read offers everything', opens(null, 'library', 'styles'));
 t('a feature\'s pane in a core view is the pane\'s', featureOf('review', 'graph') === 'graph' && featureOf('review', 'frontdoor') === 'frontdoor');
@@ -113,7 +113,7 @@ console.log('where a link bounces');
   // voice off (review of #490).
   t('the voices chip shows with images off', opens(noImages, 'library', 'voices') === true);
   t('and not with voice off', opens(noVoice, 'library', 'voices') === false);
-  t('a core pane opening anyway still opens', opens(new Map([['tasks', row('tasks', 'off', { gated: true })]]), 'tasks', 'waiting') === true);
+  t('a core pane opening anyway still opens', opens(new Map([['tasks', row('tasks', 'off', { gated: true })]]), 'tasks', 'jobs') === true);
 }
 
 console.log('a pane of two features');

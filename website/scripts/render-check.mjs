@@ -76,8 +76,9 @@ const ROUTES = [
   ...[...declared[1].matchAll(/'([^']+)'/g)].map((m) => (m[1] === 'home' ? '' : m[1])),
   'review/graph',
   'review/frontdoor',
-  // The board's views are hash suffixes as well; home links into these two.
-  'tasks/waiting',
+  // The board's views are hash suffixes as well; home links into these two
+  // (Review's agent jobs, where run questions live, and the workflows).
+  'tasks/jobs',
   'tasks/workflows',
   // Settings' panes are hash suffixes too, and they hold nearly all of the
   // settings code — a gate that visits only `#settings` checks three rows and

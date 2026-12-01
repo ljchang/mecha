@@ -13,7 +13,7 @@
   import Review from './Review.svelte';
   import Outbox from './Outbox.svelte';
   import { features } from './features.svelte.js';
-  import { isShown, refuses, opens, featureFor } from './features.js';
+  import { isShown, refuses, opens, featureFor, VIEW_FEATURE } from './features.js';
   import { workTab, reviewChip, REVIEW_CHIPS } from './work-tabs.js';
 
   let { view, sub = null, navigate = () => {} } = $props();
@@ -23,7 +23,7 @@
   // core and stay. A Review chip whose feature is off is not offered, unless
   // a link already opened its pane and its routes still answer (Review.svelte's
   // own rule).
-  const boardOn = $derived(isShown(features.rows, 'tasks'));
+  const boardOn = $derived(isShown(features.rows, VIEW_FEATURE.tasks));
   const chips = $derived(
     REVIEW_CHIPS.filter(([, route]) => {
       const [v, s] = route.split('/');
@@ -56,7 +56,7 @@
     {#if tab === 'outbox'}
       <Outbox />
     {:else if tab === 'review' && view === 'review'}
-      <Review initial={sub} {navigate} embedded />
+      <Review initial={sub} {navigate} />
     {:else}
       <!-- One instantiation site, so To do ↔ Review is a prop change, never
            a remount: a remount dropped typed answers and leaked the board's
