@@ -527,7 +527,7 @@ fn print_run(r: &RunRecord) {
     }
     if let Some(q) = &r.question_id {
         println!(
-            "    question {} — answer it in the web app (Tasks → Waiting)",
+            "    question {} — answer it in the web app (Tasks → Review)",
             QuestionStore::short(q)
         );
     }
@@ -1046,7 +1046,7 @@ fn settle(
 fn waiting_notice(t: &Trigger, asked: &str, text: &str) -> String {
     let mut out = format!(
         "The `{}` run has a question for you and is waiting on your answer — answer it in \
-         the web app, Tasks → Waiting; the run carries on as your turn in its chat.\n",
+         the web app, Tasks → Review; the run carries on as your turn in its chat.\n",
         t.name
     );
     if !asked.trim().is_empty() {

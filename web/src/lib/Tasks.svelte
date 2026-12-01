@@ -1,5 +1,6 @@
 <script>
   import { apiFetch as fetch } from './api.js';
+  import { SvelteSet } from 'svelte/reactivity';
   import Dictate from './Dictate.svelte';
   import { features } from './features.svelte.js';
   import { opens } from './features.js';
@@ -269,7 +270,7 @@
   );
   const tasks = $derived.by(() => {
     if (OWN_VIEWS.includes(filter)) return [];
-    const items = (data?.items ?? []).filter((t) => t.id !== heldTask?.id);
+    const items = (data?.items ?? []).filter((t) => t.id !== heldTask?.id && !closing.has(t.id));
     if (filter === JOBS) return items.filter(isJob);
     const pred = filters.find(([name]) => name === filter)?.[1] ?? (() => true);
     const mine = items.filter((t) => pred(t) && !isJob(t));
@@ -281,7 +282,7 @@
     const pred = filters.find(([n]) => n === name)?.[1];
     // The held row has already left the list (`tasks`), so it leaves the
     // count too, or the chip contradicts what is under it for HOLD_MS.
-    return (data?.items ?? []).filter((t) => t.id !== heldTask?.id && pred(t) && !isJob(t)).length;
+    return (data?.items ?? []).filter((t) => t.id !== heldTask?.id && !closing.has(t.id) && pred(t) && !isJob(t)).length;
   };
 
   // ---- keys and held changes (keymap.js) ----
@@ -299,12 +300,21 @@
     heldTask = { id: t.id, name: t.name, status, timer: setTimeout(commitHeldTask, HOLD_MS) };
     if (selected === t.id) selected = null;
   }
+  // Past the hold and on its way: still hidden until the reload that
+  // `setStatus` ends with, or the row comes back for a round trip with its
+  // old status (found in review of #934).
+  const closing = new SvelteSet();
   async function commitHeldTask() {
     const h = heldTask;
     if (!h) return;
     clearTimeout(h.timer);
+    closing.add(h.id);
     heldTask = null;
-    await setStatus(h.id, h.status);
+    try {
+      await setStatus(h.id, h.status);
+    } finally {
+      closing.delete(h.id);
+    }
   }
   function undoHeldTask() {
     const h = heldTask;
