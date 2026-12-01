@@ -271,7 +271,7 @@ t('Ctrl-D dismisses a multi-selection', batchKeyVerb('d', { ctrl: true }, 5) ===
 t('⌘E with one or no thread selected stays the browser\'s', batchKeyVerb('e', { meta: true }, 1) === null && batchKeyVerb('e', { meta: true }, 0) === null);
 t('⌘T is never claimed', batchKeyVerb('t', { meta: true }, 5) === null);
 t('⌘⇧E and ⌥ combinations are left alone', batchKeyVerb('E', { meta: true, shift: true }, 5) === null && batchKeyVerb('e', { alt: true }, 5) === null);
-t('plain e is not this path (the ordinary switch handles it)', batchKeyVerb('e', {}, 5) === null);
+t('plain e is not a batch key (it is no desk verb at all now)', batchKeyVerb('e', {}, 5) === null);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

@@ -1,3 +1,8 @@
+<script module>
+  // A held send that failed after its page was left, for the next mount.
+  const orphaned = { unsent: null };
+</script>
+
 <script>
   import { apiFetch as fetch } from './api.js';
   import { SvelteSet } from 'svelte/reactivity';
@@ -10,8 +15,7 @@
     replySubject, liveThread, sinceDrafted, readOf, shouldReread,
     demotionLine, withNotes, editedLabel,
   } from './outbox-view.js';
-  import { verbOf, isHeldRepeat } from './keymap.js';
-  import { HOLD_MS } from './mail-queue.svelte.js';
+  import { verbOf, isHeldRepeat, HOLD_MS } from './keymap.js';
 
   // The outbox: every draft waiting on the owner, and the one place any of
   // them goes out. The page renders the whole reviewable object — taint
@@ -29,7 +33,8 @@
   //
   // What "reviewed" means: the taint notice, every link's destination on the
   // page, the source reads, the exact arguments one click away, the reason on
-  // a reject. Send is one press. An armed draft used to take a second, on a
+  // a reject. Send is one press, held five seconds so `z` can take it back.
+  // An armed draft used to take a second press, on a
   // sheet of raw JSON — but every draft the assistant writes is armed (it
   // read your mail to write it), so the second press was on every draft and
   // taught clicking through; the one thing the JSON showed that the page did
@@ -65,7 +70,7 @@
   // (found in review of #932 — it was otherwise lost silently).
   let unsent = $state(null); // { id, why }
   let noticeTimer = null;
-  let openedAt = 0; // when the open draft was shown: `a` is refused on one not yet seen
+  let openedAt = 0; // when the open draft was shown: ↵ is refused on one not yet seen
   let listError = $state(null); // the list poll's own, cleared by the next poll
   let busy = $state(false);
   let filter = $state('all');
@@ -146,6 +151,7 @@
       const data = await res.json();
       pending = data.pending;
       resolved = data.resolved;
+      if (unsent && !pending.some((p) => p.id === unsent.id)) unsent = null;
       loaded = true;
       listError = null;
       const ids = new Set(pending.map((p) => p.id));
@@ -182,13 +188,17 @@
   async function openUnsent() {
     const u = unsent;
     if (!u) return;
+    unsent = null;
     await open(u.id, { keepError: true, fresh: true });
     // `open` clears the banner; the reason moves to the draft's own error
     // line rather than being lost on the way (found in review of #932).
     error = u.why;
   }
+  // The unsent banner is not cleared by an open: the page auto-opens the
+  // first draft on load, which is often the failed one, and clearing there
+  // lost the reason again. It goes when its button is pressed, or when the
+  // draft has left the outbox (`loadList`).
   async function open(id, { keepError = false, fresh = false } = {}) {
-    if (unsent?.id === id) unsent = null;
     selectedId = id;
     const hit = fresh ? null : cache[id];
     if (hit) show(hit, keepError);
@@ -382,6 +392,10 @@
       // in progress on another draft, though: that would throw the typing
       // away, so the failure is named and the draft waits in the list.
       const why = `“${h.title}” was not sent: ${String(e?.message ?? e)}`;
+      if (!alive) {
+        orphaned.unsent = { id: h.id, why };
+        return;
+      }
       await loadList();
       if (mode === 'read' && pending.some((p) => p.id === h.id)) {
         await open(h.id, { keepError: true, fresh: true });
@@ -610,8 +624,19 @@
   // Leaving the page makes a held send rather than dropping it: the press was
   // the decision, as the mail desk commits held actions on leave. A closed
   // browser leaves the draft unsent in the outbox, which is the safe side.
+  // A send committed by leaving reports into a page that is gone, so its
+  // failure is handed to the next Outbox mount (`orphaned`, module scope)
+  // rather than announced to nobody (found in review of #932).
+  let alive = true;
   $effect(() => () => {
+    alive = false;
     if (held) commitHeld();
+  });
+  $effect(() => {
+    if (orphaned.unsent) {
+      unsent = orphaned.unsent;
+      orphaned.unsent = null;
+    }
   });
   $effect(() => () => {
     clearInterval(timer);
