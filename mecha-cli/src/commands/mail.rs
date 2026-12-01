@@ -247,9 +247,13 @@ pub enum Cmd {
     /// Move a thread to the provider's Trash: recoverable there (Gmail keeps
     /// it about thirty days, Outlook in Deleted Items), nobody notified.
     ///
-    /// Inside the owner's own mailbox, like archive, and resolved as
-    /// leniently. There is no permanent delete: neither scope mecha-mail
-    /// holds can do one, and this verb does not ask for it.
+    /// **The whole conversation, not only what is in the Inbox** — unlike
+    /// archive and spam, which are scoped to the Inbox on purpose, trash takes
+    /// the owner's own sent replies and drafts in the thread too, matching
+    /// Gmail's `threads.trash` and mecha-mail's `trash_thread` (found in
+    /// review of #933). Resolved as leniently as archive. There is no
+    /// permanent delete: neither scope mecha-mail holds can do one, and this
+    /// verb does not ask for it.
     Trash {
         thread_id: String,
         #[arg(long)]

@@ -335,6 +335,7 @@
     const after = neighbourOf(id);
     held = { id, title: title || 'the draft', note: pending, timer: setTimeout(commitHeld, HOLD_MS) };
     notice = null;
+    error = null; // a retry must not sit under the last failure's reason
     next(after);
   }
   /** Make the held send. Its failure is named by the draft, which is no
@@ -353,8 +354,10 @@
       // Only once it went: a late `z` must not claim a failed send was sent.
       lastSent = { title: h.title, at: Date.now() };
       say(withNotes(sentLine(text) ?? `Sent “${h.title}”.`, h.note, demotionLine(text)));
-      sending.delete(h.id);
+      // Hidden until the list no longer has it, or the sent draft is back
+      // and sendable for the length of the reread.
       await loadList();
+      sending.delete(h.id);
     } catch (e) {
       sending.delete(h.id);
       // Reread and reopen it with its error kept: a failed send changes the
@@ -373,6 +376,12 @@
   function undoHeld() {
     const h = held;
     if (!h) {
+      // Past the hold but not yet answered: say so, never nothing — a `z`
+      // that produces nothing reads as an undo that worked.
+      if (sending.size) {
+        say('Already sending — too late to take back.');
+        return true;
+      }
       if (lastSent && Date.now() - lastSent.at < 30_000) {
         say(`Already sent — “${lastSent.title}” cannot be taken back.`);
         return true;
@@ -533,7 +542,10 @@
       reject(REJECT_REASONS[Number(e.key) - 1]);
       return;
     }
-    if ((e.key === 'Enter' || e.key === ' ') && t?.closest?.('button, a, select, label')) return;
+    // ↵ on a focused control is that control's — except a draft's own row,
+    // which keeps focus after a click: click a draft, press ↵, and it must
+    // send, not reopen (found in review of #932; the desk's own exception).
+    if ((e.key === 'Enter' || e.key === ' ') && t?.closest?.('button, a, select, label') && !t.closest('.row')) return;
     // The shared keymap (keymap.js): ↵ sends (held), `a` and ⌫ reject —
     // never send — `e` edits, `z` takes back a held send. `x` stays as reject.
     const verb = e.key === 'x' ? 'remove' : verbOf(e);
