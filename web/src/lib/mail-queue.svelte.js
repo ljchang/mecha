@@ -29,7 +29,10 @@ import { SvelteMap } from 'svelte/reactivity';
 import { apiFetch as fetch } from './api.js';
 import { laneOf, keyOf, PendingActions, DRAFTING, splitSender, verbWorksOn } from './mail-desk.js';
 
-export const HOLD_MS = 5000;
+// The shared hold, defined with the keymap that names it; re-exported for
+// the pages that already import it from here.
+import { HOLD_MS } from './keymap.js';
+export { HOLD_MS };
 // Drafting verbs (`DRAFTING`, mail-desk.js) answer at once and run detached,
 // so the commit bound does not bound them: each is a whole agent run on the
 // local model. One gesture may start at most this many.

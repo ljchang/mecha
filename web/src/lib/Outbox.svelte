@@ -1,5 +1,6 @@
 <script>
   import { apiFetch as fetch } from './api.js';
+  import { SvelteSet } from 'svelte/reactivity';
   import MailBody from './MailBody.svelte';
   import {
     kindOf, KINDS, editsAsEvent, eventFields, eventArgs, inclusiveEnd, whenLabel, eventZone,
@@ -9,6 +10,8 @@
     replySubject, liveThread, sinceDrafted, readOf, shouldReread,
     demotionLine, withNotes, editedLabel,
   } from './outbox-view.js';
+  import { verbOf, isHeldRepeat, HOLD_MS } from './keymap.js';
+  import { orphaned } from './outbox-orphan.svelte.js';
 
   // The outbox: every draft waiting on the owner, and the one place any of
   // them goes out. The page renders the whole reviewable object — taint
@@ -26,7 +29,8 @@
   //
   // What "reviewed" means: the taint notice, every link's destination on the
   // page, the source reads, the exact arguments one click away, the reason on
-  // a reject. Send is one press. An armed draft used to take a second, on a
+  // a reject. Send is one press, held five seconds so `z` can take it back.
+  // An armed draft used to take a second press, on a
   // sheet of raw JSON — but every draft the assistant writes is armed (it
   // read your mail to write it), so the second press was on every draft and
   // taught clicking through; the one thing the JSON showed that the page did
@@ -43,8 +47,26 @@
   let detail = $state(null);
   let error = $state(null); // an action's failure: stays until the next action
   let notice = $state(null); // what the last action did, briefly
+  // A send pressed but not yet made: `{ id, title, note, timer }`. Every send
+  // waits HOLD_MS so `z` (or Undo) can take it back — a send cannot be
+  // unsent, so undo is a delay, as on the mail desk (keymap.js).
+  let held = $state(null);
+  // The send that just left the hold, so a late `z` can say so rather than
+  // nothing at all — a `z` that produces nothing reads as an undo that
+  // worked (the desk's own rule, `mail-queue.svelte.js`).
+  let lastSent = null; // { title, at }
+  // Drafts whose send has left the hold and not yet answered. Kept out of the
+  // list and refused a second press for the whole request — a CLI child and a
+  // provider round trip — or the draft reappears, sendable twice (found in
+  // review of #932; `PendingActions.hiddenKeys` guards the desk the same way).
+  const sending = new SvelteSet();
+  // A held send that failed while the owner was editing another draft: the
+  // error box lives in the read-mode bar and the next save clears it, so the
+  // failure is kept here, in the list header, until its draft is opened
+  // (found in review of #932 — it was otherwise lost silently).
+  let unsent = $state(null); // { id, why }
   let noticeTimer = null;
-  let openedAt = 0; // when the open draft was shown: `a` is refused on one not yet seen
+  let openedAt = 0; // when the open draft was shown: ↵ is refused on one not yet seen
   let listError = $state(null); // the list poll's own, cleared by the next poll
   let busy = $state(false);
   let filter = $state('all');
@@ -76,12 +98,15 @@
     return () => mq.removeEventListener('change', on);
   });
 
+  // The list without a draft whose send is held: it has left the owner's
+  // hands, and showing it would invite a second press on it.
+  const listed = $derived(pending.filter((p) => p.id !== held?.id && !sending.has(p.id)));
   const counts = $derived.by(() => {
-    const c = { all: pending.length };
-    for (const p of pending) c[kindOf(p.tool)] = (c[kindOf(p.tool)] ?? 0) + 1;
+    const c = { all: listed.length };
+    for (const p of listed) c[kindOf(p.tool)] = (c[kindOf(p.tool)] ?? 0) + 1;
     return c;
   });
-  const visible = $derived(filter === 'all' ? pending : pending.filter((p) => kindOf(p.tool) === filter));
+  const visible = $derived(filter === 'all' ? listed : listed.filter((p) => kindOf(p.tool) === filter));
   const kind = $derived(detail ? kindOf(detail.tool) : null);
   // The event card is for a create only; see `editsAsEvent`.
   const asEvent = $derived(!!detail && editsAsEvent(detail.tool));
@@ -122,6 +147,7 @@
       const data = await res.json();
       pending = data.pending;
       resolved = data.resolved;
+      if (unsent && !pending.some((p) => p.id === unsent.id)) unsent = null;
       loaded = true;
       listError = null;
       const ids = new Set(pending.map((p) => p.id));
@@ -154,6 +180,20 @@
   }
 
   /** The cached detail at once when there is one; the fetched one always. */
+  /** The banner's "Open it": the draft, with the reason it was not sent. */
+  async function openUnsent() {
+    const u = unsent;
+    if (!u) return;
+    unsent = null;
+    await open(u.id, { keepError: true, fresh: true });
+    // `open` clears the banner; the reason moves to the draft's own error
+    // line rather than being lost on the way (found in review of #932).
+    error = u.why;
+  }
+  // The unsent banner is not cleared by an open: the page auto-opens the
+  // first draft on load, which is often the failed one, and clearing there
+  // lost the reason again. It goes when its button is pressed, or when the
+  // draft has left the outbox (`loadList`).
   async function open(id, { keepError = false, fresh = false } = {}) {
     selectedId = id;
     const hit = fresh ? null : cache[id];
@@ -236,9 +276,12 @@
   }
 
   /** After a decision: the next draft at a desk, the list on a phone. */
-  async function next() {
-    const i = visible.findIndex((p) => p.id === selectedId);
-    const after = visible[i + 1] ?? visible[i - 1] ?? null;
+  /** The draft that should open after `id` leaves the list. */
+  function neighbourOf(id) {
+    const i = visible.findIndex((p) => p.id === id);
+    return visible[i + 1] ?? visible[i - 1] ?? null;
+  }
+  async function next(after = neighbourOf(selectedId)) {
     detail = null;
     selectedId = after && wide ? after.id : null;
     mode = 'read';
@@ -297,25 +340,90 @@
   // and a second press or click would send it unread.
   // `pending`: a note the save before this send gave, kept through the
   // send's own sentence rather than overwritten by it.
+  //
+  // The press holds the send for HOLD_MS and moves on; `commitHeld` makes
+  // it. The button goes through the same hold as ↵ — one way to send.
   async function approve(pending = null) {
     if (typeof pending !== 'string') pending = null;
-    if (!detail || busy || detail.delivery_uncertain) return;
+    if (!detail || busy || detail.delivery_uncertain || sending.has(detail.id)) return;
     if (tooSoon(openedAt)) {
       say('This draft just opened — press again to send it.');
       return;
     }
+    // One held send at a time: a second press sends the first now.
+    if (held) commitHeld();
     const id = detail.id;
-    const out = await act('approve');
-    if (out !== null) {
-      say(withNotes(sentLine(out) ?? 'Sent.', pending, demotionLine(out)));
-      next();
-    } else {
-      // Reread it: a failed send changes the draft (its error, and whether
-      // delivery is now uncertain), and the page must show that draft, not
-      // the one it had before the press.
+    const after = neighbourOf(id);
+    held = { id, title: title || 'the draft', note: pending, timer: setTimeout(commitHeld, HOLD_MS) };
+    notice = null;
+    error = null; // a retry must not sit under the last failure's reason
+    next(after);
+  }
+  /** Make the held send. Its failure is named by the draft, which is no
+   *  longer the one on screen, and the list brings the draft back. */
+  async function commitHeld() {
+    const h = held;
+    if (!h) return;
+    clearTimeout(h.timer);
+    sending.add(h.id);
+    held = null;
+    delete cache[h.id];
+    try {
+      const res = await fetch(`/api/outbox/${h.id}/approve`, { method: 'POST' });
+      const text = await res.text();
+      if (!res.ok) throw new Error(text.trim());
+      // Only once it went: a late `z` must not claim a failed send was sent.
+      lastSent = { title: h.title, at: Date.now() };
+      say(withNotes(sentLine(text) ?? `Sent “${h.title}”.`, h.note, demotionLine(text)));
+      // Hidden until the list no longer has it, or the sent draft is back
+      // and sendable for the length of the reread.
       await loadList();
-      if (selectedId === id) open(id, { keepError: true, fresh: true });
+      sending.delete(h.id);
+    } catch (e) {
+      sending.delete(h.id);
+      // Reread and reopen it with its error kept: a failed send changes the
+      // draft, and the plain `open` a list reload does would clear the reason
+      // — which is what happened when it was the last draft (found in
+      // review of #932; the old path kept it the same way). Not over an edit
+      // in progress on another draft, though: that would throw the typing
+      // away, so the failure is named and the draft waits in the list.
+      const why = `“${h.title}” was not sent: ${String(e?.message ?? e)}`;
+      if (!alive) {
+        orphaned.unsent = { id: h.id, why };
+        return;
+      }
+      await loadList();
+      if (mode === 'read' && pending.some((p) => p.id === h.id)) {
+        await open(h.id, { keepError: true, fresh: true });
+        error = why;
+      } else {
+        unsent = { id: h.id, why };
+      }
     }
+  }
+  /** `z` / Undo: the held send never happens, and the draft opens again. */
+  function undoHeld() {
+    const h = held;
+    if (!h) {
+      // Past the hold but not yet answered: say so, never nothing — a `z`
+      // that produces nothing reads as an undo that worked.
+      if (sending.size) {
+        say('Already sending — too late to take back.');
+        return true;
+      }
+      if (lastSent && Date.now() - lastSent.at < 30_000) {
+        say(`Already sent — “${lastSent.title}” cannot be taken back.`);
+        return true;
+      }
+      return false;
+    }
+    clearTimeout(h.timer);
+    held = null;
+    say(`Not sent — “${h.title}” is back.`);
+    // Back in front of you — unless you are editing another draft, whose
+    // typing the reopen would throw away (found in review of #932).
+    if (mode === 'read') open(h.id, { fresh: true });
+    return true;
   }
   /** The tool's own one-line answer out of the verb's stdout, if it gave one. */
   const sentLine = (out) =>
@@ -441,14 +549,16 @@
   }
   function onKey(e) {
     if (!wide || e.metaKey || e.ctrlKey || e.altKey) return;
-    // A held key repeats, and none of these keys can be undone: a held `a`
-    // would send every draft in the list (found on review).
-    if (e.repeat && ['a', 'x', 'e'].includes(e.key)) {
+    const t = e.target;
+    const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+    // A held key repeats: a held `a` once sent every draft in the list
+    // (found on review). The shared rule, plus this page's `x` — and never
+    // in a text field, where a held ⌫ deletes a word and a held ↵ makes
+    // lines (found in review of #932: the guard ran first and ate both).
+    if (!typing && (isHeldRepeat(e) || (e.repeat && e.key === 'x'))) {
       e.preventDefault();
       return;
     }
-    const t = e.target;
-    const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
     if (e.key === 'Escape') {
       if (mode !== 'read') {
         mode = 'read';
@@ -463,13 +573,28 @@
       reject(REJECT_REASONS[Number(e.key) - 1]);
       return;
     }
-    if ((e.key === 'Enter' || e.key === ' ') && t?.closest?.('button, a, select, label')) return;
-    switch (e.key) {
-      case 'j': case 'ArrowDown': if (mode === 'read') move(1); else return; break;
-      case 'k': case 'ArrowUp': if (mode === 'read') move(-1); else return; break;
-      case 'a': if (mode === 'read') approve(); else return; break;
-      case 'e': if (mode === 'read' && canEdit) startEdit(); else return; break;
-      case 'x': if (mode === 'read' && detail) startReject(); else return; break;
+    // ↵ on a focused control is that control's — except a draft's own row,
+    // which keeps focus after a click: click a draft, press ↵, and it must
+    // send, not reopen (found in review of #932; the desk's own exception).
+    if ((e.key === 'Enter' || e.key === ' ') && t?.closest?.('button, a, select, label') && !t.closest('.row')) return;
+    // The shared keymap (keymap.js): ↵ sends (held), `a` and ⌫ reject —
+    // never send — `e` edits, `z` takes back a held send. `x` stays as reject.
+    const verb = e.key === 'x' ? 'remove' : verbOf(e);
+    if (verb === 'undo') {
+      if (!undoHeld()) return;
+      e.preventDefault();
+      return;
+    }
+    if (mode !== 'read') return;
+    switch (verb) {
+      case 'next': move(1); break;
+      case 'prev': move(-1); break;
+      case 'primary': approve(); break;
+      case 'edit': if (canEdit) startEdit(); else return; break;
+      // Not on a draft whose delivery is uncertain: it offers reconciliation
+      // only, so reject mode would render nothing and strand every key until
+      // Esc (found in review of #932).
+      case 'done': case 'remove': if (detail && !detail.delivery_uncertain) startReject(); else return; break;
       default: return;
     }
     e.preventDefault();
@@ -492,6 +617,23 @@
     // minutes, a failed one every minute, never two in flight (review of #275).
     if (detail && mode === 'read') checkLive(detail);
   }, 30_000);
+  // Leaving the page makes a held send rather than dropping it: the press was
+  // the decision, as the mail desk commits held actions on leave. A closed
+  // browser leaves the draft unsent in the outbox, which is the safe side.
+  // A send committed by leaving reports into a page that is gone, so its
+  // failure is handed to the next Outbox mount (`orphaned`, module scope)
+  // rather than announced to nobody (found in review of #932).
+  let alive = true;
+  $effect(() => () => {
+    alive = false;
+    if (held) commitHeld();
+  });
+  $effect(() => {
+    if (orphaned.unsent) {
+      unsent = orphaned.unsent;
+      orphaned.unsent = null;
+    }
+  });
   $effect(() => () => {
     clearInterval(timer);
     clearTimeout(settleTimer); // a reread must not fire for a page that is gone
@@ -547,12 +689,26 @@
     <aside class="listpane">
       <header class="listhead">
         <span class="title">Outbox</span>
-        <span class="count">{pending.length} waiting</span>
+        <span class="count">{listed.length} waiting</span>
         <span class="grow"></span>
         <span class="muted">{resolved} done</span>
       </header>
+      {#if unsent}
+        <div class="notice failed" role="alert">
+          <span class="grow">{unsent.why}</span>
+          <button class="undo" onclick={openUnsent}>Open it</button>
+        </div>
+      {/if}
+      {#if held}
+        <div class="notice holding" role="status">
+          <span class="grow">Sending “{held.title}” in {HOLD_MS / 1000} s</span>
+          <button class="undo" onclick={undoHeld}>Undo{#if wide}<kbd>z</kbd>{/if}</button>
+        </div>
+      {/if}
+      <!-- Not an alternative to the hold bar: "this draft just opened" and
+           "already sent" arrive while a send is held, and must show. -->
       {#if notice}<div class="notice" role="status">{notice}</div>{/if}
-      {#if pending.length}
+      {#if listed.length}
         <div class="filters" aria-label="Kind">
           <button class="fchip" class:on={filter === 'all'} onclick={() => (filter = 'all')}>All <span>{counts.all}</span></button>
           {#each KINDS as k}
@@ -602,7 +758,7 @@
         {/each}
       </div>
       {#if wide}
-        <footer class="keys"><span><kbd>j</kbd><kbd>k</kbd> move</span><span><kbd>a</kbd> send</span><span><kbd>e</kbd> edit</span><span><kbd>x</kbd> reject</span><span><kbd>esc</kbd> cancel</span></footer>
+        <footer class="keys"><span><kbd>j</kbd><kbd>k</kbd> move</span><span><kbd>↵</kbd> send</span><span><kbd>z</kbd> undo</span><span><kbd>e</kbd> edit</span><span><kbd>a</kbd>/<kbd>⌫</kbd> reject</span><span><kbd>esc</kbd> cancel</span></footer>
       {/if}
     </aside>
   {/if}
@@ -976,17 +1132,17 @@
             </div>
           {:else if mode === 'read'}
             <button class="btn primary big" disabled={busy} onclick={() => approve()}>
-              {busy ? 'sending…' : approveLabel}{#if wide}<kbd>a</kbd>{/if}
+              {busy ? 'sending…' : approveLabel}{#if wide}<kbd>↵</kbd>{/if}
             </button>
             <button class="btn" disabled={busy || !canEdit} onclick={startEdit}>Edit{#if wide}<kbd>e</kbd>{/if}</button>
-            <button class="btn" disabled={busy} onclick={startReject}>Reject…{#if wide}<kbd>x</kbd>{/if}</button>
+            <button class="btn" disabled={busy} onclick={startReject}>Reject…{#if wide}<kbd>a</kbd>{/if}</button>
           {/if}
         </div>
       {/if}
     </section>
   {:else if wide}
     <section class="pane empty-pane">
-      <div class="empty">{pending.length ? 'Pick a draft on the left.' : 'Nothing waiting on you.'}</div>
+      <div class="empty">{listed.length ? 'Pick a draft on the left.' : 'Nothing waiting on you.'}</div>
     </section>
   {/if}
 </div>
@@ -1132,6 +1288,9 @@
   .newmail { display: flex; gap: 8px; align-items: flex-start; padding: 9px 12px; border: 1px solid var(--hazard); border-radius: var(--radius); font-size: 13px; line-height: 1.45; color: var(--text-muted); }
   .newmail strong { color: var(--hazard); font-weight: 600; }
   .hint.ok { color: #7fc4b8; }
+  .notice.holding, .notice.failed { display: flex; align-items: center; gap: 10px; }
+  .notice.failed { color: var(--hazard); background: rgba(255, 140, 90, 0.1); }
+  .undo { border: 1px solid currentColor; background: none; color: inherit; border-radius: var(--radius-chip); padding: 2px 10px; font: inherit; font-size: 12px; cursor: pointer; }
   .notice { margin: 0 18px 10px; padding: 7px 10px; border-radius: var(--radius-chip); background: rgba(127, 196, 184, 0.1); color: #7fc4b8; font-size: 12px; overflow-wrap: anywhere; }
   .rejectbox { width: 100%; display: flex; flex-direction: column; gap: 8px; }
   .reasons { display: flex; gap: 8px; flex-wrap: wrap; }

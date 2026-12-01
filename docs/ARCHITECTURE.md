@@ -7509,6 +7509,19 @@ mecha-mail ends every thread read with `--- end of thread · N messages`, the
 one line no body can reach, and a read that is clipped, or whose count does
 not match (a header forged inside a body adds a split), names nobody.
 
+**One press, then a held send: a web send waits `HOLD_MS` and `z` takes it
+back.** Since 2026-12-01 ↵ (and the Send button, which is the same path —
+`approve`) holds the send for five seconds, the draft leaves the list, and
+`commitHeld` makes it; *Undo* / `z` cancels and reopens the draft. A send
+cannot be unsent, so the undo is a delay, as archive's is on the mail desk.
+Moving to another page of the app commits a held send (the press was the
+decision); a reload or a closed tab leaves it unsent in the outbox — no
+`pagehide` flush, unlike the desk's archives, because for a send not going
+is the safe side. The keys are the shared keymap's
+(`web/src/lib/keymap.js`): `a` and ⌫ open *reject*, never send. Before this,
+`a` sent at once on the Outbox while `a` archived on the mail desk — one
+letter that was harmless in one tab and sent an email in the next.
+
 **`review now` reaches the web page and the call too, and the call is where
 it gets interesting.** `mecha serve` was the one surface with no release
 policy at all — every draft went silently to the outbox and the badge — so a
