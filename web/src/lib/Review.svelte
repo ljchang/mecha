@@ -10,7 +10,9 @@
   import { features } from './features.svelte.js';
   import { isShown, refuses } from './features.js';
 
-  let { initial = null, navigate = () => {} } = $props();
+  // `embedded`: inside the one Tasks tab (Work.svelte), whose Review chips
+  // replace this tab row and whose Outbox tab owns the outbox pane.
+  let { initial = null, navigate = () => {}, embedded = false } = $props();
   // The four proposal stores are panes in their own right rather than one
   // `proposals` pane with hidden state: each is a card on the home page, and
   // a card has to land on the store it names. They share one component and
@@ -36,6 +38,7 @@
 </script>
 
 <div class="review">
+  {#if !embedded}
   <div class="tabs">
     <button class="tab" class:active={pane === 'outbox'} onclick={() => navigate('review/outbox')}>Outbox</button>
     <!-- A tab whose feature is off is not offered. Its pane, opened by a
@@ -50,6 +53,7 @@
     {/if}
     <button class="tab" class:active={inProposals} onclick={() => navigate('review/harness')}>Proposals</button>
   </div>
+  {/if}
   {#if pane === 'outbox'}
     <Outbox />
   {:else if pane === 'frontdoor'}

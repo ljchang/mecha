@@ -2,11 +2,10 @@
   import Home from './lib/Home.svelte';
   import Chat from './lib/Chat.svelte';
   import Nav from './lib/Nav.svelte';
-  import Review from './lib/Review.svelte';
   import Mail from './lib/Mail.svelte';
   import MailDesk from './lib/MailDesk.svelte';
   import MailRules from './lib/MailRules.svelte';
-  import Tasks from './lib/Tasks.svelte';
+  import Work from './lib/Work.svelte';
   import Library from './lib/Library.svelte';
   import Personas from './lib/Personas.svelte';
   import Graph from './lib/Graph.svelte';
@@ -170,10 +169,10 @@
       <!-- #mail/rules is one responsive page for both builds; the pane's
            feature (PANE_FEATURE) sends a link home while it refuses. -->
       {#if route.sub === 'rules'}<MailRules {navigate} />{:else if wide}<MailDesk {navigate} />{:else}<Mail {navigate} />{/if}
-    {:else if view === 'review'}
-      <Review initial={route.sub} {navigate} />
-    {:else if view === 'tasks'}
-      <Tasks initial={route.sub} {navigate} />
+    {:else if view === 'review' || view === 'tasks'}
+      <!-- One tab since 2026-12-01: To do · Review · Outbox (Work.svelte).
+           Both hashes land here and keep their meanings (work-tabs.js). -->
+      <Work {view} sub={route.sub} {navigate} />
     {:else if view === 'graph'}
       <Graph initial={route.sub} />
     {:else if view === 'personas'}

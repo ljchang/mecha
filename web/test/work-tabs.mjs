@@ -1,0 +1,32 @@
+// Behaviour checks for the merged Tasks tab's routing (src/lib/work-tabs.js).
+//
+// `npm test` in web/. What is worth pinning: every link that existed before
+// the merge still lands somewhere sensible, because none of them changed.
+import { workTab, reviewChip, REVIEW_CHIPS } from '../src/lib/work-tabs.js';
+
+let pass = 0;
+let fail = 0;
+const t = (name, cond) => {
+  if (cond) {
+    pass += 1;
+    console.log('  ok   ', name);
+  } else {
+    fail += 1;
+    console.log('  FAIL ', name);
+  }
+};
+
+t('#tasks is To do', workTab('tasks', null) === 'todo');
+t('the board views are To do', ['actionable', 'scheduled', 'waiting', 'done'].every((s) => workTab('tasks', s) === 'todo'));
+t('#tasks/jobs is Review', workTab('tasks', 'jobs') === 'review');
+t('workflows and background are Review', workTab('tasks', 'workflows') === 'review' && workTab('tasks', 'background') === 'review');
+t('#review/outbox is Outbox', workTab('review', 'outbox') === 'outbox');
+t('a bare #review is Outbox, its old default', workTab('review', null) === 'outbox');
+t('every other review pane is Review', ['graph', 'frontdoor', 'harness', 'rules', 'entities', 'followups'].every((s) => workTab('review', s) === 'review'));
+t('a proposal store lights Proposals', reviewChip('review', 'rules') === 'review/harness' && reviewChip('review', 'followups') === 'review/harness');
+t('workflows lights Running now', reviewChip('tasks', 'workflows') === 'tasks/background');
+t('each chip lights itself', REVIEW_CHIPS.every(([, route]) => reviewChip(...route.split('/')) === route));
+t('every chip route lands on Review', REVIEW_CHIPS.every(([, route]) => workTab(...route.split('/')) === 'review'));
+
+console.log(`\n${pass} passed, ${fail} failed`);
+if (fail) process.exit(1);

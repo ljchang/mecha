@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { needsYou, fyi, actionable, isActionable, workflowGroups, healthLine, queueCount } from '../src/lib/home-view.js';
+import { needsYou, fyi, actionable, isActionable, isJob, byDue, workflowGroups, healthLine, queueCount } from '../src/lib/home-view.js';
 
 // Unread passes through: null stays null, undefined stays undefined.
 assert.equal(needsYou(null), null);
@@ -44,8 +44,25 @@ const tasks = [
   { id: 'done', status: 'done', overdue: true },
   { id: 'gone', status: 'dropped' },
   { id: 'finished', status: 'next', completed_at: '2026-09-01' },
+  // Delegated: an agent job, which is Review's — not To do's, not the card's.
+  { id: 'job', status: 'next', session: 'ses-1' },
+  { id: 'ruled', status: 'done', session: 'ses-2' },
 ];
 assert.deepEqual(actionable(tasks).map((t) => t.id), ['n', 'late', 'new', 'finished']);
+assert.ok(isJob(tasks.find((t) => t.id === 'job')), 'a delegated open task is a job');
+assert.ok(!isJob(tasks.find((t) => t.id === 'ruled')), 'a closed delegation is not a job: it is Done');
+assert.ok(!isJob(tasks.find((t) => t.id === 'n')), 'a task never delegated is a to-do');
+// Due-date order: soonest first, undated after, ties in board order.
+assert.deepEqual(
+  byDue([
+    { id: 'undated-a' },
+    { id: 'dec', due_at: '2026-12-09' },
+    { id: 'today', due_at: '2026-12-01T17:00:00' },
+    { id: 'undated-b' },
+    { id: 'today-2', due_at: '2026-12-01' },
+  ]).map((t) => t.id),
+  ['today', 'today-2', 'dec', 'undated-a', 'undated-b'],
+);
 assert.deepEqual(
   actionable(tasks).map((t) => t.id),
   tasks.filter(isActionable).map((t) => t.id),
@@ -98,10 +115,11 @@ const read = (f) => fs.readFileSync(path.join(here, '..', 'src', 'lib', f), 'utf
 const board = read('Tasks.svelte');
 // The board's default view filters with the very predicate the card counts
 // with — imported, not copied, so there is nothing to drift.
-assert.match(board, /import \{ isActionable \} from '\.\/home-view\.js'/, 'Tasks imports the shared predicate');
+assert.match(board, /import \{[^}]*\bisActionable\b[^}]*\} from '\.\/home-view\.js'/, 'Tasks imports the shared predicate');
 assert.match(board, /\['actionable', isActionable,/, "the board's default view is filtered by isActionable");
 const views = [...board.matchAll(/^\s*\['(\w+)', (?:\(t\) =>|isActionable,)/gm)].map((m) => m[1]);
 views.push(board.match(/const WORKFLOWS = '(\w+)'/)[1]);
+views.push(board.match(/const JOBS = '(\w+)'/)[1]);
 assert.ok(['actionable', 'waiting', 'workflows'].every((v) => views.includes(v)), `Tasks views parsed as ${views}`);
 const targets = [...read('Home.svelte').matchAll(/'tasks\/(\w+)'/g)].map((m) => m[1]);
 assert.ok(targets.length >= 2, 'home links into at least two board views');

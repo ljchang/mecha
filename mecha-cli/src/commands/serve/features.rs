@@ -282,8 +282,10 @@ mod tests {
                 (lower(v) && lower(sub)).then(|| lit.to_string())
             })
             .collect();
+        // Review's agent jobs since the tabs merged (2026-12-01): a run's
+        // question is what mecha needs from you, not a task of yours.
         assert!(
-            landings.iter().any(|l| l == "tasks/waiting"),
+            landings.iter().any(|l| l == "tasks/jobs"),
             "the Questions card's landing was not found: {landings:?}"
         );
         // A queue card with a feature of its own goes flat when that

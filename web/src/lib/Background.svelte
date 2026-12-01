@@ -113,7 +113,7 @@
       <div class="actions">
         {#if href}<button onclick={() => (location.hash = href)}>Open chat</button>{/if}
         {#if r.state === 'waiting'}
-          <button class="ask" onclick={() => navigate('tasks/waiting')}>Answer in Waiting</button>
+          <button class="ask" onclick={() => navigate('tasks/jobs')}>Answer in Review</button>
         {/if}
       </div>
     </article>

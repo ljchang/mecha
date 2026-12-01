@@ -29,7 +29,38 @@ export const fyi = (rows) => (Array.isArray(rows) ? rows.filter((r) => laneOf(r)
  * (scheduled and waiting too) put a 9 on the card and three rows under the
  * tap, and a second copy of the predicate is how the two drift again.
  */
-export const isActionable = (t) => t.status === 'next' || t.status === 'inbox';
+export const isActionable = (t) => (t.status === 'next' || t.status === 'inbox') && !isJob(t);
+
+/**
+ * **An agent job, not a to-do** (owner's ruling, 2026-12-01: To do holds
+ * only your own tasks; Review holds what mecha needs a verdict on). A task
+ * with a delegated run (`session`) that is not yet closed — in flight,
+ * finished and waiting for your verdict, or stopped on a question. Derived
+ * from the board, never from anything the run says about itself (D5), the
+ * same source `stateOf` reads. Closing it — your verdict — returns it to the
+ * board's Done, which is where a ruled-on delegation belongs.
+ */
+export const isJob = (t) => !!t?.session && t.status !== 'done' && t.status !== 'dropped';
+
+/**
+ * Due-date order, To do's default: the soonest due first, undated after,
+ * and ties in the board's own order (the sort is stable). The board orders
+ * by status before due date, which put an undated `next` above a `inbox`
+ * task due today; across the view, the date is what decides.
+ */
+export function byDue(items) {
+  if (!Array.isArray(items)) return items;
+  return items
+    .map((t, i) => [t, i])
+    .sort(([a, i], [b, j]) => {
+      const da = a.due_at ? a.due_at.slice(0, 10) : null;
+      const db = b.due_at ? b.due_at.slice(0, 10) : null;
+      if (da && db && da !== db) return da < db ? -1 : 1;
+      if (!!da !== !!db) return da ? -1 : 1;
+      return i - j;
+    })
+    .map(([t]) => t);
+}
 
 /** The tasks the Tasks card's tap lands on. */
 export function actionable(items) {
