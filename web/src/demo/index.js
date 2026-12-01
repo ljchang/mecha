@@ -110,6 +110,20 @@ export const ROUTES = [
   ['GET', /^\/api\/mail$/, () => fx.mail],
   ['GET', /^\/api\/mail\/inbox$/, () => fx.mailInbox],
   ['GET', /^\/api\/mail\/calendars$/, () => fx.mailCalendars],
+  // Recipient suggestions, matched as `mecha-graph contacts` matches: a prefix
+  // of the address or of any word of the name, busiest correspondent first.
+  [
+    'GET',
+    /^\/api\/mail\/contacts$/,
+    (url) => {
+      const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
+      if (!q) return [];
+      return fx.mailContacts
+        .filter((c) => c.email.startsWith(q) || c.name.toLowerCase().split(/[\s-]+/).some((w) => w.startsWith(q)))
+        .sort((a, b) => b.interaction_count - a.interaction_count);
+    },
+  ],
+  ['POST', /^\/api\/mail\/write$/, () => new Response('the demo runs no model, so it writes no drafts', { status: 501 })],
   // #mail/rules: reads from fixtures; every change, and a test (which would
   // read a mailbox), is declined — the demo keeps no rules.
   ['GET', /^\/api\/mail\/rules$/, () => fx.mailRules],

@@ -140,6 +140,15 @@ pub enum Cmd {
         #[arg(long)]
         cc: Option<String>,
     },
+    /// Propose a subject and body for a new email from the owner's
+    /// instruction, for the compose window to fill in. Reads
+    /// `{"prompt", "to", "subject", "body"}` as JSON on stdin (private text,
+    /// so never argv) and prints `{"subject", "body"}`.
+    ///
+    /// A quarantined pass: no tools, no history, nothing read from the
+    /// mailbox or the graph. Nothing is staged — the owner reviews the words
+    /// in the form and stages them with `compose`.
+    Write,
     /// Drop a thread from the queue without acting on it.
     Dismiss {
         thread_id: String,
@@ -410,6 +419,7 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
             account,
             cc,
         } => compose(&to, &subject, &body, account.as_deref(), cc.as_deref()),
+        Cmd::Write => write(global).await,
         Cmd::Classify {
             account,
             limit,
@@ -894,6 +904,18 @@ fn split_json_note(content: &str) -> (Option<String>, Option<String>) {
 /// release path knows how to execute, and config reading as though sends
 /// were reviewed while one slipped past is the exact shape the startup
 /// warning exists for.
+/// An address list as it goes on the wire: pieces trimmed, empty ones dropped.
+/// Gmail's raw path writes `To:` verbatim, so `"a@x.org, "` — what picking a
+/// suggestion leaves, or a stray comma typed by hand — would ship as a header
+/// RFC 5322 does not allow (found in review of #931).
+fn address_list(raw: &str) -> String {
+    raw.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 fn compose(
     to: &str,
     subject: &str,
@@ -901,6 +923,12 @@ fn compose(
     account: Option<&str>,
     cc: Option<&str>,
 ) -> Result<()> {
+    let to = address_list(to);
+    if to.is_empty() {
+        bail!("who is it to? the To line has no address");
+    }
+    let cc = cc.map(address_list).filter(|c| !c.is_empty());
+    let cc = cc.as_deref();
     let cwd = std::env::current_dir().context("cannot determine the working directory")?;
     let cfg = mecha_core::config::Config::load(&cwd)?;
     let Some(tool_name) = cfg
@@ -943,6 +971,52 @@ fn compose(
         "staged {} — review and send with `mecha outbox` (or the phone's Outbox)",
         item.id
     );
+    Ok(())
+}
+
+async fn write(global: &GlobalOpts) -> Result<()> {
+    use mecha_core::mail_write;
+    use std::io::Read;
+    let mut raw = String::new();
+    std::io::stdin()
+        .read_to_string(&mut raw)
+        .context("reading the ask from stdin")?;
+    let ask: mail_write::WriteAsk = serde_json::from_str(&raw)
+        .context("the ask on stdin is not {prompt, to, subject, body}")?;
+    let cwd = std::env::current_dir()?;
+    let cfg = mecha_core::config::Config::load(&cwd)?;
+    // The pass has no clock; the instruction says "by Friday". The weekday
+    // rides along because that is what a relative date is counted from.
+    let today = match cfg.agent.timezone() {
+        Some(tz) => chrono::Utc::now()
+            .with_timezone(&tz)
+            .format("%A, %Y-%m-%d")
+            .to_string(),
+        None => chrono::Local::now().format("%A, %Y-%m-%d").to_string(),
+    };
+    let question = mail_write::question(&ask, &today)?;
+
+    // A provider and nothing else, as the corrections reflector builds one.
+    let (provider_name, provider_cfg) = cfg.provider(global.provider.as_deref())?;
+    let provider = mecha_core::provider::build(provider_cfg)?;
+    let model = global
+        .model
+        .clone()
+        .or_else(|| provider_cfg.model.clone())
+        .unwrap_or_else(|| provider.default_model().to_string());
+    eprintln!("writing with {model} ({provider_name})");
+
+    let request = mecha_core::quarantine::QuarantinedPass::new(&model, mail_write::MAX_TOKENS)
+        .system(mail_write::frame())
+        .response_schema(provider.structured_output().then(mail_write::schema))
+        .ask(question);
+    let resp = provider.complete(&request, None).await?;
+    // The envelope before the content: a refusal is a 200 with a stop reason.
+    if matches!(resp.stop_reason, mecha_core::message::StopReason::Refusal) {
+        bail!("the model declined to write this");
+    }
+    let written = mail_write::parse(&resp.message.text())?;
+    println!("{}", serde_json::to_string(&written)?);
     Ok(())
 }
 
@@ -3230,6 +3304,18 @@ fn finish_triage(
         .mark(account, thread_id, action, mecha_core::mail_triage::ACTED)
         .with_context(|| format!("{frame} — could not record completion"))?;
     Ok(format!("{completed} {short} — {}", outcome.message))
+}
+
+#[cfg(test)]
+mod address_list_tests {
+    use super::address_list;
+
+    #[test]
+    fn a_trailing_separator_never_reaches_the_header() {
+        assert_eq!(address_list("nadia@example.edu, "), "nadia@example.edu");
+        assert_eq!(address_list(" a@x.org ,, b@y.org , "), "a@x.org, b@y.org");
+        assert_eq!(address_list(" , "), "");
+    }
 }
 
 #[cfg(test)]

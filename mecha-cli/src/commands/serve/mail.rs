@@ -181,6 +181,111 @@ pub async fn compose(State(state): St, Json(b): Json<ComposeBody>) -> Response {
     verb_now_named(&state, &argv).await
 }
 
+/// POST /api/mail/write — propose a subject and body from the owner's
+/// instruction, for the compose form to fill in. Relays `mecha mail write`
+/// (a quarantined pass: no tools, no history, no mailbox or graph read) with
+/// the ask on stdin, since it is the owner's private text. Nothing is staged:
+/// the words go back into the form, and *Stage it* is still the owner's.
+pub async fn write(
+    State(state): St,
+    Json(ask): Json<mecha_core::mail_write::WriteAsk>,
+) -> Response {
+    if ask.prompt.trim().is_empty() {
+        return (StatusCode::BAD_REQUEST, "say what the email should say\n").into_response();
+    }
+    let input = match serde_json::to_string(&ask) {
+        Ok(s) => s,
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}\n")).into_response(),
+    };
+    // A local model writing a short email: well under a minute when warm,
+    // longer behind a cold load or a queue, so the budget is generous.
+    match super::review::self_json_input_within(&state, &["mail", "write"], 180, Some(&input)).await
+    {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => (StatusCode::BAD_GATEWAY, format!("{e:#}\n")).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct ContactsQuery {
+    pub q: String,
+}
+
+/// The longest prefix a recipient box sends. Anything longer is not someone
+/// starting to type a name.
+const CONTACTS_QUERY_MAX: usize = 120;
+
+/// GET /api/mail/contacts?q= — address-book suggestions for a recipient
+/// field: `mecha-graph contacts`, names and addresses only (never a fact or
+/// an episode), ranked by how much the owner corresponds with each. Spawned
+/// directly rather than through `mecha kg`'s MCP client, which is the
+/// model's surface and a second process: this answers per keystroke.
+pub async fn contacts(Query(q): Query<ContactsQuery>) -> Response {
+    let q = q.q.trim();
+    if q.is_empty() || q.chars().count() > CONTACTS_QUERY_MAX {
+        return Json(serde_json::json!([])).into_response();
+    }
+    // One rule for where the graph binary is (`review::graph_bin`), not a
+    // fourth copy of it.
+    let bin = crate::commands::review::graph_bin();
+    let mut cmd = tokio::process::Command::new(&bin);
+    if let Some(dir) = super::child_cwd() {
+        cmd.current_dir(dir);
+    }
+    // `--` so a prefix that starts with a dash is a query, not a flag.
+    cmd.args(["contacts", "--limit", "8", "--json", "--", q]);
+    match super::review::json_child_within(cmd, 10, None).await {
+        Ok(v) => contacts_reply(v),
+        // The repo's other graph callers answer a missing binary this way
+        // (`proposals.rs::run`), and 503 is what the page reads as "stop asking".
+        Err(e)
+            if e.downcast_ref::<std::io::Error>()
+                .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!(
+                    "`{bin}` not found — install mecha-graph, or set MECHA_GRAPH_BIN to its path\n"
+                ),
+            )
+                .into_response()
+        }
+        Err(e) => (StatusCode::BAD_GATEWAY, format!("{bin}: {e:#}\n")).into_response(),
+    }
+}
+
+/// One suggestion as the page reads it — and only that: the graph's row
+/// carries a node id and timestamps the recipient box has no use for.
+#[derive(Deserialize, Serialize)]
+struct ContactRow {
+    /// A graph person can be nameless (`kg.rs` and `mail_triage::contacts`
+    /// both allow it): one such row must not 502 the whole list and latch
+    /// suggestions off (found in review of #931). The address stays required
+    /// — it is what a suggestion is for, and the renamed-key test pins it.
+    #[serde(default, deserialize_with = "null_as_empty")]
+    name: String,
+    email: String,
+}
+
+/// `null` and absent both read as an empty name.
+fn null_as_empty<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.unwrap_or_default())
+}
+
+/// The child's rows, typed. A renamed key in `mecha-graph contacts` must be
+/// a visible 502 here, not rows the page drops one by one into "no
+/// suggestions, ever" (found in review of #931).
+fn contacts_reply(v: serde_json::Value) -> Response {
+    match serde_json::from_value::<Vec<ContactRow>>(v) {
+        Ok(rows) => Json(rows).into_response(),
+        Err(e) => (
+            StatusCode::BAD_GATEWAY,
+            format!("`mecha-graph contacts` answered in a shape this server does not read: {e}\n"),
+        )
+            .into_response(),
+    }
+}
+
 #[derive(Deserialize)]
 pub struct ReadQuery {
     pub thread: String,
@@ -383,6 +488,56 @@ pub(super) async fn self_text(state: &super::WebState, args: &[&str]) -> anyhow:
 
 #[cfg(test)]
 mod tests {
+    use axum::http::StatusCode;
+
+    async fn body_of(r: axum::response::Response) -> (StatusCode, String) {
+        let status = r.status();
+        let bytes = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
+        (status, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// A contact with no name is one row with an empty name, never a 502.
+    #[tokio::test]
+    async fn a_nameless_contact_does_not_sink_the_list() {
+        let v = serde_json::json!([
+            {"name": null, "email": "a@example.org"},
+            {"email": "b@example.org"},
+            {"name": "Nadia Petrova", "email": "nadia@example.edu"}
+        ]);
+        let (status, body) = body_of(super::contacts_reply(v)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let got: Vec<serde_json::Value> = serde_json::from_str(&body).unwrap();
+        assert_eq!(got.len(), 3);
+        assert_eq!(got[0]["name"], "");
+    }
+
+    /// The graph's rows reach the page as name and address only; anything
+    /// else in the row (a node id, timestamps) stays on this side.
+    #[tokio::test]
+    async fn contacts_rows_are_narrowed_to_name_and_address() {
+        let v = serde_json::json!([{
+            "node_id": "person-1", "node_type": "person", "name": "Nadia Petrova",
+            "email": "nadia@example.edu", "interaction_count": 3,
+            "last_email_at": null, "last_seen_at": null
+        }]);
+        let (status, body) = body_of(super::contacts_reply(v)).await;
+        assert_eq!(status, StatusCode::OK);
+        let got: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(
+            got,
+            serde_json::json!([{"name": "Nadia Petrova", "email": "nadia@example.edu"}])
+        );
+    }
+
+    /// A renamed key is a visible 502, never rows the page silently drops.
+    #[tokio::test]
+    async fn a_contacts_shape_change_is_a_502_not_an_empty_list() {
+        let v = serde_json::json!([{"name": "Nadia Petrova", "address": "nadia@example.edu"}]);
+        let (status, body) = body_of(super::contacts_reply(v)).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
+        assert!(body.contains("mecha-graph contacts"), "{body}");
+    }
+
     /// The verb set is closed: the strings `act` will pass to the CLI, and
     /// nothing else. A new verb is added here *and* in the match, and a body
     /// naming anything outside it must be refused before an argv exists.

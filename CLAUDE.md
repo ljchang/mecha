@@ -158,6 +158,8 @@ provider/    Provider trait + anthropic.rs (raw HTTP) + openai.rs (compatible)
 quarantine.rs a one-shot with no tools and no history: the property in the type
 mail_triage.rs the front door's shape one directory over: a typed verdict per
              thread, out of a quarantined pass the privileged run never reads
+mail_write.rs a new email from the owner's instruction: a quarantined pass into the
+             compose form; it stages nothing
 tool/        Tool trait, Registry, Approver, builtin.rs
 tool/code.rs `code`: a model's program over read-only tool results, as text it may print and
              typed local passes; built last, its reach the run's registry ∩ read effects

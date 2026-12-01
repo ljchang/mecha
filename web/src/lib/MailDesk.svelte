@@ -6,6 +6,8 @@
   import { LANES, laneOf, sortRows, acceptVerb, keyOf, senderOf, sweepGroups, ageOf, tickedGroups, batchKeyVerb } from './mail-desk.js';
   import { MailQueue, HOLD_MS, VERB_PAST, VERB_LABEL, UNSEEN } from './mail-queue.svelte.js';
   import MailBody from './MailBody.svelte';
+  import RecipientInput from './RecipientInput.svelte';
+  import { recipientLine, addressList } from './recipients.js';
   import { features } from './features.svelte.js';
   import { isShown } from './features.js';
   import { offerRuleFrom } from './mail-rules-handoff.svelte.js';
@@ -62,6 +64,10 @@
   let cTo = $state('');
   let cSubject = $state('');
   let cBody = $state('');
+  let cNames = $state(new Map()); // address → the name it was picked by
+  let cPrompt = $state(''); // the owner's instruction for *Write it*
+  let writing = $state(false);
+  let writeNote = $state('');
   let toast = $state(null); // { text, undo }
   let toastTimer;
   let gPrefix = 0; // timestamp of a bare `g`, for `g s`
@@ -219,7 +225,7 @@
     if (a.required && !askText.trim()) return;
     const extra = {};
     if (askText.trim()) extra.text = askText.trim();
-    if (a.wantTo) extra.to = askTo.trim();
+    if (a.wantTo) extra.to = addressList(askTo);
     asking = null;
     run(a.verb, extra, a.rows);
   }
@@ -291,18 +297,46 @@
     if (id === 'inbox' && inbox === null) loadInbox();
   }
 
+  // *Write it*: the instruction (and any draft already in the boxes) to a
+  // quarantined pass that proposes a subject and body. The words land in the
+  // form for the owner to read and edit; nothing stages until *Stage it*.
+  async function writeDraft() {
+    if (!cPrompt.trim() || writing) return;
+    writing = true;
+    writeNote = '';
+    try {
+      const res = await fetch('/api/mail/write', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ prompt: cPrompt.trim(), to: recipientLine(cTo, cNames), subject: cSubject, body: cBody }),
+      });
+      const text = await res.text();
+      if (!res.ok) throw new Error(text.trim() || `HTTP ${res.status}`);
+      const w = JSON.parse(text);
+      if (w.subject) cSubject = w.subject;
+      cBody = w.body;
+      cPrompt = '';
+      writeNote = 'Written — read it over and edit before staging.';
+    } catch (e) {
+      writeNote = `Could not write it: ${String(e?.message ?? e)}`;
+    } finally {
+      writing = false;
+    }
+  }
+
   async function stageCompose() {
     if (!cTo.trim() || !cSubject.trim() || !cBody.trim()) return;
     try {
       const res = await fetch('/api/mail/compose', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ to: cTo.trim(), subject: cSubject.trim(), body: cBody, account: null }),
+        body: JSON.stringify({ to: addressList(cTo), subject: cSubject.trim(), body: cBody, account: null }),
       });
       const text = await res.text();
       if (!res.ok) throw new Error(text.trim());
       composing = false;
-      cTo = cSubject = cBody = '';
+      cTo = cSubject = cBody = cPrompt = writeNote = '';
+      cNames = new Map();
       say('Staged — review it in the Outbox before it sends');
     } catch (e) {
       q.error = String(e?.message ?? e);
@@ -478,7 +512,8 @@
       case 'J': move(1, true); break;
       case 'K': move(-1, true); break;
       case 'Enter': accept(); break;
-      case 'e': run('archive'); break;
+      // `a` is the owner's archive key; `e` (Gmail's) still works.
+      case 'a': case 'e': run('archive'); break;
       case 'd': run('dismiss'); break;
       case 't': run('task'); break;
       case 'r': ask('reply', 'Steer the reply (optional) — Enter to draft', 'decline politely; ask for the deadline'); break;
@@ -645,7 +680,7 @@
             </p>
             <div class="bulkgrid">
               <button class="bulkbtn primary" onclick={() => run('archive')}>
-                <span class="bl">Archive {targets.length}</span><span class="bs">Out of the inbox, nobody notified</span><kbd>e</kbd>
+                <span class="bl">Archive {targets.length}</span><span class="bs">Out of the inbox, nobody notified</span><kbd>a</kbd>
               </button>
               <button class="bulkbtn" disabled={!Object.keys(bulkAccept).length} onclick={accept}>
                 <span class="bl">Accept suggestions</span>
@@ -717,7 +752,7 @@
             <form class="askbar" onsubmit={(e) => { e.preventDefault(); submitAsk(); }}>
               <div class="asklabel">{asking.label} · {asking.rows.length > 1 ? `${asking.rows.length} threads` : (asking.rows[0].subject || asking.rows[0].summary)}</div>
               {#if asking.wantTo}
-                <input bind:this={askEl} bind:value={askTo} placeholder="name@example.edu, …" aria-label="Forward to" />
+                <RecipientInput bind:inputEl={askEl} bind:value={askTo} placeholder="name or address, …" label="Forward to" above />
                 <input bind:value={askText} placeholder={asking.placeholder} aria-label="Covering note" />
               {:else}
                 <input bind:this={askEl} bind:value={askText} placeholder={asking.placeholder} aria-label={asking.label} />
@@ -734,7 +769,7 @@
           {:else}
             <div class="actions">
               <button onclick={accept} disabled={!acceptVerb(cur) && targets.length < 2}><kbd>⏎</kbd>{acceptVerb(cur) ? VERB_LABEL[acceptVerb(cur)] : 'Accept'}</button>
-              <button onclick={() => run('archive')}><kbd>e</kbd>Archive</button>
+              <button onclick={() => run('archive')}><kbd>a</kbd>Archive</button>
               <button onclick={() => ask('reply', 'Steer the reply (optional) — Enter to draft', 'decline politely; ask for the deadline')}><kbd>r</kbd>Reply</button>
               <button onclick={() => run('task')}><kbd>t</kbd>Task</button>
               <button onclick={() => run('schedule')} title="Adds the thread's date and time to your calendar as a private hold, made directly; name people with ⇧S and it drafts an invitation for review instead"><kbd>s</kbd>Add to calendar</button>
@@ -822,7 +857,7 @@
           <p><kbd>/</kbd> filter · <kbd>g</kbd> <kbd>s</kbd> sweep · <kbd>g</kbd> <kbd>i</kbd> plain inbox</p></div>
         <div><div class="kicker">Decide</div>
           <p><kbd>⏎</kbd> accept the suggestion</p>
-          <p><kbd>e</kbd> archive · <kbd>d</kbd> dismiss</p>
+          <p><kbd>a</kbd> archive (<kbd>e</kbd> too) · <kbd>d</kbd> dismiss</p>
           <p><kbd>p</kbd> park until someone replies</p>
           <p><kbd>t</kbd> make a task on the board</p>
           <p><kbd>⇧E</kbd> <kbd>⇧D</kbd> <kbd>⇧T</kbd> also work — and <kbd>⌘E</kbd> <kbd>⌘D</kbd> once more than one thread is selected</p></div>
@@ -844,13 +879,26 @@
     <div class="scrim" onclick={() => (composing = false)} aria-hidden="true"></div>
     <form class="compose" onsubmit={(e) => { e.preventDefault(); stageCompose(); }}>
       <h2>New email</h2>
-      <label>To<input bind:value={cTo} placeholder="name@example.edu" /></label>
-      <label>Subject<input bind:value={cSubject} /></label>
-      <label>Body<textarea bind:value={cBody} rows="10"></textarea></label>
+      <label>To<RecipientInput bind:value={cTo} bind:names={cNames} placeholder="start typing a name or address" /></label>
+      <div class="writerow">
+        <input
+          bind:value={cPrompt}
+          placeholder={cBody.trim() ? 'Revise it — e.g. shorter, warmer, add the Thursday date' : 'Or describe it — e.g. ask Nadia for the slides by Friday'}
+          aria-label="Describe the email for mecha to write"
+          disabled={writing}
+          onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); writeDraft(); } }}
+        />
+        <button class="ghost" type="button" disabled={!cPrompt.trim() || writing} onclick={writeDraft}>
+          {writing ? 'Writing…' : cBody.trim() ? 'Revise' : 'Write it'}
+        </button>
+      </div>
+      {#if writeNote}<p class="writenote">{writeNote}</p>{/if}
+      <label>Subject<input bind:value={cSubject} disabled={writing} /></label>
+      <label>Body<textarea bind:value={cBody} rows="10" disabled={writing}></textarea></label>
       <div class="composebar">
         <span class="grow">Staged in the outbox for review — nothing sends from here.</span>
         <button class="ghost" type="button" onclick={() => (composing = false)}>Cancel</button>
-        <button class="primary" type="submit" disabled={!cTo.trim() || !cSubject.trim() || !cBody.trim()}>Stage it</button>
+        <button class="primary" type="submit" disabled={writing || !cTo.trim() || !cSubject.trim() || !cBody.trim()}>Stage it</button>
       </div>
     </form>
   {/if}
@@ -981,8 +1029,8 @@
   .actions button { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border: 1px solid #2a2a38; border-radius: var(--radius-chip); background: var(--surface); font-size: 13px; }
   .actions button:hover:not(:disabled) { border-color: var(--accent-700); }
   .asklabel { width: 100%; font-size: 13px; color: var(--accent-300); }
-  .askbar input { flex: 1; min-width: 200px; height: 34px; box-sizing: border-box; padding: 0 10px; border: 1px solid #2a2a38; border-radius: var(--radius-chip); background: var(--void); color: var(--text); font: inherit; font-size: 13px; }
-  .askbar input:focus { outline: none; border-color: var(--accent-500); }
+  .askbar :global(input) { flex: 1; min-width: 200px; height: 34px; box-sizing: border-box; padding: 0 10px; border: 1px solid #2a2a38; border-radius: var(--radius-chip); background: var(--void); color: var(--text); font: inherit; font-size: 13px; }
+  .askbar :global(input:focus) { outline: none; border-color: var(--accent-500); }
 
   .bar { height: 36px; flex-shrink: 0; box-sizing: border-box; padding: 0 20px; display: flex; align-items: center; gap: 18px; border-top: 1px solid #2a2a38; font-size: 12px; color: var(--text-muted); }
   .bar kbd { border: 0; padding: 0 2px; }
@@ -1014,7 +1062,10 @@
   .helpgrid p { margin: 6px 0 0; font-size: 13px; color: #c9c9d3; }
   .helpnote { margin: 0; font-size: 12px; line-height: 1.5; color: var(--text-muted); }
   .compose label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--text-muted); }
-  .compose input, .compose textarea { box-sizing: border-box; padding: 8px 10px; border: 1px solid #2a2a38; border-radius: var(--radius-chip); background: var(--void); color: var(--text); font: inherit; font-size: 14px; }
+  .compose :global(input), .compose textarea { box-sizing: border-box; padding: 8px 10px; border: 1px solid #2a2a38; border-radius: var(--radius-chip); background: var(--void); color: var(--text); font: inherit; font-size: 14px; }
   .compose textarea { resize: vertical; }
+  .writerow { display: flex; gap: 8px; }
+  .writerow input { flex: 1; min-width: 0; border-style: dashed; }
+  .writenote { margin: -8px 0 0; font-size: 12px; color: var(--text-muted); }
   .composebar { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--text-muted); }
 </style>

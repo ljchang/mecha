@@ -834,7 +834,7 @@ pub(super) async fn self_json_input_within(
     json_child_within(cmd, secs, input).await
 }
 
-async fn json_child_within(
+pub(super) async fn json_child_within(
     mut cmd: tokio::process::Command,
     secs: u64,
     input: Option<&str>,

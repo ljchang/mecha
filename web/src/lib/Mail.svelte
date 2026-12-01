@@ -6,6 +6,8 @@
   import { LANES, sortRows, acceptVerb, keyOf, senderOf, sweepGroups, ageOf, tickedGroups } from './mail-desk.js';
   import { MailQueue, HOLD_MS, VERB_PAST, VERB_LABEL, UNSEEN } from './mail-queue.svelte.js';
   import MailBody from './MailBody.svelte';
+  import RecipientInput from './RecipientInput.svelte';
+  import { recipientLine, addressList } from './recipients.js';
   import { features } from './features.svelte.js';
   import { isShown } from './features.js';
   import { offerRuleFrom } from './mail-rules-handoff.svelte.js';
@@ -53,6 +55,10 @@
   let cTo = $state('');
   let cSubject = $state('');
   let cBody = $state('');
+  let cNames = $state(new Map());
+  let cPrompt = $state('');
+  let writing = $state(false);
+  let writeNote = $state('');
   let cAccount = $state('');
   let busy = $state(false);
   let toast = $state(null); // { text, undo }
@@ -153,7 +159,7 @@
     if (a.required && !askText.trim()) return;
     const extra = {};
     if (askText.trim()) extra.text = askText.trim();
-    if (a.wantTo) extra.to = askTo.trim();
+    if (a.wantTo) extra.to = addressList(askTo);
     asking = null;
     run(a.verb, a.rows, extra);
   }
@@ -164,6 +170,32 @@
     run('spam', [row]);
   }
 
+  // *Write it*, as on the desk (MailDesk.svelte's `writeDraft`): words into
+  // the form, nothing staged.
+  async function writeDraft() {
+    if (!cPrompt.trim() || writing) return;
+    writing = true;
+    writeNote = '';
+    try {
+      const res = await fetch('/api/mail/write', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ prompt: cPrompt.trim(), to: recipientLine(cTo, cNames), subject: cSubject, body: cBody }),
+      });
+      const text = await res.text();
+      if (!res.ok) throw new Error(text.trim() || `HTTP ${res.status}`);
+      const w = JSON.parse(text);
+      if (w.subject) cSubject = w.subject;
+      cBody = w.body;
+      cPrompt = '';
+      writeNote = 'Written — read it over and edit before staging.';
+    } catch (e) {
+      writeNote = `Could not write it: ${String(e?.message ?? e)}`;
+    } finally {
+      writing = false;
+    }
+  }
+
   async function stageCompose() {
     if (!cTo.trim() || !cSubject.trim() || !cBody.trim()) return;
     busy = true;
@@ -171,12 +203,13 @@
       const res = await fetch('/api/mail/compose', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ to: cTo.trim(), subject: cSubject.trim(), body: cBody, account: cAccount.trim() || null }),
+        body: JSON.stringify({ to: addressList(cTo), subject: cSubject.trim(), body: cBody, account: cAccount.trim() || null }),
       });
       const text = await res.text();
       if (!res.ok) throw new Error(text.trim());
       composing = false;
-      cTo = cSubject = cBody = cAccount = '';
+      cTo = cSubject = cBody = cAccount = cPrompt = writeNote = '';
+      cNames = new Map();
       say('Staged — review it in the Outbox before it sends');
       q.error = null;
     } catch (e) {
@@ -505,13 +538,25 @@
     <div class="sheet">
       <div class="sheet-grip"></div>
       <div class="sheet-text">New email — stages for review, never sends from here</div>
-      <input class="editline" bind:value={cTo} placeholder="to: who@example.edu" />
-      <input class="editline" bind:value={cSubject} placeholder="subject" />
+      <RecipientInput bind:value={cTo} bind:names={cNames} inputClass="editline" placeholder="to: a name or address" />
+      <div class="writerow">
+        <input
+          class="editline"
+          bind:value={cPrompt}
+          placeholder={cBody.trim() ? 'revise it: shorter, warmer…' : 'or describe it for mecha to write'}
+          aria-label="Describe the email for mecha to write"
+          disabled={writing}
+          onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); writeDraft(); } }}
+        />
+        <button class="btn" disabled={!cPrompt.trim() || writing} onclick={writeDraft}>{writing ? 'Writing…' : cBody.trim() ? 'Revise' : 'Write it'}</button>
+      </div>
+      {#if writeNote}<div class="sheet-sub">{writeNote}</div>{/if}
+      <input class="editline" bind:value={cSubject} disabled={writing} placeholder="subject" />
       <input class="editline" bind:value={cAccount} placeholder="from account (blank = default)" />
-      <textarea class="editbox" rows="5" bind:value={cBody} placeholder="the email, in your words (markdown ok)"></textarea>
+      <textarea class="editbox" rows="5" bind:value={cBody} disabled={writing} placeholder="the email, in your words (markdown ok)"></textarea>
       <div class="btnrow">
         <button class="btn" onclick={() => (composing = false)}>Back</button>
-        <button class="btn primary" disabled={busy || !cTo.trim() || !cSubject.trim() || !cBody.trim()} onclick={stageCompose}>Stage it</button>
+        <button class="btn primary" disabled={busy || writing || !cTo.trim() || !cSubject.trim() || !cBody.trim()} onclick={stageCompose}>Stage it</button>
       </div>
     </div>
   {/if}
@@ -536,7 +581,7 @@
       <div class="sheet-text">{asking.label}</div>
       <div class="sheet-sub">{asking.rows[0].subject || asking.rows[0].summary}</div>
       {#if asking.wantTo}
-        <input class="editline" bind:value={askTo} placeholder="who@example.edu, other@example.com" />
+        <RecipientInput bind:value={askTo} inputClass="editline" label="Forward to" placeholder="names or addresses" />
       {/if}
       <textarea class="editbox" rows="3" bind:value={askText} placeholder={asking.placeholder}></textarea>
       <div class="btnrow">
@@ -661,7 +706,12 @@
   .btn.primary { background: var(--accent-400); color: var(--void); font-weight: 500; border: none; }
   .btn:disabled { opacity: 0.5; cursor: default; }
   .editbox { width: 100%; background: var(--surface); border: 1px solid var(--accent-700); border-radius: var(--radius); color: var(--text); font-family: var(--sans); font-size: 15px; line-height: 1.5; padding: 12px 14px; resize: vertical; box-sizing: border-box; }
-  .editline { width: 100%; background: var(--surface); border: 1px solid var(--accent-700); border-radius: var(--radius); color: var(--text); font-family: var(--mono); font-size: 13px; padding: 12px 14px; box-sizing: border-box; }
+  .writerow { display: flex; gap: 8px; align-items: stretch; }
+  .sheet :global(.editline), .editline { width: 100%; background: var(--surface); border: 1px solid var(--accent-700); border-radius: var(--radius); color: var(--text); font-family: var(--mono); font-size: 13px; padding: 12px 14px; box-sizing: border-box; }
+  /* After the rule above, which sets `border` (a shorthand that resets the
+     style) at equal specificity: the later rule wins, so this one comes
+     second or the dashed cue is lost (found in review of #931). */
+  .writerow .editline { flex: 1; min-width: 0; border-style: dashed; }
   /* Above the scrim (5) and the fab (4), matching Tasks/Frontdoor — at
      z auto the scrim paints over the sheet and swallows every tap. */
   .sheet { position: absolute; left: 0; right: 0; bottom: 0; background: var(--bg); border-top: 1px solid var(--accent-500); border-radius: 16px 16px 0 0; padding: 14px var(--gutter) 28px; display: flex; flex-direction: column; gap: 12px; z-index: 6; }

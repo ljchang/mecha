@@ -1131,6 +1131,18 @@ fn api() -> gate::Owned {
             Owner::Of(Feature::Mail),
             axum::routing::post(mail::compose),
         )
+        .at(
+            "/api/mail/write",
+            Owner::Of(Feature::Mail),
+            axum::routing::post(mail::write),
+        )
+        // The address book is the graph's: off with it, and the compose
+        // window just offers no suggestions.
+        .at(
+            "/api/mail/contacts",
+            Owner::Of(Feature::Graph),
+            get(mail::contacts),
+        )
         .at("/api/mail/read", Owner::Of(Feature::Mail), get(mail::read))
         .at(
             "/api/mail/act",
@@ -2588,6 +2600,8 @@ mod tests {
         // each refused before its handler runs.
         for (method, uri, id) in [
             ("POST", "/api/mail/compose", "mail"),
+            ("POST", "/api/mail/write", "mail"),
+            ("GET", "/api/mail/contacts?q=a", "graph"),
             ("GET", "/api/mail/rules", "mail_rules"),
             ("POST", "/api/mail/rules/add", "mail_rules"),
             ("POST", "/api/mail/rules/notice/edit", "mail_rules"),
