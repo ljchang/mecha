@@ -308,6 +308,10 @@
     const at = new Map(moves.map((m) => [m.task, m.position]));
     // Shown at once: the board answers in a moment, the hand has moved on.
     for (const t of data?.items ?? []) if (at.has(t.id)) t.position = at.get(t.id);
+    // The sort the owner was on, restored if this save is refused: a failed
+    // first drag must not leave the view on "My order" with nothing stored
+    // under it (found in review of #935).
+    const sortBefore = taskSort.by;
     taskSort.by = 'mine';
     cursor = order.findIndex((t) => t.id === id);
     ordering += 1;
@@ -347,6 +351,7 @@
       // Reload first, then say why: `load` clears `error` on success, so the
       // refusal set before it never painted (found in review of #935).
       const why = `The new order was not saved: ${String(e?.message ?? e)}`;
+      taskSort.by = sortBefore;
       await load();
       error = why;
     }
