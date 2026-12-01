@@ -13,7 +13,7 @@
   import Review from './Review.svelte';
   import Outbox from './Outbox.svelte';
   import { features } from './features.svelte.js';
-  import { isShown, refuses, opens } from './features.js';
+  import { isShown, refuses, opens, featureFor } from './features.js';
   import { workTab, reviewChip, REVIEW_CHIPS } from './work-tabs.js';
 
   let { view, sub = null, navigate = () => {} } = $props();
@@ -25,8 +25,10 @@
   // own rule).
   const boardOn = $derived(isShown(features.rows, 'tasks'));
   const chips = $derived(
-    REVIEW_CHIPS.filter(([, route, feature]) => {
-      if (route.startsWith('tasks/')) return opens(features.rows, 'tasks', route.split('/')[1]);
+    REVIEW_CHIPS.filter(([, route]) => {
+      const [v, s] = route.split('/');
+      if (v === 'tasks') return opens(features.rows, v, s);
+      const feature = featureFor(features.rows, v, s);
       return !feature || isShown(features.rows, feature) || (reviewChip(view, sub) === route && !refuses(features.rows, feature));
     }),
   );

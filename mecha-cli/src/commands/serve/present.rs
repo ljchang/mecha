@@ -391,7 +391,7 @@ impl Asker for WebAsker {
         // **A turn with nobody present parks at once** — a woken follow-up's
         // (`ASSISTANT-FOLLOW-THROUGH-DESIGN.md` §Unattended runs ask). Its
         // card would hold the turn's seat for ten minutes in front of nobody
-        // and then decline; parked, the question waits in Tasks → Waiting
+        // and then decline; parked, the question waits in Tasks → Review
         // and the run ends. Before any routing, so no card is ever shown for
         // it, whoever happens to have the page open.
         if let Some(park) = &ctx.parks_questions {

@@ -27,13 +27,18 @@ export function workTab(view, sub) {
   return REVIEW_TASK_SUBS.includes(sub) ? 'review' : 'todo';
 }
 
-/** The Review chips, in order: [label, route, feature or null]. */
+/**
+ * The Review chips, in order: [label, route]. Which feature a chip needs is
+ * read from `features.js` (`featureFor`, its `PANE_FEATURE` table) and never
+ * written here: a feature id spelled out in a second place escapes the Rust
+ * guard that checks every id the web app names (found in review of #934).
+ */
 export const REVIEW_CHIPS = [
-  ['Agent jobs', 'tasks/jobs', null],
-  ['Graph queue', 'review/graph', 'graph'],
-  ['Front door', 'review/frontdoor', 'frontdoor'],
-  ['Proposals', 'review/harness', null],
-  ['Running now', 'tasks/background', null],
+  ['Agent jobs', 'tasks/jobs'],
+  ['Graph queue', 'review/graph'],
+  ['Front door', 'review/frontdoor'],
+  ['Proposals', 'review/harness'],
+  ['Running now', 'tasks/background'],
 ];
 
 /** The proposal stores, which all live under the one Proposals chip. */

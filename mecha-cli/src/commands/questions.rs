@@ -116,7 +116,7 @@ fn list(all: bool) -> Result<()> {
         .iter()
         .any(|q| q.resume == mecha_core::questions::Resume::Chat)
     {
-        println!("{WEB_ONLY}: answer it in the web app (Tasks → Waiting) — it resumes in its chat");
+        println!("{WEB_ONLY}: answer it in the web app (Tasks → Review) — it resumes in its chat");
     }
     Ok(())
 }
@@ -185,7 +185,7 @@ fn show(id: &str) -> Result<()> {
     }
     println!("session  {}", q.session_id);
     if q.resume == mecha_core::questions::Resume::Chat {
-        println!("resumes  in its chat — answer it in the web app (Tasks → Waiting)");
+        println!("resumes  in its chat — answer it in the web app (Tasks → Review)");
     }
     if let Some(a) = &q.answer {
         println!(
@@ -239,7 +239,7 @@ async fn answer_and_resume(
     // the question is still open where it can be answered.
     if q.resume == mecha_core::questions::Resume::Chat {
         bail!(
-            "question {} resumes as a chat — answer it in the web app (Tasks → Waiting), where \
+            "question {} resumes as a chat — answer it in the web app (Tasks → Review), where \
              your answer continues the conversation as your own turn. Nothing was answered here.",
             short(&q.id)
         );

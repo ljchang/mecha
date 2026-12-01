@@ -4,7 +4,7 @@
 //! **A view, not a verb.** `GET /api/background` reads three things and
 //! changes none of them: the trigger ledger with its running markers, the
 //! woken follow-ups in the workflow store, and the machine's `mecha-*`
-//! systemd timers. Answering stays in Tasks → Waiting, stopping a delegated
+//! systemd timers. Answering stays in Tasks → Review, stopping a delegated
 //! run on its board card, dismissing on the workflow card — one door per
 //! act. The fourth kind of assistant run, a delegated task's, is drawn by
 //! the page from the board it already holds (`/api/tasks`' `run` summary),
@@ -131,7 +131,7 @@ pub(super) struct RunRow {
     /// The session id *Open chat* resumes (`#chat/<id>`) — never a chat key,
     /// which that route would look up as a session and 404 (review of #904).
     pub session: Option<String>,
-    /// The parked question, for a `waiting` row's link to Tasks → Waiting.
+    /// The parked question, for a `waiting` row's link to Tasks → Review.
     pub question: Option<String>,
     /// What had entered the run's conversation. `None` is not recorded,
     /// which the page shows as unknown, never as clean.
