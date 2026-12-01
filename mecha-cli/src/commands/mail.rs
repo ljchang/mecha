@@ -252,8 +252,9 @@ pub enum Cmd {
     /// the owner's own sent replies and drafts in the thread too, matching
     /// Gmail's `threads.trash` and mecha-mail's `trash_thread` (found in
     /// review of #933). Resolved as leniently as archive. There is no
-    /// permanent delete: neither scope mecha-mail holds can do one, and this
-    /// verb does not ask for it.
+    /// permanent delete here: this verb only ever moves to Trash. (mecha-mail's
+    /// one mail delete removes a draft it created itself, on Outlook; it never
+    /// reaches a thread.)
     Trash {
         thread_id: String,
         #[arg(long)]
