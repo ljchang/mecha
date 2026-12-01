@@ -293,13 +293,22 @@
   // and the circle goes through the same hold, so there is one way to close
   // a task. Leaving the page commits a held change; nothing is lost.
   let cursor = $state(0);
+  // A new list (another view, To do ↔ Review) starts the cursor at the top:
+  // the old index would point at an unrelated row, and the scroll effect
+  // cannot notice an index that did not change (found in review of #934).
+  $effect(() => {
+    filter;
+    cursor = 0;
+  });
   let heldTask = $state(null); // { id, name, status, timer }
   const cursorAt = $derived(Math.max(0, Math.min(cursor, tasks.length - 1)));
   function holdStatus(t, status) {
     // Not under a run still working it: closing its task would take the
     // board out from under the agent mid-turn (found in review of #934).
     // Stop the run first — the card's own *stop* — then rule on it.
-    if (working(t)) {
+    // A stalled run is already gone, and moving its task is the remedy the
+    // card names — so it is not refused (found in review of #934).
+    if (working(t) && !t.stalled) {
       closureNote = `${t.name}: mecha is still working on it — stop the run first, then mark it.`;
       return;
     }

@@ -45,11 +45,16 @@ const tasks = [
   { id: 'gone', status: 'dropped' },
   { id: 'finished', status: 'next', completed_at: '2026-09-01' },
   // Delegated: an agent job, which is Review's — not To do's, not the card's.
-  { id: 'job', status: 'next', session: 'ses-1' },
-  { id: 'ruled', status: 'done', session: 'ses-2' },
+  { id: 'job', status: 'waiting', waiting_on: 'mecha', session: 'ses-1' },
+  { id: 'ruled', status: 'done', session: 'ses-2', previously_waiting_on: ['mecha'] },
+  // A conversation opened about a to-do: a session, but never delegated.
+  { id: 'chatted', status: 'next', session: 'ses-3' },
 ];
-assert.deepEqual(actionable(tasks).map((t) => t.id), ['n', 'late', 'new', 'finished']);
+assert.deepEqual(actionable(tasks).map((t) => t.id), ['n', 'late', 'new', 'finished', 'chatted']);
 assert.ok(isJob(tasks.find((t) => t.id === 'job')), 'a delegated open task is a job');
+assert.ok(!isJob(tasks.find((t) => t.id === 'chatted')), 'a to-do you only opened a conversation about stays a to-do');
+assert.ok(isJob({ status: 'waiting', waiting_on: 'Luke', session: 's', previously_waiting_on: ['mecha'] }), 'a run that finished and handed back is still a job');
+assert.ok(isJob({ status: 'waiting', waiting_on: 'mecha', session: 's', stalled: true }), 'a stalled run is a job');
 assert.ok(!isJob(tasks.find((t) => t.id === 'ruled')), 'a closed delegation is not a job: it is Done');
 assert.ok(!isJob(tasks.find((t) => t.id === 'n')), 'a task never delegated is a to-do');
 // Due-date order: soonest first, undated after, ties in board order.

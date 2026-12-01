@@ -11,7 +11,7 @@
 // card can show a dash, and never a zero it did not measure.
 
 import { laneOf, sortRows } from './mail-desk.js';
-import { CLOSED_STATUSES } from './background.js';
+import { CLOSED_STATUSES, AGENT } from './background.js';
 
 /** The threads in mail's "Needs you" lane, in the order the desk shows them. */
 export function needsYou(rows) {
@@ -35,13 +35,22 @@ export const isActionable = (t) => (t.status === 'next' || t.status === 'inbox')
 /**
  * **An agent job, not a to-do** (owner's ruling, 2026-12-01: To do holds
  * only your own tasks; Review holds what mecha needs a verdict on). A task
- * with a delegated run (`session`) that is not yet closed — in flight,
- * finished and waiting for your verdict, or stopped on a question. Derived
- * from the board, never from anything the run says about itself (D5), the
- * same source `stateOf` reads. Closing it — your verdict — returns it to the
- * board's Done, which is where a ruled-on delegation belongs.
+ * *delegated* to mecha and not yet closed: the agent holds it now (a run in
+ * flight), or held it before (`previously_waiting_on` — a run that finished
+ * or stopped on a question, waiting on your verdict), or the board says a
+ * run is gone (`stalled`). Derived from the board, never from anything a run
+ * says about itself (D5).
+ *
+ * **Not `session` alone.** Opening a conversation about a task sets
+ * `session` too, deliberately without moving the board — the card must not
+ * vanish from the view it was tapped in (`open_task_conversation`); keying on
+ * it moved every to-do you had chatted about into Review (found in review of
+ * #934). Closing a job — your verdict — returns it to the board's Done.
  */
-export const isJob = (t) => !!t?.session && !CLOSED_STATUSES.includes(t.status);
+export const isJob = (t) =>
+  !!t?.session &&
+  !CLOSED_STATUSES.includes(t.status) &&
+  (t.waiting_on === AGENT || (t.previously_waiting_on ?? []).includes(AGENT) || !!t.stalled);
 
 /**
  * Due-date order, To do's default: the soonest due first, undated after,
