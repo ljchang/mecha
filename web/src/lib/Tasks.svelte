@@ -1345,8 +1345,6 @@
         {@render questionCard(q, null, questionsFor(t).length)}
       {/each}
       </div>
-    {:else}
-      {#if data}<div class="empty">Nothing here.</div>{/if}
     {/each}
     {/if}
     <!-- Said of the board's own verbs; the workflows view's are not one tap
