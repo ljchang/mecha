@@ -225,7 +225,9 @@ pub async fn contacts(Query(q): Query<ContactsQuery>) -> Response {
     if q.is_empty() || q.chars().count() > CONTACTS_QUERY_MAX {
         return Json(serde_json::json!([])).into_response();
     }
-    let bin = std::env::var("MECHA_GRAPH_BIN").unwrap_or_else(|_| "mecha-graph".into());
+    // One rule for where the graph binary is (`review::graph_bin`), not a
+    // fourth copy of it.
+    let bin = crate::commands::review::graph_bin();
     let mut cmd = tokio::process::Command::new(&bin);
     if let Some(dir) = super::child_cwd() {
         cmd.current_dir(dir);

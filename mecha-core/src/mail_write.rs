@@ -48,6 +48,8 @@ pub fn frame() -> &'static str {
      instruction calls for and no longer. Do not invent facts, dates, numbers, \
      names or commitments the instruction does not give; where one is needed \
      and missing, leave a bracketed placeholder like [date] for them to fill. \
+     A relative date in the instruction (Friday, next week) is counted from \
+     the date given at the top of the request. \
      Greet the recipient by first name when the recipient line gives one. \
      No signature block and no name under the sign-off: their mail client adds it. \
      The body is plain text; Markdown only for a list the content really is. \
@@ -67,12 +69,18 @@ pub fn schema() -> serde_json::Value {
 }
 
 /// The one user turn. A draft already in the boxes is offered for revision.
-pub fn question(ask: &WriteAsk) -> Result<String> {
+///
+/// `today` is the owner's date in `[agent] timezone`, weekday included — the
+/// pass has no clock, the instruction will say "by Friday", and a date
+/// resolved in the wrong week is wrong in the way that reads as correct (the
+/// classifier's reason for the same line). An email to someone else is the
+/// worst artifact to get it wrong in (found in review of #931).
+pub fn question(ask: &WriteAsk, today: &str) -> Result<String> {
     let prompt = ask.prompt.trim();
     if prompt.is_empty() {
         bail!("say what the email should say");
     }
-    let mut q = String::new();
+    let mut q = format!("Today is {today}.\n");
     let to = ask.to.trim();
     if !to.is_empty() {
         q.push_str(&format!("Recipient: {to}\n"));
@@ -125,6 +133,14 @@ pub fn parse(text: &str) -> Result<Written> {
 mod tests {
     use super::*;
 
+    const TODAY: &str = "Tuesday, 2026-12-01";
+
+    #[test]
+    fn the_question_opens_with_the_date() {
+        let q = question(&ask("ask for the slides by Friday"), TODAY).unwrap();
+        assert!(q.starts_with("Today is Tuesday, 2026-12-01.\n"), "{q}");
+    }
+
     fn ask(prompt: &str) -> WriteAsk {
         WriteAsk {
             prompt: prompt.into(),
@@ -134,17 +150,20 @@ mod tests {
 
     #[test]
     fn an_empty_instruction_is_refused() {
-        assert!(question(&ask("  ")).is_err());
+        assert!(question(&ask("  "), TODAY).is_err());
     }
 
     #[test]
     fn the_question_carries_recipient_draft_and_instruction_in_order() {
-        let q = question(&WriteAsk {
-            prompt: "trim the middle paragraph".into(),
-            to: "Nadia Petrova <nadia@example.edu>".into(),
-            subject: "Thursday".into(),
-            body: "Hi Nadia, a long note.".into(),
-        })
+        let q = question(
+            &WriteAsk {
+                prompt: "trim the middle paragraph".into(),
+                to: "Nadia Petrova <nadia@example.edu>".into(),
+                subject: "Thursday".into(),
+                body: "Hi Nadia, a long note.".into(),
+            },
+            TODAY,
+        )
         .unwrap();
         let (r, d, i) = (
             q.find("Recipient: Nadia").unwrap(),
@@ -156,7 +175,7 @@ mod tests {
 
     #[test]
     fn no_draft_means_no_revision_block() {
-        let q = question(&ask("ask for the slides")).unwrap();
+        let q = question(&ask("ask for the slides"), TODAY).unwrap();
         assert!(!q.contains("draft so far"), "{q}");
     }
 

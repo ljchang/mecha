@@ -965,11 +965,20 @@ async fn write(global: &GlobalOpts) -> Result<()> {
         .context("reading the ask from stdin")?;
     let ask: mail_write::WriteAsk = serde_json::from_str(&raw)
         .context("the ask on stdin is not {prompt, to, subject, body}")?;
-    let question = mail_write::question(&ask)?;
-
-    // A provider and nothing else, as the corrections reflector builds one.
     let cwd = std::env::current_dir()?;
     let cfg = mecha_core::config::Config::load(&cwd)?;
+    // The pass has no clock; the instruction says "by Friday". The weekday
+    // rides along because that is what a relative date is counted from.
+    let today = match cfg.agent.timezone() {
+        Some(tz) => chrono::Utc::now()
+            .with_timezone(&tz)
+            .format("%A, %Y-%m-%d")
+            .to_string(),
+        None => chrono::Local::now().format("%A, %Y-%m-%d").to_string(),
+    };
+    let question = mail_write::question(&ask, &today)?;
+
+    // A provider and nothing else, as the corrections reflector builds one.
     let (provider_name, provider_cfg) = cfg.provider(global.provider.as_deref())?;
     let provider = mecha_core::provider::build(provider_cfg)?;
     let model = global

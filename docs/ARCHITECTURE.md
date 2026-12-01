@@ -4832,7 +4832,11 @@ verbatim as an address (`graph_mail::recipients`), so a display name like
 never a fact or an episode, guarded on the `graph` feature so it is simply
 absent when that is off); the name an address was picked by is shown in the
 list and kept beside the field (`web/src/lib/recipients.js`), never typed
-into it.
+into it. The TUI's forward field still suggests from the triage store
+(`mail_triage::contacts`, the senders mecha has classified), so the two
+surfaces can offer different people for the same keystroke — the graph knows
+more correspondents, the triage store is cheaper; moving the TUI onto the
+graph is open, not decided.
 
 **Writing a draft from the owner's instruction is a quarantined pass that
 fills the form and stages nothing** (`mail_write`, `mecha mail write`,

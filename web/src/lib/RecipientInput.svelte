@@ -8,7 +8,8 @@
   //
   // `names` collects the name each address was picked by, for the one reader
   // that wants it (the write prompt's greeting). With the graph off the route
-  // refuses, and the field quietly stays a plain input for the session.
+  // refuses, and the field stays a plain input until the compose window is
+  // closed (the latch lives on this component, which closes with it).
 
   let {
     value = $bindable(''),
@@ -64,6 +65,9 @@
   }
 
   function choose(r) {
+    // A lookup armed by the last keystroke would reopen a list for a token
+    // the pick just replaced, and the next Enter would pick from it.
+    clearTimeout(timer);
     const next = pick(value, inputEl?.selectionStart ?? value.length, r.email);
     value = next.value;
     if (r.name) names.set(r.email, r.name);
