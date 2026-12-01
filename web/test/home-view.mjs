@@ -85,6 +85,11 @@ assert.deepEqual(
   byAdded([{ id: 'old', created_at: '2026-01-01' }, { id: 'none' }, { id: 'new', created_at: '2026-11-30' }]).map((t) => t.id),
   ['new', 'old', 'none'],
 );
+// The graph's SQLite spelling and ISO compare as times, not as strings.
+assert.deepEqual(
+  byAdded([{ id: 'iso-earlier', created_at: '2026-11-30T09:00:00Z' }, { id: 'sqlite-later', created_at: '2026-11-30 10:00:00' }]).map((t) => t.id),
+  ['sqlite-later', 'iso-earlier'],
+);
 assert.deepEqual(
   byMine([{ id: 'a' }, { id: 'b', position: 2 }, { id: 'c', position: 1 }, { id: 'd' }]).map((t) => t.id),
   ['c', 'b', 'a', 'd'],

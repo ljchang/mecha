@@ -5403,8 +5403,8 @@ the Outbox stays reachable. The tab uses the shared keymap
 (`web/src/lib/keymap.js`): ↵ and `a` mark done, ⌫ drops, every change held
 `HOLD_MS` with `z` to undo, the circle going through the same hold. To do
 orders by due date across the view (`byDue`), not status-first as the board
-returns it. **The owner's manual order is theirs alone:** a drag (or ⌥↑/⌥↓)
-writes `position` through `/api/tasks/order` → `mecha-graph task-position`,
+returns it. **The owner's manual order is theirs alone:** a drag (or ⌥↑/⌥↓, or an open card's *move up* / *move down*, the touch
+route — HTML5 drag fires nothing for a finger) writes `position` through `/api/tasks/order` → `mecha-graph task-position`,
 the owner's lane, which is deliberately not a `kg_task_update` field, so no
 model can rearrange the list. The first move places every task on screen
 (1..n, `placeMove`) and switches the view to *My order*, so what was seen is
