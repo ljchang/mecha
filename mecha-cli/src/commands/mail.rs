@@ -244,6 +244,22 @@ pub enum Cmd {
         #[arg(long)]
         account: Option<String>,
     },
+    /// Move a thread to the provider's Trash: recoverable there (Gmail keeps
+    /// it about thirty days, Outlook in Deleted Items), nobody notified.
+    ///
+    /// **The whole conversation, not only what is in the Inbox** — unlike
+    /// archive and spam, which are scoped to the Inbox on purpose, trash takes
+    /// the owner's own sent replies and drafts in the thread too, matching
+    /// Gmail's `threads.trash` and mecha-mail's `trash_thread` (found in
+    /// review of #933). Resolved as leniently as archive. There is no
+    /// permanent delete here: this verb only ever moves to Trash. (mecha-mail's
+    /// one mail delete removes a draft it created itself, on Outlook; it never
+    /// reaches a thread.)
+    Trash {
+        thread_id: String,
+        #[arg(long)]
+        account: Option<String>,
+    },
     /// Track a thread as a task on the knowledge graph's board.
     ///
     /// **The deadline the classifier found is carried across**, which is the
@@ -492,6 +508,9 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
         }
         Cmd::Spam { thread_id, account } => {
             triage(global, &thread_id, account.as_deref(), "spam").await
+        }
+        Cmd::Trash { thread_id, account } => {
+            triage(global, &thread_id, account.as_deref(), "trash").await
         }
         Cmd::Task {
             thread_id,

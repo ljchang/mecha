@@ -104,6 +104,7 @@ t('a nameless sender shows its address', groups.find((g) => g.key === 'cal@x.com
   const store = new Set([keyOf(known)]);
   t('archive works on a thread the store has never seen', verbWorksOn('archive', stranger, store));
   t('so does spam', verbWorksOn('spam', stranger, store));
+  t('and trash, the third lenient verb', verbWorksOn('trash', stranger, store));
   t('task, dismiss, park and the drafts do not', ['task', 'dismiss', 'needs-info', 'reply', 'schedule', 'forward'].every((v) => !verbWorksOn(v, stranger, store)));
   t('every verb works on a thread the store holds', ['task', 'dismiss', 'reply'].every((v) => verbWorksOn(v, known, store)));
 }

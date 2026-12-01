@@ -335,7 +335,7 @@ pub async fn act(State(state): St, Json(body): Json<ActBody>) -> Response {
     let thread = body.thread.as_str();
     let account = body.account.as_str();
     match body.verb.as_str() {
-        "archive" | "spam" | "dismiss" => {
+        "archive" | "trash" | "spam" | "dismiss" => {
             verb_now(&state, &[&body.verb, thread, "--account", account]).await
         }
         "task" => verb_now(&state, &["task", thread, "--account", account]).await,
@@ -545,16 +545,18 @@ mod tests {
     fn the_verb_set_is_closed_and_spam_is_the_only_outward_one() {
         // The match arms in `act`, written down once more so a widening is a
         // conscious edit to a test that explains the stakes.
-        let quick = ["archive", "spam", "dismiss", "task", "needs-info"];
+        let quick = ["archive", "trash", "spam", "dismiss", "task", "needs-info"];
         let detached = ["reply", "forward", "schedule"];
-        assert_eq!(quick.len() + detached.len(), 8);
+        assert_eq!(quick.len() + detached.len(), 9);
         // `spam` is the one verb whose effect leaves the mailbox — the page
         // must confirm it, and this test is where that contract is written.
         assert!(quick.contains(&"spam"));
-        // No verb here deletes, labels, or sends: sends stage via the
+        // `trash` (owner's ruling, 2026-12-01: ⌫ on the desk) stays inside
+        // the mailbox and is recoverable from the provider's Trash. Nothing
+        // here deletes permanently, labels, or sends: sends stage via the
         // drafting verbs into the outbox, which is the one approval surface.
         for v in quick.iter().chain(&detached) {
-            assert!(!matches!(*v, "trash" | "delete" | "send"));
+            assert!(!matches!(*v, "delete" | "purge" | "send"));
         }
     }
 }

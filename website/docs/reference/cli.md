@@ -895,7 +895,7 @@ the rest, so a script never mistakes a partial extraction for a whole one.
 The inbox as a queue you work. `list` is the default subcommand.
 
 ```
-mecha mail [list|show|classify|recent|calendars|compose|dismiss|correct|reply|forward|schedule|archive|spam|task|needs-info|reflect|score|eval] [ARGS]
+mecha mail [list|show|classify|recent|calendars|compose|dismiss|correct|reply|forward|schedule|archive|trash|spam|task|needs-info|reflect|score|eval] [ARGS]
 ```
 
 Threads are named by an eight-character handle — the **last** eight characters of
@@ -936,7 +936,7 @@ default account, and the send fails loudly at release if none is set.
 
 `compose`, `reply`, `forward` and `schedule` **stage into the [outbox](/docs/features/security/outbox)
 and never send** — a draft you typed yourself waits in the same queue as one a
-model wrote. `archive` and `spam` reach nobody outside your own mailbox and
+model wrote. `archive`, `trash` and `spam` reach nobody outside your own mailbox (`trash` takes the whole conversation, your own sent replies included, to the provider's Trash) and
 so are not staged. Separate verbs rather than one `--action` argument, because a
 free-form label would put `spam` inside a verb that reads as harmless.
 

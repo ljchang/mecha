@@ -528,6 +528,12 @@
       // there is nothing on a thread to edit. ⇧E / ⌘E still batch-archive
       // (`batchKeyVerb`), because ⇧A is select-all.
       case 'a': run('archive'); break;
+      // ⌫ / Delete: the provider's Trash, held like every action here so
+      // `z` takes it back; recoverable from Trash after that. A text field
+      // never reaches this switch (`typing` returns above).
+      // Not with ⇧: ⇧ is the desk's selection modifier, and the shared
+      // keymap holds ⇧⌫ to be no verb (found in review of #933).
+      case 'Delete': case 'Backspace': if (!e.shiftKey) run('trash'); else return; break;
       case 'd': run('dismiss'); break;
       case 't': run('task'); break;
       case 'r': ask('reply', 'Steer the reply (optional) — Enter to draft', 'decline politely; ask for the deadline'); break;
@@ -696,6 +702,12 @@
               <button class="bulkbtn primary" onclick={() => run('archive')}>
                 <span class="bl">Archive {targets.length}</span><span class="bs">Out of the inbox, nobody notified</span><kbd>a</kbd>
               </button>
+              <!-- ⌫ acts on the selection like every key here, so the pane
+                   that says "every action below applies to all of them" lists
+                   it (found in review of #933). -->
+              <button class="bulkbtn" onclick={() => run('trash')}>
+                <span class="bl">Trash {targets.length}</span><span class="bs">Whole conversations, your replies too — recoverable from Trash</span><kbd>⌫</kbd>
+              </button>
               <button class="bulkbtn" disabled={!Object.keys(bulkAccept).length} onclick={accept}>
                 <span class="bl">Accept suggestions</span>
                 <span class="bs">{Object.keys(bulkAccept).length ? Object.entries(bulkAccept).map(([v, n]) => `${n} ${(CHIP[v] ?? VERB_LABEL[v]).toLowerCase()}`).join(' · ') : 'None of these has one'}</span><kbd>⏎</kbd>
@@ -784,6 +796,7 @@
             <div class="actions">
               <button onclick={accept} disabled={!acceptVerb(cur) && targets.length < 2}><kbd>⏎</kbd>{acceptVerb(cur) ? VERB_LABEL[acceptVerb(cur)] : 'Accept'}</button>
               <button onclick={() => run('archive')}><kbd>a</kbd>Archive</button>
+              <button onclick={() => run('trash')}><kbd>⌫</kbd>Trash</button>
               <button onclick={() => ask('reply', 'Steer the reply (optional) — Enter to draft', 'decline politely; ask for the deadline')}><kbd>r</kbd>Reply</button>
               <button onclick={() => run('task')}><kbd>t</kbd>Task</button>
               <button onclick={() => run('schedule')} title="Adds the thread's date and time to your calendar as a private hold, made directly; name people with ⇧S and it drafts an invitation for review instead"><kbd>s</kbd>Add to calendar</button>
@@ -871,7 +884,7 @@
           <p><kbd>/</kbd> filter · <kbd>g</kbd> <kbd>s</kbd> sweep · <kbd>g</kbd> <kbd>i</kbd> plain inbox</p></div>
         <div><div class="kicker">Decide</div>
           <p><kbd>⏎</kbd> accept the suggestion</p>
-          <p><kbd>a</kbd> archive · <kbd>d</kbd> dismiss</p>
+          <p><kbd>a</kbd> archive · <kbd>⌫</kbd> trash · <kbd>d</kbd> dismiss</p>
           <p><kbd>p</kbd> park until someone replies</p>
           <p><kbd>t</kbd> make a task on the board</p>
           <p><kbd>⇧E</kbd> <kbd>⇧D</kbd> <kbd>⇧T</kbd> also work — and <kbd>⌘E</kbd> <kbd>⌘D</kbd> once more than one thread is selected</p></div>
