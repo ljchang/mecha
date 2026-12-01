@@ -437,10 +437,10 @@
       return;
     }
     // **A held key acts once.** Only movement repeats: a held `s` started a
-    // drafting run per repeat, and a held `d`, `t`, ⌫ or ⇧E walked down the
+    // drafting run per repeat, and a held `a`, `d`, `t` or ⇧E walked down the
     // lane acting on every thread it passed, while `z` takes back one action
-    // (found in review of #933 — the shared `isHeldRepeat` covered only the
-    // keymap's five verbs). Before the batch keys, which repeat too.
+    // (found in review). Wider than keymap.js's `isHeldRepeat`, which knows
+    // only the shared verbs. Before the batch keys, which repeat too.
     if (!typing && e.repeat && !['j', 'k', 'J', 'K', 'ArrowDown', 'ArrowUp'].includes(e.key)) {
       e.preventDefault();
       return;

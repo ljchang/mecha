@@ -3,7 +3,8 @@
 // list of things waiting on the owner (owner's ruling, 2026-12-01).
 //
 // Keys map to **verbs**; each page maps a verb to its own action. The table
-// below is the whole contract, and the help on each page is read from it:
+// below is the whole contract (each page's hints spell it out in its own
+// words, and `test/keymap.mjs` pins the table):
 //
 //   ↵         primary   the main thing: send a draft, accept mail's
 //                       suggestion, mark a task done
@@ -56,12 +57,3 @@ export const ACTS = new Set(['primary', 'done', 'remove', 'edit']);
 
 /** Whether this keydown is a repeat of an acting key, to be swallowed. */
 export const isHeldRepeat = (e) => !!e?.repeat && ACTS.has(verbOf(e));
-
-/** The help rows, one per verb, for any page that lists its keys. */
-export const KEY_HELP = Object.freeze([
-  ['↵', 'primary'],
-  ['a', 'done'],
-  ['⌫', 'remove'],
-  ['e', 'edit'],
-  ['z', 'undo'],
-]);
