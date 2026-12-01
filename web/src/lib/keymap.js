@@ -23,6 +23,9 @@
 // mail desk archived: one letter that was harmless in one tab and sent an
 // email in the next.
 
+/** How long every held action waits before it reaches the server (`z` window). */
+export const HOLD_MS = 5000;
+
 export const VERBS = Object.freeze({
   Enter: 'primary',
   a: 'done',
