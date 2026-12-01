@@ -4,7 +4,7 @@
 // being typed, the field never gains a display name (the Outlook path splits
 // on commas and sends each piece as an address), and an address already in
 // the field is not offered again.
-import { tokenAt, wantsLookup, addressesIn, pick, freshSuggestions, recipientLine } from '../src/lib/recipients.js';
+import { tokenAt, wantsLookup, addressesIn, pick, freshSuggestions, recipientLine, addressList } from '../src/lib/recipients.js';
 
 let pass = 0;
 let fail = 0;
@@ -61,6 +61,11 @@ t('a pick never writes a display name', !pick('nad', 3, 'nadia@example.edu').val
   t('a non-array answer is no suggestions', freshSuggestions({ error: 'x' }, '').length === 0);
 }
 t('addressesIn lowercases and skips the partial token', addressesIn('A@X.org, nad').size === 1 && addressesIn('A@X.org, nad').has('a@x.org'));
+
+// ---- the list on the wire ----
+t('a pick\'s trailing separator never reaches the wire', addressList(pick('nad', 3, 'nadia@example.edu').value) === 'nadia@example.edu');
+t('empty pieces and stray spaces go', addressList(' a@x.org ,, b@y.org , ') === 'a@x.org, b@y.org');
+t('nothing is nothing', addressList('  , ') === '');
 
 // ---- the write prompt's recipient line ----
 {

@@ -17,8 +17,13 @@
 export const REVIEW_TASK_SUBS = ['jobs', 'workflows', 'background'];
 
 /** 'todo' | 'review' | 'outbox' for a route. */
+/** Review's panes other than the outbox (Review.svelte's `panes`). */
+export const REVIEW_PANES = ['graph', 'frontdoor', 'harness', 'rules', 'entities', 'followups'];
+
 export function workTab(view, sub) {
-  if (view === 'review') return !sub || sub === 'outbox' ? 'outbox' : 'review';
+  // An unknown pane is the Outbox, as Review.svelte itself falls back — so a
+  // stale `#review/xyz` lights the tab it actually shows.
+  if (view === 'review') return REVIEW_PANES.includes(sub) ? 'review' : 'outbox';
   return REVIEW_TASK_SUBS.includes(sub) ? 'review' : 'todo';
 }
 
