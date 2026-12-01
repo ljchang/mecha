@@ -1156,6 +1156,11 @@ fn api() -> gate::Owned {
             axum::routing::post(board::task_set),
         )
         .at(
+            "/api/tasks/order",
+            Owner::Of(Feature::Tasks),
+            axum::routing::post(board::task_order),
+        )
+        .at(
             "/api/tasks/work",
             Owner::Of(Feature::Tasks),
             axum::routing::post(board::task_work),
@@ -2601,6 +2606,7 @@ mod tests {
         for (method, uri, id) in [
             ("POST", "/api/mail/compose", "mail"),
             ("POST", "/api/mail/write", "mail"),
+            ("POST", "/api/tasks/order", "tasks"),
             ("GET", "/api/mail/contacts?q=a", "graph"),
             ("GET", "/api/mail/rules", "mail_rules"),
             ("POST", "/api/mail/rules/add", "mail_rules"),

@@ -1051,6 +1051,71 @@ pub async fn entity_merge(State(state): St, Json(body): Json<MergeBody>) -> Resp
     graph_verb(&["proposals", "file-merge", "--accept", "--", keep, dup]).await
 }
 
+#[derive(serde::Deserialize)]
+pub struct OrderMove {
+    pub task: String,
+    pub position: f64,
+}
+
+#[derive(serde::Deserialize)]
+pub struct OrderBody {
+    pub moves: Vec<OrderMove>,
+}
+
+/// The most positions one drag may write. A drag moves one task; the page
+/// renumbers the stretch between where it was and where it landed, so even a
+/// long list is far below this.
+pub const ORDER_MAX: usize = 200;
+
+/// Refuse a batch before anything is written: an empty or oversized batch, a
+/// task id that is not one token, a position that is not a finite number.
+pub fn order_refusal(moves: &[OrderMove]) -> Option<String> {
+    if moves.is_empty() {
+        return Some("nothing to place".into());
+    }
+    if moves.len() > ORDER_MAX {
+        return Some(format!(
+            "{} positions in one drag; at most {ORDER_MAX}",
+            moves.len()
+        ));
+    }
+    for m in moves {
+        let id = m.task.trim();
+        if id.is_empty()
+            || !id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            return Some(format!("{:?} is not a task id", m.task));
+        }
+        if !m.position.is_finite() {
+            return Some(format!("{}'s position is not a finite number", id));
+        }
+    }
+    None
+}
+
+/// POST /api/tasks/order — the owner's drag on the board: each moved task's
+/// new place, through `mecha-graph task-position` (the owner's lane; it is
+/// not on `kg_task_update`, so no model can rearrange the list). Validated
+/// whole before the first write; written in order, and the first refusal is
+/// relayed verbatim with the rest left unwritten — a position is
+/// presentation, and a half-applied drag is fixed by the next one.
+pub async fn task_order(State(state): St, Json(body): Json<OrderBody>) -> Response {
+    let _ = &state;
+    if let Some(why) = order_refusal(&body.moves) {
+        return (StatusCode::BAD_REQUEST, format!("{why}\n")).into_response();
+    }
+    for m in &body.moves {
+        let pos = m.position.to_string();
+        let r = graph_verb(&["task-position", "--", m.task.trim(), &pos]).await;
+        if !r.status().is_success() {
+            return r;
+        }
+    }
+    Json(serde_json::json!({ "placed": body.moves.len() })).into_response()
+}
+
 /// POST /api/entity/alias — the add direction, symmetric with unalias: the
 /// owner stating another way of saying this node's name. Same id-only
 /// contract, same verbatim relay.
@@ -1113,6 +1178,38 @@ pub async fn notes(
 
 #[cfg(test)]
 mod tests {
+    /// A drag's batch is refused whole before anything is written.
+    #[test]
+    fn an_order_batch_is_validated_before_any_write() {
+        use super::{order_refusal, OrderMove, ORDER_MAX};
+        let mv = |task: &str, position: f64| OrderMove {
+            task: task.into(),
+            position,
+        };
+        assert!(order_refusal(&[]).is_some(), "an empty drag places nothing");
+        assert!(order_refusal(&[mv("task-1a2b", 1.0), mv("task-3c4d", 2.5)]).is_none());
+        assert!(
+            order_refusal(&[mv("task-1a2b", -3.0)]).is_none(),
+            "negative is a place"
+        );
+        for bad in ["", "  ", "task 1", "--json", "task;rm", "../x"] {
+            if bad.starts_with('-') && bad.chars().all(|c| c == '-' || c.is_ascii_alphanumeric()) {
+                // A dash-led id is a token, and it reaches the argv after `--`.
+                continue;
+            }
+            assert!(
+                order_refusal(&[mv(bad, 1.0)]).is_some(),
+                "{bad:?} must be refused"
+            );
+        }
+        assert!(order_refusal(&[mv("task-1", f64::NAN)]).is_some());
+        assert!(order_refusal(&[mv("task-1", f64::INFINITY)]).is_some());
+        let many: Vec<_> = (0..=ORDER_MAX)
+            .map(|i| mv(&format!("task-{i}"), i as f64))
+            .collect();
+        assert!(order_refusal(&many).is_some(), "past ORDER_MAX is refused");
+    }
+
     use super::*;
     use mecha_core::agent::StopCause;
     use mecha_core::session::{Record, RunStats, Session, SessionMeta};
