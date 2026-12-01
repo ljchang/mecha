@@ -8,6 +8,21 @@
 // Names are shown in the suggestion list, and remembered beside the field for
 // the one place they help (the write prompt's greeting), never typed into it.
 
+/**
+ * The field as an address list for the wire: pieces trimmed, empty ones
+ * dropped. A pick leaves `"a@x.org, "` so the next name can be typed, and
+ * that trailing separator must not reach Gmail's raw `To:` header, which
+ * writes the string verbatim (found in review of #931; the Outlook path
+ * happened to filter empty pieces).
+ */
+export function addressList(value) {
+  return String(value ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .join(', ');
+}
+
 /** The comma-separated piece the caret is in: `{ start, end, text }`. */
 export function tokenAt(value, caret = value.length) {
   const at = Math.max(0, Math.min(caret, value.length));

@@ -49,6 +49,10 @@
   // waits HOLD_MS so `z` (or Undo) can take it back — a send cannot be
   // unsent, so undo is a delay, as on the mail desk (keymap.js).
   let held = $state(null);
+  // The send that just left the hold, so a late `z` can say so rather than
+  // nothing at all — a `z` that produces nothing reads as an undo that
+  // worked (the desk's own rule, `mail-queue.svelte.js`).
+  let lastSent = null; // { title, at }
   let noticeTimer = null;
   let openedAt = 0; // when the open draft was shown: `a` is refused on one not yet seen
   let listError = $state(null); // the list poll's own, cleared by the next poll
@@ -334,21 +338,35 @@
     if (!h) return;
     clearTimeout(h.timer);
     held = null;
+    lastSent = { title: h.title, at: Date.now() };
     delete cache[h.id];
     try {
       const res = await fetch(`/api/outbox/${h.id}/approve`, { method: 'POST' });
       const text = await res.text();
       if (!res.ok) throw new Error(text.trim());
       say(withNotes(sentLine(text) ?? `Sent “${h.title}”.`, h.note, demotionLine(text)));
+      await loadList();
     } catch (e) {
-      error = `“${h.title}” was not sent: ${String(e?.message ?? e)}`;
+      // Reread and reopen it with its error kept: a failed send changes the
+      // draft, and the plain `open` a list reload does would clear the reason
+      // — which is what happened when it was the last draft (found in
+      // review of #932; the old path kept it the same way).
+      const why = `“${h.title}” was not sent: ${String(e?.message ?? e)}`;
+      await loadList();
+      if (pending.some((p) => p.id === h.id)) await open(h.id, { keepError: true, fresh: true });
+      error = why;
     }
-    await loadList();
   }
   /** `z` / Undo: the held send never happens, and the draft opens again. */
   function undoHeld() {
     const h = held;
-    if (!h) return false;
+    if (!h) {
+      if (lastSent && Date.now() - lastSent.at < 30_000) {
+        say(`Already sent — “${lastSent.title}” cannot be taken back.`);
+        return true;
+      }
+      return false;
+    }
     clearTimeout(h.timer);
     held = null;
     say(`Not sent — “${h.title}” is back.`);
@@ -479,14 +497,16 @@
   }
   function onKey(e) {
     if (!wide || e.metaKey || e.ctrlKey || e.altKey) return;
+    const t = e.target;
+    const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
     // A held key repeats: a held `a` once sent every draft in the list
-    // (found on review). The shared rule, plus this page's `x`.
-    if (isHeldRepeat(e) || (e.repeat && e.key === 'x')) {
+    // (found on review). The shared rule, plus this page's `x` — and never
+    // in a text field, where a held ⌫ deletes a word and a held ↵ makes
+    // lines (found in review of #932: the guard ran first and ate both).
+    if (!typing && (isHeldRepeat(e) || (e.repeat && e.key === 'x'))) {
       e.preventDefault();
       return;
     }
-    const t = e.target;
-    const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
     if (e.key === 'Escape') {
       if (mode !== 'read') {
         mode = 'read';
