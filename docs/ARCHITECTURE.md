@@ -5400,12 +5400,15 @@ the Outbox stays reachable. The tab uses the shared keymap
 (`web/src/lib/keymap.js`): ↵ and `a` mark done, ⌫ drops, every change held
 `HOLD_MS` with `z` to undo, the circle going through the same hold. To do
 orders by due date across the view (`byDue`), not status-first as the board
-returns it. **The owner's manual order is theirs alone:** a drag (or ⇧J/⇧K)
+returns it. **The owner's manual order is theirs alone:** a drag (or ⌥↑/⌥↓)
 writes `position` through `/api/tasks/order` → `mecha-graph task-position`,
 the owner's lane, which is deliberately not a `kg_task_update` field, so no
 model can rearrange the list. The first move places every task on screen
 (1..n, `placeMove`) and switches the view to *My order*, so what was seen is
-what was saved; later moves write only the stretch that changed. The sort
+what was saved; later moves write only the stretch that changed. A position is an ordinal
+**within the view it was set in** (Next, Scheduled and Waiting each number
+their own 1..n), so a view that later widens its filter to mix them must not
+read the numbers as one board order. The sort
 choice lives for the page's life only (the page stores nothing on the
 device), so a reload starts on due date — the dragged order also breaks
 due-date ties, so it shows through the default view.

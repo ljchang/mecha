@@ -34,11 +34,18 @@
   let addContext = $state('');
   let busy = $state(false);
 
-  async function load() {
+  // While an order is being written, a poll (the run watcher reloads every
+  // 5 s) must not replace the optimistic list with a half-written one and
+  // snap it back mid-save (found in review of #935). `force` is the save's
+  // own reload, after a refusal.
+  let ordering = 0;
+  async function load({ force = false } = {}) {
     try {
       const res = await fetch('/api/tasks');
       if (!res.ok) throw new Error((await res.text()).trim());
-      data = await res.json();
+      const next = await res.json();
+      if (ordering && !force) return;
+      data = next;
       error = null;
     } catch (e) {
       error = String(e?.message ?? e);
@@ -284,7 +291,7 @@
   // tasks, not Done (a log) and not Review (the runs' order is the runs').
   const canOrder = $derived(!OWN_VIEWS.includes(filter) && filter !== JOBS && filter !== 'done');
 
-  // ---- manual order: drag, or ⇧J / ⇧K ----
+  // ---- manual order: drag, or ⌥↑ / ⌥↓ ----
   //
   // A move places the tasks in the order on screen (`placeMove`: positions
   // 1..n, written only where they change) and switches the view to "My
@@ -301,6 +308,7 @@
     for (const t of data?.items ?? []) if (at.has(t.id)) t.position = at.get(t.id);
     taskSort.by = 'mine';
     cursor = order.findIndex((t) => t.id === id);
+    ordering += 1;
     try {
       const res = await fetch('/api/tasks/order', {
         method: 'POST',
@@ -308,9 +316,14 @@
         body: JSON.stringify({ moves }),
       });
       if (!res.ok) throw new Error((await res.text()).trim());
+      ordering -= 1;
     } catch (e) {
-      error = `The new order was not saved: ${String(e?.message ?? e)}`;
-      await load();
+      ordering -= 1;
+      // Reload first, then say why: `load` clears `error` on success, so the
+      // refusal set before it never painted (found in review of #935).
+      const why = `The new order was not saved: ${String(e?.message ?? e)}`;
+      await load({ force: true });
+      error = why;
     }
   }
   function dropOn(i) {
@@ -396,11 +409,16 @@
     // ↵ on a focused control is that control's — except a card's own header,
     // which keeps focus after a click and must not swallow the board's ↵.
     if ((e.key === 'Enter' || e.key === ' ') && tg?.closest?.('button, a, select, label') && !tg.closest('.cardhead')) return;
-    // ⇧J / ⇧K carry the task under the cursor down or up: the keyboard's drag.
-    if ((e.key === 'J' || e.key === 'K') && canOrder && tasks[cursorAt]) {
-      const to = cursorAt + (e.key === 'J' ? 1 : -1);
-      if (to >= 0 && to < tasks.length) reorder(tasks[cursorAt].id, to);
+    // ⌥↑ / ⌥↓ carry the task under the cursor up or down — the keyboard's
+    // drag, on the keys editors use to move a line. Not ⇧J/⇧K: ⇧J already
+    // extends the selection on the mail desk, and Ctrl+⇧J is a browser's
+    // console (found in review of #935). Alt alone, no other modifier, and a
+    // held key moves once (each move is a write).
+    if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && canOrder && tasks[cursorAt]) {
       e.preventDefault();
+      if (e.repeat) return;
+      const to = cursorAt + (e.key === 'ArrowDown' ? 1 : -1);
+      if (to >= 0 && to < tasks.length) reorder(tasks[cursorAt].id, to);
       return;
     }
     const verb = verbOf(e);
@@ -971,7 +989,7 @@
           {/each}
         </span>
       {/if}
-      <span class="keyhint"><kbd>↵</kbd> done · <kbd>⌫</kbd> drop · <kbd>z</kbd> undo{#if canOrder} · drag or <kbd>⇧J</kbd><kbd>⇧K</kbd> to reorder{/if}</span>
+      <span class="keyhint"><kbd>↵</kbd> done · <kbd>⌫</kbd> drop · <kbd>z</kbd> undo{#if canOrder} · drag or <kbd>⌥↑</kbd><kbd>⌥↓</kbd> to reorder{/if}</span>
     {/if}
   </header>
 
@@ -1033,7 +1051,8 @@
         class:cursor={i === cursorAt}
         class:dragging={dragId === t.id}
         class:dropbefore={dropBefore === i && dragId !== t.id}
-        role="listitem"
+        role="group"
+        aria-label={t.name}
         draggable={canOrder && selected !== t.id}
         ondragstart={(e) => { dragId = t.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', t.id); }}
         ondragover={(e) => {

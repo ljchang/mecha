@@ -1192,16 +1192,15 @@ mod tests {
             order_refusal(&[mv("task-1a2b", -3.0)]).is_none(),
             "negative is a place"
         );
-        for bad in ["", "  ", "task 1", "--json", "task;rm", "../x"] {
-            if bad.starts_with('-') && bad.chars().all(|c| c == '-' || c.is_ascii_alphanumeric()) {
-                // A dash-led id is a token, and it reaches the argv after `--`.
-                continue;
-            }
+        for bad in ["", "  ", "task 1", "task;rm", "../x"] {
             assert!(
                 order_refusal(&[mv(bad, 1.0)]).is_some(),
                 "{bad:?} must be refused"
             );
         }
+        // A dash-led id is one token, and accepted on purpose: it reaches the
+        // argv after `--`, so it is a task id there, never a flag.
+        assert!(order_refusal(&[mv("--json", 1.0)]).is_none());
         assert!(order_refusal(&[mv("task-1", f64::NAN)]).is_some());
         assert!(order_refusal(&[mv("task-1", f64::INFINITY)]).is_some());
         let many: Vec<_> = (0..=ORDER_MAX)
