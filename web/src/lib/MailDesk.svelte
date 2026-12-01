@@ -441,7 +441,9 @@
     // lane acting on every thread it passed, while `z` takes back one action
     // (found in review). Wider than keymap.js's `isHeldRepeat`, which knows
     // only the shared verbs. Before the batch keys, which repeat too.
-    if (!typing && e.repeat && !['j', 'k', 'J', 'K', 'ArrowDown', 'ArrowUp'].includes(e.key)) {
+    // Navigation keys repeat as the browser's, and so does any key with a
+    // command modifier (a held ⌘R still reloads).
+    if (!typing && e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !['j', 'k', 'J', 'K', 'ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End'].includes(e.key)) {
       e.preventDefault();
       return;
     }
