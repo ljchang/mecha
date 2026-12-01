@@ -531,7 +531,9 @@
       // ⌫ / Delete: the provider's Trash, held like every action here so
       // `z` takes it back; recoverable from Trash after that. A text field
       // never reaches this switch (`typing` returns above).
-      case 'Delete': case 'Backspace': run('trash'); break;
+      // Not with ⇧: ⇧ is the desk's selection modifier, and the shared
+      // keymap holds ⇧⌫ to be no verb (found in review of #933).
+      case 'Delete': case 'Backspace': if (!e.shiftKey) run('trash'); else return; break;
       case 'd': run('dismiss'); break;
       case 't': run('task'); break;
       case 'r': ask('reply', 'Steer the reply (optional) — Enter to draft', 'decline politely; ask for the deadline'); break;
@@ -788,6 +790,7 @@
             <div class="actions">
               <button onclick={accept} disabled={!acceptVerb(cur) && targets.length < 2}><kbd>⏎</kbd>{acceptVerb(cur) ? VERB_LABEL[acceptVerb(cur)] : 'Accept'}</button>
               <button onclick={() => run('archive')}><kbd>a</kbd>Archive</button>
+              <button onclick={() => run('trash')}><kbd>⌫</kbd>Trash</button>
               <button onclick={() => ask('reply', 'Steer the reply (optional) — Enter to draft', 'decline politely; ask for the deadline')}><kbd>r</kbd>Reply</button>
               <button onclick={() => run('task')}><kbd>t</kbd>Task</button>
               <button onclick={() => run('schedule')} title="Adds the thread's date and time to your calendar as a private hold, made directly; name people with ⇧S and it drafts an invitation for review instead"><kbd>s</kbd>Add to calendar</button>
