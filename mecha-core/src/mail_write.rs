@@ -23,7 +23,11 @@ use serde::{Deserialize, Serialize};
 /// answer HTTP 200 with nothing (`LLAMA-SERVER.md`).
 pub const MAX_TOKENS: u32 = 8192;
 
-/// What the compose window sends. Every field is the owner's own typing.
+/// What the compose window sends: the owner's typing, plus the names of
+/// recipients they picked from the graph's suggestions. What protects the
+/// pass is not that the text is clean — a pasted thread or a contact's name
+/// could carry anything — but that it is quarantined: no tools, no history,
+/// and its only output is two form fields the owner reads before staging.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct WriteAsk {
     pub prompt: String,

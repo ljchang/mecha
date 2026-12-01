@@ -233,7 +233,7 @@ pub async fn contacts(Query(q): Query<ContactsQuery>) -> Response {
         cmd.current_dir(dir);
     }
     // `--` so a prefix that starts with a dash is a query, not a flag.
-    cmd.args(["--json", "contacts", "--limit", "8", "--", q]);
+    cmd.args(["contacts", "--limit", "8", "--json", "--", q]);
     match super::review::json_child_within(cmd, 10, None).await {
         Ok(v) => contacts_reply(v),
         // The repo's other graph callers answer a missing binary this way
@@ -258,8 +258,18 @@ pub async fn contacts(Query(q): Query<ContactsQuery>) -> Response {
 /// carries a node id and timestamps the recipient box has no use for.
 #[derive(Deserialize, Serialize)]
 struct ContactRow {
+    /// A graph person can be nameless (`kg.rs` and `mail_triage::contacts`
+    /// both allow it): one such row must not 502 the whole list and latch
+    /// suggestions off (found in review of #931). The address stays required
+    /// — it is what a suggestion is for, and the renamed-key test pins it.
+    #[serde(default, deserialize_with = "null_as_empty")]
     name: String,
     email: String,
+}
+
+/// `null` and absent both read as an empty name.
+fn null_as_empty<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.unwrap_or_default())
 }
 
 /// The child's rows, typed. A renamed key in `mecha-graph contacts` must be
@@ -484,6 +494,21 @@ mod tests {
         let status = r.status();
         let bytes = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
         (status, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// A contact with no name is one row with an empty name, never a 502.
+    #[tokio::test]
+    async fn a_nameless_contact_does_not_sink_the_list() {
+        let v = serde_json::json!([
+            {"name": null, "email": "a@example.org"},
+            {"email": "b@example.org"},
+            {"name": "Nadia Petrova", "email": "nadia@example.edu"}
+        ]);
+        let (status, body) = body_of(super::contacts_reply(v)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let got: Vec<serde_json::Value> = serde_json::from_str(&body).unwrap();
+        assert_eq!(got.len(), 3);
+        assert_eq!(got[0]["name"], "");
     }
 
     /// The graph's rows reach the page as name and address only; anything
