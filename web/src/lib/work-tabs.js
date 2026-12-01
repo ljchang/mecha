@@ -21,8 +21,8 @@ export const REVIEW_TASK_SUBS = ['jobs', 'workflows', 'background'];
 export const REVIEW_PANES = ['graph', 'frontdoor', 'harness', 'rules', 'entities', 'followups'];
 
 export function workTab(view, sub) {
-  // An unknown pane is the Outbox, as Review.svelte itself falls back — so a
-  // stale `#review/xyz` lights the tab it actually shows.
+  // An unknown pane is the Outbox — the old Review tab's default — so a
+  // stale `#review/xyz` lands on, and lights, the Outbox tab.
   if (view === 'review') return REVIEW_PANES.includes(sub) ? 'review' : 'outbox';
   return REVIEW_TASK_SUBS.includes(sub) ? 'review' : 'todo';
 }
@@ -42,7 +42,9 @@ export const REVIEW_CHIPS = [
 ];
 
 /** The proposal stores, which all live under the one Proposals chip. */
-const PROPOSAL_STORES = ['harness', 'rules', 'entities', 'followups'];
+// Pinned against Review.svelte by test/work-tabs.mjs, so a new store lights
+// its chip or fails the test.
+export const PROPOSAL_STORES = ['harness', 'rules', 'entities', 'followups'];
 
 /** Which Review chip a route lights, by its route. */
 export function reviewChip(view, sub) {

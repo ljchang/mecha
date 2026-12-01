@@ -31,7 +31,10 @@
   // navigating, so the URL could name one pane while another was on screen.
   // One direction of truth instead — the route names the pane, every tab and
   // chip navigates, and the two cannot disagree because there is only one.
-  const pane = $derived(panes.includes(initial) ? initial : 'outbox');
+  // Never 'outbox' here: the Outbox is Work.svelte's own tab, and an unknown
+  // pane never reaches this file (`workTab`). The fallback names the pane the
+  // markup below actually draws for it, the graph queue.
+  const pane = $derived(panes.includes(initial) && initial !== 'outbox' ? initial : 'graph');
   const inProposals = $derived(proposalStores.includes(pane));
 </script>
 
