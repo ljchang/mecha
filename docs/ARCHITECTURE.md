@@ -7514,8 +7514,10 @@ back.** Since 2026-12-01 ↵ (and the Send button, which is the same path —
 `approve`) holds the send for five seconds, the draft leaves the list, and
 `commitHeld` makes it; *Undo* / `z` cancels and reopens the draft. A send
 cannot be unsent, so the undo is a delay, as archive's is on the mail desk.
-Leaving the page commits a held send (the press was the decision); a closed
-browser leaves it unsent, the safe side. The keys are the shared keymap's
+Moving to another page of the app commits a held send (the press was the
+decision); a reload or a closed tab leaves it unsent in the outbox — no
+`pagehide` flush, unlike the desk's archives, because for a send not going
+is the safe side. The keys are the shared keymap's
 (`web/src/lib/keymap.js`): `a` and ⌫ open *reject*, never send. Before this,
 `a` sent at once on the Outbox while `a` archived on the mail desk — one
 letter that was harmless in one tab and sent an email in the next.

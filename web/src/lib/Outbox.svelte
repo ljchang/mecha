@@ -572,7 +572,10 @@
       case 'prev': move(-1); break;
       case 'primary': approve(); break;
       case 'edit': if (canEdit) startEdit(); else return; break;
-      case 'done': case 'remove': if (detail) startReject(); else return; break;
+      // Not on a draft whose delivery is uncertain: it offers reconciliation
+      // only, so reject mode would render nothing and strand every key until
+      // Esc (found in review of #932).
+      case 'done': case 'remove': if (detail && !detail.delivery_uncertain) startReject(); else return; break;
       default: return;
     }
     e.preventDefault();
@@ -671,7 +674,10 @@
           <span class="grow">Sending “{held.title}” in {HOLD_MS / 1000} s</span>
           <button class="undo" onclick={undoHeld}>Undo{#if wide}<kbd>z</kbd>{/if}</button>
         </div>
-      {:else if notice}<div class="notice" role="status">{notice}</div>{/if}
+      {/if}
+      <!-- Not an alternative to the hold bar: "this draft just opened" and
+           "already sent" arrive while a send is held, and must show. -->
+      {#if notice}<div class="notice" role="status">{notice}</div>{/if}
       {#if listed.length}
         <div class="filters" aria-label="Kind">
           <button class="fchip" class:on={filter === 'all'} onclick={() => (filter = 'all')}>All <span>{counts.all}</span></button>
