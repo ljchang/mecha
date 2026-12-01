@@ -11,7 +11,7 @@
 // card can show a dash, and never a zero it did not measure.
 
 import { laneOf, sortRows } from './mail-desk.js';
-import { CLOSED_STATUSES, AGENT } from './background.js';
+import { CLOSED_STATUSES } from './background.js';
 
 /** The threads in mail's "Needs you" lane, in the order the desk shows them. */
 export function needsYou(rows) {
@@ -35,22 +35,26 @@ export const isActionable = (t) => (t.status === 'next' || t.status === 'inbox')
 /**
  * **An agent job, not a to-do** (owner's ruling, 2026-12-01: To do holds
  * only your own tasks; Review holds what mecha needs a verdict on). A task
- * *delegated* to mecha and not yet closed: the agent holds it now (a run in
- * flight), or held it before (`previously_waiting_on` — a run that finished
- * or stopped on a question, waiting on your verdict), or the board says a
- * run is gone (`stalled`). Derived from the board, never from anything a run
- * says about itself (D5).
+ * delegated to mecha and not yet closed, read off what the board really
+ * holds (D5):
  *
- * **Not `session` alone.** Opening a conversation about a task sets
- * `session` too, deliberately without moving the board — the card must not
- * vanish from the view it was tapped in (`open_task_conversation`); keying on
- * it moved every to-do you had chatted about into Review (found in review of
- * #934). Closing a job — your verdict — returns it to the board's Done.
+ * - delegation moves the task to `waiting` — on the agent while the run is
+ *   in flight, then handed back on the owner (`tasks work`: "the run is
+ *   over, so the ball is yours") — and records the run's `session`;
+ * - opening a conversation about a task records `session` too, but never
+ *   moves the status (`open_task_conversation`: the card must not vanish
+ *   from the view it was tapped in);
+ * - the board stamps `stalled` on a task the agent holds with no run alive.
+ *
+ * So a job is `session` + `waiting`, or `stalled`. Both earlier spellings
+ * were wrong: `session` alone moved every chatted-about to-do into Review,
+ * and keying on `previously_waiting_on` matched nothing (the board writes it
+ * only on close), leaving every finished delegation in To do (found in
+ * review of #934). A task waiting on a colleague after an old conversation
+ * also reads as a job — rare, and visible there with its *waiting on* chip.
  */
 export const isJob = (t) =>
-  !!t?.session &&
-  !CLOSED_STATUSES.includes(t.status) &&
-  (t.waiting_on === AGENT || (t.previously_waiting_on ?? []).includes(AGENT) || !!t.stalled);
+  !!t?.session && !CLOSED_STATUSES.includes(t.status) && (t.status === 'waiting' || !!t.stalled);
 
 /**
  * Due-date order, To do's default: the soonest due first, undated after,

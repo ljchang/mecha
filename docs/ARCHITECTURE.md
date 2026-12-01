@@ -5389,10 +5389,11 @@ Outbox** (owner's ruling, 2026-12-01; `web/src/lib/Work.svelte`). The split is
 by who acts next. *To do* is the owner's own tasks; *Review* is what mecha
 needs a verdict on — agent jobs, run questions, the graph queue, the front
 door, proposals, and what is running; *Outbox* is what is ready to send. A
-task is an agent job when it was **delegated** and is not closed — the agent
-holds it, held it before, or the board says its run is gone — never merely
+task is an agent job when it was **delegated** and is not closed: it has a
+run's `session` and is `waiting` (on the agent in flight, handed back to the
+owner after), or the board says its run is gone (`stalled`) — never merely
 because a conversation about it was opened, which sets `session` without
-moving the board (`home-view.js::isJob`), derived from the board like every run state (D5) —
+moving the status (`home-view.js::isJob`), derived from the board like every run state (D5) —
 and Home's Tasks card counts with the same predicate the view filters with.
 **No link changed:** `#tasks/…` and `#review/…` both land in the one tab and
 keep their meanings (`work-tabs.js`), because about twenty links — Home's
