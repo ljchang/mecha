@@ -443,7 +443,7 @@
     // only the shared verbs. Before the batch keys, which repeat too.
     // Navigation keys repeat as the browser's, and so does any key with a
     // command modifier (a held ⌘R still reloads).
-    if (!typing && e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !['j', 'k', 'J', 'K', 'ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End'].includes(e.key)) {
+    if (!typing && e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !['j', 'k', 'J', 'K', 'ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', 'Tab'].includes(e.key)) {
       e.preventDefault();
       return;
     }

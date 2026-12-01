@@ -59,6 +59,11 @@
   // provider round trip — or the draft reappears, sendable twice (found in
   // review of #932; `PendingActions.hiddenKeys` guards the desk the same way).
   const sending = new SvelteSet();
+  // A held send that failed while the owner was editing another draft: the
+  // error box lives in the read-mode bar and the next save clears it, so the
+  // failure is kept here, in the list header, until its draft is opened
+  // (found in review of #932 — it was otherwise lost silently).
+  let unsent = $state(null); // { id, why }
   let noticeTimer = null;
   let openedAt = 0; // when the open draft was shown: `a` is refused on one not yet seen
   let listError = $state(null); // the list poll's own, cleared by the next poll
@@ -174,6 +179,7 @@
 
   /** The cached detail at once when there is one; the fetched one always. */
   async function open(id, { keepError = false, fresh = false } = {}) {
+    if (unsent?.id === id) unsent = null;
     selectedId = id;
     const hit = fresh ? null : cache[id];
     if (hit) show(hit, keepError);
@@ -368,8 +374,12 @@
       // away, so the failure is named and the draft waits in the list.
       const why = `“${h.title}” was not sent: ${String(e?.message ?? e)}`;
       await loadList();
-      if (mode === 'read' && pending.some((p) => p.id === h.id)) await open(h.id, { keepError: true, fresh: true });
-      error = why;
+      if (mode === 'read' && pending.some((p) => p.id === h.id)) {
+        await open(h.id, { keepError: true, fresh: true });
+        error = why;
+      } else {
+        unsent = { id: h.id, why };
+      }
     }
   }
   /** `z` / Undo: the held send never happens, and the draft opens again. */
@@ -391,7 +401,9 @@
     clearTimeout(h.timer);
     held = null;
     say(`Not sent — “${h.title}” is back.`);
-    open(h.id, { fresh: true });
+    // Back in front of you — unless you are editing another draft, whose
+    // typing the reopen would throw away (found in review of #932).
+    if (mode === 'read') open(h.id, { fresh: true });
     return true;
   }
   /** The tool's own one-line answer out of the verb's stdout, if it gave one. */
@@ -648,6 +660,12 @@
         <span class="grow"></span>
         <span class="muted">{resolved} done</span>
       </header>
+      {#if unsent}
+        <div class="notice failed" role="alert">
+          <span class="grow">{unsent.why}</span>
+          <button class="undo" onclick={() => open(unsent.id, { fresh: true })}>Open it</button>
+        </div>
+      {/if}
       {#if held}
         <div class="notice holding" role="status">
           <span class="grow">Sending “{held.title}” in {HOLD_MS / 1000} s</span>
@@ -1234,7 +1252,8 @@
   .newmail { display: flex; gap: 8px; align-items: flex-start; padding: 9px 12px; border: 1px solid var(--hazard); border-radius: var(--radius); font-size: 13px; line-height: 1.45; color: var(--text-muted); }
   .newmail strong { color: var(--hazard); font-weight: 600; }
   .hint.ok { color: #7fc4b8; }
-  .notice.holding { display: flex; align-items: center; gap: 10px; }
+  .notice.holding, .notice.failed { display: flex; align-items: center; gap: 10px; }
+  .notice.failed { color: var(--hazard); background: rgba(255, 140, 90, 0.1); }
   .undo { border: 1px solid currentColor; background: none; color: inherit; border-radius: var(--radius-chip); padding: 2px 10px; font: inherit; font-size: 12px; cursor: pointer; }
   .notice { margin: 0 18px 10px; padding: 7px 10px; border-radius: var(--radius-chip); background: rgba(127, 196, 184, 0.1); color: #7fc4b8; font-size: 12px; overflow-wrap: anywhere; }
   .rejectbox { width: 100%; display: flex; flex-direction: column; gap: 8px; }
