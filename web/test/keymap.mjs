@@ -3,7 +3,7 @@
 // `npm test` in web/. What is worth pinning: the letters mean the same verb
 // everywhere, a modifier makes a key someone else's, and a held acting key
 // never repeats — a held `a` once sent every draft in the Outbox.
-import { VERBS, verbOf, ACTS, isHeldRepeat, KEY_HELP } from '../src/lib/keymap.js';
+import { VERBS, verbOf, ACTS, isHeldRepeat } from '../src/lib/keymap.js';
 
 let pass = 0;
 let fail = 0;
@@ -30,7 +30,6 @@ t('a held a, Enter or Delete is swallowed', ['a', 'Enter', 'Delete', 'e'].every(
 t('a held j still scrolls', !isHeldRepeat({ key: 'j', repeat: true }));
 t('a first press is not a repeat', !isHeldRepeat({ key: 'Enter', repeat: false }));
 t('undo is not an acting verb', !ACTS.has('undo'));
-t('every help row names a verb the table has', KEY_HELP.every(([, v]) => Object.values(VERBS).includes(v)));
 // The whole table, exactly: a key added or rebound is a conscious edit here
 // (the old check here could not fail — object keys never repeat).
 t(

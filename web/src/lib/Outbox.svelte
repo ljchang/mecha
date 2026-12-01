@@ -1,5 +1,6 @@
 <script>
   import { apiFetch as fetch } from './api.js';
+  import { SvelteSet } from 'svelte/reactivity';
   import MailBody from './MailBody.svelte';
   import {
     kindOf, KINDS, editsAsEvent, eventFields, eventArgs, inclusiveEnd, whenLabel, eventZone,
@@ -53,6 +54,11 @@
   // nothing at all — a `z` that produces nothing reads as an undo that
   // worked (the desk's own rule, `mail-queue.svelte.js`).
   let lastSent = null; // { title, at }
+  // Drafts whose send has left the hold and not yet answered. Kept out of the
+  // list and refused a second press for the whole request — a CLI child and a
+  // provider round trip — or the draft reappears, sendable twice (found in
+  // review of #932; `PendingActions.hiddenKeys` guards the desk the same way).
+  const sending = new SvelteSet();
   let noticeTimer = null;
   let openedAt = 0; // when the open draft was shown: `a` is refused on one not yet seen
   let listError = $state(null); // the list poll's own, cleared by the next poll
@@ -88,7 +94,7 @@
 
   // The list without a draft whose send is held: it has left the owner's
   // hands, and showing it would invite a second press on it.
-  const listed = $derived(held ? pending.filter((p) => p.id !== held.id) : pending);
+  const listed = $derived(pending.filter((p) => p.id !== held?.id && !sending.has(p.id)));
   const counts = $derived.by(() => {
     const c = { all: listed.length };
     for (const p of listed) c[kindOf(p.tool)] = (c[kindOf(p.tool)] ?? 0) + 1;
@@ -318,7 +324,7 @@
   // it. The button goes through the same hold as ↵ — one way to send.
   async function approve(pending = null) {
     if (typeof pending !== 'string') pending = null;
-    if (!detail || busy || detail.delivery_uncertain) return;
+    if (!detail || busy || detail.delivery_uncertain || sending.has(detail.id)) return;
     if (tooSoon(openedAt)) {
       say('This draft just opened — press again to send it.');
       return;
@@ -337,23 +343,29 @@
     const h = held;
     if (!h) return;
     clearTimeout(h.timer);
+    sending.add(h.id);
     held = null;
-    lastSent = { title: h.title, at: Date.now() };
     delete cache[h.id];
     try {
       const res = await fetch(`/api/outbox/${h.id}/approve`, { method: 'POST' });
       const text = await res.text();
       if (!res.ok) throw new Error(text.trim());
+      // Only once it went: a late `z` must not claim a failed send was sent.
+      lastSent = { title: h.title, at: Date.now() };
       say(withNotes(sentLine(text) ?? `Sent “${h.title}”.`, h.note, demotionLine(text)));
+      sending.delete(h.id);
       await loadList();
     } catch (e) {
+      sending.delete(h.id);
       // Reread and reopen it with its error kept: a failed send changes the
       // draft, and the plain `open` a list reload does would clear the reason
       // — which is what happened when it was the last draft (found in
-      // review of #932; the old path kept it the same way).
+      // review of #932; the old path kept it the same way). Not over an edit
+      // in progress on another draft, though: that would throw the typing
+      // away, so the failure is named and the draft waits in the list.
       const why = `“${h.title}” was not sent: ${String(e?.message ?? e)}`;
       await loadList();
-      if (pending.some((p) => p.id === h.id)) await open(h.id, { keepError: true, fresh: true });
+      if (mode === 'read' && pending.some((p) => p.id === h.id)) await open(h.id, { keepError: true, fresh: true });
       error = why;
     }
   }
