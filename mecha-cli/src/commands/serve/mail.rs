@@ -233,8 +233,44 @@ pub async fn contacts(Query(q): Query<ContactsQuery>) -> Response {
     // `--` so a prefix that starts with a dash is a query, not a flag.
     cmd.args(["--json", "contacts", "--limit", "8", "--", q]);
     match super::review::json_child_within(cmd, 10, None).await {
-        Ok(v) => Json(v).into_response(),
+        Ok(v) => contacts_reply(v),
+        // The repo's other graph callers answer a missing binary this way
+        // (`proposals.rs::run`), and 503 is what the page reads as "stop asking".
+        Err(e)
+            if e.downcast_ref::<std::io::Error>()
+                .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!(
+                    "`{bin}` not found — install mecha-graph, or set MECHA_GRAPH_BIN to its path\n"
+                ),
+            )
+                .into_response()
+        }
         Err(e) => (StatusCode::BAD_GATEWAY, format!("{bin}: {e:#}\n")).into_response(),
+    }
+}
+
+/// One suggestion as the page reads it — and only that: the graph's row
+/// carries a node id and timestamps the recipient box has no use for.
+#[derive(Deserialize, Serialize)]
+struct ContactRow {
+    name: String,
+    email: String,
+}
+
+/// The child's rows, typed. A renamed key in `mecha-graph contacts` must be
+/// a visible 502 here, not rows the page drops one by one into "no
+/// suggestions, ever" (found in review of #931).
+fn contacts_reply(v: serde_json::Value) -> Response {
+    match serde_json::from_value::<Vec<ContactRow>>(v) {
+        Ok(rows) => Json(rows).into_response(),
+        Err(e) => (
+            StatusCode::BAD_GATEWAY,
+            format!("`mecha-graph contacts` answered in a shape this server does not read: {e}\n"),
+        )
+            .into_response(),
     }
 }
 
@@ -440,6 +476,41 @@ pub(super) async fn self_text(state: &super::WebState, args: &[&str]) -> anyhow:
 
 #[cfg(test)]
 mod tests {
+    use axum::http::StatusCode;
+
+    async fn body_of(r: axum::response::Response) -> (StatusCode, String) {
+        let status = r.status();
+        let bytes = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
+        (status, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// The graph's rows reach the page as name and address only; anything
+    /// else in the row (a node id, timestamps) stays on this side.
+    #[tokio::test]
+    async fn contacts_rows_are_narrowed_to_name_and_address() {
+        let v = serde_json::json!([{
+            "node_id": "person-1", "node_type": "person", "name": "Nadia Petrova",
+            "email": "nadia@example.edu", "interaction_count": 3,
+            "last_email_at": null, "last_seen_at": null
+        }]);
+        let (status, body) = body_of(super::contacts_reply(v)).await;
+        assert_eq!(status, StatusCode::OK);
+        let got: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(
+            got,
+            serde_json::json!([{"name": "Nadia Petrova", "email": "nadia@example.edu"}])
+        );
+    }
+
+    /// A renamed key is a visible 502, never rows the page silently drops.
+    #[tokio::test]
+    async fn a_contacts_shape_change_is_a_502_not_an_empty_list() {
+        let v = serde_json::json!([{"name": "Nadia Petrova", "address": "nadia@example.edu"}]);
+        let (status, body) = body_of(super::contacts_reply(v)).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
+        assert!(body.contains("mecha-graph contacts"), "{body}");
+    }
+
     /// The verb set is closed: the strings `act` will pass to the CLI, and
     /// nothing else. A new verb is added here *and* in the match, and a body
     /// naming anything outside it must be refused before an argv exists.

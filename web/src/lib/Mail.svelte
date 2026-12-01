@@ -551,7 +551,7 @@
         <button class="btn" disabled={!cPrompt.trim() || writing} onclick={writeDraft}>{writing ? 'Writing…' : cBody.trim() ? 'Revise' : 'Write it'}</button>
       </div>
       {#if writeNote}<div class="sheet-sub">{writeNote}</div>{/if}
-      <input class="editline" bind:value={cSubject} placeholder="subject" />
+      <input class="editline" bind:value={cSubject} disabled={writing} placeholder="subject" />
       <input class="editline" bind:value={cAccount} placeholder="from account (blank = default)" />
       <textarea class="editbox" rows="5" bind:value={cBody} disabled={writing} placeholder="the email, in your words (markdown ok)"></textarea>
       <div class="btnrow">

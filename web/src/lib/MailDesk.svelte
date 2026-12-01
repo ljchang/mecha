@@ -893,7 +893,7 @@
         </button>
       </div>
       {#if writeNote}<p class="writenote">{writeNote}</p>{/if}
-      <label>Subject<input bind:value={cSubject} /></label>
+      <label>Subject<input bind:value={cSubject} disabled={writing} /></label>
       <label>Body<textarea bind:value={cBody} rows="10" disabled={writing}></textarea></label>
       <div class="composebar">
         <span class="grow">Staged in the outbox for review — nothing sends from here.</span>

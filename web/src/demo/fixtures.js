@@ -297,6 +297,15 @@ export const mailInbox = [
 ];
 
 // Every account's calendars, as `mecha mail calendars --json` gives them.
+// What `/api/mail/contacts` relays from `mecha-graph contacts --json`: the
+// demo's own cast, the people its mail fixtures already name, by rank.
+export const mailContacts = [
+  { node_id: 'person-demo-1', node_type: 'person', name: 'Tomas Lindqvist', email: 'editor@jac.example.org', interaction_count: 14, last_email_at: '2026-11-28', last_seen_at: '2026-11-28' },
+  { node_id: 'person-demo-2', node_type: 'person', name: 'Hollis Barnett', email: 'hbarnett@fairhaven.example.edu', interaction_count: 9, last_email_at: '2026-11-25', last_seen_at: '2026-11-25' },
+  { node_id: 'person-demo-3', node_type: 'person', name: 'Amara Osei', email: 'amara.osei@lab.example.edu', interaction_count: 31, last_email_at: '2026-11-30', last_seen_at: '2026-11-30' },
+  { node_id: 'person-demo-4', node_type: 'person', name: 'Wen Li', email: 'wen.li@lab.example.edu', interaction_count: 22, last_email_at: '2026-11-29', last_seen_at: '2026-11-29' },
+];
+
 export const mailCalendars = [
   { account: 'work', calendars: [
     { id: 'owner@work.example.edu', name: 'Calendar', is_primary: true, can_edit: true },
