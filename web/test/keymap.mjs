@@ -31,7 +31,14 @@ t('a held j still scrolls', !isHeldRepeat({ key: 'j', repeat: true }));
 t('a first press is not a repeat', !isHeldRepeat({ key: 'Enter', repeat: false }));
 t('undo is not an acting verb', !ACTS.has('undo'));
 t('every help row names a verb the table has', KEY_HELP.every(([, v]) => Object.values(VERBS).includes(v)));
-t('no letter means two verbs', Object.keys(VERBS).length === new Set(Object.keys(VERBS)).size);
+// The whole table, exactly: a key added or rebound is a conscious edit here
+// (the old check here could not fail — object keys never repeat).
+t(
+  'the table is exactly the documented keys',
+  JSON.stringify(Object.entries(VERBS).sort()) ===
+    JSON.stringify([['ArrowDown', 'next'], ['ArrowUp', 'prev'], ['Backspace', 'remove'], ['Delete', 'remove'], ['Enter', 'primary'], ['a', 'done'], ['e', 'edit'], ['j', 'next'], ['k', 'prev'], ['z', 'undo']].sort()),
+);
+t('⇧↵ and ⇧⌫ are not verbs', verbOf({ key: 'Enter', shiftKey: true }) === null && verbOf({ key: 'Backspace', shiftKey: true }) === null);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);
