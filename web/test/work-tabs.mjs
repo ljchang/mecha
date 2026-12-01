@@ -3,7 +3,7 @@
 // `npm test` in web/. What is worth pinning: every link that existed before
 // the merge still lands somewhere sensible, because none of them changed.
 import fs from 'node:fs';
-import { workTab, reviewChip, REVIEW_CHIPS, REVIEW_PANES, PROPOSAL_STORES } from '../src/lib/work-tabs.js';
+import { workTab, reviewChip, REVIEW_CHIPS, REVIEW_PANES, PROPOSAL_STORES, REVIEW_TASK_SUBS } from '../src/lib/work-tabs.js';
 
 let pass = 0;
 let fail = 0;
@@ -37,6 +37,12 @@ t('every chip route lands on Review', REVIEW_CHIPS.every(([, route]) => workTab(
   t('REVIEW_PANES is Review.svelte\'s panes minus the outbox', JSON.stringify(panes.filter((p) => p !== 'outbox')) === JSON.stringify(REVIEW_PANES));
   const own = JSON.parse(src.match(/const ownPanes = (\[[^\]]*\]);/)[1].replace(/'/g, '"'));
   t('PROPOSAL_STORES is Review.svelte\'s proposal stores', JSON.stringify(panes.filter((p) => !own.includes(p))) === JSON.stringify(PROPOSAL_STORES));
+}
+
+{
+  const board = fs.readFileSync(new URL('../src/lib/Tasks.svelte', import.meta.url), 'utf8');
+  const subs = ['JOBS', 'WORKFLOWS', 'BACKGROUND'].map((c) => board.match(new RegExp(`const ${c} = '(\\w+)'`))[1]);
+  t('REVIEW_TASK_SUBS is Tasks.svelte\'s own Review views', JSON.stringify(subs.sort()) === JSON.stringify([...REVIEW_TASK_SUBS].sort()));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

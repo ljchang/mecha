@@ -495,6 +495,7 @@ label argument would put `spam` inside a verb that reads as harmless.
 | `forward --to <addrs>` | passes it on with a covering line | **staged in the outbox** |
 | `schedule` | turns it into a calendar event | **your calendar, directly** — a private hold that invites nobody; **staged in the outbox** only when your note names people to invite |
 | `archive` | out of the inbox — reversible, nobody notified | the mailbox |
+| `trash` | to the provider's Trash — recoverable there, nobody notified; ⌫ on the desk | the mailbox: **the whole conversation**, your own sent replies and drafts in it included, unlike `archive` and `spam`, which touch only the inbox |
 | `spam` | trains the provider's filter | the mailbox |
 | `task` | tracks it on the knowledge graph's board | the graph |
 | `needs-info --missing <what>` | parks it until somebody answers | the store |
@@ -519,7 +520,7 @@ after reading a stranger's words. Drafting from the classifier's one-line
 summary instead would produce *clean* drafts written from a paraphrase, which
 is worse exactly where it matters.
 
-`archive` and `spam` reach nobody outside your own mailbox, so they are not
+`archive`, `trash` and `spam` reach nobody outside your own mailbox, so they are not
 staged — staging them would make triage circular, reviewing a queue in order to
 fill another queue. `spam` is separated from `archive` because it is the one
 triage action with an effect outside your mailbox: it trains the provider's

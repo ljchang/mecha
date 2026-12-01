@@ -13,7 +13,8 @@
 //   #review/outbox, #review                              → Outbox
 //   #review/<graph|frontdoor|harness|rules|…>            → Review · that queue
 
-/** Sub-routes of `tasks` that belong to Review rather than To do. */
+/** Sub-routes of `tasks` that belong to Review rather than To do — Tasks.svelte's
+ *  JOBS, WORKFLOWS and BACKGROUND, pinned against it by test/work-tabs.mjs. */
 export const REVIEW_TASK_SUBS = ['jobs', 'workflows', 'background'];
 
 /** 'todo' | 'review' | 'outbox' for a route. */

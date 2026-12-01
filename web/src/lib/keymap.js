@@ -42,8 +42,9 @@ export const VERBS = Object.freeze({
  * desk), never one of these.
  */
 export function verbOf(e) {
-  // ⇧ too: ⇧↵ and ⇧⌫ are not ↵ and ⌫ (a page may bind them, as To do binds
-  // ⇧J/⇧K), and a letter with ⇧ arrives as its capital anyway.
+  // ⇧ too: ⇧↵ and ⇧⌫ are not ↵ and ⌫ (⇧ is the desk's selection modifier,
+  // and a page may give a shifted key its own meaning), and a letter with ⇧
+  // arrives as its capital anyway.
   if (!e || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return null;
   return Object.hasOwn(VERBS, e.key) ? VERBS[e.key] : null;
 }
