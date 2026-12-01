@@ -317,12 +317,26 @@
     // writes and could leave the graph on an order never shown (found in
     // review of #935).
     const save = orderChain.then(async () => {
-      const res = await fetch('/api/tasks/order', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ moves }),
-      });
-      if (!res.ok) throw new Error((await res.text()).trim());
+      // A deadline, so a save that never answers cannot hold `ordering` up
+      // — and with it the run watcher's poll — forever (found in review of
+      // #935). `keepalive` so a drag just before the tab closes is still
+      // written, as the hold's own leave-flush is.
+      const ctl = new AbortController();
+      const deadline = setTimeout(() => ctl.abort(), 90_000);
+      try {
+        const res = await fetch('/api/tasks/order', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ moves }),
+          keepalive: true,
+          signal: ctl.signal,
+        });
+        if (!res.ok) throw new Error((await res.text()).trim());
+      } catch (e) {
+        throw ctl.signal.aborted ? new Error('the board did not answer within 90 s') : e;
+      } finally {
+        clearTimeout(deadline);
+      }
     });
     orderChain = save.catch(() => {});
     try {

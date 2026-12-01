@@ -5408,7 +5408,11 @@ model can rearrange the list. The first move places every task on screen
 what was saved; later moves write only the stretch that changed. A position is an ordinal
 **within the view it was set in** (Next, Scheduled and Waiting each number
 their own 1..n), so a view that later widens its filter to mix them must not
-read the numbers as one board order. The sort
+read the numbers as one board order. A task that changes status carries its
+old view's number into the new one — a `scheduled` task placed at 1 surfaces
+as `next` tied with the owner's own first — and the tie falls back to the
+board's order until the next drag in that view renumbers it; known, and
+self-healing, rather than rewritten on every status change. The sort
 choice lives for the page's life only (the page stores nothing on the
 device), so a reload starts on due date — the dragged order also breaks
 due-date ties, so it shows through the default view.

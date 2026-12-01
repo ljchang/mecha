@@ -1062,10 +1062,14 @@ pub struct OrderBody {
     pub moves: Vec<OrderMove>,
 }
 
-/// The most positions one drag may write. A drag moves one task; the page
-/// renumbers the stretch between where it was and where it landed, so even a
-/// long list is far below this.
-pub const ORDER_MAX: usize = 200;
+/// The most positions one drag may write. Later drags write only the stretch
+/// that moved, but the **first** drag in a view places every task in it
+/// (`placeMove`: 1..n where nothing was placed), so the bound is the size of
+/// the largest view, not the drag distance — an unprocessed capture inbox can
+/// be hundreds (found in review of #935). Each move is one `mecha-graph`
+/// spawn — measured at about 15 ms a write (2026-12-01, release build) — so
+/// a thousand is about 15 s, inside the page's 90 s deadline on a save.
+pub const ORDER_MAX: usize = 1000;
 
 /// Refuse a batch before anything is written: an empty or oversized batch, a
 /// task id that is not one token, a position that is not a finite number.
