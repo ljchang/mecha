@@ -918,6 +918,18 @@ fn split_json_note(content: &str) -> (Option<String>, Option<String>) {
 /// release path knows how to execute, and config reading as though sends
 /// were reviewed while one slipped past is the exact shape the startup
 /// warning exists for.
+/// An address list as it goes on the wire: pieces trimmed, empty ones dropped.
+/// Gmail's raw path writes `To:` verbatim, so `"a@x.org, "` — what picking a
+/// suggestion leaves, or a stray comma typed by hand — would ship as a header
+/// RFC 5322 does not allow (found in review of #931).
+fn address_list(raw: &str) -> String {
+    raw.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 fn compose(
     to: &str,
     subject: &str,
@@ -925,6 +937,12 @@ fn compose(
     account: Option<&str>,
     cc: Option<&str>,
 ) -> Result<()> {
+    let to = address_list(to);
+    if to.is_empty() {
+        bail!("who is it to? the To line has no address");
+    }
+    let cc = cc.map(address_list).filter(|c| !c.is_empty());
+    let cc = cc.as_deref();
     let cwd = std::env::current_dir().context("cannot determine the working directory")?;
     let cfg = mecha_core::config::Config::load(&cwd)?;
     let Some(tool_name) = cfg
@@ -3300,6 +3318,18 @@ fn finish_triage(
         .mark(account, thread_id, action, mecha_core::mail_triage::ACTED)
         .with_context(|| format!("{frame} — could not record completion"))?;
     Ok(format!("{completed} {short} — {}", outcome.message))
+}
+
+#[cfg(test)]
+mod address_list_tests {
+    use super::address_list;
+
+    #[test]
+    fn a_trailing_separator_never_reaches_the_header() {
+        assert_eq!(address_list("nadia@example.edu, "), "nadia@example.edu");
+        assert_eq!(address_list(" a@x.org ,, b@y.org , "), "a@x.org, b@y.org");
+        assert_eq!(address_list(" , "), "");
+    }
 }
 
 #[cfg(test)]

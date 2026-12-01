@@ -7,7 +7,7 @@
   import { MailQueue, HOLD_MS, VERB_PAST, VERB_LABEL, UNSEEN } from './mail-queue.svelte.js';
   import MailBody from './MailBody.svelte';
   import RecipientInput from './RecipientInput.svelte';
-  import { recipientLine } from './recipients.js';
+  import { recipientLine, addressList } from './recipients.js';
   import { features } from './features.svelte.js';
   import { isShown } from './features.js';
   import { offerRuleFrom } from './mail-rules-handoff.svelte.js';
@@ -225,7 +225,7 @@
     if (a.required && !askText.trim()) return;
     const extra = {};
     if (askText.trim()) extra.text = askText.trim();
-    if (a.wantTo) extra.to = askTo.trim();
+    if (a.wantTo) extra.to = addressList(askTo);
     asking = null;
     run(a.verb, extra, a.rows);
   }
@@ -330,7 +330,7 @@
       const res = await fetch('/api/mail/compose', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ to: cTo.trim(), subject: cSubject.trim(), body: cBody, account: null }),
+        body: JSON.stringify({ to: addressList(cTo), subject: cSubject.trim(), body: cBody, account: null }),
       });
       const text = await res.text();
       if (!res.ok) throw new Error(text.trim());
