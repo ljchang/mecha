@@ -53,7 +53,7 @@ const tasks = [
 assert.deepEqual(actionable(tasks).map((t) => t.id), ['n', 'late', 'new', 'finished', 'chatted']);
 assert.ok(isJob(tasks.find((t) => t.id === 'job')), 'a delegated open task is a job');
 assert.ok(!isJob(tasks.find((t) => t.id === 'chatted')), 'a to-do you only opened a conversation about stays a to-do');
-assert.ok(isJob({ status: 'waiting', waiting_on: 'Luke', session: 's', previously_waiting_on: ['mecha'] }), 'a run that finished and handed back is still a job');
+assert.ok(isJob({ status: 'waiting', waiting_on: 'Nadia', session: 's', previously_waiting_on: ['mecha'] }), 'a run that finished and handed back is still a job');
 assert.ok(isJob({ status: 'waiting', waiting_on: 'mecha', session: 's', stalled: true }), 'a stalled run is a job');
 assert.ok(!isJob(tasks.find((t) => t.id === 'ruled')), 'a closed delegation is not a job: it is Done');
 assert.ok(!isJob(tasks.find((t) => t.id === 'n')), 'a task never delegated is a to-do');
