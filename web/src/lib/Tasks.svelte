@@ -293,6 +293,8 @@
   // and the circle goes through the same hold, so there is one way to close
   // a task. Leaving the page commits a held change; nothing is lost.
   let cursor = $state(0);
+  let refusal = $state(null); // a press the board would not take, and why
+  let refusalTimer;
   // A new list (another view, To do ↔ Review) starts the cursor at the top:
   // the old index would point at an unrelated row, and the scroll effect
   // cannot notice an index that did not change (found in review of #934).
@@ -309,7 +311,12 @@
     // A stalled run is already gone, and moving its task is the remedy the
     // card names — so it is not refused (found in review of #934).
     if (working(t) && !t.stalled) {
-      closureNote = `${t.name}: mecha is still working on it — stop the run first, then mark it.`;
+      // Its own line, not `closureNote`: the hold banner shadows that, and a
+      // reload clears it — a refused press must always say so (found in
+      // review of #934).
+      refusal = `${t.name}: mecha is still working on it — stop the run first, then mark it.`;
+      clearTimeout(refusalTimer);
+      refusalTimer = setTimeout(() => (refusal = null), 6000);
       return;
     }
     if (heldTask) commitHeldTask();
@@ -945,6 +952,7 @@
 
   <div class="scroll">
     {#if error}<div class="warnline">{@render hazardGlyph()}<span>{error}</span></div>{/if}
+    {#if refusal}<div class="warnline" role="alert">{@render hazardGlyph()}<span>{refusal}</span></div>{/if}
     {#if heldTask}
       <div class="noteline holding" role="status">
         <span class="grow">“{heldTask.name}” → {heldTask.status === 'done' ? 'done' : 'dropped'} in {HOLD_MS / 1000} s</span>
