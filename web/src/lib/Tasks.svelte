@@ -296,6 +296,13 @@
   let heldTask = $state(null); // { id, name, status, timer }
   const cursorAt = $derived(Math.max(0, Math.min(cursor, tasks.length - 1)));
   function holdStatus(t, status) {
+    // Not under a run still working it: closing its task would take the
+    // board out from under the agent mid-turn (found in review of #934).
+    // Stop the run first — the card's own *stop* — then rule on it.
+    if (working(t)) {
+      closureNote = `${t.name}: mecha is still working on it — stop the run first, then mark it.`;
+      return;
+    }
     if (heldTask) commitHeldTask();
     heldTask = { id: t.id, name: t.name, status, timer: setTimeout(commitHeldTask, HOLD_MS) };
     if (selected === t.id) selected = null;
@@ -910,7 +917,7 @@
        "when I do [open it], I don't know what to do"). -->
   <header class="views">
     {#if filter === JOBS}
-      <span class="lede">Runs mecha finished or stopped, waiting for your verdict — <kbd>↵</kbd> accepts as done, <kbd>⌫</kbd> drops, <kbd>e</kbd> opens.</span>
+      <span class="lede">Runs mecha is working on, has finished, or stopped on a question — <kbd>↵</kbd> accepts a finished one as done, <kbd>⌫</kbd> drops, <kbd>e</kbd> opens.</span>
     {:else if OWN_VIEWS.includes(filter)}
       <button class="vchip" class:on={filter === BACKGROUND} onclick={() => navigate(`tasks/${BACKGROUND}`)}>Background runs</button>
       <button class="vchip" class:on={filter === WORKFLOWS} onclick={() => navigate(`tasks/${WORKFLOWS}`)}>Workflows</button>
