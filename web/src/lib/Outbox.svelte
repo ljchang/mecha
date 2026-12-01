@@ -1,8 +1,3 @@
-<script module>
-  // A held send that failed after its page was left, for the next mount.
-  const orphaned = { unsent: null };
-</script>
-
 <script>
   import { apiFetch as fetch } from './api.js';
   import { SvelteSet } from 'svelte/reactivity';
@@ -16,6 +11,7 @@
     demotionLine, withNotes, editedLabel,
   } from './outbox-view.js';
   import { verbOf, isHeldRepeat, HOLD_MS } from './keymap.js';
+  import { orphaned } from './outbox-orphan.svelte.js';
 
   // The outbox: every draft waiting on the owner, and the one place any of
   // them goes out. The page renders the whole reviewable object — taint
