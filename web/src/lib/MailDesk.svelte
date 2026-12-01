@@ -512,8 +512,11 @@
       case 'J': move(1, true); break;
       case 'K': move(-1, true); break;
       case 'Enter': accept(); break;
-      // `a` is the owner's archive key; `e` (Gmail's) still works.
-      case 'a': case 'e': run('archive'); break;
+      // The shared keymap (keymap.js): `a` is done-with-it, which on mail is
+      // archive. Plain `e` no longer archives — it is edit everywhere, and
+      // there is nothing on a thread to edit. ⇧E / ⌘E still batch-archive
+      // (`batchKeyVerb`), because ⇧A is select-all.
+      case 'a': run('archive'); break;
       case 'd': run('dismiss'); break;
       case 't': run('task'); break;
       case 'r': ask('reply', 'Steer the reply (optional) — Enter to draft', 'decline politely; ask for the deadline'); break;
@@ -857,7 +860,7 @@
           <p><kbd>/</kbd> filter · <kbd>g</kbd> <kbd>s</kbd> sweep · <kbd>g</kbd> <kbd>i</kbd> plain inbox</p></div>
         <div><div class="kicker">Decide</div>
           <p><kbd>⏎</kbd> accept the suggestion</p>
-          <p><kbd>a</kbd> archive (<kbd>e</kbd> too) · <kbd>d</kbd> dismiss</p>
+          <p><kbd>a</kbd> archive · <kbd>d</kbd> dismiss</p>
           <p><kbd>p</kbd> park until someone replies</p>
           <p><kbd>t</kbd> make a task on the board</p>
           <p><kbd>⇧E</kbd> <kbd>⇧D</kbd> <kbd>⇧T</kbd> also work — and <kbd>⌘E</kbd> <kbd>⌘D</kbd> once more than one thread is selected</p></div>
