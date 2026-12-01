@@ -148,12 +148,12 @@ export function splitSender(from) {
 
 /**
  * Verbs the CLI will run on a thread the triage store has never seen — the
- * plain inbox's rows, mostly. `archive` and `spam` resolve a thread leniently
+ * plain inbox's rows, mostly. `archive`, `trash` and `spam` resolve a thread leniently
  * (`mail.rs`, `triage`: "the store is a lookup table here, not a
  * precondition"); `dismiss`, `task`, `needs-info` and the drafting verbs use
  * the strict resolver and refuse one.
  */
-export const LENIENT = new Set(['archive', 'spam']);
+export const LENIENT = new Set(['archive', 'trash', 'spam']);
 
 /**
  * The verb a batch key stands for when a modifier is still held, or null.

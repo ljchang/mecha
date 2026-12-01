@@ -262,6 +262,8 @@ const row = (id) => ({ account: 'acct', thread_id: id });
 console.log('batch keys with the selecting modifier still held');
 // Reported: a range built with ⇧-click, or a toggle with ⌘-click, then e with
 // the modifier still down — ⇧E was bound to nothing, and ⌘E was dropped whole.
+t('trash works on a thread the classifier never saw, like archive', verbWorksOn('trash', { account: 'w', thread_id: 'stranger' }, new Set()));
+t('dismiss still needs a stored thread', !verbWorksOn('dismiss', { account: 'w', thread_id: 'stranger' }, new Set()));
 t('⇧E archives', batchKeyVerb('E', { shift: true }, 3) === 'archive');
 t('⇧D dismisses, ⇧T makes tasks', batchKeyVerb('D', { shift: true }) === 'dismiss' && batchKeyVerb('T', { shift: true }) === 'task');
 t('⇧S, ⇧A, ⇧J, ⇧K keep their own meanings', ['S', 'A', 'J', 'K'].every((k) => batchKeyVerb(k, { shift: true }, 3) === null));

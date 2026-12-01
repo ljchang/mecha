@@ -37,10 +37,11 @@ const MAX_DRAFTS = 5;
 // Full thread text kept for re-reading; the oldest are dropped past this.
 const MAX_READS = 60;
 const DONE_GRACE_MS = 3 * 60 * 1000;
-export const UNSEEN = 'Only archive and spam work on a thread the classifier has not seen yet';
+export const UNSEEN = 'Only archive, trash and spam work on a thread the classifier has not seen yet';
 
 export const VERB_PAST = {
   archive: 'Archived',
+  trash: 'Moved to Trash',
   dismiss: 'Dismissed',
   task: 'Task created',
   spam: 'Marked spam',
@@ -52,6 +53,7 @@ export const VERB_PAST = {
 export const VERB_LABEL = {
   reply: 'Draft reply',
   archive: 'Archive',
+  trash: 'Trash',
   task: 'Make task',
   schedule: 'Add to calendar',
   spam: 'Spam',

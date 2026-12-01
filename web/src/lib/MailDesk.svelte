@@ -11,6 +11,7 @@
   import { features } from './features.svelte.js';
   import { isShown } from './features.js';
   import { offerRuleFrom } from './mail-rules-handoff.svelte.js';
+  import { isHeldRepeat } from './keymap.js';
 
   // Mail triage at a desk: lanes, a dense list and the open thread side by
   // side, driven from the keyboard. The phone keeps Mail.svelte; App.svelte
@@ -447,6 +448,12 @@
       return;
     }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    // A held ↵, `a` or ⌫ must not walk down the lane acting on every thread
+    // it passes; `z` takes back one action, not a run of them.
+    if (!typing && isHeldRepeat(e)) {
+      e.preventDefault();
+      return;
+    }
     if (typing) {
       if (e.key === 'Escape') {
         if (asking) asking = null;
@@ -517,6 +524,10 @@
       // there is nothing on a thread to edit. ⇧E / ⌘E still batch-archive
       // (`batchKeyVerb`), because ⇧A is select-all.
       case 'a': run('archive'); break;
+      // ⌫ / Delete: the provider's Trash, held like every action here so
+      // `z` takes it back; recoverable from Trash after that. A text field
+      // never reaches this switch (`typing` returns above).
+      case 'Delete': case 'Backspace': run('trash'); break;
       case 'd': run('dismiss'); break;
       case 't': run('task'); break;
       case 'r': ask('reply', 'Steer the reply (optional) — Enter to draft', 'decline politely; ask for the deadline'); break;
@@ -860,7 +871,7 @@
           <p><kbd>/</kbd> filter · <kbd>g</kbd> <kbd>s</kbd> sweep · <kbd>g</kbd> <kbd>i</kbd> plain inbox</p></div>
         <div><div class="kicker">Decide</div>
           <p><kbd>⏎</kbd> accept the suggestion</p>
-          <p><kbd>a</kbd> archive · <kbd>d</kbd> dismiss</p>
+          <p><kbd>a</kbd> archive · <kbd>⌫</kbd> trash · <kbd>d</kbd> dismiss</p>
           <p><kbd>p</kbd> park until someone replies</p>
           <p><kbd>t</kbd> make a task on the board</p>
           <p><kbd>⇧E</kbd> <kbd>⇧D</kbd> <kbd>⇧T</kbd> also work — and <kbd>⌘E</kbd> <kbd>⌘D</kbd> once more than one thread is selected</p></div>

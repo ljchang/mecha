@@ -244,6 +244,17 @@ pub enum Cmd {
         #[arg(long)]
         account: Option<String>,
     },
+    /// Move a thread to the provider's Trash: recoverable there (Gmail keeps
+    /// it about thirty days, Outlook in Deleted Items), nobody notified.
+    ///
+    /// Inside the owner's own mailbox, like archive, and resolved as
+    /// leniently. There is no permanent delete: neither scope mecha-mail
+    /// holds can do one, and this verb does not ask for it.
+    Trash {
+        thread_id: String,
+        #[arg(long)]
+        account: Option<String>,
+    },
     /// Track a thread as a task on the knowledge graph's board.
     ///
     /// **The deadline the classifier found is carried across**, which is the
@@ -492,6 +503,9 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
         }
         Cmd::Spam { thread_id, account } => {
             triage(global, &thread_id, account.as_deref(), "spam").await
+        }
+        Cmd::Trash { thread_id, account } => {
+            triage(global, &thread_id, account.as_deref(), "trash").await
         }
         Cmd::Task {
             thread_id,
