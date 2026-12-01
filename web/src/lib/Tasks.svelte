@@ -34,17 +34,18 @@
   let addContext = $state('');
   let busy = $state(false);
 
-  // While an order is being written, a poll (the run watcher reloads every
-  // 5 s) must not replace the optimistic list with a half-written one and
-  // snap it back mid-save (found in review of #935). `force` is the save's
-  // own reload, after a refusal.
+  // While an order is being written, the run watcher's 5 s poll must not
+  // replace the optimistic list with a half-written one and snap it back
+  // mid-save (found in review of #935). Only the poll waits: a deliberate
+  // reload — after closing a task, adding one, answering a question — is
+  // never skipped, or a task just completed reappears as open (review).
   let ordering = 0;
-  async function load({ force = false } = {}) {
+  async function load({ poll = false } = {}) {
     try {
       const res = await fetch('/api/tasks');
       if (!res.ok) throw new Error((await res.text()).trim());
       const next = await res.json();
-      if (ordering && !force) return;
+      if (poll && ordering) return;
       data = next;
       error = null;
     } catch (e) {
@@ -309,23 +310,33 @@
     taskSort.by = 'mine';
     cursor = order.findIndex((t) => t.id === id);
     ordering += 1;
-    try {
+    // One save at a time, in the order they were made: each batch is the
+    // order on screen when it was made, so applying them in sequence ends on
+    // the last screen. Concurrent posts interleaved their `task-position`
+    // writes and could leave the graph on an order never shown (found in
+    // review of #935).
+    const save = orderChain.then(async () => {
       const res = await fetch('/api/tasks/order', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ moves }),
       });
       if (!res.ok) throw new Error((await res.text()).trim());
+    });
+    orderChain = save.catch(() => {});
+    try {
+      await save;
       ordering -= 1;
     } catch (e) {
       ordering -= 1;
       // Reload first, then say why: `load` clears `error` on success, so the
       // refusal set before it never painted (found in review of #935).
       const why = `The new order was not saved: ${String(e?.message ?? e)}`;
-      await load({ force: true });
+      await load();
       error = why;
     }
   }
+  let orderChain = Promise.resolve();
   function dropOn(i) {
     const id = dragId;
     dragId = null;
@@ -707,7 +718,7 @@
       let quiet = 0;
       for (let i = 0; i < 240; i++) {
         await new Promise((r) => setTimeout(r, 5000));
-        await load();
+        await load({ poll: true });
         // While a run is in flight its plan is the thing worth watching, so
         // an open card follows it rather than showing where it started.
         // Every task in flight, not only the open one: the collapsed card
