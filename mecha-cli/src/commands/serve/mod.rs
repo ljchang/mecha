@@ -4398,7 +4398,9 @@ esac
     #[tokio::test]
     async fn an_unknown_mail_verb_is_refused_before_an_argv_exists() {
         // The closed-verb match is the boundary: even the owner cannot make
-        // this route spell a verb the match does not name.
+        // this route spell a verb the match does not name. (`purge`, not
+        // `trash`: trash became a verb on 2026-12-01, and a permanent delete
+        // is the one the set must never grow.)
         let response = test_router()
             .oneshot(
                 Request::builder()
@@ -4407,7 +4409,7 @@ esac
                     .header("Tailscale-User-Login", "owner@example.com")
                     .header("x-mecha-request", "1")
                     .header("content-type", "application/json")
-                    .body(Body::from(r#"{"verb":"trash","thread":"t","account":"a"}"#))
+                    .body(Body::from(r#"{"verb":"purge","thread":"t","account":"a"}"#))
                     .unwrap(),
             )
             .await
