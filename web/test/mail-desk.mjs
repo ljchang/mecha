@@ -104,6 +104,7 @@ t('a nameless sender shows its address', groups.find((g) => g.key === 'cal@x.com
   const store = new Set([keyOf(known)]);
   t('archive works on a thread the store has never seen', verbWorksOn('archive', stranger, store));
   t('so does spam', verbWorksOn('spam', stranger, store));
+  t('and trash, the third lenient verb', verbWorksOn('trash', stranger, store));
   t('task, dismiss, park and the drafts do not', ['task', 'dismiss', 'needs-info', 'reply', 'schedule', 'forward'].every((v) => !verbWorksOn(v, stranger, store)));
   t('every verb works on a thread the store holds', ['task', 'dismiss', 'reply'].every((v) => verbWorksOn(v, known, store)));
 }
@@ -262,8 +263,6 @@ const row = (id) => ({ account: 'acct', thread_id: id });
 console.log('batch keys with the selecting modifier still held');
 // Reported: a range built with ⇧-click, or a toggle with ⌘-click, then e with
 // the modifier still down — ⇧E was bound to nothing, and ⌘E was dropped whole.
-t('trash works on a thread the classifier never saw, like archive', verbWorksOn('trash', { account: 'w', thread_id: 'stranger' }, new Set()));
-t('dismiss still needs a stored thread', !verbWorksOn('dismiss', { account: 'w', thread_id: 'stranger' }, new Set()));
 t('⇧E archives', batchKeyVerb('E', { shift: true }, 3) === 'archive');
 t('⇧D dismisses, ⇧T makes tasks', batchKeyVerb('D', { shift: true }) === 'dismiss' && batchKeyVerb('T', { shift: true }) === 'task');
 t('⇧S, ⇧A, ⇧J, ⇧K keep their own meanings', ['S', 'A', 'J', 'K'].every((k) => batchKeyVerb(k, { shift: true }, 3) === null));
