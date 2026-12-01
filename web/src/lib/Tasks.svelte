@@ -5,7 +5,8 @@
   import { opens } from './features.js';
   import Workflows from './Workflows.svelte';
   import Background from './Background.svelte';
-  import { isActionable, isJob, byDue } from './home-view.js';
+  import { isActionable, isJob, byDue, SORTS, placeMove } from './home-view.js';
+  import { taskSort } from './task-sort.svelte.js';
   import { verbOf, isHeldRepeat } from './keymap.js';
   import { HOLD_MS } from './mail-queue.svelte.js';
   import { AGENT, CLOSED_STATUSES, QUIET_STOPS } from './background.js';
@@ -273,10 +274,53 @@
     if (filter === JOBS) return items.filter(isJob);
     const pred = filters.find(([name]) => name === filter)?.[1] ?? (() => true);
     const mine = items.filter((t) => pred(t) && !isJob(t));
-    // Due date decides across the view (`byDue`); Done keeps the board's
-    // newest-closed-first order, which is what a log of finished work reads in.
-    return filter === 'done' ? mine : byDue(mine);
+    // The chosen sort across the view (due date by default); Done keeps the
+    // board's newest-closed-first order, which is what a log of finished
+    // work reads in.
+    if (filter === 'done') return mine;
+    return (SORTS.find(([k]) => k === taskSort.by)?.[2] ?? byDue)(mine);
   });
+  // Rows can be dragged where an order means something: your own open
+  // tasks, not Done (a log) and not Review (the runs' order is the runs').
+  const canOrder = $derived(!OWN_VIEWS.includes(filter) && filter !== JOBS && filter !== 'done');
+
+  // ---- manual order: drag, or ⇧J / ⇧K ----
+  //
+  // A move places the tasks in the order on screen (`placeMove`: positions
+  // 1..n, written only where they change) and switches the view to "My
+  // order", so what you see is what was saved. The positions go to the graph
+  // through the owner's lane (`/api/tasks/order` → `mecha-graph
+  // task-position`); a model cannot rearrange the list.
+  let dragId = $state(null);
+  let dropBefore = $state(null); // the row index the drop would land before
+  async function reorder(id, to) {
+    const { order, moves } = placeMove(tasks, id, to);
+    if (!moves.length) return;
+    const at = new Map(moves.map((m) => [m.task, m.position]));
+    // Shown at once: the board answers in a moment, the hand has moved on.
+    for (const t of data?.items ?? []) if (at.has(t.id)) t.position = at.get(t.id);
+    taskSort.by = 'mine';
+    cursor = order.findIndex((t) => t.id === id);
+    try {
+      const res = await fetch('/api/tasks/order', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ moves }),
+      });
+      if (!res.ok) throw new Error((await res.text()).trim());
+    } catch (e) {
+      error = `The new order was not saved: ${String(e?.message ?? e)}`;
+      await load();
+    }
+  }
+  function dropOn(i) {
+    const id = dragId;
+    dragId = null;
+    dropBefore = null;
+    if (!id) return;
+    const from = tasks.findIndex((t) => t.id === id);
+    reorder(id, from < i ? i - 1 : i);
+  }
   const count = (name) => {
     const pred = filters.find(([n]) => n === name)?.[1];
     return (data?.items ?? []).filter((t) => pred(t) && !isJob(t)).length;
@@ -326,6 +370,13 @@
     // ↵ on a focused control is that control's — except a card's own header,
     // which keeps focus after a click and must not swallow the board's ↵.
     if ((e.key === 'Enter' || e.key === ' ') && tg?.closest?.('button, a, select, label') && !tg.closest('.cardhead')) return;
+    // ⇧J / ⇧K carry the task under the cursor down or up: the keyboard's drag.
+    if ((e.key === 'J' || e.key === 'K') && canOrder && tasks[cursorAt]) {
+      const to = cursorAt + (e.key === 'J' ? 1 : -1);
+      if (to >= 0 && to < tasks.length) reorder(tasks[cursorAt].id, to);
+      e.preventDefault();
+      return;
+    }
     const verb = verbOf(e);
     const t = tasks[cursorAt];
     switch (verb) {
@@ -887,7 +938,14 @@
         </button>
       {/each}
       <span class="grow"></span>
-      <span class="keyhint"><kbd>↵</kbd> done · <kbd>⌫</kbd> drop · <kbd>z</kbd> undo</span>
+      {#if canOrder}
+        <span class="sortby" role="group" aria-label="Sort">
+          {#each SORTS as [key, label] (key)}
+            <button class="sortbtn" class:on={taskSort.by === key} onclick={() => (taskSort.by = key)}>{label}</button>
+          {/each}
+        </span>
+      {/if}
+      <span class="keyhint"><kbd>↵</kbd> done · <kbd>⌫</kbd> drop · <kbd>z</kbd> undo{#if canOrder} · drag or <kbd>⇧J</kbd><kbd>⇧K</kbd> to reorder{/if}</span>
     {/if}
   </header>
 
@@ -944,7 +1002,23 @@
            the same reason the two navigation controls inside the strip are
            buttons rather than anchors, one step further: an `<input>` there
            cannot reliably be focused or typed into at all. -->
-      <div class="cardwrap" class:cursor={i === cursorAt}>
+      <div
+        class="cardwrap"
+        class:cursor={i === cursorAt}
+        class:dragging={dragId === t.id}
+        class:dropbefore={dropBefore === i && dragId !== t.id}
+        role="listitem"
+        draggable={canOrder && selected !== t.id}
+        ondragstart={(e) => { dragId = t.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', t.id); }}
+        ondragover={(e) => {
+          if (!dragId) return;
+          e.preventDefault();
+          const box = e.currentTarget.getBoundingClientRect();
+          dropBefore = e.clientY > box.top + box.height / 2 ? i + 1 : i;
+        }}
+        ondrop={(e) => { e.preventDefault(); dropOn(dropBefore ?? i); }}
+        ondragend={() => { dragId = null; dropBefore = null; }}
+      >
       <div class="rowline">
       <!-- **B1 — complete is a tap, not a trip through a menu.** In Things it
            is "a tap on the circle only"; mecha's rows had no circle, so the
@@ -1266,6 +1340,12 @@
   .keyhint, .lede { font-size: 12px; color: var(--text-muted); }
   .grow { flex: 1; }
   .cardwrap.cursor .card { border-color: var(--accent-500); }
+  .cardwrap[draggable='true'] .cardhead { cursor: grab; }
+  .cardwrap.dragging { opacity: 0.45; }
+  .cardwrap.dropbefore { box-shadow: 0 -3px 0 0 var(--accent-400); }
+  .sortby { display: inline-flex; border: 1px solid var(--accent-900); border-radius: 999px; overflow: hidden; }
+  .sortbtn { font: inherit; font-size: 12px; color: var(--text-muted); background: none; border: none; padding: 4px 10px; cursor: pointer; }
+  .sortbtn.on { color: var(--text); background: var(--accent-900); }
   .noteline.holding { display: flex; align-items: center; gap: 10px; }
   .undo { font: inherit; font-size: 11px; color: var(--text); background: none; border: 1px solid var(--accent-700); border-radius: var(--radius-chip); padding: 3px 10px; cursor: pointer; }
   .scroll { flex: 1; overflow-y: auto; padding: 2px var(--gutter) 90px; display: flex; flex-direction: column; gap: 10px; }

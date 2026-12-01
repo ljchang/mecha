@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { needsYou, fyi, actionable, isActionable, isJob, byDue, workflowGroups, healthLine, queueCount } from '../src/lib/home-view.js';
+import { needsYou, fyi, actionable, isActionable, isJob, byDue, byAdded, byMine, placeMove, workflowGroups, healthLine, queueCount } from '../src/lib/home-view.js';
 
 // Unread passes through: null stays null, undefined stays undefined.
 assert.equal(needsYou(null), null);
@@ -63,6 +63,36 @@ assert.deepEqual(
   ]).map((t) => t.id),
   ['today', 'today-2', 'dec', 'undated-a', 'undated-b'],
 );
+// A dragged order breaks due-date ties and orders the undated.
+assert.deepEqual(
+  byDue([
+    { id: 'u1' }, { id: 'u2', position: 2 }, { id: 'u3', position: 1 },
+    { id: 'd1', due_at: '2026-12-02' }, { id: 'd2', due_at: '2026-12-02', position: 1 },
+  ]).map((t) => t.id),
+  ['d2', 'd1', 'u3', 'u2', 'u1'],
+);
+assert.deepEqual(
+  byAdded([{ id: 'old', created_at: '2026-01-01' }, { id: 'none' }, { id: 'new', created_at: '2026-11-30' }]).map((t) => t.id),
+  ['new', 'old', 'none'],
+);
+assert.deepEqual(
+  byMine([{ id: 'a' }, { id: 'b', position: 2 }, { id: 'c', position: 1 }, { id: 'd' }]).map((t) => t.id),
+  ['c', 'b', 'a', 'd'],
+);
+assert.deepEqual(byMine([{ id: 'x', position: 'first' }, { id: 'y' }]).map((t) => t.id), ['x', 'y'], 'a non-number position is unplaced');
+{
+  // Dragging c to the top of an unplaced list places everyone once…
+  const list = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+  const first = placeMove(list, 'c', 0);
+  assert.deepEqual(first.order.map((t) => t.id), ['c', 'a', 'b']);
+  assert.deepEqual(first.moves, [{ task: 'c', position: 1 }, { task: 'a', position: 2 }, { task: 'b', position: 3 }]);
+  // …and the next drag writes only the stretch that moved.
+  const placed = first.order.map((t, i) => ({ ...t, position: i + 1 }));
+  const second = placeMove(placed, 'a', 2);
+  assert.deepEqual(second.order.map((t) => t.id), ['c', 'b', 'a']);
+  assert.deepEqual(second.moves, [{ task: 'b', position: 2 }, { task: 'a', position: 3 }]);
+  assert.deepEqual(placeMove(placed, 'nope', 0).moves, [], 'an unknown task moves nothing');
+}
 assert.deepEqual(
   actionable(tasks).map((t) => t.id),
   tasks.filter(isActionable).map((t) => t.id),

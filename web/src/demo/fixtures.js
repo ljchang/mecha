@@ -788,6 +788,7 @@ export const tasks = {
   items: [
     {
       id: 'tsk-3301',
+      created_at: '2026-11-20 09:00:00',
       name: 'Answer Tomas about the JAC review',
       status: 'next',
       project: 'service',
@@ -801,6 +802,7 @@ export const tasks = {
     },
     {
       id: 'tsk-3302',
+      created_at: '2026-11-17 09:00:00',
       name: 'Write the Ostrander nomination for Priya',
       status: 'waiting',
       project: 'service',
@@ -825,6 +827,7 @@ export const tasks = {
     },
     {
       id: 'tsk-3303',
+      created_at: '2026-11-14 09:00:00',
       name: 'Pick Thursday or Friday for the Cape Town seminar',
       status: 'next',
       project: 'travel',
@@ -838,6 +841,7 @@ export const tasks = {
     },
     {
       id: 'tsk-3298',
+      created_at: '2026-11-11 09:00:00',
       name: 'Read Wen’s chapter 2 properly',
       status: 'scheduled',
       project: 'students',
@@ -851,6 +855,7 @@ export const tasks = {
     },
     {
       id: 'tsk-3290',
+      created_at: '2026-11-08 09:00:00',
       name: 'Book the Cape Town flights',
       status: 'waiting',
       project: 'travel',
@@ -864,6 +869,7 @@ export const tasks = {
     },
     {
       id: 'tsk-3277',
+      created_at: '2026-11-05 09:00:00',
       name: 'Send the revised budget to Hollis',
       status: 'done',
       project: 'admin',
