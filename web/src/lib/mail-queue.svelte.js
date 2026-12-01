@@ -222,8 +222,8 @@ export class MailQueue {
    */
   hold(items, label, undoHint) {
     if (!items.length) return false;
-    // A plain-inbox thread the classifier has never seen takes archive and
-    // spam only (`LENIENT`); the rest would fail five seconds from now, after
+    // A plain-inbox thread the classifier has never seen takes archive, trash
+    // and spam only (`LENIENT`); the rest would fail five seconds from now, after
     // the row had gone. Refuse now and say why, instead.
     if (items.some((it) => !verbWorksOn(it.verb, it.row, this.storeKeys))) {
       this.say(UNSEEN);

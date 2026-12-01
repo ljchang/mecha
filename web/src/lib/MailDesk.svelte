@@ -11,7 +11,6 @@
   import { features } from './features.svelte.js';
   import { isShown } from './features.js';
   import { offerRuleFrom } from './mail-rules-handoff.svelte.js';
-  import { isHeldRepeat } from './keymap.js';
 
   // Mail triage at a desk: lanes, a dense list and the open thread side by
   // side, driven from the keyboard. The phone keeps Mail.svelte; App.svelte
@@ -437,6 +436,15 @@
       e.preventDefault();
       return;
     }
+    // **A held key acts once.** Only movement repeats: a held `s` started a
+    // drafting run per repeat, and a held `d`, `t`, ⌫ or ⇧E walked down the
+    // lane acting on every thread it passed, while `z` takes back one action
+    // (found in review of #933 — the shared `isHeldRepeat` covered only the
+    // keymap's five verbs). Before the batch keys, which repeat too.
+    if (!typing && e.repeat && !['j', 'k', 'J', 'K', 'ArrowDown', 'ArrowUp'].includes(e.key)) {
+      e.preventDefault();
+      return;
+    }
     // The batch keys with the selecting modifier still held — ⇧ from a range,
     // ⌘/Ctrl from a toggle (`batchKeyVerb`). Only where a triage key would
     // act at all: never in a text field, a bar, the help or the sweep.
@@ -448,12 +456,6 @@
       return;
     }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    // A held ↵, `a` or ⌫ must not walk down the lane acting on every thread
-    // it passes; `z` takes back one action, not a run of them.
-    if (!typing && isHeldRepeat(e)) {
-      e.preventDefault();
-      return;
-    }
     if (typing) {
       if (e.key === 'Escape') {
         if (asking) asking = null;
