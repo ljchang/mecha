@@ -702,6 +702,12 @@
               <button class="bulkbtn primary" onclick={() => run('archive')}>
                 <span class="bl">Archive {targets.length}</span><span class="bs">Out of the inbox, nobody notified</span><kbd>a</kbd>
               </button>
+              <!-- ⌫ acts on the selection like every key here, so the pane
+                   that says "every action below applies to all of them" lists
+                   it (found in review of #933). -->
+              <button class="bulkbtn" onclick={() => run('trash')}>
+                <span class="bl">Trash {targets.length}</span><span class="bs">Whole conversations, your replies too — recoverable from Trash</span><kbd>⌫</kbd>
+              </button>
               <button class="bulkbtn" disabled={!Object.keys(bulkAccept).length} onclick={accept}>
                 <span class="bl">Accept suggestions</span>
                 <span class="bs">{Object.keys(bulkAccept).length ? Object.entries(bulkAccept).map(([v, n]) => `${n} ${(CHIP[v] ?? VERB_LABEL[v]).toLowerCase()}`).join(' · ') : 'None of these has one'}</span><kbd>⏎</kbd>

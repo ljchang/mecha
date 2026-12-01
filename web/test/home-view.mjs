@@ -44,17 +44,22 @@ const tasks = [
   { id: 'done', status: 'done', overdue: true },
   { id: 'gone', status: 'dropped' },
   { id: 'finished', status: 'next', completed_at: '2026-09-01' },
-  // Delegated: an agent job, which is Review's — not To do's, not the card's.
+  // Shapes the board really hands out (`tasks work`, `open_task_conversation`):
+  // in flight — waiting on the agent, with its session.
   { id: 'job', status: 'waiting', waiting_on: 'mecha', session: 'ses-1' },
-  { id: 'ruled', status: 'done', session: 'ses-2', previously_waiting_on: ['mecha'] },
-  // A conversation opened about a to-do: a session, but never delegated.
-  { id: 'chatted', status: 'next', session: 'ses-3' },
+  // closed after a delegation — Done's, not a job.
+  { id: 'ruled', status: 'done', session: 'ses-2', waiting_on: null },
+  // a conversation opened about a to-do: a session, status untouched.
+  { id: 'chatted', status: 'next', session: 'ses-3', run: { recorded: true } },
 ];
 assert.deepEqual(actionable(tasks).map((t) => t.id), ['n', 'late', 'new', 'finished', 'chatted']);
 assert.ok(isJob(tasks.find((t) => t.id === 'job')), 'a delegated open task is a job');
 assert.ok(!isJob(tasks.find((t) => t.id === 'chatted')), 'a to-do you only opened a conversation about stays a to-do');
-assert.ok(isJob({ status: 'waiting', waiting_on: 'Nadia', session: 's', previously_waiting_on: ['mecha'] }), 'a run that finished and handed back is still a job');
+// A delegation that finished: handed back to the owner (the board resolves
+// `@owner` to the owner's name), session kept, run recorded.
+assert.ok(isJob({ status: 'waiting', waiting_on: 'Ada', session: 's', run: { recorded: true } }), 'a run that finished and handed back is still a job');
 assert.ok(isJob({ status: 'waiting', waiting_on: 'mecha', session: 's', stalled: true }), 'a stalled run is a job');
+assert.ok(!isJob({ status: 'waiting', waiting_on: 'Ada' }), 'waiting on someone, never delegated, is a to-do');
 assert.ok(!isJob(tasks.find((t) => t.id === 'ruled')), 'a closed delegation is not a job: it is Done');
 assert.ok(!isJob(tasks.find((t) => t.id === 'n')), 'a task never delegated is a to-do');
 // Due-date order: soonest first, undated after, ties in board order.
