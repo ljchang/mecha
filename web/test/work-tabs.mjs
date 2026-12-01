@@ -3,7 +3,7 @@
 // `npm test` in web/. What is worth pinning: every link that existed before
 // the merge still lands somewhere sensible, because none of them changed.
 import fs from 'node:fs';
-import { workTab, reviewChip, REVIEW_CHIPS, REVIEW_PANES } from '../src/lib/work-tabs.js';
+import { workTab, reviewChip, REVIEW_CHIPS, REVIEW_PANES, PROPOSAL_STORES } from '../src/lib/work-tabs.js';
 
 let pass = 0;
 let fail = 0;
@@ -35,6 +35,8 @@ t('every chip route lands on Review', REVIEW_CHIPS.every(([, route]) => workTab(
   const src = fs.readFileSync(new URL('../src/lib/Review.svelte', import.meta.url), 'utf8');
   const panes = JSON.parse(src.match(/const panes = (\[[^\]]*\]);/)[1].replace(/'/g, '"'));
   t('REVIEW_PANES is Review.svelte\'s panes minus the outbox', JSON.stringify(panes.filter((p) => p !== 'outbox')) === JSON.stringify(REVIEW_PANES));
+  const own = JSON.parse(src.match(/const ownPanes = (\[[^\]]*\]);/)[1].replace(/'/g, '"'));
+  t('PROPOSAL_STORES is Review.svelte\'s proposal stores', JSON.stringify(panes.filter((p) => !own.includes(p))) === JSON.stringify(PROPOSAL_STORES));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

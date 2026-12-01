@@ -25,7 +25,7 @@ pub const FOLLOW_UP_ANSWERED: &str = "follow_up_answered";
 pub const FOLLOW_UP_FAILED: &str = "follow_up_failed";
 /// The woken turn parked a question to the owner and ended there; the
 /// detail is the question's id (`ASSISTANT-FOLLOW-THROUGH-DESIGN.md`
-/// §Unattended runs ask). Answering it in Tasks → Waiting resumes the
+/// §Unattended runs ask). Answering it in Tasks → Review resumes the
 /// conversation as the owner's own turn.
 pub const FOLLOW_UP_ASKED: &str = "follow_up_asked";
 
@@ -794,7 +794,7 @@ impl Workflow {
         let reason = if urgent {
             "Needs attention: overdue, interrupted, or delivery uncertain"
         } else if outcome == Some(FOLLOW_UP_ASKED) {
-            "Follow-up has a question for you — answer it in Tasks → Waiting"
+            "Follow-up has a question for you — answer it in Tasks → Review"
         } else if outcome == Some(FOLLOW_UP_ANSWERED) {
             "Follow-up answered — open the chat"
         } else if outcome == Some(FOLLOW_UP_FAILED) {
@@ -1375,7 +1375,7 @@ mod tests {
         assert!(w.tick(&policy, noon + chrono::Duration::days(1)));
         assert_eq!(
             w.notice.as_ref().map(|n| n.reason.as_str()),
-            Some("Follow-up has a question for you — answer it in Tasks → Waiting")
+            Some("Follow-up has a question for you — answer it in Tasks → Review")
         );
     }
 

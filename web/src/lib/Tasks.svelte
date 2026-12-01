@@ -1429,7 +1429,7 @@
   .sortbtn { font: inherit; font-size: 12px; color: var(--text-muted); background: none; border: none; padding: 4px 10px; cursor: pointer; }
   .sortbtn.on { color: var(--text); background: var(--accent-900); }
   .noteline.holding { display: flex; align-items: center; gap: 10px; }
-  .undo { font: inherit; font-size: 11px; color: var(--text); background: none; border: 1px solid var(--accent-700); border-radius: var(--radius-chip); padding: 3px 10px; cursor: pointer; }
+  .undo { font: inherit; font-size: 11px; color: var(--text); background: none; border: 1px solid var(--accent-700); border-radius: var(--radius-chip); padding: 3px 10px; min-height: 32px; cursor: pointer; }
   .scroll { flex: 1; overflow-y: auto; padding: 2px var(--gutter) 90px; display: flex; flex-direction: column; gap: 10px; }
   .row { text-align: left; padding: 14px; display: flex; flex-direction: column; gap: 8px; color: var(--text); }
   /* Only this is the tap target that opens the card. */
@@ -1472,7 +1472,7 @@
   .grouplabel { font-family: var(--mono); font-size: 10px; color: var(--text-muted); width: 100%; }
   /* Quiet text actions, not a wall of bordered buttons (owner, 12-01): the
      keys and the circle carry the common moves; these are for the rest. */
-  .statusbtn { font-family: var(--mono); font-size: 11px; color: var(--text-muted); background: none; border: 1px solid transparent; border-radius: var(--radius-chip); padding: 6px 8px; min-height: 32px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; }
+  .statusbtn { font-family: var(--mono); font-size: 11px; color: var(--text-muted); background: none; border: 1px solid transparent; border-radius: var(--radius-chip); padding: 6px 8px; min-height: 40px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; }
   .statusbtn:hover, .statusbtn:focus-visible { color: var(--text); border-color: var(--accent-700); }
   /* The one action on this row that starts work rather than filing it. */
   .askbtn { color: var(--accent-400); border-color: var(--accent-400); }
@@ -1512,8 +1512,12 @@
   .rowline > .card { flex: 1; min-width: 0; }
   /* A plain ring, not a check mark: a drawn check read as already done
      (owner, 12-01). It fills as the pointer reaches it. */
-  .tick { flex-shrink: 0; margin-top: 16px; width: 20px; height: 20px; border-radius: 50%; background: none; border: 1.5px solid var(--accent-700); cursor: pointer; padding: 0; }
-  .tick:hover, .tick:focus-visible { border-color: var(--accent-400); background: var(--accent-900); }
+  /* A 20px ring drawn inside a 44px target: the ring is what the owner
+     asked for, the target is the app's touch convention, on the board's
+     most frequent action (found in review of #934). */
+  .tick { flex-shrink: 0; margin-top: 4px; width: 44px; height: 44px; border-radius: 50%; background: none; border: none; cursor: pointer; padding: 0; display: flex; align-items: center; justify-content: center; }
+  .tick::before { content: ''; width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid var(--accent-700); box-sizing: border-box; }
+  .tick:hover::before, .tick:focus-visible::before { border-color: var(--accent-400); background: var(--accent-900); }
   .tick:disabled { opacity: 0.45; cursor: default; }
   /* A question is not a chip. It gets the accent edge the agent chip wears,
      because this is the only state whose remedy is a person — and it must not

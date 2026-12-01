@@ -699,7 +699,7 @@ pub struct RunRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub carry_error: Option<String>,
     /// The question this run parked and ended on, when it did
-    /// ([`RunStatus::Waiting`]): what Tasks → Waiting answers, and the
+    /// ([`RunStatus::Waiting`]): what Tasks → Review answers, and the
     /// handle a reader of the ledger follows to it. `None` on every row
     /// written before a trigger could ask.
     #[serde(default, skip_serializing_if = "Option::is_none")]
