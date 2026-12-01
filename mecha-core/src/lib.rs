@@ -127,6 +127,7 @@ pub mod loras;
 pub mod mail_mcp;
 pub mod mail_rules;
 pub mod mail_triage;
+pub mod mail_write;
 pub mod mailbox;
 pub mod mcp;
 pub mod mdform;

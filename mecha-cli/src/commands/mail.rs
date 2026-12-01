@@ -140,6 +140,15 @@ pub enum Cmd {
         #[arg(long)]
         cc: Option<String>,
     },
+    /// Propose a subject and body for a new email from the owner's
+    /// instruction, for the compose window to fill in. Reads
+    /// `{"prompt", "to", "subject", "body"}` as JSON on stdin (private text,
+    /// so never argv) and prints `{"subject", "body"}`.
+    ///
+    /// A quarantined pass: no tools, no history, nothing read from the
+    /// mailbox or the graph. Nothing is staged — the owner reviews the words
+    /// in the form and stages them with `compose`.
+    Write,
     /// Drop a thread from the queue without acting on it.
     Dismiss {
         thread_id: String,
@@ -410,6 +419,7 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
             account,
             cc,
         } => compose(&to, &subject, &body, account.as_deref(), cc.as_deref()),
+        Cmd::Write => write(global).await,
         Cmd::Classify {
             account,
             limit,
@@ -943,6 +953,43 @@ fn compose(
         "staged {} — review and send with `mecha outbox` (or the phone's Outbox)",
         item.id
     );
+    Ok(())
+}
+
+async fn write(global: &GlobalOpts) -> Result<()> {
+    use mecha_core::mail_write;
+    use std::io::Read;
+    let mut raw = String::new();
+    std::io::stdin()
+        .read_to_string(&mut raw)
+        .context("reading the ask from stdin")?;
+    let ask: mail_write::WriteAsk = serde_json::from_str(&raw)
+        .context("the ask on stdin is not {prompt, to, subject, body}")?;
+    let question = mail_write::question(&ask)?;
+
+    // A provider and nothing else, as the corrections reflector builds one.
+    let cwd = std::env::current_dir()?;
+    let cfg = mecha_core::config::Config::load(&cwd)?;
+    let (provider_name, provider_cfg) = cfg.provider(global.provider.as_deref())?;
+    let provider = mecha_core::provider::build(provider_cfg)?;
+    let model = global
+        .model
+        .clone()
+        .or_else(|| provider_cfg.model.clone())
+        .unwrap_or_else(|| provider.default_model().to_string());
+    eprintln!("writing with {model} ({provider_name})");
+
+    let request = mecha_core::quarantine::QuarantinedPass::new(&model, mail_write::MAX_TOKENS)
+        .system(mail_write::frame())
+        .response_schema(provider.structured_output().then(mail_write::schema))
+        .ask(question);
+    let resp = provider.complete(&request, None).await?;
+    // The envelope before the content: a refusal is a 200 with a stop reason.
+    if matches!(resp.stop_reason, mecha_core::message::StopReason::Refusal) {
+        bail!("the model declined to write this");
+    }
+    let written = mail_write::parse(&resp.message.text())?;
+    println!("{}", serde_json::to_string(&written)?);
     Ok(())
 }
 

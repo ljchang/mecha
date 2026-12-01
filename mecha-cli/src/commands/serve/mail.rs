@@ -181,6 +181,63 @@ pub async fn compose(State(state): St, Json(b): Json<ComposeBody>) -> Response {
     verb_now_named(&state, &argv).await
 }
 
+/// POST /api/mail/write — propose a subject and body from the owner's
+/// instruction, for the compose form to fill in. Relays `mecha mail write`
+/// (a quarantined pass: no tools, no history, no mailbox or graph read) with
+/// the ask on stdin, since it is the owner's private text. Nothing is staged:
+/// the words go back into the form, and *Stage it* is still the owner's.
+pub async fn write(
+    State(state): St,
+    Json(ask): Json<mecha_core::mail_write::WriteAsk>,
+) -> Response {
+    if ask.prompt.trim().is_empty() {
+        return (StatusCode::BAD_REQUEST, "say what the email should say\n").into_response();
+    }
+    let input = match serde_json::to_string(&ask) {
+        Ok(s) => s,
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}\n")).into_response(),
+    };
+    // A local model writing a short email: well under a minute when warm,
+    // longer behind a cold load or a queue, so the budget is generous.
+    match super::review::self_json_input_within(&state, &["mail", "write"], 180, Some(&input)).await
+    {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => (StatusCode::BAD_GATEWAY, format!("{e:#}\n")).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct ContactsQuery {
+    pub q: String,
+}
+
+/// The longest prefix a recipient box sends. Anything longer is not someone
+/// starting to type a name.
+const CONTACTS_QUERY_MAX: usize = 120;
+
+/// GET /api/mail/contacts?q= — address-book suggestions for a recipient
+/// field: `mecha-graph contacts`, names and addresses only (never a fact or
+/// an episode), ranked by how much the owner corresponds with each. Spawned
+/// directly rather than through `mecha kg`'s MCP client, which is the
+/// model's surface and a second process: this answers per keystroke.
+pub async fn contacts(Query(q): Query<ContactsQuery>) -> Response {
+    let q = q.q.trim();
+    if q.is_empty() || q.chars().count() > CONTACTS_QUERY_MAX {
+        return Json(serde_json::json!([])).into_response();
+    }
+    let bin = std::env::var("MECHA_GRAPH_BIN").unwrap_or_else(|_| "mecha-graph".into());
+    let mut cmd = tokio::process::Command::new(&bin);
+    if let Some(dir) = super::child_cwd() {
+        cmd.current_dir(dir);
+    }
+    // `--` so a prefix that starts with a dash is a query, not a flag.
+    cmd.args(["--json", "contacts", "--limit", "8", "--", q]);
+    match super::review::json_child_within(cmd, 10, None).await {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => (StatusCode::BAD_GATEWAY, format!("{bin}: {e:#}\n")).into_response(),
+    }
+}
+
 #[derive(Deserialize)]
 pub struct ReadQuery {
     pub thread: String,
