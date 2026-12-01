@@ -1003,6 +1003,10 @@
       <button
         class="cardhead"
         onclick={() => {
+          // The cursor follows the click: the keys act on the cursor's task,
+          // and ↵ after opening a card must not close a different one (found
+          // in review of #934).
+          cursor = i;
           selected = selected === t.id ? null : t.id;
           if (selected === t.id) loadPlan(t);
         }}
