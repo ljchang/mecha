@@ -1082,7 +1082,12 @@
          renders is a delegation frozen forever, which is exactly the shape
          `/queues` exists because of. -->
     {#if filter === JOBS}
-      {#if data !== null && !tasks.length && !orphanQuestions.length && !continued.length}
+      <!-- Both reads must have answered: "none waiting" while the questions
+           are unread is a dash shown as zero, on the one view that exists so a
+           blocked delegation is never invisible. -->
+      {#if data !== null && questions === null}
+        <div class="empty">reading the runs' questions…</div>
+      {:else if data !== null && !tasks.length && !orphanQuestions.length && !continued.length}
         <div class="empty">Nothing waiting on your verdict.</div>
       {/if}
       {#each continued as c (c.id)}
