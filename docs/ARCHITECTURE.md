@@ -5875,8 +5875,8 @@ archived, `serde_yml` ships as a shim announcing its own unmaintenance and
 carries RUSTSEC-2025-0068, and `serde_norway`/`serde_yaml_ng` are stale forks.
 The YAML organisation's own `yaml-serde` is alive but pulls `libyaml-rs`, a C
 FFI binding — the wrong direction for the one parser here that reads
-third-party-authored files. `serde-saphyr` is stable at 1.x, depends on
-`serde_core` and nothing else, is explicitly designed not to panic on malformed
+third-party-authored files. `serde-saphyr` is pure Rust (its
+parser is `granit-parser`, with no C library underneath), is explicitly designed not to panic on malformed
 input, and refuses tag-driven object instantiation. A panic here takes down
 every run, since skills load before the agent does. Unknown frontmatter keys
 are **ignored** so a skill written for another harness still loads; a known key
