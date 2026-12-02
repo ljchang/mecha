@@ -6583,7 +6583,7 @@ pub(super) async fn answer_in_chat(
             StatusCode::INTERNAL_SERVER_ERROR,
             format!(
                 "your answer went to the chat ({key}), but the question could not be marked \
-                 answered: {e:#} — give up on it in Tasks → Waiting rather than answering again\n"
+                 answered: {e:#} — give up on it in Tasks → Review rather than answering again\n"
             ),
         )),
         Err(e) => Err(refused.unwrap_or_else(|| {

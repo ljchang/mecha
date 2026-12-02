@@ -11,6 +11,7 @@
 // card can show a dash, and never a zero it did not measure.
 
 import { laneOf, sortRows } from './mail-desk.js';
+import { CLOSED_STATUSES } from './background.js';
 
 /** The threads in mail's "Needs you" lane, in the order the desk shows them. */
 export function needsYou(rows) {
@@ -29,7 +30,51 @@ export const fyi = (rows) => (Array.isArray(rows) ? rows.filter((r) => laneOf(r)
  * (scheduled and waiting too) put a 9 on the card and three rows under the
  * tap, and a second copy of the predicate is how the two drift again.
  */
-export const isActionable = (t) => t.status === 'next' || t.status === 'inbox';
+export const isActionable = (t) => (t.status === 'next' || t.status === 'inbox') && !isJob(t);
+
+/**
+ * **An agent job, not a to-do** (owner's ruling, 2026-12-01: To do holds
+ * only your own tasks; Review holds what mecha needs a verdict on). A task
+ * delegated to mecha and not yet closed, read off what the board really
+ * holds (D5):
+ *
+ * - delegation moves the task to `waiting` — on the agent while the run is
+ *   in flight, then handed back on the owner (`tasks work`: "the run is
+ *   over, so the ball is yours") — and records the run's `session`;
+ * - opening a conversation about a task records `session` too, but never
+ *   moves the status (`open_task_conversation`: the card must not vanish
+ *   from the view it was tapped in);
+ * - the board stamps `stalled` on a task the agent holds with no run alive.
+ *
+ * So a job is `session` + `waiting`, or `stalled`. Both earlier spellings
+ * were wrong: `session` alone moved every chatted-about to-do into Review,
+ * and keying on `previously_waiting_on` matched nothing (the board writes it
+ * only on close), leaving every finished delegation in To do (found in
+ * review of #934). A task waiting on a colleague after an old conversation
+ * also reads as a job — rare, and visible there with its *waiting on* chip.
+ */
+export const isJob = (t) =>
+  !!t?.session && !CLOSED_STATUSES.includes(t.status) && (t.status === 'waiting' || !!t.stalled);
+
+/**
+ * Due-date order, To do's default: the soonest due first, undated after,
+ * and ties in the board's own order (the sort is stable). The board orders
+ * by status before due date, which put an undated `next` above a `inbox`
+ * task due today; across the view, the date is what decides.
+ */
+export function byDue(items) {
+  if (!Array.isArray(items)) return items;
+  return items
+    .map((t, i) => [t, i])
+    .sort(([a, i], [b, j]) => {
+      const da = a.due_at ? a.due_at.slice(0, 10) : null;
+      const db = b.due_at ? b.due_at.slice(0, 10) : null;
+      if (da && db && da !== db) return da < db ? -1 : 1;
+      if (!!da !== !!db) return da ? -1 : 1;
+      return i - j;
+    })
+    .map(([t]) => t);
+}
 
 /** The tasks the Tasks card's tap lands on. */
 export function actionable(items) {

@@ -1,11 +1,14 @@
 <script>
   import { apiFetch as fetch } from './api.js';
+  import { SvelteSet } from 'svelte/reactivity';
   import Dictate from './Dictate.svelte';
   import { features } from './features.svelte.js';
   import { opens } from './features.js';
   import Workflows from './Workflows.svelte';
   import Background from './Background.svelte';
-  import { isActionable } from './home-view.js';
+  import { isActionable, isJob, byDue } from './home-view.js';
+  import { verbOf, isHeldRepeat } from './keymap.js';
+  import { HOLD_MS } from './mail-queue.svelte.js';
   import { AGENT, CLOSED_STATUSES, QUIET_STOPS } from './background.js';
   import { answeredChat, chatHref, resumesInChat } from './question-resume.js';
   // The GTD board, over `mecha tasks …` — which reaches the graph's own
@@ -18,8 +21,11 @@
   // The view comes from the route (`#tasks/waiting`, `#tasks/workflows`),
   // so home can land on one and Back returns to the last. Derived, never
   // copied into state: App does not remount this component on a hash change
-  // (Review.svelte records the trap), and every drawer entry navigates.
-  let { initial = null, navigate = () => {} } = $props();
+  // (Review.svelte records the trap), and every view chip navigates.
+  // `scope` splits the board between the merged tab's two halves (owner's
+  // ruling, 2026-12-01): `todo` is your own tasks, `jobs` the delegated runs
+  // waiting on a verdict (`isJob`) and the questions runs asked (Work.svelte).
+  let { initial = null, navigate = () => {}, scope = 'todo' } = $props();
   let selected = $state(null);
   let adding = $state(false);
   let moreFields = $state(false);
@@ -231,9 +237,8 @@
     }
   }
 
-  // The GTD views, drawer entries rather than chips: each says what it
-  // MEANS, because 'waiting' as a bare word on a chip explained nothing.
-  let drawer = $state(false);
+  // The GTD views. Each carries what it MEANS (the chip's title), because
+  // 'waiting' as a bare word explained nothing.
   const filters = [
     // Shared with home's Tasks card, which counts what this view shows.
     ['actionable', isActionable, 'do next, or newly captured'],
@@ -250,16 +255,161 @@
   const BACKGROUND = 'background';
   // The two views that are not filters over the board's tasks.
   const OWN_VIEWS = [WORKFLOWS, BACKGROUND];
-  const filter = $derived(OWN_VIEWS.includes(initial) || filters.some(([n]) => n === initial) ? initial : 'actionable');
+  // Review's agent jobs: every open delegated task, whatever its status,
+  // and the questions runs asked (`#tasks/jobs`).
+  const JOBS = 'jobs';
+  const LABEL = { actionable: 'Next', scheduled: 'Scheduled', waiting: 'Waiting', done: 'Done' };
+  const filter = $derived(
+    OWN_VIEWS.includes(initial)
+      ? initial
+      : scope === 'jobs' || initial === JOBS
+        ? JOBS
+        : filters.some(([n]) => n === initial)
+          ? initial
+          : 'actionable',
+  );
   const tasks = $derived.by(() => {
     if (OWN_VIEWS.includes(filter)) return [];
+    const items = (data?.items ?? []).filter((t) => t.id !== heldTask?.id && !closing.has(t.id));
+    if (filter === JOBS) return items.filter(isJob);
     const pred = filters.find(([name]) => name === filter)?.[1] ?? (() => true);
-    return (data?.items ?? []).filter(pred);
+    const mine = items.filter((t) => pred(t) && !isJob(t));
+    // Due date decides across the view (`byDue`); Done keeps the board's
+    // newest-closed-first order, which is what a log of finished work reads in.
+    return filter === 'done' ? mine : byDue(mine);
   });
   const count = (name) => {
     const pred = filters.find(([n]) => n === name)?.[1];
-    return (data?.items ?? []).filter(pred).length;
+    // The held row has already left the list (`tasks`), so it leaves the
+    // count too, or the chip contradicts what is under it for HOLD_MS.
+    return (data?.items ?? []).filter((t) => t.id !== heldTask?.id && !closing.has(t.id) && pred(t) && !isJob(t)).length;
   };
+
+  // ---- keys and held changes (keymap.js) ----
+  //
+  // ↵ and `a` mark the task under the cursor done, ⌫ drops it, `e` opens it,
+  // `z` takes back the last change. Every change is held HOLD_MS before it
+  // reaches the board — the row leaves at once, and `z` or Undo cancels —
+  // and the circle goes through the same hold, so there is one way to close
+  // a task. Leaving the page commits a held change; nothing is lost.
+  let cursor = $state(0);
+  let refusal = $state(null); // a press the board would not take, and why
+  let refusalTimer;
+  // A new list (another view, To do ↔ Review) starts the cursor at the top:
+  // the old index would point at an unrelated row, and the scroll effect
+  // cannot notice an index that did not change (found in review of #934).
+  $effect(() => {
+    filter;
+    cursor = 0;
+  });
+  let heldTask = $state(null); // { id, name, status, timer }
+  const cursorAt = $derived(Math.max(0, Math.min(cursor, tasks.length - 1)));
+  function holdStatus(t, status) {
+    // Not under a run still working it: closing its task would take the
+    // board out from under the agent mid-turn (found in review of #934).
+    // Stop the run first — the card's own *stop* — then rule on it.
+    // A stalled run is already gone, and moving its task is the remedy the
+    // card names — so it is not refused (found in review of #934).
+    if (working(t) && !t.stalled) {
+      // Its own line, not `closureNote`: the hold banner shadows that, and a
+      // reload clears it — a refused press must always say so (found in
+      // review of #934).
+      refusal = `${t.name}: mecha is still working on it — stop the run first, then mark it.`;
+      clearTimeout(refusalTimer);
+      refusalTimer = setTimeout(() => (refusal = null), 6000);
+      return;
+    }
+    if (heldTask) commitHeldTask();
+    heldTask = { id: t.id, name: t.name, status, timer: setTimeout(commitHeldTask, HOLD_MS) };
+    if (selected === t.id) selected = null;
+  }
+  // Past the hold and on its way: still hidden until the reload that
+  // `setStatus` ends with, or the row comes back for a round trip with its
+  // old status (found in review of #934).
+  const closing = new SvelteSet();
+  async function commitHeldTask() {
+    const h = heldTask;
+    if (!h) return;
+    clearTimeout(h.timer);
+    closing.add(h.id);
+    heldTask = null;
+    try {
+      await setStatus(h.id, h.status);
+    } finally {
+      closing.delete(h.id);
+    }
+  }
+  function undoHeldTask() {
+    const h = heldTask;
+    if (!h) return false;
+    clearTimeout(h.timer);
+    heldTask = null;
+    return true;
+  }
+  $effect(() => () => {
+    if (heldTask) commitHeldTask();
+  });
+  // Closing, reloading or backgrounding the tab inside the hold must not drop
+  // a change the banner already announced: commit it with `keepalive`, which
+  // outlives the page — the mail desk's own `pagehide` flush, which this hold
+  // borrowed HOLD_MS from (found in review of #934).
+  function flushOnLeave() {
+    const h = heldTask;
+    if (!h) return;
+    clearTimeout(h.timer);
+    heldTask = null;
+    fetch('/api/tasks/set', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ task: h.id, status: h.status }),
+      keepalive: true,
+    }).catch(() => {});
+  }
+  $effect(() => {
+    window.addEventListener('pagehide', flushOnLeave);
+    return () => window.removeEventListener('pagehide', flushOnLeave);
+  });
+  function onKey(e) {
+    if (OWN_VIEWS.includes(filter)) return;
+    // Not while the capture sheet is open: its box is not focused at first,
+    // and `a` or ⌫ would close a task hidden behind the scrim (found in
+    // review of #934; the Outbox and the desk gate their modes the same way).
+    if (adding) return;
+    const tg = e.target;
+    const typing = tg && (tg.tagName === 'INPUT' || tg.tagName === 'TEXTAREA' || tg.tagName === 'SELECT' || tg.isContentEditable);
+    if (typing) return;
+    if (isHeldRepeat(e)) {
+      e.preventDefault();
+      return;
+    }
+    // ↵ on a focused control is that control's — except a card's own header,
+    // which keeps focus after a click and must not swallow the board's ↵.
+    if ((e.key === 'Enter' || e.key === ' ') && tg?.closest?.('button, a, select, label') && !tg.closest('.cardhead')) return;
+    const verb = verbOf(e);
+    const t = tasks[cursorAt];
+    switch (verb) {
+      case 'next': cursor = Math.min(tasks.length - 1, cursorAt + 1); break;
+      case 'prev': cursor = Math.max(0, cursorAt - 1); break;
+      case 'primary': case 'done': if (t && !closed(t)) holdStatus(t, 'done'); else return; break;
+      case 'remove': if (t && !closed(t)) holdStatus(t, 'dropped'); else return; break;
+      case 'edit':
+        if (!t) return;
+        selected = selected === t.id ? null : t.id;
+        if (selected === t.id) loadPlan(t);
+        break;
+      case 'undo': if (!undoHeldTask()) return; break;
+      default: return;
+    }
+    e.preventDefault();
+  }
+  $effect(() => {
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+  $effect(() => {
+    cursorAt;
+    document.querySelector('.cardwrap.cursor')?.scrollIntoView({ block: 'nearest' });
+  });
 
   // **The agent's state is derived from the board, never self-reported.**
   // `waiting_on` names the agent while a run is in flight and the owner when
@@ -778,53 +928,37 @@
 {/snippet}
 
 <div class="page">
-  <header>
-    <button class="menubtn" onclick={() => (drawer = true)} aria-label="views">
-      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
-    </button>
-    <span class="title">{filter}</span>
-    <span class="chip">graph board</span>
+  <!-- The views as visible chips, not a drawer behind a hamburger: the page
+       has to say what it holds before anyone taps anything (owner, 12-01:
+       "when I do [open it], I don't know what to do"). -->
+  <header class="views">
+    {#if filter === JOBS}
+      <span class="lede">Runs mecha is working on, has finished, or stopped on a question — <kbd>↵</kbd> accepts a finished one as done, <kbd>⌫</kbd> drops, <kbd>e</kbd> opens.</span>
+    {:else if OWN_VIEWS.includes(filter)}
+      <button class="vchip" class:on={filter === BACKGROUND} onclick={() => navigate(`tasks/${BACKGROUND}`)}>Background runs</button>
+      <button class="vchip" class:on={filter === WORKFLOWS} onclick={() => navigate(`tasks/${WORKFLOWS}`)}>Workflows</button>
+    {:else}
+      <!-- Only the views that open: with the board off, the page opens for a
+           run's question (OPENS_ANYWAY) and nothing else here does. -->
+      {#each filters.filter(([n]) => opens(features.rows, 'tasks', n === 'actionable' ? null : n)) as [name, _, blurb]}
+        <button class="vchip" class:on={filter === name} title={blurb} onclick={() => { navigate(name === 'actionable' ? 'tasks' : `tasks/${name}`); closureNote = null; cursor = 0; }}>
+          {LABEL[name] ?? name}{#if name !== 'done' && count(name)}<span class="vcount">{count(name)}</span>{/if}
+        </button>
+      {/each}
+      <span class="grow"></span>
+      <span class="keyhint"><kbd>↵</kbd> done · <kbd>⌫</kbd> drop · <kbd>z</kbd> undo</span>
+    {/if}
   </header>
-
-  {#if drawer}
-    <div class="scrim" onclick={() => (drawer = false)} aria-hidden="true"></div>
-    <aside class="drawer">
-      <div class="drawer-head"><span class="drawer-title">Views</span></div>
-      <div class="drawer-scroll">
-        <!-- Only the views that open: with the board off, the page opens
-             for a run's question (OPENS_ANYWAY) and nothing else here does. -->
-        {#each filters.filter(([n]) => opens(features.rows, 'tasks', n === 'actionable' ? null : n)) as [name, _, blurb]}
-          <button class="drow" class:dactive={filter === name} onclick={() => { navigate(name === 'actionable' ? 'tasks' : `tasks/${name}`); drawer = false; closureNote = null; }}>
-            <span class="dname">{name}</span>
-            <span class="dcount">{count(name) || ''}</span>
-            <!-- The one view whose blurb is not a constant. "Blocked on
-                 someone else" is true of a task a colleague owes you and of a
-                 delegation stopped mid-flight waiting on *you*, and only the
-                 second is something to do right now. -->
-            <span class="dblurb">
-              {#if name === 'waiting' && (questions ?? []).length}
-                {(questions ?? []).length} waiting on your answer
-              {:else}{blurb}{/if}
-            </span>
-          </button>
-        {/each}
-        <button class="drow" class:dactive={filter === WORKFLOWS} onclick={() => { navigate(`tasks/${WORKFLOWS}`); drawer = false; closureNote = null; }}>
-          <span class="dname">{WORKFLOWS}</span>
-          <span class="dcount"></span>
-          <span class="dblurb">follow-through the assistant is carrying</span>
-        </button>
-        <button class="drow" class:dactive={filter === BACKGROUND} onclick={() => { navigate(`tasks/${BACKGROUND}`); drawer = false; closureNote = null; }}>
-          <span class="dname">{BACKGROUND}</span>
-          <span class="dcount"></span>
-          <span class="dblurb">every unattended run, and the scheduled jobs</span>
-        </button>
-      </div>
-    </aside>
-  {/if}
 
   <div class="scroll">
     {#if error}<div class="warnline">{@render hazardGlyph()}<span>{error}</span></div>{/if}
-    {#if closureNote}<div class="noteline">{closureNote}</div>{/if}
+    {#if refusal}<div class="warnline" role="alert">{@render hazardGlyph()}<span>{refusal}</span></div>{/if}
+    {#if heldTask}
+      <div class="noteline holding" role="status">
+        <span class="grow">“{heldTask.name}” → {heldTask.status === 'done' ? 'done' : 'dropped'} in {HOLD_MS / 1000} s</span>
+        <button class="undo" onclick={undoHeldTask}>Undo <kbd>z</kbd></button>
+      </div>
+    {:else if closureNote}<div class="noteline">{closureNote}</div>{/if}
     {#if data === null && !error && !OWN_VIEWS.includes(filter)}
       <div class="empty">reaching the graph…</div>
     {/if}
@@ -833,7 +967,15 @@
          in the view for blocked work rather than nowhere: a question nothing
          renders is a delegation frozen forever, which is exactly the shape
          `/queues` exists because of. -->
-    {#if filter === 'waiting'}
+    {#if filter === JOBS}
+      <!-- Both reads must have answered: "none waiting" while the questions
+           are unread is a dash shown as zero, on the one view that exists so a
+           blocked delegation is never invisible. -->
+      {#if data !== null && questions === null}
+        <div class="empty">reading the runs' questions…</div>
+      {:else if data !== null && !tasks.length && !orphanQuestions.length && !continued.length}
+        <div class="empty">Nothing waiting on your verdict.</div>
+      {/if}
       {#each continued as c (c.id)}
         <div class="qcard">
           <div class="qhead">
@@ -857,14 +999,17 @@
            items this page already holds, never a second graph read. -->
       <Background items={data?.items ?? null} boardError={data === null ? error : null} {questions} {navigate} />
     {:else}
-    {#each tasks as t}
+    {#if data !== null && !tasks.length && filter !== JOBS}
+      <div class="empty">{filter === 'actionable' ? 'Nothing to do next.' : `Nothing ${LABEL[filter]?.toLowerCase() ?? filter}.`}</div>
+    {/if}
+    {#each tasks as t, i (t.id)}
       <!-- The card and its question are siblings, never nested. The row is
            itself a `<button>`, and a text field inside one is invalid HTML
            that browsers disagree about and assistive tech cannot traverse —
            the same reason the two navigation controls inside the strip are
            buttons rather than anchors, one step further: an `<input>` there
            cannot reliably be focused or typed into at all. -->
-      <div class="cardwrap">
+      <div class="cardwrap" class:cursor={i === cursorAt}>
       <div class="rowline">
       <!-- **B1 — complete is a tap, not a trip through a menu.** In Things it
            is "a tap on the circle only"; mecha's rows had no circle, so the
@@ -879,12 +1024,10 @@
         <button
           class="tick"
           disabled={busy}
-          title="done"
+          title="done (↵)"
           aria-label="mark done"
-          onclick={() => setStatus(t.id, 'done')}
-        >
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5.5 5.5L20 6.5" /></svg>
-        </button>
+          onclick={() => { cursor = i; holdStatus(t, 'done'); }}
+        ></button>
       {/if}
       <!-- **The card is a `<div>`; only its header is a `<button>`.** It was
            a button wrapping everything, so every control in the expanded
@@ -899,6 +1042,10 @@
       <button
         class="cardhead"
         onclick={() => {
+          // The cursor follows the click: the keys act on the cursor's task,
+          // and ↵ after opening a card must not close a different one (found
+          // in review of #934).
+          cursor = i;
           selected = selected === t.id ? null : t.id;
           if (selected === t.id) loadPlan(t);
         }}
@@ -1109,8 +1256,6 @@
         {@render questionCard(q, null, questionsFor(t).length)}
       {/each}
       </div>
-    {:else}
-      {#if data}<div class="empty">Nothing here.</div>{/if}
     {/each}
     {/if}
     <!-- Said of the board's own verbs; the workflows view's are not one tap
@@ -1119,7 +1264,9 @@
     {#if !OWN_VIEWS.includes(filter)}<div class="footnote">Every change is one tap and reversible — nothing here confirms.</div>{/if}
   </div>
 
-  {#if !OWN_VIEWS.includes(filter)}
+  <!-- Capture belongs to To do: Review holds what mecha needs a verdict
+       on, and a new task there would land somewhere you were not looking. -->
+  {#if !OWN_VIEWS.includes(filter) && filter !== JOBS}
   <button class="fab" onclick={() => (adding = true)} title="capture a task">
     <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="var(--void)" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14" /></svg>
   </button>
@@ -1179,7 +1326,15 @@
 <style>
   .page { flex: 1; display: flex; flex-direction: column; min-height: 0; position: relative; }
   header { display: flex; align-items: center; justify-content: space-between; padding: 22px var(--gutter-gear) 12px var(--gutter); }
-  .title { font-weight: 500; font-size: 17px; letter-spacing: -0.02em; }
+  header.views { justify-content: flex-start; gap: 6px; flex-wrap: wrap; padding-top: 14px; }
+  .vchip { font: inherit; font-size: 13px; color: var(--text-muted); background: none; border: 1px solid var(--accent-900); border-radius: 999px; padding: 5px 12px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+  .vchip.on { color: var(--text); border-color: var(--accent-500); background: var(--accent-900); }
+  .vcount { font-family: var(--mono); font-size: 11px; color: var(--accent-400); }
+  .keyhint, .lede { font-size: 12px; color: var(--text-muted); }
+  .grow { flex: 1; }
+  .cardwrap.cursor .card { border-color: var(--accent-500); }
+  .noteline.holding { display: flex; align-items: center; gap: 10px; }
+  .undo { font: inherit; font-size: 11px; color: var(--text); background: none; border: 1px solid var(--accent-700); border-radius: var(--radius-chip); padding: 3px 10px; min-height: 32px; cursor: pointer; }
   .scroll { flex: 1; overflow-y: auto; padding: 2px var(--gutter) 90px; display: flex; flex-direction: column; gap: 10px; }
   .row { text-align: left; padding: 14px; display: flex; flex-direction: column; gap: 8px; color: var(--text); }
   /* Only this is the tap target that opens the card. */
@@ -1220,7 +1375,10 @@
      wall of equal-weight options into two answers to two different
      questions. */
   .grouplabel { font-family: var(--mono); font-size: 10px; color: var(--text-muted); width: 100%; }
-  .statusbtn { font-family: var(--mono); font-size: 11px; color: var(--text); background: var(--surface); border: 1px solid var(--accent-700); border-radius: var(--radius-chip); padding: 9px 12px; min-height: 40px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; }
+  /* Quiet text actions, not a wall of bordered buttons (owner, 12-01): the
+     keys and the circle carry the common moves; these are for the rest. */
+  .statusbtn { font-family: var(--mono); font-size: 11px; color: var(--text-muted); background: none; border: 1px solid transparent; border-radius: var(--radius-chip); padding: 6px 8px; min-height: 40px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; }
+  .statusbtn:hover, .statusbtn:focus-visible { color: var(--text); border-color: var(--accent-700); }
   /* The one action on this row that starts work rather than filing it. */
   .askbtn { color: var(--accent-400); border-color: var(--accent-400); }
   /* Stopping keeps the partial turn, so this is not a destructive action and
@@ -1257,8 +1415,14 @@
      in a `<button>`, and the card still fills the row. */
   .rowline { display: flex; align-items: flex-start; gap: 8px; }
   .rowline > .card { flex: 1; min-width: 0; }
-  .tick { flex-shrink: 0; margin-top: 14px; width: 30px; height: 30px; border-radius: 50%; background: var(--surface); border: 1px solid var(--accent-700); color: var(--accent-700); display: flex; align-items: center; justify-content: center; cursor: pointer; }
-  .tick:hover, .tick:focus-visible { color: var(--accent-400); border-color: var(--accent-400); }
+  /* A plain ring, not a check mark: a drawn check read as already done
+     (owner, 12-01). It fills as the pointer reaches it. */
+  /* A 20px ring drawn inside a 44px target: the ring is what the owner
+     asked for, the target is the app's touch convention, on the board's
+     most frequent action (found in review of #934). */
+  .tick { flex-shrink: 0; margin-top: 4px; width: 44px; height: 44px; border-radius: 50%; background: none; border: none; cursor: pointer; padding: 0; display: flex; align-items: center; justify-content: center; }
+  .tick::before { content: ''; width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid var(--accent-700); box-sizing: border-box; }
+  .tick:hover::before, .tick:focus-visible::before { border-color: var(--accent-400); background: var(--accent-900); }
   .tick:disabled { opacity: 0.45; cursor: default; }
   /* A question is not a chip. It gets the accent edge the agent chip wears,
      because this is the only state whose remedy is a person — and it must not
@@ -1293,24 +1457,13 @@
   .whenchip { font-family: var(--mono); font-size: 11px; color: var(--accent-400); background: var(--surface); border: 1px solid var(--accent-400); border-radius: var(--radius-chip); padding: 7px 10px; min-height: 36px; cursor: pointer; }
   .morebtn { align-self: flex-start; background: none; border: none; color: var(--text-muted); font-size: 12px; padding: 4px 0; min-height: 32px; cursor: pointer; text-decoration: underline; }
   .warnline { display: flex; gap: 8px; font-size: 12px; color: var(--hazard); line-height: 1.45; }
+  .scrim { position: absolute; inset: 0; z-index: 5; background: rgba(0, 0, 0, 0.45); }
   .noteline { font-family: var(--mono); font-size: 11px; color: var(--text-muted); line-height: 1.45; }
   .empty { color: var(--text-muted); font-size: 14px; padding: 20px 0; text-align: center; }
   .footnote { font-size: 11px; color: var(--text-muted); text-align: center; padding-top: 6px; }
   .fab { position: absolute; right: 20px; bottom: 20px; width: 56px; height: 56px; border-radius: 14px; background: var(--accent-400); border: none; display: flex; align-items: center; justify-content: center; cursor: pointer; }
-  .scrim { position: absolute; inset: 0; z-index: 5; background: rgba(0, 0, 0, 0.45); }
   .namerow { display: flex; gap: 8px; align-items: stretch; }
   .namerow > :global(input) { flex: 1; }
-  .menubtn { background: none; border: none; color: var(--text-muted); min-width: 44px; min-height: 44px; margin: -10px 4px -10px -12px; cursor: pointer; display: flex; align-items: center; justify-content: center; }
-  .drawer { position: fixed; top: 0; left: 0; bottom: 0; width: min(300px, 82vw); background: var(--bg); border-right: 1px solid var(--accent-700); z-index: 41; display: flex; flex-direction: column; padding-top: env(safe-area-inset-top); animation: drawer-in 0.18s ease-out; }
-  @keyframes drawer-in { from { transform: translateX(-100%); } to { transform: translateX(0); } }
-  .drawer-head { padding: 18px 16px 12px; border-bottom: 1px solid var(--accent-900); }
-  .drawer-title { font-weight: 500; font-size: 16px; letter-spacing: -0.02em; }
-  .drawer-scroll { flex: 1; overflow-y: auto; padding: 8px; }
-  .drow { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; width: 100%; text-align: left; background: none; border: none; border-radius: var(--radius); color: var(--text); font: inherit; padding: 11px 10px; min-height: 44px; cursor: pointer; }
-  .drow.dactive { background: var(--accent-900); }
-  .dname { font-family: var(--mono); font-size: 13px; }
-  .dcount { font-size: 13px; font-weight: 500; color: var(--accent-400); text-align: right; }
-  .dblurb { grid-column: 1 / -1; font-size: 11px; color: var(--text-muted); }
   .donebtn { color: var(--accent-400); border-color: var(--accent-700); }
   .sheet { position: absolute; left: 0; right: 0; bottom: 0; background: var(--bg); border-top: 1px solid var(--accent-500); border-radius: 16px 16px 0 0; padding: 14px var(--gutter) 28px; display: flex; flex-direction: column; gap: 12px; z-index: 6; }
   .grip { width: 36px; height: 4px; border-radius: 2px; background: var(--accent-900); align-self: center; }

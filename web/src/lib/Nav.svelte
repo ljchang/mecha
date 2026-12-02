@@ -21,9 +21,21 @@
   // unclickable, and an unready feature must stay one tap from its fix
   // (FEATURES-DESIGN.md §4.2 item 3). Unready and unknown keep their place
   // and a mark; Settings → Features lists everything, off included.
+  // One tab for tasks and review since 2026-12-01 (Work.svelte): while the
+  // board is on, `tasks` is that tab and lights for `#review/…` too. With the
+  // board off there is no To do, so Review keeps its own entry and the
+  // Outbox stays one tap away.
+  const boardOn = $derived(isShown(features.rows, VIEW_FEATURE.tasks));
+  // Both directions: with the board off, `#tasks/jobs` (Home's Questions
+  // card) still opens, and Review is the entry it belongs under.
+  const lit = (label) =>
+    view === label ||
+    (boardOn && label === 'tasks' && view === 'review') ||
+    (!boardOn && label === 'review' && view === 'tasks');
   const shown = $derived(
     items
       .filter(([label]) => isShown(features.rows, VIEW_FEATURE[label]))
+      .filter(([label]) => !(boardOn && label === 'review'))
       .map(([label, d]) => [label, d, banner(features.rows, VIEW_FEATURE[label]) !== null]),
   );
   // Settings deliberately takes no slot here: it is chrome, and the shell
@@ -35,7 +47,7 @@
   {#each shown as [label, d, unready] (label)}
     <button
       class="nav-item"
-      class:active={view === label}
+      class:active={lit(label)}
       onclick={() => navigate(label)}
       title={unready ? `${label} — not ready; open it for the fix` : label}
     >

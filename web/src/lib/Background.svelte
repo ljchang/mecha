@@ -17,7 +17,7 @@
   // Tasks → Background (`#tasks/background`): every unattended run in one
   // place (ASSISTANT-FOLLOW-THROUGH-DESIGN.md §Tasks → Background, B1).
   //
-  // A view, not a verb. It lists and links; answering is Tasks → Waiting's,
+  // A view, not a verb. It lists and links; answering is Tasks → Review's,
   // stopping a delegated run is its board card's, dismissing a follow-up is
   // its workflow card's — one door per act. Triggers, follow-ups and the
   // machine's jobs come from `/api/background`; delegated task runs from the
@@ -113,7 +113,7 @@
       <div class="actions">
         {#if href}<button onclick={() => (location.hash = href)}>Open chat</button>{/if}
         {#if r.state === 'waiting'}
-          <button class="ask" onclick={() => navigate('tasks/waiting')}>Answer in Waiting</button>
+          <button class="ask" onclick={() => navigate('tasks/jobs')}>Answer in Review</button>
         {/if}
       </div>
     </article>

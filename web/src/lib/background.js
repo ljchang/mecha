@@ -1,7 +1,7 @@
 // Tasks → Background: every unattended run in one place
 // (docs/ASSISTANT-FOLLOW-THROUGH-DESIGN.md §Tasks → Background, ruling B1).
 //
-// A view, not a verb: it lists and links. Answering stays in Tasks → Waiting,
+// A view, not a verb: it lists and links. Answering stays in Tasks → Review,
 // stopping a delegated run on its board card, dismissing on the workflow card.
 //
 // Three of the four kinds come from `GET /api/background` (scheduled

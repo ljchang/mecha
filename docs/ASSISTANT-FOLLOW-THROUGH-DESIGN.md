@@ -266,7 +266,7 @@ minutes with nobody to answer). This extends the parking to both.
 | # | Ruling |
 |---|---|
 | A1 | **Triggers and woken follow-ups may park a question.** Other background runs (mail sweeps, rumination) may not. |
-| A2 | **Answering is done in Tasks → Waiting; the run resumes as the owner's turn in its chat**, tracked from Tasks, its conversation one tap away (Open chat), never opened automatically. The result, any approval card and the rest of the conversation happen in that chat, not in the background. (Revised by the owner the same day: Tasks is the hub for background work; the first wording had the page open the chat.) |
+| A2 | **Answering is done in Tasks → Review** (Tasks → Waiting until the tabs merged, 2026-12-01)**; the run resumes as the owner's turn in its chat**, tracked from Tasks, its conversation one tap away (Open chat), never opened automatically. The result, any approval card and the rest of the conversation happen in that chat, not in the background. (Revised by the owner the same day: Tasks is the hub for background work; the first wording had the page open the chat.) |
 | A3 | **An unanswered question never expires.** It waits until the owner answers or abandons it; `mecha doctor`'s existing staleness finding still names it. |
 
 **The shape.**
@@ -283,7 +283,7 @@ minutes with nobody to answer). This extends the parking to both.
   `ask_user`, told this turn is unattended, parks at once instead of offering
   a card) in place of the withholding. Its workflow records
   `follow_up_asked`, and the tick turns that into the owner's notice.
-- **Answering a `chat` question** is done in Tasks → Waiting, and goes
+- **Answering a `chat` question** is done in Tasks → Review, and goes
   through `mecha serve`, never a detached child: the conversation is resumed
   into the session map (`resume_locked`, by the owner, so an archived chat
   comes back to the rail) and the answer starts an ordinary owner's turn
@@ -303,11 +303,11 @@ minutes with nobody to answer). This extends the parking to both.
   without the owner, saying the run ends there; without that the tool would
   be registered and talked out of use.
 - **What the owner is told.** A trigger's `notify` is handed "a question is
-  waiting — answer it in Tasks → Waiting", the question, and where the run
+  waiting — answer it in Tasks → Review", the question, and where the run
   got to, never the run's last words as if they were its answer; its ledger
   row is `waiting` with the question's id. A woken follow-up's workflow
   records `follow_up_asked` with the question's id, and the tick's notice is
-  "Follow-up has a question for you — answer it in Tasks → Waiting".
+  "Follow-up has a question for you — answer it in Tasks → Review".
 - **Taint rides with the conversation.** The resumed chat carries its
   recorded taint, and the question's own taint warning (the one shown before
   any parked question is answered) still shows: an unattended run that read
@@ -324,12 +324,12 @@ minutes with nobody to answer). This extends the parking to both.
   web app can park a briefing's question it has no door to answer.
 - A turn that parks two questions in one round (tools run concurrently)
   records the first in the ledger row and the workflow event; the second is
-  open in Tasks → Waiting with no row pointing at it.
+  open in Tasks → Review with no row pointing at it.
 - A chat resumed cold opens read-only, so an answering turn can read and
   stage but not write until the owner changes the chat's mode.
 - A second `ask_user` in the owner's answering turn goes up as a card in
   the chat, as any owner turn's does, while the owner may still be on Tasks;
-  it declines after the card's timeout. Parking it into Tasks → Waiting
+  it declines after the card's timeout. Parking it into Tasks → Review
   instead would change how a live chat asks, which is the owner's call.
 - An answer waits for the asking trigger's run to finish writing: the
   question names its trigger, and serve refuses while that trigger's running
@@ -346,7 +346,7 @@ other unattended runs (A1).
 2026-11-20. The owner's framing (2026-11-19): **the Tasks tab is the hub for
 background work** — where a background run's questions are answered, and
 where every background run is tracked and monitored. Questions already land
-in Tasks → Waiting (§Unattended runs ask). What was missing is the second
+in Tasks → Review (§Unattended runs ask). What was missing is the second
 half: a scheduled trigger's runs appear nowhere in the web app, a woken
 follow-up shows only as a line on its workflow card, and nothing says
 "running now / waiting on you / done / failed" across them.
@@ -360,7 +360,7 @@ follow-up shows only as a line on its workflow card, and nothing says
 **The shape.**
 
 - **A view, not a verb.** Tasks → Background lists and links; it answers,
-  stops and dismisses nothing. Answering stays in Tasks → Waiting, stopping a
+  stops and dismisses nothing. Answering stays in Tasks → Review, stopping a
   delegated run stays on its board card, dismissing stays on the workflow
   card — one door per act, so the view cannot drift from the surfaces that
   own them.

@@ -195,7 +195,7 @@ async fn a_trigger_that_asks_parks_a_chat_question_and_waits_on_the_owner() {
     // The delivery says a question is waiting, not that the run finished.
     let notified = std::fs::read_to_string(workspace.join("notified.txt")).unwrap();
     assert!(notified.contains("has a question for you"), "{notified}");
-    assert!(notified.contains("Tasks → Waiting"), "{notified}");
+    assert!(notified.contains("Tasks → Review"), "{notified}");
 
     // The terminal will not answer it, and consumes nothing trying.
     let refused = mecha(

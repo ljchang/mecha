@@ -1,15 +1,15 @@
 <script>
-  // The review tab: two queues, one place. Outbox keeps its own confirm and
-  // taint machinery; the graph pane is the sample deck. Each pane is its own
-  // component so neither's rules leak into the other.
-  import Outbox from './Outbox.svelte';
+  // Review's queues inside the one Tasks tab: the graph pane (the sample
+  // deck), the front door, and the proposal stores. Each pane is its own
+  // component so no one's rules leak into another's.
   import Queue from './Queue.svelte';
   import Frontdoor from './Frontdoor.svelte';
   import Proposals from './Proposals.svelte';
 
-  import { features } from './features.svelte.js';
-  import { isShown, refuses } from './features.js';
-
+  // Rendered only inside the one Tasks tab (Work.svelte), whose Review chips
+  // are the tab row and whose Outbox tab owns the outbox pane — so this file
+  // keeps the panes' list (read by the Rust reachability test) and draws the
+  // non-outbox panes, nothing else.
   let { initial = null, navigate = () => {} } = $props();
   // The four proposal stores are panes in their own right rather than one
   // `proposals` pane with hidden state: each is a card on the home page, and
@@ -31,28 +31,15 @@
   // navigating, so the URL could name one pane while another was on screen.
   // One direction of truth instead — the route names the pane, every tab and
   // chip navigates, and the two cannot disagree because there is only one.
-  const pane = $derived(panes.includes(initial) ? initial : 'outbox');
+  // Never 'outbox' here: the Outbox is Work.svelte's own tab, and an unknown
+  // pane never reaches this file (`workTab`). The fallback names the pane the
+  // markup below actually draws for it, the graph queue.
+  const pane = $derived(panes.includes(initial) && initial !== 'outbox' ? initial : 'graph');
   const inProposals = $derived(proposalStores.includes(pane));
 </script>
 
 <div class="review">
-  <div class="tabs">
-    <button class="tab" class:active={pane === 'outbox'} onclick={() => navigate('review/outbox')}>Outbox</button>
-    <!-- A tab whose feature is off is not offered. Its pane, opened by a
-         link, keeps its tab while its routes still work (a feature hidden
-         before its guard lands); once they refuse, App sends the link home
-         (PANE_FEATURE, `refuses`). -->
-    {#if isShown(features.rows, 'graph') || (pane === 'graph' && !refuses(features.rows, 'graph'))}
-      <button class="tab" class:active={pane === 'graph'} onclick={() => navigate('review/graph')}>Graph queue</button>
-    {/if}
-    {#if isShown(features.rows, 'frontdoor') || (pane === 'frontdoor' && !refuses(features.rows, 'frontdoor'))}
-      <button class="tab" class:active={pane === 'frontdoor'} onclick={() => navigate('review/frontdoor')}>Front door</button>
-    {/if}
-    <button class="tab" class:active={inProposals} onclick={() => navigate('review/harness')}>Proposals</button>
-  </div>
-  {#if pane === 'outbox'}
-    <Outbox />
-  {:else if pane === 'frontdoor'}
+  {#if pane === 'frontdoor'}
     <Frontdoor />
   {:else if inProposals}
     <!-- The store selection is the route itself, so Back out of `entities`
@@ -69,27 +56,6 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
-  }
-  .tabs {
-    display: flex;
-    gap: 8px;
-    padding: 14px var(--gutter-gear) 0 var(--gutter);
-  }
-  .tab {
-    font-family: var(--mono);
-    font-size: 12px;
-    color: var(--text-muted);
-    background: var(--bg);
-    border: 1px solid var(--accent-900);
-    border-radius: var(--radius-chip);
-    padding: 9px 14px;
-    min-height: 40px;
-    cursor: pointer;
-  }
-  .tab.active {
-    color: var(--text);
-    background: var(--accent-900);
-    border-color: var(--accent-700);
   }
   .scrollwrap {
     flex: 1;
