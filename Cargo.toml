@@ -79,9 +79,9 @@ uuid = { version = "1", features = ["v4"] }
 # reads third-party-authored files.
 #
 # `serde-saphyr` is pure Rust (no C YAML library underneath; its parser is
-# `granit-parser`), is explicitly designed not to panic on malformed input, carries configurable
-# budgets against resource exhaustion, and refuses tag-driven object
-# instantiation, which is the classic YAML remote-code-execution class. A
+# `granit-parser`), is explicitly designed not to panic on malformed input,
+# carries configurable budgets against resource exhaustion, and refuses
+# tag-driven object instantiation, which is the classic YAML remote-code-execution class. A
 # panic here would take down every run at startup, since skills load before
 # the agent does.
 serde-saphyr = "2"

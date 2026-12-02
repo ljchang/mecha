@@ -46,8 +46,8 @@ The YAML dependency was chosen against the obvious answers, which are all dead:
 `serde_yaml` is archived, `serde_yml` carries RUSTSEC-2025-0068 and ships as a
 shim announcing its own unmaintenance, `serde_norway`/`serde_yaml_ng` are stale
 forks, and the YAML organisation's `yaml-serde` pulls a C FFI binding.
-`serde-saphyr` is stable at 1.x, depends only on `serde_core`, is designed not
-to panic on malformed input, and refuses tag-driven object instantiation.
+`serde-saphyr` is pure Rust (its parser is `granit-parser`, no C library), is
+designed not to panic on malformed input, and refuses tag-driven object instantiation.
 
 ---
 
