@@ -56,24 +56,81 @@ export const isActionable = (t) => (t.status === 'next' || t.status === 'inbox')
 export const isJob = (t) =>
   !!t?.session && !CLOSED_STATUSES.includes(t.status) && (t.status === 'waiting' || !!t.stalled);
 
+/** The owner's manual place (`position`, set by a drag), when there is one. */
+const placeOf = (t) => (typeof t?.position === 'number' && Number.isFinite(t.position) ? t.position : null);
+
+/** Ties broken by the owner's order, then the board's (input order). */
+function byPlace([a, i], [b, j]) {
+  const pa = placeOf(a);
+  const pb = placeOf(b);
+  if (pa !== null && pb !== null && pa !== pb) return pa - pb;
+  if ((pa === null) !== (pb === null)) return pa !== null ? -1 : 1;
+  return i - j;
+}
+
+function stable(items, cmp) {
+  if (!Array.isArray(items)) return items;
+  return items.map((t, i) => [t, i]).sort((x, y) => cmp(x, y) || byPlace(x, y)).map(([t]) => t);
+}
+
 /**
- * Due-date order, To do's default: the soonest due first, undated after,
- * and ties in the board's own order (the sort is stable). The board orders
- * by status before due date, which put an undated `next` above a `inbox`
- * task due today; across the view, the date is what decides.
+ * Due-date order, To do's default: the soonest due first, undated after.
+ * The board orders by status before due date, which put an undated `next`
+ * above an `inbox` task due today; across the view, the date is what
+ * decides. Ties — the same day, or no date — go by the owner's dragged order,
+ * so a manual order shows through the default view too.
  */
 export function byDue(items) {
-  if (!Array.isArray(items)) return items;
-  return items
-    .map((t, i) => [t, i])
-    .sort(([a, i], [b, j]) => {
-      const da = a.due_at ? a.due_at.slice(0, 10) : null;
-      const db = b.due_at ? b.due_at.slice(0, 10) : null;
-      if (da && db && da !== db) return da < db ? -1 : 1;
-      if (!!da !== !!db) return da ? -1 : 1;
-      return i - j;
-    })
-    .map(([t]) => t);
+  return stable(items, ([a], [b]) => {
+    const da = a.due_at ? a.due_at.slice(0, 10) : null;
+    const db = b.due_at ? b.due_at.slice(0, 10) : null;
+    if (da && db && da !== db) return da < db ? -1 : 1;
+    if (!!da !== !!db) return da ? -1 : 1;
+    return 0;
+  });
+}
+
+/** Newest captured first (`created_at`); a task without one goes last. */
+export function byAdded(items) {
+  // One spelling of the time before comparing: the graph writes SQLite's
+  // `2026-12-01 16:43:25`, other sources ISO's `2026-12-01T16:43:25Z`, and a
+  // raw string compare across the two would order them by the separator.
+  const at = (t) => (t.created_at ? String(t.created_at).replace(' ', 'T').replace(/Z$/, '') : null);
+  return stable(items, ([a], [b]) => {
+    const ca = at(a);
+    const cb = at(b);
+    if (ca && cb && ca !== cb) return ca > cb ? -1 : 1;
+    if (!!ca !== !!cb) return ca ? -1 : 1;
+    return 0;
+  });
+}
+
+/** The owner's own order: placed tasks by place, then the rest as the board has them. */
+export const byMine = (items) => stable(items, () => 0);
+
+export const SORTS = [
+  ['due', 'Due date', byDue],
+  ['added', 'Added', byAdded],
+  ['mine', 'My order', byMine],
+];
+
+/**
+ * The positions that put `list` in this order after moving `id` to `to`
+ * (an index in the list as it now stands): `{ order, moves }`, where `moves`
+ * are only the tasks whose stored position would change — one drag writes a
+ * stretch, not the whole board. Positions are 1..n in display order.
+ */
+export function placeMove(list, id, to) {
+  const from = list.findIndex((t) => t.id === id);
+  if (from < 0) return { order: list, moves: [] };
+  const order = list.slice();
+  const [moved] = order.splice(from, 1);
+  order.splice(Math.max(0, Math.min(to, order.length)), 0, moved);
+  const moves = order
+    .map((t, i) => ({ task: t.id, position: i + 1, was: placeOf(t) }))
+    .filter((m) => m.was !== m.position)
+    .map(({ task, position }) => ({ task, position }));
+  return { order, moves };
 }
 
 /** The tasks the Tasks card's tap lands on. */

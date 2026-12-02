@@ -6,7 +6,8 @@
   import { opens } from './features.js';
   import Workflows from './Workflows.svelte';
   import Background from './Background.svelte';
-  import { isActionable, isJob, byDue } from './home-view.js';
+  import { isActionable, isJob, byDue, SORTS, placeMove } from './home-view.js';
+  import { taskSort } from './task-sort.svelte.js';
   import { verbOf, isHeldRepeat } from './keymap.js';
   import { HOLD_MS } from './mail-queue.svelte.js';
   import { AGENT, CLOSED_STATUSES, QUIET_STOPS } from './background.js';
@@ -34,11 +35,19 @@
   let addContext = $state('');
   let busy = $state(false);
 
-  async function load() {
+  // While an order is being written, the run watcher's 5 s poll must not
+  // replace the optimistic list with a half-written one and snap it back
+  // mid-save (found in review of #935). Only the poll waits: a deliberate
+  // reload — after closing a task, adding one, answering a question — is
+  // never skipped, or a task just completed reappears as open (review).
+  let ordering = 0;
+  async function load({ poll = false } = {}) {
     try {
       const res = await fetch('/api/tasks');
       if (!res.ok) throw new Error((await res.text()).trim());
-      data = await res.json();
+      const next = await res.json();
+      if (poll && ordering) return;
+      data = next;
       error = null;
     } catch (e) {
       error = String(e?.message ?? e);
@@ -274,10 +283,96 @@
     if (filter === JOBS) return items.filter(isJob);
     const pred = filters.find(([name]) => name === filter)?.[1] ?? (() => true);
     const mine = items.filter((t) => pred(t) && !isJob(t));
-    // Due date decides across the view (`byDue`); Done keeps the board's
-    // newest-closed-first order, which is what a log of finished work reads in.
-    return filter === 'done' ? mine : byDue(mine);
+    // The chosen sort across the view (due date by default); Done keeps the
+    // board's newest-closed-first order, which is what a log of finished
+    // work reads in.
+    if (filter === 'done') return mine;
+    return (SORTS.find(([k]) => k === taskSort.by)?.[2] ?? byDue)(mine);
   });
+  // Rows can be dragged where an order means something: your own open
+  // tasks, not Done (a log) and not Review (the runs' order is the runs').
+  const canOrder = $derived(!OWN_VIEWS.includes(filter) && filter !== JOBS && filter !== 'done');
+
+  // ---- manual order: drag, or ⌥↑ / ⌥↓ ----
+  //
+  // A move places the tasks in the order on screen (`placeMove`: positions
+  // 1..n, written only where they change) and switches the view to "My
+  // order", so what you see is what was saved. The positions go to the graph
+  // through the owner's lane (`/api/tasks/order` → `mecha-graph
+  // task-position`); a model cannot rearrange the list.
+  let dragId = $state(null);
+  let dropBefore = $state(null); // the row index the drop would land before
+  async function reorder(id, to) {
+    if (!canOrder) return;
+    const { order, moves } = placeMove(tasks, id, to);
+    if (!moves.length) return;
+    const at = new Map(moves.map((m) => [m.task, m.position]));
+    // Shown at once: the board answers in a moment, the hand has moved on.
+    for (const t of data?.items ?? []) if (at.has(t.id)) t.position = at.get(t.id);
+    // The sort the owner was on before this run of moves began, restored if
+    // a save is refused: a failed first drag must not leave the view on "My
+    // order" with nothing stored under it (found in review of #935). Taken
+    // only when no save is in flight, or a second quick move would read the
+    // "mine" the first one just set.
+    if (ordering === 0) sortBeforeOrdering = taskSort.by;
+    taskSort.by = 'mine';
+    cursor = order.findIndex((t) => t.id === id);
+    ordering += 1;
+    // One save at a time, in the order they were made: each batch is the
+    // order on screen when it was made, so applying them in sequence ends on
+    // the last screen. Concurrent posts interleaved their `task-position`
+    // writes and could leave the graph on an order never shown (found in
+    // review of #935).
+    const save = orderChain.then(async () => {
+      // A deadline, so a save that never answers cannot hold `ordering` up
+      // — and with it the run watcher's poll — forever (found in review of
+      // #935). `keepalive` so a drag just before the tab closes is still
+      // written, as the hold's own leave-flush is.
+      const ctl = new AbortController();
+      const deadline = setTimeout(() => ctl.abort(), 90_000);
+      try {
+        const res = await fetch('/api/tasks/order', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ moves }),
+          keepalive: true,
+          signal: ctl.signal,
+        });
+        if (!res.ok) throw new Error((await res.text()).trim());
+      } catch (e) {
+        throw ctl.signal.aborted ? new Error('the board did not answer within 90 s') : e;
+      } finally {
+        clearTimeout(deadline);
+      }
+    });
+    orderChain = save.catch(() => {});
+    try {
+      await save;
+      ordering -= 1;
+    } catch (e) {
+      ordering -= 1;
+      // Reload first, then say why: `load` clears `error` on success, so the
+      // refusal set before it never painted (found in review of #935).
+      // "May not have been saved in full": the server writes one move at a
+      // time and stops at the first refusal, and a timed-out request may
+      // have finished anyway — so some of it can have landed. The reload
+      // below shows what the board holds now.
+      const why = `The new order may not have been saved in full: ${String(e?.message ?? e)}`;
+      taskSort.by = sortBeforeOrdering;
+      await load();
+      error = why;
+    }
+  }
+  let orderChain = Promise.resolve();
+  let sortBeforeOrdering = 'due';
+  function dropOn(i) {
+    const id = dragId;
+    dragId = null;
+    dropBefore = null;
+    if (!id) return;
+    const from = tasks.findIndex((t) => t.id === id);
+    reorder(id, from < i ? i - 1 : i);
+  }
   const count = (name) => {
     const pred = filters.find(([n]) => n === name)?.[1];
     // The held row has already left the list (`tasks`), so it leaves the
@@ -385,6 +480,18 @@
     // ↵ on a focused control is that control's — except a card's own header,
     // which keeps focus after a click and must not swallow the board's ↵.
     if ((e.key === 'Enter' || e.key === ' ') && tg?.closest?.('button, a, select, label') && !tg.closest('.cardhead')) return;
+    // ⌥↑ / ⌥↓ carry the task under the cursor up or down — the keyboard's
+    // drag, on the keys editors use to move a line. Not ⇧J/⇧K: ⇧J already
+    // extends the selection on the mail desk, and Ctrl+⇧J is a browser's
+    // console (found in review of #935). Alt alone, no other modifier, and a
+    // held key moves once (each move is a write).
+    if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && canOrder && tasks[cursorAt]) {
+      e.preventDefault();
+      if (e.repeat) return;
+      const to = cursorAt + (e.key === 'ArrowDown' ? 1 : -1);
+      if (to >= 0 && to < tasks.length) reorder(tasks[cursorAt].id, to);
+      return;
+    }
     const verb = verbOf(e);
     const t = tasks[cursorAt];
     switch (verb) {
@@ -671,7 +778,7 @@
       let quiet = 0;
       for (let i = 0; i < 240; i++) {
         await new Promise((r) => setTimeout(r, 5000));
-        await load();
+        await load({ poll: true });
         // While a run is in flight its plan is the thing worth watching, so
         // an open card follows it rather than showing where it started.
         // Every task in flight, not only the open one: the collapsed card
@@ -946,7 +1053,14 @@
         </button>
       {/each}
       <span class="grow"></span>
-      <span class="keyhint"><kbd>↵</kbd> done · <kbd>⌫</kbd> drop · <kbd>z</kbd> undo</span>
+      {#if canOrder}
+        <span class="sortby" role="group" aria-label="Sort">
+          {#each SORTS as [key, label] (key)}
+            <button class="sortbtn" class:on={taskSort.by === key} aria-pressed={taskSort.by === key} onclick={() => (taskSort.by = key)}>{label}</button>
+          {/each}
+        </span>
+      {/if}
+      <span class="keyhint"><kbd>↵</kbd> done · <kbd>⌫</kbd> drop · <kbd>z</kbd> undo{#if canOrder} · drag or <kbd>⌥↑</kbd><kbd>⌥↓</kbd> to reorder{/if}</span>
     {/if}
   </header>
 
@@ -1009,7 +1123,32 @@
            the same reason the two navigation controls inside the strip are
            buttons rather than anchors, one step further: an `<input>` there
            cannot reliably be focused or typed into at all. -->
-      <div class="cardwrap" class:cursor={i === cursorAt}>
+      <div
+        class="cardwrap"
+        class:cursor={i === cursorAt}
+        class:dragging={dragId === t.id}
+        class:dropbefore={dropBefore === i && dragId !== t.id}
+        role="group"
+        aria-label={t.name}
+        draggable={canOrder && selected !== t.id}
+        ondragstart={(e) => {
+          // Only the card itself, in a view with an order: a text or link
+          // drag from inside the card bubbles here too, and in Done or Review
+          // it would have written positions (found in review of #935).
+          if (!canOrder || e.target !== e.currentTarget) return;
+          dragId = t.id;
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', t.id);
+        }}
+        ondragover={(e) => {
+          if (!dragId) return;
+          e.preventDefault();
+          const box = e.currentTarget.getBoundingClientRect();
+          dropBefore = e.clientY > box.top + box.height / 2 ? i + 1 : i;
+        }}
+        ondrop={(e) => { e.preventDefault(); dropOn(dropBefore ?? i); }}
+        ondragend={() => { dragId = null; dropBefore = null; }}
+      >
       <div class="rowline">
       <!-- **B1 — complete is a tap, not a trip through a menu.** In Things it
            is "a tap on the circle only"; mecha's rows had no circle, so the
@@ -1201,6 +1340,22 @@
           {/if}
           <div class="grouprow">
             <span class="grouplabel">move it</span>
+            <!-- The touch route to a manual order: HTML5 drag fires nothing
+                 for a finger on Android and is unreliable on iOS, and ⌥↑/⌥↓
+                 need a keyboard — so an open card moves up or down a place
+                 (found in review of #935). The same save as a drag. -->
+            {#if canOrder && !closed(t)}
+              <button
+                class="statusbtn"
+                disabled={i === 0}
+                onclick={(e) => { e.stopPropagation(); reorder(t.id, i - 1); }}
+              >move up</button>
+              <button
+                class="statusbtn"
+                disabled={i === tasks.length - 1}
+                onclick={(e) => { e.stopPropagation(); reorder(t.id, i + 1); }}
+              >move down</button>
+            {/if}
             {#each LIFECYCLE.filter(([status]) => status !== t.status) as [status, verb]}
               <button
                 class="statusbtn"
@@ -1333,6 +1488,12 @@
   .keyhint, .lede { font-size: 12px; color: var(--text-muted); }
   .grow { flex: 1; }
   .cardwrap.cursor .card { border-color: var(--accent-500); }
+  .cardwrap[draggable='true'] .cardhead { cursor: grab; }
+  .cardwrap.dragging { opacity: 0.45; }
+  .cardwrap.dropbefore { box-shadow: 0 -3px 0 0 var(--accent-400); }
+  .sortby { display: inline-flex; border: 1px solid var(--accent-900); border-radius: 999px; overflow: hidden; }
+  .sortbtn { font: inherit; font-size: 12px; color: var(--text-muted); background: none; border: none; padding: 4px 10px; cursor: pointer; }
+  .sortbtn.on { color: var(--text); background: var(--accent-900); }
   .noteline.holding { display: flex; align-items: center; gap: 10px; }
   .undo { font: inherit; font-size: 11px; color: var(--text); background: none; border: 1px solid var(--accent-700); border-radius: var(--radius-chip); padding: 3px 10px; min-height: 32px; cursor: pointer; }
   .scroll { flex: 1; overflow-y: auto; padding: 2px var(--gutter) 90px; display: flex; flex-direction: column; gap: 10px; }
