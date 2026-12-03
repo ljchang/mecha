@@ -75,18 +75,28 @@
       note = b.note ? `“${job.name}”: ${b.note}` : done;
     } catch (e) {
       failed = `“${job.name}”: ${e?.message ?? e}`;
-    } finally {
-      busy = '';
-      confirmDelete = '';
     }
+    // The buttons come back only with the reloaded list: until then the
+    // rows hold the versions from before this act, and a second tap would
+    // be refused as an edit made since.
     await load();
+    busy = '';
+    confirmDelete = '';
   }
+
+  // An armed Delete disarms after a few seconds: two taps means two
+  // deliberate taps, not two taps a minute apart.
+  let disarm = null;
+  $effect(() => () => clearTimeout(disarm));
 
   function remove(job) {
     if (confirmDelete !== job.name) {
       confirmDelete = job.name;
+      clearTimeout(disarm);
+      disarm = setTimeout(() => confirmDelete === job.name && (confirmDelete = ''), 5000);
       return;
     }
+    clearTimeout(disarm);
     act(job, 'delete', {}, `“${job.name}” deleted — its past runs stay in the record`);
   }
 

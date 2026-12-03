@@ -454,7 +454,7 @@ delivered through its `notify` command to a published page outside the app.
 
 ### Step 1: what a job came back with, in Review
 
-Review → Agent jobs gains the runs that **finished** — what the owner reads
+Review → Agent jobs (renamed **Results** in step 2) gains the runs that **finished** — what the owner reads
 and judges — above the questions and delegated tasks it already holds.
 
 - **What is a result.** A scheduled trigger's run that ended (`ok`, `error`,

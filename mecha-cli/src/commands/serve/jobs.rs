@@ -65,6 +65,7 @@ pub(super) struct Last {
     pub at: DateTime<Utc>,
     pub manual: bool,
     pub session: Option<String>,
+    /// A failed run's error, as the harness recorded it.
     pub detail: Option<String>,
 }
 
@@ -328,10 +329,9 @@ fn job_of(
             at: r.finished_at.unwrap_or(r.started_at),
             manual: r.manual,
             session: r.session_id.clone(),
-            detail: r
-                .error
-                .clone()
-                .or_else(|| (!r.summary.trim().is_empty()).then(|| r.summary.clone())),
+            // The harness's error only, never the run's own words: a job row
+            // carries no taint badge, so it carries no run prose.
+            detail: r.error.clone(),
         }),
         readout: readout(&mine, judged),
         version: version_of(&store.path_of(&t.name)),

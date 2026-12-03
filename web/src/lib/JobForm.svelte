@@ -45,6 +45,9 @@
       preview = { error: 'the schedule is not complete' };
       return;
     }
+    // Nothing is shown, and Save waits, until this line has been read: the
+    // last reading described the line before this keystroke.
+    preview = null;
     const timer = setTimeout(async () => {
       try {
         const q = new URLSearchParams({ schedule: line, timezone: tz });
@@ -68,7 +71,7 @@
     preset = { ...s.preset };
   }
 
-  const ready = $derived(validName(name) && prompt.trim() && cron && !preview?.error && !saving);
+  const ready = $derived(validName(name) && prompt.trim() && cron && preview?.next?.length && !preview?.error && !saving);
 
   async function save() {
     if (!ready) return;
