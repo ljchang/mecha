@@ -3,12 +3,13 @@
   import { needsYou, fyi, actionable, workflowGroups, healthLine, queueCount } from './home-view.js';
   import { features } from './features.svelte.js';
   import { isShown, refuses, queueCardShown, QUEUE_FEATURE } from './features.js';
+  import { homeLine } from './results.js';
   // Home is counts and doors. One card per place, a number, a tap into the
   // tab that has the rest — and nothing that tab already shows. The cards
   // never move: where Mail is today is where it is tomorrow, which is what
   // lets a thumb find it without reading.
   //
-  // Four reads, each on its own, so one slow store cannot blank the page.
+  // Five reads, each on its own, so one slow store cannot blank the page.
   // `undefined` is "not read yet", `null` is "could not read": a null is a
   // dash, never a zero — "nothing waiting" and "could not look" are
   // opposite findings.
@@ -17,6 +18,7 @@
   let mail = $state(undefined);
   let tasks = $state(undefined);
   let today = $state(undefined);
+  let results = $state(undefined);
   let error = $state(null);
   let healthOpen = $state(false);
 
@@ -27,17 +29,21 @@
   }
 
   async function load() {
-    const [s, m, t, w] = await Promise.allSettled([
+    const [s, m, t, w, r] = await Promise.allSettled([
       getJson('/api/summary'),
       getJson('/api/mail'),
       getJson('/api/tasks'),
       getJson('/api/today'),
+      // How many finished jobs wait to be read — a count that reads no
+      // transcripts (`?count=1`).
+      getJson('/api/results?count=1'),
     ]);
     summary = s.status === 'fulfilled' ? s.value : null;
     error = s.status === 'fulfilled' ? null : String(s.reason?.message ?? s.reason);
     mail = m.status === 'fulfilled' && Array.isArray(m.value) ? m.value : null;
     tasks = t.status === 'fulfilled' ? (t.value?.items ?? null) : null;
     today = w.status === 'fulfilled' ? w.value : null;
+    results = r.status === 'fulfilled' ? r.value : null;
     if (!summary?.doctor?.length) healthOpen = false;
   }
 
@@ -64,6 +70,7 @@
   // it opens cannot count differently.
   const workflows = $derived(today ? workflowGroups(today).reduce((n, g) => n + g.items.length, 0) : today);
   const health = $derived(healthLine(summary?.doctor));
+  const resultLine = $derived(homeLine(results));
 
   // The four places that are yours. `to` is where a tap lands; the question
   // card lands on the board's waiting view, which is where a paused run's
@@ -232,6 +239,15 @@
   </section>
 
   <section class="lines">
+    <!-- Only when there is something to read (or the count could not be
+         read): an always-present "0 results" line is a card nobody looks at. -->
+    {#if resultLine}
+      <button class="card line" onclick={() => navigate('tasks/jobs')}>
+        <span class="label">Job results</span>
+        <span class="sub">{resultLine}</span>
+        <span class="chev" aria-hidden="true">›</span>
+      </button>
+    {/if}
     <button class="card line" onclick={() => navigate('tasks/workflows')}>
       <span class="label">Follow-through</span>
       <span class="sub">

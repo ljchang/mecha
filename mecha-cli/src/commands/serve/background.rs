@@ -94,7 +94,7 @@ impl<T> Section<T> {
         }
     }
 
-    fn error(why: impl Into<String>) -> Self {
+    pub(super) fn error(why: impl Into<String>) -> Self {
         Section::Error { error: why.into() }
     }
 }
@@ -145,7 +145,7 @@ pub(super) struct RunRow {
 }
 
 impl RunRow {
-    fn new(kind: Kind, name: String, state: RunState) -> Self {
+    pub(super) fn new(kind: Kind, name: String, state: RunState) -> Self {
         RunRow {
             kind,
             name,

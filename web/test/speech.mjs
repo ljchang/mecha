@@ -115,7 +115,8 @@ assert.equal(replyContext([...framed, { kind: 'assistant', text: 'Well.' }], 1, 
   const review = sites.filter((c) => /text=\{review\./.test(c));
   const replies = sites.filter((c) => !/text=\{review\./.test(c));
   assert.equal(review.length, 2, review.join('\n'));
-  assert.equal(replies.length, 8, replies.join('\n'));
+  // 9: a finished job's answer in Review joined the replies (Results.svelte).
+  assert.equal(replies.length, 9, replies.join('\n'));
   for (const c of review) assert.ok(!/hidePictureRefs/.test(c), `an approval hides text: ${c}`);
   for (const c of replies) assert.match(c, /\shidePictureRefs\b/, c);
 }
