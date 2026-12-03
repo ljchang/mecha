@@ -359,7 +359,7 @@ fn read_jobs() -> Result<serde_json::Value, String> {
     let Some(store) = TriggerStore::existing_at(&root) else {
         return Ok(serde_json::json!({
             "jobs": [], "problems": [], "default_timezone": default_timezone,
-            "scheduler": crate::commands::setup::scheduler_installed(),
+            "scheduler": null,
             "readout_days": READOUT_DAYS, "unreadable_runs": 0, "unreadable_verdicts": 0,
         }));
     };
@@ -397,7 +397,9 @@ fn read_jobs() -> Result<serde_json::Value, String> {
         })
         .collect();
     Ok(serde_json::json!({
-        "scheduler": crate::commands::setup::scheduler_installed(),
+        // Asked only when there is a job it would matter to: it forks
+        // `pgrep` and `crontab -l`, and the page polls. Null is "not asked".
+        "scheduler": (!jobs.is_empty()).then(crate::commands::setup::scheduler_installed),
         "jobs": jobs,
         "problems": problems,
         "default_timezone": default_timezone,
@@ -887,6 +889,24 @@ mod tests {
         assert_eq!(t.model.as_deref(), Some("local"));
         t.workspace = Some("/scratch/brief".into());
         t.tool_profile = Some(mecha_core::tool::profile::ToolProfile::Research);
+        // A save that omits on/off or carrying keeps the file's: it never
+        // resumes a paused job, nor disarms carrying, by omission.
+        let mut b = body("0 7 * * *");
+        b.enabled = None;
+        b.carry_last_answer = None;
+        let mut paused = Trigger::new("brief", "0 7 * * *".parse().unwrap(), "old");
+        paused.enabled = false;
+        paused.carry_last_answer = true;
+        apply(&mut paused, &b, None).unwrap();
+        assert!(
+            !paused.enabled,
+            "a save does not resume a paused job by omission"
+        );
+        assert!(
+            paused.carry_last_answer,
+            "nor turn off carrying by omission"
+        );
+
         let kept = kept_fields(&t);
         for want in [
             "a notify command",
