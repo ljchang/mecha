@@ -468,20 +468,33 @@ and judges — above the questions and delegated tasks it already holds.
   them `superseded` — yesterday's briefing is not a second thing to judge,
   and a week away must not come back to seven. Each woken follow-up is its
   own card.
-- **The card is the result itself.** The run's last answer, rendered by the
-  chat's own renderer (`ChatProse`: a closed set of elements, no `{@html}`),
-  bounded with *Open chat* for the rest; a failed run's error instead; the
-  drafts it staged (outbox items whose `session_id` is the run's), each with
-  its status and a link to the Outbox; and the taint badge Background uses.
-  The answer is model text that may carry a page it read, which is why it
-  goes through the renderer every reply goes through, never as markup.
+- **A card is a run, not a session.** A trigger run is its session id; a
+  woken follow-up is `followup:<workflow id>`, because follow-ups wake inside
+  the chat they came from and several can share one session (review of
+  #937).
+- **The card is the result itself, and only the run's own.** The trigger
+  run's answer — the last assistant text before the session's first outcome
+  record (`Session::first_run_answer`), not the transcript's last words,
+  which become the owner's once they open the run's chat and carry on —
+  rendered by the chat's own renderer (`ChatProse`: a closed set of
+  elements, no `{@html}`), bounded with *Open chat* for the rest; a failed
+  run's error instead; the drafts its session staged up to the run's end
+  (outbox items whose `session_id` is the run's and whose `created_at` is no
+  later than a minute past it), each with its status and a link to the
+  Outbox; and the taint badge Background uses. An outbox that cannot be read
+  is said on the card, never shown as no drafts. A trigger run that parked a
+  question went on as the owner's turn in its chat, and a woken follow-up
+  runs inside its proposing chat; a message has no time of its own, so
+  neither card guesses at an answer — each points at its chat. The answer is
+  model text that may carry a page it read, which is why it goes through the
+  renderer every reply goes through, never as markup.
 - **The verdict: useful, not useful, or dismiss**, one tap, held five
   seconds in the page with Undo before it is written (the board's pattern),
   so a mis-tap costs nothing and the store stays append-only. One writer,
   `POST /api/results/verdict`, which accepts a session only while it is a
   card — no verdict on an arbitrary id.
 - **The store** is `~/.mecha/results/verdicts.jsonl`, append-only, latest
-  per session wins. `verdict` is a wire enum: a word this build cannot name
+  per run wins. `verdict` is a wire enum: a word this build cannot name
   loads as `unknown` and counts as judged (the owner did something), never
   as unjudged.
 - **Sensor first.** The verdicts are recorded and nothing reads them yet
@@ -489,7 +502,9 @@ and judges — above the questions and delegated tasks it already holds.
   superseded, never judged) comes with the Jobs tab, where each job's row
   is the place to show it.
 - **Home** carries "N results to read", from `GET /api/results?count=1`,
-  which reads no transcripts.
+  which skips the answers and the outbox. The trigger ledger's row cap
+  (Background's 200) is said as `truncated` on both answers, since an
+  "earlier runs" count past it would be short.
 - **The briefing's `notify`** is removed from `~/.mecha/triggers/morning.toml`
   once this is deployed (J3) — a machine change, not a code one.
 

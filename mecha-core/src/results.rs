@@ -4,8 +4,10 @@
 //! A scheduled trigger or a woken follow-up ends and its answer is shown as a
 //! card in Review; the owner judges it **useful**, **not useful**, or
 //! **dismisses** it. This is the store of those judgements: one append-only
-//! JSONL file, `~/.mecha/results/verdicts.jsonl`, keyed by the run's session
-//! id, latest line per session wins.
+//! JSONL file, `~/.mecha/results/verdicts.jsonl`, keyed by the run, latest
+//! line per run wins. A trigger run is its session id; a woken follow-up is
+//! `followup:<workflow id>`, because follow-ups wake inside the chat they
+//! came from and several can share one session (review of #937).
 //!
 //! **Sensor first.** Nothing reads a verdict yet except the card that asks
 //! for one (a judged run is no longer a card). The per-job readout belongs to
@@ -69,9 +71,8 @@ pub enum Kind {
 /// One line of the store.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Record {
-    /// The run's session id — what identifies a run across the trigger ledger,
-    /// the workflow store and the transcript directory.
-    pub session: String,
+    /// The run: a trigger run's session id, or `followup:<workflow id>`.
+    pub run: String,
     pub kind: Kind,
     /// The trigger's name or the follow-up's workflow id: the job this run
     /// belongs to, for the per-job readout.
@@ -175,18 +176,18 @@ impl VerdictStore {
         Ok((records, skipped))
     }
 
-    /// The latest verdict per session, and the skipped-line count.
+    /// The latest verdict per run, and the skipped-line count.
     pub fn latest(&self) -> Result<(HashMap<String, Verdict>, usize)> {
         let (records, skipped) = self.records()?;
         Ok((latest_of(&records), skipped))
     }
 }
 
-/// The latest verdict per session, from records oldest first.
+/// The latest verdict per run, from records oldest first.
 pub fn latest_of(records: &[Record]) -> HashMap<String, Verdict> {
     let mut out = HashMap::new();
     for r in records {
-        out.insert(r.session.clone(), r.verdict);
+        out.insert(r.run.clone(), r.verdict);
     }
     out
 }
@@ -201,9 +202,9 @@ mod tests {
         dir
     }
 
-    fn rec(session: &str, verdict: Verdict) -> Record {
+    fn rec(run: &str, verdict: Verdict) -> Record {
         Record {
-            session: session.into(),
+            run: run.into(),
             kind: Kind::Trigger,
             job: "morning".into(),
             verdict,
@@ -212,7 +213,7 @@ mod tests {
     }
 
     #[test]
-    fn the_latest_line_per_session_wins_and_appends_land_together() {
+    fn the_latest_line_per_run_wins_and_appends_land_together() {
         let dir = tempdir();
         let store = VerdictStore::open(dir.as_path().join("results")).unwrap();
         store
@@ -232,8 +233,8 @@ mod tests {
         std::fs::write(
             dir.as_path().join("verdicts.jsonl"),
             concat!(
-                r#"{"session":"a","kind":"cron_job","job":"x","verdict":"loved_it","at":"2026-12-02T12:00:00Z"}"#,
-                "\n{\"session\":\"b\",\n",
+                r#"{"run":"a","kind":"cron_job","job":"x","verdict":"loved_it","at":"2026-12-02T12:00:00Z"}"#,
+                "\n{\"run\":\"b\",\n",
             ),
         )
         .unwrap();

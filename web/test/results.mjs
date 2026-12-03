@@ -25,8 +25,9 @@ assert.equal(draftLine({ tool: 'mail__mail_send', summary: ' ', status: 'sent' }
 assert.equal(draftLine({ summary: 'x' }), 'x — unknown');
 
 // The held card leaves the list; nothing else does.
-const cards = [{ session: 'a' }, { session: 'b' }];
-assert.deepEqual(visibleCards(cards, { session: 'a' }), [{ session: 'b' }]);
+// Keyed by run, not session: two follow-ups woken in one chat share a session.
+const cards = [{ id: 'followup:a', session: 'chat' }, { id: 'followup:b', session: 'chat' }];
+assert.deepEqual(visibleCards(cards, { id: 'followup:a' }), [{ id: 'followup:b', session: 'chat' }]);
 assert.deepEqual(visibleCards(cards, null), cards);
 assert.deepEqual(visibleCards(null, null), []);
 

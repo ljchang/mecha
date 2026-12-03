@@ -14,17 +14,25 @@
 //! marks them `superseded` in the same write. Each woken follow-up is its own
 //! card.
 //!
-//! **What a card carries.** A trigger run has its own session, so its card
-//! carries that transcript's last answer (bounded) and the drafts the run
-//! staged (outbox items naming its session). A woken follow-up runs inside
-//! the chat it was proposed in, and a message has no time of its own, so its
-//! "last answer" could be a later turn of the owner's conversation: its card
-//! points at the chat instead of guessing.
+//! **A card is a run, not a session.** A trigger run's id is its session; a
+//! woken follow-up's is `followup:<workflow id>`, because follow-ups wake
+//! inside the chat they came from and several can share one session (review
+//! of #937).
+//!
+//! **What a card carries is the run's own.** A trigger card shows the answer
+//! of the trigger's own run — the last assistant text before the session's
+//! first outcome record (`Session::first_run_answer`) — never the
+//! transcript's last words, which become the owner's once they open the
+//! run's chat and carry on; and the drafts its session staged up to the run's
+//! end. A run that parked a question went on as the owner's turn in its chat,
+//! and a woken follow-up runs inside the chat it was proposed in: a message
+//! has no time of its own, so neither card guesses at an answer — each points
+//! at its chat.
 //!
 //! **Unknown is not unjudged.** A verdict store that cannot be read is the
 //! endpoint's error, never every run shown as new.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path;
 
 use axum::extract::{Query, State};
@@ -60,6 +68,8 @@ pub(super) struct Draft {
 /// One result awaiting the owner's verdict.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub(super) struct Card {
+    /// The run: what a verdict names, and the page's key for the card.
+    pub id: String,
     pub kind: Kind,
     /// The trigger's name, or the follow-up's workflow id: the job.
     pub job: String,
@@ -67,27 +77,43 @@ pub(super) struct Card {
     pub name: String,
     pub state: RunState,
     pub finished_at: Option<DateTime<Utc>>,
-    /// The run's session — the card's identity, and what *Open chat* opens.
+    /// The run's session — what *Open chat* opens.
     pub session: String,
+    /// The run parked a question and went on as the owner's turn in its
+    /// chat, so its answer is the chat's.
+    pub resumed: bool,
     pub taint: Option<Taint>,
     /// Why it failed, or what became of its question.
     pub detail: Option<String>,
-    /// Earlier unjudged runs of the same trigger, newest first.
+    /// Earlier unjudged runs of the same trigger, by run id, newest first.
     pub earlier: Vec<String>,
-    /// The run's last answer; `None` when it has none or it was not read.
+    /// The trigger run's own answer; `None` when it has none or it was not
+    /// read.
     pub answer: Option<String>,
     /// The answer was cut at [`ANSWER_MAX`].
     pub answer_cut: bool,
     /// The drafts the run staged (trigger runs only).
     pub drafts: Vec<Draft>,
+    /// The outbox could not be read, so `drafts` says nothing.
+    pub drafts_error: Option<String>,
+}
+
+/// A run's id: a trigger run is its session; a follow-up is its workflow.
+/// `None` for a row that names neither.
+pub(super) fn run_id(r: &RunRow) -> Option<String> {
+    match r.kind {
+        Kind::Trigger => r.session.clone().filter(|s| !s.trim().is_empty()),
+        Kind::FollowUp => r.workflow.as_ref().map(|w| format!("followup:{w}")),
+    }
 }
 
 /// The cards, newest first, from Background's rows and the latest verdict
-/// per session. Pure, so the grouping is tested without a disk.
+/// per run. Pure, so the grouping is tested without a disk.
 ///
-/// A row is a result when it ended (`Done` or `Failed`), has a session, and
-/// the session carries no verdict. Trigger rows arrive newest first, so the
-/// first unjudged row of a trigger is its card and the rest are `earlier`.
+/// A row is a result when it ended (`Done` or `Failed`), has a run id and a
+/// session, and the run carries no verdict. Trigger rows arrive newest first,
+/// so the first unjudged row of a trigger is its card and the rest are
+/// `earlier`.
 pub(super) fn cards(
     triggers: &[RunRow],
     follow_ups: &[RunRow],
@@ -95,51 +121,62 @@ pub(super) fn cards(
 ) -> Vec<Card> {
     let finished = |r: &&RunRow| {
         matches!(r.state, RunState::Done | RunState::Failed)
-            && r.session
-                .as_deref()
-                .is_some_and(|s| !s.trim().is_empty() && !judged.contains_key(s))
+            && r.session.as_deref().is_some_and(|s| !s.trim().is_empty())
+            && run_id(r).is_some_and(|id| !judged.contains_key(&id))
     };
     let mut out: Vec<Card> = Vec::new();
     let mut by_trigger: HashMap<String, usize> = HashMap::new();
     for r in triggers.iter().filter(finished) {
-        let session = r.session.clone().unwrap_or_default();
+        let id = run_id(r).unwrap_or_default();
         if let Some(&i) = by_trigger.get(&r.name) {
-            out[i].earlier.push(session);
+            out[i].earlier.push(id);
             continue;
         }
         by_trigger.insert(r.name.clone(), out.len());
-        out.push(card_of(r, r.name.clone(), session));
+        out.push(card_of(r, id, r.name.clone()));
     }
     for r in follow_ups.iter().filter(finished) {
         let job = r.workflow.clone().unwrap_or_else(|| r.name.clone());
-        let session = r.session.clone().unwrap_or_default();
-        out.push(card_of(r, job, session));
+        out.push(card_of(r, run_id(r).unwrap_or_default(), job));
     }
     out.sort_by_key(|c| std::cmp::Reverse(c.finished_at));
     out
 }
 
-fn card_of(r: &RunRow, job: String, session: String) -> Card {
+fn card_of(r: &RunRow, id: String, job: String) -> Card {
     Card {
+        id,
         kind: r.kind,
         job,
         name: r.name.clone(),
         state: r.state,
         finished_at: r.finished_at,
-        session,
+        session: r.session.clone().unwrap_or_default(),
+        resumed: r.question.is_some(),
         taint: r.taint,
         detail: r.detail.clone(),
         earlier: Vec::new(),
         answer: None,
         answer_cut: false,
         drafts: Vec::new(),
+        drafts_error: None,
     }
+}
+
+/// What [`read_cards`] found.
+pub(super) struct Read {
+    pub cards: Vec<Card>,
+    /// Ledger, marker and verdict lines that could not be read.
+    pub unreadable: usize,
+    /// The trigger ledger stopped at its row cap: older runs exist, and an
+    /// `earlier` count may be short.
+    pub truncated: bool,
 }
 
 /// The rows and verdicts behind the cards, or the one reason they cannot be
 /// read. Either store section's error is the whole answer's: a card list
 /// missing a store reads exactly like a store with nothing finished.
-fn read_cards() -> Result<(Vec<Card>, usize), String> {
+fn read_cards() -> Result<Read, String> {
     let now = Utc::now();
     let questions = QuestionStore::open_existing_default();
     let sessions = mecha_core::session::Session::default_dir().ok();
@@ -158,8 +195,8 @@ fn read_cards() -> Result<(Vec<Card>, usize), String> {
         }
         Err(e) => Section::error(format!("{e:#}")),
     };
-    let (triggers, t_unreadable) = rows_or_err("scheduled runs", triggers)?;
-    let (follow_ups, f_unreadable) = rows_or_err("follow-ups", follow_ups)?;
+    let (triggers, t_unreadable, truncated) = rows_or_err("scheduled runs", triggers)?;
+    let (follow_ups, f_unreadable, _) = rows_or_err("follow-ups", follow_ups)?;
     let (judged, v_unreadable) = match VerdictStore::default_root() {
         Ok(root) => match VerdictStore::existing_at(&root) {
             Some(store) => store
@@ -169,38 +206,51 @@ fn read_cards() -> Result<(Vec<Card>, usize), String> {
         },
         Err(e) => return Err(format!("{e:#}")),
     };
-    Ok((
-        cards(&triggers, &follow_ups, &judged),
-        t_unreadable + f_unreadable + v_unreadable,
-    ))
+    Ok(Read {
+        cards: cards(&triggers, &follow_ups, &judged),
+        unreadable: t_unreadable + f_unreadable + v_unreadable,
+        truncated,
+    })
 }
 
-fn rows_or_err(what: &str, s: Section<RunRow>) -> Result<(Vec<RunRow>, usize), String> {
+fn rows_or_err(what: &str, s: Section<RunRow>) -> Result<(Vec<RunRow>, usize, bool), String> {
     match s {
         Section::Rows {
-            rows, unreadable, ..
-        } => Ok((rows, unreadable)),
+            rows,
+            unreadable,
+            truncated,
+        } => Ok((rows, unreadable, truncated)),
         Section::Error { error } => Err(format!("{what}: {error}")),
         Section::Unavailable { unavailable } => Err(format!("{what}: {unavailable}")),
     }
 }
 
-/// The last assistant text of the transcript `id`, bounded. `None` when the
-/// id is not a bare file name, the transcript is gone, or it has no answer.
-fn last_answer(dir: &Path, id: &str) -> Option<(String, bool)> {
+/// The answer of the first run in transcript `id`, bounded. `None` when the
+/// id is not a bare file name, the transcript is gone, or that run said
+/// nothing.
+fn run_answer(dir: &Path, id: &str) -> Option<(String, bool)> {
     if !super::board::is_bare_path_component(id) {
         return None;
     }
     let path = dir.join(format!("{id}.jsonl"));
-    let (_, convo) = mecha_core::session::Session::load(&path).ok()?;
-    let text = convo
-        .messages
-        .iter()
-        .rev()
-        .find(|m| m.role == mecha_core::Role::Assistant)
-        .map(|m| m.text())
-        .filter(|t| !t.trim().is_empty())?;
+    let text = mecha_core::session::Session::first_run_answer(&path).ok()??;
     Some(bounded(text))
+}
+
+/// How long after a run's recorded end a draft still counts as its own: the
+/// ledger row is written after the loop returns, so a draft staged on the
+/// last turn can be stamped a moment later than nothing — never a minute.
+const DRAFT_SLACK: chrono::Duration = chrono::Duration::seconds(60);
+
+/// Whether a draft stamped `created_at` belongs to a run that ended at
+/// `finished`. A draft the owner's later turns in the run's chat staged is
+/// not the run's; one whose time cannot be read is kept, since its session
+/// is the run's and dropping it would hide a draft waiting in the Outbox.
+pub(super) fn drafted_by_run(created_at: &str, finished: Option<DateTime<Utc>>) -> bool {
+    let (Some(end), Ok(at)) = (finished, DateTime::parse_from_rfc3339(created_at)) else {
+        return true;
+    };
+    at.with_timezone(&Utc) <= end + DRAFT_SLACK
 }
 
 pub(super) fn bounded(text: String) -> (String, bool) {
@@ -213,49 +263,60 @@ pub(super) fn bounded(text: String) -> (String, bool) {
 }
 
 /// Fill each trigger card's answer and drafts. One transcript read per
-/// card, and one outbox listing for all of them.
+/// card, and one outbox listing for all of them. A run that parked a
+/// question went on in its chat, so it gets neither (module doc).
 fn fill(cards: &mut [Card], outbox_root: &Path) {
+    let own = |c: &Card| c.kind == Kind::Trigger && !c.resumed;
     let sessions = mecha_core::session::Session::default_dir().ok();
-    let wanted: HashSet<&str> = cards
+    let ends: HashMap<&str, Option<DateTime<Utc>>> = cards
         .iter()
-        .filter(|c| c.kind == Kind::Trigger)
-        .map(|c| c.session.as_str())
+        .filter(|c| own(c))
+        .map(|c| (c.session.as_str(), c.finished_at))
         .collect();
     let mut drafts: HashMap<String, Vec<Draft>> = HashMap::new();
-    if !wanted.is_empty() && outbox_root.is_dir() {
-        if let Ok(items) =
-            mecha_core::outbox::OutboxStore::open(outbox_root).and_then(|s| s.items())
-        {
-            for item in items {
-                let Some(s) = item.session_id.as_deref() else {
-                    continue;
-                };
-                if wanted.contains(s) {
-                    drafts.entry(s.to_string()).or_default().push(Draft {
-                        id: item.id.clone(),
-                        tool: item.tool.clone(),
-                        summary: item.summary.clone(),
-                        status: item.status.clone(),
-                    });
+    // An outbox that cannot be read is said on every card it would have
+    // filled, never shown as "no drafts"; one that does not exist yet has
+    // staged nothing.
+    let mut outbox_error: Option<String> = None;
+    if !ends.is_empty() && outbox_root.is_dir() {
+        match mecha_core::outbox::OutboxStore::open(outbox_root).and_then(|s| s.items()) {
+            Ok(items) => {
+                for item in items {
+                    let Some(s) = item.session_id.as_deref() else {
+                        continue;
+                    };
+                    if ends
+                        .get(s)
+                        .is_some_and(|end| drafted_by_run(&item.created_at, *end))
+                    {
+                        drafts.entry(s.to_string()).or_default().push(Draft {
+                            id: item.id.clone(),
+                            tool: item.tool.clone(),
+                            summary: item.summary.clone(),
+                            status: item.status.clone(),
+                        });
+                    }
                 }
             }
+            Err(e) => outbox_error = Some(format!("{e:#}")),
         }
     }
-    for c in cards.iter_mut().filter(|c| c.kind == Kind::Trigger) {
+    for c in cards.iter_mut().filter(|c| own(c)) {
         if let Some(dir) = &sessions {
-            if let Some((text, cut)) = last_answer(dir, &c.session) {
+            if let Some((text, cut)) = run_answer(dir, &c.session) {
                 c.answer = Some(text);
                 c.answer_cut = cut;
             }
         }
         c.drafts = drafts.remove(&c.session).unwrap_or_default();
+        c.drafts_error = outbox_error.clone();
     }
 }
 
 #[derive(Debug, Deserialize)]
 pub struct ListQuery {
-    /// Only how many — Home's card, which must read no transcripts.
-    #[serde(default)]
+    /// Only how many — Home's line, which skips reading answers and the
+    /// outbox (the rows themselves still read a failed run's taint).
     count: Option<u8>,
 }
 
@@ -264,21 +325,26 @@ pub async fn list(State(state): St, Query(q): Query<ListQuery>) -> Response {
     let outbox_root = state.review.outbox_root.clone();
     let count_only = q.count.unwrap_or(0) != 0;
     let read = tokio::task::spawn_blocking(move || {
-        let (mut cards, unreadable) = read_cards()?;
+        let mut read = read_cards()?;
         if !count_only {
-            fill(&mut cards, &outbox_root);
+            fill(&mut read.cards, &outbox_root);
         }
-        Ok::<_, String>((cards, unreadable))
+        Ok::<_, String>(read)
     })
     .await;
     match read {
-        Ok(Ok((cards, unreadable))) if count_only => {
-            Json(serde_json::json!({ "count": cards.len(), "unreadable": unreadable }))
-                .into_response()
-        }
-        Ok(Ok((cards, unreadable))) => {
-            Json(serde_json::json!({ "cards": cards, "unreadable": unreadable })).into_response()
-        }
+        Ok(Ok(r)) if count_only => Json(serde_json::json!({
+            "count": r.cards.len(),
+            "unreadable": r.unreadable,
+            "truncated": r.truncated,
+        }))
+        .into_response(),
+        Ok(Ok(r)) => Json(serde_json::json!({
+            "cards": r.cards,
+            "unreadable": r.unreadable,
+            "truncated": r.truncated,
+        }))
+        .into_response(),
         Ok(Err(e)) => Json(serde_json::json!({ "error": e })).into_response(),
         Err(e) => {
             Json(serde_json::json!({ "error": format!("reading the stores: {e}") })).into_response()
@@ -288,7 +354,8 @@ pub async fn list(State(state): St, Query(q): Query<ListQuery>) -> Response {
 
 #[derive(Debug, Deserialize)]
 pub struct VerdictBody {
-    session: String,
+    /// The card's run id.
+    id: String,
     verdict: String,
 }
 
@@ -299,21 +366,21 @@ pub(super) fn records_for(card: &Card, verdict: Verdict, at: DateTime<Utc>) -> V
         Kind::Trigger => VerdictKind::Trigger,
         Kind::FollowUp => VerdictKind::FollowUp,
     };
-    let rec = |session: &str, verdict| Record {
-        session: session.to_string(),
+    let rec = |run: &str, verdict| Record {
+        run: run.to_string(),
         kind,
         job: card.job.clone(),
         verdict,
         at,
     };
-    let mut out = vec![rec(&card.session, verdict)];
+    let mut out = vec![rec(&card.id, verdict)];
     out.extend(card.earlier.iter().map(|s| rec(s, Verdict::Superseded)));
     out
 }
 
-/// POST /api/results/verdict — `{session, verdict}`, where `verdict` is
-/// `useful`, `not_useful` or `dismissed`. Accepted only for a session that
-/// is a card right now.
+/// POST /api/results/verdict — `{id, verdict}`, where `id` is a card's run
+/// and `verdict` is `useful`, `not_useful` or `dismissed`. Accepted only for
+/// a run that is a card right now.
 pub async fn verdict(Json(body): Json<VerdictBody>) -> Response {
     let Some(verdict) = Verdict::from_owner(body.verdict.trim()) else {
         return (
@@ -322,10 +389,10 @@ pub async fn verdict(Json(body): Json<VerdictBody>) -> Response {
         )
             .into_response();
     };
-    let session = body.session.trim().to_string();
+    let id = body.id.trim().to_string();
     let write = tokio::task::spawn_blocking(move || -> Result<usize, (StatusCode, String)> {
-        let (cards, _) = read_cards().map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-        let card = cards.iter().find(|c| c.session == session).ok_or((
+        let read = read_cards().map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        let card = read.cards.iter().find(|c| c.id == id).ok_or((
             StatusCode::CONFLICT,
             "that run is not a result waiting on a verdict — it may already be judged\n".into(),
         ))?;
@@ -416,6 +483,7 @@ mod tests {
         let cards = cards(&triggers, &follow_ups, &HashMap::new());
         assert_eq!(cards.len(), 1);
         assert_eq!(cards[0].job, "wf-f2");
+        assert_eq!(cards[0].id, "followup:wf-f2");
         assert_eq!(cards[0].name, "check the reply");
     }
 
@@ -438,15 +506,60 @@ mod tests {
         ];
         let card = &cards(&triggers, &[], &HashMap::new())[0];
         let recs = records_for(card, Verdict::NotUseful, Utc::now());
-        let got: Vec<_> = recs
-            .iter()
-            .map(|r| (r.session.as_str(), r.verdict))
-            .collect();
+        let got: Vec<_> = recs.iter().map(|r| (r.run.as_str(), r.verdict)).collect();
         assert_eq!(
             got,
             vec![("m3", Verdict::NotUseful), ("m2", Verdict::Superseded)]
         );
         assert!(recs.iter().all(|r| r.job == "morning"));
+    }
+
+    /// Follow-ups wake inside the chat they were proposed in, so two from one
+    /// conversation share a session. They are two cards with two ids, and a
+    /// verdict on one leaves the other a card (review of #937).
+    #[test]
+    fn two_follow_ups_woken_in_one_chat_are_two_runs() {
+        let mut a = row(Kind::FollowUp, "check in", RunState::Done, "chat-1", 1);
+        let mut b = row(Kind::FollowUp, "call back", RunState::Done, "chat-1", 2);
+        a.workflow = Some("wf-a".into());
+        b.workflow = Some("wf-b".into());
+        let both = cards(&[], &[a.clone(), b.clone()], &HashMap::new());
+        let ids: Vec<_> = both.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, vec!["followup:wf-a", "followup:wf-b"]);
+        assert!(both.iter().all(|c| c.session == "chat-1"));
+        let judged = HashMap::from([("followup:wf-a".to_string(), Verdict::Useful)]);
+        let left = cards(&[], &[a, b], &judged);
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].id, "followup:wf-b");
+    }
+
+    /// A trigger run that parked a question went on as the owner's turn in
+    /// its chat: its card says so rather than show an answer.
+    #[test]
+    fn a_run_that_asked_and_was_answered_is_marked_resumed() {
+        let mut asked = row(Kind::Trigger, "morning", RunState::Done, "m1", 5);
+        asked.question = Some("q-1".into());
+        let plain = row(Kind::Trigger, "inbox", RunState::Done, "i1", 6);
+        let got = cards(&[asked, plain], &[], &HashMap::new());
+        assert!(got[0].resumed);
+        assert!(!got[1].resumed);
+    }
+
+    /// A draft staged after the run ended came from the owner's later turns
+    /// in the run's chat, not the run; one whose time cannot be read is kept.
+    #[test]
+    fn a_draft_counts_as_the_runs_only_up_to_its_end() {
+        let end = DateTime::parse_from_rfc3339("2026-12-02T12:01:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        assert!(drafted_by_run("2026-12-02T12:00:30Z", Some(end)));
+        assert!(
+            drafted_by_run("2026-12-02T12:01:45Z", Some(end)),
+            "inside the slack"
+        );
+        assert!(!drafted_by_run("2026-12-02T15:00:00Z", Some(end)));
+        assert!(drafted_by_run("not a time", Some(end)));
+        assert!(drafted_by_run("2026-12-02T15:00:00Z", None));
     }
 
     #[test]

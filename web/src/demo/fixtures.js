@@ -956,8 +956,8 @@ export function results(now = Date.now()) {
     unreadable: 0,
     cards: [
       {
-        kind: 'trigger', job: 'morning', name: 'morning', state: 'done',
-        finished_at: ago(186), session: '20260829T070000-b7e1',
+        id: '20260829T070000-b7e1', kind: 'trigger', job: 'morning', name: 'morning', state: 'done',
+        finished_at: ago(186), session: '20260829T070000-b7e1', resumed: false, drafts_error: null,
         taint: { private: true, untrusted: true }, detail: null,
         earlier: ['20260828T070000-a3c2'],
         answer: '**Calendar**\n- 10:00–10:30 — Lab meeting\n- 14:00–15:00 — Thesis committee, Room 312\n\n**Mail that needs you**\n- **Priya Raghavan** — asks for comments on the methods draft by Friday.\n\n**Task board**\nOverdue: "send the IRB amendment" (08/27).',

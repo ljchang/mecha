@@ -62,7 +62,7 @@
     // time, as the board keeps it.
     if (held) commit(held);
     failed = '';
-    held = { session: card.session, name: card.name, verdict };
+    held = { id: card.id, name: card.name, verdict };
     const mine = held;
     timer = setTimeout(() => held === mine && commit(mine), HOLD_MS);
   }
@@ -74,12 +74,12 @@
 
   async function commit(h) {
     clearTimeout(timer);
-    if (held?.session === h.session) held = null;
+    if (held?.id === h.id) held = null;
     try {
       const r = await fetch('/api/results/verdict', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ session: h.session, verdict: h.verdict }),
+        body: JSON.stringify({ id: h.id, verdict: h.verdict }),
       });
       if (!r.ok) throw new Error((await r.text()).trim() || `HTTP ${r.status}`);
     } catch (e) {
@@ -102,7 +102,12 @@
   {#if error}<div class="err">finished runs could not be read: {error}</div>{/if}
   {#if failed}<div class="err" role="alert">{failed}</div>{/if}
   {#if body?.unreadable}
-    <div class="note">{body.unreadable} record{body.unreadable === 1 ? '' : 's'} could not be read, and may be results not shown here.</div>
+    <!-- Either way round: a skipped run line may hide a result, and a
+         skipped verdict line may bring back one already judged. -->
+    <div class="note">{body.unreadable} record{body.unreadable === 1 ? '' : 's'} could not be read — a result may be missing here, or one you already judged may be back.</div>
+  {/if}
+  {#if body?.truncated}
+    <div class="note">only the newest scheduled runs were read — an "earlier runs" count may be short.</div>
   {/if}
   {#if held}
     <div class="holding" role="status">
@@ -111,7 +116,7 @@
     </div>
   {/if}
   {#if cards.length}<h2>Finished — read and judge</h2>{/if}
-  {#each cards as c (c.session)}
+  {#each cards as c (c.id)}
     {@const st = RUN_STATES[runState(c.state)]}
     {@const badge = taintBadge(c)}
     {@const href = openChatHref(c)}
@@ -134,8 +139,13 @@
         {#if c.answer_cut}<p class="note">the answer is longer than this — the rest is in its chat.</p>{/if}
       {:else if c.kind === 'follow_up'}
         <p>its answer is in the chat it was proposed in.</p>
+      {:else if c.resumed}
+        <p>it asked you a question and went on as your turn in its chat — the answer and any drafts are there.</p>
       {:else if c.state !== 'failed'}
         <p class="note">no answer could be read from this run's transcript.</p>
+      {/if}
+      {#if c.drafts_error}
+        <p class="hazard">its drafts could not be read: {c.drafts_error}</p>
       {/if}
       {#if c.drafts?.length}
         <div class="drafts">

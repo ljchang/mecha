@@ -34,8 +34,8 @@
       getJson('/api/mail'),
       getJson('/api/tasks'),
       getJson('/api/today'),
-      // How many finished jobs wait to be read — a count that reads no
-      // transcripts (`?count=1`).
+      // How many finished jobs wait to be read — `?count=1` skips reading
+      // their answers and the outbox.
       getJson('/api/results?count=1'),
     ]);
     summary = s.status === 'fulfilled' ? s.value : null;

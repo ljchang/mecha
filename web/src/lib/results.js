@@ -33,10 +33,12 @@ export function draftLine(d) {
   return `${what} — ${status}`;
 }
 
-/** Cards still to show: everything but the one held, if any. */
+/** Cards still to show: everything but the one held, if any. A card is
+ *  its run (`id`), never its session — follow-ups woken in one chat share
+ *  a session. */
 export function visibleCards(cards, held) {
   if (!Array.isArray(cards)) return [];
-  return held ? cards.filter((c) => c.session !== held.session) : cards;
+  return held ? cards.filter((c) => c.id !== held.id) : cards;
 }
 
 /** Home's line for a count reply, or null while it says nothing useful. */
