@@ -90,10 +90,15 @@ pub(super) struct Job {
     /// `read_only`, `allow` or `ask` — shown, never set here.
     pub permission: &'static str,
     pub tools: Vec<String>,
+    /// The file's tool profile, which narrows the tools as `tools` does.
+    pub tool_profile: Option<String>,
     /// What the file says that this form keeps but does not edit.
     pub kept: Vec<String>,
     pub next: Option<DateTime<Utc>>,
     pub running: Option<Running>,
+    /// Why the run marker could not be read: whether it is running is
+    /// unknown, which is never "not running".
+    pub running_unknown: Option<String>,
     pub last: Option<Last>,
     pub readout: Readout,
     pub version: String,
@@ -119,42 +124,91 @@ fn status_word(s: RunStatus) -> &'static str {
 }
 
 /// What the file says that the form neither shows as a field nor changes.
+///
+/// **Every field of [`Trigger`] is named here**, destructured without `..`,
+/// so a field added to it does not compile until it is placed: owned by the
+/// form, shown on the job, or listed as kept. A kept field nobody lists is a
+/// field the owner cannot see (review of #938).
 pub(super) fn kept_fields(t: &Trigger) -> Vec<String> {
+    let Trigger {
+        // The form's own.
+        name: _,
+        schedule: _,
+        prompt: _,
+        description: _,
+        timezone: _,
+        enabled: _,
+        carry_last_answer: _,
+        // Shown on the job in their own words (`permission`, `tools`).
+        permission_mode: _,
+        tools: _,
+        // Bookkeeping, not a setting.
+        created_at: _,
+        // Kept, and listed:
+        provider,
+        model,
+        workspace,
+        tool_profile,
+        skills,
+        no_mcp,
+        max_turns,
+        max_output_tokens,
+        max_cost_usd,
+        timeout,
+        catch_up,
+        notify,
+        serves,
+    } = t;
     let mut out = Vec::new();
-    if t.notify.is_some() {
+    if notify.is_some() {
         out.push("a notify command".to_string());
     }
-    if !t.skills.is_empty() {
-        out.push(format!("skills: {}", t.skills.join(", ")));
+    if let Some(p) = tool_profile {
+        out.push(format!("tool profile: {}", profile_word(*p)));
     }
-    if let Some(p) = &t.provider {
+    if !skills.is_empty() {
+        out.push(format!("skills: {}", skills.join(", ")));
+    }
+    if let Some(p) = provider {
         out.push(format!("provider: {p}"));
     }
-    if let Some(m) = &t.model {
+    if let Some(m) = model {
         out.push(format!("model: {m}"));
     }
-    if t.no_mcp {
+    if *no_mcp {
         out.push("no MCP servers".to_string());
     }
-    if let Some(s) = &t.serves {
+    if let Some(s) = serves {
         out.push(format!("serves {s}"));
     }
-    if let Some(n) = t.max_turns {
+    if let Some(n) = max_turns {
         out.push(format!("at most {n} turns"));
     }
-    if let Some(n) = t.max_output_tokens {
+    if let Some(n) = max_output_tokens {
         out.push(format!("at most {n} output tokens"));
     }
-    if let Some(c) = t.max_cost_usd {
+    if let Some(c) = max_cost_usd {
         out.push(format!("at most ${c}"));
     }
-    if let Some(d) = &t.timeout {
+    if let Some(d) = timeout {
         out.push(format!("timeout {d}"));
     }
-    if t.catch_up != Default::default() {
-        out.push(format!("catch up {}", t.catch_up));
+    if *catch_up != Default::default() {
+        out.push(format!("catch up {catch_up}"));
+    }
+    match workspace {
+        Some(w) => out.push(format!("works in {}", w.display())),
+        None => out.push("no workspace: the run is jailed wherever the scheduler started".into()),
     }
     out
+}
+
+/// A tool profile's name as its file spells it.
+fn profile_word(p: mecha_core::tool::profile::ToolProfile) -> String {
+    serde_json::to_value(p)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_string))
+        .unwrap_or_else(|| format!("{p:?}").to_lowercase())
 }
 
 /// The per-job readout over `rows` (this job's ledger rows inside the
@@ -237,11 +291,17 @@ fn job_of(
     now: DateTime<Utc>,
 ) -> Job {
     let mine: Vec<&RunRecord> = window.iter().filter(|r| r.trigger == t.name).collect();
-    let running = store.live_marker(&t.name).ok().flatten().map(|m| Running {
-        started_at: m.started_at,
-        manual: m.slot.is_none(),
-        session: m.session.clone(),
-    });
+    let (running, running_unknown) = match store.live_marker(&t.name) {
+        Ok(m) => (
+            m.map(|m| Running {
+                started_at: m.started_at,
+                manual: m.slot.is_none(),
+                session: m.session.clone(),
+            }),
+            None,
+        ),
+        Err(e) => (None, Some(format!("{e:#}"))),
+    };
     Job {
         name: t.name.clone(),
         description: t.description.clone(),
@@ -252,9 +312,11 @@ fn job_of(
         carry_last_answer: t.carry_last_answer,
         permission: permission_word(t.permission_mode),
         tools: t.tools.clone(),
+        tool_profile: t.tool_profile.map(profile_word),
         kept: kept_fields(t),
         next: t.enabled.then(|| t.next_fire(now, fallback)).flatten(),
         running,
+        running_unknown,
         last: last.map(|r| Last {
             status: status_word(r.status),
             at: r.finished_at.unwrap_or(r.started_at),
@@ -373,6 +435,10 @@ pub(super) fn next_times(
 /// as the form is filled in, so "0 7 * * 1-5" is read as dates before it
 /// is saved.
 pub async fn preview(Query(q): Query<PreviewQuery>) -> Response {
+    blocking(move || preview_blocking(q)).await
+}
+
+fn preview_blocking(q: PreviewQuery) -> Response {
     let tz = q
         .timezone
         .filter(|s| !s.trim().is_empty())
@@ -447,6 +513,13 @@ pub(super) fn apply(t: &mut Trigger, body: &SaveBody, fallback: Option<Tz>) -> R
     t.enabled = body.enabled;
     t.carry_last_answer = body.carry_last_answer;
     t.validate().map_err(|e| format!("{e:#}"))
+}
+
+/// Store and config reads are blocking file work: off the async executor.
+async fn blocking(f: impl FnOnce() -> Response + Send + 'static) -> Response {
+    tokio::task::spawn_blocking(f)
+        .await
+        .unwrap_or_else(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, e))
 }
 
 /// A refusal not yet rendered: small enough to travel in a `Result`.
@@ -613,6 +686,10 @@ pub async fn set_enabled(State(_): St, Json(body): Json<NameBody>) -> Response {
 /// for the scheduled run. Refused while a run of it is in flight; the child's
 /// own claim is what enforces one at a time, this is the page's answer.
 pub async fn run_now(State(_): St, Json(body): Json<NameBody>) -> Response {
+    blocking(move || run_now_blocking(body)).await
+}
+
+fn run_now_blocking(body: NameBody) -> Response {
     let name = body.name.trim().to_string();
     let store = match store_with(&name) {
         Ok(s) => s,
@@ -638,6 +715,10 @@ pub async fn run_now(State(_): St, Json(body): Json<NameBody>) -> Response {
 /// POST /api/jobs/stop — ask the run in flight to stop at its next safe
 /// point, keeping its partial answer: `mecha trigger cancel`.
 pub async fn stop(State(_): St, Json(body): Json<NameBody>) -> Response {
+    blocking(move || stop_blocking(body)).await
+}
+
+fn stop_blocking(body: NameBody) -> Response {
     let name = body.name.trim();
     let store = match store_with(name) {
         Ok(s) => s,
@@ -775,12 +856,16 @@ mod tests {
         assert_eq!(t.permission_mode, PermissionMode::Allow);
         assert_eq!(t.timeout.as_deref(), Some("10m"));
         assert_eq!(t.model.as_deref(), Some("local"));
+        t.workspace = Some("/scratch/brief".into());
+        t.tool_profile = Some(mecha_core::tool::profile::ToolProfile::Research);
         let kept = kept_fields(&t);
         for want in [
             "a notify command",
             "skills: triage",
             "model: local",
             "timeout 10m",
+            "works in /scratch/brief",
+            "tool profile: research",
         ] {
             assert!(kept.iter().any(|k| k == want), "{want} in {kept:?}");
         }

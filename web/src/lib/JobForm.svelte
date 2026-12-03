@@ -177,7 +177,8 @@
 
   <div class="facts">
     <p>It {permissionWords(job?.permission ?? 'read_only')}.</p>
-    {#if job?.tools?.length}<p>Limited to these tools (set in its file): {job.tools.join(', ')}.</p>{:else}<p>It has the tools a read-only chat has.</p>{/if}
+    {#if job?.tools?.length}<p>Limited to these tools (set in its file): {job.tools.join(', ')}.</p>{:else if !job?.tool_profile}<p>It has the tools a read-only chat has.</p>{/if}
+    {#if job?.tool_profile}<p>Its tools are narrowed to the {job.tool_profile} profile (set in its file).</p>{/if}
     {#if job?.kept?.length}<p>Also set in its file, and kept as it is: {job.kept.join(' · ')}.</p>{/if}
     <p>What it comes back with lands in Review → Results.</p>
   </div>

@@ -153,6 +153,7 @@
             {nextWords(j)}
           {/if}
         </p>
+        {#if j.running_unknown}<p class="hazard">could not tell whether it is running: {j.running_unknown}</p>{/if}
         {#if j.last && !j.running}
           <p class="mono" class:hazard={j.last.status === 'failed'}>
             last: {j.last.status} {when(j.last.at, now)}{j.last.manual ? ' (run by hand)' : ''} · {atIn(j.last.at, j.timezone)}

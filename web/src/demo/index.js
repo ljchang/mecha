@@ -221,7 +221,7 @@ export const ROUTES = [
   ['POST', /^\/api\/results\/verdict$/, () => new Response('the demo keeps no verdicts', { status: 501 })],
   ['GET', /^\/api\/jobs$/, () => fx.jobs()],
   ['GET', /^\/api\/jobs\/preview$/, (url) => fx.jobPreview(url)],
-  ['POST', /^\/api\/jobs\/(save|enabled|run|stop|delete)$/, () => new Response('the demo keeps no jobs', { status: 501 })],
+  ['POST', /^\/api\/jobs\/[^/]+$/, () => new Response('the demo keeps no jobs', { status: 501 })],
 
   ['GET', /^\/api\/settings\/charter$/, () => fx.charter],
   ['GET', /^\/api\/settings\/rules$/, () => fx.rules],
