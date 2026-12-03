@@ -18,7 +18,7 @@
   // Hash routing keeps back/forward and reload honest with zero machinery.
   // A hash may carry a sub-view after a slash (#review/frontdoor), which the
   // view's component interprets; the router only splits it.
-  const views = ['home', 'chat', 'mail', 'review', 'tasks', 'graph', 'personas', 'library', 'factory', 'settings', 'hud'];
+  const views = ['home', 'chat', 'mail', 'review', 'tasks', 'graph', 'personas', 'library', 'factory', 'settings', 'hud', 'jobs'];
   const fromHash = () => {
     let [h, s] = location.hash.slice(1).split('/');
     // The notes tab folded into graph (NOTES-GRAPH-DESIGN.md D1); the old
@@ -169,7 +169,7 @@
       <!-- #mail/rules is one responsive page for both builds; the pane's
            feature (PANE_FEATURE) sends a link home while it refuses. -->
       {#if route.sub === 'rules'}<MailRules {navigate} />{:else if wide}<MailDesk {navigate} />{:else}<Mail {navigate} />{/if}
-    {:else if view === 'review' || view === 'tasks'}
+    {:else if view === 'review' || view === 'tasks' || view === 'jobs'}
       <!-- One tab since 2026-12-01: To do · Review · Outbox (Work.svelte).
            Both hashes land here and keep their meanings (work-tabs.js). -->
       <Work {view} sub={route.sub} {navigate} />

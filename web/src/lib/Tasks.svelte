@@ -1046,8 +1046,8 @@
     {#if filter === JOBS}
       <span class="lede">Runs mecha is working on, has finished, or stopped on a question — <kbd>↵</kbd> accepts a finished one as done, <kbd>⌫</kbd> drops, <kbd>e</kbd> opens.</span>
     {:else if OWN_VIEWS.includes(filter)}
-      <button class="vchip" class:on={filter === BACKGROUND} onclick={() => navigate(`tasks/${BACKGROUND}`)}>Background runs</button>
-      <button class="vchip" class:on={filter === WORKFLOWS} onclick={() => navigate(`tasks/${WORKFLOWS}`)}>Workflows</button>
+      <!-- Running now and Workflows are Jobs' chips now (Work.svelte). -->
+      <span class="lede">{filter === BACKGROUND ? 'Every run mecha has going or finished this week — scheduled jobs, woken follow-ups, delegated tasks.' : 'What mecha said it would follow up on, and where each stands.'}</span>
     {:else}
       <!-- Only the views that open: with the board off, the page opens for a
            run's question (OPENS_ANYWAY) and nothing else here does. -->

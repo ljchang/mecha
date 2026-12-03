@@ -1,0 +1,211 @@
+<script>
+  import { untrack } from 'svelte';
+  import { apiFetch as fetch } from './api.js';
+  import { when } from './background.js';
+  import { atIn, nextWords, permissionWords, readoutLine, scheduleWords } from './jobs.js';
+  import JobForm from './JobForm.svelte';
+  // Tasks → Jobs → Scheduled (`#jobs`): what is set up to run on its own
+  // (ASSISTANT-FOLLOW-THROUGH-DESIGN.md §Jobs from the web, step 2, J4).
+  //
+  // Each job is a trigger file; this page lists them with when each runs
+  // next, how its last run went, and what you made of its results (step
+  // 1's verdicts, per job), and lets you make one, edit it, run it now,
+  // pause it, stop a run, or delete it. What a run came back with is read
+  // in Review → Results, never here: one door per act.
+  //
+  // `sub` is `new` when a link opens the form (`#jobs/new`).
+  let { sub = null, navigate = () => {} } = $props();
+
+  let body = $state(null);
+  let error = $state('');
+  let now = $state(Date.now());
+  // null: the list; {job: null}: New job; {job}: editing that job.
+  let editing = $state(untrack(() => sub) === 'new' ? { job: null } : null);
+  // A link to `#jobs/new` while the page is already open opens the form too.
+  $effect(() => {
+    if (sub === 'new') untrack(() => !editing && (editing = { job: null }));
+  });
+  let busy = $state('');
+  let note = $state('');
+  let failed = $state('');
+  // The job whose Delete was tapped once: a second tap deletes. No browser
+  // dialog — those freeze the page on a phone.
+  let confirmDelete = $state('');
+
+  async function load() {
+    try {
+      const r = await fetch('/api/jobs');
+      if (!r.ok) throw new Error((await r.text()).trim() || `HTTP ${r.status}`);
+      const b = await r.json();
+      if (b.error) throw new Error(b.error);
+      body = b;
+      error = '';
+    } catch (e) {
+      error = String(e?.message ?? e);
+    }
+    now = Date.now();
+  }
+
+  $effect(() => {
+    load();
+    const seen = () => document.visibilityState === 'visible';
+    // Not while the form is open: a reload under it would change nothing it
+    // shows, and the save's version check is what guards an edit.
+    const poll = setInterval(() => seen() && !editing && load(), 30_000);
+    const onShow = () => seen() && !editing && load();
+    document.addEventListener('visibilitychange', onShow);
+    return () => {
+      clearInterval(poll);
+      document.removeEventListener('visibilitychange', onShow);
+    };
+  });
+
+  async function act(job, path, extra = {}, done = '') {
+    busy = job.name;
+    failed = '';
+    note = '';
+    try {
+      const r = await fetch(`/api/jobs/${path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: job.name, version: job.version, ...extra }),
+      });
+      if (!r.ok) throw new Error((await r.text()).trim() || `HTTP ${r.status}`);
+      const b = await r.json().catch(() => ({}));
+      note = b.note ? `“${job.name}”: ${b.note}` : done;
+    } catch (e) {
+      failed = `“${job.name}”: ${e?.message ?? e}`;
+    } finally {
+      busy = '';
+      confirmDelete = '';
+    }
+    await load();
+  }
+
+  function remove(job) {
+    if (confirmDelete !== job.name) {
+      confirmDelete = job.name;
+      return;
+    }
+    act(job, 'delete', {}, `“${job.name}” deleted — its past runs stay in the record`);
+  }
+
+  function closeForm() {
+    editing = null;
+    if (sub === 'new') navigate('jobs');
+  }
+
+  async function saved(name) {
+    note = `“${name}” saved.`;
+    closeForm();
+    await load();
+  }
+
+  const jobs = $derived(body?.jobs ?? []);
+  const chat = (session) => `chat/${encodeURIComponent(session)}`;
+</script>
+
+<div class="jobs">
+  {#if editing}
+    {#key editing.job?.name ?? '+new'}
+      <JobForm job={editing.job} defaultTimezone={body?.default_timezone ?? 'UTC'} onclose={closeForm} onsaved={saved} />
+    {/key}
+  {:else}
+    <header>
+      <p class="lede">Prompts mecha runs on a schedule, with nobody watching. What each one comes back with lands in Review → Results.</p>
+      <button class="primary" onclick={() => (editing = { job: null })}>New job</button>
+    </header>
+  {/if}
+
+  {#if error}<div class="err">the jobs could not be read: {error}</div>{/if}
+  {#if failed}<div class="err" role="alert">{failed}</div>{/if}
+  {#if note}<div class="noteline" role="status">{note}</div>{/if}
+  {#if body?.unreadable}
+    <div class="note">{body.unreadable} run record{body.unreadable === 1 ? '' : 's'} could not be read — a job's last run or its counts may be missing one.</div>
+  {/if}
+  {#each body?.problems ?? [] as p}
+    <div class="err">a job's file does not load, so it does not run: {p}</div>
+  {/each}
+
+  {#if body && !jobs.length && !editing}
+    <div class="empty">
+      No scheduled jobs yet. A job is something you would ask mecha every morning, or every Friday — a briefing, replies drafted overnight, a sweep of what is overdue. <button class="link" onclick={() => (editing = { job: null })}>Make one</button>
+    </div>
+  {:else if body === null && !error}
+    <div class="empty">reading the jobs…</div>
+  {/if}
+
+  {#if !editing}
+    {#each jobs as j (j.name)}
+      {@const readout = readoutLine(j.readout, body.readout_days)}
+      <article class:paused={!j.enabled} class:live={j.running}>
+        <div class="head">
+          {#if j.running}<span class="chip agent">running</span>{:else if !j.enabled}<span class="chip">paused</span>{/if}
+          {#if j.permission !== 'read_only'}<span class="chip broke" title={permissionWords(j.permission)}>{j.permission === 'allow' ? 'can write' : j.permission}</span>{/if}
+          <span class="when">{scheduleWords(j.schedule)} · {j.timezone}</span>
+        </div>
+        <h3>{j.name}</h3>
+        {#if j.description}<p>{j.description}</p>{/if}
+        <p class="mono">
+          {#if j.running}
+            started {when(j.running.started_at, now)}{j.running.manual ? ' — run by hand' : ''}
+          {:else}
+            {nextWords(j)}
+          {/if}
+        </p>
+        {#if j.last && !j.running}
+          <p class="mono" class:hazard={j.last.status === 'failed'}>
+            last: {j.last.status} {when(j.last.at, now)}{j.last.manual ? ' (run by hand)' : ''} · {atIn(j.last.at, j.timezone)}
+          </p>
+          {#if j.last.status === 'failed' && j.last.detail}<p class="hazard">{j.last.detail}</p>{/if}
+        {:else if !j.last && !j.running}
+          <p class="mono">has not run yet</p>
+        {/if}
+        {#if readout}<p class="mono">{readout}</p>{/if}
+        <div class="actions">
+          {#if j.running}
+            <button disabled={busy === j.name} onclick={() => act(j, 'stop')}>Stop</button>
+            {#if j.running.session}<button onclick={() => (location.hash = chat(j.running.session))}>Watch</button>{/if}
+          {:else}
+            <button class="primary" disabled={busy === j.name} onclick={() => act(j, 'run')}>Run now</button>
+          {/if}
+          <button disabled={busy === j.name} onclick={() => act(j, 'enabled', { enabled: !j.enabled }, `“${j.name}” ${j.enabled ? 'paused' : 'back on its schedule'}.`)}>{j.enabled ? 'Pause' : 'Resume'}</button>
+          <button onclick={() => (editing = { job: j })}>Edit</button>
+          {#if j.readout?.unjudged}<button onclick={() => navigate('tasks/jobs')}>Results</button>{/if}
+          {#if j.last?.session && !j.running}<button onclick={() => (location.hash = chat(j.last.session))}>Last run’s chat</button>{/if}
+          <span class="grow"></span>
+          <button class="danger" class:armed={confirmDelete === j.name} disabled={busy === j.name || !!j.running} onclick={() => remove(j)}>{confirmDelete === j.name ? 'Tap again to delete' : 'Delete'}</button>
+        </div>
+      </article>
+    {/each}
+  {/if}
+</div>
+
+<style>
+  .jobs { display: flex; flex-direction: column; gap: 8px; }
+  header { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 4px; }
+  .lede { flex: 1; min-width: 220px; margin: 0; font-size: 13px; color: var(--text-muted); line-height: 1.5; }
+  article { background: var(--bg); border: 1px solid var(--accent-900); border-radius: var(--radius); padding: 13px 14px; display: flex; flex-direction: column; gap: 6px; }
+  article.live { border-color: var(--accent-400); }
+  article.paused h3 { color: var(--text-muted); }
+  .head { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .when { font-family: var(--mono); font-size: 10.5px; color: var(--text-muted); margin-left: auto; }
+  h3 { font-size: 14px; margin: 0; font-weight: 500; line-height: 1.4; overflow-wrap: anywhere; }
+  p { margin: 0; font-size: 12.5px; color: var(--text-muted); line-height: 1.5; overflow-wrap: anywhere; }
+  p.mono { font-family: var(--mono); font-size: 11px; }
+  .hazard { color: var(--hazard); }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 4px; }
+  .grow { flex: 1; }
+  button { font-family: var(--mono); font-size: 11px; color: var(--text); background: var(--surface); border: 1px solid var(--accent-700); border-radius: var(--radius-chip); min-height: 40px; padding: 8px 12px; cursor: pointer; }
+  button.primary { color: var(--accent-400); border-color: var(--accent-400); }
+  button.danger { color: var(--text-muted); border-color: var(--accent-900); }
+  button.danger.armed { color: var(--hazard); border-color: var(--hazard); }
+  button:disabled { opacity: 0.5; cursor: default; }
+  button.link { background: none; border: none; color: var(--accent-400); padding: 0 2px; min-height: 0; font: inherit; text-decoration: underline; }
+  .agent { color: var(--accent-400); border-color: var(--accent-700); }
+  .chip.broke { color: var(--hazard); border-color: var(--hazard); }
+  .note { font-family: var(--mono); font-size: 11px; color: var(--text-muted); line-height: 1.45; overflow-wrap: anywhere; }
+  .noteline { font-size: 13px; color: var(--text); background: var(--surface); border: 1px solid var(--accent-700); border-radius: var(--radius); padding: 8px 12px; }
+  .err { color: var(--hazard); font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
+  .empty { color: var(--text-muted); font-size: 14px; padding: 20px 0; text-align: center; line-height: 1.6; }
+</style>

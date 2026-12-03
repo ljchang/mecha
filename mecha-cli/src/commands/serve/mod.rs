@@ -50,6 +50,7 @@ mod gate;
 mod github;
 mod hud;
 pub(crate) mod incognito;
+mod jobs;
 mod late;
 mod library;
 mod listen;
@@ -1217,6 +1218,35 @@ fn api() -> gate::Owned {
             "/api/results/verdict",
             Owner::Core,
             axum::routing::post(results::verdict),
+        )
+        // Tasks → Jobs: the scheduled jobs, set up from the web — a thin
+        // layer over the trigger store, core as Background is.
+        .at("/api/jobs", Owner::Core, get(jobs::list))
+        .at("/api/jobs/preview", Owner::Core, get(jobs::preview))
+        .at(
+            "/api/jobs/save",
+            Owner::Core,
+            axum::routing::post(jobs::save),
+        )
+        .at(
+            "/api/jobs/enabled",
+            Owner::Core,
+            axum::routing::post(jobs::set_enabled),
+        )
+        .at(
+            "/api/jobs/run",
+            Owner::Core,
+            axum::routing::post(jobs::run_now),
+        )
+        .at(
+            "/api/jobs/stop",
+            Owner::Core,
+            axum::routing::post(jobs::stop),
+        )
+        .at(
+            "/api/jobs/delete",
+            Owner::Core,
+            axum::routing::post(jobs::delete),
         )
         .at(
             "/api/questions/answer",
@@ -2509,6 +2539,13 @@ mod tests {
             ("/api/background", Owner::Core),
             ("/api/results", Owner::Core),
             ("/api/results/verdict", Owner::Core),
+            ("/api/jobs", Owner::Core),
+            ("/api/jobs/preview", Owner::Core),
+            ("/api/jobs/save", Owner::Core),
+            ("/api/jobs/enabled", Owner::Core),
+            ("/api/jobs/run", Owner::Core),
+            ("/api/jobs/stop", Owner::Core),
+            ("/api/jobs/delete", Owner::Core),
             ("/api/features", Owner::Core),
         ] {
             assert_eq!(owners.0.get(path), Some(&owner), "{path}");

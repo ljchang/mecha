@@ -30,8 +30,8 @@
   // card) still opens, and Review is the entry it belongs under.
   const lit = (label) =>
     view === label ||
-    (boardOn && label === 'tasks' && view === 'review') ||
-    (!boardOn && label === 'review' && view === 'tasks');
+    (boardOn && label === 'tasks' && (view === 'review' || view === 'jobs')) ||
+    (!boardOn && label === 'review' && (view === 'tasks' || view === 'jobs'));
   const shown = $derived(
     items
       .filter(([label]) => isShown(features.rows, VIEW_FEATURE[label]))

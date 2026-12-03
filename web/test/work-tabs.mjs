@@ -3,7 +3,7 @@
 // `npm test` in web/. What is worth pinning: every link that existed before
 // the merge still lands somewhere sensible, because none of them changed.
 import fs from 'node:fs';
-import { workTab, reviewChip, REVIEW_CHIPS, REVIEW_PANES, PROPOSAL_STORES, REVIEW_TASK_SUBS } from '../src/lib/work-tabs.js';
+import { workTab, reviewChip, jobsChip, REVIEW_CHIPS, JOBS_CHIPS, REVIEW_PANES, PROPOSAL_STORES, REVIEW_TASK_SUBS, JOBS_TASK_SUBS } from '../src/lib/work-tabs.js';
 
 let pass = 0;
 let fail = 0;
@@ -20,13 +20,16 @@ const t = (name, cond) => {
 t('#tasks is To do', workTab('tasks', null) === 'todo');
 t('the board views are To do', ['actionable', 'scheduled', 'waiting', 'done'].every((s) => workTab('tasks', s) === 'todo'));
 t('#tasks/jobs is Review', workTab('tasks', 'jobs') === 'review');
-t('workflows and background are Review', workTab('tasks', 'workflows') === 'review' && workTab('tasks', 'background') === 'review');
+t('workflows and background are Jobs, their old hashes kept', workTab('tasks', 'workflows') === 'jobs' && workTab('tasks', 'background') === 'jobs');
+t('#jobs and #jobs/new are Jobs', workTab('jobs', null) === 'jobs' && workTab('jobs', 'new') === 'jobs');
 t('#review/outbox is Outbox', workTab('review', 'outbox') === 'outbox');
 t('a bare #review is Outbox, its old default', workTab('review', null) === 'outbox');
 t('an unknown review pane is the Outbox it renders', workTab('review', 'xyz') === 'outbox');
 t('every other review pane is Review', ['graph', 'frontdoor', 'harness', 'rules', 'entities', 'followups'].every((s) => workTab('review', s) === 'review'));
 t('a proposal store lights Proposals', reviewChip('review', 'rules') === 'review/harness' && reviewChip('review', 'followups') === 'review/harness');
-t('workflows lights Running now', reviewChip('tasks', 'workflows') === 'tasks/background');
+t('each Jobs chip lights itself', JOBS_CHIPS.every(([, route]) => jobsChip(...route.split('/')) === route));
+t('every Jobs chip route lands on Jobs', JOBS_CHIPS.every(([, route]) => workTab(...route.split('/')) === 'jobs'));
+t('#jobs/new lights Scheduled', jobsChip('jobs', 'new') === 'jobs');
 t('each chip lights itself', REVIEW_CHIPS.every(([, route]) => reviewChip(...route.split('/')) === route));
 t('every chip route lands on Review', REVIEW_CHIPS.every(([, route]) => workTab(...route.split('/')) === 'review'));
 
@@ -41,8 +44,9 @@ t('every chip route lands on Review', REVIEW_CHIPS.every(([, route]) => workTab(
 
 {
   const board = fs.readFileSync(new URL('../src/lib/Tasks.svelte', import.meta.url), 'utf8');
-  const subs = ['JOBS', 'WORKFLOWS', 'BACKGROUND'].map((c) => board.match(new RegExp(`const ${c} = '(\\w+)'`))[1]);
-  t('REVIEW_TASK_SUBS is Tasks.svelte\'s own Review views', JSON.stringify(subs.sort()) === JSON.stringify([...REVIEW_TASK_SUBS].sort()));
+  const sub = (c) => board.match(new RegExp(`const ${c} = '(\\w+)'`))[1];
+  t('REVIEW_TASK_SUBS is Tasks.svelte\'s own Review view', JSON.stringify([sub('JOBS')]) === JSON.stringify(REVIEW_TASK_SUBS));
+  t('JOBS_TASK_SUBS is Tasks.svelte\'s own views', JSON.stringify([sub('WORKFLOWS'), sub('BACKGROUND')].sort()) === JSON.stringify([...JOBS_TASK_SUBS].sort()));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

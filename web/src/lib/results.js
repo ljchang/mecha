@@ -1,4 +1,4 @@
-// Review → Agent jobs' results: what an unattended run came back with
+// Review → Results: what an unattended run came back with
 // (ASSISTANT-FOLLOW-THROUGH-DESIGN.md §Jobs from the web, step 1).
 //
 // Pure helpers for Results.svelte, tested in test/results.mjs.

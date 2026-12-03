@@ -3,7 +3,7 @@
   import ChatProse from './ChatProse.svelte';
   import { KIND_WORDS, RUN_STATES, openChatHref, runState, taintBadge, when } from './background.js';
   import { HOLD_MS, VERDICTS, draftLine, earlierLine, heldWords, visibleCards } from './results.js';
-  // Review → Agent jobs: what an unattended run came back with
+  // Review → Results: what an unattended run came back with
   // (ASSISTANT-FOLLOW-THROUGH-DESIGN.md §Jobs from the web, step 1).
   //
   // One card per scheduled trigger (its newest run nobody has judged) and per
@@ -12,7 +12,7 @@
   // never markup. A verdict waits HOLD_MS here with Undo before it is
   // written, so the store stays append-only and a mis-tap costs nothing.
   //
-  // `count` is bound by the Agent jobs view, so "nothing waiting on your
+  // `count` is bound by the Results view, so "nothing waiting on your
   // verdict" is said only once this list has answered and holds nothing:
   // null while reading or unreadable — never zero for "could not look".
   let { navigate = () => {}, count = $bindable(null) } = $props();

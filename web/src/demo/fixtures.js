@@ -948,7 +948,7 @@ export function background(now = Date.now()) {
   };
 }
 
-// Review → Agent jobs' results (`GET /api/results`): the 07:00 briefing's
+// Review → Results (`GET /api/results`): the 07:00 briefing's
 // newest unjudged run, with yesterday's riding on it. Invented content.
 export function results(now = Date.now()) {
   const ago = (mins) => new Date(now - mins * 60000).toISOString();
@@ -2620,3 +2620,47 @@ export const mailRulesLedger = {
     ledgerRow('r7098', 'library-holds', '2026-03-11T08:00:00Z', 'Your hold is ready: Memory and the Brain', 'would_have'),
   ],
 };
+
+// Jobs → Scheduled (`GET /api/jobs`): the morning briefing as it runs, and
+// a paused Friday sweep that has never run. Invented content.
+export function jobs(now = Date.now()) {
+  const ago = (mins) => new Date(now - mins * 60000).toISOString();
+  const ahead = (mins) => new Date(now + mins * 60000).toISOString();
+  const none = { useful: 0, not_useful: 0, dismissed: 0, superseded: 0, unknown: 0, unjudged: 0 };
+  return {
+    default_timezone: 'America/New_York',
+    readout_days: 30,
+    unreadable: 0,
+    problems: [],
+    jobs: [
+      {
+        name: 'morning', description: 'inbox and calendar for the day',
+        prompt: 'Give me a short morning briefing for today: my calendar, the mail that needs me, and anything overdue on the board.',
+        schedule: '0 7 * * *', timezone: 'America/New_York', enabled: true, carry_last_answer: false,
+        permission: 'read_only', tools: ['mail__mail_recent', 'mail__calendar_list_events', 'kg_task_list'],
+        kept: ['timeout 10m'], next: ahead(20 * 60), running: null,
+        last: { status: 'finished', at: ago(186), manual: false, session: '20260829T070000-b7e1', detail: null },
+        readout: { ...none, useful: 9, not_useful: 2, dismissed: 1, superseded: 12, unjudged: 1 },
+        version: '1203-1',
+      },
+      {
+        name: 'friday-sweep', description: 'what is overdue or due next week',
+        prompt: 'Go through my task board. List anything overdue, then anything due next week, with its date.',
+        schedule: '0 15 * * 5', timezone: 'America/New_York', enabled: false, carry_last_answer: false,
+        permission: 'read_only', tools: [], kept: [], next: null, running: null, last: null,
+        readout: none, version: '220-2',
+      },
+    ],
+  };
+}
+
+/** The next three times a schedule fires, for the demo's form: daily and
+ *  weekday shapes only, read in UTC — enough to show the line. */
+export function jobPreview(url, now = Date.now()) {
+  const schedule = url.searchParams.get('schedule') ?? '';
+  const timezone = url.searchParams.get('timezone') || 'America/New_York';
+  const f = schedule.trim().split(/\s+/);
+  if (f.length !== 5) return { next: [], timezone, error: 'a schedule is five fields: minute hour day month weekday' };
+  const next = [1, 2, 3].map((d) => new Date(now + d * 86400000).toISOString());
+  return { next, timezone };
+}

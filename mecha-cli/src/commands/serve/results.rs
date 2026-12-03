@@ -43,10 +43,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use mecha_core::agent::Taint;
-use mecha_core::questions::QuestionStore;
 use mecha_core::results::{Kind as VerdictKind, Record, Verdict, VerdictStore};
-use mecha_core::trigger::TriggerStore;
-use mecha_core::workflow::WorkflowStore;
 
 use super::background::{self, Kind, RunRow, RunState, Section};
 
@@ -177,24 +174,9 @@ pub(super) struct Read {
 /// read. Either store section's error is the whole answer's: a card list
 /// missing a store reads exactly like a store with nothing finished.
 fn read_cards() -> Result<Read, String> {
-    let now = Utc::now();
-    let questions = QuestionStore::open_existing_default();
-    let sessions = mecha_core::session::Session::default_dir().ok();
-    let triggers = match TriggerStore::default_root() {
-        Ok(root) => background::trigger_rows(
-            TriggerStore::existing_at(&root).as_ref(),
-            sessions.as_deref(),
-            questions.as_ref(),
-            now,
-        ),
-        Err(e) => Section::error(format!("{e:#}")),
-    };
-    let follow_ups = match WorkflowStore::default_store() {
-        Ok(store) => {
-            background::follow_up_rows(&store, sessions.as_deref(), questions.as_ref(), now)
-        }
-        Err(e) => Section::error(format!("{e:#}")),
-    };
+    // Background's own store reads, so the two views cannot disagree about
+    // which runs exist or how a run ended.
+    let (triggers, follow_ups) = background::default_stores(Utc::now());
     let (triggers, t_unreadable, truncated) = rows_or_err("scheduled runs", triggers)?;
     let (follow_ups, f_unreadable, _) = rows_or_err("follow-ups", follow_ups)?;
     let (judged, v_unreadable) = match VerdictStore::default_root() {
