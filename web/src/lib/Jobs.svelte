@@ -1,7 +1,7 @@
 <script>
   import { untrack } from 'svelte';
   import { apiFetch as fetch } from './api.js';
-  import { when } from './background.js';
+  import { openChatHref, when } from './background.js';
   import { atIn, nextWords, permissionWords, readoutLine, scheduleWords } from './jobs.js';
   import JobForm from './JobForm.svelte';
   // Tasks → Jobs → Scheduled (`#jobs`): what is set up to run on its own
@@ -102,7 +102,6 @@
   }
 
   const jobs = $derived(body?.jobs ?? []);
-  const chat = (session) => `chat/${encodeURIComponent(session)}`;
 </script>
 
 <div class="jobs">
@@ -121,6 +120,12 @@
   {/if}
 
   {#if error}<div class="err">the jobs could not be read: {error}</div>{/if}
+  {#if body && body.scheduler === false}
+    <!-- `mecha trigger add` says this after every add; the web form never
+         printed it, so the page does. "next …" below is when each is due,
+         not a promise anything will start it. -->
+    <div class="err" role="alert">Nothing on this machine runs scheduled jobs yet, so these will not start on their own. Start the scheduler with <code>mecha trigger daemon</code> — <code>mecha trigger daemon --print-unit</code> prints a systemd unit for it.</div>
+  {/if}
   {#if failed}<div class="err" role="alert">{failed}</div>{/if}
   {#if note}<div class="noteline" role="status">{note}</div>{/if}
   {#if body?.unreadable_runs}
@@ -172,14 +177,16 @@
         <div class="actions">
           {#if j.running}
             <button disabled={busy === j.name} onclick={() => act(j, 'stop')}>Stop</button>
-            {#if j.running.session}<button onclick={() => (location.hash = chat(j.running.session))}>Watch</button>{/if}
+            {#if openChatHref(j.running)}<button onclick={() => (location.hash = openChatHref(j.running))}>Watch</button>{/if}
           {:else}
             <button class="primary" disabled={busy === j.name} onclick={() => act(j, 'run')}>Run now</button>
           {/if}
           <button disabled={busy === j.name} onclick={() => act(j, 'enabled', { enabled: !j.enabled }, `“${j.name}” ${j.enabled ? 'paused' : 'back on its schedule'}.`)}>{j.enabled ? 'Pause' : 'Resume'}</button>
           <button onclick={() => (editing = { job: j })}>Edit</button>
-          {#if j.readout?.unjudged}<button onclick={() => navigate('tasks/jobs')}>Results</button>{/if}
-          {#if j.last?.session && !j.running}<button onclick={() => (location.hash = chat(j.last.session))}>Last run’s chat</button>{/if}
+          <!-- Always offered: the readout counts 30 days and Results holds the
+               last seven, so a count is no promise of a card there. -->
+          <button onclick={() => navigate('tasks/jobs')}>Results</button>
+          {#if openChatHref(j.last) && !j.running}<button onclick={() => (location.hash = openChatHref(j.last))}>Last run’s chat</button>{/if}
           <span class="grow"></span>
           <button class="danger" class:armed={confirmDelete === j.name} disabled={busy === j.name || !!j.running} onclick={() => remove(j)}>{confirmDelete === j.name ? 'Tap again to delete' : 'Delete'}</button>
         </div>

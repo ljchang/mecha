@@ -198,7 +198,11 @@ pub(super) fn kept_fields(t: &Trigger) -> Vec<String> {
     }
     match workspace {
         Some(w) => out.push(format!("works in {}", w.display())),
-        None => out.push("no workspace: the run is jailed wherever the scheduler started".into()),
+        None => out.push(
+            "no workspace set — so the run is jailed wherever the scheduler was started, \
+             which is rarely what you want"
+                .into(),
+        ),
     }
     out
 }
@@ -237,10 +241,12 @@ pub(super) fn readout(rows: &[&RunRecord], judged: &HashMap<String, Verdict>) ->
 
 /// The newest row of each job, and every row inside the window, from one
 /// tail read of the ledger. Stops once it is past the window and every
-/// job has its last row. Returns how many lines could not be read.
+/// job has its last row — so a job that has never run makes it read the
+/// whole ledger, which is one line per run and fine at a person's scale.
+/// Returns how many lines could not be read.
 fn ledger_rows(
     store: &TriggerStore,
-    names: &[String],
+    names: &std::collections::HashSet<String>,
     since: DateTime<Utc>,
 ) -> anyhow::Result<(HashMap<String, RunRecord>, Vec<RunRecord>, usize)> {
     let mut last: HashMap<String, RunRecord> = HashMap::new();
@@ -353,11 +359,13 @@ fn read_jobs() -> Result<serde_json::Value, String> {
     let Some(store) = TriggerStore::existing_at(&root) else {
         return Ok(serde_json::json!({
             "jobs": [], "problems": [], "default_timezone": default_timezone,
+            "scheduler": crate::commands::setup::scheduler_installed(),
             "readout_days": READOUT_DAYS, "unreadable_runs": 0, "unreadable_verdicts": 0,
         }));
     };
     let (triggers, problems) = store.list().map_err(|e| format!("{e:#}"))?;
-    let names: Vec<String> = triggers.iter().map(|t| t.name.clone()).collect();
+    let names: std::collections::HashSet<String> =
+        triggers.iter().map(|t| t.name.clone()).collect();
     let since = now - Duration::days(READOUT_DAYS);
     let (last, window, skipped) =
         ledger_rows(&store, &names, since).map_err(|e| format!("reading the run ledger: {e:#}"))?;
@@ -389,6 +397,7 @@ fn read_jobs() -> Result<serde_json::Value, String> {
         })
         .collect();
     Ok(serde_json::json!({
+        "scheduler": crate::commands::setup::scheduler_installed(),
         "jobs": jobs,
         "problems": problems,
         "default_timezone": default_timezone,
@@ -476,8 +485,9 @@ pub struct SaveBody {
     /// job by omission (review of #938). `/api/jobs/enabled` is the switch.
     #[serde(default)]
     pub enabled: Option<bool>,
+    /// Absent keeps the file's, as `enabled` does.
     #[serde(default)]
-    pub carry_last_answer: bool,
+    pub carry_last_answer: Option<bool>,
 }
 
 /// The form's fields onto `t`, leaving every other field as it was.
@@ -511,7 +521,9 @@ pub(super) fn apply(t: &mut Trigger, body: &SaveBody, fallback: Option<Tz>) -> R
     if let Some(on) = body.enabled {
         t.enabled = on;
     }
-    t.carry_last_answer = body.carry_last_answer;
+    if let Some(carry) = body.carry_last_answer {
+        t.carry_last_answer = carry;
+    }
     t.validate().map_err(|e| format!("{e:#}"))
 }
 
@@ -581,12 +593,6 @@ fn save_blocking(body: SaveBody) -> Response {
             );
         }
         let mut t = Trigger::new(&name, "@daily".parse().expect("a fixed schedule"), "");
-        // Its own work directory, as `trigger add` writes: unset, the run
-        // would be jailed wherever the daemon was started.
-        match mecha_core::work::ensure(&name) {
-            Ok(dir) => t.workspace = Some(dir),
-            Err(e) => return refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
-        }
         t.timezone = Some(fallback.map(|z| z.to_string()).unwrap_or("UTC".into()));
         t
     } else {
@@ -608,6 +614,15 @@ fn save_blocking(body: SaveBody) -> Response {
     };
     if let Err(e) = apply(&mut t, &body, fallback) {
         return refuse(StatusCode::BAD_REQUEST, e);
+    }
+    // Its own work directory, as `trigger add` writes — made only once the
+    // job is valid, so a refused create leaves nothing behind. Unset, the
+    // run would be jailed wherever the daemon was started.
+    if body.create {
+        match mecha_core::work::ensure(&name) {
+            Ok(dir) => t.workspace = Some(dir),
+            Err(e) => return refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
+        }
     }
     if let Err(e) = store.save(&t) {
         return refuse(StatusCode::BAD_REQUEST, format!("{e:#}"));
@@ -724,13 +739,27 @@ fn stop_blocking(body: NameBody) -> Response {
         Ok(s) => s,
         Err((code, why)) => return refuse(code, why),
     };
+    // The marker first, by the reader that says when it cannot tell — as
+    // run now and delete do. `request_cancel` reads it through `running`,
+    // which reads unknown as idle (and clears a dead marker from what should
+    // be a read). Review of #938.
+    match store.live_marker(name) {
+        Ok(Some(_)) => {}
+        Ok(None) => return refuse(StatusCode::CONFLICT, format!("`{name}` is not running")),
+        Err(e) => {
+            return refuse(
+                StatusCode::CONFLICT,
+                format!("could not tell whether `{name}` is running: {e:#}"),
+            )
+        }
+    }
     match store.request_cancel(name) {
         Ok(true) => Json(serde_json::json!({
             "ok": true,
             "note": "asked to stop — it ends at its next safe point and keeps what it had",
         }))
         .into_response(),
-        Ok(false) => refuse(StatusCode::CONFLICT, format!("`{name}` is not running")),
+        Ok(false) => refuse(StatusCode::CONFLICT, format!("`{name}` just stopped")),
         Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
     }
 }
@@ -829,7 +858,7 @@ mod tests {
             schedule: schedule.into(),
             timezone: Some("Europe/London".into()),
             enabled: Some(false),
-            carry_last_answer: true,
+            carry_last_answer: Some(true),
         }
     }
 
@@ -1002,6 +1031,20 @@ mod tests {
         )
         .await;
         assert_eq!(s, StatusCode::BAD_REQUEST);
+        // A create refused for its schedule leaves no work directory behind.
+        let (s, _) = post(
+            "/api/jobs/save",
+            serde_json::json!({
+                "name": "halfway", "create": true, "prompt": "x", "schedule": "0 7 * *",
+            }),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        assert!(!home.dir.join("work").join("halfway").exists());
+        assert!(
+            home.dir.join("work").join("brief").is_dir(),
+            "a made job has one"
+        );
         let (s, _) = post("/api/jobs/stop", serde_json::json!({ "name": "brief" })).await;
         assert_eq!(s, StatusCode::CONFLICT, "nothing is running");
         let (s, _) = post("/api/jobs/delete", serde_json::json!({ "name": "brief" })).await;
@@ -1048,6 +1091,12 @@ mod tests {
         .await;
         assert_eq!(s, StatusCode::CONFLICT, "{b}");
         assert!(store.exists("brief"));
+        let (s, b) = post("/api/jobs/stop", serde_json::json!({ "name": "brief" })).await;
+        assert_eq!(s, StatusCode::CONFLICT, "{b}");
+        assert!(
+            b.contains("could not tell"),
+            "stop never reads unknown as idle: {b}"
+        );
     }
 
     /// The ledger read: each job's newest row even when it is older than the

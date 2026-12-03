@@ -2629,6 +2629,7 @@ export function jobs(now = Date.now()) {
   const none = { useful: 0, not_useful: 0, dismissed: 0, superseded: 0, unknown: 0, unjudged: 0 };
   return {
     default_timezone: 'America/New_York',
+    scheduler: true,
     readout_days: 30,
     unreadable_runs: 0,
     unreadable_verdicts: 0,
