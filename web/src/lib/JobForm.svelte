@@ -132,7 +132,8 @@
       <input type="text" value={name} disabled />
     {:else}
       <input type="text" bind:value={name} oninput={() => (nameTouched = true)} placeholder="lowercase, digits, - and _" autocapitalize="off" spellcheck="false" />
-      {#if name && !validName(name)}<span class="bad">lowercase letters, digits, - and _ only, at most 64</span>{/if}
+      {#if name && !validName(name)}<span class="bad">lowercase letters, digits, - and _ only, at most 64</span>
+      {:else if !name && description.trim()}<span class="bad">give it a name — lowercase letters, digits, - and _</span>{/if}
     {/if}
   </label>
 
@@ -178,7 +179,6 @@
   <div class="facts">
     <p>It {permissionWords(job?.permission ?? 'read_only')}.</p>
     {#if job?.tools?.length}<p>Limited to these tools (set in its file): {job.tools.join(', ')}.</p>{:else if !job?.tool_profile}<p>It has the tools a read-only chat has.</p>{/if}
-    {#if job?.tool_profile}<p>Its tools are narrowed to the {job.tool_profile} profile (set in its file).</p>{/if}
     {#if job?.kept?.length}<p>Also set in its file, and kept as it is: {job.kept.join(' · ')}.</p>{/if}
     <p>What it comes back with lands in Review → Results.</p>
   </div>

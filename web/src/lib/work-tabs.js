@@ -24,10 +24,10 @@ export const REVIEW_TASK_SUBS = ['jobs'];
  *  BACKGROUND, its own views that are not filters over the board. */
 export const JOBS_TASK_SUBS = ['workflows', 'background'];
 
-/** 'todo' | 'review' | 'outbox' | 'jobs' for a route. */
 /** Review's panes other than the outbox (Review.svelte's `panes`). */
 export const REVIEW_PANES = ['graph', 'frontdoor', 'harness', 'rules', 'entities', 'followups'];
 
+/** 'todo' | 'review' | 'outbox' | 'jobs' for a route. */
 export function workTab(view, sub) {
   if (view === 'jobs') return 'jobs';
   if (view === 'tasks' && JOBS_TASK_SUBS.includes(sub)) return 'jobs';

@@ -7907,8 +7907,9 @@ by itself. The resumed chat keeps its recorded taint and the card keeps its
 pre-answer taint warning; `mecha questions answer` refuses a `chat` question
 without consuming it. A question never expires (A3).
 
-**Every unattended run is listed in Tasks → Background** (`#tasks/background`,
-`Background.svelte`; design §Tasks → Background, B1). `GET /api/background`
+**Every unattended run is listed in Tasks → Jobs → Running now** (`#tasks/background`,
+`Background.svelte`; design §Tasks → Background, B1; moved from Review under
+Jobs in §Jobs from the web, step 2). `GET /api/background`
 (`serve/background.rs`, core) is read-only: the trigger ledger's last seven
 days from its tail plus live markers (`live_names`/`peek`, never `running`,
 which clears), woken follow-ups' states from their workflow events, and the

@@ -1211,7 +1211,7 @@ fn api() -> gate::Owned {
         // Tasks → Background: core, because triggers, follow-ups and the
         // machine's jobs are — the view opens with the board off.
         .at("/api/background", Owner::Core, get(background::list))
-        // Review → Agent jobs' results: core, as Background is — they are
+        // Review → Results: core, as Background is — they are
         // the same runs.
         .at("/api/results", Owner::Core, get(results::list))
         .at(

@@ -441,6 +441,12 @@ pub(super) fn spawn_detached_named(argv: &[String]) -> Response {
 /// the front door draft, so "the result lands in the outbox" is true of them;
 /// a task run may write files, ask a question, or simply report, and telling
 /// its owner to go and look in the outbox sends them to an empty queue.
+///
+/// **Detached from the request, not from the service.** The child stays in
+/// `mecha-serve`'s cgroup, and the shipped unit's `KillMode=mixed` SIGKILLs
+/// it when serve stops — a restart or a deploy ends it mid-run. Its output
+/// goes nowhere, so a child that refuses at once (a run already claimed, no
+/// provider) leaves no trace the page can read.
 pub(super) fn spawn_detached_note(argv: &[String], note: &str) -> Response {
     let mut cmd = std::process::Command::new(crate::exe::self_exe());
     if let Some(dir) = super::child_cwd() {

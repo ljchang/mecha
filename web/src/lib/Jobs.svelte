@@ -106,22 +106,28 @@
 </script>
 
 <div class="jobs">
-  {#if editing}
+  <!-- The form waits for the list: it is seeded once, and New job takes
+       its zone from `default_timezone`, so a form opened before the list
+       answered would write UTC (review of #938). -->
+  {#if editing && body}
     {#key editing.job?.name ?? '+new'}
-      <JobForm job={editing.job} defaultTimezone={body?.default_timezone ?? 'UTC'} onclose={closeForm} onsaved={saved} />
+      <JobForm job={editing.job} defaultTimezone={body.default_timezone} onclose={closeForm} onsaved={saved} />
     {/key}
   {:else}
     <header>
       <p class="lede">Prompts mecha runs on a schedule, with nobody watching. What each one comes back with lands in Review → Results.</p>
-      <button class="primary" onclick={() => (editing = { job: null })}>New job</button>
+      <button class="primary" disabled={!body} onclick={() => (editing = { job: null })}>New job</button>
     </header>
   {/if}
 
   {#if error}<div class="err">the jobs could not be read: {error}</div>{/if}
   {#if failed}<div class="err" role="alert">{failed}</div>{/if}
   {#if note}<div class="noteline" role="status">{note}</div>{/if}
-  {#if body?.unreadable}
-    <div class="note">{body.unreadable} run record{body.unreadable === 1 ? '' : 's'} could not be read — a job's last run or its counts may be missing one.</div>
+  {#if body?.unreadable_runs}
+    <div class="note">{body.unreadable_runs} run record{body.unreadable_runs === 1 ? '' : 's'} could not be read — a job's last run or its counts may be missing one.</div>
+  {/if}
+  {#if body?.unreadable_verdicts}
+    <div class="note">{body.unreadable_verdicts} verdict{body.unreadable_verdicts === 1 ? '' : 's'} could not be read — a run counted as not judged may have been judged.</div>
   {/if}
   {#each body?.problems ?? [] as p}
     <div class="err">a job's file does not load, so it does not run: {p}</div>

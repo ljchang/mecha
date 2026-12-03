@@ -383,7 +383,8 @@ follow-up shows only as a line on its workflow card, and nothing says
     `#chat/<session>` — the session id, which the chat route resumes (the
     door #904 settled). A row whose run read outside content carries the
     same taint badge the question card does.
-- **Scheduled jobs**, one line each, from systemd: `systemctl --user
+- **System timers** (called *Scheduled jobs* until step 2 of §Jobs from the
+  web gave that name to the owner's own jobs), one line each, from systemd: `systemctl --user
   list-timers 'mecha-*'` for last and next, and the service's `Result` /
   `ActiveState` for ok, failed or running. Read in one bounded call per
   page load, never per row.

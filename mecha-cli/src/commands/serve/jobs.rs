@@ -36,7 +36,7 @@ use serde::{Deserialize, Serialize};
 
 use mecha_core::config::PermissionMode;
 use mecha_core::cron::Schedule;
-use mecha_core::results::{Kind as VerdictKind, Verdict, VerdictStore};
+use mecha_core::results::{Verdict, VerdictStore};
 use mecha_core::trigger::{RunRecord, RunStatus, Trigger, TriggerStore};
 
 type St = State<super::WebState>;
@@ -353,7 +353,7 @@ fn read_jobs() -> Result<serde_json::Value, String> {
     let Some(store) = TriggerStore::existing_at(&root) else {
         return Ok(serde_json::json!({
             "jobs": [], "problems": [], "default_timezone": default_timezone,
-            "readout_days": READOUT_DAYS, "unreadable": 0,
+            "readout_days": READOUT_DAYS, "unreadable_runs": 0, "unreadable_verdicts": 0,
         }));
     };
     let (triggers, problems) = store.list().map_err(|e| format!("{e:#}"))?;
@@ -363,14 +363,13 @@ fn read_jobs() -> Result<serde_json::Value, String> {
         ledger_rows(&store, &names, since).map_err(|e| format!("reading the run ledger: {e:#}"))?;
     let (judged, v_skipped) = match VerdictStore::default_root() {
         Ok(root) => match VerdictStore::existing_at(&root) {
-            Some(v) => {
-                let (records, skipped) = v.records().map_err(|e| format!("{e:#}"))?;
-                let trigger_runs: Vec<_> = records
-                    .into_iter()
-                    .filter(|r| r.kind == VerdictKind::Trigger)
-                    .collect();
-                (mecha_core::results::latest_of(&trigger_runs), skipped)
-            }
+            // The same read Review → Results makes, unfiltered: a run is
+            // judged or not by one rule on both pages. Trigger runs are
+            // keyed by session id and follow-ups by `followup:<id>`, so the
+            // keys never collide.
+            Some(v) => v
+                .latest()
+                .map_err(|e| format!("reading your verdicts: {e:#}"))?,
             None => (HashMap::new(), 0),
         },
         Err(e) => return Err(format!("{e:#}")),
@@ -394,7 +393,8 @@ fn read_jobs() -> Result<serde_json::Value, String> {
         "problems": problems,
         "default_timezone": default_timezone,
         "readout_days": READOUT_DAYS,
-        "unreadable": skipped + v_skipped,
+        "unreadable_runs": skipped,
+        "unreadable_verdicts": v_skipped,
     }))
 }
 
@@ -472,14 +472,12 @@ pub struct SaveBody {
     pub schedule: String,
     #[serde(default)]
     pub timezone: Option<String>,
-    #[serde(default = "yes")]
-    pub enabled: bool,
+    /// Absent means "as the file has it": a save must not resume a paused
+    /// job by omission (review of #938). `/api/jobs/enabled` is the switch.
+    #[serde(default)]
+    pub enabled: Option<bool>,
     #[serde(default)]
     pub carry_last_answer: bool,
-}
-
-fn yes() -> bool {
-    true
 }
 
 /// The form's fields onto `t`, leaving every other field as it was.
@@ -510,7 +508,9 @@ pub(super) fn apply(t: &mut Trigger, body: &SaveBody, fallback: Option<Tz>) -> R
         None => t.tz(fallback),
     };
     t.timezone = Some(tz.to_string());
-    t.enabled = body.enabled;
+    if let Some(on) = body.enabled {
+        t.enabled = on;
+    }
     t.carry_last_answer = body.carry_last_answer;
     t.validate().map_err(|e| format!("{e:#}"))
 }
@@ -828,7 +828,7 @@ mod tests {
             description: Some("   ".into()),
             schedule: schedule.into(),
             timezone: Some("Europe/London".into()),
-            enabled: false,
+            enabled: Some(false),
             carry_last_answer: true,
         }
     }
@@ -905,6 +905,26 @@ mod tests {
         assert_eq!(next, want);
         assert!(next_times("0 7 * *", "UTC", at, 3).is_err());
         assert!(next_times("0 7 * * *", "Nowhere/Here", at, 3).is_err());
+    }
+
+    async fn get(path: &str) -> serde_json::Value {
+        use axum::body::Body;
+        use axum::http::Request;
+        use tower::util::ServiceExt;
+        let response = super::super::tests::test_router()
+            .oneshot(
+                Request::builder()
+                    .uri(path)
+                    .header("Tailscale-User-Login", "owner@example.com")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        serde_json::from_slice(&bytes).unwrap()
     }
 
     async fn post(path: &str, json: serde_json::Value) -> (StatusCode, String) {
@@ -994,5 +1014,87 @@ mod tests {
         .await;
         assert_eq!(s, StatusCode::OK, "{b}");
         assert!(!store.exists("brief"));
+    }
+
+    /// A run marker that cannot be read is unknown, and unknown is never
+    /// "not running": the list says so, and run now and delete refuse.
+    #[tokio::test]
+    async fn an_unreadable_run_marker_is_said_and_refuses_run_and_delete() {
+        let home = crate::testenv::HomeGuard::new("serve-jobs-marker");
+        let store = TriggerStore::open(TriggerStore::root_under(&home.dir)).unwrap();
+        store
+            .save(&Trigger::new(
+                "brief",
+                "0 7 * * *".parse().unwrap(),
+                "anything new?",
+            ))
+            .unwrap();
+        let locks = TriggerStore::locks_dir_under(&home.dir);
+        std::fs::create_dir_all(&locks).unwrap();
+        std::fs::write(locks.join("brief.running"), "{ not a marker").unwrap();
+
+        let v = get("/api/jobs").await;
+        let job = &v["jobs"][0];
+        assert!(job["running_unknown"].is_string(), "{v}");
+        assert!(job["running"].is_null(), "{v}");
+        let (s, b) = post("/api/jobs/run", serde_json::json!({ "name": "brief" })).await;
+        assert_eq!(s, StatusCode::CONFLICT, "{b}");
+        assert!(b.contains("could not tell"), "{b}");
+        let version = version_of(&store.path_of("brief"));
+        let (s, b) = post(
+            "/api/jobs/delete",
+            serde_json::json!({ "name": "brief", "version": version }),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CONFLICT, "{b}");
+        assert!(store.exists("brief"));
+    }
+
+    /// The ledger read: each job's newest row even when it is older than the
+    /// window, and only rows inside the window counted in the readout.
+    #[tokio::test]
+    async fn the_last_run_reaches_past_the_window_and_the_readout_does_not() {
+        let home = crate::testenv::HomeGuard::new("serve-jobs-ledger");
+        let store = TriggerStore::open(TriggerStore::root_under(&home.dir)).unwrap();
+        for name in ["brief", "sweep", "never"] {
+            store
+                .save(&Trigger::new(name, "0 7 * * *".parse().unwrap(), "x"))
+                .unwrap();
+        }
+        let at = |days: i64, name: &str, session: &str| {
+            let mut r = row(name, Some(session), RunStatus::Ok);
+            r.started_at = Utc::now() - Duration::days(days);
+            r.finished_at = Some(r.started_at);
+            r
+        };
+        // Oldest first, as the ledger is written.
+        store.append_run(&at(40, "sweep", "s-old")).unwrap();
+        store.append_run(&at(35, "brief", "b-old")).unwrap();
+        store.append_run(&at(2, "brief", "b-new")).unwrap();
+
+        let v = get("/api/jobs").await;
+        let job = |n: &str| {
+            v["jobs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|j| j["name"] == n)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(job("brief")["last"]["session"], "b-new", "{v}");
+        assert_eq!(
+            job("brief")["readout"]["unjudged"],
+            1,
+            "the 35-day-old run is outside"
+        );
+        assert_eq!(
+            job("sweep")["last"]["session"],
+            "s-old",
+            "a last run past the window is still found"
+        );
+        assert_eq!(job("sweep")["readout"]["unjudged"], 0);
+        assert!(job("never")["last"].is_null());
+        assert_eq!(v["unreadable_runs"], 0);
     }
 }

@@ -2630,7 +2630,8 @@ export function jobs(now = Date.now()) {
   return {
     default_timezone: 'America/New_York',
     readout_days: 30,
-    unreadable: 0,
+    unreadable_runs: 0,
+    unreadable_verdicts: 0,
     problems: [],
     jobs: [
       {

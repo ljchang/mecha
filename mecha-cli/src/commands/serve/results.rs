@@ -1,4 +1,4 @@
-//! Review → Agent jobs: what an unattended run came back with, and the
+//! Review → Results: what an unattended run came back with, and the
 //! owner's verdict on it (`ASSISTANT-FOLLOW-THROUGH-DESIGN.md` §Jobs from
 //! the web, step 1).
 //!

@@ -496,7 +496,8 @@ fn transcript_taint(dir: &Path, id: &str) -> Option<Taint> {
 }
 
 // ---------------------------------------------------------------------------
-// Scheduled jobs: the machine's `mecha-*` systemd user timers
+// System timers: the machine's `mecha-*` systemd user timers (the page's
+// "System timers"; the owner's scheduled jobs are Jobs → Scheduled)
 // ---------------------------------------------------------------------------
 
 /// Where a scheduled job stands, from its service's last run.
