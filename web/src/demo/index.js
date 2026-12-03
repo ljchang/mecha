@@ -217,6 +217,8 @@ export const ROUTES = [
   ['GET', /^\/api\/tasks$/, () => fx.tasks],
   ['GET', /^\/api\/questions$/, () => fx.questions],
   ['GET', /^\/api\/background$/, () => fx.background()],
+  ['GET', /^\/api\/results$/, (url) => (url.searchParams.get('count') ? { count: fx.results().cards.length, unreadable: 0 } : fx.results())],
+  ['POST', /^\/api\/results\/verdict$/, () => new Response('the demo keeps no verdicts', { status: 501 })],
 
   ['GET', /^\/api\/settings\/charter$/, () => fx.charter],
   ['GET', /^\/api\/settings\/rules$/, () => fx.rules],

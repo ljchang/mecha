@@ -11,6 +11,7 @@
   import { verbOf, isHeldRepeat } from './keymap.js';
   import { HOLD_MS } from './mail-queue.svelte.js';
   import { AGENT, CLOSED_STATUSES, QUIET_STOPS } from './background.js';
+  import Results from './Results.svelte';
   import { answeredChat, chatHref, resumesInChat } from './question-resume.js';
   // The GTD board, over `mecha tasks …` — which reaches the graph's own
   // store through its MCP surface. Nothing here confirms: every status is
@@ -267,6 +268,9 @@
   // Review's agent jobs: every open delegated task, whatever its status,
   // and the questions runs asked (`#tasks/jobs`).
   const JOBS = 'jobs';
+  // How many finished runs wait on a verdict (Results.svelte); null until
+  // that list has answered.
+  let resultCount = $state(null);
   const LABEL = { actionable: 'Next', scheduled: 'Scheduled', waiting: 'Waiting', done: 'Done' };
   const filter = $derived(
     OWN_VIEWS.includes(initial)
@@ -1082,12 +1086,14 @@
          renders is a delegation frozen forever, which is exactly the shape
          `/queues` exists because of. -->
     {#if filter === JOBS}
-      <!-- Both reads must have answered: "none waiting" while the questions
-           are unread is a dash shown as zero, on the one view that exists so a
-           blocked delegation is never invisible. -->
+      <!-- What finished runs came back with, first: the thing to read. -->
+      <Results {navigate} bind:count={resultCount} />
+      <!-- Every read must have answered: "none waiting" while the questions
+           or the results are unread is a dash shown as zero, on the one view
+           that exists so a blocked delegation is never invisible. -->
       {#if data !== null && questions === null}
         <div class="empty">reading the runs' questions…</div>
-      {:else if data !== null && !tasks.length && !orphanQuestions.length && !continued.length}
+      {:else if data !== null && resultCount === 0 && !tasks.length && !orphanQuestions.length && !continued.length}
         <div class="empty">Nothing waiting on your verdict.</div>
       {/if}
       {#each continued as c (c.id)}

@@ -2447,6 +2447,44 @@ impl Session {
         Ok((outcome, taint))
     }
 
+    /// The answer of the **first run** recorded in a transcript: the last
+    /// non-empty assistant text before the first `Outcome` record.
+    ///
+    /// For a session a trigger created, that run is the trigger's own; what
+    /// the owner and the assistant say there afterwards — a resumed question,
+    /// or the owner opening the run's chat and carrying on — is a later run,
+    /// and reading the transcript's last answer would show it under the
+    /// trigger's name (review of #937). A `Rewrite` before the outcome
+    /// replaces what has been seen, as [`Session::read`] does. `None` when no
+    /// run finished on file, or the first one said nothing.
+    pub fn first_run_answer(path: &Path) -> Result<Option<String>> {
+        let text =
+            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        let last_said = |messages: &[Message]| {
+            messages
+                .iter()
+                .rev()
+                .filter(|m| m.role == crate::message::Role::Assistant)
+                .map(|m| m.text())
+                .find(|t| !t.trim().is_empty())
+        };
+        let mut answer: Option<String> = None;
+        for line in text.lines().filter(|l| !l.trim().is_empty()) {
+            match serde_json::from_str::<Record>(line) {
+                Ok(Record::Message(m)) if m.role == crate::message::Role::Assistant => {
+                    let said = m.text();
+                    if !said.trim().is_empty() {
+                        answer = Some(said);
+                    }
+                }
+                Ok(Record::Rewrite { messages }) => answer = last_said(&messages),
+                Ok(Record::Outcome(_)) => return Ok(answer),
+                _ => {}
+            }
+        }
+        Ok(None)
+    }
+
     /// Read a transcript back, taint included.
     ///
     /// Legacy transcripts tolerate unparseable lines, including a truncated
@@ -3637,6 +3675,65 @@ mod homeostat_record_tests {
 
 #[cfg(test)]
 mod tests {
+    /// A trigger's card shows the trigger's own answer: what is said in its
+    /// session after its run ended — a resumed question, or the owner
+    /// carrying on in the run's chat — is a later run's (review of #937).
+    #[test]
+    fn the_first_runs_answer_is_the_one_before_the_first_outcome() {
+        use super::{Record, RunStats, Session};
+        use crate::message::{Block, Message};
+        let dir = std::env::temp_dir().join(format!("mecha-first-answer-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let said = |t: &str| Record::Message(Message::assistant(vec![Block::text(t)]));
+        let write = |name: &str, records: Vec<Record>| {
+            let path = dir.join(name);
+            let text: String = records
+                .iter()
+                .map(|r| serde_json::to_string(r).unwrap() + "\n")
+                .collect();
+            std::fs::write(&path, text).unwrap();
+            path
+        };
+        let path = write(
+            "later.jsonl",
+            vec![
+                Record::Message(Message::user("brief me")),
+                said("a draft of the brief"),
+                said("the brief"),
+                said(""),
+                Record::Outcome(RunStats::default()),
+                Record::Message(Message::user("now something else")),
+                said("an unrelated reply"),
+                Record::Outcome(RunStats::default()),
+            ],
+        );
+        assert_eq!(
+            Session::first_run_answer(&path).unwrap().as_deref(),
+            Some("the brief")
+        );
+        let path = write(
+            "rewritten.jsonl",
+            vec![
+                said("before compaction"),
+                Record::Rewrite {
+                    messages: vec![Message::user("summary")],
+                },
+                Record::Outcome(RunStats::default()),
+            ],
+        );
+        assert_eq!(
+            Session::first_run_answer(&path).unwrap(),
+            None,
+            "a rewrite replaces what was seen"
+        );
+        let path = write("unfinished.jsonl", vec![said("half")]);
+        assert_eq!(
+            Session::first_run_answer(&path).unwrap(),
+            None,
+            "no run finished on file"
+        );
+    }
+
     #[test]
     fn content_readers_pass_over_test_and_stray_experiment_sessions() {
         let meta = |id: &str, kind: Option<SessionKind>| SessionMeta {

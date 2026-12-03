@@ -429,3 +429,85 @@ days (`mecha trigger show <name>` lists a trigger's recent runs); Slack.
   `systemctl` or no user bus is `unavailable`.
 - The view opens with the task board off (`OPENS_ANYWAY`); its delegated rows
   then say the board is off rather than showing none.
+
+## Jobs from the web: results, the Jobs tab, hand-off, proposed jobs
+
+2026-12-02. The owner, having had the always-on machinery for two weeks:
+"I have no idea how to use it to create jobs or review their work via the
+web ui." The plumbing was built; the front door was not. Every way to start
+background work was a terminal command (`mecha trigger add`, `mecha tasks
+work`), the model's own initiative (`propose_follow_up`, never yet used), or
+a hand-off buried in a chat; and Tasks → Background shows a run's *state*,
+never what it produced. The one trigger in real use, the morning briefing,
+delivered through its `notify` command to a published page outside the app.
+
+**Rulings** (the owner, 2026-12-02):
+
+| # | Ruling |
+|---|---|
+| J1 | **A scheduled job may draft messages.** Its sends stage to the Outbox, as a trigger's already do. |
+| J2 | **A model-proposed job asks in ask mode and is accepted in the chat's auto mode.** Read with follow-ups' F7 rule: auto accepts a proposal whose run read no outside content; a tainted one waits. |
+| J3 | **The morning briefing lives in the web app.** No published copy. |
+| J4 | **Jobs live in Tasks**, as a fourth sub-tab — To do · Review · Outbox · Jobs — on the recommendation, to be iterated once used: Jobs is what is set up (absorbing Running now), Review is what came back. |
+| J5 | **Order:** results in Review, then the Jobs tab and its form, then the hand-off buttons, then proposed jobs. |
+
+### Step 1: what a job came back with, in Review
+
+Review → Agent jobs gains the runs that **finished** — what the owner reads
+and judges — above the questions and delegated tasks it already holds.
+
+- **What is a result.** A scheduled trigger's run that ended (`ok`, `error`,
+  or `waiting` whose question has since closed) and a woken follow-up that
+  ended (answered, failed, or asked and since answered), inside Background's
+  seven-day window and from the same row builders, so the two views cannot
+  disagree about a run. A running run, or one still waiting on its question,
+  is not a result: Running now and the question card own those.
+- **One card per trigger, not per run.** The card is a trigger's newest run
+  nobody has judged; earlier unjudged runs of the same trigger are counted
+  on it ("3 earlier runs not looked at"), and a verdict on the card marks
+  them `superseded` — yesterday's briefing is not a second thing to judge,
+  and a week away must not come back to seven. Each woken follow-up is its
+  own card.
+- **A card is a run, not a session.** A trigger run is its session id; a
+  woken follow-up is `followup:<workflow id>`, because follow-ups wake inside
+  the chat they came from and several can share one session (review of
+  #937).
+- **The card is the result itself, and only the run's own.** The trigger
+  run's answer — the last assistant text before the session's first outcome
+  record (`Session::first_run_answer`), not the transcript's last words,
+  which become the owner's once they open the run's chat and carry on —
+  rendered by the chat's own renderer (`ChatProse`: a closed set of
+  elements, no `{@html}`), bounded with *Open chat* for the rest; a failed
+  run's error instead; the drafts its session staged up to the run's end
+  (outbox items whose `session_id` is the run's and whose `created_at` is no
+  later than a minute past it), each with its status and a link to the
+  Outbox; and the taint badge Background uses. An outbox that cannot be read
+  is said on the card, never shown as no drafts. A trigger run that parked a
+  question went on as the owner's turn in its chat, and a woken follow-up
+  runs inside its proposing chat; a message has no time of its own, so
+  neither card guesses at an answer — each points at its chat. The answer is
+  model text that may carry a page it read, which is why it goes through the
+  renderer every reply goes through, never as markup.
+- **The verdict: useful, not useful, or dismiss**, one tap, held five
+  seconds in the page with Undo before it is written (the board's pattern),
+  so a mis-tap costs nothing and the store stays append-only. One writer,
+  `POST /api/results/verdict`, which accepts a session only while it is a
+  card — no verdict on an arbitrary id.
+- **The store** is `~/.mecha/results/verdicts.jsonl`, append-only, latest
+  per run wins. `verdict` is a wire enum: a word this build cannot name
+  loads as `unknown` and counts as judged (the owner did something), never
+  as unjudged.
+- **Sensor first.** The verdicts are recorded and nothing reads them yet
+  except the card; the per-job readout (useful, not useful, dismissed,
+  superseded, never judged) comes with the Jobs tab, where each job's row
+  is the place to show it.
+- **Home** carries "N results to read", from `GET /api/results?count=1`,
+  which skips the answers and the outbox. The trigger ledger's row cap
+  (Background's 200) is said as `truncated` on both answers, since an
+  "earlier runs" count past it would be short.
+- **The briefing's `notify`** is removed from `~/.mecha/triggers/morning.toml`
+  once this is deployed (J3) — a machine change, not a code one.
+
+**Not here:** delegated task runs (their board card's ↵ *done* is already
+their verdict, and the hand-off step joins them); the view's keyboard (its
+cursor walks board cards, and results join it with the Jobs tab); Slack.
