@@ -45,7 +45,9 @@ export function cronOf(p) {
   if (!p) return null;
   if (p.kind === 'custom') return (p.cron ?? '').trim() || null;
   if (p.kind === 'hourly') {
-    const m = Number(p.minute);
+    // A cleared number box binds null, and Number(null) is 0: empty is
+    // incomplete, never ":00".
+    const m = p.minute === '' || p.minute == null ? NaN : Number(p.minute);
     return Number.isInteger(m) && m >= 0 && m <= 59 ? `${m} * * * *` : null;
   }
   const hm = /^(\d{1,2}):(\d{2})$/.exec(p.time ?? '');

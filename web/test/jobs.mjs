@@ -27,6 +27,7 @@ t('a list of days is custom', presetOf('0 7 * * 1,3').kind === 'custom');
 t('an out-of-range hour is custom', presetOf('0 24 * * *').kind === 'custom');
 t('an incomplete time is no line', cronOf({ kind: 'daily', time: '7' }) === null);
 t('an empty custom line is no line', cronOf({ kind: 'custom', cron: '  ' }) === null);
+t('a cleared minute is no line, never :00', cronOf({ kind: 'hourly', minute: null }) === null && cronOf({ kind: 'hourly', minute: '' }) === null);
 t('every kind has a label', KINDS.every(([k, l]) => k && l));
 
 t('words: daily', scheduleWords('0 7 * * *') === 'every day at 07:00');

@@ -549,4 +549,6 @@ chip for what came back is renamed **Results**, so "Jobs" names one place.
   sweep, tomorrow's meetings), so the form never opens blank.
 
 **Not here:** choosing tools in the form (the file still narrows them; a
-picker wants the live tool list); the hand-off buttons (step 3).
+picker wants the live tool list); a taint badge on a job's last run (the row
+shows no run prose except a failure's error, and Results and Running now
+carry the badge for the same run); the hand-off buttons (step 3).

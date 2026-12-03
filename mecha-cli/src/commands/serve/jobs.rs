@@ -724,7 +724,9 @@ fn run_now_blocking(body: NameBody) -> Response {
         }
     }
     super::mail::spawn_detached_note(
-        &["trigger".into(), "run".into(), name],
+        // `--` first: a valid name may start with `-`, and clap would read
+        // `--help` as its own flag and run nothing (review of #938).
+        &["trigger".into(), "run".into(), "--".into(), name],
         "started — it runs in the background, and what it comes back with lands in Review",
     )
 }
