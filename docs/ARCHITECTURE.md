@@ -383,6 +383,11 @@ rather than the 82 the naive per-layer arithmetic predicts.
   `apply_or_add`, so the built-in `local` entry keeps its kind and address in
   the table that overrides it. `remove` refuses while the default, a
   fallback, a subagent or a trigger still names the table.
+- **A split file is pinned whole.** The `Weights` pin is part 1, the one
+  `model =` names; every further part is a `Role::Shard` of the same name,
+  repository and revision, so it lands in the same snapshot directory, where
+  llama.cpp looks for it (`a_split_file_is_pinned_whole_beside_its_first_part`).
+  `present`, `fetch` and the memory arithmetic count shards like any file.
 - **One fit rule.** No entry asks more of a tier than the production chat
   model does there, to a tenth (`every_offered_tier_has_a_geometry_that_fits`),
   since the router holds one chat model at a time.

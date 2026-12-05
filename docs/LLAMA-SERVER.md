@@ -467,7 +467,14 @@ machine from starting is one people turn off.
   |---|---|---|---|
   | Inkling 2 Mini (base and graft) | yes | `none` `minimal` `low` `medium` `high` `xhigh` `max` (or a float in [0, 0.99], which mecha cannot send: the field is a string, and a quoted number misses the named-level map) | 0.9 |
   | Qwen3.8-27B (all three) | yes | `low` `medium` `xhigh`; `high` becomes `xhigh`; anything else raises | `xhigh` |
+  | Qwen4-35B-A3B (2026-12-05) | yes, and `enable_thinking` beside it | `xhigh` `high` `low` `off`; anything else raises, `none` included | `high` |
   | Qwen3.6-35B (both), Gemma 4 | no | ignored | — |
+
+  Qwen4's template also raises on a **conflicting pair**: `enable_thinking`
+  false with any effort but `off`, or true with `off`. mecha sends
+  `enable_thinking` only when a caller asks (the voice director asks for
+  false), so a Qwen4 provider that names an effort other than `off` turns
+  every directed request into a 500. The catalog entry names none.
 
   So mecha never translates `[agent] effort` into it: `max` would raise on
   every Qwen3.8 request. A provider names the template's word itself

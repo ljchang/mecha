@@ -171,6 +171,7 @@ Measured on the GB10 only, not on a Mac:
 | id | files | tiers | ctx × slots | draft |
 |---|---|---|---|---|
 | `inkling-2-mini` (2026-11-22) | unsloth's `Mainline_Support` UD-Q4_K_XL + BF16 projector, one revision | 32, 64, 128 | 73728 × 1 at 32, 98304 × 1 at 64, 245760 × 1 at 128 | none |
+| `qwen4-35b-a3b` (2026-12-05) | unsloth's UD-Q4_K_XL in two parts + BF16 projector + Q8_0 MTP draft, one revision | 128 | 393216 × 1 | MTP, 2 tokens |
 
 **Inkling 2 Mini** needs engine b12611 or newer: that is the first release
 with the `inkling2_loop` fix (llama.cpp #32704; without it the output is
@@ -188,3 +189,19 @@ changes only the 20 attention-output tensors of layers 4–23. On the GB10,
 `start-router.sh` serves the result as `inkling-2-mini-uncensored`. It
 becomes a catalog entry only if it is published, like the Qwen3.6 graft. The
 owner ruled on 2026-11-22 that it is used here first.
+
+**Qwen4-35B-A3B** needs engine b12977 or newer. Its `qwen4exp` architecture
+reached llama.cpp in b12969 (#33626), and b12977 (v1.1.1) is the build it
+was measured on, so `engine::PIN` moved to b12977 with this entry. The
+engine was gated against b12847 on every unit the GB10 runs first, with no
+regression found. It is the first split entry: every quantization in its
+revision comes in two parts, and the second part is the same 11.5 GB of
+per-layer embeddings in each. So the catalog gained `Role::Shard`. Its files
+alone (37,335 MiB) ask more than production does at 64 GB, so it is offered
+at 128 GB only, with the largest window in 8k steps that fits: 384k. Against
+the production model on the same build, it scored 32/32 needles at 60k and
+16/16 tool calls, and passed the vision check. Decode was 20–30% slower.
+
+No uncensored Qwen4 is in the catalog. As of 2026-12-05, neither HauhauCS
+nor huihui-ai, the two authors the catalog takes uncensored builds from, has
+published one.

@@ -30,6 +30,12 @@ pub enum Role {
     Projector,
     /// `model-draft =`: a separate MTP draft file.
     Draft,
+    /// A later part of a split GGUF, named by no preset line: llama.cpp
+    /// opens the `Weights` file (part 1) and finds each further part beside
+    /// it by its `-0000N-of-0000M` name. So a shard shares the weights'
+    /// repository, revision and directory, or it lands in another snapshot
+    /// directory and the load fails (`a_split_file_is_pinned_whole_beside_its_first_part`).
+    Shard,
 }
 
 /// One pinned file and its role. Files of one entry may come from different
@@ -131,6 +137,15 @@ const INKLING_GEOMETRY: &[TierGeometry] = &[
         slots: 1,
     },
 ];
+
+/// Qwen4-35B-A3B's: 384k at 128 GB, the largest window in 8k steps within
+/// the fit rule, and no smaller tier, since its files alone (37,335 MiB) ask
+/// more than production does at 64 GB (30,987 to a tenth). Trained to 1M.
+const QWEN4_GEOMETRY: &[TierGeometry] = &[TierGeometry {
+    tier_gb: 128,
+    ctx: 393_216,
+    slots: 1,
+}];
 
 /// One catalog entry.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -485,6 +500,96 @@ pub const CATALOG: &[Entry] = &[
         state_mb_per_slot: 0,
         // b12611: the first release with #32704.
         min_engine_build: Some(12_611),
+    },
+    // Measured on the GB10 only (2026-12-05), not on a Mac, on b12977 against
+    // the production model on the same build: needles 32/32 at 60k, tool
+    // calls 16/16 with thinking on and off, the vision check read; decode
+    // 20–30% slower (code 80 tok/s against 113, prose 62 against 77, chat 62
+    // against 87) and prefill at 64k 1,952 tok/s against 2,525.
+    Entry {
+        id: "qwen4-35b-a3b",
+        provider: "qwen4",
+        label: "Qwen4-35B-A3B UD-Q4_K_XL (MoE, 3B active), with its vision projector and MTP draft file",
+        note: "Qwen's newest MoE: 20–30% slower than the production model here, and offered only at 128 GB, since its weights are 37 GB against production's 22",
+        // Every quantization in this revision is split in two, and the second
+        // part is the same 11.5 GB in all of them: the per-layer embeddings,
+        // kept at one precision. One revision for all four: a draft from
+        // another revision mis-drafts silently.
+        pins: &[
+            Pin {
+                repo: "unsloth/Qwen4-35B-A3B-GGUF",
+                revision: "85a51187d937d87d799be9a10fa30732ee31432c",
+                file: HubFile {
+                    path: "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+                    sha256: "c70ce391c1a6bb464837e52c5c5648292cb48b7ab38fb01b2238ed0676b97cb8",
+                    bytes: 24_719_106_144,
+                },
+                role: Role::Weights,
+            },
+            Pin {
+                repo: "unsloth/Qwen4-35B-A3B-GGUF",
+                revision: "85a51187d937d87d799be9a10fa30732ee31432c",
+                file: HubFile {
+                    path: "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf",
+                    sha256: "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+                    bytes: 11_520_258_240,
+                },
+                role: Role::Shard,
+            },
+            Pin {
+                repo: "unsloth/Qwen4-35B-A3B-GGUF",
+                revision: "85a51187d937d87d799be9a10fa30732ee31432c",
+                file: HubFile {
+                    path: "mmproj-BF16.gguf",
+                    sha256: "db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e",
+                    bytes: 902_822_144,
+                },
+                role: Role::Projector,
+            },
+            // A separate draft file, though unsloth's notes say the head is
+            // in the weights: this revision's weights carry none.
+            Pin {
+                repo: "unsloth/Qwen4-35B-A3B-GGUF",
+                revision: "85a51187d937d87d799be9a10fa30732ee31432c",
+                file: HubFile {
+                    path: "MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf",
+                    sha256: "397b01d27efe1fc0f3f53bafb33f9d4f065cb1c22d7e4b5d042823e03b571f89",
+                    bytes: 2_006_805_984,
+                },
+                role: Role::Draft,
+            },
+        ],
+        geometry: Geometry::PerTier(QWEN4_GEOMETRY),
+        // Qwen's thinking sampling without `reasoning-budget`: whether the
+        // build's forced end of thinking lands in this template's format is
+        // not measured, and the template has a level of its own for that
+        // (`reasoning_effort`: `xhigh` `high` `low` `off`, default `high`;
+        // docs/LLAMA-SERVER.md). Two drafted tokens: at two, decode was 6–14%
+        // faster than at three on every prompt (acceptance 0.40–0.70). No
+        // `image-min-tokens`: the vision check passed without the floor.
+        lines: &[
+            "spec-type = draft-mtp",
+            "n-gpu-layers-draft = 999",
+            "spec-draft-n-max = 2",
+            "temp = 1.0",
+            "top-p = 0.95\ntop-k = 20\nmin-p = 0.0\npresence-penalty = 0.0",
+            "repeat-penalty = 1.0\nreasoning-preserve = true",
+        ],
+        temperature: Some(1.0),
+        // Measured on the GB10 (2026-12-05), its own preset's arguments, the
+        // projector and MTP draft loaded: 27,260 MiB of GPU at 32k, 34,236 at
+        // 256k, 42,249 at 512k — 31.1 and 31.3 KiB a token, the draft's own
+        // cache and the compute buffers included; rounded up. The 10 attention
+        // layers' cache alone is 27.5 (2 KV heads of 256). The per-layer
+        // embeddings (11 GB) load into a CPU-mapped buffer `nvidia-smi` does
+        // not count, which the file bytes here do: on unified memory they
+        // take RAM all the same.
+        kv_kib_per_token: 32,
+        // The 30 Gated DeltaNet layers' state: 69.8 MiB a slot (b12977's log).
+        state_mb_per_slot: 70,
+        // `qwen4exp` is in llama.cpp from b12969 (#33626); b12977 is the
+        // build it was measured on, and the oldest this entry vouches for.
+        min_engine_build: Some(12_977),
     },
 ];
 
@@ -1084,13 +1189,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Exactly one weights file per entry, at most one projector and draft;
+    /// Exactly one weights file per entry (part 1, where it is split), at
+    /// most one projector and draft;
     /// every pin a full sha256 and a size.
     #[test]
     fn every_pin_is_whole() {
         for e in CATALOG {
             let n = |r| e.pins.iter().filter(|p| p.role == r).count();
             assert_eq!(n(Role::Weights), 1, "{}", e.id);
+            // Shards are any number, and checked part by part below.
             assert!(n(Role::Projector) <= 1 && n(Role::Draft) <= 1, "{}", e.id);
             for p in e.pins {
                 assert_eq!(p.file.sha256.len(), 64, "{}", p.file.path);
@@ -1099,6 +1206,62 @@ mod tests {
                 assert!(p.file.bytes > 0);
             }
         }
+    }
+
+    /// `name-0000N-of-0000M.gguf`, llama.cpp's split naming, as (stem, N, M).
+    fn split_part(path: &str) -> Option<(&str, u32, u32)> {
+        let rest = path.strip_suffix(".gguf")?;
+        let (rest, of) = rest.rsplit_once("-of-")?;
+        let (stem, n) = rest.rsplit_once('-')?;
+        let five = |s: &str| s.len() == 5 && s.bytes().all(|b| b.is_ascii_digit());
+        (five(n) && five(of)).then(|| (stem, n.parse().unwrap(), of.parse().unwrap()))
+    }
+
+    /// A split file is pinned whole, and where llama.cpp will look for it:
+    /// the weights are part 1 of M, and the shards are exactly parts 2..=M
+    /// of the same name, repository and revision — so the same snapshot
+    /// directory. A weights file named as a part has its shards pinned too.
+    #[test]
+    fn a_split_file_is_pinned_whole_beside_its_first_part() {
+        let mut split = 0;
+        for e in CATALOG {
+            let w = e.pins.iter().find(|p| p.role == Role::Weights).unwrap();
+            let shards: Vec<&Pin> = e.pins.iter().filter(|p| p.role == Role::Shard).collect();
+            let Some((stem, 1, of)) = split_part(w.file.path) else {
+                assert!(
+                    shards.is_empty(),
+                    "{}: shards without a split weights file",
+                    e.id
+                );
+                continue;
+            };
+            split += 1;
+            let mut parts: Vec<u32> = shards
+                .iter()
+                .map(|s| {
+                    assert_eq!(
+                        (s.repo, s.revision),
+                        (w.repo, w.revision),
+                        "{}",
+                        s.file.path
+                    );
+                    let (st, n, o) = split_part(s.file.path).expect(s.file.path);
+                    assert_eq!((st, o), (stem, of), "{}", s.file.path);
+                    n
+                })
+                .collect();
+            parts.sort_unstable();
+            assert_eq!(parts, (2..=of).collect::<Vec<_>>(), "{}", e.id);
+            // The preset names part 1 only.
+            let p = paths(e, Path::new("/hub")).unwrap();
+            assert!(p.model.ends_with(w.file.path));
+            let s = section_text(e, tiers(e)[0], &p).unwrap();
+            assert!(!s.contains("-00002-of-"), "{s}");
+        }
+        assert!(split > 0, "the check is not vacuous");
+        assert_eq!(split_part("a/x-00001-of-00002.gguf"), Some(("a/x", 1, 2)));
+        assert_eq!(split_part("x-1-of-2.gguf"), None);
+        assert_eq!(split_part("x.gguf"), None);
     }
 
     /// A provider's temperature is its preset's `temp`, and none where the

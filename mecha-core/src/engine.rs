@@ -67,22 +67,22 @@ use crate::sidecar::{Machinery, Manifest};
 /// The shipped engine: the newest the project has measured (§10.3). Moved by a
 /// reviewed change; `--upgrade` (7b-3) is the owner's way past it.
 pub const PIN: Pin = Pin {
-    tag: "b12627",
-    build: 12627,
-    commit: "225a5345bbb0e0c70859af5441ba922beb666fcf",
+    tag: "b12977",
+    build: 12977,
+    commit: "1579b02545274244eb159d204218d8dfab37baf0",
     assets: &[
         Asset {
             target: Target::LinuxArm64Cuda13,
             archives: &[
                 (
-                    "llama-b12627-bin-ubuntu-cuda-13.5-arm64.tar.gz",
-                    "09aafef90bc548fd91b6b7b53fc3d6c021863fe306c7270b48710020adf9333b",
-                    219_360_226,
+                    "llama-b12977-bin-ubuntu-cuda-13.5-arm64.tar.gz",
+                    "add44c88a3ba71f6738f7d8532786d1281a93606410e6e1cd53dd219828e0ca1",
+                    228_562_021,
                 ),
                 (
-                    "cudart-llama-b12627-bin-ubuntu-cuda-13.5-arm64.tar.gz",
-                    "88dcc4dbb93ca7a93fa8f632185c1319130f6872a0cf591785ccc12d642ca574",
-                    559_873_307,
+                    "cudart-llama-b12977-bin-ubuntu-cuda-13.5-arm64.tar.gz",
+                    "30ce779518936d77631f76c507dfe944074b3b1e3018e900c4252377e1378853",
+                    559_873_948,
                 ),
             ],
         },
@@ -90,14 +90,14 @@ pub const PIN: Pin = Pin {
             target: Target::LinuxX64Cuda13,
             archives: &[
                 (
-                    "llama-b12627-bin-ubuntu-cuda-13.5-x64.tar.gz",
-                    "a3b135ee21156c0b8854b44d49e4afdd49e97cab0a99b61d35bb6824690ec2ee",
-                    224_454_252,
+                    "llama-b12977-bin-ubuntu-cuda-13.5-x64.tar.gz",
+                    "2681e4e0c6ce86cd6ff90130b830a8afbeeb8da66ecb31003c22fd9b3e12b043",
+                    233_670_050,
                 ),
                 (
-                    "cudart-llama-b12627-bin-ubuntu-cuda-13.5-x64.tar.gz",
-                    "52d0ce3e96564f561b5dcce220b20ec2a43653d9c6fedf6d9e40b249985d58fa",
-                    444_078_941,
+                    "cudart-llama-b12977-bin-ubuntu-cuda-13.5-x64.tar.gz",
+                    "3be25df1d65371c4d7bba014ed12b8c4f2fcc557c3df2202b781503b6b876ba2",
+                    444_080_262,
                 ),
             ],
         },
@@ -105,47 +105,47 @@ pub const PIN: Pin = Pin {
             target: Target::LinuxX64Cuda12,
             archives: &[
                 (
-                    "llama-b12627-bin-ubuntu-cuda-12.8-x64.tar.gz",
-                    "5d007ea69b6cba02a31525ac9d47c1cd9bae8649b31cee9ba7c8d66b78070afb",
-                    220_083_974,
+                    "llama-b12977-bin-ubuntu-cuda-12.8-x64.tar.gz",
+                    "894a5a682bf6dd95782b2f3225da8eb042ec99dc1d934b0d6d8ac1088a2b9ef9",
+                    229_754_183,
                 ),
                 (
-                    "cudart-llama-b12627-bin-ubuntu-cuda-12.8-x64.tar.gz",
-                    "77ab970d496524a264cb71f290cf9ccfa38590a0af52ba6d94351b70462d3e71",
-                    594_371_876,
+                    "cudart-llama-b12977-bin-ubuntu-cuda-12.8-x64.tar.gz",
+                    "55bdcd57443b431f9397a7256dc9d292ceb9b001e452405be0d72662bc948964",
+                    594_373_580,
                 ),
             ],
         },
         Asset {
             target: Target::LinuxArm64Cpu,
             archives: &[(
-                "llama-b12627-bin-ubuntu-arm64.tar.gz",
-                "5276f8f45da2b880b6ec2de60a83ad63721b504b725888dec29a3e91e948932a",
-                18_750_077,
+                "llama-b12977-bin-ubuntu-arm64.tar.gz",
+                "529eec8ca95e3efda5bfe0adc5d9b14ea034dfeb43d6916028f75e74aa071b8d",
+                19_314_037,
             )],
         },
         Asset {
             target: Target::LinuxX64Cpu,
             archives: &[(
-                "llama-b12627-bin-ubuntu-x64.tar.gz",
-                "7a00a31eb63c4a5411d74517e7967f386d8b7da077ea0a7bedacb89c664c28b2",
-                23_226_300,
+                "llama-b12977-bin-ubuntu-x64.tar.gz",
+                "59087e9af2e630a53bc41949c297b69a34d8c2b5aa6b60e1aa1fe11804d0a76b",
+                23_770_604,
             )],
         },
         Asset {
             target: Target::MacArm64,
             archives: &[(
-                "llama-b12627-bin-macos-arm64.tar.gz",
-                "3ed18ae15fc53d05044c4e3e074e2057506fcb7c1d118b088dc407fdd8789818",
-                16_599_950,
+                "llama-b12977-bin-macos-arm64.tar.gz",
+                "3eca6041c3a4e1a42c56136c34b88c55f5dc52028b8947f3e688548de1d7b1c9",
+                17_066_377,
             )],
         },
         Asset {
             target: Target::MacX64,
             archives: &[(
-                "llama-b12627-bin-macos-x64.tar.gz",
-                "48bf598b6c90448e166c955ff4a4b7a0f75d16a6aee039226192786e1fefc6ec",
-                12_382_016,
+                "llama-b12977-bin-macos-x64.tar.gz",
+                "3c8fd1a9910907f13bb47481499222bad2ad47d23772347cb1c16663ace83a0f",
+                12_780_508,
             )],
         },
     ],
@@ -1449,8 +1449,8 @@ fn run_within(server: &Path, flag: &str, limit: std::time::Duration) -> Result<S
 }
 
 /// `--version`'s first line names the build and an abbreviated commit:
-/// `version: 1.0.0-dev (build 12627, commit 225a5345b)` from the pinned
-/// release, read on the GB10 on 2026-11-22 (b11391's, on 2026-10-04, was
+/// `version: 1.1.1-dev (build 12977, commit 1579b0254)` from the pinned
+/// release, read on the GB10 on 2026-12-05 (b12627's was `1.0.0-dev`, b11391's, on 2026-10-04, was
 /// `0.5.0-dev`: only the build and commit are read, never that prefix). The abbreviation's length is the
 /// release builder's `git rev-parse --short`, so any prefix of the expected
 /// commit of seven or more characters is that build.
@@ -1466,7 +1466,7 @@ pub fn reports(text: &str, build: u32, commit: &str) -> bool {
     line.contains(&wanted) && short.len() >= 7 && commit.starts_with(&short)
 }
 
-/// The build number `--version` names — `(build 12627, commit 225a5345b)`
+/// The build number `--version` names — `(build 12977, commit 1579b0254)`
 /// from a release — or `None` where it names none, as older builds from
 /// source printed `version: 11205 (95887577)`. A build from source counts
 /// its own clone's commits, so its number is not a release's; a comparison
@@ -1489,7 +1489,7 @@ fn reports_the_pin(text: &str) -> bool {
     reports(text, PIN.build, PIN.commit)
 }
 
-/// `/props`' `build_info` — `b12627-225a5345b` — names the same build
+/// `/props`' `build_info` — `b12977-1579b0254` — names the same build
 /// `--version` does: asked of the router after a promotion, it is the model's
 /// own process saying which engine it runs.
 pub fn build_info_is(info: &str, build: u32, commit: &str) -> bool {
@@ -2078,27 +2078,27 @@ mod tests {
     }
 
     /// The version check over the text the pinned release printed on the
-    /// GB10 (b12627, 2026-11-22) — the one check `health` makes that CI could not otherwise see,
+    /// GB10 (b12977, 2026-12-05) — the one check `health` makes that CI could not otherwise see,
     /// since the end-to-end test is ignored there.
     #[test]
     fn the_pinned_release_s_version_reads_as_the_pin() {
-        let real = "version: 1.0.0-dev (build 12627, commit 225a5345b)\n\
+        let real = "version: 1.1.1-dev (build 12977, commit 1579b0254)\n\
                     built with GNU 14.2.0 for Linux aarch64\n";
         assert!(reports_the_pin(real));
         // Another abbreviation length is the same commit.
         assert!(reports_the_pin(
-            "version: 1.0.0-dev (build 12627, commit 225a534)"
+            "version: 1.1.1-dev (build 12977, commit 1579b02)"
         ));
         // This box's from-source engine, another build, another commit.
         assert!(!reports_the_pin("version: 11205 (95887577)"));
         assert!(!reports_the_pin(
-            "version: 1.0.0-dev (build 126270, commit 225a5345b)"
+            "version: 1.1.1-dev (build 129770, commit 1579b0254)"
         ));
         assert!(!reports_the_pin(
-            "version: 1.0.0-dev (build 12627, commit 225a5)"
+            "version: 1.1.1-dev (build 12977, commit 1579b)"
         ));
         assert!(!reports_the_pin(
-            "version: 1.0.0-dev (build 12627, commit deadbeef0)"
+            "version: 1.1.1-dev (build 12977, commit deadbeef0)"
         ));
         assert!(!reports_the_pin(""));
     }
@@ -2176,9 +2176,9 @@ mod tests {
     fn the_download_is_the_sum_of_the_target_s_archives() {
         assert_eq!(
             download_bytes(Target::LinuxArm64Cuda13),
-            219_360_226 + 559_873_307
+            228_562_021 + 559_873_948
         );
-        assert_eq!(download_bytes(Target::LinuxX64Cpu), 23_226_300);
+        assert_eq!(download_bytes(Target::LinuxX64Cpu), 23_770_604);
     }
 
     fn release(names: &[&str]) -> Release {
