@@ -140,9 +140,13 @@ A request that turns thinking off (mecha's internal passes do) goes without the
 word, so `enable_thinking: false` is never sent beside a level, which is the
 pair Qwen4's template fails. On a router those passes still get the model's
 preset level. On a single-model llama-server, which has no presets, they run at
-the template's default, whatever the entry names. Every other request carries
-the same value, so the cached prefix still holds: the passes that go without it
-are one-shots that share no prefix with a conversation.
+the template's default, whatever the entry names. For Inkling, which ignores the
+switch and thinks anyway, that is slower, and the voice director's pass can miss
+its 2.5 s deadline. Put the level on that server's command line
+(`--reasoning-effort low`) instead. On a Qwen4 entry name `xhigh`, `high` or
+`low`, never `off`, which fails every ordinary request. Every other request
+carries the same value, so the cached prefix still holds: the passes that go
+without it are one-shots that share no prefix with a conversation.
 
 A word the template does not accept fails on the server as a 500, which mecha
 retries as a server error before the turn fails. If a provider that just gained

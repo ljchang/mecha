@@ -493,8 +493,14 @@ machine from starting is one people turn off.
   thinking off (`OpenAiCompatible::body`). There `enable_thinking: false`
   goes alone, and that is the template's `off`. A template that ignores the
   switch (Inkling) keeps its preset's level on those passes. On a
-  single-model server there is no preset, so they run at the template's
-  default.
+  single-model server there is no preset, so Inkling thinks them through at
+  its default (0.9), not the entry's `low`: slower, and for the voice
+  director, whose pass has a 2.5 s deadline, a timeout (the sentence goes
+  out undirected). The drop is for every template, because the provider
+  cannot tell which one it is talking to; on such a server, put the level
+  on the server's command line instead. On an entry Qwen4 takes `xhigh`,
+  `high` or `low`, never `off`: llama-server adds `enable_thinking: true`
+  to every ordinary request, and `off` beside it raises.
   That shape, and a request with no kwargs at all, were measured to answer
   on b12977 (2026-12-05). The template sets its `high` default only after
   the conflict check, so a quarantined pass against this model is safe.

@@ -112,12 +112,13 @@ impl OpenAiCompatible {
                 // this machine it asks its server and names whatever is
                 // resident (`router::asks_its_server`), and off it the request
                 // goes out under a fallback name. So its word could reach any
-                // template: Qwen4 raises on Inkling's `low` beside a declined
-                // thinking (2026-12-05). The model's own router preset carries
-                // it instead (`reasoning-effort =`), and so goes wherever the
-                // model does (owner, 2026-12-05). A following entry that names
-                // a model is not this case: it sends only to that model, or
-                // stands aside for the sibling entry naming the resident one.
+                // template, and a word one template accepts another rejects
+                // (`none` on Qwen4, `max` on Qwen3.8). The model's own router
+                // preset carries it instead (`reasoning-effort =`), and so goes
+                // wherever the model does (owner, 2026-12-05). A following
+                // entry that names a model is not this case: it sends only to
+                // that model, or stands aside for the sibling entry naming the
+                // resident one.
                 anyhow::ensure!(
                     cfg.model.is_some(),
                     "`reasoning_effort` cannot ride on an entry that names no `model`: the entry \
@@ -234,9 +235,13 @@ impl OpenAiCompatible {
         // measured on b12977 (2026-12-05). `enable_thinking: false` alone is
         // that template's `off`; a template that ignores it (Inkling) keeps
         // its preset's level on a router, which the server merges either way.
-        // On a single-model server there is no preset, so such a pass runs
-        // at the template's default rather than the entry's word: slower
-        // there, never a failure.
+        // On a single-model server there is no preset, so a template that
+        // ignores the switch thinks such a pass through at its own default:
+        // Inkling at 0.9 rather than the entry's `low`. That is slower, and
+        // for a deadline-bound pass (the voice director's 2.5 s) it is a
+        // timeout, the sentence spoken undirected. Dropped for every template
+        // rather than only the ones that raise, because nothing here knows
+        // which template it is talking to; a router's preset is the remedy.
         if let (Some(effort), true) = (
             &self.reasoning_effort,
             self.llama_server && req.model == self.default_model && req.think != Some(false),

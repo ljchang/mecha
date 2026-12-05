@@ -581,10 +581,12 @@ pub const CATALOG: &[Entry] = &[
         // The template's `reasoning_effort` (`xhigh` `high` `low` `off`) is
         // never named here: llama-server merges a preset's level into every
         // request, those that turn thinking off included, and the template
-        // raises on that pair. The provider entry names it instead (`xhigh`
-        // scored 40/40 on code mode against 36/40 at the default), since mecha
-        // leaves an entry's level off a request that turns thinking off:
-        // docs/LLAMA-SERVER.md.
+        // raises on that pair. A provider entry may name it, since mecha leaves
+        // an entry's level off a request that turns thinking off (`xhigh`
+        // scored 40/40 on code mode against 36/40 at the default). The table
+        // `model add` writes names none (`model_catalog::provider_settings`
+        // has no such field), so an install runs at the default `high` until
+        // the owner adds the line: docs/LLAMA-SERVER.md.
         lines: &[
             "image-min-tokens = 1024",
             "spec-type = draft-mtp",
