@@ -57,6 +57,12 @@ const same = (map, pairs) => map.size === pairs.length && pairs.every(([i, text]
   const entries = [user('Here is a task from the board to talk through.', { harness: true }), said('Understood.'), user('thanks'), said('Any time.')];
   t('a harness-marked turn offers nothing', same(scheduleRequests(entries), [[3, 'thanks']]));
 }
+// A picture's stand-in is not part of the request, and is not a request.
+{
+  const entries = [user('what is in this?\n[image]\n[image]'), said('A receipt.'), user('[image]'), said('Another.')];
+  t('a picture\'s stand-in is left out of the request', same(scheduleRequests(entries), [[1, 'what is in this?']]));
+  t('the words "[image]" inside a sentence are the owner\'s', same(scheduleRequests([user('rename [image] to photo'), said('Done.')]), [[1, 'rename [image] to photo']]));
+}
 // Nothing asked, nothing to schedule; a reply with no words is not a reply.
 {
   t('a reply before any request offers nothing', scheduleRequests([said('hello')]).size === 0);

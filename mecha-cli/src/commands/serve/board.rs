@@ -675,7 +675,7 @@ pub async fn task_handover(State(state): St, Json(body): Json<TaskHandoverBody>)
     // the next thing typed would start a second, empty conversation under
     // the task's key. So that refusal is told apart from a release that was
     // refused (`released`), and the page leaves for the board with the
-    // reason: the board still names the session, and *ask mecha* resumes it.
+    // reason: the board still names the session, and the card's *chat* resumes it.
     //
     // Every failure past this point is past the release — a child that could
     // not be spawned at all as much as one that refused (review of #940).

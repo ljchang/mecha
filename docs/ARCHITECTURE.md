@@ -5536,7 +5536,7 @@ the whole shape — the seed is the front of a prefix every turn re-sends, so
 pasted context is paid for on all of them and a sentence is paid once.
 
 **A delegated run is a conversation, and the two postures differ in exactly
-one thing.** `ask mecha` opens the task's own chat session in `mecha serve`
+one thing.** The card's *chat* button (*ask mecha* until #940) opens the task's own chat session in `mecha serve`
 (D2: *the run is a conversation from the start*) — the ordinary chat surface,
 so voice, uploads, the todo panel, approval cards and steering-by-typing come
 free rather than being rebuilt. The model speaks first, and **nothing on the

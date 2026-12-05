@@ -558,8 +558,9 @@ carry the badge for the same run); the hand-off buttons (step 3).
 Two ways to hand work over from where the owner already is: a task card
 starts a run nobody watches, and a chat request becomes a job.
 
-**A task card: *run in background*.** Beside *ask mecha*, which opens the
-conversation (D2) and stays the first button. `POST /api/tasks/work`, which
+**A task card: *run in background*.** Beside *chat* (labelled *ask mecha*
+until this step; the owner's rename), which opens the conversation (D2) and
+stays the first button. `POST /api/tasks/work`, which
 has existed since the board's phase 4 and which the web had never called.
 
 - **A conversation the owner has open is carried on; anything else is a
@@ -576,7 +577,7 @@ has existed since the board's phase 4 and which the web had never called.
   moves to it. Every copy this process holds is released first — by the
   task's key and by session id, since `#chat/<id>` resumes the same
   transcript under another key. A fresh run beside a conversation still
-  held here would leave two transcripts for one task and *ask mecha*
+  held here would leave two transcripts for one task and *chat*
   opening the stale one; a continued one would leave two writers on one.
   (Carrying on a transcript nobody has open would need a third opening
   prompt in `tasks work`, built from the record; not built.)

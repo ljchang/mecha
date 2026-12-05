@@ -192,7 +192,7 @@
       }
       resuming[q.id] = 0;
       // The resume is detached, so there is nothing to await — the same
-      // arrangement `ask mecha` has, and the board is the meeting point for
+      // arrangement *run in background* has, and the board is the meeting point for
       // the same reason. It takes a moment for the child to move the ball
       // back to the agent, so the watcher does the looking.
       await load();
@@ -639,7 +639,8 @@
     return bits.length ? bits.join(' · ') : null;
   }
 
-  // **Ask mecha opens the conversation; it does not fire a run off.**
+  // **Chat opens the conversation; it does not fire a run off.** (The
+  // button read *ask mecha* until #940, and older notes call it that.)
   //
   // D2 — "the run is a conversation from the start, not a fire-and-forget
   // job" — which the old path dropped: it spawned a detached unattended
@@ -671,8 +672,8 @@
     }
   }
 
-  // **Run in background: the other hand-off, chosen on purpose.** *Ask
-  // mecha* stays the conversation (D2); this starts the run nobody watches —
+  // **Run in background: the other hand-off, chosen on purpose.** *Chat*
+  // stays the conversation (D2); this starts the run nobody watches —
   // reads run, sends stage, a question parks — carrying on the task's
   // conversation when it has one (step 3 of Jobs from the web;
   // serve/board.rs `task_work`).
@@ -1343,7 +1344,8 @@
                   e.stopPropagation();
                   askMecha(t.id);
                 }}
-              >ask mecha</button>
+                title="open a chat about this task — it works on it there, with you watching"
+              >chat</button>
               <!-- Not while its run's question is open: answering that, on
                    the card below, is how the run goes on. -->
               {#if stateOf(t) !== 'needs' && !closed(t)}

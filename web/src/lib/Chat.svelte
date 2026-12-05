@@ -320,13 +320,17 @@
   // fact about the owner rather than about the run.
   async function handOver() {
     if (handing || !task?.id) return;
+    // The task as it was when the button was tapped: the answer can land
+    // after a switch to another chat, where `task` is another task's or
+    // nothing at all (review of #940).
+    const { id, name } = task;
     handing = true;
     handNote = null;
     try {
       const res = await fetch('/api/tasks/handover', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ task: task.id }),
+        body: JSON.stringify({ task: id }),
       });
       // The server answers once the run has announced itself or refused
       // (serve/board.rs `task_handover`). A release that was refused leaves
@@ -335,13 +339,21 @@
       // that refused — leaves a conversation this process no longer holds,
       // so the page goes to the board, where it is watched from, taking
       // what happened with it.
-      const out = handoverOutcome(task.name, res.ok, await res.text());
-      if (out.stay) throw new Error(out.stay);
+      const out = handoverOutcome(name, res.ok, await res.text());
+      // The page has moved to another conversation since the tap: what
+      // became of this one is not that one's to show, and it is not this
+      // answer's to navigate away from. The board still gets its line.
+      const here = task?.id === id;
+      if (out.stay) {
+        if (here) handNote = out.stay;
+        return;
+      }
       if (out.note) offerBoardNote(out.note);
+      if (!here) return;
       handNote = 'handed over — it carries on from here';
       location.hash = out.go;
     } catch (e) {
-      handNote = String(e?.message ?? e);
+      if (task?.id === id) handNote = String(e?.message ?? e);
     } finally {
       handing = false;
     }
@@ -883,6 +895,9 @@
     // (review of #940).
     task = null;
     taskChat = false;
+    // Nor what its hand-over said: a refusal left on the page would read as
+    // the arriving conversation's.
+    handNote = null;
     gone = null;
     goneNote = null;
   }

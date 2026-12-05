@@ -42,6 +42,19 @@ export function scheduleOffered({ incognito = false, memory = false, task = null
   return !(incognito || memory || task || taskChat);
 }
 
+// The transcript reader's stand-in for a picture the owner attached: one
+// line per picture, after their words (serve/chat.rs `transcript_entries_with`).
+const PICTURE = '[image]';
+
+/** The owner's words in a message as the transcript reads it back, without
+ *  the stand-in for a picture: a job starts fresh and is handed no picture,
+ *  so a prompt ending "[image]" would point at nothing (review of #940). */
+function wordsOf(text) {
+  const lines = (typeof text === 'string' ? text : '').split('\n');
+  while (lines.length && lines[lines.length - 1].trim() === PICTURE) lines.pop();
+  return lines.join('\n').trim();
+}
+
 /**
  * Which replies offer *Schedule*, and the request each one answered:
  * `Map<index of the reply, the request's text>`.
@@ -64,7 +77,7 @@ export function scheduleRequests(entries, running = false) {
     // reads it back (picture.js's pair, review of #444): neither opens a turn.
     if (e?.kind === 'user' && !e.queued && !e.steered) {
       close();
-      const text = typeof e.text === 'string' ? e.text.trim() : '';
+      const text = wordsOf(e.text);
       // `harness` is the record's own mark for a turn the harness opened
       // (serve/chat.rs `Entry::User`); the wake's text is checked as well,
       // for a transcript read by an older server.

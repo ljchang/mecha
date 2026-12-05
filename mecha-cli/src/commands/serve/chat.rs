@@ -2578,7 +2578,7 @@ fn release_locked(
 /// card carries on, as its only writer.
 ///
 /// **By the task's key and by the session the board names**, because one
-/// conversation can sit in the map under either: *ask mecha* holds it under
+/// conversation can sit in the map under either: the card's *chat* holds it under
 /// the task's key, and `#chat/<id>` after a restart of this process resumes
 /// the same transcript under another. Releasing by the task's key alone
 /// would leave that second copy here, appending the owner's next message to
