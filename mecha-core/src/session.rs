@@ -1000,23 +1000,27 @@ impl Default for RunConfig {
 }
 
 /// The level term of a validation receipt (`mecha validate`'s
-/// `attempt_key`): [`recorded_level`], except that a llama-server entry whose
-/// router this process did not read (`read` is `router::levels_read`) gets an
-/// explicit unknown, never nothing. Nothing is the template's default, so a
-/// router unread at the start of a pass would key verdicts as if graded at the
-/// default and reuse them for a preset level (review of #941). Unknown keys
-/// no earlier verdict, so the pass re-grades: the fail-closed direction.
+/// `attempt_key`): [`recorded_level`], except that an entry whose server this
+/// process asked and could not read (`read` is `router::levels_read`,
+/// `Some(false)`) gets an explicit unknown, never nothing. Nothing is the
+/// template's default, so a router down at the start of a pass would key
+/// verdicts as if graded at the default and reuse them for a preset level
+/// (review of #941). Unknown keys no earlier verdict, so the pass re-grades:
+/// the fail-closed direction. A server never asked (off this machine, or one
+/// no observed entry points at) has no read to miss, so its term is what
+/// `recorded_level` says, the same rule as the session record's: a constant
+/// unknown there would discard every verdict once and guard nothing after.
 pub fn receipt_level(
     config: &Config,
     provider: &str,
     model: &str,
     preset: impl Fn(&str, &str) -> Option<String>,
-    read: impl Fn(&str) -> bool,
+    read: impl Fn(&str) -> Option<bool>,
 ) -> Option<String> {
     recorded_level(config, provider, model, preset).or_else(|| {
-        let p = config.providers.get(provider)?;
-        let b = p.base_url.as_deref().filter(|_| p.kind == "local")?;
-        (!read(b)).then(|| "unknown: the router's presets were not read".to_string())
+        let b = config.providers.get(provider)?.base_url.as_deref()?;
+        (read(b) == Some(false))
+            .then(|| "unknown: the router's presets could not be read".to_string())
     })
 }
 
@@ -4705,16 +4709,31 @@ mod tests {
             recorded_level(&config, "nobody", "inkling-2-mini", presets),
             None
         );
-        // A receipt keeps "names none" and "never read" apart (review of
-        // #941): read, no level is nothing; unread, it is an explicit unknown.
-        let read = |_: &str| true;
-        let unread = |_: &str| false;
+        // A receipt keeps "names none" and "could not read" apart (review of
+        // #941): read, no level is nothing; asked and unread, it is an
+        // explicit unknown; never asked, there was no read to miss, so it is
+        // what the session record says.
+        let read = |_: &str| Some(true);
+        let unread = |_: &str| Some(false);
+        let never = |_: &str| None;
         assert_eq!(
             receipt_level(&config, "local", "qwen3.6-35b-a3b", presets, read),
             None
         );
         let unknown = receipt_level(&config, "local", "qwen3.6-35b-a3b", presets, unread);
         assert!(unknown.is_some_and(|u| u.starts_with("unknown")));
+        assert_eq!(
+            receipt_level(&config, "local", "qwen3.6-35b-a3b", presets, never),
+            None
+        );
+        // Whatever the entry's kind: the record's rule reads any base's
+        // presets, and the receipt's unknown follows the same base.
+        let mut compatible = config.clone();
+        compatible.providers.get_mut("local").unwrap().kind = "openai-compatible".into();
+        assert!(
+            receipt_level(&compatible, "local", "qwen3.6-35b-a3b", presets, unread)
+                .is_some_and(|u| u.starts_with("unknown"))
+        );
         // The entry's sent word needs no router read.
         assert_eq!(
             receipt_level(&config, "inkling", "inkling-2-mini", none, unread).as_deref(),
