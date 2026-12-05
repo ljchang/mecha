@@ -999,6 +999,27 @@ impl Default for RunConfig {
     }
 }
 
+/// The level term of a validation receipt (`mecha validate`'s
+/// `attempt_key`): [`recorded_level`], except that a llama-server entry whose
+/// router this process did not read (`read` is `router::levels_read`) gets an
+/// explicit unknown, never nothing. Nothing is the template's default, so a
+/// router unread at the start of a pass would key verdicts as if graded at the
+/// default and reuse them for a preset level (review of #941). Unknown keys
+/// no earlier verdict, so the pass re-grades: the fail-closed direction.
+pub fn receipt_level(
+    config: &Config,
+    provider: &str,
+    model: &str,
+    preset: impl Fn(&str, &str) -> Option<String>,
+    read: impl Fn(&str) -> bool,
+) -> Option<String> {
+    recorded_level(config, provider, model, preset).or_else(|| {
+        let p = config.providers.get(provider)?;
+        let b = p.base_url.as_deref().filter(|_| p.kind == "local")?;
+        (!read(b)).then(|| "unknown: the router's presets were not read".to_string())
+    })
+}
+
 /// [`RunConfig::reasoning_effort`]: the entry's word when this run sent it,
 /// which is only when the run's model is the one the entry names (trimmed, as
 /// `OpenAiCompatible::from_config` stores it); else what `preset` says the
@@ -4683,6 +4704,21 @@ mod tests {
         assert_eq!(
             recorded_level(&config, "nobody", "inkling-2-mini", presets),
             None
+        );
+        // A receipt keeps "names none" and "never read" apart (review of
+        // #941): read, no level is nothing; unread, it is an explicit unknown.
+        let read = |_: &str| true;
+        let unread = |_: &str| false;
+        assert_eq!(
+            receipt_level(&config, "local", "qwen3.6-35b-a3b", presets, read),
+            None
+        );
+        let unknown = receipt_level(&config, "local", "qwen3.6-35b-a3b", presets, unread);
+        assert!(unknown.is_some_and(|u| u.starts_with("unknown")));
+        // The entry's sent word needs no router read.
+        assert_eq!(
+            receipt_level(&config, "inkling", "inkling-2-mini", none, unread).as_deref(),
+            Some("low")
         );
     }
 

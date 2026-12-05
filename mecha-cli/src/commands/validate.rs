@@ -427,16 +427,18 @@ pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
     // given, by the rule a session records it (`session::recorded_level`):
     // the entry's word when sent, else the model's preset level, so a preset
     // change re-grades rather than reusing verdicts paid for at another
-    // level (review of #941).
+    // level (review of #941). A router this pass could not read is an
+    // explicit unknown, never the default (`session::receipt_level`).
     for (key, name, m) in [
         ("reasoning_effort", provider_name.as_str(), model.as_str()),
         ("judge_reasoning_effort", judge_name.as_str(), judge.model()),
     ] {
-        if let Some(e) = mecha_core::session::recorded_level(
+        if let Some(e) = mecha_core::session::receipt_level(
             &cfg,
             name,
             m,
             mecha_core::provider::router::preset_level,
+            mecha_core::provider::router::levels_read,
         ) {
             settings[key] = serde_json::json!(e);
         }

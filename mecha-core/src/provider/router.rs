@@ -285,6 +285,10 @@ struct Snapshot {
     /// Each listed model's preset level, by normalised base: what
     /// [`preset_level`] answers.
     levels: Vec<Level>,
+    /// The normalised bases whose model list was read, so "the preset names
+    /// no level" and "this process never read that router" stay apart
+    /// ([`levels_read`]; review of #941).
+    read: Vec<String>,
 }
 
 /// A model's preset `reasoning-effort` on one router: normalised base, model
@@ -296,7 +300,17 @@ static SNAPSHOT: RwLock<Snapshot> = RwLock::new(Snapshot {
     follows: false,
     unnamed: Vec::new(),
     levels: Vec::new(),
+    read: Vec::new(),
 });
+
+/// Whether this process read the model list of the router at `base_url`,
+/// which is what makes [`preset_level`]'s `None` mean "the preset names no
+/// level" rather than "unknown".
+pub fn levels_read(base_url: &str) -> bool {
+    SNAPSHOT
+        .read()
+        .is_ok_and(|s| s.read.contains(&base(base_url)))
+}
 
 /// The level `model`'s preset gives its template on the router at
 /// `base_url`, as this process last read the router's `/models`. `None` when
@@ -538,6 +552,7 @@ pub async fn observe_all_for(
     let mut seen = Vec::new();
     let mut unreadable = Vec::new();
     let mut levels: Vec<Level> = Vec::new();
+    let mut read: Vec<String> = Vec::new();
     for b in followed_bases(cfg) {
         // Silence is kept for "no router here" (not a router, or nothing
         // listening). A router that *said* it is one and then gave no list
@@ -573,6 +588,7 @@ pub async fn observe_all_for(
             levels.extend(list.iter().filter_map(|m| {
                 preset_reasoning_effort(m).map(|l| (b.clone(), m.id.clone(), l.to_string()))
             }));
+            read.push(b.clone());
             let resident = resident(&list).map(str::to_string);
             if resident.is_none() && list.iter().filter(|m| m.is_resident()).count() > 1 {
                 unreadable.push(format!(
@@ -645,6 +661,7 @@ pub async fn observe_all_for(
             follows,
             unnamed: unnamed.clone(),
             levels,
+            read,
         };
     }
     (warnings, seen, unnamed)
