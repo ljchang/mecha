@@ -35,6 +35,7 @@ function page(start) {
      let memoryNeedsResume = false, memoryIntent = false, memorySession = null, memory = null, memoryRevision = 0, memoryConnected = false, memorySending = false, running = false;
      const memorySessions = new Map();
      let todo = ['[~] plan the thing'];
+     let task = start.task ?? null, taskChat = start.taskChat ?? false, handNote = start.handNote ?? null;
      let editing = { path: 'images/a.png', initial: 'KUMQUAT' };
      let pictureNote = { path: 'images/a.png', why: 'no such file' };
      let goneNote = 'incognito is unavailable: no local model';
@@ -52,7 +53,7 @@ function page(start) {
      let hungUp = 0;
      const endVoice = () => hungUp++;
      ${switchToSrc}
-     return { switchTo, dropped, call: () => ({ hungUp, vEntries }), typed: () => vTyped, now: () => ({ key, draft, attachments, incognito, gone, todo, goneNote, partialRun, liveFrom, editing, pictureNote, queue, chosen: [...chosenVersion.keys()] }) };`,
+     return { switchTo, dropped, call: () => ({ hungUp, vEntries }), typed: () => vTyped, now: () => ({ key, draft, attachments, incognito, gone, todo, goneNote, partialRun, liveFrom, editing, pictureNote, queue, task, taskChat, handNote, chosen: [...chosenVersion.keys()] }) };`,
   )(start);
 }
 
@@ -68,6 +69,17 @@ function is(actual, expected, what) {
     failed++;
     console.log(`  FAIL  ${what}\n        expected ${b}\n        got      ${a}`);
   }
+}
+
+// A task's header belongs to the conversation being left: kept until the
+// next transcript read, its *let it carry on without me* handed over the
+// task just navigated away from (review of #940).
+{
+  const p = page({ key: 't-1a2b3c4d', draft: '', attachments: [], incognito: false, gone: null, task: { id: 'task-1a2b3c4d', name: 'Book the room' }, taskChat: true, handNote: 'it is working right now' });
+  p.switchTo('main');
+  const s = p.now();
+  is([s.key, s.task, s.taskChat], ['main', null, false], "leaving a task's conversation takes its header with it");
+  is(s.handNote, null, "and what its hand-over said");
 }
 
 {

@@ -3,6 +3,7 @@
   import { apiFetch as fetch } from './api.js';
   import { openChatHref, when } from './background.js';
   import { atIn, nextWords, permissionWords, readoutLine, scheduleWords } from './jobs.js';
+  import { takeJobDraft } from './job-handoff.js';
   import JobForm from './JobForm.svelte';
   // Tasks → Jobs → Scheduled (`#jobs`): what is set up to run on its own
   // (ASSISTANT-FOLLOW-THROUGH-DESIGN.md §Jobs from the web, step 2, J4).
@@ -19,11 +20,13 @@
   let body = $state(null);
   let error = $state('');
   let now = $state(Date.now());
-  // null: the list; {job: null}: New job; {job}: editing that job.
-  let editing = $state(untrack(() => sub) === 'new' ? { job: null } : null);
+  // null: the list; {job: null}: New job; {job}: editing that job. A New
+  // job opened by a link takes the draft a chat left for it, if one did
+  // (step 3: a reply's *Schedule*); the page's own button starts blank.
+  let editing = $state(untrack(() => sub) === 'new' ? { job: null, draft: takeJobDraft() } : null);
   // A link to `#jobs/new` while the page is already open opens the form too.
   $effect(() => {
-    if (sub === 'new') untrack(() => !editing && (editing = { job: null }));
+    if (sub === 'new') untrack(() => !editing && (editing = { job: null, draft: takeJobDraft() }));
   });
   let busy = $state('');
   let note = $state('');
@@ -120,7 +123,7 @@
        answered would write UTC (review of #938). -->
   {#if editing && body}
     {#key editing.job?.name ?? '+new'}
-      <JobForm job={editing.job} defaultTimezone={body.default_timezone} onclose={closeForm} onsaved={saved} />
+      <JobForm job={editing.job} draft={editing.draft ?? null} defaultTimezone={body.default_timezone} onclose={closeForm} onsaved={saved} />
     {/key}
   {:else}
     <header>

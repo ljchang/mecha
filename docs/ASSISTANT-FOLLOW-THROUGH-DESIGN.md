@@ -552,3 +552,104 @@ chip for what came back is renamed **Results**, so "Jobs" names one place.
 picker wants the live tool list); a taint badge on a job's last run (the row
 shows no run prose except a failure's error, and Results and Running now
 carry the badge for the same run); the hand-off buttons (step 3).
+
+### Step 3: the hand-off buttons
+
+Two ways to hand work over from where the owner already is: a task card
+starts a run nobody watches, and a chat request becomes a job.
+
+**A task card: *run in background*.** Beside *chat* (labelled *ask mecha*
+until this step; the owner's rename), which opens the conversation (D2) and
+stays the first button. `POST /api/tasks/work`, which
+has existed since the board's phase 4 and which the web had never called.
+
+- **A conversation the owner has open is carried on; anything else is a
+  fresh run.** `tasks work --resume` continues a transcript *and* opens
+  with the hand-over's words — the owner has handed this over and left,
+  carry on from what you both agreed above. Those are true of a
+  conversation this process holds: there the card's tap is the chat's own
+  *let it carry on without me*, made from the board, and it is the only
+  hand-off a task conversation reopened from the drawer has (its page has
+  no task header). They are false of a transcript that is merely on disk:
+  the board names one after every run, and a finished run's has no owner in
+  it. So a task nobody has open starts a new conversation seeded from the
+  record, as `mecha tasks work` does in a terminal, and the board's link
+  moves to it. Every copy this process holds is released first — by the
+  task's key and by session id, since `#chat/<id>` resumes the same
+  transcript under another key. A fresh run beside a conversation still
+  held here would leave two transcripts for one task and *chat*
+  opening the stale one; a continued one would leave two writers on one.
+  (Carrying on a transcript nobody has open would need a third opening
+  prompt in `tasks work`, built from the record; not built.)
+- **The tap is answered with what happened, not with "handed over".** A
+  detached child's output went nowhere, so a run that refused at once (the
+  model busy with other background runs, no outbox route, a
+  conversation that cannot be carried on unattended) left the page saying
+  it had started. The endpoint now waits, up to twenty seconds, for one of
+  two facts: the child's run marker names the child's own pid — started —
+  or the child has exited, and its last line is the reason, returned as a
+  409. Past the window it says it is still starting and where to look. The
+  card words a refusal as *not running*, never *did not start*: the marker
+  vouches only for a live process, so a run that starts and ends between
+  two looks reads as refused, and the board is re-read either way.
+- **The chat's *let it carry on without me* answers the same way**, with one
+  more case. A release that is refused leaves the conversation with the
+  page, which stays and says why. A run that refuses *after* the release,
+  or that could not be spawned at all (`released` in the answer either
+  way), leaves a conversation this process no longer
+  holds: the page goes to the board carrying the reason, because typing
+  into a released chat would start a second, empty conversation under the
+  task's key, and the board still names the real one. A hand-over still
+  starting lands on Jobs → Running now with the server's words.
+- **Where the card went.** A started run moves its task to `waiting`, out
+  of To do → Next, which is what the first detached *ask mecha* was faulted
+  for. The page keeps a line naming the task with the way to Jobs → Running
+  now; what the run comes back with is on the task's card in Review →
+  Results, where delegated tasks already are.
+- **Offered when there is nothing in flight and nothing owed.** Not while a
+  run is working the task (*stop* has that slot), not while its run's
+  question is open — answering it is how that run goes on — and not on a
+  closed task, which is reopened first. A second run is the child's
+  refusal, returned with its reason. A closed task is the one refusal the
+  door makes itself, from the board it has just read: the child writes its
+  run marker before the board move that finds the closure, so its own
+  refusal there can be seen as a start.
+- The run is the unattended one `tasks work --unattended` always was: reads
+  run, sends stage, anything needing approval is refused, a question parks.
+
+**A chat reply: *Schedule*.** On the action row of a turn's last reply,
+beside Copy. It opens New job (`#jobs/new`) with *What should it do?* filled
+with the **owner's own message** that reply answered, and the first line of
+it as the description.
+
+- **The owner's words only.** Never the reply, never a model's summary of
+  the conversation: a job's prompt rides in every run it ever makes, so what
+  seeds it is what the owner typed, shown in the form, edited there, and
+  saved by their own tap. Nothing is created by the button.
+- **The form says what a job lacks.** A job starts fresh each time and has
+  read none of that chat, so a request that leaned on it ("the same, but
+  shorter") does not stand alone; the prefilled form says so above the
+  prompt.
+- **The draft is held in the page's memory** for the one navigation
+  (`job-handoff.js`), never in the URL — a prompt is not a thing to leave in
+  history — and never in device storage (the page stores nothing).
+- **Not in an incognito chat**, whose words are kept nowhere; not on a
+  turn the harness opened — the record's own mark, sent to the page as
+  `harness` on the entry, so it does not depend on recognising the
+  sentence (a registered harness sentence folded into the owner's message
+  is already dropped from the bubble by the transcript reader); and not in a task's
+  conversation, whose opening turn is the harness's brief and whose
+  hand-off is *let it carry on without me*, or the card's *run in
+  background*. That holds however it was opened: the server says which
+  chats are a task's (`task_chat`), because the `task` record is absent
+  from one reopened from the drawer or after a restart. A line typed at a run to steer
+  it is not the request — `queued` while it is live, `steered` as the
+  transcript reads it back: the request is the message that opened the turn.
+
+**Not here:** running a chat request once in the background (a job that is
+off and *Run now* does it today); a note on the card's hand-off (the
+endpoint takes one; the way to say more is the conversation); *Run now*
+answering with what happened (its child refuses as silently as a task's
+did); the detached run surviving a restart of `mecha-serve` (the unit's
+`KillMode=mixed` still ends it — the open design call from #938, now behind
+one function, `spawn_announced`, and its sibling `spawn_detached_note`).

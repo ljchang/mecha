@@ -5541,7 +5541,7 @@ the whole shape — the seed is the front of a prefix every turn re-sends, so
 pasted context is paid for on all of them and a sentence is paid once.
 
 **A delegated run is a conversation, and the two postures differ in exactly
-one thing.** `ask mecha` opens the task's own chat session in `mecha serve`
+one thing.** The card's *chat* button (*ask mecha* until #940) opens the task's own chat session in `mecha serve`
 (D2: *the run is a conversation from the start*) — the ordinary chat surface,
 so voice, uploads, the todo panel, approval cards and steering-by-typing come
 free rather than being rebuilt. The model speaks first, and **nothing on the
@@ -5553,6 +5553,29 @@ capable — the loop runs unattended in serve just as long — the difference is
 child a question that *ends the run* and waits in the store. That is a fact
 about the owner, not about the run, which is why the button is worded as
 leaving rather than as launching.
+
+**The card's *run in background* is that crossing started from the board, and
+a detached start answers with what happened.** `board::task_work` carries on
+a conversation the owner has open in the chat and starts a fresh run for
+anything else: `--resume` opens with the hand-over's words, which are false
+over a transcript that is merely on disk, and the board names one after every
+run. It first releases every copy this process
+holds (`chat::release_for_task_run`) — by the task's key *and* by session id,
+because `#chat/<id>` after a restart resumes the same transcript under another
+key, and a copy left here would be a second writer. `mail::spawn_announced`
+then waits for the child's run marker to name the child's own pid, or for the
+child to exit, whose last line comes back as a 409: a detached child's output
+went to `/dev/null`, so a run that refused at once (the model busy, no outbox
+route, a closed task) read on the page as one that had started. Its stderr
+goes to an unlinked file, never a pipe — the child outlives the request, and
+a pipe with no reader turns its next `eprintln!` into a panic mid-run. The
+file is for the start window only: once the start is decided nothing reads
+it, so it is emptied on a timer behind the child (`mail::tend`) rather than
+left to hold a whole run's tracing in memory. A hand-over that fails past its
+release — a run that refused, or one that could not be spawned — answers
+`released`, and the chat page leaves for the board instead of staying on a
+conversation this process no longer holds.
+(`ASSISTANT-FOLLOW-THROUGH-DESIGN.md` §Jobs from the web, step 3.)
 
 Four rules make it safe, each one a rule that had previously been enforced in
 only one place:

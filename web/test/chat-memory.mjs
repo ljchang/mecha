@@ -101,7 +101,7 @@ export function racePage(fetch, EventSource, connectInitially) {
   let key = $state('memory-test'), mode = 'read_only', auto = false;
   let running = $state(false), gone = $state(null), draft = 'preserved draft';
   let entries = [], partialRun = false, liveFrom = 0, doneSeq = 0;
-  let task, incognito = false, todo, taint, model, usage, error = null, grants = [];
+  let task, taskChat = false, incognito = false, todo, taint, model, usage, error = null, grants = [];
   let viewSignal = null, loadGen = 0, todoGen = 0, queue = [], queueSeq = 0;
   let attachments = [], drawer = false;
   const receivedInputs = new Set(), inputDelivery = new Map();

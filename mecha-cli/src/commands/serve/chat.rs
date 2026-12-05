@@ -1881,6 +1881,15 @@ pub enum Entry {
         /// back as one split its turn (review of #444).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         steered: bool,
+        /// The harness's turn, not the owner's: the message carries the
+        /// record's own mark (`Message::harness`). A registered harness
+        /// sentence is already dropped from the bubble below; this is the
+        /// one nobody registered, which would otherwise read as something
+        /// the owner asked — and be offered back to them as a job's prompt
+        /// (review of #940). Fail-closed the same way the mark is: a
+        /// message that keeps it is nobody's request.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        harness: bool,
     },
     Assistant {
         text: String,
@@ -2254,11 +2263,13 @@ pub(super) fn transcript_entries_with(
                     entries.push(Entry::User {
                         text: wake,
                         steered: false,
+                        harness: true,
                     });
                 }
                 if !text.is_empty() {
                     entries.push(Entry::User {
                         text,
+                        harness: message.harness,
                         steered: results,
                     });
                 }
@@ -2489,35 +2500,125 @@ pub(super) async fn release_task_conversation(
         .clone();
     let key = task_key(task_id);
     let mut sessions = chat.sessions.lock().await;
-    let ws = sessions
-        .get(&key)
-        .and_then(ChatSlot::ordinary)
-        .ok_or_else(|| anyhow::anyhow!("no open conversation for {task_id}"))?;
+    if sessions.get(&key).and_then(ChatSlot::ordinary).is_none() {
+        anyhow::bail!("no open conversation for {task_id}");
+    }
+    if let Some(why) = held_busy(&chat, &sessions, &key) {
+        anyhow::bail!("{why}, then hand it over");
+    }
+    release_locked(&chat, &mut sessions, &key)
+        .ok_or_else(|| anyhow::anyhow!("no open conversation for {task_id}"))
+}
+
+/// Whether this conversation is a board task's, however it was opened.
+///
+/// Either signal marks one: `withheld` is the broader (a resumed delegation
+/// keeps it with `task: None` — from the drawer, after a restart, after a
+/// release), and `task` is the belt for a session created before its init
+/// was applied. Not an incognito chat, whose `withheld` is the complement of
+/// an allowlist and names `kg_task_update` whenever the graph registers it
+/// bare (review of #321). The turn's posture reads it, and so does the page:
+/// `task` alone is absent in exactly the case a guard is for (review of #940).
+fn is_task_chat(ws: &WebSession) -> bool {
+    ws.task.is_some()
+        || (ws.session.room().is_none() && ws.withheld.iter().any(|t| t == "kg_task_update"))
+}
+
+/// Why a conversation this process holds cannot be given up right now. The
+/// caller says what to do after — *hand it over*, or *run it* — because the
+/// same refusal is read on the chat's button and on the card's.
+fn held_busy(
+    chat: &ChatState,
+    sessions: &HashMap<String, ChatSlot>,
+    key: &str,
+) -> Option<&'static str> {
+    let ws = sessions.get(key).and_then(ChatSlot::ordinary)?;
     if ws.live.is_some() {
         // Not a race to win: the loop owns the message list right now, and a
         // hand-over mid-turn would take a transcript out from under it.
-        anyhow::bail!(
-            "it is working right now — let it finish, or stop it first, then hand it over"
-        );
+        return Some("it is working right now — let it finish, or stop it first");
     }
     // Nor while a picture it asked for is still being drawn: the result
     // lands in this process's copy, which the hand-over gives up, and a
     // reopen would settle it as never made (review of #583).
-    if !chat.jobs.queue.pending_tools(&key).is_empty() {
-        anyhow::bail!(
-            "a picture or other background work is being made in it right now — let it finish, or stop it first, then hand it over"
+    if !chat.jobs.queue.pending_tools(key).is_empty() {
+        return Some(
+            "a picture or other background work is being made in it right now — let it finish, or stop it first",
         );
     }
-    let id = ws.session.id().to_string();
-    sessions.remove(&key).and_then(ChatSlot::into_ordinary);
+    None
+}
+
+/// Drop one held conversation out of the map, with everything keyed to it,
+/// and name the session it was. The caller has asked [`held_busy`] first.
+fn release_locked(
+    chat: &ChatState,
+    sessions: &mut HashMap<String, ChatSlot>,
+    key: &str,
+) -> Option<String> {
+    let id = sessions
+        .get(key)
+        .and_then(ChatSlot::ordinary)?
+        .session
+        .id()
+        .to_string();
+    sessions.remove(key).and_then(ChatSlot::into_ordinary);
     #[cfg(feature = "memory-prototype")]
     if let Some(memory) = &chat.ordinary_memory {
-        memory.detach(&id, &key);
+        memory.detach(&id, key);
     }
     if let Ok(mut routes) = chat.routes.lock() {
-        routes.remove(&key);
+        routes.remove(key);
     }
-    Ok(id)
+    Some(id)
+}
+
+/// Give up every copy this process holds of a task's conversation, and name
+/// the one the owner had open — the conversation a run started from the
+/// card carries on, as its only writer.
+///
+/// **By the task's key and by the session the board names**, because one
+/// conversation can sit in the map under either: the card's *chat* holds it under
+/// the task's key, and `#chat/<id>` after a restart of this process resumes
+/// the same transcript under another. Releasing by the task's key alone
+/// would leave that second copy here, appending the owner's next message to
+/// a transcript a child is writing.
+///
+/// All or none: every copy is asked whether it is busy before any is
+/// dropped. Answers with the session that was open: the one under the
+/// task's own key, else the recorded one where a copy of it was held.
+/// `None` is "nothing was open here" — which is what makes the run a fresh
+/// one, never a transcript on disk. A process with no chat agent holds
+/// nothing.
+pub(super) async fn release_for_task_run(
+    state: &super::WebState,
+    task_id: &str,
+    recorded: Option<&str>,
+) -> anyhow::Result<Option<String>> {
+    let Some(chat) = state.chat.as_ref().map(Arc::clone) else {
+        return Ok(None);
+    };
+    let own = task_key(task_id);
+    let mut sessions = chat.sessions.lock().await;
+    let keys: Vec<String> = sessions
+        .iter()
+        .filter_map(|(key, slot)| slot.ordinary().map(|ws| (key, ws)))
+        .filter(|(key, ws)| **key == own || recorded.is_some_and(|id| ws.session.id() == id))
+        .map(|(key, _)| key.clone())
+        .collect();
+    if let Some(why) = keys.iter().find_map(|k| held_busy(&chat, &sessions, k)) {
+        anyhow::bail!("its conversation is open in the chat, and {why}, then run it");
+    }
+    let (mut under_its_key, mut by_record) = (None, None);
+    for key in &keys {
+        let id = release_locked(&chat, &mut sessions, key);
+        if *key == own {
+            under_its_key = id;
+        } else {
+            by_record = id;
+        }
+    }
+    Ok(under_its_key.or(by_record))
 }
 
 /// A task's conversation key: stable, so tapping twice reaches one
@@ -3046,6 +3147,9 @@ pub async fn transcript(
         // absent for an ordinary chat, which the page renders as it always
         // did.
         "task": ws.task,
+        // Whether it is a task's conversation at all — true where `task` is
+        // absent too: one resumed from the drawer or after a restart.
+        "task_chat": is_task_chat(ws),
         "questions": ws.questions.cards(),
         "held_by_run": ws.conversation.is_none(),
         // The owner's messages not yet read by any run, in the order they
@@ -4289,9 +4393,7 @@ fn begin_turn(
         // it bare — a proxy that read every incognito chat as a task chat
         // (found on review of #321).
         run_posture: Some(web_posture(
-            ws.task.is_some()
-                || (ws.session.room().is_none()
-                    && ws.withheld.iter().any(|t| t == "kg_task_update")),
+            is_task_chat(ws),
             opts.approve_all,
             *ws.mode.lock().unwrap_or_else(|e| e.into_inner()),
             // A woken follow-up has nobody in the conversation: its posture
@@ -7561,7 +7663,7 @@ mod wire_tests {
         let users: Vec<(String, bool)> = transcript_entries(&messages)
             .into_iter()
             .filter_map(|e| match e {
-                Entry::User { text, steered } => Some((text, steered)),
+                Entry::User { text, steered, .. } => Some((text, steered)),
                 _ => None,
             })
             .collect();
@@ -7625,6 +7727,7 @@ mod wire_tests {
                 Entry::User {
                     text: "hi".into(),
                     steered: false,
+                    harness: false,
                 },
                 Entry::Assistant {
                     text: "looking".into()
@@ -7721,6 +7824,7 @@ mod wire_tests {
             vec![Entry::User {
                 text: "book the room".into(),
                 steered: false,
+                harness: false,
             }]
         );
     }
@@ -7754,6 +7858,7 @@ mod wire_tests {
             vec![Entry::User {
                 text: "what's on today?".into(),
                 steered: false,
+                harness: false,
             }]
         );
     }
@@ -7790,6 +7895,7 @@ mod wire_tests {
             Some(&Entry::User {
                 text: "what did the retrieval-practice page say?".into(),
                 steered: false,
+                harness: false,
             })
         );
     }
@@ -8212,6 +8318,25 @@ impl mecha_core::provider::Provider for Answers {
             malformed_tool_args: 0,
         })
     }
+}
+
+/// Open a conversation under `key`, as the page's first request does, and
+/// name its session.
+#[cfg(test)]
+pub(super) async fn test_open_session(chat: &Arc<ChatState>, key: &str) -> String {
+    let bound = chat.follower.current();
+    let mut sessions = chat.sessions.lock().await;
+    ensure_session(chat, &bound, &mut sessions, key)
+        .unwrap()
+        .session
+        .id()
+        .to_string()
+}
+
+/// Whether this process holds a conversation under `key`.
+#[cfg(test)]
+pub(super) async fn test_holds(chat: &ChatState, key: &str) -> bool {
+    chat.sessions.lock().await.contains_key(key)
 }
 
 /// Drop `key` from the map, as a `serve` restart or a handover leaves it.
@@ -11602,5 +11727,230 @@ mod wake_tests {
         assert!(door.contains("q.resume == mecha_core::questions::Resume::Chat"));
         assert!(door.contains("\"--unattended\".into()"));
         assert!(door.contains("spawn_detached_note("));
+    }
+}
+
+#[cfg(test)]
+mod harness_turn_wire_tests {
+    use super::*;
+
+    fn asked(entries: &[Entry]) -> Vec<(String, bool)> {
+        entries
+            .iter()
+            .filter_map(|e| match e {
+                Entry::User { text, harness, .. } => Some((text.clone(), *harness)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// What the page may offer back to the owner as *their request* is the
+    /// owner's words and nothing the harness wrote. A registered harness
+    /// sentence is dropped from the bubble whether it was folded into the
+    /// owner's message or stands alone, and a harness-marked message that
+    /// says something nobody registered arrives marked.
+    #[test]
+    fn a_harness_sentence_is_never_read_back_as_the_owners_request() {
+        let reference = format!("{} it is Friday.", mecha_core::date_context::REFERENCE_STEM);
+        // Folded: the owner's block, then the harness's, in one message.
+        let mut folded = vec![Message::user("book the room for Friday")];
+        mecha_core::agent::append_user_text(&mut folded, reference.clone());
+        assert_eq!(folded.len(), 1, "the reference did not fold");
+        assert_eq!(
+            asked(&transcript_entries(&folded)),
+            [("book the room for Friday".to_string(), false)]
+        );
+
+        // Standing alone after a reply: no bubble at all.
+        let alone = vec![
+            Message::user("book the room for Friday"),
+            Message::assistant(vec![Block::text("Looking.")]),
+            Message::user(reference),
+            Message::assistant(vec![Block::text("Booked.")]),
+        ];
+        assert_eq!(
+            asked(&transcript_entries(&alone)),
+            [("book the room for Friday".to_string(), false)]
+        );
+
+        // A harness turn in words no list knows: shown, and marked.
+        let mut brief = Message::user("Here is a task from the board to talk through.");
+        brief.harness = true;
+        assert_eq!(
+            asked(&transcript_entries(&[brief])),
+            [(
+                "Here is a task from the board to talk through.".to_string(),
+                true
+            )]
+        );
+        let wire = serde_json::to_value(transcript_entries(&[Message::user("hello")])).unwrap();
+        assert!(wire[0].get("harness").is_none(), "{wire}");
+    }
+}
+
+#[cfg(test)]
+mod task_chat_wire_tests {
+    use super::*;
+
+    fn on_disk(chat: &ChatState, home: &std::path::Path, title: Option<&str>) -> String {
+        let workspace = home.join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+        Session::create(
+            chat.sessions_dir(),
+            SessionMeta {
+                id: Session::new_id(),
+                created_at: chrono::Utc::now(),
+                provider: "local".into(),
+                model: "test".into(),
+                workspace,
+                title: title.map(str::to_string),
+                kind: Some(mecha_core::session::SessionKind::Test),
+            },
+        )
+        .unwrap()
+        .meta
+        .id
+    }
+
+    async fn state_of(state: &super::super::WebState, key: &str) -> serde_json::Value {
+        let response = transcript(
+            axum::extract::State(state.clone()),
+            axum::extract::Path(key.to_string()),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 22)
+            .await
+            .unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    /// A task's transcript reopened from the drawer, or after a restart or a
+    /// release, carries no `task` record — and is still a task's
+    /// conversation, which the page has to be told (*Schedule* is not
+    /// offered there, and its opening turn is the harness's brief).
+    #[tokio::test]
+    async fn a_resumed_task_conversation_says_it_is_one() {
+        let home = crate::testenv::HomeGuard::new("task-chat-wire");
+        let chat = test_chat();
+        let about_a_task = on_disk(&chat, &home.dir, Some("task: Book the room"));
+        let ordinary = on_disk(&chat, &home.dir, Some("chat: the room"));
+        let (task_key, plain_key) = {
+            let mut sessions = chat.sessions.lock().await;
+            (
+                resume_locked(&chat, &mut sessions, &about_a_task, false, true).unwrap(),
+                resume_locked(&chat, &mut sessions, &ordinary, false, true).unwrap(),
+            )
+        };
+        let mut state = super::super::tests::test_state();
+        state.chat = Some(Arc::clone(&chat));
+
+        let said = state_of(&state, &task_key).await;
+        assert!(said["task"].is_null(), "{}", said["task"]);
+        assert_eq!(said["task_chat"], true);
+        assert_eq!(state_of(&state, &plain_key).await["task_chat"], false);
+    }
+}
+
+#[cfg(test)]
+mod task_run_release_tests {
+    use super::*;
+
+    const TASK: &str = "task-1a2b3c4d";
+
+    fn state_holding(chat: &Arc<ChatState>) -> super::super::WebState {
+        let mut state = super::super::tests::test_state();
+        state.chat = Some(Arc::clone(chat));
+        state
+    }
+
+    async fn open(chat: &Arc<ChatState>, key: &str) -> String {
+        test_open_session(chat, key).await
+    }
+
+    async fn held(chat: &ChatState) -> Vec<String> {
+        let mut keys: Vec<String> = chat.sessions.lock().await.keys().cloned().collect();
+        keys.sort();
+        keys
+    }
+
+    /// A task with no conversation here releases nothing, and a process with
+    /// no chat agent holds nothing to release.
+    #[tokio::test]
+    async fn nothing_held_is_nothing_released() {
+        let chat = test_chat();
+        open(&chat, "elsewhere").await;
+        let state = state_holding(&chat);
+        assert_eq!(
+            release_for_task_run(&state, TASK, None).await.unwrap(),
+            None
+        );
+        assert_eq!(held(&chat).await, ["elsewhere"]);
+
+        let none = super::super::tests::test_state();
+        assert_eq!(
+            release_for_task_run(&none, TASK, Some("s")).await.unwrap(),
+            None
+        );
+    }
+
+    /// The copy under the task's own key is released and named — the
+    /// conversation to carry on when the board names none.
+    #[tokio::test]
+    async fn the_tasks_own_conversation_is_released_and_named() {
+        let chat = test_chat();
+        let planned = open(&chat, &task_key(TASK)).await;
+        open(&chat, "elsewhere").await;
+        let state = state_holding(&chat);
+        assert_eq!(
+            release_for_task_run(&state, TASK, None).await.unwrap(),
+            Some(planned)
+        );
+        assert_eq!(held(&chat).await, ["elsewhere"]);
+    }
+
+    /// The session the board names is released under whatever key holds it:
+    /// `#chat/<id>` resumes a task's transcript under a key that is not the
+    /// task's, and a run continuing it must not share it with this process.
+    #[tokio::test]
+    async fn the_recorded_session_is_released_under_any_key() {
+        let chat = test_chat();
+        let recorded = open(&chat, "resumed").await;
+        open(&chat, "elsewhere").await;
+        let state = state_holding(&chat);
+        // Open here under another key: it is still the conversation the
+        // owner had open, and so the one a run carries on.
+        assert_eq!(
+            release_for_task_run(&state, TASK, Some(&recorded))
+                .await
+                .unwrap(),
+            Some(recorded)
+        );
+        assert_eq!(held(&chat).await, ["elsewhere"]);
+    }
+
+    /// All or none: one busy copy refuses the release, and the idle copy is
+    /// still held afterwards.
+    #[tokio::test]
+    async fn a_busy_copy_refuses_and_releases_nothing() {
+        let chat = test_chat();
+        let own = task_key(TASK);
+        open(&chat, &own).await;
+        let recorded = open(&chat, "resumed").await;
+        let drawing = test_job_out(&chat, "resumed");
+        let state = state_holding(&chat);
+        let refused = release_for_task_run(&state, TASK, Some(&recorded))
+            .await
+            .expect_err("a conversation with work still out was released");
+        assert!(format!("{refused}").contains("let it finish"), "{refused}");
+        assert_eq!(held(&chat).await, ["resumed".to_string(), own.clone()]);
+        // The chat's own hand-over makes the same refusal, in the same words.
+        open(&chat, "t-busy0000").await;
+        let _also = test_job_out_as(&chat, "t-busy0000", "c2");
+        let refused = release_task_conversation(&state, "task-busy0000")
+            .await
+            .expect_err("handed over with a picture still being drawn");
+        assert!(format!("{refused}").contains("let it finish"), "{refused}");
+        drawing.cancel();
     }
 }
