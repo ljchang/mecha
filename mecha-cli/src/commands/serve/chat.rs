@@ -1954,6 +1954,16 @@ pub(super) fn result_preview(content: &str) -> String {
 /// harness plumbing, not their words, so display strips it — keyed on the
 /// constant, with a paragraph-cut fallback for transcripts recorded under
 /// an earlier revision of the block. Display only: the record keeps it.
+/// Whether a text block is what a task run was told as it took a
+/// conversation over: the hand-over's seed or the pick-up's
+/// (`commands::tasks`). The harness's voice, registered as one, and the one
+/// such voice the page still shows — as the harness's turn.
+fn is_continuing_seed(text: &str) -> bool {
+    let text = text.trim_start();
+    text.starts_with(mecha_core::agent::HANDOVER_STEM)
+        || text.starts_with(mecha_core::agent::PICK_UP_STEM)
+}
+
 fn strip_voice_preamble(text: &str) -> &str {
     let known = [
         crate::voice::VOICE_BLOCK,
@@ -2166,6 +2176,8 @@ pub(super) fn transcript_entries_with(
                 // message holds, so a steer folded onto it keeps the owner's
                 // bubble (review of #897).
                 let mut wake: Option<String> = None;
+                // A task run's continuing seeds, shown the same way.
+                let mut seeds: Vec<String> = Vec::new();
                 // A picture beside tool results is one a tool put in front
                 // of the model (`ToolOutput::image`, from `image_view`). The
                 // page draws it under that tool's row, from the result's
@@ -2212,6 +2224,14 @@ pub(super) fn transcript_entries_with(
                             if t.trim_start().starts_with(mecha_core::followup::WAKE_STEM) =>
                         {
                             wake = Some(t.trim_start().to_string());
+                        }
+                        // And a task run's continuing seed — the hand-over,
+                        // the pick-up — which is the only mark in the
+                        // conversation of where the owner stopped watching.
+                        // Shown as the harness's turn, never in the owner's
+                        // bubble (review of #945).
+                        Block::Text { text: t } if is_continuing_seed(t) => {
+                            seeds.push(t.trim().to_string());
                         }
                         Block::Text { text: t } if mecha_core::title::is_derived(t) => {}
                         Block::Text { text: t } => {
@@ -2262,6 +2282,13 @@ pub(super) fn transcript_entries_with(
                 if let Some(wake) = wake {
                     entries.push(Entry::User {
                         text: wake,
+                        steered: false,
+                        harness: true,
+                    });
+                }
+                for seed in seeds {
+                    entries.push(Entry::User {
+                        text: seed,
                         steered: false,
                         harness: true,
                     });
@@ -10967,6 +10994,37 @@ mod wake_tests {
             ),
             "{entries:?}"
         );
+    }
+
+    /// A task run's continuing seed reaches the reopened page as the
+    /// harness's turn, and the owner's note beside it as the owner's: the
+    /// seed is a registered voice now, and dropped like the others the
+    /// conversation would show nothing of where it was handed over.
+    #[test]
+    fn a_continuing_seed_is_the_harness_s_turn_and_its_note_the_owner_s() {
+        for stem in [
+            mecha_core::agent::HANDOVER_STEM,
+            mecha_core::agent::PICK_UP_STEM,
+        ] {
+            let mut m = Message::user(format!("{stem} Carry on.\n\n- Nobody is at a keyboard.\n"));
+            m.content.push(mecha_core::message::Block::Text {
+                text: "The owner adds: only the first two".into(),
+            });
+            let entries = transcript_entries(&[m]);
+            let users: Vec<(&String, bool)> = entries
+                .iter()
+                .filter_map(|e| match e {
+                    Entry::User { text, harness, .. } => Some((text, *harness)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(users.len(), 2, "{entries:?}");
+            assert!(users[0].0.starts_with(stem) && users[0].1, "{entries:?}");
+            assert_eq!(
+                users[1],
+                (&"The owner adds: only the first two".to_string(), false)
+            );
+        }
     }
 
     /// A steer folded onto a wake is two entries on reopen: the wake's note,

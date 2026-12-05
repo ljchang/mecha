@@ -5560,7 +5560,14 @@ the hand-over's words are false over a transcript that is merely on disk. A
 pick-up's seed is folded into a tail that was never answered rather than
 pushed beside it (`tasks::seed_the_run`: a stopped run can end on its tool
 results), and a transcript that cannot be continued starts a new conversation
-instead of refusing (`tasks::what_to_continue`). It first releases every copy this process
+instead of refusing (`tasks::what_to_continue`). Both continuing seeds are
+registered harness voices (`agent::HANDOVER_STEM`, `agent::PICK_UP_STEM`):
+they land where the miner reads a follow-up or a steer, and unregistered every
+hand-over was mined as the owner's intervention. The owner's `--note` rides
+beside the seed as a block of its own, so it stays theirs, and the web
+transcript shows the seed as the harness's turn. One consequence: a
+compaction no longer carries the seed verbatim as an owner's line — it is
+summarised with the rest of what the harness said. It first releases every copy this process
 holds (`chat::release_for_task_run`) — by the task's key *and* by session id,
 because `#chat/<id>` after a restart resumes the same transcript under another
 key, and a copy left here would be a second writer. **A copy found by the

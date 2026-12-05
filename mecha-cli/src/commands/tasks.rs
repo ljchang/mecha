@@ -3058,14 +3058,24 @@ async fn work(
     // paraphrase of it — the compaction lesson, arriving through a door where
     // nothing was even under pressure.
     let today = board["today"].as_str().unwrap_or_default();
-    let seed = if pick_up {
-        pick_up_prompt(&task, today, note, &reach)
+    // A continuing seed is the harness's voice and is registered as one
+    // (`agent::HANDOVER_STEM`, `agent::PICK_UP_STEM`), so the owner's note
+    // rides beside it as a block of its own: their words stay theirs to
+    // every reader that tells the two apart. The first seed of a new
+    // conversation is its head task, and carries its note inside as before.
+    let (seed, noted) = if pick_up {
+        (
+            pick_up_prompt(&task, today, note, &reach),
+            owners_note(note),
+        )
     } else if resume.is_some() {
-        handover_prompt(note)
+        (handover_prompt(), owners_note(note))
     } else {
-        work_prompt(&task, today, note, unattended, &reach)
+        (work_prompt(&task, today, note, unattended, &reach), None)
     };
-    let recorded = seed_the_run(&mut convo, &session, seed, pick_up)?;
+    // Both continuing seeds fold: a chat stopped mid-turn and then handed
+    // over ends on its tool results exactly as a stopped run does.
+    let recorded = seed_the_run(&mut convo, &session, seed, noted, resume.is_some())?;
 
     // Steering, for a run nobody is sitting in front of. The queue is the
     // same one the TUI's typed input goes into; only the door differs.
@@ -3421,16 +3431,16 @@ impl Reach {
 /// actually changes**, from a paragraph the owner reads in a second to a
 /// question that ends the run and waits for a morning. A run that did not
 /// know that would ask three times where it should have asked once.
-pub(crate) fn handover_prompt(note: Option<&str>) -> String {
-    let mut p = String::from(
-        "The owner has handed this over and left. Carry on from what you have both agreed \
+pub(crate) fn handover_prompt() -> String {
+    // Begins with the stem the loop knows as its own voice
+    // (`agent::HANDOVER_STEM`), or the miner reads this as the owner's.
+    let mut p = String::from(mecha_core::agent::HANDOVER_STEM);
+    p.push_str(
+        " Carry on from what you have both agreed \
          above — do not start again or re-plan it.\n\n\
          What is different now that they are gone:\n\n",
     );
     p.push_str(UNATTENDED_TERMS);
-    if let Some(note) = note {
-        p.push_str(&format!("\nThe owner adds: {note}\n"));
-    }
     p
 }
 
@@ -3473,8 +3483,12 @@ pub(crate) fn pick_up_prompt(
     note: Option<&str>,
     reach: &Reach,
 ) -> String {
-    let mut p = String::from(
-        "The owner has asked for this task to be worked on in the background again, and is \
+    let note = note.filter(|n| !n.trim().is_empty());
+    // Begins with the stem the loop knows as its own voice
+    // (`agent::PICK_UP_STEM`), or the miner reads this as the owner's.
+    let mut p = String::from(mecha_core::agent::PICK_UP_STEM);
+    p.push_str(
+        ", and is \
          not here. Everything above is what was already said and done about it — the record \
          of earlier work, not a request made just now. This message is the harness's, and \
          nothing new has been agreed since",
@@ -3497,10 +3511,15 @@ pub(crate) fn pick_up_prompt(
          What holds while nobody is watching:\n\n",
     );
     p.push_str(UNATTENDED_TERMS);
-    if let Some(note) = note {
-        p.push_str(&format!("\nThe owner adds: {note}\n"));
-    }
     p
+}
+
+/// The owner's note to a continuing run, as the block that rides beside the
+/// seed: their words under one line of the harness's, and nothing when they
+/// said nothing.
+fn owners_note(note: Option<&str>) -> Option<String> {
+    let note = note.map(str::trim).filter(|n| !n.is_empty())?;
+    Some(format!("The owner adds: {note}"))
 }
 
 /// Put a run's seed into its conversation, and return the snapshot
@@ -3520,16 +3539,21 @@ fn seed_the_run(
     convo: &mut mecha_core::agent::Conversation,
     session: &mecha_core::session::Session,
     seed: String,
+    owners_note: Option<String>,
     fold: bool,
 ) -> Result<Vec<mecha_core::message::Message>> {
     let before = convo.messages.clone();
     if fold {
         mecha_core::agent::append_user_text(&mut convo.messages, seed);
-        if convo.messages.len() == before.len() {
-            return Ok(before);
-        }
     } else {
         convo.push(mecha_core::message::Message::user(seed));
+    }
+    // After the seed, in the same message, as a block of its own.
+    if let Some(note) = owners_note {
+        mecha_core::agent::append_user_text(&mut convo.messages, note);
+    }
+    if convo.messages.len() == before.len() {
+        return Ok(before);
     }
     let pushed = convo.messages.last().cloned().expect("just pushed");
     session.append(&mecha_core::session::Record::Message(pushed))?;
@@ -4978,8 +5002,9 @@ mod tests {
     /// says is what it said.
     #[test]
     fn the_hand_over_still_says_what_it_said() {
-        let p = handover_prompt(None);
-        assert!(p.starts_with("The owner has handed this over and left."));
+        let p = handover_prompt();
+        assert!(p.starts_with("The owner has handed this over and left. Carry on from what"));
+        assert!(mecha_core::title::is_derived(&p), "the harness's voice");
         assert!(
             p.contains(
                 "What is different now that they are gone:\n\n- Nobody is at a keyboard. \
@@ -4991,8 +5016,15 @@ mod tests {
             p.ends_with("they are what you will be reading when you come back.\n"),
             "{p}"
         );
-        assert!(handover_prompt(Some("the short one"))
-            .ends_with("when you come back.\n\nThe owner adds: the short one\n"));
+        // The owner's note is theirs: a block of its own, not the seed's tail.
+        assert_eq!(
+            owners_note(Some(" the short one ")).as_deref(),
+            Some("The owner adds: the short one")
+        );
+        assert_eq!(owners_note(Some("  ")), None);
+        assert!(!mecha_core::title::is_derived(
+            "The owner adds: the short one"
+        ));
     }
 
     /// Said over a transcript nobody had open, the hand-over's words are an
@@ -5031,10 +5063,11 @@ mod tests {
             ),
             "{noted}"
         );
-        assert!(
-            noted.ends_with("\nThe owner adds: only the first two\n"),
-            "{noted}"
-        );
+        // The note's words are not in the seed: they ride beside it, theirs.
+        assert!(!noted.contains("only the first two"), "{noted}");
+        assert!(noted.ends_with(UNATTENDED_TERMS), "{noted}");
+        // Both the miner and the owner's bubble go by this.
+        assert!(mecha_core::title::is_derived(&p) && mecha_core::title::is_derived(&noted));
     }
 
     /// A pick-up that cannot continue the transcript starts a new
@@ -5098,7 +5131,8 @@ mod tests {
             convo.push(Message::assistant(vec![mecha_core::message::Block::text(
                 "Booked for Tuesday.",
             )]));
-            let snapshot = seed_the_run(&mut convo, &session, "carry on".into(), fold).unwrap();
+            let snapshot =
+                seed_the_run(&mut convo, &session, "carry on".into(), None, fold).unwrap();
             assert_eq!(convo.messages.len(), 3, "fold={fold}");
             assert_eq!(
                 snapshot.len(),
@@ -5125,7 +5159,8 @@ mod tests {
         )]));
         convo.push(Message::user("and tell the group"));
         let before = convo.messages.clone();
-        let snapshot = seed_the_run(&mut convo, &session, "pick it back up".into(), true).unwrap();
+        let snapshot =
+            seed_the_run(&mut convo, &session, "pick it back up".into(), None, true).unwrap();
         assert_eq!(convo.messages.len(), 3, "no second user message");
         assert!(convo
             .messages
@@ -5134,6 +5169,40 @@ mod tests {
         assert_ne!(convo.messages[2], before[2], "the seed is in the tail");
         assert_eq!(snapshot, before, "the snapshot is from before the fold");
         assert_eq!(message_records(&session), 0, "nothing appended by hand");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The owner's note rides beside a continuing seed as a block of its
+    /// own, in the same message: the seed is the harness's to every reader,
+    /// and the note is the only thing in that message the owner said.
+    #[test]
+    fn the_owners_note_stays_the_owners_beside_a_continuing_seed() {
+        use mecha_core::message::{Block, Message};
+        let (session, dir) = scratch_session();
+        let mut convo = mecha_core::agent::Conversation::new();
+        convo.push(Message::user("book the room"));
+        convo.push(Message::assistant(vec![Block::text("Booked for Tuesday.")]));
+        let snapshot = seed_the_run(
+            &mut convo,
+            &session,
+            handover_prompt(),
+            owners_note(Some("only the first two")),
+            true,
+        )
+        .unwrap();
+        assert_eq!(convo.messages.len(), 3, "one message, two blocks");
+        let seeded = &convo.messages[2];
+        assert_eq!(seeded.content.len(), 2);
+        assert_eq!(
+            mecha_core::agent::owner_text(seeded),
+            "The owner adds: only the first two"
+        );
+        // Written once, whole: the record holds the note as well.
+        assert_eq!(snapshot.len(), 3);
+        assert_eq!(message_records(&session), 1);
+        assert!(std::fs::read_to_string(&session.path)
+            .unwrap()
+            .contains("only the first two"));
         let _ = std::fs::remove_dir_all(dir);
     }
 }
