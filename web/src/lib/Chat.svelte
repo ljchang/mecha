@@ -877,6 +877,12 @@
     editing = null;
     pictureNote = null; // a path in the chat being left, as the modal's is
     incognito = false;
+    // The conversation being left is not the one arriving: its task header
+    // and *let it carry on without me* must not stay up, enabled, until the
+    // transcript read lands — a tap there handed over the task just left
+    // (review of #940).
+    task = null;
+    taskChat = false;
     gone = null;
     goneNote = null;
   }

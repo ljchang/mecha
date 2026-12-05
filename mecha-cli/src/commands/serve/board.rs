@@ -1498,6 +1498,27 @@ mod tests {
             .await;
     }
 
+    /// "Started" means *this* child's marker. Another run's marker for the
+    /// same task — a sibling, or this process's own — vouches for nothing:
+    /// the child that refused is still answered with its reason.
+    #[tokio::test]
+    async fn another_runs_marker_does_not_vouch_for_this_one() {
+        let _home = crate::testenv::HomeGuard::new("task-work-marker");
+        crate::commands::tasks::markers()
+            .unwrap()
+            .mark_running_for("task-1a2b3c4d", None, Some("s-someone-else"))
+            .unwrap();
+        let board = r#"{"today":"2026-01-05","items":[{"id":"task-1a2b3c4d","name":"Book the room","status":"next","session":null}]}"#;
+        let (fake, _argv) = stand_in(Some(board));
+        super::super::review::JSON_CHILD_EXE
+            .scope(fake, async {
+                let (status, said) = work("task-1a2b3c4d").await;
+                assert_eq!(status, axum::http::StatusCode::CONFLICT, "{said}");
+                assert_eq!(said, "the model is busy with 1 background run(s)\n");
+            })
+            .await;
+    }
+
     /// A conversation the owner has open is the one the run carries on —
     /// under the task's key, or under another key as the session the board
     /// names — and this process gives it up first.
