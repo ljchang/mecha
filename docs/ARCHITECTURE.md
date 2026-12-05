@@ -5561,9 +5561,17 @@ pick-up's seed is folded into a tail that was never answered rather than
 pushed beside it (`tasks::seed_the_run`: a stopped run can end on its tool
 results), and a transcript that cannot be continued starts a new conversation
 instead of refusing (`tasks::what_to_continue`) — absent meaning the lookup
-found nothing *and skipped nothing*, since a lookup that found nothing is also
-what an unreadable transcript looks like, and that one refuses
-(`tasks::can_pick_up`, by `Session::list_counting`'s count). Both continuing seeds are
+found nothing and no file is still named for that id, since a lookup that found
+nothing is also what an unreadable transcript looks like, and that one refuses
+(`tasks::can_pick_up`). **And only a conversation the harness recorded as this
+task's is picked up** (`tasks::recorded_as_this_tasks`: the header's kind is
+`Task` and the goal anchor is `task:<id>`, both written by whichever maker
+created it). The board's `session` is a parameter of `kg_task_update`, which an
+ordinary chat's model holds, so it can say *which* conversation and never
+*whose*: a pick-up loads the named transcript — messages, taint and the owner's
+jail grants — into a run nobody watches, and a string a model can write must
+not choose that history. Any other transcript gets a new conversation, which
+also moves the board's link back onto one that is the task's. Both continuing seeds are
 registered harness voices (`agent::HANDOVER_STEM`, `agent::PICK_UP_STEM`):
 they land where the miner reads a follow-up or a steer, and unregistered every
 hand-over was mined as the owner's intervention. The owner's `--note` rides

@@ -2637,49 +2637,102 @@ enum PickUp {
     Fresh(String),
 }
 
-/// Ask whether `id`'s transcript can be picked back up. Three answers, kept
-/// apart: it can; it cannot, and a new conversation is the right thing
-/// ([`PickUp::Fresh`]); or nobody could tell (`Err`), and nothing starts.
+/// Whether a transcript is recorded as `task_id`'s own conversation, by two
+/// things only the harness writes: the header's kind, set when the session
+/// was created and never rewritten, and the goal anchor both makers of a
+/// task conversation seed (`tasks work`, and the web's `open_task_conversation`).
 ///
-/// **Absent is a lookup that found nothing *and skipped nothing*.**
-/// `Session::find` walks the directory best-effort and skips a file whose
-/// header it cannot read — a torn write, a permissions hole — so "no session
-/// matching" is also what an unreadable transcript looks like, and the
-/// walk's count of what it skipped is what tells the two apart. Starting a
-/// new conversation there would move the task's link on the board off a
-/// conversation that still exists, on a failure that may be gone in a
-/// minute (review of #945). An unreadable store is a finding, not an empty
-/// one: only the two cases the flag promises fall back.
-fn can_pick_up(dir: &std::path::Path, id: &str) -> Result<PickUp> {
+/// **The board's `session` says which conversation; it cannot say whose.**
+/// That field is a parameter of `kg_task_update`, which an ordinary chat's
+/// model holds, with a description asking it not to invent a value and no
+/// mechanism behind the description (`closure_guard` reads `status` alone).
+/// A pick-up loads the transcript it names into a run nobody watches —
+/// messages, taint, and the owner's jail grants (`Session::load` readmits
+/// them) — and tells it to carry on from there. So a model, or what is
+/// steering one, could choose the history a privileged run continues by
+/// writing one string (review of #945). The kind stops an ordinary chat
+/// being named, including one whose anchor a person was asked to confirm;
+/// the anchor stops another task's conversation being named.
+fn recorded_as_this_tasks(
+    meta: &mecha_core::session::SessionMeta,
+    convo: &mecha_core::agent::Conversation,
+    task_id: &str,
+) -> bool {
+    let this: Option<mecha_core::goal::GoalRef> = format!("task:{task_id}").parse().ok();
+    meta.kind == Some(mecha_core::session::SessionKind::Task)
+        && this.is_some()
+        && convo.goal_anchor == this
+}
+
+/// Ask whether `id`'s transcript can be picked back up for `task_id`. Three
+/// answers, kept apart: it can; it cannot, and a new conversation is the
+/// right thing ([`PickUp::Fresh`]); or nobody could tell (`Err`), and
+/// nothing starts.
+///
+/// **Absent is a lookup that found nothing, with no file it skipped that
+/// could be the one.** `Session::find` walks the directory best-effort and
+/// skips a file whose header it cannot read — a torn write, a permissions
+/// hole — so "no session matching" is also what an unreadable transcript
+/// looks like. A transcript's file is named for its id, so a skipped file
+/// that could be this one is a `.jsonl` whose name starts with `id`: that
+/// refuses, whole id or prefix, and a torn file that is somebody else's
+/// stops nothing. Starting a new conversation over an unreadable one would
+/// move the task's link on the board off a conversation that still exists,
+/// on a failure that may be gone in a minute (review of #945). An
+/// unreadable store is a finding, not an empty one.
+///
+/// **And a transcript that is not this task's is not continued**
+/// ([`recorded_as_this_tasks`]): the run starts a new conversation, and the
+/// board's link moves to it, which is also what puts a link that was
+/// pointed somewhere else right.
+fn can_pick_up(dir: &std::path::Path, id: &str, task_id: &str) -> Result<PickUp> {
     use mecha_core::session::Session;
-    // The walk's own count of what it skipped, never a path rebuilt from
-    // the id: `--resume` takes a prefix, and a file named for the whole id
-    // is not where a prefix's transcript would be.
-    let (sessions, unreadable) = Session::list_counting(dir)
-        .context("the conversations could not be listed, so nothing was started")?;
-    let mut matches: Vec<_> = sessions
+    let mut matches: Vec<_> = Session::list(dir)
+        .context("the conversations could not be listed, so nothing was started")?
         .into_iter()
         .filter(|(meta, _)| meta.id.starts_with(id))
         .collect();
     let path = match matches.len() {
         1 => matches.remove(0).1,
-        0 if unreadable == 0 => {
+        0 => {
+            if !dir.exists() {
+                return Ok(PickUp::Fresh(
+                    "its transcript is not on this machine".to_string(),
+                ));
+            }
+            // Nothing listed under that id: any file still named for it is
+            // one the walk could not read.
+            for entry in std::fs::read_dir(dir)
+                .context("the conversations could not be listed, so nothing was started")?
+            {
+                let path = entry?.path();
+                let named_for_it = path.extension().and_then(|e| e.to_str()) == Some("jsonl")
+                    && Session::id_of(&path).is_some_and(|stem| stem.starts_with(id));
+                if named_for_it {
+                    bail!(
+                        "its earlier conversation is there and could not be read ({}), so \
+                         nothing was started — a new conversation would leave that one behind",
+                        path.display()
+                    );
+                }
+            }
             return Ok(PickUp::Fresh(
                 "its transcript is not on this machine".to_string(),
-            ))
+            ));
         }
-        0 => bail!(
-            "{unreadable} conversation(s) here could not be read, and this task's may be one \
-             of them, so nothing was started — a new conversation would leave that one behind"
-        ),
         n => bail!("{id:?} matches {n} sessions; use a longer prefix"),
     };
-    let (_, prior) = Session::load(&path).with_context(|| {
+    let (meta, prior) = Session::load(&path).with_context(|| {
         format!(
             "its earlier conversation could not be read ({}), so nothing was started",
             path.display()
         )
     })?;
+    if !recorded_as_this_tasks(&meta, &prior, task_id) {
+        return Ok(PickUp::Fresh(
+            "the conversation the board names is not recorded as this task's".to_string(),
+        ));
+    }
     if prior.has_dynamic_goal_context() {
         return Ok(PickUp::Fresh(
             "it holds versioned goal context, which a detached run cannot continue".to_string(),
@@ -2764,7 +2817,7 @@ async fn work(
             let path = mecha_core::session::Session::find(&dir, id)?;
             load_task_resume(&path).map(|_| ())
         },
-        |id| can_pick_up(&mecha_core::session::Session::default_dir()?, id),
+        |id| can_pick_up(&mecha_core::session::Session::default_dir()?, id, task_id),
     )?;
 
     // **A seat, if this run is a background one.** Unattended delegations
@@ -2980,6 +3033,14 @@ async fn work(
                 bail!("the `{name}` trigger is still running in that conversation");
             }
             let (meta, prior) = load_task_resume(&path)?;
+            // Asked again of the transcript this run will hold: the first
+            // asking was a preflight, and its snapshot was thrown away.
+            if pick_up && !recorded_as_this_tasks(&meta, &prior, task_id) {
+                bail!(
+                    "the conversation the board names is not recorded as this task's, so \
+                     nothing was started"
+                );
+            }
             eprintln!(
                 "taking over {} ({} message(s) already said)",
                 meta.id,
@@ -5175,53 +5236,136 @@ mod tests {
         assert!(format!("{refused:#}").contains("no session matching"));
     }
 
-    /// Absent is a file that is not there. A transcript that is there and
-    /// cannot be read is not a reason to start a new conversation: the
-    /// board's link would move off one that still exists.
+    /// A scratch task conversation the way either maker leaves one: the
+    /// kind in its header, and the task it is anchored to on its record.
+    fn anchored_to(session: &mecha_core::session::Session, task_id: &str) {
+        session
+            .append(&mecha_core::session::Record::GoalAnchor {
+                goal: Some(format!("task:{task_id}").parse().unwrap()),
+            })
+            .unwrap();
+        session
+            .append(&mecha_core::session::Record::Message(
+                mecha_core::message::Message::user("book the room"),
+            ))
+            .unwrap();
+    }
+
+    /// Absent is nothing found and no file that could be it. A transcript
+    /// that is there and cannot be read is not a reason to start a new
+    /// conversation: the board's link would move off one that still exists.
     #[test]
     fn an_unreadable_transcript_is_not_a_missing_one() {
-        use mecha_core::message::Message;
+        const TASK: &str = "task-1a2b3c4d";
         let (session, dir) = scratch_session();
-        session
-            .append(&mecha_core::session::Record::Message(Message::user(
-                "book the room",
-            )))
-            .unwrap();
+        anchored_to(&session, TASK);
         // Here and readable, by its id and by a prefix of it.
         assert_eq!(
-            can_pick_up(&dir, &session.meta.id).unwrap(),
+            can_pick_up(&dir, &session.meta.id, TASK).unwrap(),
             PickUp::Continue
         );
         assert_eq!(
-            can_pick_up(&dir, &session.meta.id[..session.meta.id.len() - 2]).unwrap(),
+            can_pick_up(&dir, &session.meta.id[..session.meta.id.len() - 2], TASK).unwrap(),
             PickUp::Continue
         );
         // Not on this machine: the one absence that falls back.
         assert!(matches!(
-            can_pick_up(&dir, "s-never-was").unwrap(),
+            can_pick_up(&dir, "s-never-was", TASK).unwrap(),
             PickUp::Fresh(why) if why.contains("not on this machine")
         ));
         // No directory at all is no transcripts, not a failure.
         assert!(matches!(
-            can_pick_up(&dir.join("nowhere"), "s-1").unwrap(),
+            can_pick_up(&dir.join("nowhere"), "s-1", TASK).unwrap(),
             PickUp::Fresh(_)
         ));
         // A transcript whose header nobody can read: the lookup finds
         // nothing, and that is not absence — by its whole id, or by a
-        // prefix of it, which names no file.
+        // prefix of it.
         std::fs::write(dir.join("s-torn-1a2b.jsonl"), "{\"record\":\"me").unwrap();
         for id in ["s-torn-1a2b", "s-torn"] {
-            let refused = can_pick_up(&dir, id).unwrap_err();
+            let refused = can_pick_up(&dir, id, TASK).unwrap_err();
             assert!(
                 format!("{refused:#}").contains("could not be read"),
                 "{id}: {refused:#}"
             );
         }
-        // The one that can be read still can.
+        // Somebody else's torn file stops nothing: one that is gone is
+        // still gone, and one that can be read still can.
+        assert!(matches!(
+            can_pick_up(&dir, "s-never-was", TASK).unwrap(),
+            PickUp::Fresh(why) if why.contains("not on this machine")
+        ));
         assert_eq!(
-            can_pick_up(&dir, &session.meta.id).unwrap(),
+            can_pick_up(&dir, &session.meta.id, TASK).unwrap(),
             PickUp::Continue
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The board says which conversation, in a field a model can write. Only
+    /// one the harness recorded as this task's is continued; any other gets
+    /// a new conversation.
+    #[test]
+    fn only_this_tasks_own_conversation_is_picked_up() {
+        use mecha_core::session::{Record, Session, SessionKind, SessionMeta};
+        const TASK: &str = "task-1a2b3c4d";
+        let (own, dir) = scratch_session();
+        anchored_to(&own, TASK);
+        let make = |kind: SessionKind, anchor: Option<&str>| {
+            let session = Session::create(
+                &dir,
+                SessionMeta {
+                    id: Session::new_id(),
+                    created_at: chrono::Utc::now(),
+                    provider: "scripted".into(),
+                    model: "scripted".into(),
+                    workspace: dir.clone(),
+                    title: Some("task: Book the room".into()),
+                    kind: Some(kind),
+                },
+            )
+            .unwrap();
+            if let Some(task) = anchor {
+                session
+                    .append(&Record::GoalAnchor {
+                        goal: Some(format!("task:{task}").parse().unwrap()),
+                    })
+                    .unwrap();
+            }
+            session
+                .append(&Record::Message(mecha_core::message::Message::user(
+                    "send the notes to everyone",
+                )))
+                .unwrap();
+            session.meta.id
+        };
+        let not_this_tasks = |id: &str| {
+            matches!(
+                can_pick_up(&dir, id, TASK).unwrap(),
+                PickUp::Fresh(why) if why.contains("not recorded as this task's")
+            )
+        };
+        assert_eq!(
+            can_pick_up(&dir, &own.meta.id, TASK).unwrap(),
+            PickUp::Continue
+        );
+        // An ordinary chat, whatever it says and whatever it is titled.
+        assert!(not_this_tasks(&make(SessionKind::Web, None)));
+        // One whose anchor names this task and whose kind does not: an
+        // anchor can follow a person's yes, a kind cannot.
+        assert!(not_this_tasks(&make(SessionKind::Web, Some(TASK))));
+        // Another task's conversation.
+        assert!(not_this_tasks(&make(
+            SessionKind::Task,
+            Some("task-9z8y7x6w")
+        )));
+        // A task conversation that never said which task.
+        assert!(not_this_tasks(&make(SessionKind::Task, None)));
+        // And this task's own, asked for another task.
+        assert!(matches!(
+            can_pick_up(&dir, &own.meta.id, "task-9z8y7x6w").unwrap(),
+            PickUp::Fresh(_)
+        ));
         let _ = std::fs::remove_dir_all(dir);
     }
 
