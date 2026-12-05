@@ -582,8 +582,18 @@ has existed since the board's phase 4 and which the web had never called.
   it had started. The endpoint now waits, up to twenty seconds, for one of
   two facts: the child's run marker names the child's own pid — started —
   or the child has exited, and its last line is the reason, returned as a
-  409. Past the window it says it is still starting and where to look.
-  `/api/tasks/handover` answers the same way.
+  409. Past the window it says it is still starting and where to look. The
+  card words a refusal as *not running*, never *did not start*: the marker
+  vouches only for a live process, so a run that starts and ends between
+  two looks reads as refused, and the board is re-read either way.
+- **The chat's *let it carry on without me* answers the same way**, with one
+  more case. A release that is refused leaves the conversation with the
+  page, which stays and says why. A run that refuses *after* the release
+  (`released` in the answer) leaves a conversation this process no longer
+  holds: the page goes to the board carrying the reason, because typing
+  into a released chat would start a second, empty conversation under the
+  task's key, and the board still names the real one. A hand-over still
+  starting lands on Jobs → Running now with the server's words.
 - **Where the card went.** A started run moves its task to `waiting`, out
   of To do → Next, which is what the first detached *ask mecha* was faulted
   for. The page keeps a line naming the task with the way to Jobs → Running
@@ -618,7 +628,8 @@ it as the description.
   turn the harness opened (a follow-up's wake); and not in a task's
   conversation, whose opening turn is the harness's brief and whose
   hand-off is *let it carry on without me*. A line typed at a run to steer
-  it is not the request: the request is the message that opened the turn.
+  it is not the request — `queued` while it is live, `steered` as the
+  transcript reads it back: the request is the message that opened the turn.
 
 **Not here:** running a chat request once in the background (a job that is
 off and *Run now* does it today); a note on the card's hand-off (the

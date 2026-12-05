@@ -36,7 +36,7 @@ export function jobDraftFrom(request) {
  *
  * One per turn, on its last reply — a turn that called tools has several
  * replies and one request. The request is the message that opened the turn,
- * not a line typed at the run to steer it (`queued`), and never a turn the
+ * not a line typed at the run to steer it (`queued`, `steered`), and never a turn the
  * harness opened (a follow-up's wake). A turn still running has no last
  * reply yet.
  */
@@ -48,7 +48,9 @@ export function scheduleRequests(entries, running = false) {
     if (request && lastReply !== null) out.set(lastReply, request);
   };
   (entries ?? []).forEach((e, i) => {
-    if (e?.kind === 'user' && !e.queued) {
+    // A steer is `queued` while it is live and `steered` as the transcript
+    // reads it back (picture.js's pair, review of #444): neither opens a turn.
+    if (e?.kind === 'user' && !e.queued && !e.steered) {
       close();
       const text = typeof e.text === 'string' ? e.text.trim() : '';
       request = text && followUpWake(e.text) === null ? text : null;
@@ -70,4 +72,64 @@ export function handedLine(name, answer) {
   const what = name ? `“${name}”` : 'It';
   if (answer?.started === false) return `${what}: ${answer.note ?? 'still starting'}`;
   return `${what} is running in the background.`;
+}
+
+/** A refusal on the card it was asked of. "Not running" and no more: the
+ *  run either never started or started and ended at once, and the server
+ *  cannot always tell which (serve/mail.rs `spawn_watched`). */
+export function notRunningLine(why) {
+  return `Not running — ${why}`;
+}
+
+// A line the chat leaves for the board, for the one navigation: a hand-over
+// ends on the Tasks page, and what became of it has to arrive with it. Held
+// like the job draft above — in memory, once.
+let boardNote = null;
+
+/** Leave `{text, warn}` for the Tasks page's next opening. */
+export function offerBoardNote(note) {
+  boardNote = note;
+}
+
+/** The line left for the board, once. */
+export function takeBoardNote() {
+  const note = boardNote;
+  boardNote = null;
+  return note;
+}
+
+/**
+ * What a hand-over's answer means for the chat page that asked:
+ * `{stay}` with the reason when the conversation is still this page's (the
+ * release itself was refused), else `{go, note}` — the route to leave for
+ * and the line to leave on the board. `released` is the server saying the
+ * conversation was given up before the run refused: this page no longer
+ * holds it, so it must not stay on it.
+ */
+export function handoverOutcome(name, ok, body) {
+  const what = name ? `“${name}”` : 'It';
+  if (!ok) {
+    let said = null;
+    try {
+      said = JSON.parse(body);
+    } catch {
+      // Plain words: a refusal that released nothing.
+    }
+    if (said?.released) {
+      return {
+        go: 'tasks',
+        // The run's own sentence may end with a full stop; this one adds its own.
+        note: { warn: true, text: `${what} was not handed over — ${String(said.error ?? 'its run did not start').replace(/[.\s]+$/, '')}. Its conversation is on its card.` },
+      };
+    }
+    return { stay: (body ?? '').trim() || 'the hand-over was refused' };
+  }
+  let said = null;
+  try {
+    said = JSON.parse(body);
+  } catch {
+    // An older server's bare acknowledgement.
+  }
+  if (said?.started === false) return { go: 'tasks/background', note: { warn: false, text: handedLine(name, said) } };
+  return { go: 'tasks', note: null };
 }

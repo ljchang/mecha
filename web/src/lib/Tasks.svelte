@@ -11,7 +11,7 @@
   import { verbOf, isHeldRepeat } from './keymap.js';
   import { HOLD_MS } from './mail-queue.svelte.js';
   import { AGENT, CLOSED_STATUSES, QUIET_STOPS } from './background.js';
-  import { handedLine } from './job-handoff.js';
+  import { handedLine, notRunningLine, takeBoardNote } from './job-handoff.js';
   import Results from './Results.svelte';
   import { answeredChat, chatHref, resumesInChat } from './question-resume.js';
   // The GTD board, over `mecha tasks …` — which reaches the graph's own
@@ -685,6 +685,9 @@
   let starting = $state(null);
   let handed = $state(null);
   let handErr = $state({});
+  // What a chat's hand-over left for this page on its way here: still
+  // starting, or refused after its conversation was released.
+  let arrived = $state(takeBoardNote());
   async function runInBackground(t) {
     if (starting) return;
     starting = t.id;
@@ -701,7 +704,10 @@
       await load();
       watch();
     } catch (e) {
-      handErr[t.id] = `It did not start: ${e?.message ?? e}`;
+      handErr[t.id] = notRunningLine(e?.message ?? e);
+      // The board all the same: a run that started and ended at once has
+      // moved its card, and the refusal alone would leave it stale.
+      await load({ poll: true });
     } finally {
       starting = null;
     }
@@ -1114,6 +1120,13 @@
         <button class="undo" onclick={undoHeldTask}>Undo <kbd>z</kbd></button>
       </div>
     {:else if closureNote}<div class="noteline">{closureNote}</div>{/if}
+    {#if arrived}
+      <div class={arrived.warn ? 'warnline' : 'noteline holding'} role={arrived.warn ? 'alert' : 'status'}>
+        {#if arrived.warn}{@render hazardGlyph()}{/if}
+        <span class="grow">{arrived.text}</span>
+        <button class="undo" onclick={() => (arrived = null)} aria-label="dismiss">✕</button>
+      </div>
+    {/if}
     {#if handed}
       <!-- Where the card went: a started run moves its task to `waiting`,
            out of the view it was tapped in. -->
@@ -1239,6 +1252,8 @@
           cursor = i;
           selected = selected === t.id ? null : t.id;
           if (selected === t.id) loadPlan(t);
+          // A refusal is about the tap that got it: closing the card ends it.
+          else delete handErr[t.id];
         }}
       >
         <div class="name">{t.name}</div>

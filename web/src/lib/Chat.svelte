@@ -1,6 +1,6 @@
 <script>
   import { followUpWake } from './chat-wake.js';
-  import { jobDraftFrom, offerJobDraft, scheduleRequests } from './job-handoff.js';
+  import { handoverOutcome, jobDraftFrom, offerBoardNote, offerJobDraft, scheduleRequests } from './job-handoff.js';
   import { tick, untrack } from 'svelte';
   import { apiFetch as fetch } from './api.js';
   import { tameName, validName } from './library.js';
@@ -327,12 +327,18 @@
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ task: task.id }),
       });
-      if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
-      // The conversation is no longer this process's to append to, so the
-      // page must stop acting as though it were. The board is where it is
-      // watched from now.
+      // The server answers once the run has announced itself or refused
+      // (serve/board.rs `task_handover`). A release that was refused leaves
+      // the conversation here, and the page stays with the reason. Anything
+      // past the release — a run that started, one still starting, or one
+      // that refused — leaves a conversation this process no longer holds,
+      // so the page goes to the board, where it is watched from, taking
+      // what happened with it.
+      const out = handoverOutcome(task.name, res.ok, await res.text());
+      if (out.stay) throw new Error(out.stay);
+      if (out.note) offerBoardNote(out.note);
       handNote = 'handed over — it carries on from here';
-      location.hash = 'tasks';
+      location.hash = out.go;
     } catch (e) {
       handNote = String(e?.message ?? e);
     } finally {

@@ -404,19 +404,21 @@ pub async fn task_work(State(state): St, Json(body): Json<TaskWorkBody>) -> Resp
         return (StatusCode::NOT_FOUND, format!("no such task: {task}\n")).into_response();
     };
     let named = row["session"].as_str().filter(|id| !id.trim().is_empty());
-    let recorded = named.filter(|id| transcript_is_here(id));
     let planned = match super::chat::release_for_task_run(&state, task, named).await {
         Ok(planned) => planned,
         Err(e) => return (StatusCode::CONFLICT, format!("{e:#}\n")).into_response(),
     };
-    let carry_on = recorded.map(str::to_string).or(planned);
+    let sessions = mecha_core::session::Session::default_dir().ok();
+    let carry_on = conversation_to_carry_on(named, planned, |id| {
+        sessions
+            .as_deref()
+            .is_some_and(|dir| transcript_is_here(dir, id))
+    });
     let argv = work_argv(task, carry_on.as_deref(), body.note.as_deref(), false);
-    spawn_task_run(
-        task,
-        &argv,
+    super::mail::start_response(
+        spawn_task_run(task, &argv).await,
         "running in the background — Jobs → Running now follows it, and what it comes back with is on its card in Review → Results",
     )
-    .await
 }
 
 /// A task id this page may put on a command line and in a marker's file
@@ -425,14 +427,30 @@ fn task_id_ok(task: &str) -> bool {
     !task.is_empty() && !task.starts_with('-') && is_bare_path_component(task)
 }
 
-/// Whether a session the board names can be continued: an id that is not a
-/// path, whose transcript is still on disk. One that was swept is not an
-/// error — the task still gets a run, in a new conversation.
-fn transcript_is_here(session_id: &str) -> bool {
+/// Which conversation a task's run continues: the session the board names,
+/// when its transcript is still here; failing that, the one this process
+/// held under the task's key; and none — a fresh run — when there is neither.
+/// The record first, so a restart of this process changes nothing.
+fn conversation_to_carry_on(
+    named: Option<&str>,
+    planned: Option<String>,
+    here: impl Fn(&str) -> bool,
+) -> Option<String> {
+    named.filter(|id| here(id)).map(str::to_string).or(planned)
+}
+
+/// Whether a session the board names can be continued: an id that is one
+/// ordinary path segment and no flag — it reaches `--resume` — whose
+/// transcript is still on disk. One that was swept is not an error: the
+/// task still gets a run, in a new conversation.
+fn transcript_is_here(dir: &std::path::Path, session_id: &str) -> bool {
+    // By name first, as `run_summary` reads the same field: the board stores
+    // a full id and a transcript is `<id>.jsonl`, so the scan `find` makes
+    // of every header in the directory is only the fallback.
     is_bare_path_component(session_id)
-        && mecha_core::session::Session::default_dir()
-            .and_then(|dir| mecha_core::session::Session::find(&dir, session_id))
-            .is_ok()
+        && !session_id.starts_with('-')
+        && (dir.join(format!("{session_id}.jsonl")).is_file()
+            || mecha_core::session::Session::find(dir, session_id).is_ok())
 }
 
 /// The command line of a detached task run. `again` is the chat's hand-over,
@@ -460,22 +478,18 @@ fn work_argv(task: &str, carry_on: Option<&str>, note: Option<&str>, again: bool
     argv
 }
 
-/// Spawn a task run and answer once it has announced itself or refused: the
+/// Spawn a task run and wait until it has announced itself or refused: the
 /// run marker for this task, written by this child and no other.
-async fn spawn_task_run(task: &str, argv: &[String], note: &str) -> Response {
+async fn spawn_task_run(task: &str, argv: &[String]) -> std::io::Result<super::mail::Start> {
     let markers = crate::commands::tasks::markers();
     let task = task.to_string();
-    super::mail::spawn_announced(
-        argv,
-        move |pid| {
-            markers
-                .as_ref()
-                .ok()
-                .and_then(|m| m.peek(&task))
-                .is_some_and(|m| m.pid == pid)
-        },
-        note,
-    )
+    super::mail::spawn_announced(argv, move |pid| {
+        markers
+            .as_ref()
+            .ok()
+            .and_then(|m| m.peek(&task))
+            .is_some_and(|m| m.pid == pid)
+    })
     .await
 }
 
@@ -653,15 +667,24 @@ pub async fn task_handover(State(state): St, Json(body): Json<TaskHandoverBody>)
         Err(e) => return (StatusCode::CONFLICT, format!("{e:#}\n")).into_response(),
     };
     let argv = work_argv(&task, Some(&session), body.note.as_deref(), true);
-    // Answered with what happened, like the card's run: a child that refuses
-    // after the release leaves a conversation nobody holds and no run, and
-    // the page must be able to say why.
-    spawn_task_run(
-        &task,
-        &argv,
-        "handed over — it carries on from here, and its questions will wait for you",
-    )
-    .await
+    // Answered with what happened, like the card's run. A child that refuses
+    // *after* the release leaves a conversation this process no longer holds
+    // and no run, and the chat page that asked is still open on it — where
+    // the next thing typed would start a second, empty conversation under
+    // the task's key. So that refusal is told apart from a release that was
+    // refused (`released`), and the page leaves for the board with the
+    // reason: the board still names the session, and *ask mecha* resumes it.
+    match spawn_task_run(&task, &argv).await {
+        Ok(super::mail::Start::Refused(why)) => (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({ "released": true, "error": why })),
+        )
+            .into_response(),
+        start => super::mail::start_response(
+            start,
+            "handed over — it carries on from here, and its questions will wait for you",
+        ),
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -1322,6 +1345,49 @@ mod tests {
         );
     }
 
+    /// The one decision the door newly makes: the board's conversation when
+    /// its transcript is here, else the one held under the task's key, else
+    /// a fresh run.
+    #[test]
+    fn a_task_is_carried_on_in_the_conversation_the_record_names() {
+        use super::{conversation_to_carry_on, transcript_is_here};
+        let dir = tmpdir("carry-on");
+        std::fs::write(dir.join("s-recorded.jsonl"), "{}\n").unwrap();
+        std::fs::write(dir.join("-flag.jsonl"), "{}\n").unwrap();
+        let here = |id: &str| transcript_is_here(&dir, id);
+
+        assert!(transcript_is_here(&dir, "s-recorded"));
+        for bad in ["s-swept", "../s-recorded", "-flag", ""] {
+            assert!(!transcript_is_here(&dir, bad), "{bad:?}");
+        }
+        // The record wins over what this process happened to hold.
+        assert_eq!(
+            conversation_to_carry_on(Some("s-recorded"), Some("s-held".into()), here),
+            Some("s-recorded".into())
+        );
+        // A swept transcript falls back to the held one, then to a new run.
+        assert_eq!(
+            conversation_to_carry_on(Some("s-swept"), Some("s-held".into()), here),
+            Some("s-held".into())
+        );
+        assert_eq!(conversation_to_carry_on(Some("s-swept"), None, here), None);
+        assert_eq!(conversation_to_carry_on(None, None, here), None);
+        // And it reaches the child as `--resume`.
+        let carried = conversation_to_carry_on(Some("s-recorded"), None, here);
+        assert_eq!(
+            super::work_argv("task-1a2b", carried.as_deref(), None, false),
+            [
+                "tasks",
+                "work",
+                "task-1a2b",
+                "--unattended",
+                "--resume",
+                "s-recorded"
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A task id reaches a command line and a marker's file name: one
     /// ordinary segment, and nothing a parser reads as a flag.
     #[test]
@@ -1419,6 +1485,59 @@ mod tests {
                     assert_eq!(status, axum::http::StatusCode::BAD_REQUEST, "{bad:?}");
                 }
                 assert!(!argv.exists(), "a refused request still ran something");
+            })
+            .await;
+    }
+
+    /// The chat's hand-over, refused by its run *after* the conversation was
+    /// released: told apart from a release that was refused, because the
+    /// page that asked no longer has a conversation to stay on.
+    #[tokio::test]
+    async fn a_hand_over_refused_after_its_release_says_it_was_released() {
+        let chat = super::super::chat::test_chat();
+        // `task_key`'s rule: the id's last eight alphanumerics.
+        let session = super::super::chat::test_open_session(&chat, "t-1a2b3c4d").await;
+        let mut state = super::super::tests::test_state();
+        state.chat = Some(std::sync::Arc::clone(&chat));
+        let (fake, argv) = stand_in(Some("{}"));
+        super::super::review::JSON_CHILD_EXE
+            .scope(fake, async {
+                let hand_over = |state: &super::super::WebState| {
+                    super::task_handover(
+                        axum::extract::State(state.clone()),
+                        axum::Json(super::TaskHandoverBody {
+                            task: "task-1a2b3c4d".into(),
+                            note: None,
+                        }),
+                    )
+                };
+                let response = hand_over(&state).await;
+                assert_eq!(response.status(), axum::http::StatusCode::CONFLICT);
+                let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+                    .await
+                    .unwrap();
+                let said: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(said["released"], true, "{said}");
+                assert_eq!(said["error"], "the model is busy with 1 background run(s)");
+                assert_eq!(
+                    std::fs::read_to_string(&argv).unwrap(),
+                    format!(
+                        "tasks\nwork\ntask-1a2b3c4d\n--unattended\n--again\n--resume\n{session}\n"
+                    )
+                );
+                assert!(!super::super::chat::test_holds(&chat, "t-1a2b3c4d").await);
+
+                // Asked again, there is nothing to release: plain words, and
+                // no `released`, so the page stays where it is.
+                std::fs::remove_file(&argv).unwrap();
+                let response = hand_over(&state).await;
+                assert_eq!(response.status(), axum::http::StatusCode::CONFLICT);
+                let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+                    .await
+                    .unwrap();
+                let said = String::from_utf8_lossy(&bytes).into_owned();
+                assert!(said.contains("no open conversation"), "{said}");
+                assert!(!argv.exists(), "a refused release still ran something");
             })
             .await;
     }

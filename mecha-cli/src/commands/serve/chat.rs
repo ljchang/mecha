@@ -8285,6 +8285,25 @@ impl mecha_core::provider::Provider for Answers {
     }
 }
 
+/// Open a conversation under `key`, as the page's first request does, and
+/// name its session.
+#[cfg(test)]
+pub(super) async fn test_open_session(chat: &Arc<ChatState>, key: &str) -> String {
+    let bound = chat.follower.current();
+    let mut sessions = chat.sessions.lock().await;
+    ensure_session(chat, &bound, &mut sessions, key)
+        .unwrap()
+        .session
+        .id()
+        .to_string()
+}
+
+/// Whether this process holds a conversation under `key`.
+#[cfg(test)]
+pub(super) async fn test_holds(chat: &ChatState, key: &str) -> bool {
+    chat.sessions.lock().await.contains_key(key)
+}
+
 /// Drop `key` from the map, as a `serve` restart or a handover leaves it.
 #[cfg(test)]
 pub(super) async fn test_forget_session(chat: &ChatState, key: &str) {
@@ -11688,15 +11707,8 @@ mod task_run_release_tests {
         state
     }
 
-    /// Open a conversation under `key` and name its session.
     async fn open(chat: &Arc<ChatState>, key: &str) -> String {
-        let bound = chat.follower.current();
-        let mut sessions = chat.sessions.lock().await;
-        ensure_session(chat, &bound, &mut sessions, key)
-            .unwrap()
-            .session
-            .id()
-            .to_string()
+        test_open_session(chat, key).await
     }
 
     async fn held(chat: &ChatState) -> Vec<String> {

@@ -1,5 +1,5 @@
 // Behaviour checks for the hand-off buttons' helpers (src/lib/job-handoff.js).
-import { offerJobDraft, takeJobDraft, jobDraftFrom, scheduleRequests, handedLine } from '../src/lib/job-handoff.js';
+import { offerJobDraft, takeJobDraft, jobDraftFrom, scheduleRequests, handedLine, notRunningLine, offerBoardNote, takeBoardNote, handoverOutcome } from '../src/lib/job-handoff.js';
 import { WAKE_STEM } from '../src/lib/chat-wake.js';
 
 let pass = 0;
@@ -34,6 +34,12 @@ const same = (map, pairs) => map.size === pairs.length && pairs.every(([i, text]
 {
   const entries = [user('summarise the thread'), said('Reading.'), user('shorter', { queued: true, delivery: 'delivered' }), said('Done, briefly.')];
   t('a steer is not the request', same(scheduleRequests(entries), [[3, 'summarise the thread']]));
+}
+// The same steer as a reload reads it: the server marks it `steered`, and
+// the page-local `queued` is gone (review of #940).
+{
+  const entries = [user('summarise the thread'), said('Reading.'), tool(), user('shorter', { steered: true }), said('Done, briefly.')];
+  t('a steer read back from the transcript is not the request', same(scheduleRequests(entries), [[4, 'summarise the thread']]));
 }
 // A message still waiting for its own turn opens no turn either.
 {
@@ -80,6 +86,33 @@ const same = (map, pairs) => map.size === pairs.length && pairs.every(([i, text]
   t('an older server that says only ok reads as started', handedLine('Book the room', { ok: true }) === '“Book the room” is running in the background.');
   t('still starting keeps the server\'s words', handedLine('Book the room', { started: false, note: 'still starting — look in Running now' }) === '“Book the room”: still starting — look in Running now');
   t('a nameless task still gets a line', handedLine('', { started: true }) === 'It is running in the background.');
+}
+
+// A refusal claims only what is known.
+t('a refusal says not running, with the reason', notRunningLine('the model is busy') === 'Not running — the model is busy');
+
+// The line the chat leaves for the board is handed over once.
+{
+  t('no line left is null', takeBoardNote() === null);
+  offerBoardNote({ text: 'x', warn: true });
+  t('the line arrives with the navigation', takeBoardNote()?.text === 'x');
+  t('and only once', takeBoardNote() === null);
+}
+
+// What a hand-over's answer means for the page that asked.
+{
+  const busy = handoverOutcome('Book the room', false, 'it is working right now — let it finish\n');
+  t('a refused release stays, with its reason', busy.stay === 'it is working right now — let it finish' && !busy.go);
+  const gone = handoverOutcome('Book the room', false, JSON.stringify({ released: true, error: 'the model is busy with 1 background run(s)' }));
+  t('a run refused after the release leaves for the board', gone.go === 'tasks' && !gone.stay);
+  t('and carries the reason there, as a warning', gone.note.warn === true && gone.note.text === '“Book the room” was not handed over — the model is busy with 1 background run(s). Its conversation is on its card.');
+  t('a reason that ends its own sentence is not given a second full stop', handoverOutcome('x', false, JSON.stringify({ released: true, error: 'try again when one ends.' })).note.text === '“x” was not handed over — try again when one ends. Its conversation is on its card.');
+  const ok = handoverOutcome('Book the room', true, JSON.stringify({ ok: true, started: true, note: 'handed over' }));
+  t('a started hand-over goes to the board with nothing to add', ok.go === 'tasks' && ok.note === null);
+  const slow = handoverOutcome('Book the room', true, JSON.stringify({ ok: true, started: false, note: 'still starting — look in Running now' }));
+  t('a still-starting hand-over goes to Running now with the server\'s words', slow.go === 'tasks/background' && slow.note.warn === false && slow.note.text.includes('still starting — look in Running now'));
+  t('an older bare acknowledgement reads as started', handoverOutcome('x', true, '').go === 'tasks');
+  t('an empty refusal still says something', handoverOutcome('x', false, '').stay.length > 0);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -516,16 +516,23 @@ pub(super) async fn spawn_watched(
     let pid = child.id();
     let deadline = tokio::time::Instant::now() + window;
     loop {
-        if let Some(status) = child.try_wait()? {
+        // The announcement is asked first: where it can still vouch for a
+        // child that has since exited, started is the stronger claim. (A
+        // task run's marker vouches only for a live process, so a run that
+        // starts and dies between two looks still reads as refused, with
+        // its reason — which is why the page says "not running", never
+        // "did not start".)
+        let gone = child.try_wait()?;
+        if pid.is_some_and(&announced) {
+            return Ok(Start::Started);
+        }
+        if let Some(status) = gone {
             if status.success() {
                 return Ok(Start::Started);
             }
             let mut said = String::new();
             let _ = std::io::Read::read_to_string(&mut err_read, &mut said);
             return Ok(Start::Refused(last_words(&said, status)));
-        }
-        if pid.is_some_and(&announced) {
-            return Ok(Start::Started);
         }
         if tokio::time::Instant::now() >= deadline {
             return Ok(Start::StillStarting);
@@ -538,13 +545,10 @@ pub(super) async fn spawn_watched(
 /// already unlinked. Two opens, not a `try_clone`: a cloned handle shares
 /// its offset, and reading it would move where the child writes next.
 fn private_scratch() -> std::io::Result<(std::fs::File, std::fs::File)> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static SEQ: AtomicU64 = AtomicU64::new(0);
-    let path = std::env::temp_dir().join(format!(
-        "mecha-start-{}-{}.err",
-        std::process::id(),
-        SEQ.fetch_add(1, Ordering::Relaxed)
-    ));
+    // A name nobody can have made first: `create_new` refuses one that
+    // exists, and a guessable name would let another local user turn every
+    // start into an error.
+    let path = std::env::temp_dir().join(format!("mecha-start-{}.err", uuid::Uuid::new_v4()));
     let mut open = std::fs::OpenOptions::new();
     open.append(true).create_new(true);
     #[cfg(unix)]
@@ -575,14 +579,12 @@ fn last_words(stderr: &str, status: std::process::ExitStatus) -> String {
     }
 }
 
-/// [`spawn_watched`] over this binary, as a response: `started` says which
-/// of the two acknowledgements it is, and a refusal is a 409 carrying the
-/// child's own reason.
+/// [`spawn_watched`] over this binary: what became of a detached `mecha`
+/// child inside its start window.
 pub(super) async fn spawn_announced(
     argv: &[String],
     announced: impl Fn(u32) -> bool,
-    note: &str,
-) -> Response {
+) -> std::io::Result<Start> {
     // The same stand-in `self_json` takes, so a test drives an endpoint's
     // board read and its run through one fake binary.
     #[cfg(test)]
@@ -596,7 +598,13 @@ pub(super) async fn spawn_announced(
         cmd.current_dir(dir);
     }
     cmd.args(argv);
-    match spawn_watched(cmd, START_WINDOW, announced).await {
+    spawn_watched(cmd, START_WINDOW, announced).await
+}
+
+/// A start as a response: `started` says which of the two acknowledgements
+/// it is, and a refusal is a 409 carrying the child's own reason.
+pub(super) fn start_response(start: std::io::Result<Start>, note: &str) -> Response {
+    match start {
         Ok(Start::Started) => Json(serde_json::json!({
             "ok": true,
             "detached": true,
