@@ -369,11 +369,6 @@ fn unnamed_bases(cfg: &Config, line: CommandLine<'_>) -> Vec<String> {
     bases
 }
 
-/// Whether an entry with no `model` takes its name from its server — the one
-/// predicate [`observe`], the provider and the preflight warning all read, so
-/// what is said and what is sent cannot disagree (review of #637):
-/// `kind = "local"`, on this machine, naming no model. Which of these are
-/// actually *asked* is [`unnamed_bases`]'; one that was not reads no name.
 /// The loopback base of the entry this run takes (the default, or the one
 /// `--provider` names) when that entry names its model and does not follow:
 /// neither [`followed_bases`] nor [`unnamed_bases`] asks it, so without this
@@ -400,6 +395,11 @@ fn run_bases(cfg: &Config, line: CommandLine<'_>) -> Vec<String> {
     bases
 }
 
+/// Whether an entry with no `model` takes its name from its server — the one
+/// predicate [`observe`], the provider and the preflight warning all read, so
+/// what is said and what is sent cannot disagree (review of #637):
+/// `kind = "local"`, on this machine, naming no model. Which of these are
+/// actually *asked* is [`unnamed_bases`]'; one that was not reads no name.
 pub fn asks_its_server(p: &ProviderConfig) -> bool {
     p.kind == "local" && p.model.is_none() && p.base_url.as_deref().is_some_and(is_loopback)
 }

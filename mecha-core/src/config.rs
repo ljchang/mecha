@@ -494,8 +494,9 @@ pub struct ProviderConfig {
     /// Rejected on `anthropic` for the same reason as `temperature`.
     pub seed: Option<u64>,
     /// The `reasoning_effort` this provider's chat template reads, sent
-    /// verbatim as `chat_template_kwargs.reasoning_effort` on every request —
-    /// so it is a fixed term of the prompt, and the cached prefix holds.
+    /// verbatim as `chat_template_kwargs.reasoning_effort` on every request
+    /// for the model this entry names — so it is a fixed term of that
+    /// model's prompt, and the cached prefix holds.
     /// llama-server only: a template takes whatever vocabulary its model was
     /// trained on (Inkling 2: `none` to `max`, or a number in [0, 0.99];
     /// Qwen3.8: `low`, `medium`, `xhigh`, and a template exception for
