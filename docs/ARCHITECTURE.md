@@ -5550,11 +5550,35 @@ about the owner, not about the run, which is why the button is worded as
 leaving rather than as launching.
 
 **The card's *run in background* is that crossing started from the board, and
-a detached start answers with what happened.** `board::task_work` carries on
-a conversation the owner has open in the chat and starts a fresh run for
-anything else: `--resume` opens with the hand-over's words, which are false
-over a transcript that is merely on disk, and the board names one after every
-run. It first releases every copy this process
+a detached start answers with what happened.** `board::task_work` continues
+the task's conversation and tells the run which kind of continuing it is
+(`board::Continue`): one the owner has open in the chat is handed over
+(`--resume`, whose opening says they have just left and to carry on from what
+was agreed), and one nobody has open — the board names one after every run —
+is picked back up (`--resume … --pick-up`, `tasks::pick_up_prompt`), because
+the hand-over's words are false over a transcript that is merely on disk. A
+pick-up's seed is folded into a tail that was never answered rather than
+pushed beside it (`tasks::seed_the_run`: a stopped run can end on its tool
+results), and a transcript that cannot be continued starts a new conversation
+instead of refusing (`tasks::what_to_continue`) — absent meaning the lookup
+found nothing and no file is still named for that id, since a lookup that found
+nothing is also what an unreadable transcript looks like, and that one refuses
+(`tasks::can_pick_up`). **And only a conversation the harness recorded as this
+task's is picked up** (`tasks::recorded_as_this_tasks`: the header's kind is
+`Task` and the goal anchor is `task:<id>`, both written by whichever maker
+created it). The board's `session` is a parameter of `kg_task_update`, which an
+ordinary chat's model holds, so it can say *which* conversation and never
+*whose*: a pick-up loads the named transcript — messages, taint and the owner's
+jail grants — into a run nobody watches, and a string a model can write must
+not choose that history. Any other transcript gets a new conversation, which
+also moves the board's link back onto one that is the task's. Both continuing seeds are
+registered harness voices (`agent::HANDOVER_STEM`, `agent::PICK_UP_STEM`):
+they land where the miner reads a follow-up or a steer, and unregistered every
+hand-over was mined as the owner's intervention. The owner's `--note` rides
+beside the seed as a block of its own, so it stays theirs, and the web
+transcript shows the seed as the harness's turn. One consequence: a
+compaction no longer carries the seed verbatim as an owner's line — it is
+summarised with the rest of what the harness said. It first releases every copy this process
 holds (`chat::release_for_task_run`) — by the task's key *and* by session id,
 because `#chat/<id>` after a restart resumes the same transcript under another
 key, and a copy left here would be a second writer. `mail::spawn_announced`

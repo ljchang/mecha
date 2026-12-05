@@ -1032,6 +1032,7 @@ server says so instead of showing an empty board.
 | `work` | `<ID> [--note <TEXT>...]` | Delegate the task in its own conversation and workflow. |
 | `work` | `--unattended` | Run without terminal approval prompts; reads run and configured sends stage. |
 | `work` | `--resume <SESSION>` | Continue the recorded conversation with its taint; the previous writer must release it first. |
+| `work` | `--resume <SESSION> --pick-up` | Pick the task back up in a conversation nobody had open: the run is told the owner asked for it to be worked again and is not here. A conversation that is gone, or that a detached run cannot continue, starts a new one; one that cannot be read refuses. |
 | `work` | `--again` | Start another run on an already delegated task. |
 | `stop` | `<ID>` | Request cancellation of the active task run. |
 | `steer` | `<ID> <TEXT>...` | Redirect the active task run without stopping it. |

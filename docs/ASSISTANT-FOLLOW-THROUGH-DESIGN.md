@@ -563,24 +563,49 @@ until this step; the owner's rename), which opens the conversation (D2) and
 stays the first button. `POST /api/tasks/work`, which
 has existed since the board's phase 4 and which the web had never called.
 
-- **A conversation the owner has open is carried on; anything else is a
-  fresh run.** `tasks work --resume` continues a transcript *and* opens
-  with the hand-over's words — the owner has handed this over and left,
-  carry on from what you both agreed above. Those are true of a
+- **The task's conversation is continued, and the run is told which kind
+  of continuing it is.** `tasks work --resume` continues a transcript *and*
+  opens with the hand-over's words — the owner has handed this over and
+  left, carry on from what you both agreed above. Those are true of a
   conversation this process holds: there the card's tap is the chat's own
   *let it carry on without me*, made from the board, and it is the only
   hand-off a task conversation reopened from the drawer has (its page has
   no task header). They are false of a transcript that is merely on disk:
   the board names one after every run, and a finished run's has no owner in
-  it. So a task nobody has open starts a new conversation seeded from the
-  record, as `mecha tasks work` does in a terminal, and the board's link
-  moves to it. Every copy this process holds is released first — by the
-  task's key and by session id, since `#chat/<id>` resumes the same
-  transcript under another key. A fresh run beside a conversation still
-  held here would leave two transcripts for one task and *chat*
-  opening the stale one; a continued one would leave two writers on one.
-  (Carrying on a transcript nobody has open would need a third opening
-  prompt in `tasks work`, built from the record; not built.)
+  it. A task nobody has open is therefore **picked back up**
+  (`--resume <session> --pick-up`, the owner's preference of 2026-12-05): the
+  same transcript, under a third opening (`tasks::pick_up_prompt`) that
+  claims neither an owner who just left nor anything agreed. It says the
+  owner asked for the task to be worked again and is not here, gives the
+  record as it stands now, and asks the run to find where it stood and not
+  to redo or re-stage what is above. The second run remembers the first,
+  and the task keeps one conversation. A transcript that cannot be
+  continued (gone from this machine, or holding versioned goal context)
+  starts a new conversation from the record, decided by the child and said
+  on its stderr; a task with no conversation starts one as before. A
+  transcript that cannot be read is neither — nor is one that is missing
+  while any other here cannot be read, since it may be that one: the run refuses,
+  because a new conversation would move the board's link off one that still
+  exists (`tasks::can_pick_up`). A transcript the harness did not record as
+  this task's — its kind and its goal anchor — is not continued either: the
+  board's link is a field a model can write, so it names a conversation and
+  proves nothing about whose it is (`tasks::recorded_as_this_tasks`). A task
+  conversation from before sessions recorded a kind therefore gets a new
+  conversation on a second tap, as it did before the pick-up existed.
+  **One door still says the hand-over's words over a transcript nobody has
+  open: `mecha workflow resume`**, which runs `tasks work --resume` on the
+  session an earlier run recorded. It was left alone here, not ruled on: a
+  pick-up's fall-back to a new conversation would move the session the
+  workflow store records, and that store's readers have not been checked
+  against it. Every
+  copy this process holds is released first — by the task's key and by
+  session id, since `#chat/<id>` resumes the same transcript under another
+  key — because a continued conversation still held here would have two
+  writers.
+  What it does not recover: a task run records its messages when it ends,
+  so a run that was *killed* left none of its work in the transcript, and
+  picking it up continues from before that run. A run that was stopped,
+  failed or finished did record, and is continued from there.
 - **The tap is answered with what happened, not with "handed over".** A
   detached child's output went nowhere, so a run that refused at once (the
   model busy with other background runs, no outbox route, a

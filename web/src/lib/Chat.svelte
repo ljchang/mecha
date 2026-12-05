@@ -1,5 +1,5 @@
 <script>
-  import { followUpWake } from './chat-wake.js';
+  import { continuingLine, continuingSeed, followUpWake } from './chat-wake.js';
   import { handoverOutcome, jobDraftFrom, offerBoardNote, offerJobDraft, scheduleOffered, scheduleRequests } from './job-handoff.js';
   import { tick, untrack } from 'svelte';
   import { apiFetch as fetch } from './api.js';
@@ -2506,6 +2506,14 @@
              owner's words, so not the owner's bubble. -->
         {@const what = followUpWake(entry.text)}
         <div class="notice">Follow-up due{what ? `: ${what}` : ''}</div>
+      {:else if entry.kind === 'user' && continuingSeed(entry.text) !== null}
+        <!-- What a task run was told as it took this conversation over: the
+             harness's words, so a line saying what happened and never the
+             owner's bubble. The words themselves are one tap behind it. -->
+        <details class="seed">
+          <summary>{continuingLine(continuingSeed(entry.text))}</summary>
+          <div class="seed-words">{entry.text}</div>
+        </details>
       {:else if entry.kind === 'user'}
         <div class="bubble" class:queued={entry.queued}>
           {entry.text}
@@ -3676,6 +3684,16 @@
     padding: 0;
     text-decoration: underline;
     cursor: pointer;
+  }
+  .seed {
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .seed summary { cursor: pointer; }
+  .seed-words {
+    margin-top: 6px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
   .queued-tag {
     display: block;
