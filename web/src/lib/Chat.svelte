@@ -1,6 +1,6 @@
 <script>
   import { followUpWake } from './chat-wake.js';
-  import { handoverOutcome, jobDraftFrom, offerBoardNote, offerJobDraft, scheduleRequests } from './job-handoff.js';
+  import { handoverOutcome, jobDraftFrom, offerBoardNote, offerJobDraft, scheduleOffered, scheduleRequests } from './job-handoff.js';
   import { tick, untrack } from 'svelte';
   import { apiFetch as fetch } from './api.js';
   import { tameName, validName } from './library.js';
@@ -89,6 +89,7 @@
   // The board task this conversation is about, and whether a hand-over is in
   // flight. A task chat is the same chat with a subject.
   let task = $state(null);
+  let taskChat = $state(false);
   let handing = $state(false);
   // **Incognito** (`docs/INCOGNITO-DESIGN.md`): a chat nothing keeps. The
   // server says which kind a chat is (`incognito` on the transcript read);
@@ -354,7 +355,9 @@
   // conversation, whose opening turn is the harness's brief and whose
   // hand-off is the button above it.
   const schedulable = $derived(
-    incognito || memoryIntent || task ? new Map() : scheduleRequests(entries, running)
+    scheduleOffered({ incognito, memory: !!memoryIntent, task, taskChat })
+      ? scheduleRequests(entries, running)
+      : new Map()
   );
   // The reply at `i`'s action, or null where it offers none.
   function scheduleAt(i) {
@@ -473,6 +476,9 @@
       // What this conversation is about, when it is about a board task.
       // Absent for an ordinary chat, which renders exactly as before.
       task = data.task ?? null;
+      // A task's conversation even where `task` is absent: one resumed from
+      // the drawer or after a restart (serve/chat.rs `is_task_chat`).
+      taskChat = data.task_chat ?? false;
       incognito = data.incognito ?? false;
       if (planGen === todoGen) todo = data.todo ?? [];
       taint = data.taint;

@@ -1227,7 +1227,7 @@
       {#if !closed(t)}
         <button
           class="tick"
-          disabled={busy}
+          disabled={busy || starting === t.id}
           title="done (↵)"
           aria-label="mark done"
           onclick={() => { cursor = i; holdStatus(t, 'done'); }}
@@ -1326,7 +1326,7 @@
             {#if working(t)}
               <button
                 class="statusbtn stopbtn"
-                disabled={busy}
+                disabled={busy || starting === t.id}
                 onclick={(e) => {
                   e.stopPropagation();
                   stopMecha(t.id);
@@ -1408,7 +1408,7 @@
                 type="text"
                 placeholder="tell it something — it arrives with the next results"
                 bind:value={steerText[t.id]}
-                disabled={busy}
+                disabled={busy || starting === t.id}
                 onclick={(e) => e.stopPropagation()}
                 onkeydown={(e) => {
                   e.stopPropagation();
@@ -1446,7 +1446,7 @@
             {#each LIFECYCLE.filter(([status]) => status !== t.status) as [status, verb]}
               <button
                 class="statusbtn"
-                disabled={busy}
+                disabled={busy || starting === t.id}
                 onclick={(e) => {
                   e.stopPropagation();
                   setStatus(t.id, status);
@@ -1458,7 +1458,7 @@
                    `done` is not on this list because the row's tick owns it. -->
               <button
                 class="statusbtn"
-                disabled={busy}
+                disabled={busy || starting === t.id}
                 onclick={(e) => { e.stopPropagation(); setStatus(t.id, 'next'); }}
               >reopen</button>
             {/if}

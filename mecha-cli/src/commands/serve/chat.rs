@@ -2493,13 +2493,29 @@ pub(super) async fn release_task_conversation(
         anyhow::bail!("no open conversation for {task_id}");
     }
     if let Some(why) = held_busy(&chat, &sessions, &key) {
-        anyhow::bail!(why);
+        anyhow::bail!("{why}, then hand it over");
     }
     release_locked(&chat, &mut sessions, &key)
         .ok_or_else(|| anyhow::anyhow!("no open conversation for {task_id}"))
 }
 
-/// Why a conversation this process holds cannot be given up right now.
+/// Whether this conversation is a board task's, however it was opened.
+///
+/// Either signal marks one: `withheld` is the broader (a resumed delegation
+/// keeps it with `task: None` — from the drawer, after a restart, after a
+/// release), and `task` is the belt for a session created before its init
+/// was applied. Not an incognito chat, whose `withheld` is the complement of
+/// an allowlist and names `kg_task_update` whenever the graph registers it
+/// bare (review of #321). The turn's posture reads it, and so does the page:
+/// `task` alone is absent in exactly the case a guard is for (review of #940).
+fn is_task_chat(ws: &WebSession) -> bool {
+    ws.task.is_some()
+        || (ws.session.room().is_none() && ws.withheld.iter().any(|t| t == "kg_task_update"))
+}
+
+/// Why a conversation this process holds cannot be given up right now. The
+/// caller says what to do after — *hand it over*, or *run it* — because the
+/// same refusal is read on the chat's button and on the card's.
 fn held_busy(
     chat: &ChatState,
     sessions: &HashMap<String, ChatSlot>,
@@ -2509,16 +2525,14 @@ fn held_busy(
     if ws.live.is_some() {
         // Not a race to win: the loop owns the message list right now, and a
         // hand-over mid-turn would take a transcript out from under it.
-        return Some(
-            "it is working right now — let it finish, or stop it first, then hand it over",
-        );
+        return Some("it is working right now — let it finish, or stop it first");
     }
     // Nor while a picture it asked for is still being drawn: the result
     // lands in this process's copy, which the hand-over gives up, and a
     // reopen would settle it as never made (review of #583).
     if !chat.jobs.queue.pending_tools(key).is_empty() {
         return Some(
-            "a picture or other background work is being made in it right now — let it finish, or stop it first, then hand it over",
+            "a picture or other background work is being made in it right now — let it finish, or stop it first",
         );
     }
     None
@@ -2579,7 +2593,7 @@ pub(super) async fn release_for_task_run(
         .map(|(key, _)| key.clone())
         .collect();
     if let Some(why) = keys.iter().find_map(|k| held_busy(&chat, &sessions, k)) {
-        anyhow::bail!(why);
+        anyhow::bail!("its conversation is open in the chat, and {why}, then run it");
     }
     let mut planned = None;
     for key in &keys {
@@ -3117,6 +3131,9 @@ pub async fn transcript(
         // absent for an ordinary chat, which the page renders as it always
         // did.
         "task": ws.task,
+        // Whether it is a task's conversation at all — true where `task` is
+        // absent too: one resumed from the drawer or after a restart.
+        "task_chat": is_task_chat(ws),
         "questions": ws.questions.cards(),
         "held_by_run": ws.conversation.is_none(),
         // The owner's messages not yet read by any run, in the order they
@@ -4360,9 +4377,7 @@ fn begin_turn(
         // it bare — a proxy that read every incognito chat as a task chat
         // (found on review of #321).
         run_posture: Some(web_posture(
-            ws.task.is_some()
-                || (ws.session.room().is_none()
-                    && ws.withheld.iter().any(|t| t == "kg_task_update")),
+            is_task_chat(ws),
             opts.approve_all,
             *ws.mode.lock().unwrap_or_else(|e| e.into_inner()),
             // A woken follow-up has nobody in the conversation: its posture
@@ -11692,6 +11707,70 @@ mod wake_tests {
         assert!(door.contains("q.resume == mecha_core::questions::Resume::Chat"));
         assert!(door.contains("\"--unattended\".into()"));
         assert!(door.contains("spawn_detached_note("));
+    }
+}
+
+#[cfg(test)]
+mod task_chat_wire_tests {
+    use super::*;
+
+    fn on_disk(chat: &ChatState, home: &std::path::Path, title: Option<&str>) -> String {
+        let workspace = home.join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+        Session::create(
+            chat.sessions_dir(),
+            SessionMeta {
+                id: Session::new_id(),
+                created_at: chrono::Utc::now(),
+                provider: "local".into(),
+                model: "test".into(),
+                workspace,
+                title: title.map(str::to_string),
+                kind: Some(mecha_core::session::SessionKind::Test),
+            },
+        )
+        .unwrap()
+        .meta
+        .id
+    }
+
+    async fn state_of(state: &super::super::WebState, key: &str) -> serde_json::Value {
+        let response = transcript(
+            axum::extract::State(state.clone()),
+            axum::extract::Path(key.to_string()),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 22)
+            .await
+            .unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    /// A task's transcript reopened from the drawer, or after a restart or a
+    /// release, carries no `task` record — and is still a task's
+    /// conversation, which the page has to be told (*Schedule* is not
+    /// offered there, and its opening turn is the harness's brief).
+    #[tokio::test]
+    async fn a_resumed_task_conversation_says_it_is_one() {
+        let home = crate::testenv::HomeGuard::new("task-chat-wire");
+        let chat = test_chat();
+        let about_a_task = on_disk(&chat, &home.dir, Some("task: Book the room"));
+        let ordinary = on_disk(&chat, &home.dir, Some("chat: the room"));
+        let (task_key, plain_key) = {
+            let mut sessions = chat.sessions.lock().await;
+            (
+                resume_locked(&chat, &mut sessions, &about_a_task, false, true).unwrap(),
+                resume_locked(&chat, &mut sessions, &ordinary, false, true).unwrap(),
+            )
+        };
+        let mut state = super::super::tests::test_state();
+        state.chat = Some(Arc::clone(&chat));
+
+        let said = state_of(&state, &task_key).await;
+        assert!(said["task"].is_null(), "{}", said["task"]);
+        assert_eq!(said["task_chat"], true);
+        assert_eq!(state_of(&state, &plain_key).await["task_chat"], false);
     }
 }
 

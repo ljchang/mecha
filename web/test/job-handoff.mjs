@@ -1,5 +1,5 @@
 // Behaviour checks for the hand-off buttons' helpers (src/lib/job-handoff.js).
-import { offerJobDraft, takeJobDraft, jobDraftFrom, scheduleRequests, handedLine, notRunningLine, offerBoardNote, takeBoardNote, handoverOutcome } from '../src/lib/job-handoff.js';
+import { offerJobDraft, takeJobDraft, jobDraftFrom, scheduleRequests, scheduleOffered, handedLine, notRunningLine, offerBoardNote, takeBoardNote, handoverOutcome } from '../src/lib/job-handoff.js';
 import { WAKE_STEM } from '../src/lib/chat-wake.js';
 
 let pass = 0;
@@ -58,6 +58,15 @@ const same = (map, pairs) => map.size === pairs.length && pairs.every(([i, text]
   t('an empty request offers nothing', scheduleRequests([user('   '), said('?')]).size === 0);
   t('a wordless reply is skipped for the one before it', same(scheduleRequests([user('q'), said('a'), said('  ')]), [[1, 'q']]));
   t('no entries is an empty map', scheduleRequests(null).size === 0 && scheduleRequests([]).size === 0);
+}
+
+// Which chats offer it at all.
+{
+  t('an ordinary chat offers Schedule', scheduleOffered({}) === true && scheduleOffered() === true);
+  t('an incognito chat does not', scheduleOffered({ incognito: true }) === false);
+  t('a memory session does not', scheduleOffered({ memory: true }) === false);
+  t('a task conversation opened from its card does not', scheduleOffered({ task: { id: 't1' } }) === false);
+  t('nor one resumed without its record', scheduleOffered({ task: null, taskChat: true }) === false);
 }
 
 // The draft: the words as asked, and their first line as the description.

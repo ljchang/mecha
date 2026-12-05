@@ -534,12 +534,7 @@ pub(super) async fn spawn_watched(
             if status.success() {
                 return Ok(Start::Started);
             }
-            let mut said = Vec::new();
-            let _ = std::io::Read::read_to_end(&mut err_read, &mut said);
-            return Ok(Start::Refused(last_words(
-                &String::from_utf8_lossy(&said),
-                status,
-            )));
+            return Ok(Start::Refused(last_words(&tail(&mut err_read), status)));
         }
         if tokio::time::Instant::now() >= deadline {
             tend(child, sweep, STDERR_SWEEP);
@@ -548,6 +543,21 @@ pub(super) async fn spawn_watched(
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     }
 }
+
+/// The end of what a child wrote, and no more than [`TAIL`] of it: the
+/// reason is its last line, and a child that traced loudly before refusing
+/// is not read into memory whole.
+fn tail(file: &mut std::fs::File) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let _ = file.seek(SeekFrom::Start(len.saturating_sub(TAIL)));
+    let mut said = Vec::new();
+    let _ = file.take(TAIL).read_to_end(&mut said);
+    String::from_utf8_lossy(&said).into_owned()
+}
+
+/// How much of a refusing child's stderr is read for its reason.
+const TAIL: u64 = 64 * 1024;
 
 /// How often a running child's stderr file is emptied.
 const STDERR_SWEEP: std::time::Duration = std::time::Duration::from_secs(30);
@@ -808,6 +818,22 @@ mod tests {
         assert!(most > 0, "the child wrote nothing, so nothing was shown");
         assert!(emptied, "the file only ever grew (to {most} bytes)");
         assert!(most < 4100, "nothing was emptied: all 100 lines were kept");
+    }
+
+    /// The reason is read from the end of what the child wrote, bounded.
+    #[test]
+    fn a_loud_child_is_read_from_its_end() {
+        use std::io::Write;
+        let (mut write, mut read) = super::private_scratch().unwrap();
+        let noise = "trace: nothing of interest here\n".repeat(4096);
+        assert!(noise.len() as u64 > super::TAIL);
+        write.write_all(noise.as_bytes()).unwrap();
+        write
+            .write_all("mecha: no outbox route\n".as_bytes())
+            .unwrap();
+        let said = super::tail(&mut read);
+        assert!(said.len() as u64 <= super::TAIL, "{}", said.len());
+        assert!(said.ends_with("mecha: no outbox route\n"));
     }
 
     #[test]

@@ -31,6 +31,18 @@ export function jobDraftFrom(request) {
 }
 
 /**
+ * Whether a chat offers *Schedule* at all. Not an incognito chat, whose
+ * words are kept nowhere; not a memory session; and not a task's
+ * conversation, whose opening turn is the harness's brief and whose
+ * hand-off is its own button. `taskChat` is the server's word
+ * (`task_chat`), true where the `task` record is absent too: a task's
+ * transcript reopened from the drawer or after a restart (review of #940).
+ */
+export function scheduleOffered({ incognito = false, memory = false, task = null, taskChat = false } = {}) {
+  return !(incognito || memory || task || taskChat);
+}
+
+/**
  * Which replies offer *Schedule*, and the request each one answered:
  * `Map<index of the reply, the request's text>`.
  *

@@ -403,6 +403,21 @@ pub async fn task_work(State(state): St, Json(body): Json<TaskWorkBody>) -> Resp
     else {
         return (StatusCode::NOT_FOUND, format!("no such task: {task}\n")).into_response();
     };
+    // Refused here, before anything is released or spawned. The child would
+    // refuse a closed task too, but it writes its run marker *before* the
+    // board move that finds the closure, so that one refusal can be seen as
+    // a start (review of #940). A task closed between this read and the
+    // child's move is still the child's to refuse, and may read as started.
+    if let Some(status) = row["status"]
+        .as_str()
+        .filter(|s| mecha_core::closure::is_closed_status(s))
+    {
+        return (
+            StatusCode::CONFLICT,
+            format!("it is closed ({status}) — reopen it to run it\n"),
+        )
+            .into_response();
+    }
     let named = row["session"].as_str().filter(|id| !id.trim().is_empty());
     let planned = match super::chat::release_for_task_run(&state, task, named).await {
         Ok(planned) => planned,
@@ -1492,6 +1507,33 @@ mod tests {
                     assert_eq!(status, axum::http::StatusCode::BAD_REQUEST, "{bad:?}");
                 }
                 assert!(!argv.exists(), "a refused request still ran something");
+            })
+            .await;
+    }
+
+    /// A closed task is refused by the door, before a child is spawned: the
+    /// child's own refusal comes after its run marker and can read as a start.
+    #[tokio::test]
+    async fn run_in_background_refuses_a_closed_task_without_spawning() {
+        let board = r#"{"today":"2026-01-05","items":[{"id":"task-1a2b3c4d","name":"Book the room","status":"done","session":null}]}"#;
+        let (fake, argv) = stand_in(Some(board));
+        super::super::review::JSON_CHILD_EXE
+            .scope(fake, async {
+                let response = super::task_work(
+                    axum::extract::State(super::super::tests::test_state()),
+                    axum::Json(super::TaskWorkBody {
+                        task: "task-1a2b3c4d".into(),
+                        note: None,
+                    }),
+                )
+                .await;
+                assert_eq!(response.status(), axum::http::StatusCode::CONFLICT);
+                let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+                    .await
+                    .unwrap();
+                let said = String::from_utf8_lossy(&bytes).into_owned();
+                assert_eq!(said, "it is closed (done) — reopen it to run it\n");
+                assert!(!argv.exists(), "a closed task still had a run spawned");
             })
             .await;
     }

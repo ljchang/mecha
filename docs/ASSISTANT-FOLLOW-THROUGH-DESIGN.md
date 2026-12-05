@@ -577,7 +577,7 @@ has existed since the board's phase 4 and which the web had never called.
   continued one would leave two writers on one.
 - **The tap is answered with what happened, not with "handed over".** A
   detached child's output went nowhere, so a run that refused at once (the
-  model busy with other background runs, no outbox route, a closed task, a
+  model busy with other background runs, no outbox route, a
   conversation that cannot be carried on unattended) left the page saying
   it had started. The endpoint now waits, up to twenty seconds, for one of
   two facts: the child's run marker names the child's own pid — started —
@@ -603,9 +603,11 @@ has existed since the board's phase 4 and which the web had never called.
 - **Offered when there is nothing in flight and nothing owed.** Not while a
   run is working the task (*stop* has that slot), not while its run's
   question is open — answering it is how that run goes on — and not on a
-  closed task, which is reopened first. The server refuses nothing the child
-  would: a closed task or a second run is the child's refusal, returned with
-  its reason.
+  closed task, which is reopened first. A second run is the child's
+  refusal, returned with its reason. A closed task is the one refusal the
+  door makes itself, from the board it has just read: the child writes its
+  run marker before the board move that finds the closure, so its own
+  refusal there can be seen as a start.
 - The run is the unattended one `tasks work --unattended` always was: reads
   run, sends stage, anything needing approval is refused, a question parks.
 
@@ -628,7 +630,9 @@ it as the description.
 - **Not in an incognito chat**, whose words are kept nowhere; not on a
   turn the harness opened (a follow-up's wake); and not in a task's
   conversation, whose opening turn is the harness's brief and whose
-  hand-off is *let it carry on without me*. A line typed at a run to steer
+  hand-off is *let it carry on without me* — however it was opened: the
+  server says so (`task_chat`), because the `task` record is absent from
+  one reopened from the drawer or after a restart. A line typed at a run to steer
   it is not the request — `queued` while it is live, `steered` as the
   transcript reads it back: the request is the message that opened the turn.
 
