@@ -5561,7 +5561,13 @@ child to exit, whose last line comes back as a 409: a detached child's output
 went to `/dev/null`, so a run that refused at once (the model busy, no outbox
 route, a closed task) read on the page as one that had started. Its stderr
 goes to an unlinked file, never a pipe — the child outlives the request, and
-a pipe with no reader turns its next `eprintln!` into a panic mid-run.
+a pipe with no reader turns its next `eprintln!` into a panic mid-run. The
+file is for the start window only: once the start is decided nothing reads
+it, so it is emptied on a timer behind the child (`mail::tend`) rather than
+left to hold a whole run's tracing in memory. A hand-over that fails past its
+release — a run that refused, or one that could not be spawned — answers
+`released`, and the chat page leaves for the board instead of staying on a
+conversation this process no longer holds.
 (`ASSISTANT-FOLLOW-THROUGH-DESIGN.md` §Jobs from the web, step 3.)
 
 Four rules make it safe, each one a rule that had previously been enforced in

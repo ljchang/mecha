@@ -107,6 +107,7 @@ t('a refusal says not running, with the reason', notRunningLine('the model is bu
   t('a run refused after the release leaves for the board', gone.go === 'tasks' && !gone.stay);
   t('and carries the reason there, as a warning', gone.note.warn === true && gone.note.text === '“Book the room” was not handed over — the model is busy with 1 background run(s). Its conversation is on its card.');
   t('a reason that ends its own sentence is not given a second full stop', handoverOutcome('x', false, JSON.stringify({ released: true, error: 'try again when one ends.' })).note.text === '“x” was not handed over — try again when one ends. Its conversation is on its card.');
+  t('nor is one that ends on a question', handoverOutcome('x', false, JSON.stringify({ released: true, error: 'is the outbox set up?' })).note.text === '“x” was not handed over — is the outbox set up? Its conversation is on its card.');
   const ok = handoverOutcome('Book the room', true, JSON.stringify({ ok: true, started: true, note: 'handed over' }));
   t('a started hand-over goes to the board with nothing to add', ok.go === 'tasks' && ok.note === null);
   const slow = handoverOutcome('Book the room', true, JSON.stringify({ ok: true, started: false, note: 'still starting — look in Running now' }));

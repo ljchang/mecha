@@ -116,10 +116,13 @@ export function handoverOutcome(name, ok, body) {
       // Plain words: a refusal that released nothing.
     }
     if (said?.released) {
+      // The run's own sentence may already end itself; a second full stop
+      // after `?`, `!` or `…` would be one too many.
+      const why = String(said.error ?? 'its run did not start').trim();
+      const stop = /[.!?…]$/.test(why) ? '' : '.';
       return {
         go: 'tasks',
-        // The run's own sentence may end with a full stop; this one adds its own.
-        note: { warn: true, text: `${what} was not handed over — ${String(said.error ?? 'its run did not start').replace(/[.\s]+$/, '')}. Its conversation is on its card.` },
+        note: { warn: true, text: `${what} was not handed over — ${why}${stop} Its conversation is on its card.` },
       };
     }
     return { stay: (body ?? '').trim() || 'the hand-over was refused' };

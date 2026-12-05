@@ -588,8 +588,9 @@ has existed since the board's phase 4 and which the web had never called.
   two looks reads as refused, and the board is re-read either way.
 - **The chat's *let it carry on without me* answers the same way**, with one
   more case. A release that is refused leaves the conversation with the
-  page, which stays and says why. A run that refuses *after* the release
-  (`released` in the answer) leaves a conversation this process no longer
+  page, which stays and says why. A run that refuses *after* the release,
+  or that could not be spawned at all (`released` in the answer either
+  way), leaves a conversation this process no longer
   holds: the page goes to the board carrying the reason, because typing
   into a released chat would start a second, empty conversation under the
   task's key, and the board still names the real one. A hand-over still

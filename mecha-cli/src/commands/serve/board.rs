@@ -417,7 +417,7 @@ pub async fn task_work(State(state): St, Json(body): Json<TaskWorkBody>) -> Resp
     let argv = work_argv(task, carry_on.as_deref(), body.note.as_deref(), false);
     super::mail::start_response(
         spawn_task_run(task, &argv).await,
-        "running in the background — Jobs → Running now follows it, and what it comes back with is on its card in Review → Results",
+        "running in the background",
     )
 }
 
@@ -674,14 +674,21 @@ pub async fn task_handover(State(state): St, Json(body): Json<TaskHandoverBody>)
     // the task's key. So that refusal is told apart from a release that was
     // refused (`released`), and the page leaves for the board with the
     // reason: the board still names the session, and *ask mecha* resumes it.
-    match spawn_task_run(&task, &argv).await {
-        Ok(super::mail::Start::Refused(why)) => (
+    //
+    // Every failure past this point is past the release — a child that could
+    // not be spawned at all as much as one that refused (review of #940).
+    let released = |why: String| {
+        (
             StatusCode::CONFLICT,
             Json(serde_json::json!({ "released": true, "error": why })),
         )
-            .into_response(),
-        start => super::mail::start_response(
-            start,
+            .into_response()
+    };
+    match spawn_task_run(&task, &argv).await {
+        Ok(super::mail::Start::Refused(why)) => released(why),
+        Err(e) => released(format!("its run could not be started: {e:#}")),
+        started => super::mail::start_response(
+            started,
             "handed over — it carries on from here, and its questions will wait for you",
         ),
     }
@@ -1538,6 +1545,44 @@ mod tests {
                 let said = String::from_utf8_lossy(&bytes).into_owned();
                 assert!(said.contains("no open conversation"), "{said}");
                 assert!(!argv.exists(), "a refused release still ran something");
+            })
+            .await;
+    }
+
+    /// A run that could not even be spawned is past the release too: the
+    /// page that asked is told so, exactly as for a run that refused.
+    #[tokio::test]
+    async fn a_hand_over_that_cannot_spawn_its_run_says_it_was_released() {
+        let chat = super::super::chat::test_chat();
+        super::super::chat::test_open_session(&chat, "t-5e6f7a8b").await;
+        let mut state = super::super::tests::test_state();
+        state.chat = Some(std::sync::Arc::clone(&chat));
+        let nothing = std::env::temp_dir().join(format!("no-mecha-{}", uuid::Uuid::new_v4()));
+        super::super::review::JSON_CHILD_EXE
+            .scope(nothing, async {
+                let response = super::task_handover(
+                    axum::extract::State(state.clone()),
+                    axum::Json(super::TaskHandoverBody {
+                        task: "task-5e6f7a8b".into(),
+                        note: None,
+                    }),
+                )
+                .await;
+                assert_eq!(response.status(), axum::http::StatusCode::CONFLICT);
+                let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+                    .await
+                    .unwrap();
+                let said: serde_json::Value = serde_json::from_slice(&bytes)
+                    .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&bytes)));
+                assert_eq!(said["released"], true, "{said}");
+                assert!(
+                    said["error"]
+                        .as_str()
+                        .unwrap()
+                        .contains("could not be started"),
+                    "{said}"
+                );
+                assert!(!super::super::chat::test_holds(&chat, "t-5e6f7a8b").await);
             })
             .await;
     }

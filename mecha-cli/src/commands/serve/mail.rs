@@ -508,6 +508,9 @@ pub(super) async fn spawn_watched(
     announced: impl Fn(u32) -> bool,
 ) -> std::io::Result<Start> {
     let (err_write, mut err_read) = private_scratch()?;
+    // A second hold on the write end, to empty the file once the start is
+    // decided and nobody reads it any more ([`tend`]).
+    let sweep = err_write.try_clone()?;
     let mut child = cmd
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -524,21 +527,51 @@ pub(super) async fn spawn_watched(
         // "did not start".)
         let gone = child.try_wait()?;
         if pid.is_some_and(&announced) {
+            tend(child, sweep, STDERR_SWEEP);
             return Ok(Start::Started);
         }
         if let Some(status) = gone {
             if status.success() {
                 return Ok(Start::Started);
             }
-            let mut said = String::new();
-            let _ = std::io::Read::read_to_string(&mut err_read, &mut said);
-            return Ok(Start::Refused(last_words(&said, status)));
+            let mut said = Vec::new();
+            let _ = std::io::Read::read_to_end(&mut err_read, &mut said);
+            return Ok(Start::Refused(last_words(
+                &String::from_utf8_lossy(&said),
+                status,
+            )));
         }
         if tokio::time::Instant::now() >= deadline {
+            tend(child, sweep, STDERR_SWEEP);
             return Ok(Start::StillStarting);
         }
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     }
+}
+
+/// How often a running child's stderr file is emptied.
+const STDERR_SWEEP: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Wait on a child left running, emptying its stderr file as it goes.
+///
+/// The file is for the start window. Past it nothing reads it, and the run
+/// goes on writing for as long as it lasts — unbounded under
+/// `MECHA_LOG=debug`, where the `/dev/null` this replaced kept nothing
+/// (review of #940). Emptied on a timer rather than closed, because the
+/// write end is the child's: it appends, so after a truncation its next
+/// line starts the file again. Reaps the child as well. The task ends with
+/// this process and takes nothing with it — a dropped child is not killed.
+fn tend(mut child: tokio::process::Child, scratch: std::fs::File, every: std::time::Duration) {
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                _ = child.wait() => break,
+                _ = tokio::time::sleep(every) => {
+                    let _ = scratch.set_len(0);
+                }
+            }
+        }
+    });
 }
 
 /// A scratch file as two handles — one to hand a child, one to read back —
@@ -748,6 +781,33 @@ mod tests {
         }
         assert!(done.exists(), "the child did not survive writing to stderr");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A run left going does not keep every line it ever wrote: the file
+    /// was for the start, and it is emptied behind the child from then on.
+    #[tokio::test]
+    async fn a_running_childs_stderr_is_emptied_behind_it() {
+        let (write, read) = super::private_scratch().unwrap();
+        let sweep = write.try_clone().unwrap();
+        // About two seconds of steady writing, then it ends by itself.
+        let child = sh("i=0; while [ $i -lt 100 ]; do echo 0123456789012345678901234567890123456789 >&2; sleep 0.02; i=$((i+1)); done")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::from(write))
+            .spawn()
+            .unwrap();
+        super::tend(child, sweep, std::time::Duration::from_millis(150));
+        let (mut most, mut last, mut emptied) = (0, 0, false);
+        for _ in 0..40 {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            let len = read.metadata().unwrap().len();
+            emptied |= len < last;
+            most = most.max(len);
+            last = len;
+        }
+        assert!(most > 0, "the child wrote nothing, so nothing was shown");
+        assert!(emptied, "the file only ever grew (to {most} bytes)");
+        assert!(most < 4100, "nothing was emptied: all 100 lines were kept");
     }
 
     #[test]
