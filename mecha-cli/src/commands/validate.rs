@@ -423,13 +423,24 @@ pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
     // The effort shapes the request as the sampler does, so it is a term of
     // the receipt (review of #921) — and only when set, because the receipt
     // keys reuse (`attempt_key`): a `null` added to every receipt would
-    // discard every verdict already paid for.
-    for (key, cfg) in [
-        ("reasoning_effort", provider_cfg),
-        ("judge_reasoning_effort", judge_cfg),
+    // discard every verdict already paid for. The level each template is
+    // given, by the rule a session records it (`session::recorded_level`):
+    // the entry's word when sent, else the model's preset level, so a preset
+    // change re-grades rather than reusing verdicts paid for at another
+    // level (review of #941). A router this pass could not read is an
+    // explicit unknown, never the default (`session::receipt_level`).
+    for (key, name, m) in [
+        ("reasoning_effort", provider_name.as_str(), model.as_str()),
+        ("judge_reasoning_effort", judge_name.as_str(), judge.model()),
     ] {
-        if let Some(e) = cfg.reasoning_effort.as_deref() {
-            settings[key] = serde_json::json!(e.trim());
+        if let Some(e) = mecha_core::session::receipt_level(
+            &cfg,
+            name,
+            m,
+            mecha_core::provider::router::preset_level,
+            mecha_core::provider::router::levels_read,
+        ) {
+            settings[key] = serde_json::json!(e);
         }
     }
 

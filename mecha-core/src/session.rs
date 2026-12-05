@@ -732,12 +732,16 @@ pub struct RunConfig {
     /// them. Unset means the server chose, and the run is not repeatable.
     pub temperature: Option<f64>,
     pub seed: Option<u64>,
-    /// The provider's `reasoning_effort` actually sent, in its template's
-    /// words. It shapes the request as hard as the sampler (on Inkling, `low`
-    /// halved code mode's wall time and shortened persona replies about
-    /// fourfold), so a replay restores it beside `temperature` and `seed`
-    /// (review of #921). Absent on the wire when unset, so a record written
-    /// by this build is byte for byte an older one's.
+    /// The thinking level the run's template was given, in its words: the
+    /// provider's `reasoning_effort` when it was sent (only to the model the
+    /// entry names), else the level the model's router preset names, as this
+    /// process read it (`router::preset_level`; review of #941). It shapes
+    /// the request as hard as the sampler (on Inkling, `low` halved code
+    /// mode's wall time and shortened persona replies about fourfold), so a
+    /// replay restores it beside `temperature` and `seed` (review of #921).
+    /// Unset is the template's default, or a router this process did not
+    /// read. Absent on the wire when unset, so a record written by this build
+    /// is byte for byte an older one's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<String>,
     pub thinking: bool,
@@ -995,6 +999,51 @@ impl Default for RunConfig {
     }
 }
 
+/// The level term of a validation receipt (`mecha validate`'s
+/// `attempt_key`): [`recorded_level`], except that an entry whose server this
+/// process asked and could not read (`read` is `router::levels_read`,
+/// `Some(false)`) gets an explicit unknown, never nothing. Nothing is the
+/// template's default, so a router down at the start of a pass would key
+/// verdicts as if graded at the default and reuse them for a preset level
+/// (review of #941). Unknown keys no earlier verdict, so the pass re-grades:
+/// the fail-closed direction. A server never asked (off this machine, or one
+/// no observed entry points at) has no read to miss, so its term is what
+/// `recorded_level` says, the same rule as the session record's: a constant
+/// unknown there would discard every verdict once and guard nothing after.
+pub fn receipt_level(
+    config: &Config,
+    provider: &str,
+    model: &str,
+    preset: impl Fn(&str, &str) -> Option<String>,
+    read: impl Fn(&str) -> Option<bool>,
+) -> Option<String> {
+    recorded_level(config, provider, model, preset).or_else(|| {
+        let b = config.providers.get(provider)?.base_url.as_deref()?;
+        (read(b) == Some(false))
+            .then(|| "unknown: the router's presets could not be read".to_string())
+    })
+}
+
+/// [`RunConfig::reasoning_effort`]: the entry's word when this run sent it,
+/// which is only when the run's model is the one the entry names (trimmed, as
+/// `OpenAiCompatible::from_config` stores it); else what `preset` says the
+/// model's router preset gives it. `preset` is `router::preset_level`, a
+/// parameter so a test need not write the process's snapshot.
+pub fn recorded_level(
+    config: &Config,
+    provider: &str,
+    model: &str,
+    preset: impl Fn(&str, &str) -> Option<String>,
+) -> Option<String> {
+    let p = config.providers.get(provider)?;
+    let sent = p
+        .reasoning_effort
+        .as_deref()
+        .filter(|_| p.model.as_deref() == Some(model))
+        .map(|e| e.trim().to_string());
+    sent.or_else(|| p.base_url.as_deref().and_then(|b| preset(b, model)))
+}
+
 impl RunConfig {
     /// Read it off the built agent rather than off the config file, so what is
     /// recorded is what is actually being sent — flags, layered TOML and
@@ -1053,12 +1102,12 @@ impl RunConfig {
             effort: cfg.effort,
             temperature: config.providers.get(provider).and_then(|p| p.temperature),
             seed: config.providers.get(provider).and_then(|p| p.seed),
-            // Trimmed as `OpenAiCompatible::from_config` sends it.
-            reasoning_effort: config
-                .providers
-                .get(provider)
-                .and_then(|p| p.reasoning_effort.as_deref())
-                .map(|e| e.trim().to_string()),
+            reasoning_effort: recorded_level(
+                config,
+                provider,
+                agent.model(),
+                crate::provider::router::preset_level,
+            ),
             thinking: cfg.thinking,
             cache_prompt: cfg.cache_prompt,
             max_tokens: cfg.max_tokens,
@@ -4609,6 +4658,89 @@ mod tests {
     /// The reasoning effort a run sent is on its record, and absent when
     /// unset, so a record from a provider without one is byte for byte what
     /// it was (review of #921).
+    #[test]
+    fn the_recorded_level_is_the_one_the_template_was_given() {
+        use crate::config::ProviderConfig;
+        let mut config = Config::default();
+        config.providers.insert(
+            "inkling".into(),
+            ProviderConfig {
+                kind: "local".into(),
+                base_url: Some("http://127.0.0.1:8080".into()),
+                model: Some("inkling-2-mini".into()),
+                reasoning_effort: Some(" low ".into()),
+                ..Default::default()
+            },
+        );
+        config.providers.insert(
+            "local".into(),
+            ProviderConfig {
+                kind: "local".into(),
+                base_url: Some("http://127.0.0.1:8080".into()),
+                model: Some("qwen3.6-35b-a3b".into()),
+                ..Default::default()
+            },
+        );
+        let presets = |b: &str, m: &str| {
+            (b == "http://127.0.0.1:8080" && m == "inkling-2-mini").then(|| "medium".to_string())
+        };
+        let none = |_: &str, _: &str| None;
+        // The entry's own model: its word was sent, trimmed.
+        assert_eq!(
+            recorded_level(&config, "inkling", "inkling-2-mini", none).as_deref(),
+            Some("low")
+        );
+        // `--model` elsewhere: the word was not sent, so it is not recorded
+        // (review of #941, where a probe then sent it to that model).
+        assert_eq!(
+            recorded_level(&config, "inkling", "qwen4-35b-a3b", none),
+            None
+        );
+        // An entry with no word: the preset's level is what the template got.
+        assert_eq!(
+            recorded_level(&config, "local", "inkling-2-mini", presets).as_deref(),
+            Some("medium")
+        );
+        assert_eq!(
+            recorded_level(&config, "local", "qwen3.6-35b-a3b", presets),
+            None
+        );
+        assert_eq!(
+            recorded_level(&config, "nobody", "inkling-2-mini", presets),
+            None
+        );
+        // A receipt keeps "names none" and "could not read" apart (review of
+        // #941): read, no level is nothing; asked and unread, it is an
+        // explicit unknown; never asked, there was no read to miss, so it is
+        // what the session record says.
+        let read = |_: &str| Some(true);
+        let unread = |_: &str| Some(false);
+        let never = |_: &str| None;
+        assert_eq!(
+            receipt_level(&config, "local", "qwen3.6-35b-a3b", presets, read),
+            None
+        );
+        let unknown = receipt_level(&config, "local", "qwen3.6-35b-a3b", presets, unread);
+        assert!(unknown.is_some_and(|u| u.starts_with("unknown")));
+        assert_eq!(
+            receipt_level(&config, "local", "qwen3.6-35b-a3b", presets, never),
+            None
+        );
+        // Whatever the entry's kind: the record's rule reads any base's
+        // presets, and the receipt's unknown follows the same base.
+        let mut compatible = config.clone();
+        compatible.providers.get_mut("local").unwrap().kind = "openai-compatible".into();
+        assert!(
+            receipt_level(&compatible, "local", "qwen3.6-35b-a3b", presets, unread)
+                .is_some_and(|u| u.starts_with("unknown"))
+        );
+        // The entry's sent word needs no router read.
+        assert_eq!(
+            receipt_level(&config, "inkling", "inkling-2-mini", none, unread).as_deref(),
+            Some("low")
+        );
+    }
+
     #[test]
     fn a_runs_reasoning_effort_is_recorded_only_when_sent() {
         let wire = serde_json::to_string(&RunConfig::default()).unwrap();

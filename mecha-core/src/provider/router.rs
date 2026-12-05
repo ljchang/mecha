@@ -282,13 +282,65 @@ struct Snapshot {
     /// What each model-less local entry's server serves, by normalised base:
     /// the name its requests carry (see [`unnamed_model`]).
     unnamed: Vec<(String, String)>,
+    /// Each listed model's preset level, by normalised base: what
+    /// [`preset_level`] answers.
+    levels: Vec<Level>,
+    /// The normalised bases whose levels are known: a router whose model
+    /// list was read, or a plain llama-server, which has no presets. So "the
+    /// preset names no level" and "this process could not read that router"
+    /// stay apart ([`levels_read`]; review of #941).
+    read: Vec<String>,
+    /// Every normalised base `observe` asked, read or not: an unread base
+    /// that was never asked is not an unknown, because no read was missed.
+    asked: Vec<String>,
 }
+
+/// A model's preset `reasoning-effort` on one router: normalised base, model
+/// id, the level.
+pub type Level = (String, String, String);
 
 static SNAPSHOT: RwLock<Snapshot> = RwLock::new(Snapshot {
     seen: Vec::new(),
     follows: false,
     unnamed: Vec::new(),
+    levels: Vec::new(),
+    read: Vec::new(),
+    asked: Vec::new(),
 });
+
+/// Whether this process knows the preset levels at `base_url`, which is what
+/// makes [`preset_level`]'s `None` mean "the preset names no level":
+/// `Some(true)` for a router whose model list was read or a plain
+/// llama-server (no presets to read); `Some(false)` for a base `observe`
+/// asked and could not read (down, or a list this cannot read), the one
+/// genuine unknown; `None` for a base it never asks: off this machine, or no
+/// entry it observes points there. A never-asked base has no read to miss,
+/// and an unknown there would be the same constant on every pass, a key term
+/// that re-grades once and guards nothing after (review of #941).
+pub fn levels_read(base_url: &str) -> Option<bool> {
+    let s = SNAPSHOT.read().ok()?;
+    let b = base(base_url);
+    s.asked.contains(&b).then(|| s.read.contains(&b))
+}
+
+/// The level `model`'s preset gives its template on the router at
+/// `base_url`, as this process last read the router's `/models`. `None` when
+/// the preset names none, or when this process did not read that router (only
+/// the routers an entry follows are read) — so a record built from it says
+/// what a run was given where that is known, and nothing where it is not.
+pub fn preset_level(base_url: &str, model: &str) -> Option<String> {
+    let s = SNAPSHOT.read().ok()?;
+    level_in(&s.levels, base_url, model)
+}
+
+/// The pure half of [`preset_level`].
+pub fn level_in(levels: &[Level], base_url: &str, model: &str) -> Option<String> {
+    let b = base(base_url);
+    levels
+        .iter()
+        .find(|(lb, m, _)| *lb == b && m == model)
+        .map(|(_, _, l)| l.clone())
+}
 
 /// The servers asked what they serve: every entry that [`asks_its_server`]
 /// and that the owner configured — or that is the default provider, which a
@@ -310,6 +362,32 @@ fn unnamed_bases(cfg: &Config, line: CommandLine<'_>) -> Vec<String> {
         })
         .map(|(_, p)| p)
         .filter_map(|p| p.base_url.as_deref())
+        .map(base)
+        .collect();
+    bases.sort();
+    bases.dedup();
+    bases
+}
+
+/// The loopback base of the entry this run takes (the default, or the one
+/// `--provider` names) when that entry names its model and does not follow:
+/// neither [`followed_bases`] nor [`unnamed_bases`] asks it, so without this
+/// its preset levels would go unread and a validation receipt would key at
+/// the template's default (review of #941). Only that entry's base, which
+/// the run reaches anyway, never every entry's: an on-demand server such as
+/// `:8081` would cold-start on every command.
+fn run_bases(cfg: &Config, line: CommandLine<'_>) -> Vec<String> {
+    let mut bases: Vec<String> = cfg
+        .providers
+        .iter()
+        .filter(|(name, p)| {
+            (**name == cfg.default_provider || line.provider == Some(name.as_str()))
+                && p.kind == "local"
+                && p.model.is_some()
+                && !follows_here(p)
+        })
+        .filter_map(|(_, p)| p.base_url.as_deref())
+        .filter(|b| is_loopback(b))
         .map(base)
         .collect();
     bases.sort();
@@ -376,6 +454,21 @@ struct Unnamed {
     named: Vec<Named>,
     advice: Vec<String>,
     mismatches: Vec<String>,
+    /// The preset levels of the lists read here, and the bases they came
+    /// from: the snapshot's, from this side too (review of #941).
+    levels: Vec<Level>,
+    read: Vec<String>,
+    asked: Vec<String>,
+}
+
+/// Every listed model's preset level on the router at `b`, resident or not:
+/// a run may name one that is not loaded yet, and its first request loads it.
+fn levels_of(b: &str, list: &[RouterModel]) -> Vec<Level> {
+    list.iter()
+        .filter_map(|m| {
+            preset_reasoning_effort(m).map(|l| (b.to_string(), m.id.clone(), l.to_string()))
+        })
+        .collect()
 }
 
 /// Ask each model-less entry's server what it serves.
@@ -383,7 +476,11 @@ async fn observe_unnamed(cfg: &Config, line: CommandLine<'_>) -> Unnamed {
     let mut named = Vec::new();
     let mut warnings = Vec::new();
     let mut mismatches = Vec::new();
+    let mut levels = Vec::new();
+    let mut read = Vec::new();
+    let mut asked = Vec::new();
     for b in unnamed_bases(cfg, line) {
+        asked.push(b.clone());
         match is_router(&b).await {
             Some(true) => {
                 let Some(http) = client(Duration::from_secs(2)) else {
@@ -392,6 +489,13 @@ async fn observe_unnamed(cfg: &Config, line: CommandLine<'_>) -> Unnamed {
                 let Some(list) = list_on(&http, &b).await else {
                     continue;
                 };
+                // A readable list is a read router, whatever this entry asks
+                // of it next: the default's router is read here even when no
+                // entry follows it (review of #941).
+                if readable(&list) {
+                    levels.extend(levels_of(&b, &list));
+                    read.push(b.clone());
+                }
                 // The followed routers' rule, on this side too: a list this
                 // cannot read supports no conclusion about what is resident,
                 // and naming its apparent resident could evict the owner's
@@ -440,6 +544,12 @@ async fn observe_unnamed(cfg: &Config, line: CommandLine<'_>) -> Unnamed {
                 }
             }
             Some(false) => {
+                // A plain llama-server: no presets, so no level is a fact.
+                // That assumes its command line names no `--reasoning-effort`,
+                // which nothing here can read: mecha's own launchers never pass
+                // it (`llama_units.rs`, `router_unit.rs`), so a hand-started
+                // server that does is the case this misreads (review of #941).
+                read.push(b.clone());
                 if let Some(m) = crate::provider::preflight::fetch(&b, None)
                     .await
                     .and_then(|p| p.model_alias)
@@ -454,6 +564,9 @@ async fn observe_unnamed(cfg: &Config, line: CommandLine<'_>) -> Unnamed {
         named,
         advice: warnings,
         mismatches,
+        levels,
+        read,
+        asked,
     }
 }
 
@@ -510,12 +623,23 @@ pub async fn observe_all_for(
 ) -> (Vec<String>, Vec<Seen>, Vec<Named>) {
     let mut seen = Vec::new();
     let mut unreadable = Vec::new();
+    let mut levels: Vec<Level> = Vec::new();
+    let mut read: Vec<String> = Vec::new();
+    let mut asked: Vec<String> = Vec::new();
     for b in followed_bases(cfg) {
+        asked.push(b.clone());
         // Silence is kept for "no router here" (not a router, or nothing
         // listening). A router that *said* it is one and then gave no list
         // is a finding: unseen, the default would stand and swap the pick
         // out with nothing in the journal (found on review).
-        let listed = if is_router(&b).await == Some(true) {
+        let router = is_router(&b).await;
+        if router == Some(false) {
+            // A plain llama-server: no presets, so no level is a fact (the
+            // assumption `observe_unnamed` states: no `--reasoning-effort` on
+            // its command line).
+            read.push(b.clone());
+        }
+        let listed = if router == Some(true) {
             let list = match client(Duration::from_secs(2)) {
                 Some(http) => list_on(&http, &b).await,
                 None => None,
@@ -540,6 +664,8 @@ pub async fn observe_all_for(
                 ));
                 continue;
             }
+            levels.extend(levels_of(&b, &list));
+            read.push(b.clone());
             let resident = resident(&list).map(str::to_string);
             if resident.is_none() && list.iter().filter(|m| m.is_resident()).count() > 1 {
                 unreadable.push(format!(
@@ -591,6 +717,42 @@ pub async fn observe_all_for(
     let found = observe_unnamed(cfg, line).await;
     let unnamed = found.named;
     warnings.extend(found.mismatches);
+    // A base read on both sides is listed once; its levels are the same list's.
+    for b in found.read {
+        if !read.contains(&b) {
+            levels.extend(found.levels.iter().filter(|(lb, ..)| *lb == b).cloned());
+            read.push(b);
+        }
+    }
+    for b in found.asked {
+        if !asked.contains(&b) {
+            asked.push(b);
+        }
+    }
+    // The run's own entry, where it names its model and follows nothing:
+    // read for its levels only, once per base ([`run_bases`]).
+    for b in run_bases(cfg, line) {
+        if asked.contains(&b) {
+            continue;
+        }
+        asked.push(b.clone());
+        match is_router(&b).await {
+            Some(true) => {
+                let list = match client(Duration::from_secs(2)) {
+                    Some(http) => list_on(&http, &b).await,
+                    None => None,
+                };
+                if let Some(list) = list.filter(|l| readable(l)) {
+                    levels.extend(levels_of(&b, &list));
+                    read.push(b);
+                }
+            }
+            // A plain llama-server: no presets (the assumption
+            // `observe_unnamed` states).
+            Some(false) => read.push(b),
+            None => {}
+        }
+    }
     if !line.model {
         warnings.extend(found.advice);
     }
@@ -611,6 +773,9 @@ pub async fn observe_all_for(
             seen: seen.clone(),
             follows,
             unnamed: unnamed.clone(),
+            levels,
+            read,
+            asked,
         };
     }
     (warnings, seen, unnamed)
@@ -777,14 +942,31 @@ pub fn preset_temperature(m: &RouterModel) -> Option<f64> {
         .and_then(|v| v.parse().ok())
 }
 
-/// Entries naming `m` on the router at `b` whose `temperature` disagrees with
-/// its preset (owner's ruling R4, 2026-09-26: such a model is refused).
+/// The thinking level a model's preset starts its child with
+/// (`--reasoning-effort low`), in its template's own words. `None` when the
+/// preset leaves it to the template's default.
+pub fn preset_reasoning_effort(m: &RouterModel) -> Option<&str> {
+    let args = &m.status.args;
+    args.iter()
+        .position(|a| a == "--reasoning-effort")
+        .and_then(|i| args.get(i + 1))
+        .map(String::as_str)
+}
+
+/// Entries naming `m` on the router at `b` whose `temperature` or
+/// `reasoning_effort` disagrees with its preset (owner's ruling R4,
+/// 2026-09-26: such a model is refused).
 ///
-/// Temperature because it is the one sampling value mecha sends on every
-/// request that changes the distribution (`seed` is sent too, but only picks
-/// a draw from it), so it silently overrides the preset — a model loaded under a
-/// config that disagrees with its tuning is un-tuned without a word. An entry
-/// with no `temperature` sends none, and the preset governs.
+/// These two because they are what mecha sends on every request that
+/// changes the reply (`seed` is sent too, but only picks a draw), so each
+/// silently overrides the preset — a model loaded under a config that
+/// disagrees with its tuning is un-tuned without a word. An entry with no
+/// `temperature` sends none, and the preset governs. The effort is held to a
+/// narrower rule: it disagrees only when both name one. A preset with none
+/// leaves the template's default, which a pinned entry's word may tune, as
+/// it did before the word moved into presets (owner, 2026-12-05); a preset
+/// with one is the model's tuning, and an entry naming another would
+/// override it on every request (review of #941).
 pub fn sampling_mismatches(cfg: &Config, b: &str, m: &RouterModel) -> Vec<String> {
     sampling_mismatches_of(cfg, b, m, |p| {
         p.model.as_deref() == Some(m.id.as_str()) || asks_its_server(p)
@@ -817,20 +999,36 @@ fn sampling_mismatches_of(
     which: impl Fn(&ProviderConfig) -> bool,
 ) -> Vec<String> {
     let preset = preset_temperature(m);
+    let preset_effort = preset_reasoning_effort(m);
     cfg.providers
         .iter()
         .filter(|(_, p)| p.base_url.as_deref().map(base).as_deref() == Some(b) && which(p))
-        .filter_map(|(name, p)| {
-            let t = p.temperature?;
-            let agrees = preset.is_some_and(|pt| (pt - t).abs() < 1e-9);
-            (!agrees).then(|| {
-                format!(
-                    "[providers.{name}] temperature = {t}, but the router's preset for {:?} \
-                     starts it at {} — every request would override the preset's tuning",
-                    m.id,
-                    preset.map_or_else(|| "llama-server's default".to_string(), |p| p.to_string())
-                )
-            })
+        .flat_map(|(name, p)| {
+            let temperature = p.temperature.and_then(|t| {
+                let agrees = preset.is_some_and(|pt| (pt - t).abs() < 1e-9);
+                (!agrees).then(|| {
+                    format!(
+                        "[providers.{name}] temperature = {t}, but the router's preset for {:?} \
+                         starts it at {} — every request would override the preset's tuning",
+                        m.id,
+                        preset.map_or_else(
+                            || "llama-server's default".to_string(),
+                            |p| p.to_string()
+                        )
+                    )
+                })
+            });
+            // Compared trimmed, as the provider stores and sends it.
+            let effort = match (p.reasoning_effort.as_deref().map(str::trim), preset_effort) {
+                (Some(e), Some(pe)) if e != pe => Some(format!(
+                    "[providers.{name}] reasoning_effort = {e:?}, but the router's preset for \
+                     {:?} sets {pe:?} — every request would override the preset's level; \
+                     remove the line, since the preset already carries the model's level",
+                    m.id
+                )),
+                _ => None,
+            };
+            temperature.into_iter().chain(effort)
         })
         .collect()
 }
@@ -1405,6 +1603,64 @@ mod tests {
     }
 
     #[test]
+    fn a_preset_level_is_found_by_base_and_model() {
+        let levels = vec![(
+            "http://127.0.0.1:8080".to_string(),
+            "inkling-2-mini".to_string(),
+            "low".to_string(),
+        )];
+        assert_eq!(
+            level_in(&levels, "http://127.0.0.1:8080/v1", "inkling-2-mini").as_deref(),
+            Some("low"),
+            "the base is normalised"
+        );
+        assert_eq!(
+            level_in(&levels, "http://127.0.0.1:8080", "qwen4-35b-a3b"),
+            None
+        );
+        assert_eq!(
+            level_in(&levels, "http://127.0.0.1:9090", "inkling-2-mini"),
+            None
+        );
+    }
+
+    /// The effort is held to both-name-one: a preset with a level is the
+    /// model's tuning, and an entry naming another overrides it on every
+    /// request (review of #941). A preset with none leaves the template's
+    /// default, which an entry may still tune.
+    #[test]
+    fn a_preset_effort_that_disagrees_with_config_is_named() {
+        let m = |args: &[&str]| RouterModel {
+            id: "gemma-4-26b-a4b".into(),
+            status: Status {
+                value: "unloaded".into(),
+                args: args.iter().map(|s| s.to_string()).collect(),
+                ..Default::default()
+            },
+        };
+        let mut c = cfg();
+        let b = "http://127.0.0.1:8080";
+        let low = ["--reasoning-effort", "low"];
+        // No effort in config: mecha sends none, the preset governs.
+        assert!(sampling_mismatches(&c, b, &m(&low)).is_empty());
+        c.providers.get_mut("gemma26").unwrap().reasoning_effort = Some(" low ".into());
+        assert!(
+            sampling_mismatches(&c, b, &m(&low)).is_empty(),
+            "the same word, trimmed"
+        );
+        // A preset with none: the entry tunes the template's default.
+        assert!(sampling_mismatches(&c, b, &m(&["--ctx-size", "32768"])).is_empty());
+        c.providers.get_mut("gemma26").unwrap().reasoning_effort = Some("xhigh".into());
+        let w = sampling_mismatches(&c, b, &m(&low));
+        assert_eq!(w.len(), 1, "{w:?}");
+        assert!(
+            w[0].contains(r#"[providers.gemma26] reasoning_effort = "xhigh""#),
+            "{w:?}"
+        );
+        assert!(w[0].contains(r#"sets "low""#), "{w:?}");
+    }
+
+    #[test]
     fn a_local_kind_entry_off_this_machine_is_not_followed() {
         let mut c = cfg();
         c.providers.get_mut("local").unwrap().base_url = Some("http://studio.tailnet:8080".into());
@@ -1603,6 +1859,170 @@ mod tests {
         assert_eq!(name_for(&[m("a", "unloaded")]), Some("a"));
         assert_eq!(name_for(&[m("a", "unloaded"), m("b", "unloaded")]), None);
         assert_eq!(name_for(&[]), None);
+    }
+
+    /// The run's own entry, naming its model and following nothing, has its
+    /// router read too: the default, or the entry `--provider` names. An
+    /// entry the run does not take is never asked (review of #941).
+    #[tokio::test]
+    async fn the_run_s_own_named_entry_has_its_levels_read() {
+        let _turn = SNAPSHOT_TESTS.lock().await;
+        const LISTING: &str = r#"{"data":[{"id":"inkling-2-mini","status":{"value":"unloaded","args":["--reasoning-effort","low"]}}]}"#;
+        let named = |url: &str, other: &str| {
+            let mut c = Config {
+                default_provider: "inkling".into(),
+                ..Default::default()
+            };
+            c.providers
+                .insert("inkling".into(), entry("inkling-2-mini", url, false));
+            c.providers
+                .insert("elsewhere".into(), entry("small", other, false));
+            c
+        };
+        let (url, server) = stub(vec![
+            r#"{"role":"router","model_alias":"llama-server"}"#,
+            LISTING,
+        ])
+        .await;
+        observe(&named(&url, "http://127.0.0.1:9"), false).await;
+        tokio::time::timeout(Duration::from_secs(10), server)
+            .await
+            .expect("the router was asked")
+            .unwrap();
+        assert_eq!(levels_read(&url), Some(true), "the default's router");
+        assert_eq!(preset_level(&url, "inkling-2-mini").as_deref(), Some("low"));
+        assert_eq!(
+            levels_read("http://127.0.0.1:9"),
+            None,
+            "an entry the run does not take is not asked"
+        );
+
+        // Named by `--provider` instead of being the default.
+        let (url, server) = stub(vec![
+            r#"{"role":"router","model_alias":"llama-server"}"#,
+            LISTING,
+        ])
+        .await;
+        let mut c = named(&url, "http://127.0.0.1:9");
+        c.default_provider = "anthropic".into();
+        let line = CommandLine {
+            provider: Some("inkling"),
+            model: false,
+        };
+        observe_for(&c, false, line).await;
+        tokio::time::timeout(Duration::from_secs(10), server)
+            .await
+            .expect("the router was asked")
+            .unwrap();
+        assert_eq!(levels_read(&url), Some(true), "the entry --provider names");
+        assert_eq!(preset_level(&url, "inkling-2-mini").as_deref(), Some("low"));
+        observe(&hosted(), false).await;
+    }
+
+    /// A preset's level reaches the snapshot from either half of `observe`,
+    /// off a listing shaped as b12977 renders it: an unloaded model's args
+    /// carry `--reasoning-effort low` (measured on a private router,
+    /// 2026-12-05). The model-less default's router is read even when no entry
+    /// follows it, so its levels are known and it is never "unread" (review of
+    /// #941); a router nothing asked stays unread.
+    #[tokio::test]
+    async fn a_preset_level_reaches_the_snapshot_from_either_half() {
+        let _turn = SNAPSHOT_TESTS.lock().await;
+        const LISTING: &str = r#"{"data":[{"id":"inkling-2-mini","status":{"value":"unloaded","args":["/x/llama-server","--host","127.0.0.1","--jinja","--port","0","--reasoning-effort","low","--alias","inkling-2-mini","--ctx-size","8192"]}},{"id":"qwen4-35b-a3b","status":{"value":"loaded","args":["/x/llama-server","--alias","qwen4-35b-a3b"]}}]}"#;
+        // Model-less, following nothing.
+        let (url, server) = stub(vec![
+            r#"{"role":"router","model_alias":"llama-server"}"#,
+            LISTING,
+        ])
+        .await;
+        let mut c = Config {
+            default_provider: "local".into(),
+            ..Default::default()
+        };
+        let mut e = entry("unused", &url, false);
+        e.model = None;
+        c.providers.insert("local".into(), e);
+        observe(&c, false).await;
+        server.await.unwrap();
+        assert_eq!(
+            levels_read(&url),
+            Some(true),
+            "the default's router was read"
+        );
+        assert_eq!(preset_level(&url, "inkling-2-mini").as_deref(), Some("low"));
+        assert_eq!(
+            preset_level(&url, "qwen4-35b-a3b"),
+            None,
+            "read, and none named"
+        );
+        assert_eq!(
+            levels_read("http://127.0.0.1:9"),
+            None,
+            "a router nothing asked"
+        );
+
+        // A followed router: `/props`, `/models`, then the resident's `/props`.
+        let (url, server) = stub(vec![
+            r#"{"role":"router","model_alias":"llama-server"}"#,
+            LISTING,
+            r#"{"role":"router","model_alias":"llama-server"}"#,
+            r#"{"model_alias":"qwen4-35b-a3b","total_slots":1}"#,
+        ])
+        .await;
+        let mut c = Config {
+            default_provider: "local".into(),
+            ..Default::default()
+        };
+        c.providers
+            .insert("local".into(), entry("qwen4-35b-a3b", &url, true));
+        observe(&c, true).await;
+        server.await.unwrap();
+        assert_eq!(levels_read(&url), Some(true));
+        assert_eq!(preset_level(&url, "inkling-2-mini").as_deref(), Some("low"));
+        observe(&hosted(), false).await;
+        assert_eq!(
+            levels_read(&url),
+            None,
+            "a later snapshot replaces the levels"
+        );
+
+        // A plain llama-server, asked as the default: no presets, so its
+        // levels are known to be none (review of #941). `/props` once for
+        // `is_router`, once for the model it serves.
+        let (url, server) = stub(vec![
+            r#"{"model_alias":"qwen4-35b-a3b","total_slots":1}"#,
+            r#"{"model_alias":"qwen4-35b-a3b","total_slots":1}"#,
+        ])
+        .await;
+        let mut c = Config {
+            default_provider: "local".into(),
+            ..Default::default()
+        };
+        let mut e = entry("unused", &url, false);
+        e.model = None;
+        c.providers.insert("local".into(), e);
+        observe(&c, false).await;
+        server.await.unwrap();
+        assert_eq!(
+            levels_read(&url),
+            Some(true),
+            "a plain server has no presets"
+        );
+        assert_eq!(preset_level(&url, "qwen4-35b-a3b"), None);
+
+        // Asked and nothing answering: the one genuine unknown.
+        let (url, server) = stub_status(vec![(503, "{}")]).await;
+        let mut c = Config {
+            default_provider: "local".into(),
+            ..Default::default()
+        };
+        let mut e = entry("unused", &url, false);
+        e.model = None;
+        c.providers.insert("local".into(), e);
+        observe(&c, false).await;
+        server.await.unwrap();
+        assert_eq!(levels_read(&url), Some(false), "asked, and could not read");
+        observe(&hosted(), false).await;
     }
 
     /// The wiring: `observe` asks a model-less entry's server, and the

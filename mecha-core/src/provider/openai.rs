@@ -107,6 +107,24 @@ impl OpenAiCompatible {
                     !effort.is_empty(),
                     "`reasoning_effort` is empty: name the template's level, or remove the line"
                 );
+                // The word belongs to one model's template. An entry naming
+                // no model does not choose the template that reads it: on
+                // this machine it asks its server and names whatever is
+                // resident (`router::asks_its_server`), and off it the request
+                // goes out under a fallback name. So its word could reach any
+                // template: Qwen4 raises on Inkling's `low` beside a declined
+                // thinking (2026-12-05). The model's own router preset carries
+                // it instead (`reasoning-effort =`), and so goes wherever the
+                // model does (owner, 2026-12-05). A following entry that names
+                // a model is not this case: it sends only to that model, or
+                // stands aside for the sibling entry naming the resident one.
+                anyhow::ensure!(
+                    cfg.model.is_some(),
+                    "`reasoning_effort` cannot ride on an entry that names no `model`: the entry \
+                     does not choose which model reads it (on a router, whichever is loaded), and \
+                     a word one template takes another raises on. Set it in that model's router \
+                     preset (`reasoning-effort = {effort}`), or name the model"
+                );
                 Some(effort.to_string())
             }
         };
@@ -199,10 +217,19 @@ impl OpenAiCompatible {
         }
         // The provider's own word for its template (`ProviderConfig::
         // reasoning_effort`), the same on every request. `from_config`
-        // refused it anywhere but a llama-server, and the gate here is the
-        // one `reasoning_budget_tokens` below has, so the two llama.cpp-only
-        // fields read alike.
-        if let (Some(effort), true) = (&self.reasoning_effort, self.llama_server) {
+        // refused it anywhere but a llama-server, and only to the model the
+        // entry names: `--model`, a subagent profile or a persona binding can
+        // send this provider's requests to another model, whose template may
+        // raise on the word (review of #941). There the model's own preset
+        // governs. Narrower than `reasoning_budget_tokens` below, which any
+        // template with thinking tags reads and none raises on. On a
+        // single-model server, which serves one template whatever the
+        // request names, this drops a word that would have been harmless:
+        // the conservative direction.
+        if let (Some(effort), true) = (
+            &self.reasoning_effort,
+            self.llama_server && req.model == self.default_model,
+        ) {
             kwargs.insert("reasoning_effort".into(), json!(effort));
         }
         if !kwargs.is_empty() {
@@ -1133,21 +1160,27 @@ mod tests {
 
     #[test]
     fn a_providers_reasoning_effort_reaches_its_template_and_only_a_llama_servers() {
+        // A request for the model the entry names, which is where its word goes.
+        let own_req = || CompletionRequest {
+            model: "inkling-2-mini".into(),
+            ..plain_req()
+        };
         let local = |effort: Option<&str>| {
             OpenAiCompatible::from_config(&ProviderConfig {
                 kind: "local".into(),
                 base_url: Some("http://127.0.0.1:8080".into()),
+                model: Some("inkling-2-mini".into()),
                 reasoning_effort: effort.map(String::from),
                 ..Default::default()
             })
         };
         // Unset: the request is today's, with no kwargs at all.
-        let plain = local(None).unwrap().body(&plain_req(), false);
+        let plain = local(None).unwrap().body(&own_req(), false);
         assert!(plain.get("chat_template_kwargs").is_none());
         // Set: on every request, verbatim, beside a declined thinking.
         let low = local(Some("low")).unwrap();
         assert_eq!(
-            low.body(&plain_req(), false)["chat_template_kwargs"],
+            low.body(&own_req(), false)["chat_template_kwargs"],
             json!({"reasoning_effort": "low"})
         );
         let declined = CompletionRequest {
@@ -1155,7 +1188,7 @@ mod tests {
             think_budget: None,
             trailing_notes: 0,
             tool_choice: crate::message::ToolChoice::Auto,
-            ..plain_req()
+            ..own_req()
         };
         assert_eq!(
             low.body(&declined, false)["chat_template_kwargs"],
@@ -1183,9 +1216,54 @@ mod tests {
             "a `local` entry with no base_url is not a llama-server"
         );
         assert!(local(Some("  ")).is_err(), "an empty level is refused");
+        // Never on an entry naming no model: it names whatever is resident,
+        // so the word would reach any template. Naming a model, following or
+        // not, it reaches that model only.
+        let entry = |model: Option<&str>, follow: bool| {
+            OpenAiCompatible::from_config(&ProviderConfig {
+                kind: "local".into(),
+                base_url: Some("http://127.0.0.1:8080".into()),
+                model: model.map(String::from),
+                reasoning_effort: Some("low".into()),
+                follow_loaded: follow,
+                ..Default::default()
+            })
+        };
+        let err = entry(None, false)
+            .err()
+            .expect("refused on an entry that asks its server")
+            .to_string();
+        assert!(err.contains("reasoning-effort = low"), "{err}");
+        assert!(entry(None, true).is_err(), "following changes nothing");
+        // Off this machine too: no router is asked, and the request goes out
+        // under a fallback name, still not one the entry chose (review of #941).
+        assert!(
+            OpenAiCompatible::from_config(&ProviderConfig {
+                kind: "local".into(),
+                base_url: Some("http://studio.tailnet:8080".into()),
+                reasoning_effort: Some("low".into()),
+                ..Default::default()
+            })
+            .is_err(),
+            "an off-machine entry naming no model"
+        );
+        assert!(entry(Some("inkling-2-mini"), false).is_ok());
+        assert!(entry(Some("inkling-2-mini"), true).is_ok());
+        // Only to the model the entry names: a request sent to another model
+        // (`--model`, a subagent profile, a persona binding) carries none.
+        let elsewhere = CompletionRequest {
+            model: "qwen4-35b-a3b".into(),
+            ..own_req()
+        };
+        assert!(
+            low.body(&elsewhere, false)
+                .get("chat_template_kwargs")
+                .is_none(),
+            "the word reached a model the entry does not name"
+        );
         // Stored trimmed: what was checked is what is sent.
         assert_eq!(
-            local(Some(" low ")).unwrap().body(&plain_req(), false)["chat_template_kwargs"],
+            local(Some(" low ")).unwrap().body(&own_req(), false)["chat_template_kwargs"],
             json!({"reasoning_effort": "low"})
         );
         // Nor on Anthropic, whose effort is `[agent] effort`.

@@ -3673,6 +3673,13 @@ pub fn child_invocation(
                 provider.seed = seed;
             }
             if let Some(m) = &arm.model {
+                // The operator's level was named for the entry's own model:
+                // an arm on another model takes none, so its preset governs,
+                // and a bake-off measures the model, not a word its template
+                // may raise on (review of #941).
+                if provider.model.as_deref() != Some(m.as_str()) {
+                    provider.reasoning_effort = None;
+                }
                 provider.model = Some(m.clone());
             }
         }
@@ -4887,12 +4894,17 @@ rationale = "no notice, fewer turns"
             crate::config::ProviderConfig {
                 kind: "local".into(),
                 model: Some("big".into()),
+                reasoning_effort: Some("low".into()),
                 ..Default::default()
             },
         );
         let inv = child_invocation(&real, &m.arms["quiet"], Some(2)).unwrap();
         assert_eq!(inv.config.default_provider, "small");
         assert_eq!(inv.config.providers["small"].model.as_deref(), Some("tiny"));
+        assert_eq!(
+            inv.config.providers["small"].reasoning_effort, None,
+            "the level named for `big` does not ride to `tiny`"
+        );
         assert_eq!(inv.config.providers["small"].seed, Some(2));
         assert_eq!(
             inv.config.providers["local"].seed, None,
