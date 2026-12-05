@@ -108,8 +108,10 @@ impl OpenAiCompatible {
                     "`reasoning_effort` is empty: name the template's level, or remove the line"
                 );
                 // The word belongs to one model's template. An entry naming
-                // no model asks its server and names whatever is resident
-                // (`router::asks_its_server`), so its word would reach any
+                // no model does not choose the template that reads it: on
+                // this machine it asks its server and names whatever is
+                // resident (`router::asks_its_server`), and off it the request
+                // goes out under a fallback name. So its word could reach any
                 // template: Qwen4 raises on Inkling's `low` beside a declined
                 // thinking (2026-12-05). The model's own router preset carries
                 // it instead (`reasoning-effort =`), and so goes wherever the
@@ -117,11 +119,11 @@ impl OpenAiCompatible {
                 // a model is not this case: it sends only to that model, or
                 // stands aside for the sibling entry naming the resident one.
                 anyhow::ensure!(
-                    !crate::provider::router::asks_its_server(cfg),
-                    "`reasoning_effort` cannot ride on an entry that names no `model`: it asks \
-                     its server which model to name, so the word would reach whichever model is \
-                     loaded, and a word one template takes another raises on. Set it in that \
-                     model's router preset (`reasoning-effort = {effort}`), or name the model"
+                    cfg.model.is_some(),
+                    "`reasoning_effort` cannot ride on an entry that names no `model`: the entry \
+                     does not choose which model reads it (on a router, whichever is loaded), and \
+                     a word one template takes another raises on. Set it in that model's router \
+                     preset (`reasoning-effort = {effort}`), or name the model"
                 );
                 Some(effort.to_string())
             }
@@ -1219,6 +1221,18 @@ mod tests {
             .to_string();
         assert!(err.contains("reasoning-effort = low"), "{err}");
         assert!(entry(None, true).is_err(), "following changes nothing");
+        // Off this machine too: no router is asked, and the request goes out
+        // under a fallback name, still not one the entry chose (review of #941).
+        assert!(
+            OpenAiCompatible::from_config(&ProviderConfig {
+                kind: "local".into(),
+                base_url: Some("http://studio.tailnet:8080".into()),
+                reasoning_effort: Some("low".into()),
+                ..Default::default()
+            })
+            .is_err(),
+            "an off-machine entry naming no model"
+        );
         assert!(entry(Some("inkling-2-mini"), false).is_ok());
         assert!(entry(Some("inkling-2-mini"), true).is_ok());
         // Stored trimmed: what was checked is what is sent.

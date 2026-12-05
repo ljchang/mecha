@@ -507,7 +507,9 @@ machine from starting is one people turn off.
   template is an entry that names no `model`, since it asks the router what is
   loaded (`router::asks_its_server`). Inkling's `low` on Qwen4 raises on every
   pass that turns thinking off, so mecha refuses `reasoning_effort` on such
-  an entry at startup.
+  an entry when a run builds it. Where both a preset and the entry naming
+  its model carry a level, they must agree: `router::sampling_mismatches`
+  refuses the model otherwise, as it does a disagreeing temperature (R4).
 
   The GB10's presets name `low` for both Inkling arms (`start-router.sh`, and
   the catalog's entry, which must agree with it). On Inkling, `low` halved

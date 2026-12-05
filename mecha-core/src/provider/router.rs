@@ -777,14 +777,31 @@ pub fn preset_temperature(m: &RouterModel) -> Option<f64> {
         .and_then(|v| v.parse().ok())
 }
 
-/// Entries naming `m` on the router at `b` whose `temperature` disagrees with
-/// its preset (owner's ruling R4, 2026-09-26: such a model is refused).
+/// The thinking level a model's preset starts its child with
+/// (`--reasoning-effort low`), in its template's own words. `None` when the
+/// preset leaves it to the template's default.
+pub fn preset_reasoning_effort(m: &RouterModel) -> Option<&str> {
+    let args = &m.status.args;
+    args.iter()
+        .position(|a| a == "--reasoning-effort")
+        .and_then(|i| args.get(i + 1))
+        .map(String::as_str)
+}
+
+/// Entries naming `m` on the router at `b` whose `temperature` or
+/// `reasoning_effort` disagrees with its preset (owner's ruling R4,
+/// 2026-09-26: such a model is refused).
 ///
-/// Temperature because it is the one sampling value mecha sends on every
-/// request that changes the distribution (`seed` is sent too, but only picks
-/// a draw from it), so it silently overrides the preset — a model loaded under a
-/// config that disagrees with its tuning is un-tuned without a word. An entry
-/// with no `temperature` sends none, and the preset governs.
+/// These two because they are what mecha sends on every request that
+/// changes the reply (`seed` is sent too, but only picks a draw), so each
+/// silently overrides the preset — a model loaded under a config that
+/// disagrees with its tuning is un-tuned without a word. An entry with no
+/// `temperature` sends none, and the preset governs. The effort is held to a
+/// narrower rule: it disagrees only when both name one. A preset with none
+/// leaves the template's default, which a pinned entry's word may tune, as
+/// it did before the word moved into presets (owner, 2026-12-05); a preset
+/// with one is the model's tuning, and an entry naming another would
+/// override it on every request (review of #941).
 pub fn sampling_mismatches(cfg: &Config, b: &str, m: &RouterModel) -> Vec<String> {
     sampling_mismatches_of(cfg, b, m, |p| {
         p.model.as_deref() == Some(m.id.as_str()) || asks_its_server(p)
@@ -817,20 +834,36 @@ fn sampling_mismatches_of(
     which: impl Fn(&ProviderConfig) -> bool,
 ) -> Vec<String> {
     let preset = preset_temperature(m);
+    let preset_effort = preset_reasoning_effort(m);
     cfg.providers
         .iter()
         .filter(|(_, p)| p.base_url.as_deref().map(base).as_deref() == Some(b) && which(p))
-        .filter_map(|(name, p)| {
-            let t = p.temperature?;
-            let agrees = preset.is_some_and(|pt| (pt - t).abs() < 1e-9);
-            (!agrees).then(|| {
-                format!(
-                    "[providers.{name}] temperature = {t}, but the router's preset for {:?} \
-                     starts it at {} — every request would override the preset's tuning",
-                    m.id,
-                    preset.map_or_else(|| "llama-server's default".to_string(), |p| p.to_string())
-                )
-            })
+        .flat_map(|(name, p)| {
+            let temperature = p.temperature.and_then(|t| {
+                let agrees = preset.is_some_and(|pt| (pt - t).abs() < 1e-9);
+                (!agrees).then(|| {
+                    format!(
+                        "[providers.{name}] temperature = {t}, but the router's preset for {:?} \
+                         starts it at {} — every request would override the preset's tuning",
+                        m.id,
+                        preset.map_or_else(
+                            || "llama-server's default".to_string(),
+                            |p| p.to_string()
+                        )
+                    )
+                })
+            });
+            // Compared trimmed, as the provider stores and sends it.
+            let effort = match (p.reasoning_effort.as_deref().map(str::trim), preset_effort) {
+                (Some(e), Some(pe)) if e != pe => Some(format!(
+                    "[providers.{name}] reasoning_effort = {e:?}, but the router's preset for \
+                     {:?} sets {pe:?} — every request would override the preset's level; \
+                     remove the line, since the preset already carries the model's level",
+                    m.id
+                )),
+                _ => None,
+            };
+            temperature.into_iter().chain(effort)
         })
         .collect()
 }
@@ -1402,6 +1435,42 @@ mod tests {
         // A preset that leaves it to the server's default disagrees with 0.6.
         let w = sampling_mismatches(&c, b, &m(&["--ctx-size", "32768"]));
         assert!(w[0].contains("llama-server's default"), "{w:?}");
+    }
+
+    /// The effort is held to both-name-one: a preset with a level is the
+    /// model's tuning, and an entry naming another overrides it on every
+    /// request (review of #941). A preset with none leaves the template's
+    /// default, which an entry may still tune.
+    #[test]
+    fn a_preset_effort_that_disagrees_with_config_is_named() {
+        let m = |args: &[&str]| RouterModel {
+            id: "gemma-4-26b-a4b".into(),
+            status: Status {
+                value: "unloaded".into(),
+                args: args.iter().map(|s| s.to_string()).collect(),
+                ..Default::default()
+            },
+        };
+        let mut c = cfg();
+        let b = "http://127.0.0.1:8080";
+        let low = ["--reasoning-effort", "low"];
+        // No effort in config: mecha sends none, the preset governs.
+        assert!(sampling_mismatches(&c, b, &m(&low)).is_empty());
+        c.providers.get_mut("gemma26").unwrap().reasoning_effort = Some(" low ".into());
+        assert!(
+            sampling_mismatches(&c, b, &m(&low)).is_empty(),
+            "the same word, trimmed"
+        );
+        // A preset with none: the entry tunes the template's default.
+        assert!(sampling_mismatches(&c, b, &m(&["--ctx-size", "32768"])).is_empty());
+        c.providers.get_mut("gemma26").unwrap().reasoning_effort = Some("xhigh".into());
+        let w = sampling_mismatches(&c, b, &m(&low));
+        assert_eq!(w.len(), 1, "{w:?}");
+        assert!(
+            w[0].contains(r#"[providers.gemma26] reasoning_effort = "xhigh""#),
+            "{w:?}"
+        );
+        assert!(w[0].contains(r#"sets "low""#), "{w:?}");
     }
 
     #[test]

@@ -503,10 +503,12 @@ pub struct ProviderConfig {
     /// effort` translated — mecha's `max` would 500 every Qwen3.8 request.
     /// Unset, nothing is sent and the template keeps its own default.
     /// Refused on a provider that is not a llama-server, and on one that names
-    /// no `model`: that entry names whatever its router has resident, so the
-    /// word would reach any template. Prefer the model's router preset
-    /// (`reasoning-effort = <level>`), which llama-server merges into every
-    /// request for that model whichever entry sends it.
+    /// no `model`: that entry does not choose which model reads the word (on
+    /// a router, whatever is resident), so it would reach any template.
+    /// Prefer the model's router preset (`reasoning-effort = <level>`), which
+    /// llama-server merges into every request for that model whichever entry
+    /// sends it; an entry naming a level its preset contradicts is refused
+    /// with the model, as a temperature is (`router::sampling_mismatches`).
     pub reasoning_effort: Option<String>,
     /// How many tokens this model's context holds — for a local server, the
     /// `-c` it was started with.

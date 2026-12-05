@@ -143,9 +143,12 @@ the server's journal names it.
 On a router, prefer the model's own preset: `reasoning-effort = low` in its
 section applies to every request for that model, whichever provider entry sends
 it. An entry that names no `model` may not name `reasoning_effort`, and mecha
-refuses it at startup: that entry asks the router what is loaded, so its word
-would reach any model, and a word one template accepts another rejects. An
-entry that names its model, like this one, may still name it:
+refuses it when a run builds that entry: the entry does not choose which model
+reads the word (on a router, whichever is loaded), and a word one template
+accepts another rejects. An entry that names its model, like this one, may
+still name it. If that model's preset also names a level, the two must agree,
+or the router refuses the model, as it does a temperature that disagrees with
+its preset:
 
 ```toml
 [providers.inkling]

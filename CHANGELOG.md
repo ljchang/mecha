@@ -677,10 +677,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   presets and the catalog's Inkling entry now carry `reasoning-effort = low`,
   which llama-server applies to every request for that model, whichever
   provider entry sends it. A provider entry that names no `model` may no longer
-  name `reasoning_effort`, and mecha refuses it at startup: that entry asks the
-  router what is loaded, so its word could reach any template, and Qwen4 rejects
-  Inkling's `low` whenever thinking is turned off. An entry that names its model
-  may still name one.
+  name `reasoning_effort`, and mecha refuses it when the entry is built for a
+  run: that entry does not choose which model reads the word (on a router,
+  whichever is loaded), and Qwen4 rejects Inkling's `low` whenever thinking is
+  turned off. An entry that names its model may still name one, but a router
+  model is refused when its preset names a different level, as for temperature.
 
 - **mecha's pinned llama.cpp moves to b12977** (v1.1.1), from b12627. It was
   checked against b12847 on chat, embeddings and OCR with no regression found.
