@@ -119,7 +119,9 @@
     </article>
   {/each}
 
-  <h2>Scheduled jobs</h2>
+  <!-- The machine's own systemd timers — not the jobs you set up, which
+       are Jobs → Scheduled. -->
+  <h2>System timers</h2>
   {#if jobs?.unavailable}
     <div class="note">{jobs.unavailable}</div>
   {:else if jobs?.error}

@@ -383,7 +383,8 @@ follow-up shows only as a line on its workflow card, and nothing says
     `#chat/<session>` — the session id, which the chat route resumes (the
     door #904 settled). A row whose run read outside content carries the
     same taint badge the question card does.
-- **Scheduled jobs**, one line each, from systemd: `systemctl --user
+- **System timers** (called *Scheduled jobs* until step 2 of §Jobs from the
+  web gave that name to the owner's own jobs), one line each, from systemd: `systemctl --user
   list-timers 'mecha-*'` for last and next, and the service's `Result` /
   `ActiveState` for ok, failed or running. Read in one bounded call per
   page load, never per row.
@@ -453,7 +454,7 @@ delivered through its `notify` command to a published page outside the app.
 
 ### Step 1: what a job came back with, in Review
 
-Review → Agent jobs gains the runs that **finished** — what the owner reads
+Review → Agent jobs (renamed **Results** in step 2) gains the runs that **finished** — what the owner reads
 and judges — above the questions and delegated tasks it already holds.
 
 - **What is a result.** A scheduled trigger's run that ended (`ok`, `error`,
@@ -511,3 +512,43 @@ and judges — above the questions and delegated tasks it already holds.
 **Not here:** delegated task runs (their board card's ↵ *done* is already
 their verdict, and the hand-off step joins them); the view's keyboard (its
 cursor walks board cards, and results join it with the Jobs tab); Slack.
+
+### Step 2: the Jobs tab, and a job made from the web
+
+Tasks gains its fourth tab, **Jobs** (`#jobs`): what is set up to run on its
+own. Its chips are **Scheduled** (the jobs), **Running now** (Background,
+moved here from Review, still at `#tasks/background`) and **Workflows**
+(`#tasks/workflows`); old links land where they did, now under Jobs. Review's
+chip for what came back is renamed **Results**, so "Jobs" names one place.
+
+- **A job is a trigger**, and the page is a thin layer over the trigger
+  store (`serve/jobs.rs`): save is `TriggerStore::save`, *Run now* is a
+  detached `mecha trigger run` (no slot, so it never stands in for the
+  scheduled run), *Stop* is the run marker's cancel request, *Delete* removes
+  the file and keeps the ledger and transcripts. The daemon re-reads the
+  store every tick, so nothing restarts.
+- **The form owns five fields**: what to ask, a one-line description, the
+  schedule, its zone, and whether the run is handed its last answer — plus
+  on/off. Everything else a file can say (a tool allowlist, `notify`,
+  skills, provider, model, workspace, limits, `allow` permission) is kept
+  exactly on every save and listed on the form, never edited there: a shell
+  command and a permission level are not a web form's to write.
+- **New jobs are read-only** with their own work directory, as
+  `mecha trigger add` makes them. Read-only still drafts (J1).
+- **The schedule** is offered as every day / weekdays / once a week / every
+  hour at a time, or a cron line; a line the shapes cannot say exactly stays
+  a cron line, so no file's schedule is unrepresentable. The server's own
+  cron reads it back as the next three runs in its zone as it is typed.
+- **An edit names the file it was opened from** (length and mtime), so an
+  edit made in the file since is a conflict to reload, never overwritten.
+  Delete takes two taps, and is refused while the job runs.
+- **The readout** (the verdicts step 1 records, per job): over the last 30
+  days, how many runs were useful, not useful, dismissed, set aside unread,
+  judged by a newer build, or never judged.
+- **New job starts from an example** (draft replies overnight, a Friday task
+  sweep, tomorrow's meetings), so the form never opens blank.
+
+**Not here:** choosing tools in the form (the file still narrows them; a
+picker wants the live tool list); a taint badge on a job's last run (the row
+shows no run prose except a failure's error, and Results and Running now
+carry the badge for the same run); the hand-off buttons (step 3).

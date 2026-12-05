@@ -1461,7 +1461,7 @@ fn trigger_count(home: &std::path::Path) -> usize {
 /// so a systemd unit, a crontab line and a bare `mecha trigger daemon` are
 /// all equally valid answers, and a check that only recognised systemd would
 /// nag someone whose crontab works fine.
-fn scheduler_installed() -> bool {
+pub(crate) fn scheduler_installed() -> bool {
     let unit = std::env::var_os("HOME")
         .map(|h| std::path::PathBuf::from(h).join(".config/systemd/user/mecha-triggers.service"))
         .is_some_and(|p| p.is_file());

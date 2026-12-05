@@ -191,7 +191,7 @@ pub async fn list(State(state): St) -> Response {
 
 /// The two store sections over the owner's own stores, each opened only if
 /// it exists, so drawing the page never creates what it examines.
-fn default_stores(now: DateTime<Utc>) -> (Section<RunRow>, Section<RunRow>) {
+pub(super) fn default_stores(now: DateTime<Utc>) -> (Section<RunRow>, Section<RunRow>) {
     let questions = QuestionStore::open_existing_default();
     let sessions = mecha_core::session::Session::default_dir().ok();
     let triggers = match TriggerStore::default_root() {
@@ -496,7 +496,8 @@ fn transcript_taint(dir: &Path, id: &str) -> Option<Taint> {
 }
 
 // ---------------------------------------------------------------------------
-// Scheduled jobs: the machine's `mecha-*` systemd user timers
+// System timers: the machine's `mecha-*` systemd user timers (the page's
+// "System timers"; the owner's scheduled jobs are Jobs → Scheduled)
 // ---------------------------------------------------------------------------
 
 /// Where a scheduled job stands, from its service's last run.

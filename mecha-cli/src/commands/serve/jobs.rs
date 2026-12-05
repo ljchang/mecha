@@ -1,0 +1,1171 @@
+//! Tasks → Jobs: the scheduled jobs, set up and run from the web
+//! (`ASSISTANT-FOLLOW-THROUGH-DESIGN.md` §Jobs from the web, step 2).
+//!
+//! **A thin layer over the trigger store.** A job *is* a trigger — a file in
+//! `~/.mecha/triggers/` the daemon re-reads on every tick — so nothing here
+//! schedules, runs or records anything the CLI does not: a save is
+//! [`TriggerStore::save`], run now is `mecha trigger run` in a detached child,
+//! stop is the run marker's cancel request, delete removes the file and
+//! leaves the ledger as the record.
+//!
+//! **The form owns five fields and nothing else.** What to ask, the one-line
+//! description, the schedule, its zone, and whether the run is handed what
+//! it said last time — plus on/off. Everything else a trigger file can say
+//! (its tool allowlist, a `notify` command, skills, a provider, a model, a
+//! workspace, `allow` permission) is kept exactly as the file has it on every
+//! save, and listed on the job so it is never invisible. A shell command and a
+//! permission level are not things a web form should write.
+//!
+//! **New jobs are read-only**, the CLI's default: a read-only run can still
+//! draft, because staging to the Outbox executes nothing (ruling J1).
+//!
+//! **A save names the file it was read from** (`version`, the file's length
+//! and mtime), so an edit made in the file — or in another tab — since the
+//! form opened is a conflict to reload, never silently overwritten.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use axum::extract::{Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use chrono::{DateTime, Duration, Utc};
+use chrono_tz::Tz;
+use serde::{Deserialize, Serialize};
+
+use mecha_core::config::PermissionMode;
+use mecha_core::cron::Schedule;
+use mecha_core::results::{Verdict, VerdictStore};
+use mecha_core::trigger::{RunRecord, RunStatus, Trigger, TriggerStore};
+
+type St = State<super::WebState>;
+
+/// How far back a job's readout counts runs and verdicts.
+pub(super) const READOUT_DAYS: i64 = 30;
+
+/// What the owner made of one job's recent runs (step 1's verdicts, read
+/// per job). `unjudged` is a run that finished with a transcript and has no
+/// verdict — it may still be a card in Review, or have aged out of it.
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub(super) struct Readout {
+    pub useful: usize,
+    pub not_useful: usize,
+    pub dismissed: usize,
+    pub superseded: usize,
+    /// A verdict word this build cannot name: judged, never unjudged.
+    pub unknown: usize,
+    pub unjudged: usize,
+}
+
+/// The job's newest ledger row, in words.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub(super) struct Last {
+    pub status: &'static str,
+    pub at: DateTime<Utc>,
+    pub manual: bool,
+    pub session: Option<String>,
+    /// A failed run's error, as the harness recorded it.
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub(super) struct Running {
+    pub started_at: DateTime<Utc>,
+    pub manual: bool,
+    pub session: Option<String>,
+}
+
+/// One job as the page shows it.
+#[derive(Debug, Clone, Serialize)]
+pub(super) struct Job {
+    pub name: String,
+    pub description: Option<String>,
+    pub prompt: String,
+    pub schedule: String,
+    /// The zone the schedule is read in: the file's, or `[agent] timezone`
+    /// when the file names none.
+    pub timezone: String,
+    pub enabled: bool,
+    pub carry_last_answer: bool,
+    /// `read_only`, `allow` or `ask` — shown, never set here.
+    pub permission: &'static str,
+    pub tools: Vec<String>,
+    /// The file's tool profile, which narrows the tools as `tools` does.
+    pub tool_profile: Option<String>,
+    /// What the file says that this form keeps but does not edit.
+    pub kept: Vec<String>,
+    pub next: Option<DateTime<Utc>>,
+    pub running: Option<Running>,
+    /// Why the run marker could not be read: whether it is running is
+    /// unknown, which is never "not running".
+    pub running_unknown: Option<String>,
+    pub last: Option<Last>,
+    pub readout: Readout,
+    pub version: String,
+}
+
+fn permission_word(p: PermissionMode) -> &'static str {
+    match p {
+        PermissionMode::ReadOnly => "read_only",
+        PermissionMode::Allow => "allow",
+        PermissionMode::Ask => "ask",
+    }
+}
+
+fn status_word(s: RunStatus) -> &'static str {
+    match s {
+        RunStatus::Ok => "finished",
+        RunStatus::Error => "failed",
+        RunStatus::Waiting => "asked you a question",
+        RunStatus::SkippedOverlap => "skipped — the run before was still going",
+        RunStatus::SkippedStale => "skipped — too late to catch up",
+        RunStatus::Unknown => "unknown",
+    }
+}
+
+/// What the file says that the form neither shows as a field nor changes.
+///
+/// **Every field of [`Trigger`] is named here**, destructured without `..`,
+/// so a field added to it does not compile until it is placed: owned by the
+/// form, shown on the job, or listed as kept. A kept field nobody lists is a
+/// field the owner cannot see (review of #938).
+pub(super) fn kept_fields(t: &Trigger) -> Vec<String> {
+    let Trigger {
+        // The form's own.
+        name: _,
+        schedule: _,
+        prompt: _,
+        description: _,
+        timezone: _,
+        enabled: _,
+        carry_last_answer: _,
+        // Shown on the job in their own words (`permission`, `tools`).
+        permission_mode: _,
+        tools: _,
+        // Bookkeeping, not a setting.
+        created_at: _,
+        // Kept, and listed:
+        provider,
+        model,
+        workspace,
+        tool_profile,
+        skills,
+        no_mcp,
+        max_turns,
+        max_output_tokens,
+        max_cost_usd,
+        timeout,
+        catch_up,
+        notify,
+        serves,
+    } = t;
+    let mut out = Vec::new();
+    if notify.is_some() {
+        out.push("a notify command".to_string());
+    }
+    if let Some(p) = tool_profile {
+        out.push(format!("tool profile: {}", profile_word(*p)));
+    }
+    if !skills.is_empty() {
+        out.push(format!("skills: {}", skills.join(", ")));
+    }
+    if let Some(p) = provider {
+        out.push(format!("provider: {p}"));
+    }
+    if let Some(m) = model {
+        out.push(format!("model: {m}"));
+    }
+    if *no_mcp {
+        out.push("no MCP servers".to_string());
+    }
+    if let Some(s) = serves {
+        out.push(format!("serves {s}"));
+    }
+    if let Some(n) = max_turns {
+        out.push(format!("at most {n} turns"));
+    }
+    if let Some(n) = max_output_tokens {
+        out.push(format!("at most {n} output tokens"));
+    }
+    if let Some(c) = max_cost_usd {
+        out.push(format!("at most ${c}"));
+    }
+    if let Some(d) = timeout {
+        out.push(format!("timeout {d}"));
+    }
+    if *catch_up != Default::default() {
+        out.push(format!("catch up {catch_up}"));
+    }
+    match workspace {
+        Some(w) => out.push(format!("works in {}", w.display())),
+        None => out.push(
+            "no workspace set — so the run is jailed wherever the scheduler was started, \
+             which is rarely what you want"
+                .into(),
+        ),
+    }
+    out
+}
+
+/// A tool profile's name as its file spells it.
+fn profile_word(p: mecha_core::tool::profile::ToolProfile) -> String {
+    serde_json::to_value(p)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_string))
+        .unwrap_or_else(|| format!("{p:?}").to_lowercase())
+}
+
+/// The per-job readout over `rows` (this job's ledger rows inside the
+/// window) and the latest verdict per run. A row is a result when it ran,
+/// finished with a transcript, and was not a skip.
+pub(super) fn readout(rows: &[&RunRecord], judged: &HashMap<String, Verdict>) -> Readout {
+    let mut r = Readout::default();
+    for row in rows {
+        if !row.status.ran() {
+            continue;
+        }
+        let Some(session) = &row.session_id else {
+            continue;
+        };
+        match judged.get(session) {
+            Some(Verdict::Useful) => r.useful += 1,
+            Some(Verdict::NotUseful) => r.not_useful += 1,
+            Some(Verdict::Dismissed) => r.dismissed += 1,
+            Some(Verdict::Superseded) => r.superseded += 1,
+            Some(Verdict::Unknown) => r.unknown += 1,
+            None => r.unjudged += 1,
+        }
+    }
+    r
+}
+
+/// The newest row of each job, and every row inside the window, from one
+/// tail read of the ledger. Stops once it is past the window and every
+/// job has its last row — so a job that has never run makes it read the
+/// whole ledger, which is one line per run and fine at a person's scale.
+/// Returns how many lines could not be read.
+fn ledger_rows(
+    store: &TriggerStore,
+    names: &std::collections::HashSet<String>,
+    since: DateTime<Utc>,
+) -> anyhow::Result<(HashMap<String, RunRecord>, Vec<RunRecord>, usize)> {
+    let mut last: HashMap<String, RunRecord> = HashMap::new();
+    let mut window = Vec::new();
+    let skipped = store.scan_runs_rev(|row| {
+        let inside = row.started_at >= since;
+        if names.contains(&row.trigger) {
+            last.entry(row.trigger.clone())
+                .or_insert_with(|| row.clone());
+            if inside {
+                window.push(row);
+            }
+        }
+        inside || last.len() < names.len()
+    })?;
+    Ok((last, window, skipped))
+}
+
+/// The file's identity for a save to check against: length and mtime.
+pub(super) fn version_of(path: &Path) -> String {
+    match std::fs::metadata(path) {
+        Ok(m) => {
+            let at = m
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            format!("{}-{at}", m.len())
+        }
+        Err(_) => "missing".to_string(),
+    }
+}
+
+fn config_tz() -> Option<Tz> {
+    mecha_core::config::Config::load_global()
+        .ok()
+        .and_then(|c| c.agent.timezone())
+}
+
+fn job_of(
+    store: &TriggerStore,
+    t: &Trigger,
+    last: Option<&RunRecord>,
+    window: &[RunRecord],
+    judged: &HashMap<String, Verdict>,
+    fallback: Option<Tz>,
+    now: DateTime<Utc>,
+) -> Job {
+    let mine: Vec<&RunRecord> = window.iter().filter(|r| r.trigger == t.name).collect();
+    let (running, running_unknown) = match store.live_marker(&t.name) {
+        Ok(m) => (
+            m.map(|m| Running {
+                started_at: m.started_at,
+                manual: m.slot.is_none(),
+                session: m.session.clone(),
+            }),
+            None,
+        ),
+        Err(e) => (None, Some(format!("{e:#}"))),
+    };
+    Job {
+        name: t.name.clone(),
+        description: t.description.clone(),
+        prompt: t.prompt.clone(),
+        schedule: t.schedule.to_string(),
+        timezone: t.tz(fallback).to_string(),
+        enabled: t.enabled,
+        carry_last_answer: t.carry_last_answer,
+        permission: permission_word(t.permission_mode),
+        tools: t.tools.clone(),
+        tool_profile: t.tool_profile.map(profile_word),
+        kept: kept_fields(t),
+        next: t.enabled.then(|| t.next_fire(now, fallback)).flatten(),
+        running,
+        running_unknown,
+        last: last.map(|r| Last {
+            status: status_word(r.status),
+            at: r.finished_at.unwrap_or(r.started_at),
+            manual: r.manual,
+            session: r.session_id.clone(),
+            // The harness's error only, never the run's own words: a job row
+            // carries no taint badge, so it carries no run prose.
+            detail: r.error.clone(),
+        }),
+        readout: readout(&mine, judged),
+        version: version_of(&store.path_of(&t.name)),
+    }
+}
+
+/// GET /api/jobs — every scheduled job, with when it next runs, how its
+/// last run went, and the readout of what you made of its results. A file
+/// that does not load is listed as a problem, never dropped.
+pub async fn list(State(_): St) -> Response {
+    match tokio::task::spawn_blocking(read_jobs).await {
+        Ok(Ok(body)) => Json(body).into_response(),
+        Ok(Err(e)) => Json(serde_json::json!({ "error": e })).into_response(),
+        Err(e) => Json(serde_json::json!({ "error": format!("{e}") })).into_response(),
+    }
+}
+
+fn read_jobs() -> Result<serde_json::Value, String> {
+    let now = Utc::now();
+    let fallback = config_tz();
+    let default_timezone = fallback.map(|t| t.to_string()).unwrap_or("UTC".into());
+    let root = TriggerStore::default_root().map_err(|e| format!("{e:#}"))?;
+    // No store is no jobs, truly: nothing has ever been set up. Opening it
+    // here would create it, and a read path must not.
+    let Some(store) = TriggerStore::existing_at(&root) else {
+        return Ok(serde_json::json!({
+            "jobs": [], "problems": [], "default_timezone": default_timezone,
+            "scheduler": null,
+            "readout_days": READOUT_DAYS, "unreadable_runs": 0, "unreadable_verdicts": 0,
+        }));
+    };
+    let (triggers, problems) = store.list().map_err(|e| format!("{e:#}"))?;
+    let names: std::collections::HashSet<String> =
+        triggers.iter().map(|t| t.name.clone()).collect();
+    let since = now - Duration::days(READOUT_DAYS);
+    let (last, window, skipped) =
+        ledger_rows(&store, &names, since).map_err(|e| format!("reading the run ledger: {e:#}"))?;
+    let (judged, v_skipped) = match VerdictStore::default_root() {
+        Ok(root) => match VerdictStore::existing_at(&root) {
+            // The same read Review → Results makes, unfiltered: a run is
+            // judged or not by one rule on both pages. Trigger runs are
+            // keyed by session id and follow-ups by `followup:<id>`, so the
+            // keys never collide.
+            Some(v) => v
+                .latest()
+                .map_err(|e| format!("reading your verdicts: {e:#}"))?,
+            None => (HashMap::new(), 0),
+        },
+        Err(e) => return Err(format!("{e:#}")),
+    };
+    let jobs: Vec<Job> = triggers
+        .iter()
+        .map(|t| {
+            job_of(
+                &store,
+                t,
+                last.get(&t.name),
+                &window,
+                &judged,
+                fallback,
+                now,
+            )
+        })
+        .collect();
+    Ok(serde_json::json!({
+        // Asked only when there is a job it would matter to: it forks
+        // `pgrep` and `crontab -l`, and the page polls. Null is "not asked".
+        "scheduler": (!jobs.is_empty()).then(crate::commands::setup::scheduler_installed),
+        "jobs": jobs,
+        "problems": problems,
+        "default_timezone": default_timezone,
+        "readout_days": READOUT_DAYS,
+        "unreadable_runs": skipped,
+        "unreadable_verdicts": v_skipped,
+    }))
+}
+
+#[derive(Deserialize)]
+pub struct PreviewQuery {
+    pub schedule: String,
+    #[serde(default)]
+    pub timezone: Option<String>,
+}
+
+/// The next `n` times `schedule` fires in `tz`, or why it cannot be read.
+pub(super) fn next_times(
+    schedule: &str,
+    tz: &str,
+    after: DateTime<Utc>,
+    n: usize,
+) -> Result<Vec<DateTime<Utc>>, String> {
+    let s: Schedule = schedule.trim().parse().map_err(|e| format!("{e:#}"))?;
+    let tz: Tz = tz
+        .trim()
+        .parse()
+        .map_err(|_| format!("unknown timezone `{}`", tz.trim()))?;
+    let mut out = Vec::new();
+    let mut at = after;
+    while out.len() < n {
+        match s.next_after(at, tz) {
+            Some(next) => {
+                out.push(next);
+                at = next;
+            }
+            None => break,
+        }
+    }
+    Ok(out)
+}
+
+/// GET /api/jobs/preview?schedule=…&timezone=… — when a schedule would run,
+/// as the form is filled in, so "0 7 * * 1-5" is read as dates before it
+/// is saved.
+pub async fn preview(Query(q): Query<PreviewQuery>) -> Response {
+    blocking(move || preview_blocking(q)).await
+}
+
+fn preview_blocking(q: PreviewQuery) -> Response {
+    let tz = q
+        .timezone
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| config_tz().map(|t| t.to_string()))
+        .unwrap_or_else(|| "UTC".into());
+    match next_times(&q.schedule, &tz, Utc::now(), 3) {
+        Ok(next) if next.is_empty() => Json(serde_json::json!({
+            "next": [], "timezone": tz, "error": "this schedule never runs",
+        }))
+        .into_response(),
+        Ok(next) => Json(serde_json::json!({ "next": next, "timezone": tz })).into_response(),
+        Err(e) => {
+            Json(serde_json::json!({ "next": [], "timezone": tz, "error": e })).into_response()
+        }
+    }
+}
+
+/// What the form sends. Every field the form owns; nothing else.
+#[derive(Debug, Clone, Deserialize)]
+pub struct SaveBody {
+    pub name: String,
+    /// True for New job: refuse a name already taken rather than replace it.
+    #[serde(default)]
+    pub create: bool,
+    /// The `version` the form was opened from; required to edit.
+    #[serde(default)]
+    pub version: Option<String>,
+    pub prompt: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    pub schedule: String,
+    #[serde(default)]
+    pub timezone: Option<String>,
+    /// Absent means "as the file has it": a save must not resume a paused
+    /// job by omission (review of #938). `/api/jobs/enabled` is the switch.
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    /// Absent keeps the file's, as `enabled` does.
+    #[serde(default)]
+    pub carry_last_answer: Option<bool>,
+}
+
+/// The form's fields onto `t`, leaving every other field as it was.
+pub(super) fn apply(t: &mut Trigger, body: &SaveBody, fallback: Option<Tz>) -> Result<(), String> {
+    t.schedule = body
+        .schedule
+        .trim()
+        .parse()
+        .map_err(|e| format!("schedule: {e:#}"))?;
+    t.prompt = body.prompt.trim().to_string();
+    t.description = body
+        .description
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    // The zone is always written down, as `trigger add` does: "07:00" must
+    // not move under a later edit to `[agent] timezone`.
+    let tz = match body
+        .timezone
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(name) => name
+            .parse::<Tz>()
+            .map_err(|_| format!("unknown timezone `{name}`"))?,
+        None => t.tz(fallback),
+    };
+    t.timezone = Some(tz.to_string());
+    if let Some(on) = body.enabled {
+        t.enabled = on;
+    }
+    if let Some(carry) = body.carry_last_answer {
+        t.carry_last_answer = carry;
+    }
+    t.validate().map_err(|e| format!("{e:#}"))
+}
+
+/// Store and config reads are blocking file work: off the async executor.
+async fn blocking(f: impl FnOnce() -> Response + Send + 'static) -> Response {
+    tokio::task::spawn_blocking(f)
+        .await
+        .unwrap_or_else(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+/// A refusal not yet rendered: small enough to travel in a `Result`.
+type Refusal = (StatusCode, String);
+
+fn refuse(code: StatusCode, why: impl std::fmt::Display) -> Response {
+    (code, format!("{why}\n")).into_response()
+}
+
+/// Is `version` still the file's? A missing version on an edit is refused:
+/// without it an edit could not tell it was about to overwrite one made since.
+fn check_version(store: &TriggerStore, name: &str, version: Option<&str>) -> Result<(), Refusal> {
+    let now = version_of(&store.path_of(name));
+    match version {
+        Some(v) if v == now => Ok(()),
+        Some(_) => Err((
+            StatusCode::CONFLICT,
+            format!(
+                "`{name}` changed since you opened it — reload to see the change, then edit again"
+            ),
+        )),
+        None => Err((
+            StatusCode::BAD_REQUEST,
+            "an edit names the version it was opened from".into(),
+        )),
+    }
+}
+
+/// POST /api/jobs/save — create a job, or edit the form's fields of one.
+pub async fn save(State(_): St, Json(body): Json<SaveBody>) -> Response {
+    match tokio::task::spawn_blocking(move || save_blocking(body)).await {
+        Ok(r) => r,
+        Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+fn save_blocking(body: SaveBody) -> Response {
+    let name = body.name.trim().to_string();
+    if let Err(e) = Trigger::valid_name(&name) {
+        return refuse(StatusCode::BAD_REQUEST, format!("{e:#}"));
+    }
+    let store = match TriggerStore::open_default() {
+        Ok(s) => s,
+        Err(e) => return refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
+    };
+    // Held across read, check and write, so two saves cannot interleave.
+    let _lock = match store.lock() {
+        Ok(l) => l,
+        Err(e) => return refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
+    };
+    let fallback = config_tz();
+    let mut t = if body.create {
+        if store.exists(&name) {
+            return refuse(
+                StatusCode::CONFLICT,
+                format!(
+                    "a job named `{name}` already exists — pick another name, or edit that one"
+                ),
+            );
+        }
+        let mut t = Trigger::new(&name, "@daily".parse().expect("a fixed schedule"), "");
+        t.timezone = Some(fallback.map(|z| z.to_string()).unwrap_or("UTC".into()));
+        t
+    } else {
+        if !store.exists(&name) {
+            return refuse(StatusCode::NOT_FOUND, format!("no job named `{name}`"));
+        }
+        if let Err((code, why)) = check_version(&store, &name, body.version.as_deref()) {
+            return refuse(code, why);
+        }
+        match store.get(&name) {
+            Ok(t) => t,
+            Err(e) => {
+                return refuse(
+                    StatusCode::CONFLICT,
+                    format!("`{name}`'s file does not load, so it is not edited here: {e:#}"),
+                )
+            }
+        }
+    };
+    if let Err(e) = apply(&mut t, &body, fallback) {
+        return refuse(StatusCode::BAD_REQUEST, e);
+    }
+    // Its own work directory, as `trigger add` writes — made only once the
+    // job is valid, so a refused create leaves nothing behind. Unset, the
+    // run would be jailed wherever the daemon was started.
+    if body.create {
+        match mecha_core::work::ensure(&name) {
+            Ok(dir) => t.workspace = Some(dir),
+            Err(e) => return refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
+        }
+    }
+    if let Err(e) = store.save(&t) {
+        return refuse(StatusCode::BAD_REQUEST, format!("{e:#}"));
+    }
+    let now = Utc::now();
+    Json(serde_json::json!({
+        "ok": true,
+        "version": version_of(&store.path_of(&name)),
+        "next": t.enabled.then(|| t.next_fire(now, fallback)).flatten(),
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+pub struct NameBody {
+    pub name: String,
+    #[serde(default)]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub enabled: Option<bool>,
+}
+
+/// The store, and the job's file proven to exist — for the verbs that act
+/// on one job. A name that is not a valid job name is never joined to a path.
+fn store_with(name: &str) -> Result<TriggerStore, Refusal> {
+    if Trigger::valid_name(name).is_err() {
+        return Err((StatusCode::BAD_REQUEST, "that is not a job name".into()));
+    }
+    let Some(store) = TriggerStore::open_existing_default() else {
+        return Err((StatusCode::NOT_FOUND, format!("no job named `{name}`")));
+    };
+    if !store.exists(name) {
+        return Err((StatusCode::NOT_FOUND, format!("no job named `{name}`")));
+    }
+    Ok(store)
+}
+
+/// POST /api/jobs/enabled — pause a job or let it run on its schedule again.
+pub async fn set_enabled(State(_): St, Json(body): Json<NameBody>) -> Response {
+    tokio::task::spawn_blocking(move || {
+        let name = body.name.trim();
+        let Some(enabled) = body.enabled else {
+            return refuse(StatusCode::BAD_REQUEST, "on or off?");
+        };
+        let store = match store_with(name) {
+            Ok(s) => s,
+            Err((code, why)) => return refuse(code, why),
+        };
+        let _lock = match store.lock() {
+            Ok(l) => l,
+            Err(e) => return refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
+        };
+        if let Err((code, why)) = check_version(&store, name, body.version.as_deref()) {
+            return refuse(code, why);
+        }
+        let mut t = match store.get(name) {
+            Ok(t) => t,
+            Err(e) => return refuse(StatusCode::CONFLICT, format!("{e:#}")),
+        };
+        t.enabled = enabled;
+        match store.save(&t) {
+            Ok(()) => Json(serde_json::json!({
+                "ok": true,
+                "version": version_of(&store.path_of(name)),
+            }))
+            .into_response(),
+            Err(e) => refuse(StatusCode::BAD_REQUEST, format!("{e:#}")),
+        }
+    })
+    .await
+    .unwrap_or_else(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+/// POST /api/jobs/run — run a job now, whatever its schedule says, in a
+/// detached `mecha trigger run`. Recorded with no slot, so it never stands in
+/// for the scheduled run. Refused while a run of it is in flight; the child's
+/// own claim is what enforces one at a time, this is the page's answer.
+pub async fn run_now(State(_): St, Json(body): Json<NameBody>) -> Response {
+    blocking(move || run_now_blocking(body)).await
+}
+
+fn run_now_blocking(body: NameBody) -> Response {
+    let name = body.name.trim().to_string();
+    let store = match store_with(&name) {
+        Ok(s) => s,
+        Err((code, why)) => return refuse(code, why),
+    };
+    match store.live_marker(&name) {
+        Ok(Some(_)) => return refuse(StatusCode::CONFLICT, format!("`{name}` is already running")),
+        Ok(None) => {}
+        // Unknown is not "not running": say so rather than start a second.
+        Err(e) => {
+            return refuse(
+                StatusCode::CONFLICT,
+                format!("could not tell whether `{name}` is running: {e:#}"),
+            )
+        }
+    }
+    super::mail::spawn_detached_note(
+        // `--` first: a valid name may start with `-`, and clap would read
+        // `--help` as its own flag and run nothing (review of #938).
+        &["trigger".into(), "run".into(), "--".into(), name],
+        "started — it runs in the background, and what it comes back with lands in Review",
+    )
+}
+
+/// POST /api/jobs/stop — ask the run in flight to stop at its next safe
+/// point, keeping its partial answer: `mecha trigger cancel`.
+pub async fn stop(State(_): St, Json(body): Json<NameBody>) -> Response {
+    blocking(move || stop_blocking(body)).await
+}
+
+fn stop_blocking(body: NameBody) -> Response {
+    let name = body.name.trim();
+    let store = match store_with(name) {
+        Ok(s) => s,
+        Err((code, why)) => return refuse(code, why),
+    };
+    // The marker first, by the reader that says when it cannot tell — as
+    // run now and delete do. `request_cancel` reads it through `running`,
+    // which reads unknown as idle (and clears a dead marker from what should
+    // be a read). Review of #938.
+    match store.live_marker(name) {
+        Ok(Some(_)) => {}
+        Ok(None) => return refuse(StatusCode::CONFLICT, format!("`{name}` is not running")),
+        Err(e) => {
+            return refuse(
+                StatusCode::CONFLICT,
+                format!("could not tell whether `{name}` is running: {e:#}"),
+            )
+        }
+    }
+    match store.request_cancel(name) {
+        Ok(true) => Json(serde_json::json!({
+            "ok": true,
+            "note": "asked to stop — it ends at its next safe point and keeps what it had",
+        }))
+        .into_response(),
+        Ok(false) => refuse(StatusCode::CONFLICT, format!("`{name}` just stopped")),
+        Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
+    }
+}
+
+/// POST /api/jobs/delete — remove a job's file. Its ledger rows and its
+/// runs' transcripts stay as the record. Refused while it runs: stop first.
+pub async fn delete(State(_): St, Json(body): Json<NameBody>) -> Response {
+    tokio::task::spawn_blocking(move || {
+        let name = body.name.trim();
+        let store = match store_with(name) {
+            Ok(s) => s,
+            Err((code, why)) => return refuse(code, why),
+        };
+        let _lock = match store.lock() {
+            Ok(l) => l,
+            Err(e) => return refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
+        };
+        if let Err((code, why)) = check_version(&store, name, body.version.as_deref()) {
+            return refuse(code, why);
+        }
+        match store.live_marker(name) {
+            Ok(None) => {}
+            Ok(Some(_)) => {
+                return refuse(
+                    StatusCode::CONFLICT,
+                    format!("`{name}` is running — stop it first"),
+                )
+            }
+            Err(e) => {
+                return refuse(
+                    StatusCode::CONFLICT,
+                    format!("could not tell whether `{name}` is running: {e:#}"),
+                )
+            }
+        }
+        match store.remove(name) {
+            Ok(()) => Json(serde_json::json!({ "ok": true })).into_response(),
+            Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
+        }
+    })
+    .await
+    .unwrap_or_else(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(trigger: &str, session: Option<&str>, status: RunStatus) -> RunRecord {
+        let mut r = RunRecord::started(trigger, None, false);
+        r.status = status;
+        r.session_id = session.map(str::to_string);
+        r.finished_at = Some(r.started_at);
+        r
+    }
+
+    #[test]
+    fn the_readout_counts_each_verdict_and_never_a_skip_as_unjudged() {
+        let rows = [
+            row("m", Some("a"), RunStatus::Ok),
+            row("m", Some("b"), RunStatus::Ok),
+            row("m", Some("c"), RunStatus::Error),
+            row("m", Some("d"), RunStatus::Ok),
+            row("m", Some("e"), RunStatus::Ok),
+            row("m", None, RunStatus::SkippedStale),
+            row("m", None, RunStatus::Ok),
+        ];
+        let refs: Vec<&RunRecord> = rows.iter().collect();
+        let judged = HashMap::from([
+            ("a".to_string(), Verdict::Useful),
+            ("b".to_string(), Verdict::Superseded),
+            ("c".to_string(), Verdict::NotUseful),
+            ("d".to_string(), Verdict::Unknown),
+        ]);
+        let r = readout(&refs, &judged);
+        assert_eq!(
+            r,
+            Readout {
+                useful: 1,
+                not_useful: 1,
+                dismissed: 0,
+                superseded: 1,
+                unknown: 1,
+                unjudged: 1,
+            }
+        );
+    }
+
+    fn body(schedule: &str) -> SaveBody {
+        SaveBody {
+            name: "brief".into(),
+            create: false,
+            version: None,
+            prompt: "  what changed overnight?  ".into(),
+            description: Some("   ".into()),
+            schedule: schedule.into(),
+            timezone: Some("Europe/London".into()),
+            enabled: Some(false),
+            carry_last_answer: Some(true),
+        }
+    }
+
+    #[test]
+    fn a_save_changes_the_forms_fields_and_keeps_every_other() {
+        let mut t = Trigger::new("brief", "0 7 * * *".parse().unwrap(), "old");
+        t.notify = Some("notify-send".into());
+        t.tools = vec!["mail__mail_recent".into()];
+        t.skills = vec!["triage".into()];
+        t.permission_mode = PermissionMode::Allow;
+        t.timeout = Some("10m".into());
+        t.model = Some("local".into());
+        apply(&mut t, &body("30 6 * * 1-5"), None).unwrap();
+        assert_eq!(t.schedule.to_string(), "30 6 * * 1-5");
+        assert_eq!(t.prompt, "what changed overnight?");
+        assert_eq!(t.description, None, "a blank line is no description");
+        assert_eq!(t.timezone.as_deref(), Some("Europe/London"));
+        assert!(!t.enabled);
+        assert!(t.carry_last_answer);
+        // Kept as the file had them:
+        assert_eq!(t.notify.as_deref(), Some("notify-send"));
+        assert_eq!(t.tools, ["mail__mail_recent"]);
+        assert_eq!(t.skills, ["triage"]);
+        assert_eq!(t.permission_mode, PermissionMode::Allow);
+        assert_eq!(t.timeout.as_deref(), Some("10m"));
+        assert_eq!(t.model.as_deref(), Some("local"));
+        t.workspace = Some("/scratch/brief".into());
+        t.tool_profile = Some(mecha_core::tool::profile::ToolProfile::Research);
+        // A save that omits on/off or carrying keeps the file's: it never
+        // resumes a paused job, nor disarms carrying, by omission.
+        let mut b = body("0 7 * * *");
+        b.enabled = None;
+        b.carry_last_answer = None;
+        let mut paused = Trigger::new("brief", "0 7 * * *".parse().unwrap(), "old");
+        paused.enabled = false;
+        paused.carry_last_answer = true;
+        apply(&mut paused, &b, None).unwrap();
+        assert!(
+            !paused.enabled,
+            "a save does not resume a paused job by omission"
+        );
+        assert!(
+            paused.carry_last_answer,
+            "nor turn off carrying by omission"
+        );
+
+        let kept = kept_fields(&t);
+        for want in [
+            "a notify command",
+            "skills: triage",
+            "model: local",
+            "timeout 10m",
+            "works in /scratch/brief",
+            "tool profile: research",
+        ] {
+            assert!(kept.iter().any(|k| k == want), "{want} in {kept:?}");
+        }
+    }
+
+    #[test]
+    fn a_bad_schedule_zone_or_empty_prompt_is_refused_and_says_which() {
+        let mut t = Trigger::new("brief", "0 7 * * *".parse().unwrap(), "old");
+        assert!(apply(&mut t, &body("every morning"), None)
+            .unwrap_err()
+            .starts_with("schedule:"));
+        let mut b = body("0 7 * * *");
+        b.timezone = Some("Mars/Olympus".into());
+        assert!(apply(&mut t, &b, None)
+            .unwrap_err()
+            .contains("Mars/Olympus"));
+        let mut b = body("0 7 * * *");
+        b.prompt = "   ".into();
+        assert!(apply(&mut t, &b, None)
+            .unwrap_err()
+            .contains("empty prompt"));
+    }
+
+    #[test]
+    fn the_preview_reads_a_schedule_in_its_zone() {
+        // Monday 2026-11-30 12:00 UTC is 07:00 in New York.
+        let at: DateTime<Utc> = "2026-11-30T11:00:00Z".parse().unwrap();
+        let next = next_times("0 7 * * 1-5", "America/New_York", at, 3).unwrap();
+        let want: Vec<DateTime<Utc>> = [
+            "2026-11-30T12:00:00Z",
+            "2026-12-01T12:00:00Z",
+            "2026-12-02T12:00:00Z",
+        ]
+        .iter()
+        .map(|s| s.parse().unwrap())
+        .collect();
+        assert_eq!(next, want);
+        assert!(next_times("0 7 * *", "UTC", at, 3).is_err());
+        assert!(next_times("0 7 * * *", "Nowhere/Here", at, 3).is_err());
+    }
+
+    async fn get(path: &str) -> serde_json::Value {
+        use axum::body::Body;
+        use axum::http::Request;
+        use tower::util::ServiceExt;
+        let response = super::super::tests::test_router()
+            .oneshot(
+                Request::builder()
+                    .uri(path)
+                    .header("Tailscale-User-Login", "owner@example.com")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    async fn post(path: &str, json: serde_json::Value) -> (StatusCode, String) {
+        use axum::body::Body;
+        use axum::http::Request;
+        use tower::util::ServiceExt;
+        let response = super::super::tests::test_router()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(path)
+                    .header("Tailscale-User-Login", "owner@example.com")
+                    .header("x-mecha-request", "1")
+                    .header("content-type", "application/json")
+                    .body(Body::from(json.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (status, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// Through the router over a scratch home: create, a duplicate refused,
+    /// an edit from a stale version refused, an edit from the right one
+    /// written, and the file still holding what the form never showed.
+    #[tokio::test]
+    async fn create_edit_and_conflict_through_the_router() {
+        let home = crate::testenv::HomeGuard::new("serve-jobs");
+        let new = serde_json::json!({
+            "name": "brief", "create": true, "prompt": "anything new?",
+            "schedule": "0 7 * * *", "timezone": "America/New_York",
+        });
+        let (s, b) = post("/api/jobs/save", new.clone()).await;
+        assert_eq!(s, StatusCode::OK, "{b}");
+        let (s, b) = post("/api/jobs/save", new).await;
+        assert_eq!(s, StatusCode::CONFLICT, "{b}");
+
+        let store = TriggerStore::open(TriggerStore::root_under(&home.dir)).unwrap();
+        let mut t = store.get("brief").unwrap();
+        assert_eq!(
+            t.permission_mode,
+            PermissionMode::ReadOnly,
+            "new jobs are read-only"
+        );
+        assert!(t.workspace.is_some(), "and get their own work directory");
+        // Someone edits the file by hand after the form opened.
+        let opened = version_of(&store.path_of("brief"));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        t.notify = Some("cat >/dev/null".into());
+        store.save(&t).unwrap();
+
+        let edit = |version: &str| {
+            serde_json::json!({
+                "name": "brief", "version": version, "prompt": "anything new today?",
+                "schedule": "0 8 * * *", "timezone": "America/New_York", "enabled": true,
+            })
+        };
+        let (s, b) = post("/api/jobs/save", edit(&opened)).await;
+        assert_eq!(s, StatusCode::CONFLICT, "{b}");
+        let (s, b) = post("/api/jobs/save", edit(&version_of(&store.path_of("brief")))).await;
+        assert_eq!(s, StatusCode::OK, "{b}");
+        let t = store.get("brief").unwrap();
+        assert_eq!(t.schedule.to_string(), "0 8 * * *");
+        assert_eq!(t.notify.as_deref(), Some("cat >/dev/null"), "kept");
+
+        let (s, _) = post(
+            "/api/jobs/save",
+            serde_json::json!({
+                "name": "../etc", "create": true, "prompt": "x", "schedule": "@daily",
+            }),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        // A create refused for its schedule leaves no work directory behind.
+        let (s, _) = post(
+            "/api/jobs/save",
+            serde_json::json!({
+                "name": "halfway", "create": true, "prompt": "x", "schedule": "0 7 * *",
+            }),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        assert!(!home.dir.join("work").join("halfway").exists());
+        assert!(
+            home.dir.join("work").join("brief").is_dir(),
+            "a made job has one"
+        );
+        let (s, _) = post("/api/jobs/stop", serde_json::json!({ "name": "brief" })).await;
+        assert_eq!(s, StatusCode::CONFLICT, "nothing is running");
+        let (s, _) = post("/api/jobs/delete", serde_json::json!({ "name": "brief" })).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "a delete names its version");
+        let v = version_of(&store.path_of("brief"));
+        let (s, b) = post(
+            "/api/jobs/delete",
+            serde_json::json!({ "name": "brief", "version": v }),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{b}");
+        assert!(!store.exists("brief"));
+    }
+
+    /// A run marker that cannot be read is unknown, and unknown is never
+    /// "not running": the list says so, and run now and delete refuse.
+    #[tokio::test]
+    async fn an_unreadable_run_marker_is_said_and_refuses_run_and_delete() {
+        let home = crate::testenv::HomeGuard::new("serve-jobs-marker");
+        let store = TriggerStore::open(TriggerStore::root_under(&home.dir)).unwrap();
+        store
+            .save(&Trigger::new(
+                "brief",
+                "0 7 * * *".parse().unwrap(),
+                "anything new?",
+            ))
+            .unwrap();
+        let locks = TriggerStore::locks_dir_under(&home.dir);
+        std::fs::create_dir_all(&locks).unwrap();
+        std::fs::write(locks.join("brief.running"), "{ not a marker").unwrap();
+
+        let v = get("/api/jobs").await;
+        let job = &v["jobs"][0];
+        assert!(job["running_unknown"].is_string(), "{v}");
+        assert!(job["running"].is_null(), "{v}");
+        let (s, b) = post("/api/jobs/run", serde_json::json!({ "name": "brief" })).await;
+        assert_eq!(s, StatusCode::CONFLICT, "{b}");
+        assert!(b.contains("could not tell"), "{b}");
+        let version = version_of(&store.path_of("brief"));
+        let (s, b) = post(
+            "/api/jobs/delete",
+            serde_json::json!({ "name": "brief", "version": version }),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CONFLICT, "{b}");
+        assert!(store.exists("brief"));
+        let (s, b) = post("/api/jobs/stop", serde_json::json!({ "name": "brief" })).await;
+        assert_eq!(s, StatusCode::CONFLICT, "{b}");
+        assert!(
+            b.contains("could not tell"),
+            "stop never reads unknown as idle: {b}"
+        );
+    }
+
+    /// The ledger read: each job's newest row even when it is older than the
+    /// window, and only rows inside the window counted in the readout.
+    #[tokio::test]
+    async fn the_last_run_reaches_past_the_window_and_the_readout_does_not() {
+        let home = crate::testenv::HomeGuard::new("serve-jobs-ledger");
+        let store = TriggerStore::open(TriggerStore::root_under(&home.dir)).unwrap();
+        for name in ["brief", "sweep", "never"] {
+            store
+                .save(&Trigger::new(name, "0 7 * * *".parse().unwrap(), "x"))
+                .unwrap();
+        }
+        let at = |days: i64, name: &str, session: &str| {
+            let mut r = row(name, Some(session), RunStatus::Ok);
+            r.started_at = Utc::now() - Duration::days(days);
+            r.finished_at = Some(r.started_at);
+            r
+        };
+        // Oldest first, as the ledger is written.
+        store.append_run(&at(40, "sweep", "s-old")).unwrap();
+        store.append_run(&at(35, "brief", "b-old")).unwrap();
+        store.append_run(&at(2, "brief", "b-new")).unwrap();
+
+        let v = get("/api/jobs").await;
+        let job = |n: &str| {
+            v["jobs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|j| j["name"] == n)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(job("brief")["last"]["session"], "b-new", "{v}");
+        assert_eq!(
+            job("brief")["readout"]["unjudged"],
+            1,
+            "the 35-day-old run is outside"
+        );
+        assert_eq!(
+            job("sweep")["last"]["session"],
+            "s-old",
+            "a last run past the window is still found"
+        );
+        assert_eq!(job("sweep")["readout"]["unjudged"], 0);
+        assert!(job("never")["last"].is_null());
+        assert_eq!(v["unreadable_runs"], 0);
+    }
+}
