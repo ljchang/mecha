@@ -586,7 +586,12 @@ has existed since the board's phase 4 and which the web had never called.
   transcript that cannot be read is neither — nor is one that is missing
   while any other here cannot be read, since it may be that one: the run refuses,
   because a new conversation would move the board's link off one that still
-  exists (`tasks::can_pick_up`).
+  exists (`tasks::can_pick_up`). A transcript the harness did not record as
+  this task's — its kind and its goal anchor — is not continued either: the
+  board's link is a field a model can write, so it names a conversation and
+  proves nothing about whose it is (`tasks::recorded_as_this_tasks`). A task
+  conversation from before sessions recorded a kind therefore gets a new
+  conversation on a second tap, as it did before the pick-up existed.
   **One door still says the hand-over's words over a transcript nobody has
   open: `mecha workflow resume`**, which runs `tasks work --resume` on the
   session an earlier run recorded. It was left alone here, not ruled on: a

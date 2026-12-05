@@ -486,6 +486,13 @@ impl<'a> Continue<'a> {
     /// or that is not a single path segment, continues nothing. `open` is
     /// not checked: it is the id of a live session this process held, off
     /// that session and not off the board.
+    ///
+    /// **This checks the name's shape, never whose conversation it is.**
+    /// The board's `session` is a field a model can write
+    /// (`kg_task_update`), and until the pick-up it reached no command
+    /// line. Whether the transcript it names is this task's is asked where
+    /// the transcript is opened, by the child: `tasks::can_pick_up`, which
+    /// starts a new conversation over one that is not.
     fn of(open: Option<&'a str>, named: Option<&'a str>) -> Self {
         match (open, named) {
             (Some(session), _) => Continue::HandedOver(session),
