@@ -486,11 +486,9 @@ machine from starting is one people turn off.
     triage, the front door, camera reads and every code-mode call, not just
     one feature.
 
-  No effort works for both, so a Qwen4 provider names none, as the catalog
-  entry does. Watch for a table that follows the router
-  (`follow_loaded = true`): it sends its effort to whichever model is
-  loaded. A table carrying Qwen3.8's `xhigh` starts failing once the router
-  switches to Qwen4. To turn thinking off, send `enable_thinking: false` alone.
+  No effort works for both, so Qwen4 runs at its template's default and
+  nothing names one for it. To turn thinking off, send
+  `enable_thinking: false` alone.
   That shape, and a request with no kwargs at all, were measured to answer
   on b12977 (2026-12-05). The template sets its `high` default only after
   the conflict check, so a quarantined pass against this model is safe.
@@ -498,12 +496,27 @@ machine from starting is one people turn off.
   tokens it cut the reasoning short and the reply still finished.
 
   So mecha never translates `[agent] effort` into it: `max` would raise on
-  every Qwen3.8 request. A provider names the template's word itself
-  (`[providers.<name>] reasoning_effort`). A wrong word is a template
+  every Qwen3.8 request. **The word belongs to the model, so it lives in the
+  model's router preset** (`reasoning-effort = low`; owner, 2026-12-05).
+  llama-server merges a preset's effort into every request for that model,
+  and a request's own `reasoning_effort` overrides it. A word on a provider
+  table reaches only the model that table names. A following default
+  (`follow_loaded = true`) never carries its word to another model: when a
+  different model is resident, the run takes the sibling entry that names it,
+  and that entry's own table. The one table whose word could reach any
+  template is an entry that names no `model`, since it asks the router what is
+  loaded (`router::asks_its_server`). Inkling's `low` on Qwen4 raises on every
+  pass that turns thinking off, so mecha refuses `reasoning_effort` on such
+  an entry at startup.
+
+  The GB10's presets name `low` for both Inkling arms (`start-router.sh`, and
+  the catalog's entry, which must agree with it). On Inkling, `low` halved
+  code mode's wall time (M9: 40/40, 60 s against 110 s a run) and shortened
+  persona replies from ~730 tokens to ~160. A preset's `low` measured the same
+  as the provider's on b12977 (2026-12-05): less thinking than the template's
+  default, and the thinking switch still ignored. A wrong word is a template
   exception, which the server returns as a 500, which is retried as a server
-  error before the turn fails; the server's journal names the value. On
-  Inkling, `low` halved code mode's wall time (M9: 40/40, 60 s against 110 s a
-  run) and shortened persona replies from ~730 tokens to ~160.
+  error before the turn fails; the server's journal names the value.
 - **Ask what is served, do not assert it.** A single-model llama-server
   serves whatever is loaded and ignores the `model` field of a request, so
   naming a model there is not selecting one — it only decides what gets

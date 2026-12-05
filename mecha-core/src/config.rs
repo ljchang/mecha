@@ -502,7 +502,11 @@ pub struct ProviderConfig {
     /// anything else), so this is the template's word, never `[agent]
     /// effort` translated — mecha's `max` would 500 every Qwen3.8 request.
     /// Unset, nothing is sent and the template keeps its own default.
-    /// Refused on a provider that is not a llama-server.
+    /// Refused on a provider that is not a llama-server, and on one that names
+    /// no `model`: that entry names whatever its router has resident, so the
+    /// word would reach any template. Prefer the model's router preset
+    /// (`reasoning-effort = <level>`), which llama-server merges into every
+    /// request for that model whichever entry sends it.
     pub reasoning_effort: Option<String>,
     /// How many tokens this model's context holds — for a local server, the
     /// `-c` it was started with.

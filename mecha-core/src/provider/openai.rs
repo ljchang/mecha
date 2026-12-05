@@ -107,6 +107,22 @@ impl OpenAiCompatible {
                     !effort.is_empty(),
                     "`reasoning_effort` is empty: name the template's level, or remove the line"
                 );
+                // The word belongs to one model's template. An entry naming
+                // no model asks its server and names whatever is resident
+                // (`router::asks_its_server`), so its word would reach any
+                // template: Qwen4 raises on Inkling's `low` beside a declined
+                // thinking (2026-12-05). The model's own router preset carries
+                // it instead (`reasoning-effort =`), and so goes wherever the
+                // model does (owner, 2026-12-05). A following entry that names
+                // a model is not this case: it sends only to that model, or
+                // stands aside for the sibling entry naming the resident one.
+                anyhow::ensure!(
+                    !crate::provider::router::asks_its_server(cfg),
+                    "`reasoning_effort` cannot ride on an entry that names no `model`: it asks \
+                     its server which model to name, so the word would reach whichever model is \
+                     loaded, and a word one template takes another raises on. Set it in that \
+                     model's router preset (`reasoning-effort = {effort}`), or name the model"
+                );
                 Some(effort.to_string())
             }
         };
@@ -1137,6 +1153,7 @@ mod tests {
             OpenAiCompatible::from_config(&ProviderConfig {
                 kind: "local".into(),
                 base_url: Some("http://127.0.0.1:8080".into()),
+                model: Some("inkling-2-mini".into()),
                 reasoning_effort: effort.map(String::from),
                 ..Default::default()
             })
@@ -1183,6 +1200,27 @@ mod tests {
             "a `local` entry with no base_url is not a llama-server"
         );
         assert!(local(Some("  ")).is_err(), "an empty level is refused");
+        // Never on an entry naming no model: it names whatever is resident,
+        // so the word would reach any template. Naming a model, following or
+        // not, it reaches that model only.
+        let entry = |model: Option<&str>, follow: bool| {
+            OpenAiCompatible::from_config(&ProviderConfig {
+                kind: "local".into(),
+                base_url: Some("http://127.0.0.1:8080".into()),
+                model: model.map(String::from),
+                reasoning_effort: Some("low".into()),
+                follow_loaded: follow,
+                ..Default::default()
+            })
+        };
+        let err = entry(None, false)
+            .err()
+            .expect("refused on an entry that asks its server")
+            .to_string();
+        assert!(err.contains("reasoning-effort = low"), "{err}");
+        assert!(entry(None, true).is_err(), "following changes nothing");
+        assert!(entry(Some("inkling-2-mini"), false).is_ok());
+        assert!(entry(Some("inkling-2-mini"), true).is_ok());
         // Stored trimmed: what was checked is what is sent.
         assert_eq!(
             local(Some(" low ")).unwrap().body(&plain_req(), false)["chat_template_kwargs"],

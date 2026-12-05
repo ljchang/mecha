@@ -109,7 +109,7 @@ enforced by the merge, not asked for in a comment. See
 | `output_price_per_mtok` | float | unset | Output price per million tokens. |
 | `temperature` | float | unset | Sampling temperature, sent verbatim by backends that accept one. Rejected on `anthropic`. |
 | `seed` | integer | unset | Sampling seed for repeatable draws. Rejected on `anthropic`. |
-| `reasoning_effort` | string | unset | The thinking level a llama-server's chat template reads, sent as `chat_template_kwargs.reasoning_effort` on every request. In the template's own words (see below). Only on a `local` provider with a `base_url`. |
+| `reasoning_effort` | string | unset | The thinking level a llama-server's chat template reads, sent as `chat_template_kwargs.reasoning_effort` on every request. In the template's own words (see below). Only on a `local` provider with a `base_url` that names a `model`. |
 | `context_window` | integer | unset | Context available to one request; for llama-server, the per-slot window. |
 | `vision` | bool | inferred from provider kind | Defaults to enabled for `anthropic`, disabled for `openai`, `local`, and `openai-compatible`. Enable only when the endpoint and model accept images. |
 | `max_retries` | integer | `3` | Retries per request on transient failures (429, 5xx, transport). `0` disables. |
@@ -139,6 +139,13 @@ prefix still holds. A word the template does not accept fails on the server as a
 which mecha retries as a server error before the turn fails. If a provider that just
 gained this line starts failing that way, the value is the first thing to check;
 the server's journal names it.
+
+On a router, prefer the model's own preset: `reasoning-effort = low` in its
+section applies to every request for that model, whichever provider entry sends
+it. An entry that names no `model` may not name `reasoning_effort`, and mecha
+refuses it at startup: that entry asks the router what is loaded, so its word
+would reach any model, and a word one template accepts another rejects. An
+entry that names its model, like this one, may still name it:
 
 ```toml
 [providers.inkling]
