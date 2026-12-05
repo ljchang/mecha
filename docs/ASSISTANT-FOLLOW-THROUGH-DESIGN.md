@@ -573,7 +573,7 @@ has existed since the board's phase 4 and which the web had never called.
   no task header). They are false of a transcript that is merely on disk:
   the board names one after every run, and a finished run's has no owner in
   it. A task nobody has open is therefore **picked back up**
-  (`--resume <session> --pick-up`, the owner's ruling of 2026-12-05): the
+  (`--resume <session> --pick-up`, the owner's preference of 2026-12-05): the
   same transcript, under a third opening (`tasks::pick_up_prompt`) that
   claims neither an owner who just left nor anything agreed. It says the
   owner asked for the task to be worked again and is not here, gives the

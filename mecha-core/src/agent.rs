@@ -2150,6 +2150,18 @@ pub(crate) const TOOL_IMAGE_STEM: &str = "[picture returned by ";
 /// nudge invites the model to start the task over from the top, which burns the
 /// budget that was already the problem. So it names the cause, forbids the
 /// restart, and offers exactly two concrete continuations.
+/// How the seed of a handed-over task run begins (`mecha tasks work
+/// --resume`): the owner was in the conversation and has left it to the run.
+/// A stem, because the seed goes on to the terms and may end with the
+/// owner's note. Here, and not beside the prompt in the CLI, because
+/// [`is_harness_voice`] is the closed list and lives in this crate.
+pub const HANDOVER_STEM: &str = "The owner has handed this over and left.";
+
+/// How the seed of a task picked back up begins (`--resume … --pick-up`):
+/// nobody had the conversation open.
+pub const PICK_UP_STEM: &str =
+    "The owner has asked for this task to be worked on in the background again";
+
 pub(crate) const EMPTY_TURN_NUDGE: &str =
     "Your previous turn ended without producing anything — the token \
 budget went entirely to reasoning before you began your answer. Do not start the task over and do \
@@ -2260,6 +2272,16 @@ pub(crate) fn is_harness_voice(text: &str) -> bool {
         // A persona's scene (IMAGE-SCENE-DESIGN.md §5.5): the harness's note
         // of what her last picture showed, never the owner's words.
         || crate::scene::stem_of(text).is_some()
+        // A delegated task's two continuing seeds (`mecha tasks work
+        // --resume`, with and without `--pick-up`): what the harness tells
+        // a run as it takes a conversation over. They land mid-conversation
+        // — pushed after an assistant turn, or folded beside a stopped
+        // turn's tool results — which is where the miner reads a follow-up
+        // or a steer, and where appraisal reads the owner coming back.
+        // Unregistered, every hand-over was mined as the owner's own
+        // intervention (review of #945).
+        || text.starts_with(HANDOVER_STEM)
+        || text.starts_with(PICK_UP_STEM)
         // A persona's today-block (PERSONA-LIFE-DESIGN.md §4.5): the
         // harness's note of what her sampled day has her doing now.
         || crate::persona::today::stem_of(text).is_some()
@@ -11288,6 +11310,28 @@ mod tests {
                 .any(|b| matches!(b, Block::Text { text } if text.trim_start() == words))),
             "the brief was put back after the cut"
         );
+    }
+
+    /// A task run's continuing seeds are the harness's, pushed or folded:
+    /// neither is the owner's text to a reader that mines interventions.
+    #[test]
+    fn a_task_runs_continuing_seeds_are_recognised_as_harness_voices() {
+        for stem in [HANDOVER_STEM, PICK_UP_STEM] {
+            let seed = format!("{stem} Carry on.\n\n- Nobody is at a keyboard.\n");
+            assert!(is_harness_voice(&seed), "{stem}");
+            assert_eq!(owner_text(&Message::user(&seed)), "", "pushed: {stem}");
+            // Folded beside what the owner did say: only their words are theirs.
+            let mut messages = vec![Message::user("and tell the group")];
+            append_user_text(&mut messages, seed.clone());
+            assert_eq!(
+                owner_text(&messages[0]),
+                "and tell the group",
+                "folded: {stem}"
+            );
+        }
+        assert!(!is_harness_voice(
+            "has the owner handed this over and left? I can't tell"
+        ));
     }
 
     #[test]

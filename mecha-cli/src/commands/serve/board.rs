@@ -376,7 +376,7 @@ pub struct TaskWorkBody {
 /// that one is continued with `--pick-up`, whose words are true of it: the
 /// owner asked for the task to be worked again and is not here. The run
 /// then remembers what the earlier one did instead of doing it again (the
-/// owner's ruling, 2026-12-05). A task with no conversation, or one whose
+/// owner's preference, 2026-12-05). A task with no conversation, or one whose
 /// transcript the child finds it cannot continue, gets a new one seeded
 /// from the record. Every copy this process holds is released first
 /// (`chat::release_for_task_run`): a fresh run beside a conversation still
