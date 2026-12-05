@@ -1241,7 +1241,7 @@ mod tests {
         for e in CATALOG {
             let w = e.pins.iter().find(|p| p.role == Role::Weights).unwrap();
             let shards: Vec<&Pin> = e.pins.iter().filter(|p| p.role == Role::Shard).collect();
-            let Some((stem, 1, of)) = split_part(w.file.path) else {
+            let Some((stem, first, of)) = split_part(w.file.path) else {
                 assert!(
                     shards.is_empty(),
                     "{}: shards without a split weights file",
@@ -1249,6 +1249,8 @@ mod tests {
                 );
                 continue;
             };
+            // A later part as the weights is never the file to name.
+            assert_eq!(first, 1, "{}: the weights are part {first}", e.id);
             split += 1;
             assert!(
                 w.file.path.ends_with(".gguf"),
@@ -1274,8 +1276,10 @@ mod tests {
             // The preset names part 1 only.
             let p = paths(e, Path::new("/hub")).unwrap();
             assert!(p.model.ends_with(w.file.path));
-            let s = section_text(e, tiers(e)[0], &p).unwrap();
-            assert!(!s.contains("-00002-of-"), "{s}");
+            let section = section_text(e, tiers(e)[0], &p).unwrap();
+            for shard in &shards {
+                assert!(!section.contains(shard.file.path), "{section}");
+            }
         }
         assert!(split > 0, "the check is not vacuous");
         assert_eq!(split_part("a/x-00001-of-00002.gguf"), Some(("a/x", 1, 2)));
