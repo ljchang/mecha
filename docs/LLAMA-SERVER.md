@@ -477,9 +477,14 @@ machine from starting is one people turn off.
   - **llama-server adds `enable_thinking: true` itself** to a request that
     names none. So a provider whose effort is `off` turns every ordinary
     request into a 500, as measured on b12977 on 2026-12-05.
-  - **mecha sends it only when a caller asks**, and the voice director asks
-    for false. So a provider whose effort is anything but `off` turns every
-    directed request into a 500.
+  - **mecha sends it only when a caller asks, and many ask for false**:
+    every quarantined pass (`QuarantinedPass::no_thinking`, which covers
+    roles, the camera read, persona asks and edits, GitHub summaries and the
+    memory passes), the native memory passes, code mode's default, the voice
+    director and the engine gate's probe. So a provider whose effort is
+    anything but `off` fails each of those with a 500. That covers mail
+    triage, the front door, camera reads and every code-mode call, not just
+    one feature.
 
   No effort works for both, so a Qwen4 provider names none, as the catalog
   entry does. To turn thinking off, send `enable_thinking: false` alone.
