@@ -70,6 +70,23 @@ hub_pair() {
   return 0
 }
 
+# The newest snapshot holding EVERY named file, as real files — hub_pair's
+# rule for a set: a split model's parts and its draft must come from one
+# revision, and llama-server opens a later part by name beside the first.
+# Each snapshot is tried whole, so a newer one missing a part does not hide an
+# older one that has them all (found on review of #942). Prints the snapshot
+# directory, or nothing; always succeeds.
+hub_all() {
+  local d f repo=$1
+  shift
+  while IFS= read -r d; do
+    for f in "$@"; do [ -f "$d$f" ] || continue 2; done
+    echo "$d"
+    return 0
+  done < <(ls -dt "$HUB"/models--"$repo"/snapshots/*/ 2>/dev/null)
+  return 0
+}
+
 # A repo's vision projector, as mmproj.sh names them (BF16 first); when none is
 # on disk, mmproj_or_die's message — with the download line — and a failure.
 #
@@ -398,25 +415,41 @@ fi
 # Qwen4-35B-A3B, the catalog's `qwen4-35b-a3b` (catalog.rs has the
 # measurements: 384k on one slot fits the 128 GB tier, MTP at n-max 2 beat 3).
 # Split in two parts: the preset names the first, and llama-server opens the
-# second beside it, so both parts and the draft must sit in one snapshot.
+# second beside it, so both parts and the draft must sit in one snapshot
+# (`hub_all`). Written out line by line rather than through `qwen_sampling`, so
+# `catalog.rs`'s agreement test reads every line the section has.
 # Needs b12977 or newer (`qwen4exp`): an older engine still starts the router
 # with this section, since every key here predates it, but fails the load.
 # No `reasoning-effort`: the template raises on any level beside a declined
 # thinking but `off`, and on `off` beside the thinking llama-server enables by
 # default (docs/LLAMA-SERVER.md), so its own default `high` stands.
 R=unsloth--Qwen4-35B-A3B-GGUF
-W=UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf
-P=$(hub_pair "$R" "$W" MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf)
-if [ -n "$P" ] && [ ! -f "${P}${W/00001-of/00002-of}" ]; then P=""; fi
-if [ -n "$P" ] && MP=$(hub_mmproj "$R"); then
-  {
-    printf '\n[qwen4-35b-a3b]\nmodel = %s\nmmproj = %s\nmodel-draft = %s\n' \
-      "${P}${W}" "$MP" "${P}MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf"
-    printf '%s\n' "ctx-size = 393216" "parallel = 1"
-    qwen_vision
-    printf '%s\n' "spec-type = draft-mtp" "n-gpu-layers-draft = 999" "spec-draft-n-max = 2"
-    qwen_sampling 1.0
-  } >>"$OUT"
+QW=UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf
+QW2=UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf
+QD=MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf
+S=$(hub_all "$R" "$QW" "$QW2" "$QD")
+if [ -n "$S" ] && MP=$(hub_mmproj "$R"); then
+  cat >>"$OUT" <<EOF
+
+[qwen4-35b-a3b]
+model = ${S}${QW}
+mmproj = $MP
+model-draft = ${S}${QD}
+ctx-size = 393216
+parallel = 1
+image-min-tokens = 1024
+spec-type = draft-mtp
+n-gpu-layers-draft = 999
+spec-draft-n-max = 2
+temp = 1.0
+top-p = 0.95
+top-k = 20
+min-p = 0.0
+presence-penalty = 0.0
+repeat-penalty = 1.0
+reasoning-budget = 4096
+reasoning-preserve = true
+EOF
 else
   warn "skipping qwen4-35b-a3b: weights (both parts), MTP draft or projector not on disk — \`mecha model add qwen4-35b-a3b\` fetches them"
 fi
