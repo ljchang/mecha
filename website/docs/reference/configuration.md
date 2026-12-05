@@ -146,7 +146,9 @@ it. An entry that names no `model` may not name `reasoning_effort`, and mecha
 refuses it when a run builds that entry: the entry does not choose which model
 reads the word (on a router, whichever is loaded), and a word one template
 accepts another rejects. An entry that names its model, like this one, may
-still name it. If that model's preset also names a level, the two must agree,
+still name it. The word goes only to that model: `--model`, `MECHA_MODEL`, an
+experiment arm's `model`, a subagent profile or a persona binding that picks
+another model sends it without the word, and that model's preset governs. If that model's preset also names a level, the two must agree,
 or the router refuses the model, as it does a temperature that disagrees with
 its preset:
 

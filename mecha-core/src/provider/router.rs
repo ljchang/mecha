@@ -519,6 +519,10 @@ async fn observe_unnamed(cfg: &Config, line: CommandLine<'_>) -> Unnamed {
             }
             Some(false) => {
                 // A plain llama-server: no presets, so no level is a fact.
+                // That assumes its command line names no `--reasoning-effort`,
+                // which nothing here can read: mecha's own launchers never pass
+                // it (`llama_units.rs`, `router_unit.rs`), so a hand-started
+                // server that does is the case this misreads (review of #941).
                 read.push(b.clone());
                 if let Some(m) = crate::provider::preflight::fetch(&b, None)
                     .await
@@ -604,7 +608,9 @@ pub async fn observe_all_for(
         // out with nothing in the journal (found on review).
         let router = is_router(&b).await;
         if router == Some(false) {
-            // A plain llama-server: no presets, so no level is a fact.
+            // A plain llama-server: no presets, so no level is a fact (the
+            // assumption `observe_unnamed` states: no `--reasoning-effort` on
+            // its command line).
             read.push(b.clone());
         }
         let listed = if router == Some(true) {
