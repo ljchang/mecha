@@ -680,8 +680,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name `reasoning_effort`, and mecha refuses it when the entry is built for a
   run: that entry does not choose which model reads the word (on a router,
   whichever is loaded), and Qwen4 rejects Inkling's `low` whenever thinking is
-  turned off. An entry that names its model may still name one, but a router
-  model is refused when its preset names a different level, as for temperature.
+  turned off. An entry that names its model may still name one, and sends it
+  only on requests for that model, never on one `--model`, a subagent profile
+  or a persona binding sends elsewhere. A router model is refused when its
+  preset names a different level, as for temperature.
 
 - **mecha's pinned llama.cpp moves to b12977** (v1.1.1), from b12627. It was
   checked against b12847 on chat, embeddings and OCR with no regression found.

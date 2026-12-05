@@ -946,10 +946,25 @@ pub async fn drive_arm_under(
         // think a fifth as long and credit the difference to the change
         // (review of #921).
         provider_cfg.reasoning_effort = recorded.reasoning_effort.clone();
+        // The entry names the model the repeat sends, so the recorded word
+        // reaches that model: a provider sends its effort only to the model
+        // it names, and refuses one with no model at all (review of #941,
+        // where a model-less default would have aborted the whole pass).
+        if provider_cfg.reasoning_effort.is_some() {
+            provider_cfg.model = Some(model.to_string());
+        }
+        let provider = match mecha_core::provider::build(&provider_cfg) {
+            Ok(p) => p,
+            Err(e) => {
+                return Ok(Err(format!(
+                    "the recorded provider cannot be rebuilt: {e:#}"
+                )))
+            }
+        };
         let (verdict, stats) = match mecha_core::mismatch::drive(
             case,
             recorded,
-            mecha_core::provider::build(&provider_cfg)?,
+            provider,
             cfg,
             model,
             prepared.agent.context(),

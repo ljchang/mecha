@@ -443,8 +443,8 @@ pub(super) async fn use_(
         if !mismatches.is_empty() {
             bail!(
                 "refusing to load {model}: its preset's sampling disagrees with config, so every \
-                 request would silently re-tune it —\n  {}\nMake the entry's temperature match \
-                 the preset in scripts/start-router.sh (or unset it).",
+                 request would silently re-tune it —\n  {}\nMake the entry's temperature and \
+                 reasoning_effort match the preset in scripts/start-router.sh (or unset them).",
                 mismatches.join("\n  ")
             );
         }

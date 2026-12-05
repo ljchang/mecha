@@ -500,7 +500,9 @@ machine from starting is one people turn off.
   model's router preset** (`reasoning-effort = low`; owner, 2026-12-05).
   llama-server merges a preset's effort into every request for that model,
   and a request's own `reasoning_effort` overrides it. A word on a provider
-  table reaches only the model that table names. A following default
+  table reaches only the model that table names: a request the entry sends to
+  another model (`--model`, a subagent profile's model, a persona binding)
+  carries no effort, and that model's preset governs. A following default
   (`follow_loaded = true`) never carries its word to another model: when a
   different model is resident, the run takes the sibling entry that names it,
   and that entry's own table. The one table whose word could reach any

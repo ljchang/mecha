@@ -219,8 +219,14 @@ impl OpenAiCompatible {
         // reasoning_effort`), the same on every request. `from_config`
         // refused it anywhere but a llama-server, and the gate here is the
         // one `reasoning_budget_tokens` below has, so the two llama.cpp-only
-        // fields read alike.
-        if let (Some(effort), true) = (&self.reasoning_effort, self.llama_server) {
+        // fields read alike. Only to the model the entry names: `--model`, a
+        // subagent profile or a persona binding can send this provider's
+        // requests to another model, whose template may raise on the word
+        // (review of #941). There the model's own preset governs.
+        if let (Some(effort), true) = (
+            &self.reasoning_effort,
+            self.llama_server && req.model == self.default_model,
+        ) {
             kwargs.insert("reasoning_effort".into(), json!(effort));
         }
         if !kwargs.is_empty() {
@@ -1151,6 +1157,11 @@ mod tests {
 
     #[test]
     fn a_providers_reasoning_effort_reaches_its_template_and_only_a_llama_servers() {
+        // A request for the model the entry names, which is where its word goes.
+        let own_req = || CompletionRequest {
+            model: "inkling-2-mini".into(),
+            ..plain_req()
+        };
         let local = |effort: Option<&str>| {
             OpenAiCompatible::from_config(&ProviderConfig {
                 kind: "local".into(),
@@ -1161,12 +1172,12 @@ mod tests {
             })
         };
         // Unset: the request is today's, with no kwargs at all.
-        let plain = local(None).unwrap().body(&plain_req(), false);
+        let plain = local(None).unwrap().body(&own_req(), false);
         assert!(plain.get("chat_template_kwargs").is_none());
         // Set: on every request, verbatim, beside a declined thinking.
         let low = local(Some("low")).unwrap();
         assert_eq!(
-            low.body(&plain_req(), false)["chat_template_kwargs"],
+            low.body(&own_req(), false)["chat_template_kwargs"],
             json!({"reasoning_effort": "low"})
         );
         let declined = CompletionRequest {
@@ -1174,7 +1185,7 @@ mod tests {
             think_budget: None,
             trailing_notes: 0,
             tool_choice: crate::message::ToolChoice::Auto,
-            ..plain_req()
+            ..own_req()
         };
         assert_eq!(
             low.body(&declined, false)["chat_template_kwargs"],
@@ -1235,9 +1246,21 @@ mod tests {
         );
         assert!(entry(Some("inkling-2-mini"), false).is_ok());
         assert!(entry(Some("inkling-2-mini"), true).is_ok());
+        // Only to the model the entry names: a request sent to another model
+        // (`--model`, a subagent profile, a persona binding) carries none.
+        let elsewhere = CompletionRequest {
+            model: "qwen4-35b-a3b".into(),
+            ..own_req()
+        };
+        assert!(
+            low.body(&elsewhere, false)
+                .get("chat_template_kwargs")
+                .is_none(),
+            "the word reached a model the entry does not name"
+        );
         // Stored trimmed: what was checked is what is sent.
         assert_eq!(
-            local(Some(" low ")).unwrap().body(&plain_req(), false)["chat_template_kwargs"],
+            local(Some(" low ")).unwrap().body(&own_req(), false)["chat_template_kwargs"],
             json!({"reasoning_effort": "low"})
         );
         // Nor on Anthropic, whose effort is `[agent] effort`.
