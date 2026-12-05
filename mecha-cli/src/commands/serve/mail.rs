@@ -473,6 +473,159 @@ pub(super) fn spawn_detached_note(argv: &[String], note: &str) -> Response {
     }
 }
 
+/// How long a detached run is given to say it started, or why it did not.
+/// Sized for what stands between the spawn and the run marker: provider
+/// preflight, every MCP server's startup, one board read.
+const START_WINDOW: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// What became of a detached child inside its start window.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Start {
+    /// The run announced itself (or ran to a clean end already).
+    Started,
+    /// The child exited unsuccessfully; its last line is why.
+    Refused(String),
+    /// Neither fact inside the window: still loading, as far as anyone knows.
+    StillStarting,
+}
+
+/// Spawn a detached child and wait for one of two facts: `announced(pid)`
+/// turns true, or the child exits.
+///
+/// **So a tap is answered with what happened.** [`spawn_detached_note`]
+/// answers "ok" for a child whose output goes nowhere, and a run that refuses
+/// at once — the model busy, no outbox route, a closed task — then reads on
+/// the page as a run that started. Here the child's stderr goes to a file
+/// this process reads back, and the answer waits for the run's own marker.
+///
+/// **A file, never a pipe.** The child outlives this request, and a pipe
+/// whose reader has gone turns its next `eprintln!` into a panic mid-run. The
+/// file is private (0600), unlinked as soon as both ends hold it, and so
+/// leaves nothing behind whatever happens to either process.
+pub(super) async fn spawn_watched(
+    mut cmd: tokio::process::Command,
+    window: std::time::Duration,
+    announced: impl Fn(u32) -> bool,
+) -> std::io::Result<Start> {
+    let (err_write, mut err_read) = private_scratch()?;
+    let mut child = cmd
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::from(err_write))
+        .spawn()?;
+    let pid = child.id();
+    let deadline = tokio::time::Instant::now() + window;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            if status.success() {
+                return Ok(Start::Started);
+            }
+            let mut said = String::new();
+            let _ = std::io::Read::read_to_string(&mut err_read, &mut said);
+            return Ok(Start::Refused(last_words(&said, status)));
+        }
+        if pid.is_some_and(&announced) {
+            return Ok(Start::Started);
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Ok(Start::StillStarting);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+}
+
+/// A scratch file as two handles — one to hand a child, one to read back —
+/// already unlinked. Two opens, not a `try_clone`: a cloned handle shares
+/// its offset, and reading it would move where the child writes next.
+fn private_scratch() -> std::io::Result<(std::fs::File, std::fs::File)> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let path = std::env::temp_dir().join(format!(
+        "mecha-start-{}-{}.err",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut open = std::fs::OpenOptions::new();
+    open.append(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+    let write = open.open(&path)?;
+    let read = std::fs::File::open(&path);
+    let _ = std::fs::remove_file(&path);
+    Ok((write, read?))
+}
+
+/// The reason a child gave for exiting: the last line it wrote, without the
+/// binary's own `mecha: ` prefix, bounded. A child that said nothing is
+/// reported by how it ended, never as an empty reason.
+fn last_words(stderr: &str, status: std::process::ExitStatus) -> String {
+    const MOST: usize = 600;
+    let line = stderr
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .map(|l| l.strip_prefix("mecha: ").unwrap_or(l));
+    match line {
+        Some(l) if l.chars().count() > MOST => {
+            format!("{}…", l.chars().take(MOST).collect::<String>())
+        }
+        Some(l) => l.to_string(),
+        None => format!("it ended without saying why ({status})"),
+    }
+}
+
+/// [`spawn_watched`] over this binary, as a response: `started` says which
+/// of the two acknowledgements it is, and a refusal is a 409 carrying the
+/// child's own reason.
+pub(super) async fn spawn_announced(
+    argv: &[String],
+    announced: impl Fn(u32) -> bool,
+    note: &str,
+) -> Response {
+    // The same stand-in `self_json` takes, so a test drives an endpoint's
+    // board read and its run through one fake binary.
+    #[cfg(test)]
+    let executable = super::review::JSON_CHILD_EXE
+        .try_with(Clone::clone)
+        .unwrap_or_else(|_| crate::exe::self_exe());
+    #[cfg(not(test))]
+    let executable = crate::exe::self_exe();
+    let mut cmd = tokio::process::Command::new(executable);
+    if let Some(dir) = super::child_cwd() {
+        cmd.current_dir(dir);
+    }
+    cmd.args(argv);
+    match spawn_watched(cmd, START_WINDOW, announced).await {
+        Ok(Start::Started) => Json(serde_json::json!({
+            "ok": true,
+            "detached": true,
+            "started": true,
+            "note": note,
+        }))
+        .into_response(),
+        Ok(Start::StillStarting) => Json(serde_json::json!({
+            "ok": true,
+            "detached": true,
+            "started": false,
+            "note": STILL_STARTING,
+        }))
+        .into_response(),
+        Ok(Start::Refused(why)) => (StatusCode::CONFLICT, format!("{why}\n")).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("spawning: {e:#}\n"),
+        )
+            .into_response(),
+    }
+}
+
+/// What the page is told when the window closes on a child that has neither
+/// announced a run nor exited: where the truth will show, and what its
+/// absence there means.
+const STILL_STARTING: &str = "still starting — it is taking longer than usual. Jobs → Running now \
+     shows it once it is going; if it never appears there, it did not start";
+
 /// Like review's `self_json`, but the child's stdout is prose to pass
 /// through. Mail verbs reach a provider (MCP startup, OAuth refresh), so the
 /// budget is minutes where review's is seconds.
@@ -495,6 +648,113 @@ pub(super) async fn self_text(state: &super::WebState, args: &[&str]) -> anyhow:
 #[cfg(test)]
 mod tests {
     use axum::http::StatusCode;
+
+    fn sh(script: &str) -> tokio::process::Command {
+        let mut cmd = tokio::process::Command::new("/bin/sh");
+        cmd.arg("-c").arg(script);
+        cmd
+    }
+
+    const SOON: std::time::Duration = std::time::Duration::from_millis(600);
+    const LONG: std::time::Duration = std::time::Duration::from_secs(30);
+
+    /// A child that refuses is answered with its own last line — the reason
+    /// a detached spawn used to send to `/dev/null`.
+    #[tokio::test]
+    async fn a_child_that_refuses_is_answered_with_its_reason() {
+        let start = super::spawn_watched(
+            sh("echo 'working it out' >&2; echo 'mecha: the model is busy with 2 background run(s)' >&2; exit 1"),
+            LONG,
+            |_| false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            start,
+            super::Start::Refused("the model is busy with 2 background run(s)".into())
+        );
+    }
+
+    /// Silence is not an empty reason: how it ended is said instead.
+    #[tokio::test]
+    async fn a_child_that_dies_silently_is_not_an_empty_reason() {
+        let start = super::spawn_watched(sh("exit 3"), LONG, |_| false)
+            .await
+            .unwrap();
+        let super::Start::Refused(why) = start else {
+            panic!("a failed exit read as {start:?}");
+        };
+        assert!(why.contains("without saying why"), "{why}");
+    }
+
+    /// Started is the run's own announcement, asked of the child's pid; the
+    /// child is left running.
+    #[tokio::test]
+    async fn a_child_that_announces_itself_has_started() {
+        let seen = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let pid = std::sync::Arc::clone(&seen);
+        let start = super::spawn_watched(sh("sleep 2"), LONG, move |p| {
+            pid.store(p, std::sync::atomic::Ordering::SeqCst);
+            true
+        })
+        .await
+        .unwrap();
+        assert_eq!(start, super::Start::Started);
+        let pid = seen.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(
+            mecha_core::process_alive(pid),
+            "the announced child was not left running"
+        );
+    }
+
+    /// Neither fact inside the window is its own answer, never "started".
+    #[tokio::test]
+    async fn a_window_that_closes_on_nothing_is_still_starting() {
+        let start = super::spawn_watched(sh("sleep 2"), SOON, |_| false)
+            .await
+            .unwrap();
+        assert_eq!(start, super::Start::StillStarting);
+    }
+
+    /// The child goes on writing after this process stopped reading: a file
+    /// takes it, where a pipe with no reader would end the run on its next
+    /// line.
+    #[tokio::test]
+    async fn a_started_child_can_still_write_its_stderr() {
+        let dir = std::env::temp_dir().join(format!("mecha-watched-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let done = dir.join("done");
+        let script = format!(
+            "sleep 0.5; echo later >&2 && echo still here >&2 && : > '{}'",
+            done.display()
+        );
+        let start = super::spawn_watched(sh(&script), LONG, |_| true)
+            .await
+            .unwrap();
+        assert_eq!(start, super::Start::Started);
+        for _ in 0..50 {
+            if done.exists() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        assert!(done.exists(), "the child did not survive writing to stderr");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn last_words_are_the_last_line_said_bounded() {
+        use std::os::unix::process::ExitStatusExt;
+        let failed = std::process::ExitStatus::from_raw(256);
+        assert_eq!(
+            super::last_words("taking over s1\nmecha: no such task: task-9\n\n", failed),
+            "no such task: task-9"
+        );
+        let long = "x".repeat(2000);
+        let said = super::last_words(&long, failed);
+        assert_eq!(said.chars().count(), 601);
+        assert!(said.ends_with('…'));
+    }
 
     async fn body_of(r: axum::response::Response) -> (StatusCode, String) {
         let status = r.status();

@@ -1,5 +1,6 @@
 <script>
   import { followUpWake } from './chat-wake.js';
+  import { jobDraftFrom, offerJobDraft, scheduleRequests } from './job-handoff.js';
   import { tick, untrack } from 'svelte';
   import { apiFetch as fetch } from './api.js';
   import { tameName, validName } from './library.js';
@@ -337,6 +338,26 @@
     } finally {
       handing = false;
     }
+  }
+
+  // **A request made into a job** (step 3 of Jobs from the web). The last
+  // reply of a turn offers *Schedule*, which opens the New job form holding
+  // the message that turn answered — the owner's words, never the reply's,
+  // edited and saved there by their own tap. Not in an incognito chat, whose
+  // words are kept nowhere; not in a memory session; and not in a task's
+  // conversation, whose opening turn is the harness's brief and whose
+  // hand-off is the button above it.
+  const schedulable = $derived(
+    incognito || memoryIntent || task ? new Map() : scheduleRequests(entries, running)
+  );
+  // The reply at `i`'s action, or null where it offers none.
+  function scheduleAt(i) {
+    const request = schedulable.get(i);
+    if (!request) return null;
+    return () => {
+      offerJobDraft(jobDraftFrom(request));
+      location.hash = 'jobs/new';
+    };
   }
 
   // **A read taken mid-run is the history, not the run.** While a run holds
@@ -2464,7 +2485,7 @@
              (`reply-export.js`), so the server keeps no trace, and a reply
              saved to the device is the owner's own act, like text copied
              out (INCOGNITO-DESIGN §1, R2's refinement). -->
-        <div class="answer"><ChatProse text={entry.text} actions="mecha" listen={isShown(features.rows, 'calls') ? { chat: key, ...ownerVoice(), ...replyContext(entries, i) } : null} hidePictureRefs download /></div>
+        <div class="answer"><ChatProse text={entry.text} actions="mecha" listen={isShown(features.rows, 'calls') ? { chat: key, ...ownerVoice(), ...replyContext(entries, i) } : null} hidePictureRefs onschedule={scheduleAt(i)} download /></div>
       {:else if entry.kind === 'tool'}
         <!-- The chip names the call and says which one it was; the tap opens
              the whole of it — what it was called with, then what came back,

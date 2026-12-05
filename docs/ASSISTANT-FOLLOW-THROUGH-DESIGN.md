@@ -552,3 +552,78 @@ chip for what came back is renamed **Results**, so "Jobs" names one place.
 picker wants the live tool list); a taint badge on a job's last run (the row
 shows no run prose except a failure's error, and Results and Running now
 carry the badge for the same run); the hand-off buttons (step 3).
+
+### Step 3: the hand-off buttons
+
+Two ways to hand work over from where the owner already is: a task card
+starts a run nobody watches, and a chat request becomes a job.
+
+**A task card: *run in background*.** Beside *ask mecha*, which opens the
+conversation (D2) and stays the first button. `POST /api/tasks/work`, which
+has existed since the board's phase 4 and which the web had never called.
+
+- **One task, one conversation.** A task that has a conversation is carried
+  on in it; a task that has none starts one. The record decides, never
+  whether this process happens to hold the chat: the endpoint reads the
+  board, and the run continues the session the row names when its
+  transcript is still here (`tasks work --resume`), the one held under the
+  task's key when the row names none, and otherwise starts fresh from the
+  record as `mecha tasks work` does in a terminal. Every copy of that
+  conversation this process holds is released first, as the chat's own *let
+  it carry on without me* releases its one — by the task's key and by
+  session id, since `#chat/<id>` resumes the same transcript under another
+  key. A fresh run beside a conversation still held here would leave two
+  transcripts for one task and *ask mecha* opening the stale one; a
+  continued one would leave two writers on one.
+- **The tap is answered with what happened, not with "handed over".** A
+  detached child's output went nowhere, so a run that refused at once (the
+  model busy with other background runs, no outbox route, a closed task, a
+  conversation that cannot be carried on unattended) left the page saying
+  it had started. The endpoint now waits, up to twenty seconds, for one of
+  two facts: the child's run marker names the child's own pid — started —
+  or the child has exited, and its last line is the reason, returned as a
+  409. Past the window it says it is still starting and where to look.
+  `/api/tasks/handover` answers the same way.
+- **Where the card went.** A started run moves its task to `waiting`, out
+  of To do → Next, which is what the first detached *ask mecha* was faulted
+  for. The page keeps a line naming the task with the way to Jobs → Running
+  now; what the run comes back with is on the task's card in Review →
+  Results, where delegated tasks already are.
+- **Offered when there is nothing in flight and nothing owed.** Not while a
+  run is working the task (*stop* has that slot), not while its run's
+  question is open — answering it is how that run goes on — and not on a
+  closed task, which is reopened first. The server refuses nothing the child
+  would: a closed task or a second run is the child's refusal, returned with
+  its reason.
+- The run is the unattended one `tasks work --unattended` always was: reads
+  run, sends stage, anything needing approval is refused, a question parks.
+
+**A chat reply: *Schedule*.** On the action row of a turn's last reply,
+beside Copy. It opens New job (`#jobs/new`) with *What should it do?* filled
+with the **owner's own message** that reply answered, and the first line of
+it as the description.
+
+- **The owner's words only.** Never the reply, never a model's summary of
+  the conversation: a job's prompt rides in every run it ever makes, so what
+  seeds it is what the owner typed, shown in the form, edited there, and
+  saved by their own tap. Nothing is created by the button.
+- **The form says what a job lacks.** A job starts fresh each time and has
+  read none of that chat, so a request that leaned on it ("the same, but
+  shorter") does not stand alone; the prefilled form says so above the
+  prompt.
+- **The draft is held in the page's memory** for the one navigation
+  (`job-draft.js`), never in the URL — a prompt is not a thing to leave in
+  history — and never in device storage (the page stores nothing).
+- **Not in an incognito chat**, whose words are kept nowhere; not on a
+  turn the harness opened (a follow-up's wake); and not in a task's
+  conversation, whose opening turn is the harness's brief and whose
+  hand-off is *let it carry on without me*. A line typed at a run to steer
+  it is not the request: the request is the message that opened the turn.
+
+**Not here:** running a chat request once in the background (a job that is
+off and *Run now* does it today); a note on the card's hand-off (the
+endpoint takes one; the way to say more is the conversation); *Run now*
+answering with what happened (its child refuses as silently as a task's
+did); the detached run surviving a restart of `mecha-serve` (the unit's
+`KillMode=mixed` still ends it — the open design call from #938, now behind
+one function, `spawn_announced`, and its sibling `spawn_detached_note`).

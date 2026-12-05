@@ -21,6 +21,10 @@
   // closed (review of #484). Every chat opts in, incognito included (owner,
   // 2026-10-01): the file is made in the browser, so the server keeps no
   // trace, and saving it is the owner's own act (INCOGNITO-DESIGN §1).
+  //
+  // `onschedule`: set on the reply whose request can be made a job
+  // (job-handoff.js `scheduleRequests`); the chat decides which, this draws
+  // the button.
   import { onDestroy } from 'svelte';
   import { parseBlocks, hiddenTarget } from './mail-markdown.js';
   import { citeNote, citeOpens, citeMark, citeUnmark } from './persona.js';
@@ -41,7 +45,7 @@
   // also draws a persona proposal on its approval panel, where what is
   // approved must be what was seen, with no raw view beside it (review of
   // #578).
-  let { text = '', cites = null, onCite = null, actions = null, listen = null, hidePictureRefs = false, download = false } = $props();
+  let { text = '', cites = null, onCite = null, actions = null, listen = null, hidePictureRefs = false, onschedule = null, download = false } = $props();
   // This reply, to the one player: which button says Stop. A string, never
   // an object: the player's state is deep `$state`, which would store a
   // proxy of an object and never compare `===` to it again (the trap #484's
@@ -145,6 +149,15 @@
       <button type="button" class="ract" aria-label="Download this reply as Markdown" onclick={() => downloadText(replyFilename(actions), text)}>
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" /></svg>
         Download
+      </button>
+    {/if}
+    {#if onschedule}
+      <!-- The request this reply answered, made into a job: it opens the
+           New job form with the owner's own words in it, and creates
+           nothing (job-handoff.js). -->
+      <button type="button" class="ract" aria-label="Run this request on a schedule" title="make a job from what you asked — you edit it before anything is saved" onclick={onschedule}>
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></svg>
+        Schedule
       </button>
     {/if}
     {#if copied === 'failed'}<span class="copyfail">this browser would not copy — select the text and copy it by hand</span>{/if}

@@ -5549,6 +5549,21 @@ child a question that *ends the run* and waits in the store. That is a fact
 about the owner, not about the run, which is why the button is worded as
 leaving rather than as launching.
 
+**The card's *run in background* is that crossing started from the board, and
+a detached start answers with what happened.** One task, one conversation:
+`board::task_work` carries on the session the board row names (failing that,
+the one held under the task's key) and first releases every copy this process
+holds (`chat::release_for_task_run`) — by the task's key *and* by session id,
+because `#chat/<id>` after a restart resumes the same transcript under another
+key, and a copy left here would be a second writer. `mail::spawn_announced`
+then waits for the child's run marker to name the child's own pid, or for the
+child to exit, whose last line comes back as a 409: a detached child's output
+went to `/dev/null`, so a run that refused at once (the model busy, no outbox
+route, a closed task) read on the page as one that had started. Its stderr
+goes to an unlinked file, never a pipe — the child outlives the request, and
+a pipe with no reader turns its next `eprintln!` into a panic mid-run.
+(`ASSISTANT-FOLLOW-THROUGH-DESIGN.md` §Jobs from the web, step 3.)
+
 Four rules make it safe, each one a rule that had previously been enforced in
 only one place:
 

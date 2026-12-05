@@ -349,7 +349,7 @@ pub struct TaskWorkBody {
     pub note: Option<String>,
 }
 
-/// POST /api/tasks/work — hand a task to the agent.
+/// POST /api/tasks/work — run a task in the background.
 ///
 /// **Detached and unattended**, which are two decisions rather than one.
 /// Detached because this is a whole agent run that can take twenty minutes,
@@ -365,35 +365,118 @@ pub struct TaskWorkBody {
 /// acquiring a human, never by asking for one*. The way to give this run more
 /// is to open its conversation, where `ask` mode's cards already work.
 ///
-/// Nothing is returned but an acknowledgement. What happened is on the board:
-/// `waiting_on` names the agent while the run is in flight and the owner when
-/// it stops, so the page derives the card's state from the store rather than
-/// from anything the run says about itself (D5, D16).
+/// **One task, one conversation, and the record decides which.** A task that
+/// has a conversation is carried on in it — the session the board row names,
+/// when its transcript is still here, or failing that the one this process
+/// holds under the task's key — and a task with none starts one. Every copy
+/// of it this process holds is released first
+/// (`chat::release_for_task_run`): a fresh run beside a conversation still
+/// held here would leave two transcripts for one task, and a continued one
+/// would leave two writers on one.
+///
+/// **The answer is what happened** (`mail::spawn_announced`): started, once
+/// the child's run marker names the child's own pid, or a 409 with the
+/// reason the child gave for exiting. What happens after that is on the
+/// board: `waiting_on` names the agent while the run is in flight and the
+/// owner when it stops, so the page derives the card's state from the store
+/// rather than from anything the run says about itself (D5, D16).
 pub async fn task_work(State(state): St, Json(body): Json<TaskWorkBody>) -> Response {
-    let _ = state; // the board is the meeting point, not this process
     let task = body.task.trim();
-    if task.is_empty() {
+    if !task_id_ok(task) {
         return (StatusCode::BAD_REQUEST, "which task?\n").into_response();
     }
+    // The record, through the same door the board page reads it through.
+    let board =
+        match super::review::self_json(&state, &["tasks", "list", "--closed", "--json"]).await {
+            Ok(board) => board,
+            Err(e) => {
+                return (
+                    StatusCode::BAD_GATEWAY,
+                    format!("the board could not be read, so nothing was started: {e:#}\n"),
+                )
+                    .into_response()
+            }
+        };
+    let Some(row) = board["items"]
+        .as_array()
+        .and_then(|items| items.iter().find(|t| t["id"].as_str() == Some(task)))
+    else {
+        return (StatusCode::NOT_FOUND, format!("no such task: {task}\n")).into_response();
+    };
+    let named = row["session"].as_str().filter(|id| !id.trim().is_empty());
+    let recorded = named.filter(|id| transcript_is_here(id));
+    let planned = match super::chat::release_for_task_run(&state, task, named).await {
+        Ok(planned) => planned,
+        Err(e) => return (StatusCode::CONFLICT, format!("{e:#}\n")).into_response(),
+    };
+    let carry_on = recorded.map(str::to_string).or(planned);
+    let argv = work_argv(task, carry_on.as_deref(), body.note.as_deref(), false);
+    spawn_task_run(
+        task,
+        &argv,
+        "running in the background — Jobs → Running now follows it, and what it comes back with is on its card in Review → Results",
+    )
+    .await
+}
+
+/// A task id this page may put on a command line and in a marker's file
+/// name: one ordinary path segment that no parser reads as a flag.
+fn task_id_ok(task: &str) -> bool {
+    !task.is_empty() && !task.starts_with('-') && is_bare_path_component(task)
+}
+
+/// Whether a session the board names can be continued: an id that is not a
+/// path, whose transcript is still on disk. One that was swept is not an
+/// error — the task still gets a run, in a new conversation.
+fn transcript_is_here(session_id: &str) -> bool {
+    is_bare_path_component(session_id)
+        && mecha_core::session::Session::default_dir()
+            .and_then(|dir| mecha_core::session::Session::find(&dir, session_id))
+            .is_ok()
+}
+
+/// The command line of a detached task run. `again` is the chat's hand-over,
+/// which starts whatever the board says about who holds the task; the card's
+/// run leaves it off, so a task with a run in flight is refused, by the
+/// child, with its reason.
+fn work_argv(task: &str, carry_on: Option<&str>, note: Option<&str>, again: bool) -> Vec<String> {
     let mut argv: Vec<String> = vec![
         "tasks".into(),
         "work".into(),
         task.into(),
         "--unattended".into(),
     ];
-    if let Some(note) = body
-        .note
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+    if again {
+        argv.push("--again".into());
+    }
+    if let Some(session) = carry_on {
+        argv.push("--resume".into());
+        argv.push(session.into());
+    }
+    if let Some(note) = note.map(str::trim).filter(|s| !s.is_empty()) {
         argv.push("--note".into());
         argv.push(note.into());
     }
-    super::mail::spawn_detached_note(
-        &argv,
-        "handed to mecha — the board says who has it, and the conversation is on the card",
+    argv
+}
+
+/// Spawn a task run and answer once it has announced itself or refused: the
+/// run marker for this task, written by this child and no other.
+async fn spawn_task_run(task: &str, argv: &[String], note: &str) -> Response {
+    let markers = crate::commands::tasks::markers();
+    let task = task.to_string();
+    super::mail::spawn_announced(
+        argv,
+        move |pid| {
+            markers
+                .as_ref()
+                .ok()
+                .and_then(|m| m.peek(&task))
+                .is_some_and(|m| m.pid == pid)
+        },
+        note,
     )
+    .await
 }
 
 #[derive(serde::Deserialize)]
@@ -562,35 +645,23 @@ pub struct TaskHandoverBody {
 /// is the failure every `resume` surface here is guarded against.
 pub async fn task_handover(State(state): St, Json(body): Json<TaskHandoverBody>) -> Response {
     let task = body.task.trim().to_string();
-    if task.is_empty() {
+    if !task_id_ok(&task) {
         return (StatusCode::BAD_REQUEST, "which task?\n").into_response();
     }
     let session = match super::chat::release_task_conversation(&state, &task).await {
         Ok(id) => id,
         Err(e) => return (StatusCode::CONFLICT, format!("{e:#}\n")).into_response(),
     };
-    let mut argv: Vec<String> = vec![
-        "tasks".into(),
-        "work".into(),
-        task,
-        "--unattended".into(),
-        "--again".into(),
-        "--resume".into(),
-        session,
-    ];
-    if let Some(note) = body
-        .note
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        argv.push("--note".into());
-        argv.push(note.into());
-    }
-    super::mail::spawn_detached_note(
+    let argv = work_argv(&task, Some(&session), body.note.as_deref(), true);
+    // Answered with what happened, like the card's run: a child that refuses
+    // after the release leaves a conversation nobody holds and no run, and
+    // the page must be able to say why.
+    spawn_task_run(
+        &task,
         &argv,
         "handed over — it carries on from here, and its questions will wait for you",
     )
+    .await
 }
 
 #[derive(serde::Deserialize)]
@@ -1214,6 +1285,157 @@ mod tests {
             .map(|i| mv(&format!("task-{i}"), i as f64))
             .collect();
         assert!(order_refusal(&many).is_some(), "past ORDER_MAX is refused");
+    }
+
+    /// The card's run and the chat's hand-over, as the child reads them.
+    #[test]
+    fn a_task_run_is_asked_for_in_one_shape() {
+        use super::work_argv;
+        assert_eq!(
+            work_argv("task-1a2b", None, None, false),
+            ["tasks", "work", "task-1a2b", "--unattended"]
+        );
+        assert_eq!(
+            work_argv("task-1a2b", Some("s-77"), Some("  "), false),
+            [
+                "tasks",
+                "work",
+                "task-1a2b",
+                "--unattended",
+                "--resume",
+                "s-77"
+            ]
+        );
+        assert_eq!(
+            work_argv("task-1a2b", Some("s-77"), Some(" the short one "), true),
+            [
+                "tasks",
+                "work",
+                "task-1a2b",
+                "--unattended",
+                "--again",
+                "--resume",
+                "s-77",
+                "--note",
+                "the short one"
+            ]
+        );
+    }
+
+    /// A task id reaches a command line and a marker's file name: one
+    /// ordinary segment, and nothing a parser reads as a flag.
+    #[test]
+    fn a_task_id_is_one_segment_and_never_a_flag() {
+        use super::task_id_ok;
+        assert!(task_id_ok("task-1a2b3c4d"));
+        for bad in ["", "--help", "-x", "../task-1", "a/b", "/etc/passwd", ".."] {
+            assert!(!task_id_ok(bad), "{bad:?} must be refused");
+        }
+    }
+
+    /// Both doors answer with what the child did, never with a bare spawn.
+    #[test]
+    fn both_hand_off_doors_wait_for_the_run_to_announce_itself() {
+        let src = include_str!("board.rs");
+        for door in ["pub async fn task_work(", "pub async fn task_handover("] {
+            let body = &src[src.find(door).unwrap()..];
+            let body = &body[..body.find("\n}\n").unwrap()];
+            assert!(body.contains("spawn_task_run("), "{door}");
+            assert!(!body.contains("spawn_detached_note("), "{door}");
+        }
+    }
+
+    /// A stand-in for this binary: `tasks list` answers with `board` (or
+    /// fails when it is `None`), and anything else records its arguments and
+    /// refuses the way a real `tasks work` does — one `mecha: ` line, exit 1.
+    fn stand_in(board: Option<&str>) -> (std::path::PathBuf, std::path::PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("mecha-task-work-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (fake, argv, listed) = (dir.join("mecha"), dir.join("argv"), dir.join("board.json"));
+        let list = match board {
+            Some(board) => {
+                std::fs::write(&listed, board).unwrap();
+                format!("cat '{}'; exit 0", listed.display())
+            }
+            None => "echo 'mecha: the graph server did not start' >&2; exit 1".to_string(),
+        };
+        std::fs::write(
+            &fake,
+            format!(
+                "#!/bin/sh\nif [ \"$2\" = list ]; then {list}; fi\n\
+                 printf '%s\\n' \"$@\" > '{}'\n\
+                 echo 'working it out' >&2\n\
+                 echo 'mecha: the model is busy with 1 background run(s)' >&2\nexit 1\n",
+                argv.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700)).unwrap();
+        (fake, argv)
+    }
+
+    async fn work(task: &str) -> (axum::http::StatusCode, String) {
+        let response = super::task_work(
+            axum::extract::State(super::super::tests::test_state()),
+            axum::Json(super::TaskWorkBody {
+                task: task.into(),
+                note: None,
+            }),
+        )
+        .await;
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (status, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// The whole door, against a stand-in binary: a run that refuses comes
+    /// back as its own reason, and what it was asked is one fresh run — the
+    /// session the board names is gone, so there is nothing to carry on.
+    #[tokio::test]
+    async fn run_in_background_answers_with_the_reason_a_run_refused() {
+        let board = r#"{"today":"2026-01-05","items":[{"id":"task-1a2b3c4d","name":"Book the room","status":"next","session":"no-such-session-0000"}]}"#;
+        let (fake, argv) = stand_in(Some(board));
+        super::super::review::JSON_CHILD_EXE
+            .scope(fake, async {
+                let (status, said) = work("task-1a2b3c4d").await;
+                assert_eq!(status, axum::http::StatusCode::CONFLICT, "{said}");
+                assert_eq!(said, "the model is busy with 1 background run(s)\n");
+                assert_eq!(
+                    std::fs::read_to_string(&argv).unwrap(),
+                    "tasks\nwork\ntask-1a2b3c4d\n--unattended\n"
+                );
+                std::fs::remove_file(&argv).unwrap();
+
+                // A task the board does not hold starts nothing.
+                let (status, said) = work("task-9z9z9z9z").await;
+                assert_eq!(status, axum::http::StatusCode::NOT_FOUND, "{said}");
+                assert!(said.contains("no such task"), "{said}");
+                // Nor does an id a parser would read as a flag, or as a path.
+                for bad in ["--help", "../task-1a2b3c4d", " "] {
+                    let (status, _) = work(bad).await;
+                    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST, "{bad:?}");
+                }
+                assert!(!argv.exists(), "a refused request still ran something");
+            })
+            .await;
+    }
+
+    /// A board that cannot be read is said, and nothing is started on a guess
+    /// about which conversation is the task's.
+    #[tokio::test]
+    async fn run_in_background_starts_nothing_when_the_board_cannot_be_read() {
+        let (fake, argv) = stand_in(None);
+        super::super::review::JSON_CHILD_EXE
+            .scope(fake, async {
+                let (status, said) = work("task-1a2b3c4d").await;
+                assert_eq!(status, axum::http::StatusCode::BAD_GATEWAY, "{said}");
+                assert!(said.contains("nothing was started"), "{said}");
+                assert!(!argv.exists(), "a run was started without the board");
+            })
+            .await;
     }
 
     use super::*;

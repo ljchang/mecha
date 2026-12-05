@@ -9,16 +9,20 @@
   // shown and kept, never edited here (serve/jobs.rs).
   //
   // `job` is null for New job. `defaultTimezone` is `[agent] timezone`.
-  let { job = null, defaultTimezone = 'UTC', onclose = () => {}, onsaved = () => {} } = $props();
+  // `draft` is what a chat handed over (`{prompt, description}`, step 3): a
+  // New job opens holding it instead of blank, and nothing is saved until
+  // the owner saves.
+  let { job = null, draft = null, defaultTimezone = 'UTC', onclose = () => {}, onsaved = () => {} } = $props();
 
   // The form is seeded once from the job it opened on; the parent keys it
   // by job, so a different job is a fresh form, never a re-seed under edits.
-  const seed = untrack(() => ({ job, tz: defaultTimezone }));
+  const seed = untrack(() => ({ job, tz: defaultTimezone, draft: job ? null : draft }));
   const editing = seed.job !== null;
+  const fromChat = !!seed.draft?.prompt;
   let name = $state(seed.job?.name ?? '');
   let nameTouched = $state(editing);
-  let description = $state(seed.job?.description ?? '');
-  let prompt = $state(seed.job?.prompt ?? '');
+  let description = $state(seed.job?.description ?? seed.draft?.description ?? '');
+  let prompt = $state(seed.job?.prompt ?? seed.draft?.prompt ?? '');
   let preset = $state(presetOf(seed.job?.schedule ?? '0 7 * * *'));
   let timezone = $state(seed.job?.timezone ?? seed.tz);
   let enabled = $state(seed.job?.enabled ?? true);
@@ -110,13 +114,18 @@
     <button class="plain" onclick={onclose}>Cancel</button>
   </div>
 
-  {#if !editing}
+  {#if !editing && !fromChat}
     <div class="starters">
       <span class="hint">Start from</span>
       {#each STARTERS as s (s.name)}
         <button class="starter" onclick={() => useStarter(s)}>{s.label}</button>
       {/each}
     </div>
+  {/if}
+
+  {#if fromChat}
+    <!-- A job starts fresh every run: what the chat knew, it does not. -->
+    <p class="fromchat" role="note">This is what you asked in the chat. A job starts fresh each time and has read none of that conversation, so make sure it says everything it needs to — then choose when it runs.</p>
   {/if}
 
   <label class="field">
@@ -203,6 +212,7 @@
   .label { font-size: 12.5px; font-weight: 600; color: var(--text-muted); }
   .hint { font-size: 12px; color: var(--text-muted); line-height: 1.45; }
   .bad { font-size: 12px; color: var(--hazard); line-height: 1.45; }
+  .fromchat { margin: 0; font-size: 13px; line-height: 1.5; color: var(--text); border-left: 2px solid var(--accent-400); padding-left: 12px; }
   textarea, input[type='text'], input[type='time'], input[type='number'], select {
     font: inherit; font-size: 14px; color: var(--text); background: var(--surface); border: 1px solid var(--accent-900); border-radius: var(--radius-chip); padding: 9px 10px; min-height: 40px; box-sizing: border-box;
   }
