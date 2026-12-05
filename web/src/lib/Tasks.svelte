@@ -674,8 +674,9 @@
 
   // **Run in background: the other hand-off, chosen on purpose.** *Chat*
   // stays the conversation (D2); this starts the run nobody watches —
-  // reads run, sends stage, a question parks — carrying on the task's
-  // conversation when it has one (step 3 of Jobs from the web;
+  // reads run, sends stage, a question parks — continuing the task's
+  // conversation when it has one, handed over if it is open in the chat and
+  // picked back up if it is not (step 3 of Jobs from the web;
   // serve/board.rs `task_work`).
   //
   // The server answers once the run has announced itself or refused, so
@@ -1352,7 +1353,7 @@
                 <button
                   class="statusbtn"
                   disabled={busy || starting !== null}
-                  title="it works on this with nobody watching — sends are staged for you, and a question waits here"
+                  title="it works on this with nobody watching, picking up where its conversation left off — sends are staged for you, and a question waits here"
                   onclick={(e) => {
                     e.stopPropagation();
                     runInBackground(t);
