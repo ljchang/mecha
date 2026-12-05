@@ -5583,7 +5583,9 @@ detached, so every restart and deploy ended task runs, answered questions,
 in place, so the pid spawned is still the run's — what the start window
 compares a run marker against. The binary is named `/proc/<serve's pid>/exe`
 on that path, never `/proc/self/exe`: by the time the link is followed,
-`self` is `systemd-run`. The choice is made once at startup (`detach::decide`):
+`self` is `systemd-run`. The flags say `--expand-environment=no` outright:
+the argv carries the owner's prose, and `systemd-run` expanding `${VAR}` in a
+scope's command is off by default through systemd 255 and on after. The choice is made once at startup (`detach::decide`):
 a scope only where this process is in a service's cgroup, and where one
 cannot be made the run launches as before and startup says what was lost.
 Three consequences: stopping serve no longer stops a run (its marker does —

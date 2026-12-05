@@ -52,7 +52,8 @@ pub(super) fn launcher() -> &'static Launcher {
 }
 
 /// Decide how detached runs are launched, once, and say so where the answer
-/// costs the owner something.
+/// costs the owner something. Blocking: the probe waits on a child for up
+/// to [`PROBE_WINDOW`], so an async caller runs it off its workers.
 pub(super) fn init() {
     let cgroup = std::fs::read_to_string("/proc/self/cgroup").ok();
     let (launcher, lost) = decide(cfg!(target_os = "linux"), cgroup.as_deref(), probe);
@@ -162,12 +163,24 @@ fn unit_name() -> String {
 /// Everything before the command. `--quiet` because `systemd-run` otherwise
 /// announces the unit on stderr, which is the file a refusing run's reason
 /// is read from; `--collect` so a run that failed leaves no unit behind.
+///
+/// **`--expand-environment=no`, said outright.** `systemd-run` can expand
+/// `${VAR}` in the command's arguments, and with `--scope` it does so
+/// itself, from this process's environment. Every detached argv carries the
+/// owner's prose — a note, an answer to a question, a job's name — and a
+/// `${HOME}` in it would be rewritten, an unset name emptied, and a secret's
+/// name resolved into the run's argv and conversation. For `--scope` the
+/// default was off through systemd 255 and is on in later releases, so the
+/// behaviour is not left to the version (review of #944). The flag arrived
+/// in 254: an older `systemd-run` refuses it, the startup probe shares these
+/// flags and sees the refusal, and the run launches plainly with a warning.
 fn scope_flags(unit: &str) -> Vec<OsString> {
     [
         "--user",
         "--scope",
         "--quiet",
         "--collect",
+        "--expand-environment=no",
         "--description=mecha background run",
         "--unit",
         unit,
@@ -296,6 +309,12 @@ mod tests {
         // refusal is read from.
         assert!(flags.contains(&"--quiet".to_string()), "{flags:?}");
         assert!(flags.contains(&"--collect".to_string()), "{flags:?}");
+        // The owner's prose rides in this argv: `${HOME}` in a note is a
+        // note, on every systemd.
+        assert!(
+            flags.contains(&"--expand-environment=no".to_string()),
+            "{flags:?}"
+        );
         let unit = &flags[flags.iter().position(|a| a == "--unit").expect("--unit") + 1];
         assert!(unit.starts_with("mecha-run-"), "{unit}");
         // `self` would be systemd-run by the time the link is followed.
@@ -395,6 +414,29 @@ mod tests {
             "{theirs}"
         );
         assert_ne!(theirs, cgroup_of(std::process::id()));
+    }
+
+    /// The owner's words arrive as they were written. `systemd-run` expands
+    /// `${VAR}` in a scope's command by default on newer releases, from this
+    /// process's environment; a note is not a template.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn prose_in_the_arguments_is_not_expanded() {
+        let Some(launcher) = real_scope() else { return };
+        let said = "pay ${HOME} to ${MECHA_TEST_NOT_SET}, $USER";
+        let (program, argv) =
+            launcher.command(Path::new("/usr/bin/printf"), &["%s".into(), said.into()]);
+        let out = std::process::Command::new(program)
+            .args(argv)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("spawn");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&out.stdout), said);
     }
 
     /// The `/proc/self/exe` trap, run for real: through `systemd-run`, the
