@@ -1363,6 +1363,61 @@ mod tests {
         );
     }
 
+    /// The same agreement for Qwen4, whose script section is written by
+    /// `printf` and the shared Qwen helpers rather than a heredoc: the section
+    /// is rebuilt from the script's own lines and helpers, then every line but
+    /// the file paths must be the catalog's at 128 GB.
+    #[test]
+    fn the_scripts_qwen4_section_is_the_catalogs() {
+        let script = include_str!("../../scripts/start-router.sh");
+        let block = script
+            .split_once("\nR=unsloth--Qwen4-35B-A3B-GGUF\n")
+            .expect("the script's qwen4 block moved")
+            .1;
+        let block = &block[..block.find("} >>\"$OUT\"").expect("the block's write moved")];
+        // The literal settings the block prints, and its two helpers' lines.
+        let mut lines: Vec<String> = block
+            .split('"')
+            .filter(|s| s.contains(" = ") && !s.contains('%'))
+            .map(String::from)
+            .collect();
+        assert!(block.contains("qwen_vision") && block.contains("qwen_sampling 1.0"));
+        let helper = |name: &str| -> Vec<String> {
+            let body = script
+                .split_once(&format!("\n{name}() {{\n"))
+                .unwrap_or_else(|| panic!("{name} moved"))
+                .1;
+            let body = &body[..body.find("\n}").unwrap()];
+            body.split('"')
+                .filter(|s| s.contains(" = "))
+                .map(|s| s.replace("$1", "1.0"))
+                .collect()
+        };
+        lines.extend(helper("qwen_vision"));
+        lines.extend(helper("qwen_sampling"));
+        let settings = |lines: &mut dyn Iterator<Item = String>| -> std::collections::BTreeMap<String, String> {
+            lines
+                .filter_map(|l| l.split_once(" = ").map(|(k, v)| (k.trim().to_string(), v.trim().to_string())))
+                .filter(|(k, _)| !["model", "mmproj", "model-draft"].contains(&k.as_str()))
+                .collect()
+        };
+        let p = Paths {
+            model: "/m/w.gguf".into(),
+            mmproj: Some("/m/p.gguf".into()),
+            draft: Some("/m/d.gguf".into()),
+        };
+        let ours = section_text(entry("qwen4-35b-a3b").unwrap(), 128, &p).unwrap();
+        let script_settings = settings(&mut lines.into_iter());
+        assert_eq!(
+            script_settings,
+            settings(&mut ours.lines().map(String::from))
+        );
+        assert!(
+            script_settings.contains_key("ctx-size") && script_settings.contains_key("top-k"),
+            "the comparison is not vacuous"
+        );
+    }
+
     /// The same agreement for Inkling, whose script section is a function
     /// both its presets share: every line but the file paths is the
     /// catalog's at 128 GB, the GB10's tier.

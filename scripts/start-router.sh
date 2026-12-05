@@ -395,6 +395,32 @@ else
   warn "skipping inkling-2-mini: weights or projector not on disk"
 fi
 
+# Qwen4-35B-A3B, the catalog's `qwen4-35b-a3b` (catalog.rs has the
+# measurements: 384k on one slot fits the 128 GB tier, MTP at n-max 2 beat 3).
+# Split in two parts: the preset names the first, and llama-server opens the
+# second beside it, so both parts and the draft must sit in one snapshot.
+# Needs b12977 or newer (`qwen4exp`): an older engine still starts the router
+# with this section, since every key here predates it, but fails the load.
+# No `reasoning-effort`: the template raises on any level beside a declined
+# thinking but `off`, and on `off` beside the thinking llama-server enables by
+# default (docs/LLAMA-SERVER.md), so its own default `high` stands.
+R=unsloth--Qwen4-35B-A3B-GGUF
+W=UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf
+P=$(hub_pair "$R" "$W" MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf)
+if [ -n "$P" ] && [ ! -f "${P}${W/00001-of/00002-of}" ]; then P=""; fi
+if [ -n "$P" ] && MP=$(hub_mmproj "$R"); then
+  {
+    printf '\n[qwen4-35b-a3b]\nmodel = %s\nmmproj = %s\nmodel-draft = %s\n' \
+      "${P}${W}" "$MP" "${P}MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf"
+    printf '%s\n' "ctx-size = 393216" "parallel = 1"
+    qwen_vision
+    printf '%s\n' "spec-type = draft-mtp" "n-gpu-layers-draft = 999" "spec-draft-n-max = 2"
+    qwen_sampling 1.0
+  } >>"$OUT"
+else
+  warn "skipping qwen4-35b-a3b: weights (both parts), MTP draft or projector not on disk — \`mecha model add qwen4-35b-a3b\` fetches them"
+fi
+
 # **An empty cache, or the router offers every GGUF on the machine.** Presets
 # are one of three sources; the Hugging Face cache is another and is always
 # on. Measured 2026-09-26: without this, GET /models listed sixteen models —
