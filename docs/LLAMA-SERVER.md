@@ -468,7 +468,7 @@ machine from starting is one people turn off.
   |---|---|---|---|
   | Inkling 2 Mini (base and graft) | yes | `none` `minimal` `low` `medium` `high` `xhigh` `max` (or a float in [0, 0.99], which mecha cannot send: the field is a string, and a quoted number misses the named-level map) | 0.9 |
   | Qwen3.8-27B (all three) | yes | `low` `medium` `xhigh`; `high` becomes `xhigh`; anything else raises | `xhigh` |
-  | Qwen4-35B-A3B (2026-12-05) | yes, and `enable_thinking` beside it | `xhigh` `high` `low` `off`; anything else raises, `none` included. Neither its preset nor an entry names one: every level conflicts with one side of `enable_thinking` (below), and nothing in mecha checks a preset for it | `high` |
+  | Qwen4-35B-A3B (2026-12-05) | yes, and `enable_thinking` beside it | `xhigh` `high` `low` `off`; anything else raises, `none` included. Only an entry may name one, never its preset: a preset's level meets every pass that turns thinking off (below), and nothing in mecha checks a preset for it | `high` |
   | Qwen3.6-35B (both), Gemma 4 | no | ignored | — |
 
   Qwen4's template also raises on a **conflicting pair**: `enable_thinking`
@@ -481,14 +481,17 @@ machine from starting is one people turn off.
     every quarantined pass (`QuarantinedPass::no_thinking`, which covers
     roles, the camera read, persona asks and edits, GitHub summaries and the
     memory passes), the native memory passes, code mode's default, the voice
-    director and the engine gate's probe. So a provider whose effort is
-    anything but `off` fails each of those with a 500. That covers mail
+    director and the engine gate's probe. So any level but `off` sent
+    beside it fails each of those with a 500, as every entry's level did
+    until mecha stopped sending one there (2026-12-05). That covers mail
     triage, the front door, camera reads and every code-mode call, not just
     one feature.
 
-  No effort works for both, so Qwen4 runs at its template's default and
-  nothing names one for it. To turn thinking off, send
-  `enable_thinking: false` alone.
+  So a level for Qwen4 lives on the **provider entry**, never in its preset:
+  llama-server merges a preset's level into every request, declined ones
+  included, while mecha leaves an entry's level off any request that turns
+  thinking off (`OpenAiCompatible::body`). There `enable_thinking: false`
+  goes alone, and that is the template's `off`.
   That shape, and a request with no kwargs at all, were measured to answer
   on b12977 (2026-12-05). The template sets its `high` default only after
   the conflict check, so a quarantined pass against this model is safe.
@@ -520,7 +523,17 @@ machine from starting is one people turn off.
   code mode's wall time (M9: 40/40, 60 s against 110 s a run) and shortened
   persona replies from ~730 tokens to ~160. A preset's `low` measured the same
   as the provider's on b12977 (2026-12-05): less thinking than the template's
-  default, and the thinking switch still ignored. A wrong word is a template
+  default, and the thinking switch still ignored.
+
+  Qwen4 goes the other way: at its default `high` it often judges an agentic
+  step too simple to think about, and its model card warns of exactly that.
+  On the same code-mode suite (2026-12-05, b12977) it thought on 92 of 195
+  turns and scored 36/40 at 13 s a run. With `reasoning_effort = "xhigh"` on
+  its entry it thought on 146 of 220 and scored 40/40 at 27 s. The
+  difference is four tasks, all lost at `high` (p ≈ 0.13 alone), but the
+  thinking it bought was measured. Its longest single thought at `xhigh` was
+  about 3,500 characters, well inside the preset's `reasoning-budget = 4096`.
+  A wrong word is a template
   exception, which the server returns as a 500, which is retried as a server
   error before the turn fails; the server's journal names the value.
 - **Ask what is served, do not assert it.** A single-model llama-server

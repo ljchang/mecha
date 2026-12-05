@@ -133,7 +133,9 @@ because each model's template defines its own. Inkling 2 takes `none`, `minimal`
 `low`, `medium`, `high`, `xhigh` or `max` (default `high`, 0.9). The value is
 always sent as a string, so name a level rather than a number.
 Qwen3.8 takes only `low`, `medium` and `xhigh`, and fails the request on anything
-else. A template that does not read the key ignores it. Unset, nothing is sent and
+else. Qwen4 takes `xhigh`, `high`, `low` and `off`. A request that turns thinking
+off (mecha's internal passes do) goes without the word, so `enable_thinking: false`
+is never sent beside a level, which is the pair Qwen4's template fails. A template that does not read the key ignores it. Unset, nothing is sent and
 the template keeps its default. The value is the same on every request, so the cached
 prefix still holds. A word the template does not accept fails on the server as a 500,
 which mecha retries as a server error before the turn fails. If a provider that just
@@ -142,7 +144,9 @@ the server's journal names it.
 
 On a router, prefer the model's own preset: `reasoning-effort = low` in its
 section applies to every request for that model, whichever provider entry sends
-it. An entry that names no `model` may not name `reasoning_effort`, and mecha
+it. The exception is a template that rejects a level beside thinking turned off,
+as Qwen4's does: the server adds a preset's level to those requests too, so name
+that model's level on its entry instead. An entry that names no `model` may not name `reasoning_effort`, and mecha
 refuses it when a run builds that entry: the entry does not choose which model
 reads the word (on a router, whichever is loaded), and a word one template
 accepts another rejects. An entry that names its model, like this one, may
