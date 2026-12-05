@@ -483,7 +483,9 @@ impl<'a> Continue<'a> {
     /// `named` is the session the board row names. A held one wins: the
     /// owner was in it. The board's name is the store's own string and
     /// reaches a command line here, so one a parser could read as a flag,
-    /// or that is not a single path segment, continues nothing.
+    /// or that is not a single path segment, continues nothing. `open` is
+    /// not checked: it is an id this process minted for a live session
+    /// (`Session::new_id`), never a string read from a store.
     fn of(open: Option<&'a str>, named: Option<&'a str>) -> Self {
         match (open, named) {
             (Some(session), _) => Continue::HandedOver(session),
