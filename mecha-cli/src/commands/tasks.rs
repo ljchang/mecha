@@ -3548,9 +3548,12 @@ fn seed_the_run(
     } else {
         convo.push(mecha_core::message::Message::user(seed));
     }
-    // After the seed, in the same message, as a block of its own.
+    // After the seed, in the same message, as a block of its own. Through
+    // the door that unmarks a harness-marked tail: the seed can fold onto a
+    // follow-up's wake nobody answered, and a marked message's text is
+    // nobody's to the readers that look for the owner's.
     if let Some(note) = owners_note {
-        mecha_core::agent::append_user_text(&mut convo.messages, note);
+        mecha_core::agent::append_owner_text(&mut convo.messages, note);
     }
     if convo.messages.len() == before.len() {
         return Ok(before);
@@ -5203,6 +5206,41 @@ mod tests {
         assert!(std::fs::read_to_string(&session.path)
             .unwrap()
             .contains("only the first two"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The seed can fold onto a harness-marked tail — a follow-up's wake
+    /// nobody answered. The owner's note beside it is still the owner's.
+    #[test]
+    fn the_owners_note_survives_a_fold_onto_the_harness_s_own_turn() {
+        use mecha_core::message::{Block, Message};
+        let (session, dir) = scratch_session();
+        let mut convo = mecha_core::agent::Conversation::new();
+        convo.push(Message::user("book the room"));
+        convo.push(Message::assistant(vec![Block::text("Booked for Tuesday.")]));
+        let mut wake = Message::user(mecha_core::followup::WAKE_STEM);
+        wake.harness = true;
+        convo.push(wake);
+        seed_the_run(
+            &mut convo,
+            &session,
+            handover_prompt(),
+            owners_note(Some("only the first two")),
+            true,
+        )
+        .unwrap();
+        assert_eq!(convo.messages.len(), 3, "folded, not pushed");
+        assert_eq!(
+            mecha_core::agent::owner_text(&convo.messages[2]),
+            "The owner adds: only the first two"
+        );
+        // Without a note the turn stays the harness's.
+        let mut convo = mecha_core::agent::Conversation::new();
+        let mut wake = Message::user(mecha_core::followup::WAKE_STEM);
+        wake.harness = true;
+        convo.push(wake);
+        seed_the_run(&mut convo, &session, handover_prompt(), None, true).unwrap();
+        assert!(convo.messages[0].harness);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

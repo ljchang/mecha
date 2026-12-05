@@ -200,6 +200,16 @@ pub fn append_user_text(messages: &mut Vec<Message>, text: String) {
     }
 }
 
+/// The owner's words, added to a conversation by a front-end that is not
+/// the loop: [`append_user_text`], and a harness-marked tail they land on is
+/// unmarked so they stay the owner's to every reader ([`owner_text`] answers
+/// nothing for a marked message). A task run's seed carries the owner's note
+/// this way, and the tail it meets can be a follow-up's wake nobody answered
+/// (review of #945).
+pub fn append_owner_text(messages: &mut Vec<Message>, text: String) {
+    fold_steer(messages, text);
+}
+
 /// Keep harness completion notices distinguishable when a steer joins their
 /// user message. Existing harness blocks must all be recognized before
 /// unmarking the message.
@@ -2144,17 +2154,12 @@ const MAX_STEP_ESCALATIONS_PER_RUN: u32 = 5;
 /// the owner's bubble.
 pub(crate) const TOOL_IMAGE_STEM: &str = "[picture returned by ";
 
-/// What the model is told after a turn that produced nothing.
-///
-/// Wording is load-bearing, the way `ask_user`'s decline wording was: a vague
-/// nudge invites the model to start the task over from the top, which burns the
-/// budget that was already the problem. So it names the cause, forbids the
-/// restart, and offers exactly two concrete continuations.
 /// How the seed of a handed-over task run begins (`mecha tasks work
 /// --resume`): the owner was in the conversation and has left it to the run.
-/// A stem, because the seed goes on to the terms and may end with the
-/// owner's note. Here, and not beside the prompt in the CLI, because
-/// [`is_harness_voice`] is the closed list and lives in this crate.
+/// A stem, because the seed goes on to the terms. The owner's note is not
+/// part of it: it rides beside the seed as a block of its own. Here, and
+/// not beside the prompt in the CLI, because [`is_harness_voice`] is the
+/// closed list and lives in this crate.
 pub const HANDOVER_STEM: &str = "The owner has handed this over and left.";
 
 /// How the seed of a task picked back up begins (`--resume … --pick-up`):
@@ -2162,6 +2167,12 @@ pub const HANDOVER_STEM: &str = "The owner has handed this over and left.";
 pub const PICK_UP_STEM: &str =
     "The owner has asked for this task to be worked on in the background again";
 
+/// What the model is told after a turn that produced nothing.
+///
+/// Wording is load-bearing, the way `ask_user`'s decline wording was: a vague
+/// nudge invites the model to start the task over from the top, which burns the
+/// budget that was already the problem. So it names the cause, forbids the
+/// restart, and offers exactly two concrete continuations.
 pub(crate) const EMPTY_TURN_NUDGE: &str =
     "Your previous turn ended without producing anything — the token \
 budget went entirely to reasoning before you began your answer. Do not start the task over and do \
@@ -11327,6 +11338,21 @@ mod tests {
                 owner_text(&messages[0]),
                 "and tell the group",
                 "folded: {stem}"
+            );
+            // Onto a wake nobody answered, a harness-marked message: the
+            // seed leaves it marked, and the owner's note beside it does not
+            // vanish with the mark.
+            let mut wake = Message::user(crate::followup::WAKE_STEM);
+            wake.harness = true;
+            let mut messages = vec![wake];
+            append_user_text(&mut messages, seed.clone());
+            assert_eq!(owner_text(&messages[0]), "", "the seed alone: {stem}");
+            append_owner_text(&mut messages, "The owner adds: only two".into());
+            assert_eq!(messages.len(), 1);
+            assert_eq!(
+                owner_text(&messages[0]),
+                "The owner adds: only two",
+                "{stem}"
             );
         }
         assert!(!is_harness_voice(

@@ -1949,11 +1949,6 @@ pub(super) fn result_preview(content: &str) -> String {
 
 /// The transcript a fresh page load renders, derived from the conversation —
 /// the messages are the record; this is a rendering, never a second store.
-/// The voice facade prefixes its spoken-style preamble onto the first user
-/// turn of every call. For a person re-reading the conversation it is
-/// harness plumbing, not their words, so display strips it — keyed on the
-/// constant, with a paragraph-cut fallback for transcripts recorded under
-/// an earlier revision of the block. Display only: the record keeps it.
 /// Whether a text block is what a task run was told as it took a
 /// conversation over: the hand-over's seed or the pick-up's
 /// (`commands::tasks`). The harness's voice, registered as one, and the one
@@ -1964,6 +1959,11 @@ fn is_continuing_seed(text: &str) -> bool {
         || text.starts_with(mecha_core::agent::PICK_UP_STEM)
 }
 
+/// The voice facade prefixes its spoken-style preamble onto the first user
+/// turn of every call. For a person re-reading the conversation it is
+/// harness plumbing, not their words, so display strips it — keyed on the
+/// constant, with a paragraph-cut fallback for transcripts recorded under
+/// an earlier revision of the block. Display only: the record keeps it.
 fn strip_voice_preamble(text: &str) -> &str {
     let known = [
         crate::voice::VOICE_BLOCK,
