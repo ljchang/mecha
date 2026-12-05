@@ -491,7 +491,10 @@ machine from starting is one people turn off.
   llama-server merges a preset's level into every request, declined ones
   included, while mecha leaves an entry's level off any request that turns
   thinking off (`OpenAiCompatible::body`). There `enable_thinking: false`
-  goes alone, and that is the template's `off`.
+  goes alone, and that is the template's `off`. A template that ignores the
+  switch (Inkling) keeps its preset's level on those passes. On a
+  single-model server there is no preset, so they run at the template's
+  default.
   That shape, and a request with no kwargs at all, were measured to answer
   on b12977 (2026-12-05). The template sets its `high` default only after
   the conflict check, so a quarantined pass against this model is safe.

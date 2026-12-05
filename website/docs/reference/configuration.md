@@ -135,7 +135,9 @@ always sent as a string, so name a level rather than a number.
 Qwen3.8 takes only `low`, `medium` and `xhigh`, and fails the request on anything
 else. Qwen4 takes `xhigh`, `high`, `low` and `off`. A request that turns thinking
 off (mecha's internal passes do) goes without the word, so `enable_thinking: false`
-is never sent beside a level, which is the pair Qwen4's template fails. A template that does not read the key ignores it. Unset, nothing is sent and
+is never sent beside a level, which is the pair Qwen4's template fails. On a router,
+those passes still get the model's preset level. On a single-model llama-server,
+which has no presets, they run at the template's default, whatever the entry names. A template that does not read the key ignores it. Unset, nothing is sent and
 the template keeps its default. The value is the same on every request, so the cached
 prefix still holds. A word the template does not accept fails on the server as a 500,
 which mecha retries as a server error before the turn fails. If a provider that just

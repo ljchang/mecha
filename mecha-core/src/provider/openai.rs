@@ -233,7 +233,10 @@ impl OpenAiCompatible {
         // `enable_thinking: false` with any effort but `off` — an HTTP 500,
         // measured on b12977 (2026-12-05). `enable_thinking: false` alone is
         // that template's `off`; a template that ignores it (Inkling) keeps
-        // its preset's level, which the server merges either way.
+        // its preset's level on a router, which the server merges either way.
+        // On a single-model server there is no preset, so such a pass runs
+        // at the template's default rather than the entry's word: slower
+        // there, never a failure.
         if let (Some(effort), true) = (
             &self.reasoning_effort,
             self.llama_server && req.model == self.default_model && req.think != Some(false),
