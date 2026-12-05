@@ -586,7 +586,13 @@ has existed since the board's phase 4 and which the web had never called.
   transcript that cannot be read is neither — nor is one that is missing
   while any other here cannot be read, since it may be that one: the run refuses,
   because a new conversation would move the board's link off one that still
-  exists (`tasks::can_pick_up`). Every
+  exists (`tasks::can_pick_up`).
+  **One door still says the hand-over's words over a transcript nobody has
+  open: `mecha workflow resume`**, which runs `tasks work --resume` on the
+  session an earlier run recorded. It was left alone here, not ruled on: a
+  pick-up's fall-back to a new conversation would move the session the
+  workflow store records, and that store's readers have not been checked
+  against it. Every
   copy this process holds is released first — by the task's key and by
   session id, since `#chat/<id>` resumes the same transcript under another
   key — because a continued conversation still held here would have two

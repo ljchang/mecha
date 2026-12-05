@@ -1950,7 +1950,9 @@ pub(super) fn result_preview(content: &str) -> String {
 /// Whether a text block is what a task run was told as it took a
 /// conversation over: the hand-over's seed or the pick-up's
 /// (`commands::tasks`). The harness's voice, registered as one, and the one
-/// such voice the page still shows — as the harness's turn.
+/// such voice the transcript still carries — marked the harness's, and drawn
+/// by the page as a line with the words behind it (`chat-wake.js`
+/// `continuingSeed`), never as the owner's bubble.
 fn is_continuing_seed(text: &str) -> bool {
     let text = text.trim_start();
     text.starts_with(mecha_core::agent::HANDOVER_STEM)
@@ -11064,6 +11066,35 @@ mod wake_tests {
         assert!(
             js.contains(r#"^ — "(.*?)", proposed "#),
             "chat-wake.js's pattern moved"
+        );
+    }
+
+    /// The page shows a task run's continuing seed as a line, keyed on
+    /// core's two stems. A flag on the entry draws nothing by itself: without
+    /// these copies the seed is in the owner's bubble (review of #945).
+    #[test]
+    fn the_page_knows_the_continuing_stems() {
+        let js = include_str!("../../../../web/src/lib/chat-wake.js");
+        for stem in [
+            mecha_core::agent::HANDOVER_STEM,
+            mecha_core::agent::PICK_UP_STEM,
+        ] {
+            assert!(
+                js.contains(&format!("'{stem}'")),
+                "web/src/lib/chat-wake.js no longer holds core's stem: {stem}"
+            );
+        }
+        // And the page asks before it draws a bubble.
+        let page = include_str!("../../../../web/src/lib/Chat.svelte");
+        let seed = page
+            .find("continuingSeed(entry.text) !== null")
+            .expect("Chat.svelte no longer asks whether a user entry is a continuing seed");
+        let bubble = page
+            .find("{:else if entry.kind === 'user'}")
+            .expect("the owner's bubble moved");
+        assert!(
+            seed < bubble,
+            "the seed is asked about after the bubble is drawn"
         );
     }
 
