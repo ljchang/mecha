@@ -451,7 +451,7 @@ reasoning-budget = 4096
 reasoning-preserve = true
 EOF
 else
-  warn "skipping qwen4-35b-a3b: weights (both parts), MTP draft or projector not on disk — \`mecha model add qwen4-35b-a3b\` fetches them"
+  warn "skipping qwen4-35b-a3b: weights (both parts), MTP draft or projector not on disk in one snapshot: hf download unsloth/Qwen4-35B-A3B-GGUF $QW $QW2 $QD mmproj-BF16.gguf"
 fi
 
 # **An empty cache, or the router offers every GGUF on the machine.** Presets

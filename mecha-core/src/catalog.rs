@@ -1410,6 +1410,9 @@ mod tests {
                 .map(|p| p.file.path)
                 .collect()
         };
+        // The repo too: a re-pin to another uploader shipping the same file
+        // names would otherwise leave the script serving the old one.
+        assert!(script.contains(&format!("\nR={}\nQW=", e.pins[0].repo.replace('/', "--"))));
         assert!(script.contains(&format!("\nQW={}\n", pinned(Role::Weights)[0])));
         let shards = pinned(Role::Shard);
         assert_eq!(shards.len(), 1, "the script names one later part");
