@@ -1004,7 +1004,7 @@ impl Default for RunConfig {
 /// `OpenAiCompatible::from_config` stores it); else what `preset` says the
 /// model's router preset gives it. `preset` is `router::preset_level`, a
 /// parameter so a test need not write the process's snapshot.
-pub(crate) fn recorded_level(
+pub fn recorded_level(
     config: &Config,
     provider: &str,
     model: &str,
