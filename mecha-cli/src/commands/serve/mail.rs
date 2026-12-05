@@ -442,13 +442,15 @@ pub(super) fn spawn_detached_named(argv: &[String]) -> Response {
 /// a task run may write files, ask a question, or simply report, and telling
 /// its owner to go and look in the outbox sends them to an empty queue.
 ///
-/// **Detached from the request, not from the service.** The child stays in
-/// `mecha-serve`'s cgroup, and the shipped unit's `KillMode=mixed` SIGKILLs
-/// it when serve stops — a restart or a deploy ends it mid-run. Its output
+/// **Detached from the request, and from the service too.** Left in
+/// `mecha-serve`'s cgroup the child would be killed when serve stops (the
+/// shipped unit's `KillMode=mixed`), so it is launched in a scope of its
+/// own where there is a service to outlive ([`super::detach`]). Its output
 /// goes nowhere, so a child that refuses at once (a run already claimed, no
 /// provider) leaves no trace the page can read.
 pub(super) fn spawn_detached_note(argv: &[String], note: &str) -> Response {
-    let mut cmd = std::process::Command::new(crate::exe::self_exe());
+    let (program, argv) = super::detach::launcher().command(&crate::exe::self_exe(), argv);
+    let mut cmd = std::process::Command::new(program);
     if let Some(dir) = super::child_cwd() {
         cmd.current_dir(dir);
     }
@@ -571,6 +573,9 @@ const STDERR_SWEEP: std::time::Duration = std::time::Duration::from_secs(30);
 /// write end is the child's: it appends, so after a truncation its next
 /// line starts the file again. Reaps the child as well. The task ends with
 /// this process and takes nothing with it — a dropped child is not killed.
+/// A run that outlives this process ([`super::detach`]) is then swept by
+/// nobody: its file grows for the rest of that one run and goes with it,
+/// being unlinked already.
 fn tend(mut child: tokio::process::Child, scratch: std::fs::File, every: std::time::Duration) {
     tokio::spawn(async move {
         loop {
@@ -636,7 +641,10 @@ pub(super) async fn spawn_announced(
         .unwrap_or_else(|_| crate::exe::self_exe());
     #[cfg(not(test))]
     let executable = crate::exe::self_exe();
-    let mut cmd = tokio::process::Command::new(executable);
+    // In a scope of its own where there is a service to outlive: the pid
+    // spawned here is still the run's, because `systemd-run` execs in place.
+    let (program, argv) = super::detach::launcher().command(&executable, argv);
+    let mut cmd = tokio::process::Command::new(program);
     if let Some(dir) = super::child_cwd() {
         cmd.current_dir(dir);
     }

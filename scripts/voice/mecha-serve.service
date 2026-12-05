@@ -18,6 +18,9 @@ Restart=on-failure
 RestartSec=5
 # Let the harness drain tools and close MCP transports before the supervisor
 # kills remaining children. The first signal must reach only the main process.
+# "Remaining children" is everything left in this unit's cgroup, which is why
+# a background run started from the web is launched in a scope of its own
+# (serve/detach.rs): it is not here to be killed, and outlives a restart.
 KillMode=mixed
 KillSignal=SIGTERM
 TimeoutStopSec=180

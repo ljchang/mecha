@@ -42,6 +42,7 @@ mod archive;
 mod background;
 mod board;
 mod chat;
+mod detach;
 mod factory;
 mod features;
 mod files;
@@ -432,6 +433,11 @@ pub async fn execute(args: Args, dynamic_goals: bool) -> Result<()> {
             None
         }
     };
+    // Before the first request can start a run: where a detached run is
+    // launched so that a restart of this service does not end it.
+    // (Off the runtime's workers: the probe waits on a child, for seconds
+    // if the user bus is slow, and the side listeners are already serving.)
+    let _ = tokio::task::spawn_blocking(detach::init).await;
     let app = router_with_preview(state.clone(), assets.as_deref(), preview_origin.as_deref());
 
     match &assets {

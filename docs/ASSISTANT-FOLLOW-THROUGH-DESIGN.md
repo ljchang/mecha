@@ -650,6 +650,9 @@ it as the description.
 off and *Run now* does it today); a note on the card's hand-off (the
 endpoint takes one; the way to say more is the conversation); *Run now*
 answering with what happened (its child refuses as silently as a task's
-did); the detached run surviving a restart of `mecha-serve` (the unit's
-`KillMode=mixed` still ends it — the open design call from #938, now behind
-one function, `spawn_announced`, and its sibling `spawn_detached_note`).
+did).
+
+**Since ruled (2026-12-05): a detached run outlives a restart of
+`mecha-serve`.** The unit's `KillMode=mixed` ended it — the open design call
+from #938 — so both detached starts now launch the run in a systemd scope of
+its own (`serve/detach.rs`; `ARCHITECTURE.md` §the task board).
