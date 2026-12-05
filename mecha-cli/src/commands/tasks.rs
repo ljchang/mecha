@@ -2614,40 +2614,37 @@ enum PickUp {
 /// apart: it can; it cannot, and a new conversation is the right thing
 /// ([`PickUp::Fresh`]); or nobody could tell (`Err`), and nothing starts.
 ///
-/// **Absent is a file that is not there, not a lookup that found nothing.**
+/// **Absent is a lookup that found nothing *and skipped nothing*.**
 /// `Session::find` walks the directory best-effort and skips a file whose
 /// header it cannot read — a torn write, a permissions hole — so "no session
-/// matching" is also what an unreadable transcript looks like. Starting a
+/// matching" is also what an unreadable transcript looks like, and the
+/// walk's count of what it skipped is what tells the two apart. Starting a
 /// new conversation there would move the task's link on the board off a
 /// conversation that still exists, on a failure that may be gone in a
 /// minute (review of #945). An unreadable store is a finding, not an empty
 /// one: only the two cases the flag promises fall back.
 fn can_pick_up(dir: &std::path::Path, id: &str) -> Result<PickUp> {
     use mecha_core::session::Session;
-    let mut matches: Vec<_> = Session::list(dir)
-        .context("the conversations could not be listed, so nothing was started")?
+    // The walk's own count of what it skipped, never a path rebuilt from
+    // the id: `--resume` takes a prefix, and a file named for the whole id
+    // is not where a prefix's transcript would be.
+    let (sessions, unreadable) = Session::list_counting(dir)
+        .context("the conversations could not be listed, so nothing was started")?;
+    let mut matches: Vec<_> = sessions
         .into_iter()
         .filter(|(meta, _)| meta.id.starts_with(id))
         .collect();
     let path = match matches.len() {
         1 => matches.remove(0).1,
-        0 => {
-            let file = dir.join(format!("{id}.jsonl"));
-            return match file.try_exists() {
-                Ok(false) => Ok(PickUp::Fresh(
-                    "its transcript is not on this machine".to_string(),
-                )),
-                Ok(true) => bail!(
-                    "its earlier conversation is there and could not be read ({}), so nothing \
-                     was started — a new conversation would leave that one behind",
-                    file.display()
-                ),
-                Err(e) => Err(anyhow::Error::new(e).context(format!(
-                    "whether {} exists could not be told, so nothing was started",
-                    file.display()
-                ))),
-            };
+        0 if unreadable == 0 => {
+            return Ok(PickUp::Fresh(
+                "its transcript is not on this machine".to_string(),
+            ))
         }
+        0 => bail!(
+            "{unreadable} conversation(s) here could not be read, and this task's may be one \
+             of them, so nothing was started — a new conversation would leave that one behind"
+        ),
         n => bail!("{id:?} matches {n} sessions; use a longer prefix"),
     };
     let (_, prior) = Session::load(&path).with_context(|| {
@@ -5177,19 +5174,27 @@ mod tests {
             can_pick_up(&dir, "s-never-was").unwrap(),
             PickUp::Fresh(why) if why.contains("not on this machine")
         ));
-        // There, with a header nobody can read: the lookup finds nothing,
-        // and that is not absence.
-        std::fs::write(dir.join("s-torn.jsonl"), "{\"record\":\"me").unwrap();
-        let refused = can_pick_up(&dir, "s-torn").unwrap_err();
-        assert!(
-            format!("{refused:#}").contains("is there and could not be read"),
-            "{refused:#}"
-        );
         // No directory at all is no transcripts, not a failure.
         assert!(matches!(
             can_pick_up(&dir.join("nowhere"), "s-1").unwrap(),
             PickUp::Fresh(_)
         ));
+        // A transcript whose header nobody can read: the lookup finds
+        // nothing, and that is not absence — by its whole id, or by a
+        // prefix of it, which names no file.
+        std::fs::write(dir.join("s-torn-1a2b.jsonl"), "{\"record\":\"me").unwrap();
+        for id in ["s-torn-1a2b", "s-torn"] {
+            let refused = can_pick_up(&dir, id).unwrap_err();
+            assert!(
+                format!("{refused:#}").contains("could not be read"),
+                "{id}: {refused:#}"
+            );
+        }
+        // The one that can be read still can.
+        assert_eq!(
+            can_pick_up(&dir, &session.meta.id).unwrap(),
+            PickUp::Continue
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

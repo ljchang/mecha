@@ -2174,8 +2174,11 @@ pub(super) fn transcript_entries_with(
                 // message holds, so a steer folded onto it keeps the owner's
                 // bubble (review of #897).
                 let mut wake: Option<String> = None;
-                // A task run's continuing seeds, shown the same way.
-                let mut seeds: Vec<String> = Vec::new();
+                // What was said in this message, in the order it was said,
+                // once a task run's continuing seed divides it: a seed folds
+                // onto the *end* of a message, so the owner's words before
+                // it come first on the page (review of #945).
+                let mut said: Vec<Entry> = Vec::new();
                 // A picture beside tool results is one a tool put in front
                 // of the model (`ToolOutput::image`, from `image_view`). The
                 // page draws it under that tool's row, from the result's
@@ -2229,7 +2232,18 @@ pub(super) fn transcript_entries_with(
                         // Shown as the harness's turn, never in the owner's
                         // bubble (review of #945).
                         Block::Text { text: t } if is_continuing_seed(t) => {
-                            seeds.push(t.trim().to_string());
+                            if !text.is_empty() {
+                                said.push(Entry::User {
+                                    text: std::mem::take(&mut text),
+                                    harness: message.harness,
+                                    steered: results,
+                                });
+                            }
+                            said.push(Entry::User {
+                                text: t.trim().to_string(),
+                                steered: false,
+                                harness: true,
+                            });
                         }
                         Block::Text { text: t } if mecha_core::title::is_derived(t) => {}
                         Block::Text { text: t } => {
@@ -2284,13 +2298,7 @@ pub(super) fn transcript_entries_with(
                         harness: true,
                     });
                 }
-                for seed in seeds {
-                    entries.push(Entry::User {
-                        text: seed,
-                        steered: false,
-                        harness: true,
-                    });
-                }
+                entries.extend(said);
                 if !text.is_empty() {
                     entries.push(Entry::User {
                         text,
@@ -10955,6 +10963,28 @@ mod wake_tests {
                 users[1],
                 (&"The owner adds: only the first two".to_string(), false)
             );
+
+            // Folded onto the owner's unanswered line, the seed comes after
+            // it on the page, as it did in the conversation.
+            let mut m = Message::user("and tell the group");
+            m.content.push(mecha_core::message::Block::Text {
+                text: format!("{stem} Carry on."),
+            });
+            m.content.push(mecha_core::message::Block::Text {
+                text: "The owner adds: only the first two".into(),
+            });
+            let entries = transcript_entries(&[m]);
+            let order: Vec<(&str, bool)> = entries
+                .iter()
+                .filter_map(|e| match e {
+                    Entry::User { text, harness, .. } => Some((text.as_str(), *harness)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(order.len(), 3, "{entries:?}");
+            assert_eq!(order[0], ("and tell the group", false));
+            assert!(order[1].0.starts_with(stem) && order[1].1);
+            assert_eq!(order[2], ("The owner adds: only the first two", false));
         }
     }
 

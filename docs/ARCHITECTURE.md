@@ -5560,9 +5560,10 @@ the hand-over's words are false over a transcript that is merely on disk. A
 pick-up's seed is folded into a tail that was never answered rather than
 pushed beside it (`tasks::seed_the_run`: a stopped run can end on its tool
 results), and a transcript that cannot be continued starts a new conversation
-instead of refusing (`tasks::what_to_continue`) — absent meaning its file is
-not there, since a lookup that found nothing is also what an unreadable
-transcript looks like, and that one refuses (`tasks::can_pick_up`). Both continuing seeds are
+instead of refusing (`tasks::what_to_continue`) — absent meaning the lookup
+found nothing *and skipped nothing*, since a lookup that found nothing is also
+what an unreadable transcript looks like, and that one refuses
+(`tasks::can_pick_up`, by `Session::list_counting`'s count). Both continuing seeds are
 registered harness voices (`agent::HANDOVER_STEM`, `agent::PICK_UP_STEM`):
 they land where the miner reads a follow-up or a steer, and unregistered every
 hand-over was mined as the owner's intervention. The owner's `--note` rides

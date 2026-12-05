@@ -583,7 +583,8 @@ has existed since the board's phase 4 and which the web had never called.
   continued (gone from this machine, or holding versioned goal context)
   starts a new conversation from the record, decided by the child and said
   on its stderr; a task with no conversation starts one as before. A
-  transcript that is there and cannot be read is neither: the run refuses,
+  transcript that cannot be read is neither — nor is one that is missing
+  while any other here cannot be read, since it may be that one: the run refuses,
   because a new conversation would move the board's link off one that still
   exists (`tasks::can_pick_up`). Every
   copy this process holds is released first — by the task's key and by
