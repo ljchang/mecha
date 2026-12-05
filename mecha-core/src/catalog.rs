@@ -139,7 +139,7 @@ const INKLING_GEOMETRY: &[TierGeometry] = &[
 ];
 
 /// Qwen4-35B-A3B's: 384k at 128 GB, the largest window in 8k steps within
-/// the fit rule, and no smaller tier, since its files alone (37,335 MiB) ask
+/// the fit rule, and no smaller tier, since its files alone (37,334 MiB) ask
 /// more than production does at 64 GB (30,987 to a tenth). Trained to 1M.
 const QWEN4_GEOMETRY: &[TierGeometry] = &[TierGeometry {
     tier_gb: 128,
@@ -181,20 +181,8 @@ pub struct Entry {
 macro_rules! qwen_sampling {
     () => {
         concat!(
-            qwen_sampling_core!(),
-            "\nreasoning-budget = 4096\nreasoning-preserve = true"
-        )
-    };
-}
-
-/// The sampling lines alone, for a Qwen whose template has its own way to
-/// end thinking (Qwen4's `reasoning_effort`): `qwen_sampling!` is built from
-/// it, so the two cannot drift apart.
-macro_rules! qwen_sampling_core {
-    () => {
-        concat!(
             "top-p = 0.95\ntop-k = 20\nmin-p = 0.0\npresence-penalty = 0.0\n",
-            "repeat-penalty = 1.0"
+            "repeat-penalty = 1.0\nreasoning-budget = 4096\nreasoning-preserve = true"
         )
     };
 }
@@ -572,20 +560,27 @@ pub const CATALOG: &[Entry] = &[
             },
         ],
         geometry: Geometry::PerTier(QWEN4_GEOMETRY),
-        // Qwen's thinking sampling without `reasoning-budget`: whether the
-        // build's forced end of thinking lands in this template's format is
-        // not measured, and the template has a level of its own for that
-        // (`reasoning_effort`: `xhigh` `high` `low` `off`, default `high`;
-        // docs/LLAMA-SERVER.md). Two drafted tokens: at two, decode was 6–14%
-        // faster than at three on every prompt (acceptance 0.40–0.70). No
-        // `image-min-tokens`: the vision check passed without the floor.
+        // Qwen's own preset: the image floor and thinking sampling every Qwen
+        // entry has, both measured for this one on b12977 (2026-12-05). The
+        // projector prints Qwen-VL's warning at every load ("require at
+        // minimum 1024 image tokens ... on grounding tasks"), so the floor
+        // applies. A 64-token `--reasoning-budget` cut its thinking mid-list
+        // and still left a whole answer (`finish_reason: stop`), so the
+        // budget ends this template's thinking as it does Qwen3's. Two drafted
+        // tokens: at two, decode was 6–14% faster than at three on every
+        // prompt (acceptance 0.40–0.70). The draft was measured on CUDA only,
+        // never on Metal, though a Mac at 128 GB is offered this entry.
+        //
+        // The template's `reasoning_effort` (`xhigh` `high` `low` `off`) can
+        // be named by no provider of this model without failing some request:
+        // docs/LLAMA-SERVER.md.
         lines: &[
+            "image-min-tokens = 1024",
             "spec-type = draft-mtp",
             "n-gpu-layers-draft = 999",
             "spec-draft-n-max = 2",
             "temp = 1.0",
-            qwen_sampling_core!(),
-            "reasoning-preserve = true",
+            qwen_sampling!(),
         ],
         temperature: Some(1.0),
         // Measured on the GB10 (2026-12-05), its own preset's arguments, the
@@ -1220,12 +1215,15 @@ mod tests {
         }
     }
 
-    /// `name-0000N-of-0000M.gguf`, llama.cpp's split naming, as (stem, N, M).
-    /// Keyed on `.gguf`: a split file pinned under another suffix (Inkling's
-    /// `.gguf_file`) is not recognised, so an entry like that which pinned
-    /// no shards would pass the check below without being checked.
+    /// `name-0000N-of-0000M.gguf`, llama.cpp's split naming, as (stem, N, M);
+    /// `.gguf_file` too, the suffix unsloth uploads some files under
+    /// (Inkling's weights), so a split pinned that way is checked rather than
+    /// passed. llama.cpp itself finds parts only under `.gguf`, so such a pin
+    /// could not load: the test says so at review instead of at `model add`.
     fn split_part(path: &str) -> Option<(&str, u32, u32)> {
-        let rest = path.strip_suffix(".gguf")?;
+        let rest = path
+            .strip_suffix(".gguf")
+            .or_else(|| path.strip_suffix(".gguf_file"))?;
         let (rest, of) = rest.rsplit_once("-of-")?;
         let (stem, n) = rest.rsplit_once('-')?;
         let five = |s: &str| s.len() == 5 && s.bytes().all(|b| b.is_ascii_digit());
@@ -1275,6 +1273,7 @@ mod tests {
         }
         assert!(split > 0, "the check is not vacuous");
         assert_eq!(split_part("a/x-00001-of-00002.gguf"), Some(("a/x", 1, 2)));
+        assert_eq!(split_part("x-00001-of-00002.gguf_file"), Some(("x", 1, 2)));
         assert_eq!(split_part("x-1-of-2.gguf"), None);
         assert_eq!(split_part("x.gguf"), None);
     }

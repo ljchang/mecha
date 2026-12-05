@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Qwen4-35B-A3B in the chat model catalog** (`mecha model add
+  qwen4-35b-a3b`), with its vision projector and MTP draft. It is offered at
+  128 GB only, with a 384k window: its files alone are 37 GB. It needs
+  llama.cpp b12977 or newer, and `model add` says so before downloading
+  anything. The catalog can now pin a model whose weights come split across
+  several files.
+
+
 - Experimental encrypted CLI task chat persists versioned todo plans and check
   declarations in Mecha memory, with explicit `enable-planning` migration,
   `--memory-task` creation and `--memory-task-resume` restoration. Native audit
@@ -665,6 +673,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Experimental memory: pure typed action/branch guard coverage with separate rule applicability and met/unmet/unknown arms; synthetic qualification only, no action execution or authority.
 
 ### Changed
+
+- **mecha's pinned llama.cpp moves to b12977** (v1.1.1), from b12627. It was
+  checked against b12847 on chat, embeddings and OCR with no regression found.
+  `mecha setup engine` installs it, and `--upgrade` moves an existing install.
 
 - **Building mecha needs Rust 1.96 or newer** (it was 1.89). Code mode's
   interpreter (`monty-pool` 1.4) is now built in by default, and every one

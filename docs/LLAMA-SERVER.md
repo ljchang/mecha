@@ -488,6 +488,11 @@ machine from starting is one people turn off.
 
   No effort works for both, so a Qwen4 provider names none, as the catalog
   entry does. To turn thinking off, send `enable_thinking: false` alone.
+  That shape, and a request with no kwargs at all, were measured to answer
+  on b12977 (2026-12-05). The template sets its `high` default only after
+  the conflict check, so a quarantined pass against this model is safe.
+  `--reasoning-budget` also ends this template's thinking cleanly: at 64
+  tokens it cut the reasoning short and the reply still finished.
 
   So mecha never translates `[agent] effort` into it: `max` would raise on
   every Qwen3.8 request. A provider names the template's word itself
