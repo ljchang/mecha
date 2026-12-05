@@ -633,7 +633,10 @@ it as the description.
   (`job-handoff.js`), never in the URL — a prompt is not a thing to leave in
   history — and never in device storage (the page stores nothing).
 - **Not in an incognito chat**, whose words are kept nowhere; not on a
-  turn the harness opened (a follow-up's wake); and not in a task's
+  turn the harness opened — the record's own mark, sent to the page as
+  `harness` on the entry, so it does not depend on recognising the
+  sentence (a registered harness sentence folded into the owner's message
+  is already dropped from the bubble by the transcript reader); and not in a task's
   conversation, whose opening turn is the harness's brief and whose
   hand-off is *let it carry on without me*, or the card's *run in
   background*. That holds however it was opened: the server says which

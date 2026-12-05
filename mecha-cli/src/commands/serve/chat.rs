@@ -1881,6 +1881,15 @@ pub enum Entry {
         /// back as one split its turn (review of #444).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         steered: bool,
+        /// The harness's turn, not the owner's: the message carries the
+        /// record's own mark (`Message::harness`). A registered harness
+        /// sentence is already dropped from the bubble below; this is the
+        /// one nobody registered, which would otherwise read as something
+        /// the owner asked — and be offered back to them as a job's prompt
+        /// (review of #940). Fail-closed the same way the mark is: a
+        /// message that keeps it is nobody's request.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        harness: bool,
     },
     Assistant {
         text: String,
@@ -2254,11 +2263,13 @@ pub(super) fn transcript_entries_with(
                     entries.push(Entry::User {
                         text: wake,
                         steered: false,
+                        harness: true,
                     });
                 }
                 if !text.is_empty() {
                     entries.push(Entry::User {
                         text,
+                        harness: message.harness,
                         steered: results,
                     });
                 }
@@ -7652,7 +7663,7 @@ mod wire_tests {
         let users: Vec<(String, bool)> = transcript_entries(&messages)
             .into_iter()
             .filter_map(|e| match e {
-                Entry::User { text, steered } => Some((text, steered)),
+                Entry::User { text, steered, .. } => Some((text, steered)),
                 _ => None,
             })
             .collect();
@@ -7716,6 +7727,7 @@ mod wire_tests {
                 Entry::User {
                     text: "hi".into(),
                     steered: false,
+                    harness: false,
                 },
                 Entry::Assistant {
                     text: "looking".into()
@@ -7812,6 +7824,7 @@ mod wire_tests {
             vec![Entry::User {
                 text: "book the room".into(),
                 steered: false,
+                harness: false,
             }]
         );
     }
@@ -7845,6 +7858,7 @@ mod wire_tests {
             vec![Entry::User {
                 text: "what's on today?".into(),
                 steered: false,
+                harness: false,
             }]
         );
     }
@@ -7881,6 +7895,7 @@ mod wire_tests {
             Some(&Entry::User {
                 text: "what did the retrieval-practice page say?".into(),
                 steered: false,
+                harness: false,
             })
         );
     }
@@ -11712,6 +11727,64 @@ mod wake_tests {
         assert!(door.contains("q.resume == mecha_core::questions::Resume::Chat"));
         assert!(door.contains("\"--unattended\".into()"));
         assert!(door.contains("spawn_detached_note("));
+    }
+}
+
+#[cfg(test)]
+mod harness_turn_wire_tests {
+    use super::*;
+
+    fn asked(entries: &[Entry]) -> Vec<(String, bool)> {
+        entries
+            .iter()
+            .filter_map(|e| match e {
+                Entry::User { text, harness, .. } => Some((text.clone(), *harness)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// What the page may offer back to the owner as *their request* is the
+    /// owner's words and nothing the harness wrote. A registered harness
+    /// sentence is dropped from the bubble whether it was folded into the
+    /// owner's message or stands alone, and a harness-marked message that
+    /// says something nobody registered arrives marked.
+    #[test]
+    fn a_harness_sentence_is_never_read_back_as_the_owners_request() {
+        let reference = format!("{} it is Friday.", mecha_core::date_context::REFERENCE_STEM);
+        // Folded: the owner's block, then the harness's, in one message.
+        let mut folded = vec![Message::user("book the room for Friday")];
+        mecha_core::agent::append_user_text(&mut folded, reference.clone());
+        assert_eq!(folded.len(), 1, "the reference did not fold");
+        assert_eq!(
+            asked(&transcript_entries(&folded)),
+            [("book the room for Friday".to_string(), false)]
+        );
+
+        // Standing alone after a reply: no bubble at all.
+        let alone = vec![
+            Message::user("book the room for Friday"),
+            Message::assistant(vec![Block::text("Looking.")]),
+            Message::user(reference),
+            Message::assistant(vec![Block::text("Booked.")]),
+        ];
+        assert_eq!(
+            asked(&transcript_entries(&alone)),
+            [("book the room for Friday".to_string(), false)]
+        );
+
+        // A harness turn in words no list knows: shown, and marked.
+        let mut brief = Message::user("Here is a task from the board to talk through.");
+        brief.harness = true;
+        assert_eq!(
+            asked(&transcript_entries(&[brief])),
+            [(
+                "Here is a task from the board to talk through.".to_string(),
+                true
+            )]
+        );
+        let wire = serde_json::to_value(transcript_entries(&[Message::user("hello")])).unwrap();
+        assert!(wire[0].get("harness").is_none(), "{wire}");
     }
 }
 

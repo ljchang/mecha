@@ -700,11 +700,14 @@
       });
       if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
       handed = handedLine(t.name, await res.json().catch(() => null));
-      error = null;
       await load();
       watch();
     } catch (e) {
-      handErr[t.id] = notRunningLine(e?.message ?? e);
+      // On the card it was asked of — or, if that card was closed while
+      // it started, at the top of the board, where it is still seen.
+      const why = notRunningLine(e?.message ?? e);
+      if (selected === t.id) handErr[t.id] = why;
+      else arrived = { warn: true, text: `“${t.name}”: ${why}` };
       // The board all the same: a run that started and ended at once has
       // moved its card, and the refusal alone would leave it stale.
       await load({ poll: true });

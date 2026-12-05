@@ -49,8 +49,8 @@ export function scheduleOffered({ incognito = false, memory = false, task = null
  * One per turn, on its last reply — a turn that called tools has several
  * replies and one request. The request is the message that opened the turn,
  * not a line typed at the run to steer it (`queued`, `steered`), and never a turn the
- * harness opened (a follow-up's wake). A turn still running has no last
- * reply yet.
+ * harness opened (`harness`: a follow-up's wake, a task's brief). A turn
+ * still running has no last reply yet.
  */
 export function scheduleRequests(entries, running = false) {
   const out = new Map();
@@ -65,7 +65,10 @@ export function scheduleRequests(entries, running = false) {
     if (e?.kind === 'user' && !e.queued && !e.steered) {
       close();
       const text = typeof e.text === 'string' ? e.text.trim() : '';
-      request = text && followUpWake(e.text) === null ? text : null;
+      // `harness` is the record's own mark for a turn the harness opened
+      // (serve/chat.rs `Entry::User`); the wake's text is checked as well,
+      // for a transcript read by an older server.
+      request = text && !e.harness && followUpWake(e.text) === null ? text : null;
       lastReply = null;
     } else if (e?.kind === 'assistant' && (e.text ?? '').trim()) {
       lastReply = i;

@@ -52,6 +52,11 @@ const same = (map, pairs) => map.size === pairs.length && pairs.every(([i, text]
   const entries = [user(wake), said('No reply yet.'), user('thanks'), said('Any time.')];
   t('a follow-up wake offers nothing', same(scheduleRequests(entries), [[3, 'thanks']]));
 }
+// Nor is any turn the record marks as the harness's, whatever it says.
+{
+  const entries = [user('Here is a task from the board to talk through.', { harness: true }), said('Understood.'), user('thanks'), said('Any time.')];
+  t('a harness-marked turn offers nothing', same(scheduleRequests(entries), [[3, 'thanks']]));
+}
 // Nothing asked, nothing to schedule; a reply with no words is not a reply.
 {
   t('a reply before any request offers nothing', scheduleRequests([said('hello')]).size === 0);
