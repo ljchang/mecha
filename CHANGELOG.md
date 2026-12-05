@@ -16,7 +16,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   anything. The catalog can now pin a model whose weights come split across
   several files.
 
-
 - Experimental encrypted CLI task chat persists versioned todo plans and check
   declarations in Mecha memory, with explicit `enable-planning` migration,
   `--memory-task` creation and `--memory-task-resume` restoration. Native audit

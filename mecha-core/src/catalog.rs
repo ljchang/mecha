@@ -139,7 +139,7 @@ const INKLING_GEOMETRY: &[TierGeometry] = &[
 ];
 
 /// Qwen4-35B-A3B's: 384k at 128 GB, the largest window in 8k steps within
-/// the fit rule, and no smaller tier, since its files alone (37,334 MiB) ask
+/// the fit rule, and no smaller tier, since its files alone (37,335 MiB) ask
 /// more than production does at 64 GB (30,987 to a tenth). Trained to 1M.
 const QWEN4_GEOMETRY: &[TierGeometry] = &[TierGeometry {
     tier_gb: 128,
@@ -1219,7 +1219,8 @@ mod tests {
     /// `.gguf_file` too, the suffix unsloth uploads some files under
     /// (Inkling's weights), so a split pinned that way is checked rather than
     /// passed. llama.cpp itself finds parts only under `.gguf`, so such a pin
-    /// could not load: the test says so at review instead of at `model add`.
+    /// could not load, and the test fails it at review rather than letting
+    /// `model add` find out.
     fn split_part(path: &str) -> Option<(&str, u32, u32)> {
         let rest = path
             .strip_suffix(".gguf")
@@ -1249,6 +1250,11 @@ mod tests {
                 continue;
             };
             split += 1;
+            assert!(
+                w.file.path.ends_with(".gguf"),
+                "{}: llama.cpp finds the other parts of a split file only under .gguf",
+                e.id
+            );
             let mut parts: Vec<u32> = shards
                 .iter()
                 .map(|s| {

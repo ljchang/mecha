@@ -140,10 +140,10 @@ on the first run) read them against the server.
   lines were checked on Metal and on the GB10's CUDA before they were added
   (§4). The later entries were measured on the GB10 only, so
   `qwen4-35b-a3b`'s MTP draft has never run on Metal, though a Mac at
-  128 GB is offered it; its entry says so. The
-  floor is `Entry::min_engine_build`, for an entry newer than an engine
-  mecha has shipped (`inkling-2-mini`, b12611; `qwen4-35b-a3b`, b12977). `add` asks the router's
-  engine its `--version` before anything is fetched
+  128 GB is offered it; its entry says so. The floor is
+  `Entry::min_engine_build`, for an entry newer than an engine mecha has
+  shipped (`inkling-2-mini`, b12611; `qwen4-35b-a3b`, b12977). `add` asks
+  the router's engine its `--version` before anything is fetched
   (`catalog::engine_refusal`) and refuses an older build, or one whose
   build it cannot read.
 - Hand-built routers. A router mecha did not install is the owner's: `model
@@ -200,7 +200,7 @@ engine was gated against b12847 on every unit the GB10 runs first, with no
 regression found. It is the first split entry: every quantization in its
 revision comes in two parts, and the second part is the same 11.5 GB of
 per-layer embeddings in each. So the catalog gained `Role::Shard`. Its files
-alone (37,334 MiB) ask more than production does at 64 GB, so it is offered
+alone (37,335 MiB) ask more than production does at 64 GB, so it is offered
 at 128 GB only, with the largest window in 8k steps that fits: 384k. Against
 the production model on the same build, it scored 32/32 needles at 60k and
 16/16 tool calls, and passed the vision check. Decode was 20–30% slower.

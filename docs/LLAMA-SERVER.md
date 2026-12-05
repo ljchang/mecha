@@ -487,7 +487,10 @@ machine from starting is one people turn off.
     one feature.
 
   No effort works for both, so a Qwen4 provider names none, as the catalog
-  entry does. To turn thinking off, send `enable_thinking: false` alone.
+  entry does. Watch for a table that follows the router
+  (`follow_loaded = true`): it sends its effort to whichever model is
+  loaded. A table carrying Qwen3.8's `xhigh` starts failing once the router
+  switches to Qwen4. To turn thinking off, send `enable_thinking: false` alone.
   That shape, and a request with no kwargs at all, were measured to answer
   on b12977 (2026-12-05). The template sets its `high` default only after
   the conflict check, so a quarantined pass against this model is safe.
