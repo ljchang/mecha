@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The GB10's router serves Qwen4-35B-A3B.** `scripts/start-router.sh` writes
+  a `qwen4-35b-a3b` section when both weight parts, the MTP draft and the
+  projector are on disk, line for line the catalog entry at 128 GB
+  (`the_scripts_qwen4_section_is_the_catalogs` holds them together). A router
+  mecha did not install is one `model add` cannot write to, so the model was
+  listed in the picker as "not here".
+
 - **Qwen4-35B-A3B in the chat model catalog** (`mecha model add
   qwen4-35b-a3b`), with its vision projector and MTP draft. It is offered at
   128 GB only, with a 384k window: its files alone are 37 GB. It needs

@@ -1363,6 +1363,75 @@ mod tests {
         );
     }
 
+    /// The same agreement for Qwen4: every line of the script's section but
+    /// the file paths is the catalog's at 128 GB, and the files the script
+    /// looks up are the pinned ones, both parts and the draft.
+    #[test]
+    fn the_scripts_qwen4_section_is_the_catalogs() {
+        let script = include_str!("../../scripts/start-router.sh");
+        let section = script
+            .split_once("\n[qwen4-35b-a3b]\n")
+            .expect("the script's qwen4 section moved")
+            .1;
+        let section = &section[..section.find("\nEOF").unwrap()];
+        let paths = ["model", "mmproj", "model-draft"];
+        let settings = |text: &str| -> std::collections::BTreeMap<String, String> {
+            text.lines()
+                .filter_map(|l| l.split_once(" = "))
+                .filter(|(k, _)| !paths.contains(&k.trim()))
+                .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
+                .collect()
+        };
+        // Every line of the section is a setting: one written any other way
+        // would be invisible to the comparison below (review of #942).
+        assert!(
+            section.lines().all(|l| l.contains(" = ")),
+            "a line the comparison cannot read: {section}"
+        );
+        let p = Paths {
+            model: "/m/w.gguf".into(),
+            mmproj: Some("/m/p.gguf".into()),
+            draft: Some("/m/d.gguf".into()),
+        };
+        let e = entry("qwen4-35b-a3b").unwrap();
+        let ours = section_text(e, 128, &p).unwrap();
+        assert_eq!(settings(section), settings(&ours));
+        assert!(
+            settings(section).contains_key("ctx-size") && settings(section).contains_key("top-k"),
+            "the comparison is not vacuous"
+        );
+        // The files: the script names the pinned weights, every shard and
+        // the draft, and its projector is `mmproj_in`'s first choice, which
+        // must be the pinned one (review of #942).
+        let pinned = |r: Role| -> Vec<&str> {
+            e.pins
+                .iter()
+                .filter(|p| p.role == r)
+                .map(|p| p.file.path)
+                .collect()
+        };
+        // The repo too: a re-pin to another uploader shipping the same file
+        // names would otherwise leave the script serving the old one.
+        assert!(script.contains(&format!("\nR={}\nQW=", e.pins[0].repo.replace('/', "--"))));
+        assert!(script.contains(&format!("\nQW={}\n", pinned(Role::Weights)[0])));
+        let shards = pinned(Role::Shard);
+        assert_eq!(shards.len(), 1, "the script names one later part");
+        assert!(script.contains(&format!("\nQW2={}\n", shards[0])));
+        assert!(script.contains(&format!("\nQD={}\n", pinned(Role::Draft)[0])));
+        assert!(script.contains(r#"S=$(hub_all "$R" "$QW" "$QW2" "$QD")"#));
+        let mmproj = include_str!("../../scripts/mmproj.sh");
+        let first = mmproj
+            .split_once("for p in \"${1%/}/")
+            .expect("mmproj_in's list moved")
+            .1;
+        let first = &first[..first.find('"').unwrap()];
+        assert_eq!(
+            first,
+            pinned(Role::Projector)[0],
+            "the router would serve another projector"
+        );
+    }
+
     /// The same agreement for Inkling, whose script section is a function
     /// both its presets share: every line but the file paths is the
     /// catalog's at 128 GB, the GB10's tier.
