@@ -2627,32 +2627,95 @@ fn load_task_resume(
     Ok((meta, prior))
 }
 
+/// Whether a transcript nobody has open can be picked back up.
+#[derive(Debug, PartialEq, Eq)]
+enum PickUp {
+    /// It is here and a detached run can continue it.
+    Continue,
+    /// It cannot be continued, for a reason that is not a failure: the
+    /// task gets a new conversation, and this is why.
+    Fresh(String),
+}
+
+/// Ask whether `id`'s transcript can be picked back up. Three answers, kept
+/// apart: it can; it cannot, and a new conversation is the right thing
+/// ([`PickUp::Fresh`]); or nobody could tell (`Err`), and nothing starts.
+///
+/// **Absent is a file that is not there, not a lookup that found nothing.**
+/// `Session::find` walks the directory best-effort and skips a file whose
+/// header it cannot read — a torn write, a permissions hole — so "no session
+/// matching" is also what an unreadable transcript looks like. Starting a
+/// new conversation there would move the task's link on the board off a
+/// conversation that still exists, on a failure that may be gone in a
+/// minute (review of #945). An unreadable store is a finding, not an empty
+/// one: only the two cases the flag promises fall back.
+fn can_pick_up(dir: &std::path::Path, id: &str) -> Result<PickUp> {
+    use mecha_core::session::Session;
+    let mut matches: Vec<_> = Session::list(dir)
+        .context("the conversations could not be listed, so nothing was started")?
+        .into_iter()
+        .filter(|(meta, _)| meta.id.starts_with(id))
+        .collect();
+    let path = match matches.len() {
+        1 => matches.remove(0).1,
+        0 => {
+            let file = dir.join(format!("{id}.jsonl"));
+            return match file.try_exists() {
+                Ok(false) => Ok(PickUp::Fresh(
+                    "its transcript is not on this machine".to_string(),
+                )),
+                Ok(true) => bail!(
+                    "its earlier conversation is there and could not be read ({}), so nothing \
+                     was started — a new conversation would leave that one behind",
+                    file.display()
+                ),
+                Err(e) => Err(anyhow::Error::new(e).context(format!(
+                    "whether {} exists could not be told, so nothing was started",
+                    file.display()
+                ))),
+            };
+        }
+        n => bail!("{id:?} matches {n} sessions; use a longer prefix"),
+    };
+    let (_, prior) = Session::load(&path).with_context(|| {
+        format!(
+            "its earlier conversation could not be read ({}), so nothing was started",
+            path.display()
+        )
+    })?;
+    if prior.has_dynamic_goal_context() {
+        return Ok(PickUp::Fresh(
+            "it holds versioned goal context, which a detached run cannot continue".to_string(),
+        ));
+    }
+    Ok(PickUp::Continue)
+}
+
 /// Which conversation a run continues, after asking whether it can be: the
 /// session, and whether it is being picked back up.
 ///
 /// A hand-over that cannot continue its conversation refuses — the owner
 /// handed over *that* conversation, and a new one would drop what was agreed
-/// in it. A pick-up that cannot starts a new conversation and says why on
-/// stderr: the owner asked for the task to be worked, and the transcript was
-/// only the best place to do it.
+/// in it. A pick-up whose transcript cannot be continued ([`PickUp::Fresh`])
+/// starts a new conversation and says why on stderr: the owner asked for the
+/// task to be worked, and the transcript was only the best place to do it.
+/// A pick-up that could not tell refuses, like a hand-over.
 fn what_to_continue(
     resume: Option<&str>,
     pick_up: bool,
-    can_continue: impl Fn(&str) -> Result<()>,
+    hand_over: impl Fn(&str) -> Result<()>,
+    picked_up: impl Fn(&str) -> Result<PickUp>,
 ) -> Result<(Option<&str>, bool)> {
     match resume {
-        Some(id) if pick_up => match can_continue(id) {
-            Ok(()) => Ok((Some(id), true)),
-            Err(why) => {
-                eprintln!(
-                    "note: its earlier conversation cannot be continued, so this is a new one \
-                     ({why:#})"
-                );
+        Some(id) if pick_up => match picked_up(id)? {
+            PickUp::Continue => Ok((Some(id), true)),
+            PickUp::Fresh(why) => {
+                eprintln!("note: this is a new conversation — {why}");
                 Ok((None, false))
             }
         },
         Some(id) => {
-            can_continue(id)?;
+            hand_over(id)?;
             Ok((Some(id), false))
         }
         None => Ok((None, false)),
@@ -2691,15 +2754,21 @@ async fn work(
     // Refuse unsupported history before a permit, workspace, or MCP setup.
     // Keep the later writer check and reread: this is only a preflight.
     //
-    // A pick-up does not refuse here: the owner asked for the task to be
-    // worked, and a transcript that cannot be continued is a reason to
-    // start a new one, said on stderr. From here on `pick_up` is true only
-    // with a transcript to continue.
-    let (resume, pick_up) = what_to_continue(resume, pick_up, |id| {
-        let dir = mecha_core::session::Session::default_dir()?;
-        let path = mecha_core::session::Session::find(&dir, id)?;
-        load_task_resume(&path).map(|_| ())
-    })?;
+    // A pick-up whose transcript is gone, or is one a detached run cannot
+    // continue, does not refuse here: the owner asked for the task to be
+    // worked, and that is a reason to start a new conversation, said on
+    // stderr. One that could not be read does refuse. From here on
+    // `pick_up` is true only with a transcript to continue.
+    let (resume, pick_up) = what_to_continue(
+        resume,
+        pick_up,
+        |id| {
+            let dir = mecha_core::session::Session::default_dir()?;
+            let path = mecha_core::session::Session::find(&dir, id)?;
+            load_task_resume(&path).map(|_| ())
+        },
+        |id| can_pick_up(&mecha_core::session::Session::default_dir()?, id),
+    )?;
 
     // **A seat, if this run is a background one.** Unattended delegations
     // queue against each other so the owner's own turn never does: throughput
@@ -3525,8 +3594,11 @@ fn owners_note(note: Option<&str>) -> Option<String> {
 /// Put a run's seed into its conversation, and return the snapshot
 /// `record_run` compares against when the run ends.
 ///
-/// A seed is pushed and written at once, so a run that dies still leaves
-/// what it was asked. A pick-up can meet a tail that is not an assistant's:
+/// A seed that is its own message is written at once, so a run that dies
+/// still leaves what it was asked. A seed that is folded is not: it reaches
+/// the file when the run is recorded, and a run killed before that leaves
+/// no trace of it. A continuing seed can meet a tail that is not an
+/// assistant's:
 /// a run stopped at a safe point keeps its partial turn, which can end on
 /// the user message carrying that turn's tool results. Pushing beside it is
 /// two user messages in a row — invalid on one backend and merely tolerated
@@ -5073,27 +5145,79 @@ mod tests {
         assert!(mecha_core::title::is_derived(&p) && mecha_core::title::is_derived(&noted));
     }
 
-    /// A pick-up that cannot continue the transcript starts a new
-    /// conversation; a hand-over that cannot refuses.
+    /// A pick-up whose transcript cannot be continued starts a new
+    /// conversation; one that could not tell refuses; a hand-over that
+    /// cannot continue refuses.
     #[test]
-    fn a_pick_up_falls_back_to_a_new_conversation_and_a_hand_over_refuses() {
+    fn a_pick_up_falls_back_only_where_it_was_told_it_may() {
         let fine = |_: &str| -> Result<()> { Ok(()) };
         let gone = |_: &str| -> Result<()> { bail!("no session matching s-1") };
-        assert_eq!(what_to_continue(None, false, gone).unwrap(), (None, false));
+        let go_on = |_: &str| -> Result<PickUp> { Ok(PickUp::Continue) };
+        let anew = |_: &str| -> Result<PickUp> { Ok(PickUp::Fresh("not here".into())) };
+        let unknown = |_: &str| -> Result<PickUp> { bail!("could not be read") };
         assert_eq!(
-            what_to_continue(Some("s-1"), false, fine).unwrap(),
+            what_to_continue(None, false, gone, unknown).unwrap(),
+            (None, false)
+        );
+        assert_eq!(
+            what_to_continue(Some("s-1"), false, fine, unknown).unwrap(),
             (Some("s-1"), false)
         );
         assert_eq!(
-            what_to_continue(Some("s-1"), true, fine).unwrap(),
+            what_to_continue(Some("s-1"), true, gone, go_on).unwrap(),
             (Some("s-1"), true)
         );
         assert_eq!(
-            what_to_continue(Some("s-1"), true, gone).unwrap(),
+            what_to_continue(Some("s-1"), true, gone, anew).unwrap(),
             (None, false)
         );
-        let refused = what_to_continue(Some("s-1"), false, gone).unwrap_err();
+        // Unknown is not absent: nothing starts.
+        let refused = what_to_continue(Some("s-1"), true, fine, unknown).unwrap_err();
+        assert!(format!("{refused:#}").contains("could not be read"));
+        let refused = what_to_continue(Some("s-1"), false, gone, go_on).unwrap_err();
         assert!(format!("{refused:#}").contains("no session matching"));
+    }
+
+    /// Absent is a file that is not there. A transcript that is there and
+    /// cannot be read is not a reason to start a new conversation: the
+    /// board's link would move off one that still exists.
+    #[test]
+    fn an_unreadable_transcript_is_not_a_missing_one() {
+        use mecha_core::message::Message;
+        let (session, dir) = scratch_session();
+        session
+            .append(&mecha_core::session::Record::Message(Message::user(
+                "book the room",
+            )))
+            .unwrap();
+        // Here and readable, by its id and by a prefix of it.
+        assert_eq!(
+            can_pick_up(&dir, &session.meta.id).unwrap(),
+            PickUp::Continue
+        );
+        assert_eq!(
+            can_pick_up(&dir, &session.meta.id[..session.meta.id.len() - 2]).unwrap(),
+            PickUp::Continue
+        );
+        // Not on this machine: the one absence that falls back.
+        assert!(matches!(
+            can_pick_up(&dir, "s-never-was").unwrap(),
+            PickUp::Fresh(why) if why.contains("not on this machine")
+        ));
+        // There, with a header nobody can read: the lookup finds nothing,
+        // and that is not absence.
+        std::fs::write(dir.join("s-torn.jsonl"), "{\"record\":\"me").unwrap();
+        let refused = can_pick_up(&dir, "s-torn").unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("is there and could not be read"),
+            "{refused:#}"
+        );
+        // No directory at all is no transcripts, not a failure.
+        assert!(matches!(
+            can_pick_up(&dir.join("nowhere"), "s-1").unwrap(),
+            PickUp::Fresh(_)
+        ));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     fn scratch_session() -> (mecha_core::session::Session, std::path::PathBuf) {

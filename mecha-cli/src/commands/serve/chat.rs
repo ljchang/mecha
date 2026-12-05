@@ -1947,8 +1947,6 @@ pub(super) fn result_preview(content: &str) -> String {
     )
 }
 
-/// The transcript a fresh page load renders, derived from the conversation —
-/// the messages are the record; this is a rendering, never a second store.
 /// Whether a text block is what a task run was told as it took a
 /// conversation over: the hand-over's seed or the pick-up's
 /// (`commands::tasks`). The harness's voice, registered as one, and the one
@@ -2622,8 +2620,9 @@ fn release_locked(
 /// All or none: every copy is asked whether it is busy before any is
 /// dropped. Answers with the session that was open: the one under the
 /// task's own key, else the recorded one where a copy of it was held.
-/// `None` is "nothing was open here" — which is what makes the run a fresh
-/// one, never a transcript on disk. A process with no chat agent holds
+/// `None` is "nothing was open here" — which is what makes the run a
+/// pick-up of whatever transcript the board names, told so, and never a
+/// hand-over (`board::Continue`). A process with no chat agent holds
 /// nothing.
 pub(super) async fn release_for_task_run(
     state: &super::WebState,
