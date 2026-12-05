@@ -365,14 +365,19 @@ pub struct TaskWorkBody {
 /// acquiring a human, never by asking for one*. The way to give this run more
 /// is to open its conversation, where `ask` mode's cards already work.
 ///
-/// **One task, one conversation, and the record decides which.** A task that
-/// has a conversation is carried on in it — the session the board row names,
-/// when its transcript is still here, or failing that the one this process
-/// holds under the task's key — and a task with none starts one. Every copy
-/// of it this process holds is released first
-/// (`chat::release_for_task_run`): a fresh run beside a conversation still
-/// held here would leave two transcripts for one task, and a continued one
-/// would leave two writers on one.
+/// **A conversation the owner has open is carried on; anything else is a
+/// fresh run.** `tasks work --resume` does two things: it continues a
+/// transcript, and it opens with the hand-over's words — *the owner has
+/// handed this over and left; carry on from what you have both agreed
+/// above*. Those are true of a conversation this process holds, where the
+/// card's tap is the same act as the chat's *let it carry on without me*.
+/// They are false of a transcript that is merely on disk — the board names
+/// one after every run, and a finished run's has no owner in it (review of
+/// #940) — so that task gets what `mecha tasks work` gives it in a terminal:
+/// a new conversation seeded from the record. Every copy this process holds
+/// is released first (`chat::release_for_task_run`): a fresh run beside a
+/// conversation still held here would leave two transcripts for one task,
+/// and a continued one would leave two writers on one.
 ///
 /// **The answer is what happened** (`mail::spawn_announced`): started, once
 /// the child's run marker names the child's own pid, or a 409 with the
@@ -401,6 +406,18 @@ pub async fn task_work(State(state): St, Json(body): Json<TaskWorkBody>) -> Resp
         .as_array()
         .and_then(|items| items.iter().find(|t| t["id"].as_str() == Some(task)))
     else {
+        // A row that did not arrive is unknown, not absent (`find_task_row`,
+        // review of #293): the board is printed with its `truncated` flag.
+        if board["truncated"].as_bool() == Some(true) {
+            return (
+                StatusCode::BAD_GATEWAY,
+                format!(
+                    "{task} is not in the board's answer, which the server truncated — it may \
+                     exist past the cut, so nothing was started\n"
+                ),
+            )
+                .into_response();
+        }
         return (StatusCode::NOT_FOUND, format!("no such task: {task}\n")).into_response();
     };
     // Refused here, before anything is released or spawned. The child would
@@ -418,18 +435,14 @@ pub async fn task_work(State(state): St, Json(body): Json<TaskWorkBody>) -> Resp
         )
             .into_response();
     }
+    // The board's session is only a name to find held copies by: it reaches
+    // no command line. What the run continues is what was open here.
     let named = row["session"].as_str().filter(|id| !id.trim().is_empty());
-    let planned = match super::chat::release_for_task_run(&state, task, named).await {
-        Ok(planned) => planned,
+    let open = match super::chat::release_for_task_run(&state, task, named).await {
+        Ok(open) => open,
         Err(e) => return (StatusCode::CONFLICT, format!("{e:#}\n")).into_response(),
     };
-    let sessions = mecha_core::session::Session::default_dir().ok();
-    let carry_on = conversation_to_carry_on(named, planned, |id| {
-        sessions
-            .as_deref()
-            .is_some_and(|dir| transcript_is_here(dir, id))
-    });
-    let argv = work_argv(task, carry_on.as_deref(), body.note.as_deref(), false);
+    let argv = work_argv(task, open.as_deref(), body.note.as_deref(), false);
     super::mail::start_response(
         spawn_task_run(task, &argv).await,
         "running in the background",
@@ -440,32 +453,6 @@ pub async fn task_work(State(state): St, Json(body): Json<TaskWorkBody>) -> Resp
 /// name: one ordinary path segment that no parser reads as a flag.
 fn task_id_ok(task: &str) -> bool {
     !task.is_empty() && !task.starts_with('-') && is_bare_path_component(task)
-}
-
-/// Which conversation a task's run continues: the session the board names,
-/// when its transcript is still here; failing that, the one this process
-/// held under the task's key; and none — a fresh run — when there is neither.
-/// The record first, so a restart of this process changes nothing.
-fn conversation_to_carry_on(
-    named: Option<&str>,
-    planned: Option<String>,
-    here: impl Fn(&str) -> bool,
-) -> Option<String> {
-    named.filter(|id| here(id)).map(str::to_string).or(planned)
-}
-
-/// Whether a session the board names can be continued: an id that is one
-/// ordinary path segment and no flag — it reaches `--resume` — whose
-/// transcript is still on disk. One that was swept is not an error: the
-/// task still gets a run, in a new conversation.
-fn transcript_is_here(dir: &std::path::Path, session_id: &str) -> bool {
-    // By name first, as `run_summary` reads the same field: the board stores
-    // a full id and a transcript is `<id>.jsonl`, so the scan `find` makes
-    // of every header in the directory is only the fallback.
-    is_bare_path_component(session_id)
-        && !session_id.starts_with('-')
-        && (dir.join(format!("{session_id}.jsonl")).is_file()
-            || mecha_core::session::Session::find(dir, session_id).is_ok())
 }
 
 /// The command line of a detached task run. `again` is the chat's hand-over,
@@ -1367,49 +1354,6 @@ mod tests {
         );
     }
 
-    /// The one decision the door newly makes: the board's conversation when
-    /// its transcript is here, else the one held under the task's key, else
-    /// a fresh run.
-    #[test]
-    fn a_task_is_carried_on_in_the_conversation_the_record_names() {
-        use super::{conversation_to_carry_on, transcript_is_here};
-        let dir = tmpdir("carry-on");
-        std::fs::write(dir.join("s-recorded.jsonl"), "{}\n").unwrap();
-        std::fs::write(dir.join("-flag.jsonl"), "{}\n").unwrap();
-        let here = |id: &str| transcript_is_here(&dir, id);
-
-        assert!(transcript_is_here(&dir, "s-recorded"));
-        for bad in ["s-swept", "../s-recorded", "-flag", ""] {
-            assert!(!transcript_is_here(&dir, bad), "{bad:?}");
-        }
-        // The record wins over what this process happened to hold.
-        assert_eq!(
-            conversation_to_carry_on(Some("s-recorded"), Some("s-held".into()), here),
-            Some("s-recorded".into())
-        );
-        // A swept transcript falls back to the held one, then to a new run.
-        assert_eq!(
-            conversation_to_carry_on(Some("s-swept"), Some("s-held".into()), here),
-            Some("s-held".into())
-        );
-        assert_eq!(conversation_to_carry_on(Some("s-swept"), None, here), None);
-        assert_eq!(conversation_to_carry_on(None, None, here), None);
-        // And it reaches the child as `--resume`.
-        let carried = conversation_to_carry_on(Some("s-recorded"), None, here);
-        assert_eq!(
-            super::work_argv("task-1a2b", carried.as_deref(), None, false),
-            [
-                "tasks",
-                "work",
-                "task-1a2b",
-                "--unattended",
-                "--resume",
-                "s-recorded"
-            ]
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     /// A task id reaches a command line and a marker's file name: one
     /// ordinary segment, and nothing a parser reads as a flag.
     #[test]
@@ -1507,6 +1451,100 @@ mod tests {
                     assert_eq!(status, axum::http::StatusCode::BAD_REQUEST, "{bad:?}");
                 }
                 assert!(!argv.exists(), "a refused request still ran something");
+            })
+            .await;
+    }
+
+    async fn work_in(
+        state: super::super::WebState,
+        task: &str,
+    ) -> (axum::http::StatusCode, String) {
+        let response = super::task_work(
+            axum::extract::State(state),
+            axum::Json(super::TaskWorkBody {
+                task: task.into(),
+                note: None,
+            }),
+        )
+        .await;
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (status, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// A transcript on disk is not a conversation to carry on. The board
+    /// names one after every run, and `--resume` opens with the hand-over's
+    /// words — false over a finished run's transcript — so a task nobody has
+    /// open gets a fresh run from the record.
+    #[tokio::test]
+    async fn a_transcript_nobody_has_open_is_not_carried_on() {
+        let _home = crate::testenv::HomeGuard::new("task-work-fresh");
+        let dir = mecha_core::session::Session::default_dir().unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("s-earlier-run.jsonl"), "{}\n").unwrap();
+        let board = r#"{"today":"2026-01-05","items":[{"id":"task-1a2b3c4d","name":"Book the room","status":"next","session":"s-earlier-run"}]}"#;
+        let (fake, argv) = stand_in(Some(board));
+        super::super::review::JSON_CHILD_EXE
+            .scope(fake, async {
+                let (status, _) = work("task-1a2b3c4d").await;
+                assert_eq!(status, axum::http::StatusCode::CONFLICT);
+                assert_eq!(
+                    std::fs::read_to_string(&argv).unwrap(),
+                    "tasks\nwork\ntask-1a2b3c4d\n--unattended\n"
+                );
+            })
+            .await;
+    }
+
+    /// A conversation the owner has open is the one the run carries on —
+    /// under the task's key, or under another key as the session the board
+    /// names — and this process gives it up first.
+    #[tokio::test]
+    async fn a_conversation_open_in_the_chat_is_carried_on() {
+        for (key, on_the_board) in [("t-1a2b3c4d", false), ("chat-from-drawer", true)] {
+            let chat = super::super::chat::test_chat();
+            let session = super::super::chat::test_open_session(&chat, key).await;
+            let mut state = super::super::tests::test_state();
+            state.chat = Some(std::sync::Arc::clone(&chat));
+            let named = if on_the_board {
+                format!("\"{session}\"")
+            } else {
+                "null".to_string()
+            };
+            let board = format!(
+                r#"{{"today":"2026-01-05","items":[{{"id":"task-1a2b3c4d","name":"Book the room","status":"next","session":{named}}}]}}"#
+            );
+            let (fake, argv) = stand_in(Some(&board));
+            super::super::review::JSON_CHILD_EXE
+                .scope(fake, async {
+                    let (status, _) = work_in(state.clone(), "task-1a2b3c4d").await;
+                    assert_eq!(status, axum::http::StatusCode::CONFLICT, "{key}");
+                    assert_eq!(
+                        std::fs::read_to_string(&argv).unwrap(),
+                        format!("tasks\nwork\ntask-1a2b3c4d\n--unattended\n--resume\n{session}\n"),
+                        "{key}"
+                    );
+                    assert!(!super::super::chat::test_holds(&chat, key).await, "{key}");
+                })
+                .await;
+        }
+    }
+
+    /// A board cut short does not say a task is absent: nothing is started,
+    /// and the answer is not "no such task".
+    #[tokio::test]
+    async fn run_in_background_does_not_read_a_truncated_board_as_no_such_task() {
+        let board = r#"{"today":"2026-01-05","truncated":true,"items":[{"id":"task-0000aaaa","name":"Another","status":"next"}]}"#;
+        let (fake, argv) = stand_in(Some(board));
+        super::super::review::JSON_CHILD_EXE
+            .scope(fake, async {
+                let (status, said) = work("task-1a2b3c4d").await;
+                assert_eq!(status, axum::http::StatusCode::BAD_GATEWAY);
+                assert!(said.contains("truncated"), "{said}");
+                assert!(!said.contains("no such task"), "{said}");
+                assert!(!argv.exists(), "a run was started on a guess");
             })
             .await;
     }

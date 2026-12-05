@@ -562,19 +562,24 @@ starts a run nobody watches, and a chat request becomes a job.
 conversation (D2) and stays the first button. `POST /api/tasks/work`, which
 has existed since the board's phase 4 and which the web had never called.
 
-- **One task, one conversation.** A task that has a conversation is carried
-  on in it; a task that has none starts one. The record decides, never
-  whether this process happens to hold the chat: the endpoint reads the
-  board, and the run continues the session the row names when its
-  transcript is still here (`tasks work --resume`), the one held under the
-  task's key when the row names none, and otherwise starts fresh from the
-  record as `mecha tasks work` does in a terminal. Every copy of that
-  conversation this process holds is released first, as the chat's own *let
-  it carry on without me* releases its one — by the task's key and by
-  session id, since `#chat/<id>` resumes the same transcript under another
-  key. A fresh run beside a conversation still held here would leave two
-  transcripts for one task and *ask mecha* opening the stale one; a
-  continued one would leave two writers on one.
+- **A conversation the owner has open is carried on; anything else is a
+  fresh run.** `tasks work --resume` continues a transcript *and* opens
+  with the hand-over's words — the owner has handed this over and left,
+  carry on from what you both agreed above. Those are true of a
+  conversation this process holds: there the card's tap is the chat's own
+  *let it carry on without me*, made from the board, and it is the only
+  hand-off a task conversation reopened from the drawer has (its page has
+  no task header). They are false of a transcript that is merely on disk:
+  the board names one after every run, and a finished run's has no owner in
+  it. So a task nobody has open starts a new conversation seeded from the
+  record, as `mecha tasks work` does in a terminal, and the board's link
+  moves to it. Every copy this process holds is released first — by the
+  task's key and by session id, since `#chat/<id>` resumes the same
+  transcript under another key. A fresh run beside a conversation still
+  held here would leave two transcripts for one task and *ask mecha*
+  opening the stale one; a continued one would leave two writers on one.
+  (Carrying on a transcript nobody has open would need a third opening
+  prompt in `tasks work`, built from the record; not built.)
 - **The tap is answered with what happened, not with "handed over".** A
   detached child's output went nowhere, so a run that refused at once (the
   model busy with other background runs, no outbox route, a
@@ -625,14 +630,15 @@ it as the description.
   shorter") does not stand alone; the prefilled form says so above the
   prompt.
 - **The draft is held in the page's memory** for the one navigation
-  (`job-draft.js`), never in the URL — a prompt is not a thing to leave in
+  (`job-handoff.js`), never in the URL — a prompt is not a thing to leave in
   history — and never in device storage (the page stores nothing).
 - **Not in an incognito chat**, whose words are kept nowhere; not on a
   turn the harness opened (a follow-up's wake); and not in a task's
   conversation, whose opening turn is the harness's brief and whose
-  hand-off is *let it carry on without me* — however it was opened: the
-  server says so (`task_chat`), because the `task` record is absent from
-  one reopened from the drawer or after a restart. A line typed at a run to steer
+  hand-off is *let it carry on without me*, or the card's *run in
+  background*. That holds however it was opened: the server says which
+  chats are a task's (`task_chat`), because the `task` record is absent
+  from one reopened from the drawer or after a restart. A line typed at a run to steer
   it is not the request — `queued` while it is live, `steered` as the
   transcript reads it back: the request is the message that opened the turn.
 

@@ -5550,9 +5550,11 @@ about the owner, not about the run, which is why the button is worded as
 leaving rather than as launching.
 
 **The card's *run in background* is that crossing started from the board, and
-a detached start answers with what happened.** One task, one conversation:
-`board::task_work` carries on the session the board row names (failing that,
-the one held under the task's key) and first releases every copy this process
+a detached start answers with what happened.** `board::task_work` carries on
+a conversation the owner has open in the chat and starts a fresh run for
+anything else: `--resume` opens with the hand-over's words, which are false
+over a transcript that is merely on disk, and the board names one after every
+run. It first releases every copy this process
 holds (`chat::release_for_task_run`) — by the task's key *and* by session id,
 because `#chat/<id>` after a restart resumes the same transcript under another
 key, and a copy left here would be a second writer. `mail::spawn_announced`

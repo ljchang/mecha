@@ -2562,8 +2562,9 @@ fn release_locked(
     Some(id)
 }
 
-/// Give up every copy this process holds of a task's conversation, so the
-/// detached run about to continue it is its only writer.
+/// Give up every copy this process holds of a task's conversation, and name
+/// the one the owner had open — the conversation a run started from the
+/// card carries on, as its only writer.
 ///
 /// **By the task's key and by the session the board names**, because one
 /// conversation can sit in the map under either: *ask mecha* holds it under
@@ -2573,9 +2574,11 @@ fn release_locked(
 /// a transcript a child is writing.
 ///
 /// All or none: every copy is asked whether it is busy before any is
-/// dropped. Answers with the session held under the task's own key, when
-/// there was one — the conversation to carry on when the board names none.
-/// A process with no chat agent holds nothing.
+/// dropped. Answers with the session that was open: the one under the
+/// task's own key, else the recorded one where a copy of it was held.
+/// `None` is "nothing was open here" — which is what makes the run a fresh
+/// one, never a transcript on disk. A process with no chat agent holds
+/// nothing.
 pub(super) async fn release_for_task_run(
     state: &super::WebState,
     task_id: &str,
@@ -2595,14 +2598,16 @@ pub(super) async fn release_for_task_run(
     if let Some(why) = keys.iter().find_map(|k| held_busy(&chat, &sessions, k)) {
         anyhow::bail!("its conversation is open in the chat, and {why}, then run it");
     }
-    let mut planned = None;
+    let (mut under_its_key, mut by_record) = (None, None);
     for key in &keys {
         let id = release_locked(&chat, &mut sessions, key);
         if *key == own {
-            planned = id;
+            under_its_key = id;
+        } else {
+            by_record = id;
         }
     }
-    Ok(planned)
+    Ok(under_its_key.or(by_record))
 }
 
 /// A task's conversation key: stable, so tapping twice reaches one
@@ -11840,13 +11845,13 @@ mod task_run_release_tests {
         let recorded = open(&chat, "resumed").await;
         open(&chat, "elsewhere").await;
         let state = state_holding(&chat);
-        // Not held under the task's key, so there is no planned session to
-        // name: the caller already has the board's.
+        // Open here under another key: it is still the conversation the
+        // owner had open, and so the one a run carries on.
         assert_eq!(
             release_for_task_run(&state, TASK, Some(&recorded))
                 .await
                 .unwrap(),
-            None
+            Some(recorded)
         );
         assert_eq!(held(&chat).await, ["elsewhere"]);
     }
