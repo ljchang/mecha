@@ -1395,7 +1395,8 @@ mod tests {
         std::fs::write(
             &fake,
             format!(
-                "#!/bin/sh\nif [ \"$2\" = list ]; then {list}; fi\n\
+                "#!/bin/sh\nif [ \"$1\" = --ready ]; then exit 0; fi\n\
+                 if [ \"$2\" = list ]; then {list}; fi\n\
                  printf '%s\\n' \"$@\" > '{}'\n\
                  echo 'working it out' >&2\n\
                  echo 'mecha: the model is busy with 1 background run(s)' >&2\nexit 1\n",
@@ -1404,6 +1405,23 @@ mod tests {
         )
         .unwrap();
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700)).unwrap();
+        // `ExecutableFileBusy` is a file just written whose descriptor
+        // another thread's fork still holds, for the instant before its own
+        // exec. The doors under test run this through production code,
+        // which does not retry, so the wait is here: once it has run, no
+        // writer is left (CI on #945 answered 502 for a board that was
+        // never read).
+        let mut tries = 0;
+        loop {
+            match std::process::Command::new(&fake).arg("--ready").status() {
+                Ok(_) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 20 => {
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(e) => panic!("the stand-in could not be run: {e}"),
+            }
+        }
         (fake, argv)
     }
 
