@@ -109,7 +109,7 @@ enforced by the merge, not asked for in a comment. See
 | `output_price_per_mtok` | float | unset | Output price per million tokens. |
 | `temperature` | float | unset | Sampling temperature, sent verbatim by backends that accept one. Rejected on `anthropic`. |
 | `seed` | integer | unset | Sampling seed for repeatable draws. Rejected on `anthropic`. |
-| `reasoning_effort` | string | unset | The thinking level a llama-server's chat template reads, sent as `chat_template_kwargs.reasoning_effort` on every request. In the template's own words (see below). Only on a `local` provider with a `base_url` that names a `model`. |
+| `reasoning_effort` | string | unset | The thinking level a llama-server's chat template reads, sent as `chat_template_kwargs.reasoning_effort` on every request. In the template's own words (see below). Only on a `local` provider with a `base_url` that names a `model`, and sent only on requests for that model. |
 | `context_window` | integer | unset | Context available to one request; for llama-server, the per-slot window. |
 | `vision` | bool | inferred from provider kind | Defaults to enabled for `anthropic`, disabled for `openai`, `local`, and `openai-compatible`. Enable only when the endpoint and model accept images. |
 | `max_retries` | integer | `3` | Retries per request on transient failures (429, 5xx, transport). `0` disables. |

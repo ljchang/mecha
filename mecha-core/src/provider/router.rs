@@ -282,13 +282,40 @@ struct Snapshot {
     /// What each model-less local entry's server serves, by normalised base:
     /// the name its requests carry (see [`unnamed_model`]).
     unnamed: Vec<(String, String)>,
+    /// Each listed model's preset level, by normalised base: what
+    /// [`preset_level`] answers.
+    levels: Vec<Level>,
 }
+
+/// A model's preset `reasoning-effort` on one router: normalised base, model
+/// id, the level.
+pub type Level = (String, String, String);
 
 static SNAPSHOT: RwLock<Snapshot> = RwLock::new(Snapshot {
     seen: Vec::new(),
     follows: false,
     unnamed: Vec::new(),
+    levels: Vec::new(),
 });
+
+/// The level `model`'s preset gives its template on the router at
+/// `base_url`, as this process last read the router's `/models`. `None` when
+/// the preset names none, or when this process did not read that router (only
+/// the routers an entry follows are read) — so a record built from it says
+/// what a run was given where that is known, and nothing where it is not.
+pub fn preset_level(base_url: &str, model: &str) -> Option<String> {
+    let s = SNAPSHOT.read().ok()?;
+    level_in(&s.levels, base_url, model)
+}
+
+/// The pure half of [`preset_level`].
+pub fn level_in(levels: &[Level], base_url: &str, model: &str) -> Option<String> {
+    let b = base(base_url);
+    levels
+        .iter()
+        .find(|(lb, m, _)| *lb == b && m == model)
+        .map(|(_, _, l)| l.clone())
+}
 
 /// The servers asked what they serve: every entry that [`asks_its_server`]
 /// and that the owner configured — or that is the default provider, which a
@@ -510,6 +537,7 @@ pub async fn observe_all_for(
 ) -> (Vec<String>, Vec<Seen>, Vec<Named>) {
     let mut seen = Vec::new();
     let mut unreadable = Vec::new();
+    let mut levels: Vec<Level> = Vec::new();
     for b in followed_bases(cfg) {
         // Silence is kept for "no router here" (not a router, or nothing
         // listening). A router that *said* it is one and then gave no list
@@ -540,6 +568,11 @@ pub async fn observe_all_for(
                 ));
                 continue;
             }
+            // Every listed model's level, resident or not: a run may name one
+            // that is not loaded yet, and its first request loads it.
+            levels.extend(list.iter().filter_map(|m| {
+                preset_reasoning_effort(m).map(|l| (b.clone(), m.id.clone(), l.to_string()))
+            }));
             let resident = resident(&list).map(str::to_string);
             if resident.is_none() && list.iter().filter(|m| m.is_resident()).count() > 1 {
                 unreadable.push(format!(
@@ -611,6 +644,7 @@ pub async fn observe_all_for(
             seen: seen.clone(),
             follows,
             unnamed: unnamed.clone(),
+            levels,
         };
     }
     (warnings, seen, unnamed)
@@ -1435,6 +1469,28 @@ mod tests {
         // A preset that leaves it to the server's default disagrees with 0.6.
         let w = sampling_mismatches(&c, b, &m(&["--ctx-size", "32768"]));
         assert!(w[0].contains("llama-server's default"), "{w:?}");
+    }
+
+    #[test]
+    fn a_preset_level_is_found_by_base_and_model() {
+        let levels = vec![(
+            "http://127.0.0.1:8080".to_string(),
+            "inkling-2-mini".to_string(),
+            "low".to_string(),
+        )];
+        assert_eq!(
+            level_in(&levels, "http://127.0.0.1:8080/v1", "inkling-2-mini").as_deref(),
+            Some("low"),
+            "the base is normalised"
+        );
+        assert_eq!(
+            level_in(&levels, "http://127.0.0.1:8080", "qwen4-35b-a3b"),
+            None
+        );
+        assert_eq!(
+            level_in(&levels, "http://127.0.0.1:9090", "inkling-2-mini"),
+            None
+        );
     }
 
     /// The effort is held to both-name-one: a preset with a level is the

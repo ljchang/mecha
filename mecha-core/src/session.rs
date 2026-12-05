@@ -732,12 +732,16 @@ pub struct RunConfig {
     /// them. Unset means the server chose, and the run is not repeatable.
     pub temperature: Option<f64>,
     pub seed: Option<u64>,
-    /// The provider's `reasoning_effort` actually sent, in its template's
-    /// words. It shapes the request as hard as the sampler (on Inkling, `low`
-    /// halved code mode's wall time and shortened persona replies about
-    /// fourfold), so a replay restores it beside `temperature` and `seed`
-    /// (review of #921). Absent on the wire when unset, so a record written
-    /// by this build is byte for byte an older one's.
+    /// The thinking level the run's template was given, in its words: the
+    /// provider's `reasoning_effort` when it was sent (only to the model the
+    /// entry names), else the level the model's router preset names, as this
+    /// process read it (`router::preset_level`; review of #941). It shapes
+    /// the request as hard as the sampler (on Inkling, `low` halved code
+    /// mode's wall time and shortened persona replies about fourfold), so a
+    /// replay restores it beside `temperature` and `seed` (review of #921).
+    /// Unset is the template's default, or a router this process did not
+    /// read. Absent on the wire when unset, so a record written by this build
+    /// is byte for byte an older one's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<String>,
     pub thinking: bool,
@@ -995,6 +999,26 @@ impl Default for RunConfig {
     }
 }
 
+/// [`RunConfig::reasoning_effort`]: the entry's word when this run sent it,
+/// which is only when the run's model is the one the entry names (trimmed, as
+/// `OpenAiCompatible::from_config` stores it); else what `preset` says the
+/// model's router preset gives it. `preset` is `router::preset_level`, a
+/// parameter so a test need not write the process's snapshot.
+pub(crate) fn recorded_level(
+    config: &Config,
+    provider: &str,
+    model: &str,
+    preset: impl Fn(&str, &str) -> Option<String>,
+) -> Option<String> {
+    let p = config.providers.get(provider)?;
+    let sent = p
+        .reasoning_effort
+        .as_deref()
+        .filter(|_| p.model.as_deref() == Some(model))
+        .map(|e| e.trim().to_string());
+    sent.or_else(|| p.base_url.as_deref().and_then(|b| preset(b, model)))
+}
+
 impl RunConfig {
     /// Read it off the built agent rather than off the config file, so what is
     /// recorded is what is actually being sent — flags, layered TOML and
@@ -1053,12 +1077,12 @@ impl RunConfig {
             effort: cfg.effort,
             temperature: config.providers.get(provider).and_then(|p| p.temperature),
             seed: config.providers.get(provider).and_then(|p| p.seed),
-            // Trimmed as `OpenAiCompatible::from_config` sends it.
-            reasoning_effort: config
-                .providers
-                .get(provider)
-                .and_then(|p| p.reasoning_effort.as_deref())
-                .map(|e| e.trim().to_string()),
+            reasoning_effort: recorded_level(
+                config,
+                provider,
+                agent.model(),
+                crate::provider::router::preset_level,
+            ),
             thinking: cfg.thinking,
             cache_prompt: cfg.cache_prompt,
             max_tokens: cfg.max_tokens,
@@ -4609,6 +4633,59 @@ mod tests {
     /// The reasoning effort a run sent is on its record, and absent when
     /// unset, so a record from a provider without one is byte for byte what
     /// it was (review of #921).
+    #[test]
+    fn the_recorded_level_is_the_one_the_template_was_given() {
+        use crate::config::ProviderConfig;
+        let mut config = Config::default();
+        config.providers.insert(
+            "inkling".into(),
+            ProviderConfig {
+                kind: "local".into(),
+                base_url: Some("http://127.0.0.1:8080".into()),
+                model: Some("inkling-2-mini".into()),
+                reasoning_effort: Some(" low ".into()),
+                ..Default::default()
+            },
+        );
+        config.providers.insert(
+            "local".into(),
+            ProviderConfig {
+                kind: "local".into(),
+                base_url: Some("http://127.0.0.1:8080".into()),
+                model: Some("qwen3.6-35b-a3b".into()),
+                ..Default::default()
+            },
+        );
+        let presets = |b: &str, m: &str| {
+            (b == "http://127.0.0.1:8080" && m == "inkling-2-mini").then(|| "medium".to_string())
+        };
+        let none = |_: &str, _: &str| None;
+        // The entry's own model: its word was sent, trimmed.
+        assert_eq!(
+            recorded_level(&config, "inkling", "inkling-2-mini", none).as_deref(),
+            Some("low")
+        );
+        // `--model` elsewhere: the word was not sent, so it is not recorded
+        // (review of #941, where a probe then sent it to that model).
+        assert_eq!(
+            recorded_level(&config, "inkling", "qwen4-35b-a3b", none),
+            None
+        );
+        // An entry with no word: the preset's level is what the template got.
+        assert_eq!(
+            recorded_level(&config, "local", "inkling-2-mini", presets).as_deref(),
+            Some("medium")
+        );
+        assert_eq!(
+            recorded_level(&config, "local", "qwen3.6-35b-a3b", presets),
+            None
+        );
+        assert_eq!(
+            recorded_level(&config, "nobody", "inkling-2-mini", presets),
+            None
+        );
+    }
+
     #[test]
     fn a_runs_reasoning_effort_is_recorded_only_when_sent() {
         let wire = serde_json::to_string(&RunConfig::default()).unwrap();
