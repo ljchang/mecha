@@ -181,8 +181,20 @@ pub struct Entry {
 macro_rules! qwen_sampling {
     () => {
         concat!(
+            qwen_sampling_core!(),
+            "\nreasoning-budget = 4096\nreasoning-preserve = true"
+        )
+    };
+}
+
+/// The sampling lines alone, for a Qwen whose template has its own way to
+/// end thinking (Qwen4's `reasoning_effort`): `qwen_sampling!` is built from
+/// it, so the two cannot drift apart.
+macro_rules! qwen_sampling_core {
+    () => {
+        concat!(
             "top-p = 0.95\ntop-k = 20\nmin-p = 0.0\npresence-penalty = 0.0\n",
-            "repeat-penalty = 1.0\nreasoning-budget = 4096\nreasoning-preserve = true"
+            "repeat-penalty = 1.0"
         )
     };
 }
@@ -572,8 +584,8 @@ pub const CATALOG: &[Entry] = &[
             "n-gpu-layers-draft = 999",
             "spec-draft-n-max = 2",
             "temp = 1.0",
-            "top-p = 0.95\ntop-k = 20\nmin-p = 0.0\npresence-penalty = 0.0",
-            "repeat-penalty = 1.0\nreasoning-preserve = true",
+            qwen_sampling_core!(),
+            "reasoning-preserve = true",
         ],
         temperature: Some(1.0),
         // Measured on the GB10 (2026-12-05), its own preset's arguments, the
@@ -1209,6 +1221,9 @@ mod tests {
     }
 
     /// `name-0000N-of-0000M.gguf`, llama.cpp's split naming, as (stem, N, M).
+    /// Keyed on `.gguf`: a split file pinned under another suffix (Inkling's
+    /// `.gguf_file`) is not recognised, so an entry like that which pinned
+    /// no shards would pass the check below without being checked.
     fn split_part(path: &str) -> Option<(&str, u32, u32)> {
         let rest = path.strip_suffix(".gguf")?;
         let (rest, of) = rest.rsplit_once("-of-")?;

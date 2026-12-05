@@ -139,7 +139,7 @@ on the first run) read them against the server.
   is a plain GGUF the pinned llama.cpp loads; an entry's draft lines were
   checked on Metal and on the GB10's CUDA before it was added (§4). The
   floor is `Entry::min_engine_build`, for an entry newer than an engine
-  mecha has shipped (`inkling-2-mini`, b12611). `add` asks the router's
+  mecha has shipped (`inkling-2-mini`, b12611; `qwen4-35b-a3b`, b12977). `add` asks the router's
   engine its `--version` before anything is fetched
   (`catalog::engine_refusal`) and refuses an older build, or one whose
   build it cannot read.

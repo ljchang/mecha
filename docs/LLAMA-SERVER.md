@@ -461,7 +461,8 @@ machine from starting is one people turn off.
   that sends *no* template kwargs has no dependency on the model's template and
   survives a model swap.
 - **`reasoning_effort` is each template's own vocabulary.** Read from the
-  embedded templates of every GGUF the router served on 2026-11-23:
+  embedded templates of every GGUF the router served on 2026-11-23, and
+  Qwen4's on 2026-12-05:
 
   | template | reads it | accepts | default |
   |---|---|---|---|
@@ -471,10 +472,17 @@ machine from starting is one people turn off.
   | Qwen3.6-35B (both), Gemma 4 | no | ignored | — |
 
   Qwen4's template also raises on a **conflicting pair**: `enable_thinking`
-  false with any effort but `off`, or true with `off`. mecha sends
-  `enable_thinking` only when a caller asks (the voice director asks for
-  false), so a Qwen4 provider that names an effort other than `off` turns
-  every directed request into a 500. The catalog entry names none.
+  false with any effort but `off`, or true with `off`. Both halves bite,
+  because two sides send `enable_thinking`:
+  - **llama-server adds `enable_thinking: true` itself** to a request that
+    names none. So a provider whose effort is `off` turns every ordinary
+    request into a 500, as measured on b12977 on 2026-12-05.
+  - **mecha sends it only when a caller asks**, and the voice director asks
+    for false. So a provider whose effort is anything but `off` turns every
+    directed request into a 500.
+
+  No effort works for both, so a Qwen4 provider names none, as the catalog
+  entry does. To turn thinking off, send `enable_thinking: false` alone.
 
   So mecha never translates `[agent] effort` into it: `max` would raise on
   every Qwen3.8 request. A provider names the template's word itself
