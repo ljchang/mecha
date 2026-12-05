@@ -374,6 +374,32 @@ fn unnamed_bases(cfg: &Config, line: CommandLine<'_>) -> Vec<String> {
 /// what is said and what is sent cannot disagree (review of #637):
 /// `kind = "local"`, on this machine, naming no model. Which of these are
 /// actually *asked* is [`unnamed_bases`]'; one that was not reads no name.
+/// The loopback base of the entry this run takes (the default, or the one
+/// `--provider` names) when that entry names its model and does not follow:
+/// neither [`followed_bases`] nor [`unnamed_bases`] asks it, so without this
+/// its preset levels would go unread and a validation receipt would key at
+/// the template's default (review of #941). Only that entry's base, which
+/// the run reaches anyway, never every entry's: an on-demand server such as
+/// `:8081` would cold-start on every command.
+fn run_bases(cfg: &Config, line: CommandLine<'_>) -> Vec<String> {
+    let mut bases: Vec<String> = cfg
+        .providers
+        .iter()
+        .filter(|(name, p)| {
+            (**name == cfg.default_provider || line.provider == Some(name.as_str()))
+                && p.kind == "local"
+                && p.model.is_some()
+                && !follows_here(p)
+        })
+        .filter_map(|(_, p)| p.base_url.as_deref())
+        .filter(|b| is_loopback(b))
+        .map(base)
+        .collect();
+    bases.sort();
+    bases.dedup();
+    bases
+}
+
 pub fn asks_its_server(p: &ProviderConfig) -> bool {
     p.kind == "local" && p.model.is_none() && p.base_url.as_deref().is_some_and(is_loopback)
 }
@@ -701,6 +727,30 @@ pub async fn observe_all_for(
     for b in found.asked {
         if !asked.contains(&b) {
             asked.push(b);
+        }
+    }
+    // The run's own entry, where it names its model and follows nothing:
+    // read for its levels only, once per base ([`run_bases`]).
+    for b in run_bases(cfg, line) {
+        if asked.contains(&b) {
+            continue;
+        }
+        asked.push(b.clone());
+        match is_router(&b).await {
+            Some(true) => {
+                let list = match client(Duration::from_secs(2)) {
+                    Some(http) => list_on(&http, &b).await,
+                    None => None,
+                };
+                if let Some(list) = list.filter(|l| readable(l)) {
+                    levels.extend(levels_of(&b, &list));
+                    read.push(b);
+                }
+            }
+            // A plain llama-server: no presets (the assumption
+            // `observe_unnamed` states).
+            Some(false) => read.push(b),
+            None => {}
         }
     }
     if !line.model {
@@ -1809,6 +1859,64 @@ mod tests {
         assert_eq!(name_for(&[m("a", "unloaded")]), Some("a"));
         assert_eq!(name_for(&[m("a", "unloaded"), m("b", "unloaded")]), None);
         assert_eq!(name_for(&[]), None);
+    }
+
+    /// The run's own entry, naming its model and following nothing, has its
+    /// router read too: the default, or the entry `--provider` names. An
+    /// entry the run does not take is never asked (review of #941).
+    #[tokio::test]
+    async fn the_run_s_own_named_entry_has_its_levels_read() {
+        let _turn = SNAPSHOT_TESTS.lock().await;
+        const LISTING: &str = r#"{"data":[{"id":"inkling-2-mini","status":{"value":"unloaded","args":["--reasoning-effort","low"]}}]}"#;
+        let named = |url: &str, other: &str| {
+            let mut c = Config {
+                default_provider: "inkling".into(),
+                ..Default::default()
+            };
+            c.providers
+                .insert("inkling".into(), entry("inkling-2-mini", url, false));
+            c.providers
+                .insert("elsewhere".into(), entry("small", other, false));
+            c
+        };
+        let (url, server) = stub(vec![
+            r#"{"role":"router","model_alias":"llama-server"}"#,
+            LISTING,
+        ])
+        .await;
+        observe(&named(&url, "http://127.0.0.1:9"), false).await;
+        tokio::time::timeout(Duration::from_secs(10), server)
+            .await
+            .expect("the router was asked")
+            .unwrap();
+        assert_eq!(levels_read(&url), Some(true), "the default's router");
+        assert_eq!(preset_level(&url, "inkling-2-mini").as_deref(), Some("low"));
+        assert_eq!(
+            levels_read("http://127.0.0.1:9"),
+            None,
+            "an entry the run does not take is not asked"
+        );
+
+        // Named by `--provider` instead of being the default.
+        let (url, server) = stub(vec![
+            r#"{"role":"router","model_alias":"llama-server"}"#,
+            LISTING,
+        ])
+        .await;
+        let mut c = named(&url, "http://127.0.0.1:9");
+        c.default_provider = "anthropic".into();
+        let line = CommandLine {
+            provider: Some("inkling"),
+            model: false,
+        };
+        observe_for(&c, false, line).await;
+        tokio::time::timeout(Duration::from_secs(10), server)
+            .await
+            .expect("the router was asked")
+            .unwrap();
+        assert_eq!(levels_read(&url), Some(true), "the entry --provider names");
+        assert_eq!(preset_level(&url, "inkling-2-mini").as_deref(), Some("low"));
+        observe(&hosted(), false).await;
     }
 
     /// A preset's level reaches the snapshot from either half of `observe`,
