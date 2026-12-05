@@ -578,8 +578,12 @@ pub const CATALOG: &[Entry] = &[
         // prompt (acceptance 0.40–0.70). The draft was measured on CUDA only,
         // never on Metal, though a Mac at 128 GB is offered this entry.
         //
-        // The template's `reasoning_effort` (`xhigh` `high` `low` `off`) can
-        // be named by no provider of this model without failing some request:
+        // The template's `reasoning_effort` (`xhigh` `high` `low` `off`) is
+        // never named here: llama-server merges a preset's level into every
+        // request, those that turn thinking off included, and the template
+        // raises on that pair. The provider entry names it instead (`xhigh`
+        // scored 40/40 on code mode against 36/40 at the default), since mecha
+        // leaves an entry's level off a request that turns thinking off:
         // docs/LLAMA-SERVER.md.
         lines: &[
             "image-min-tokens = 1024",

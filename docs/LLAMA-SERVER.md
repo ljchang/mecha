@@ -515,9 +515,9 @@ machine from starting is one people turn off.
   different model is resident, the run takes the sibling entry that names it,
   and that entry's own table. The one table whose word could reach any
   template is an entry that names no `model`, since it asks the router what is
-  loaded (`router::asks_its_server`). Inkling's `low` on Qwen4 raises on every
-  pass that turns thinking off, so mecha refuses `reasoning_effort` on such
-  an entry when a run builds it. Where both a preset and the entry naming
+  loaded (`router::asks_its_server`), and a word one template accepts another
+  rejects (`none` on Qwen4, `max` on Qwen3.8), so mecha refuses
+  `reasoning_effort` on such an entry when a run builds it. Where both a preset and the entry naming
   its model carry a level, they must agree: `router::sampling_mismatches`
   refuses the model otherwise, as it does a disagreeing temperature (R4).
 
