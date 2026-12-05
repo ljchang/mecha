@@ -461,13 +461,41 @@ machine from starting is one people turn off.
   that sends *no* template kwargs has no dependency on the model's template and
   survives a model swap.
 - **`reasoning_effort` is each template's own vocabulary.** Read from the
-  embedded templates of every GGUF the router served on 2026-11-23:
+  embedded templates of every GGUF the router served on 2026-11-23, and
+  Qwen4's on 2026-12-05:
 
   | template | reads it | accepts | default |
   |---|---|---|---|
   | Inkling 2 Mini (base and graft) | yes | `none` `minimal` `low` `medium` `high` `xhigh` `max` (or a float in [0, 0.99], which mecha cannot send: the field is a string, and a quoted number misses the named-level map) | 0.9 |
   | Qwen3.8-27B (all three) | yes | `low` `medium` `xhigh`; `high` becomes `xhigh`; anything else raises | `xhigh` |
+  | Qwen4-35B-A3B (2026-12-05) | yes, and `enable_thinking` beside it | `xhigh` `high` `low` `off`; anything else raises, `none` included | `high` |
   | Qwen3.6-35B (both), Gemma 4 | no | ignored | — |
+
+  Qwen4's template also raises on a **conflicting pair**: `enable_thinking`
+  false with any effort but `off`, or true with `off`. Both halves bite,
+  because two sides send `enable_thinking`:
+  - **llama-server adds `enable_thinking: true` itself** to a request that
+    names none. So a provider whose effort is `off` turns every ordinary
+    request into a 500, as measured on b12977 on 2026-12-05.
+  - **mecha sends it only when a caller asks, and many ask for false**:
+    every quarantined pass (`QuarantinedPass::no_thinking`, which covers
+    roles, the camera read, persona asks and edits, GitHub summaries and the
+    memory passes), the native memory passes, code mode's default, the voice
+    director and the engine gate's probe. So a provider whose effort is
+    anything but `off` fails each of those with a 500. That covers mail
+    triage, the front door, camera reads and every code-mode call, not just
+    one feature.
+
+  No effort works for both, so a Qwen4 provider names none, as the catalog
+  entry does. Watch for a table that follows the router
+  (`follow_loaded = true`): it sends its effort to whichever model is
+  loaded. A table carrying Qwen3.8's `xhigh` starts failing once the router
+  switches to Qwen4. To turn thinking off, send `enable_thinking: false` alone.
+  That shape, and a request with no kwargs at all, were measured to answer
+  on b12977 (2026-12-05). The template sets its `high` default only after
+  the conflict check, so a quarantined pass against this model is safe.
+  `--reasoning-budget` also ends this template's thinking cleanly: at 64
+  tokens it cut the reasoning short and the reply still finished.
 
   So mecha never translates `[agent] effort` into it: `max` would raise on
   every Qwen3.8 request. A provider names the template's word itself
