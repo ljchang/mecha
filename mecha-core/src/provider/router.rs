@@ -417,6 +417,20 @@ struct Unnamed {
     named: Vec<Named>,
     advice: Vec<String>,
     mismatches: Vec<String>,
+    /// The preset levels of the lists read here, and the bases they came
+    /// from: the snapshot's, from this side too (review of #941).
+    levels: Vec<Level>,
+    read: Vec<String>,
+}
+
+/// Every listed model's preset level on the router at `b`, resident or not:
+/// a run may name one that is not loaded yet, and its first request loads it.
+fn levels_of(b: &str, list: &[RouterModel]) -> Vec<Level> {
+    list.iter()
+        .filter_map(|m| {
+            preset_reasoning_effort(m).map(|l| (b.to_string(), m.id.clone(), l.to_string()))
+        })
+        .collect()
 }
 
 /// Ask each model-less entry's server what it serves.
@@ -424,6 +438,8 @@ async fn observe_unnamed(cfg: &Config, line: CommandLine<'_>) -> Unnamed {
     let mut named = Vec::new();
     let mut warnings = Vec::new();
     let mut mismatches = Vec::new();
+    let mut levels = Vec::new();
+    let mut read = Vec::new();
     for b in unnamed_bases(cfg, line) {
         match is_router(&b).await {
             Some(true) => {
@@ -433,6 +449,13 @@ async fn observe_unnamed(cfg: &Config, line: CommandLine<'_>) -> Unnamed {
                 let Some(list) = list_on(&http, &b).await else {
                     continue;
                 };
+                // A readable list is a read router, whatever this entry asks
+                // of it next: the default's router is read here even when no
+                // entry follows it (review of #941).
+                if readable(&list) {
+                    levels.extend(levels_of(&b, &list));
+                    read.push(b.clone());
+                }
                 // The followed routers' rule, on this side too: a list this
                 // cannot read supports no conclusion about what is resident,
                 // and naming its apparent resident could evict the owner's
@@ -495,6 +518,8 @@ async fn observe_unnamed(cfg: &Config, line: CommandLine<'_>) -> Unnamed {
         named,
         advice: warnings,
         mismatches,
+        levels,
+        read,
     }
 }
 
@@ -583,11 +608,7 @@ pub async fn observe_all_for(
                 ));
                 continue;
             }
-            // Every listed model's level, resident or not: a run may name one
-            // that is not loaded yet, and its first request loads it.
-            levels.extend(list.iter().filter_map(|m| {
-                preset_reasoning_effort(m).map(|l| (b.clone(), m.id.clone(), l.to_string()))
-            }));
+            levels.extend(levels_of(&b, &list));
             read.push(b.clone());
             let resident = resident(&list).map(str::to_string);
             if resident.is_none() && list.iter().filter(|m| m.is_resident()).count() > 1 {
@@ -640,6 +661,13 @@ pub async fn observe_all_for(
     let found = observe_unnamed(cfg, line).await;
     let unnamed = found.named;
     warnings.extend(found.mismatches);
+    // A base read on both sides is listed once; its levels are the same list's.
+    for b in found.read {
+        if !read.contains(&b) {
+            levels.extend(found.levels.iter().filter(|(lb, ..)| *lb == b).cloned());
+            read.push(b);
+        }
+    }
     if !line.model {
         warnings.extend(found.advice);
     }
@@ -1747,8 +1775,64 @@ mod tests {
         assert_eq!(name_for(&[]), None);
     }
 
-    /// The wiring: `observe` asks a model-less entry's server, and the
+    /// A preset's level reaches the snapshot from either half of `observe`,
+    /// off a listing shaped as b12977 renders it: an unloaded model's args
+    /// carry `--reasoning-effort low` (measured on a private router,
+    /// 2026-12-05). The model-less default's router is read even when no entry
+    /// follows it, so its levels are known and it is never "unread" (review of
+    /// #941); a router nothing asked stays unread.
+    #[tokio::test]
+    async fn a_preset_level_reaches_the_snapshot_from_either_half() {
+        let _turn = SNAPSHOT_TESTS.lock().await;
+        const LISTING: &str = r#"{"data":[{"id":"inkling-2-mini","status":{"value":"unloaded","args":["/x/llama-server","--host","127.0.0.1","--jinja","--port","0","--reasoning-effort","low","--alias","inkling-2-mini","--ctx-size","8192"]}},{"id":"qwen4-35b-a3b","status":{"value":"loaded","args":["/x/llama-server","--alias","qwen4-35b-a3b"]}}]}"#;
+        // Model-less, following nothing.
+        let (url, server) = stub(vec![
+            r#"{"role":"router","model_alias":"llama-server"}"#,
+            LISTING,
+        ])
+        .await;
+        let mut c = Config {
+            default_provider: "local".into(),
+            ..Default::default()
+        };
+        let mut e = entry("unused", &url, false);
+        e.model = None;
+        c.providers.insert("local".into(), e);
+        observe(&c, false).await;
+        server.await.unwrap();
+        assert!(levels_read(&url), "the default's router was read");
+        assert_eq!(preset_level(&url, "inkling-2-mini").as_deref(), Some("low"));
+        assert_eq!(
+            preset_level(&url, "qwen4-35b-a3b"),
+            None,
+            "read, and none named"
+        );
+        assert!(!levels_read("http://127.0.0.1:9"), "a router nothing asked");
+
+        // A followed router: `/props`, `/models`, then the resident's `/props`.
+        let (url, server) = stub(vec![
+            r#"{"role":"router","model_alias":"llama-server"}"#,
+            LISTING,
+            r#"{"role":"router","model_alias":"llama-server"}"#,
+            r#"{"model_alias":"qwen4-35b-a3b","total_slots":1}"#,
+        ])
+        .await;
+        let mut c = Config {
+            default_provider: "local".into(),
+            ..Default::default()
+        };
+        c.providers
+            .insert("local".into(), entry("qwen4-35b-a3b", &url, true));
+        observe(&c, true).await;
+        server.await.unwrap();
+        assert!(levels_read(&url));
+        assert_eq!(preset_level(&url, "inkling-2-mini").as_deref(), Some("low"));
+        observe(&hosted(), false).await;
+        assert!(!levels_read(&url), "a later snapshot replaces the levels");
+    }
+
     /// provider built from that entry names what it serves — never
+    /// The wiring: `observe` asks a model-less entry's server, and the
     /// `gpt-4o-mini` (the known limitation of #627). A router with one model
     /// listed and nothing loaded, then a plain llama-server.
     #[tokio::test]

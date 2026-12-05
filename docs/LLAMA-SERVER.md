@@ -502,7 +502,9 @@ machine from starting is one people turn off.
   and a request's own `reasoning_effort` overrides it. A word on a provider
   table reaches only the model that table names: a request the entry sends to
   another model (`--model`, a subagent profile's model, a persona binding)
-  carries no effort, and that model's preset governs. A following default
+  carries no effort, and that model's preset governs. On a single-model
+  server, which ignores the request's `model`, such a request goes without
+  the entry's word too: harmless, and the server's own default applies. A following default
   (`follow_loaded = true`) never carries its word to another model: when a
   different model is resident, the run takes the sibling entry that names it,
   and that entry's own table. The one table whose word could reach any

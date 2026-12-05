@@ -217,12 +217,15 @@ impl OpenAiCompatible {
         }
         // The provider's own word for its template (`ProviderConfig::
         // reasoning_effort`), the same on every request. `from_config`
-        // refused it anywhere but a llama-server, and the gate here is the
-        // one `reasoning_budget_tokens` below has, so the two llama.cpp-only
-        // fields read alike. Only to the model the entry names: `--model`, a
-        // subagent profile or a persona binding can send this provider's
-        // requests to another model, whose template may raise on the word
-        // (review of #941). There the model's own preset governs.
+        // refused it anywhere but a llama-server, and only to the model the
+        // entry names: `--model`, a subagent profile or a persona binding can
+        // send this provider's requests to another model, whose template may
+        // raise on the word (review of #941). There the model's own preset
+        // governs. Narrower than `reasoning_budget_tokens` below, which any
+        // template with thinking tags reads and none raises on. On a
+        // single-model server, which serves one template whatever the
+        // request names, this drops a word that would have been harmless:
+        // the conservative direction.
         if let (Some(effort), true) = (
             &self.reasoning_effort,
             self.llama_server && req.model == self.default_model,
