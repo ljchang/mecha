@@ -484,14 +484,17 @@ impl<'a> Continue<'a> {
     /// owner was in it. The board's name is the store's own string and
     /// reaches a command line here, so one a parser could read as a flag,
     /// or that is not a single path segment, continues nothing. `open` is
-    /// not checked: it is the id of a live session this process held, off
-    /// that session and not off the board.
+    /// not checked for shape: it is the id of a live session this process
+    /// held, off that session and not off the board.
     ///
     /// **This checks the name's shape, never whose conversation it is.**
     /// The board's `session` is a field a model can write
-    /// (`kg_task_update`), and until the pick-up it reached no command
-    /// line. Whether the transcript it names is this task's is asked where
-    /// the transcript is opened, by the child: `tasks::can_pick_up`, which
+    /// (`kg_task_update`). Whose it is is asked on each arm where the
+    /// conversation is in hand, by one predicate
+    /// (`tasks::recorded_as_this_tasks`): `open` is the copy under the
+    /// task's own key, or one the board named whose own record says it is
+    /// this task's (`chat::release_for_task_run`); `named` is asked by the
+    /// child where the transcript is opened (`tasks::can_pick_up`), which
     /// starts a new conversation over one that is not.
     fn of(open: Option<&'a str>, named: Option<&'a str>) -> Self {
         match (open, named) {
@@ -1680,8 +1683,11 @@ mod tests {
     }
 
     /// The board's `session` is a field a model can write. An open chat it
-    /// names that is not this task's is neither given up nor handed to the
-    /// run: the run starts from the record, and the chat is still held.
+    /// names that is not this task's is neither given up nor handed over:
+    /// the chat is still held, and its name goes to the child only as a
+    /// pick-up, where `tasks::can_pick_up` asks the same question of the
+    /// transcript and starts a new conversation
+    /// (`tasks::tests::only_this_tasks_own_conversation_is_picked_up`).
     #[tokio::test]
     async fn an_open_chat_the_board_names_that_is_not_this_tasks_is_left_alone() {
         let chat = super::super::chat::test_chat();
@@ -1698,7 +1704,10 @@ mod tests {
                 assert_eq!(status, axum::http::StatusCode::CONFLICT);
                 assert_eq!(
                     std::fs::read_to_string(&argv).unwrap(),
-                    "tasks\nwork\ntask-1a2b3c4d\n--unattended\n"
+                    format!(
+                        "tasks\nwork\ntask-1a2b3c4d\n--unattended\n--resume\n{session}\n--pick-up\n"
+                    ),
+                    "never the hand-over's bare --resume"
                 );
                 assert!(super::super::chat::test_holds(&chat, "the-owners-chat").await);
             })
