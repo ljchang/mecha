@@ -165,6 +165,15 @@ pub struct Follower {
     /// each is logged once per occurrence — forgotten when its condition
     /// clears (`observe`) — not once per message.
     warned: Mutex<HashSet<String>>,
+    /// Where a run's hold is written: the mecha home's store when `None`
+    /// (`Holds::open_default`), and a directory of its own for a test's fixed
+    /// binding. Read from `MECHA_HOME` at each turn, a test's holds landed in
+    /// whichever home another test had moved it to, and that test's cleanup
+    /// deleted the directory between the hold's `create_dir` and its write:
+    /// "No such file or directory" from a persona call test on macOS CI
+    /// (#939, 2026-12-05). Outside a moved home they landed in the
+    /// developer's own `~/.mecha/holds`, where a real switch waits on them.
+    holds_dir: Option<PathBuf>,
 }
 
 impl Follower {
@@ -199,6 +208,7 @@ impl Follower {
             rebuilding: tokio::sync::Mutex::new(()),
             generations,
             warned,
+            holds_dir: None,
         })
     }
 
@@ -244,14 +254,18 @@ impl Follower {
         on_wait: impl FnMut(&mecha_core::hold::Switch),
     ) -> Result<(Option<mecha_core::hold::Held>, Arc<Bound>)> {
         let held = match self.router_base() {
-            Some(base) => Some(
-                mecha_core::hold::Holds::open_default()?
-                    .hold_when_clear(&base, what, on_wait)
-                    .await?,
-            ),
+            Some(base) => Some(self.holds()?.hold_when_clear(&base, what, on_wait).await?),
             None => None,
         };
         Ok((held, self.follow().await?))
+    }
+
+    /// The hold store this surface's runs write to (`holds_dir`).
+    fn holds(&self) -> Result<mecha_core::hold::Holds> {
+        match &self.holds_dir {
+            Some(dir) => Ok(mecha_core::hold::Holds::new(dir.clone())),
+            None => mecha_core::hold::Holds::open_default(),
+        }
     }
 
     /// [`enter`](Self::enter)'s hold without the wait, for a surface that must
@@ -264,9 +278,7 @@ impl Follower {
         let Some(base) = self.router_base() else {
             return Ok(Ok(None));
         };
-        Ok(mecha_core::hold::Holds::open_default()?
-            .try_hold(&base, what)?
-            .map(Some))
+        Ok(self.holds()?.try_hold(&base, what)?.map(Some))
     }
 
     /// The binding as it stands, without asking the router. For what is not a
@@ -392,6 +404,11 @@ impl Follower {
             rebuilding: tokio::sync::Mutex::new(()),
             generations: AtomicU64::new(1),
             warned: Mutex::new(HashSet::new()),
+            // Never the mecha home's: see the field.
+            holds_dir: Some(std::env::temp_dir().join(format!(
+                "mecha-test-holds-{}",
+                uuid::Uuid::new_v4().simple()
+            ))),
         }
     }
 
@@ -961,5 +978,48 @@ mod tests {
             resolve_seen(&cfg(false), false, None).as_deref(),
             Some("local")
         );
+    }
+
+    /// A test's fixed binding holds the router in a directory of its own,
+    /// never under `MECHA_HOME`: read per turn, that is whichever home
+    /// another test has moved it to, which that test deletes when it ends —
+    /// a persona call test on macOS CI then failed its hold's write with
+    /// "No such file or directory" (#939). Fails while `enter` writes to
+    /// `Holds::open_default()`.
+    #[tokio::test]
+    async fn a_test_binding_never_holds_in_the_mecha_home() {
+        let home = crate::testenv::HomeGuard::new("follow-holds");
+        let config = Config::default();
+        assert!(
+            config.providers["local"]
+                .base_url
+                .as_deref()
+                .is_some_and(mecha_core::provider::router::is_loopback),
+            "the default entry is a loopback router, or nothing is held"
+        );
+        let agent = mecha_core::agent::Agent::new(
+            mecha_core::provider::build(&config.providers["local"]).unwrap(),
+            mecha_core::tool::Registry::new(),
+            Arc::new(mecha_core::tool::ModeApprover {
+                mode: mecha_core::config::PermissionMode::ReadOnly,
+            }),
+            mecha_core::tool::ToolCtx::default(),
+            config.agent.clone(),
+            None,
+        )
+        .unwrap();
+        let follower = Follower::fixed(agent, "local", "test", config);
+        let (held, _) = follower.enter("a test turn", |_| {}).await.unwrap();
+        assert!(held.is_some(), "a loopback router is held");
+        let in_home = std::fs::read_dir(home.dir.join("holds"))
+            .map(|d| d.flatten().count())
+            .unwrap_or(0);
+        assert_eq!(in_home, 0, "a test's hold landed in the mecha home");
+        let tried = follower.try_hold("a test turn").unwrap();
+        assert!(matches!(tried, Ok(Some(_))), "held without the wait too");
+        let in_home = std::fs::read_dir(home.dir.join("holds"))
+            .map(|d| d.flatten().count())
+            .unwrap_or(0);
+        assert_eq!(in_home, 0, "try_hold's hold landed in the mecha home");
     }
 }
