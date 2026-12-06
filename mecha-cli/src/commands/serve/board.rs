@@ -1544,7 +1544,13 @@ mod tests {
     async fn a_conversation_open_in_the_chat_is_carried_on() {
         for (key, on_the_board) in [("t-1a2b3c4d", false), ("chat-from-drawer", true)] {
             let chat = super::super::chat::test_chat();
-            let session = super::super::chat::test_open_session(&chat, key).await;
+            // Under the task's key the harness put it there; under another
+            // it is the task's by its own record.
+            let session = if on_the_board {
+                super::super::chat::test_open_task_session(&chat, key, "task-1a2b3c4d").await
+            } else {
+                super::super::chat::test_open_session(&chat, key).await
+            };
             let mut state = super::super::tests::test_state();
             state.chat = Some(std::sync::Arc::clone(&chat));
             let named = if on_the_board {
@@ -1569,6 +1575,32 @@ mod tests {
                 })
                 .await;
         }
+    }
+
+    /// The board's `session` is a field a model can write. An open chat it
+    /// names that is not this task's is neither given up nor handed to the
+    /// run: the run starts from the record, and the chat is still held.
+    #[tokio::test]
+    async fn an_open_chat_the_board_names_that_is_not_this_tasks_is_left_alone() {
+        let chat = super::super::chat::test_chat();
+        let session = super::super::chat::test_open_session(&chat, "the-owners-chat").await;
+        let mut state = super::super::tests::test_state();
+        state.chat = Some(std::sync::Arc::clone(&chat));
+        let board = format!(
+            r#"{{"today":"2026-01-05","items":[{{"id":"task-1a2b3c4d","name":"Book the room","status":"next","session":"{session}"}}]}}"#
+        );
+        let (fake, argv) = stand_in(Some(&board));
+        super::super::review::JSON_CHILD_EXE
+            .scope(fake, async {
+                let (status, _) = work_in(state.clone(), "task-1a2b3c4d").await;
+                assert_eq!(status, axum::http::StatusCode::CONFLICT);
+                assert_eq!(
+                    std::fs::read_to_string(&argv).unwrap(),
+                    "tasks\nwork\ntask-1a2b3c4d\n--unattended\n"
+                );
+                assert!(super::super::chat::test_holds(&chat, "the-owners-chat").await);
+            })
+            .await;
     }
 
     /// A board cut short does not say a task is absent: nothing is started,

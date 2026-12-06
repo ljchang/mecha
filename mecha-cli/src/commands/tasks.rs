@@ -2567,6 +2567,33 @@ fn clip(text: &str, max: usize) -> String {
     format!("{}…", text.chars().take(max - 1).collect::<String>())
 }
 
+/// Whether a transcript is recorded as `task_id`'s own conversation, by two
+/// things only the harness writes: the header's kind, set when the session
+/// was created and never rewritten, and the goal anchor both makers of a
+/// task conversation seed (`tasks work`, and the web's `open_task_conversation`).
+///
+/// **The board's `session` says which conversation; it cannot say whose.**
+/// That field is a parameter of `kg_task_update`, which an ordinary chat's
+/// model holds, with a description asking it not to invent a value and no
+/// mechanism behind the description (`closure_guard` reads `status` alone).
+/// A run started from the card continues a transcript nobody is watching —
+/// messages, taint, and the owner's jail grants (`Session::load` readmits
+/// them) — and is told to carry on from there. So a model, or what is
+/// steering one, could choose the history a privileged run continues by
+/// writing one string (review of #945). The kind stops an ordinary chat
+/// being named, including one whose anchor a person was asked to confirm;
+/// the anchor stops another task's conversation being named.
+pub(crate) fn recorded_as_this_tasks(
+    meta: &mecha_core::session::SessionMeta,
+    convo: &mecha_core::agent::Conversation,
+    task_id: &str,
+) -> bool {
+    let this: Option<mecha_core::goal::GoalRef> = format!("task:{task_id}").parse().ok();
+    meta.kind == Some(mecha_core::session::SessionKind::Task)
+        && this.is_some()
+        && convo.goal_anchor == this
+}
+
 /// Both the early preflight and the later authoritative read use this door.
 /// The preflight snapshot is discarded: setup must not make it the live history.
 fn load_task_resume(

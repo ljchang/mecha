@@ -5557,7 +5557,16 @@ over a transcript that is merely on disk, and the board names one after every
 run. It first releases every copy this process
 holds (`chat::release_for_task_run`) — by the task's key *and* by session id,
 because `#chat/<id>` after a restart resumes the same transcript under another
-key, and a copy left here would be a second writer. `mail::spawn_announced`
+key, and a copy left here would be a second writer. **A copy found by the
+board's name is released only where its own record says it is this task's**
+(`tasks::recorded_as_this_tasks`: the header's kind is `Task` and the goal
+anchor is `task:<id>`, both written by the harness when the conversation was
+made). The board's `session` is a parameter of `kg_task_update`, which an
+ordinary chat's model holds, so it names a conversation and proves nothing
+about whose it is; on its word alone the owner's open chat about something else
+would be handed, with its taint and its jail grants, to a run nobody watches.
+One that is not this task's stays held and the run starts from the record.
+`mail::spawn_announced`
 then waits for the child's run marker to name the child's own pid, or for the
 child to exit, whose last line comes back as a 409: a detached child's output
 went to `/dev/null`, so a run that refused at once (the model busy, no outbox

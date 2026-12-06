@@ -2584,6 +2584,14 @@ fn release_locked(
 /// would leave that second copy here, appending the owner's next message to
 /// a transcript a child is writing.
 ///
+/// **The board's name is a field a model can write, so it finds a copy and
+/// proves nothing about it** (`kg_task_update`'s `session`; review of #945).
+/// A copy under another key is this task's only where its own record says
+/// so ([`held_as_this_tasks`]). Named by the board alone, the owner's open
+/// chat about something else would be dropped out of the map here and
+/// handed, with its taint and its grants, to a run nobody watches. One that
+/// is not this task's is left exactly where it is.
+///
 /// All or none: every copy is asked whether it is busy before any is
 /// dropped. Answers with the session that was open: the one under the
 /// task's own key, else the recorded one where a copy of it was held.
@@ -2603,7 +2611,15 @@ pub(super) async fn release_for_task_run(
     let keys: Vec<String> = sessions
         .iter()
         .filter_map(|(key, slot)| slot.ordinary().map(|ws| (key, ws)))
-        .filter(|(key, ws)| **key == own || recorded.is_some_and(|id| ws.session.id() == id))
+        .filter(|(key, ws)| {
+            // A copy that cannot say whose it is right now (its conversation
+            // is out with a run) is still asked whether it is busy: it may
+            // be this task's, and a run must not start beside it.
+            **key == own
+                || recorded.is_some_and(|id| {
+                    ws.session.id() == id && held_as_this_tasks(ws, task_id) != Some(false)
+                })
+        })
         .map(|(key, _)| key.clone())
         .collect();
     if let Some(why) = keys.iter().find_map(|k| held_busy(&chat, &sessions, k)) {
@@ -2611,14 +2627,38 @@ pub(super) async fn release_for_task_run(
     }
     let (mut under_its_key, mut by_record) = (None, None);
     for key in &keys {
-        let id = release_locked(&chat, &mut sessions, key);
         if *key == own {
-            under_its_key = id;
-        } else {
-            by_record = id;
+            under_its_key = release_locked(&chat, &mut sessions, key);
+            continue;
+        }
+        let proven = sessions
+            .get(key)
+            .and_then(ChatSlot::ordinary)
+            .is_some_and(|ws| held_as_this_tasks(ws, task_id) == Some(true));
+        if proven {
+            by_record = release_locked(&chat, &mut sessions, key);
         }
     }
     Ok(under_its_key.or(by_record))
+}
+
+/// Whether a conversation held here is recorded as `task_id`'s own
+/// (`tasks::recorded_as_this_tasks`). `None` is "cannot tell right now": its
+/// kind is a task's and its conversation is out with a run, so its anchor
+/// cannot be read. An incognito chat is nobody's task.
+fn held_as_this_tasks(ws: &WebSession, task_id: &str) -> Option<bool> {
+    let Some(session) = ws.session.kept() else {
+        return Some(false);
+    };
+    if session.meta.kind != Some(mecha_core::session::SessionKind::Task) {
+        return Some(false);
+    }
+    let convo = ws.conversation.as_ref()?;
+    Some(crate::commands::tasks::recorded_as_this_tasks(
+        &session.meta,
+        convo,
+        task_id,
+    ))
 }
 
 /// A task's conversation key: stable, so tapping twice reaches one
@@ -8333,6 +8373,34 @@ pub(super) async fn test_open_session(chat: &Arc<ChatState>, key: &str) -> Strin
         .to_string()
 }
 
+/// A task's conversation the way the card's *chat* makes one, held under
+/// `key`: a task's kind in its header and the task on its record.
+#[cfg(test)]
+pub(super) async fn test_open_task_session(
+    chat: &Arc<ChatState>,
+    key: &str,
+    task_id: &str,
+) -> String {
+    let bound = chat.follower.current();
+    let mut sessions = chat.sessions.lock().await;
+    ensure_session_as(
+        chat,
+        &bound,
+        &mut sessions,
+        key,
+        SessionInit {
+            title: Some(format!("{TASK_TITLE_PREFIX}Book the room")),
+            withheld: vec!["kg_task_update".to_string()],
+            task: Some(serde_json::json!({"id": task_id, "name": "Book the room"})),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .session
+    .id()
+    .to_string()
+}
+
 /// Whether this process holds a conversation under `key`.
 #[cfg(test)]
 pub(super) async fn test_holds(chat: &ChatState, key: &str) -> bool {
@@ -11909,13 +11977,49 @@ mod task_run_release_tests {
         assert_eq!(held(&chat).await, ["elsewhere"]);
     }
 
+    async fn open_about(chat: &Arc<ChatState>, key: &str, task_id: &str) -> String {
+        test_open_task_session(chat, key, task_id).await
+    }
+
+    /// The board's name is a field a model can write. A conversation it
+    /// names that is not recorded as this task's — the owner's open chat
+    /// about something else, another task's conversation — is not released
+    /// and not handed to the run.
+    #[tokio::test]
+    async fn a_conversation_the_board_names_that_is_not_this_tasks_stays_where_it_is() {
+        let chat = test_chat();
+        let ordinary = open(&chat, "elsewhere").await;
+        let another = open_about(&chat, "another", "task-9z8y7x6w").await;
+        let state = state_holding(&chat);
+        for named in [&ordinary, &another] {
+            assert_eq!(
+                release_for_task_run(&state, TASK, Some(named))
+                    .await
+                    .unwrap(),
+                None,
+                "handed over on the board's word alone"
+            );
+        }
+        assert_eq!(held(&chat).await, ["another", "elsewhere"]);
+        // The task's own key is the harness's, whatever the board says: the
+        // copy under it is released, and the one the board named is not.
+        let planned = open(&chat, &task_key(TASK)).await;
+        assert_eq!(
+            release_for_task_run(&state, TASK, Some(&ordinary))
+                .await
+                .unwrap(),
+            Some(planned)
+        );
+        assert_eq!(held(&chat).await, ["another", "elsewhere"]);
+    }
+
     /// The session the board names is released under whatever key holds it:
     /// `#chat/<id>` resumes a task's transcript under a key that is not the
     /// task's, and a run continuing it must not share it with this process.
     #[tokio::test]
     async fn the_recorded_session_is_released_under_any_key() {
         let chat = test_chat();
-        let recorded = open(&chat, "resumed").await;
+        let recorded = open_about(&chat, "resumed", TASK).await;
         open(&chat, "elsewhere").await;
         let state = state_holding(&chat);
         // Open here under another key: it is still the conversation the
@@ -11936,7 +12040,7 @@ mod task_run_release_tests {
         let chat = test_chat();
         let own = task_key(TASK);
         open(&chat, &own).await;
-        let recorded = open(&chat, "resumed").await;
+        let recorded = open_about(&chat, "resumed", TASK).await;
         let drawing = test_job_out(&chat, "resumed");
         let state = state_holding(&chat);
         let refused = release_for_task_run(&state, TASK, Some(&recorded))
