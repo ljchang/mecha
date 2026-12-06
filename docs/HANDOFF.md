@@ -31,8 +31,8 @@ outlives a restart of `mecha-serve`, and a second tap that continues the
 task's conversation. HISTORY has the entry. Open work:
 - **Step 4, the model-proposed job (`propose_job`):** not started. Ruling J2
   reads it with follow-ups' F7 (auto accepts only a proposal whose run read
-  no outside content); the owner has not confirmed that reading in so many
-  words.
+  no outside content; a tainted one waits), and the owner answered yes to
+  that reading when asked on 2026-12-06.
 - **None of it has been used for real yet.** Not verified: a task run
   started from the card against the live board and model; a live run
   surviving a real restart; a picked-up run avoiding work already done.
