@@ -199,9 +199,15 @@ was measured on, so `engine::PIN` moved to b12977 with this entry. The
 engine was gated against b12847 on every unit the GB10 runs first, with no
 regression found. It is the first split entry: every quantization in its
 revision comes in two parts, and the second part is the same 11.5 GB of
-per-layer embeddings in each. So the catalog gained `Role::Shard`. Its files
-alone (37,335 MiB) ask more than production does at 64 GB, so it is offered
-at 128 GB only, with the largest window in 8k steps that fits: 384k. Against
+per-layer embeddings in each. So the catalog gained `Role::Shard`. That table
+(10,986 MiB) is read from disk a row at a time (`Entry::lazy`, `load-mode =
+mmap` and `lazy-mode = on`): measured on the GB10, the server held 1.7 GB
+after the load against 11.5, at most 2.1 GB of the table was ever resident,
+and prefill and decode were the resident server's. The arithmetic charges
+that 2.1 GB in place of the table, so the fit rule would now allow 664k at
+128 GB and 72k at 64 GB. It is still offered at 128 GB only, at 384k: its
+needles were measured to 360k, and it has never run on a 64 GB machine or
+on Metal. Against
 the production model on the same build, it scored 32/32 needles at 60k and
 16/16 tool calls, and passed the vision check. Decode was 20–30% slower.
 

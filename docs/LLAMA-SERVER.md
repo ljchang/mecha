@@ -218,6 +218,20 @@ whatever placement decision is made at load is never revisited.
   two copies of the model on one GPU put interactive generation at 28 tok/s
   against a 79.8 baseline, which turns a documented 45 s/episode into minutes.
   Unbounded reasoning is a plausible additional factor and was never isolated.
+- **`--load-mode mmap --lazy-mode on` keeps Qwen4's per-layer embeddings on
+  disk.** The table is 10,986 MiB, the whole second part of each quantization
+  in the pinned revision, and a token reads only its own row. Neither flag's
+  default does it here: `load-mode auto` did not map the table's file on the
+  GB10's CUDA build, so the table was copied into memory whole (11,547 MiB
+  held after the load). With both flags (b12977, 2026-12-05, this preset at
+  384k), the server held 1,652 MiB after the load and 11,382 against 19,350
+  after the same prompts. At most 2,100 MiB of the table was resident at once,
+  over needles at 60k, 131k, 262k and 360k (8/8 each), and 2 MiB after the
+  360k run, the kernel having taken the page cache back. Prefill was 2,066
+  against 2,052 tok/s at 8k and 1,891 against 1,919 at 64k, decode 58.1
+  against 58.9 (medians). Only the Qwen4 preset sets them
+  (`catalog::Entry::lazy`); every engine on the GB10 knows both flags, back to
+  a build of 2026-10-27. Measured on CUDA only.
 - **`--jinja` uses the model's own chat template**, and without it every
   per-request template control is silently inert.
 - **`-np 1` is not the defence against the `-c` division trap.** Setting `-c`

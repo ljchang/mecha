@@ -138,9 +138,11 @@ const INKLING_GEOMETRY: &[TierGeometry] = &[
     },
 ];
 
-/// Qwen4-35B-A3B's: 384k at 128 GB, the largest window in 8k steps within
-/// the fit rule, and no smaller tier, since its files alone (37,335 MiB) ask
-/// more than production does at 64 GB (30,987 to a tenth). Trained to 1M.
+/// Qwen4-35B-A3B's: 384k at 128 GB, on one slot, and no smaller tier.
+/// With its per-layer embeddings read from disk (`Entry::lazy`) the fit rule
+/// would allow 664k at 128 GB and 72k at 64 GB, but 384k is the window its
+/// needles were measured to (8/8 at 360k, the table on disk, 2026-12-05),
+/// and it has never run on a 64 GB machine. Trained to 1M.
 const QWEN4_GEOMETRY: &[TierGeometry] = &[TierGeometry {
     tier_gb: 128,
     ctx: 393_216,
@@ -174,6 +176,23 @@ pub struct Entry {
     /// anything is fetched (`engine_refusal`). `None` is any engine mecha
     /// has pinned since the catalog began.
     pub min_engine_build: Option<u32>,
+    /// A tensor the router reads from disk row by row rather than holding:
+    /// the preset gains `load-mode = mmap` and `lazy-mode = on`
+    /// (`section_text`), and the memory arithmetic charges what was measured
+    /// resident in place of the tensor (`memory_mb`). One field for both, so
+    /// the flags and the arithmetic that trusts them cannot part.
+    pub lazy: Option<Lazy>,
+}
+
+/// A tensor served from disk on demand (llama.cpp's `--lazy-mode on`, which
+/// needs `--load-mode mmap`): its rows are read as tokens ask for them, into
+/// the page cache, which the kernel takes back under pressure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Lazy {
+    /// The tensor's size, MiB, as the load log prints it: not charged.
+    pub tensor_mb: u32,
+    /// The most of it measured resident at once, MiB: charged in its place.
+    pub resident_mb: u32,
 }
 
 /// Qwen's thinking-mode sampling past `temp`, as the GB10 serves every Qwen
@@ -241,6 +260,7 @@ pub const CATALOG: &[Entry] = &[
         kv_kib_per_token: 22,
         state_mb_per_slot: 64,
         min_engine_build: None,
+        lazy: None,
     },
     Entry {
         id: "qwen3.8-27b",
@@ -283,6 +303,7 @@ pub const CATALOG: &[Entry] = &[
         kv_kib_per_token: 64,
         state_mb_per_slot: 0,
         min_engine_build: None,
+        lazy: None,
     },
     Entry {
         id: "qwen3.8-27b-uncensored",
@@ -323,6 +344,7 @@ pub const CATALOG: &[Entry] = &[
         kv_kib_per_token: 64,
         state_mb_per_slot: 0,
         min_engine_build: None,
+        lazy: None,
     },
     Entry {
         id: "qwen3.8-27b-abliterated",
@@ -363,6 +385,7 @@ pub const CATALOG: &[Entry] = &[
         kv_kib_per_token: 64,
         state_mb_per_slot: 0,
         min_engine_build: None,
+        lazy: None,
     },
     Entry {
         id: "gemma-4-26b-a4b",
@@ -414,6 +437,7 @@ pub const CATALOG: &[Entry] = &[
         kv_kib_per_token: 22,
         state_mb_per_slot: 0,
         min_engine_build: None,
+        lazy: None,
     },
     // Measured on the GB10 only (2026-11-21/22), not on a Mac: the
     // `inkling2_loop` architecture is in llama.cpp from b12611, so the pinned
@@ -507,6 +531,7 @@ pub const CATALOG: &[Entry] = &[
         state_mb_per_slot: 0,
         // b12611: the first release with #32704.
         min_engine_build: Some(12_611),
+        lazy: None,
     },
     // Measured on the GB10 only (2026-12-05), not on a Mac, on b12977 against
     // the production model on the same build: needles 32/32 at 60k, tool
@@ -517,7 +542,7 @@ pub const CATALOG: &[Entry] = &[
         id: "qwen4-35b-a3b",
         provider: "qwen4",
         label: "Qwen4-35B-A3B UD-Q4_K_XL (MoE, 3B active), with its vision projector and MTP draft file",
-        note: "Qwen's newest MoE: 20–30% slower than the production model here, and offered only at 128 GB, since its weights are 37 GB against production's 22",
+        note: "Qwen's newest MoE: 20–30% slower than the production model here, and offered only at 128 GB, the one tier it has run at; 11 GB of its 37 GB download is read from disk as it is needed",
         // Every quantization in this revision is split in two, and the second
         // part is the same 11.5 GB in all of them: the per-layer embeddings,
         // kept at one precision. One revision for all four: a draft from
@@ -601,15 +626,30 @@ pub const CATALOG: &[Entry] = &[
         // 256k, 42,249 at 512k — 31.1 and 31.3 KiB a token, the draft's own
         // cache and the compute buffers included; rounded up. The 10 attention
         // layers' cache alone is 27.5 (2 KV heads of 256). The per-layer
-        // embeddings (11 GB) load into a CPU-mapped buffer `nvidia-smi` does
-        // not count, which the file bytes here do: on unified memory they
-        // take RAM all the same.
+        // embeddings (11 GB) sit in a CPU-mapped buffer `nvidia-smi` does not
+        // count, and are charged by `lazy` below.
         kv_kib_per_token: 32,
         // The 30 Gated DeltaNet layers' state: 69.8 MiB a slot (b12977's log).
         state_mb_per_slot: 70,
         // `qwen4exp` is in llama.cpp from b12969 (#33626); b12977 is the
         // build it was measured on, and the oldest this entry vouches for.
         min_engine_build: Some(12_977),
+        // The per-layer embeddings, 10,986 MiB (the load log's `per_layer_token_embd.weight`,
+        // the whole second part), read from disk row by row. Measured on the
+        // GB10 (b12977, 2026-12-05), a private server with this entry's
+        // arguments at 384k, the table evicted from the page cache first,
+        // against the same server holding it: the process held 1,652 MiB after
+        // the load against 11,547, and 11,382 against 19,350 after the same
+        // prompts. At most 2,100 MiB of the table was resident at once, over
+        // needles at 60k, 131k, 262k and 360k (8/8 each), and 2 MiB after the
+        // 360k run: page cache, which the kernel took back. Speed was the
+        // resident server's: prefill 2,066 against 2,052 tok/s at 8k and
+        // 1,891 against 1,919 at 64k, decode 58.1 against 58.9 (medians).
+        // Measured on CUDA only, never on Metal.
+        lazy: Some(Lazy {
+            tensor_mb: 10_986,
+            resident_mb: 2_100,
+        }),
     },
 ];
 
@@ -706,10 +746,15 @@ fn served_bytes(entry: &Entry) -> u64 {
 
 /// Its memory at `tier`, MiB, by `recommend`'s arithmetic: the served files,
 /// the KV cache over every slot's window, and each slot's constant state.
-/// Arithmetic, never a measurement — what the plan calls it.
+/// A tensor read from disk on demand (`Entry::lazy`) is charged at its
+/// measured resident peak, not its size. Arithmetic, never a measurement —
+/// what the plan calls it.
 pub fn memory_mb(entry: &Entry, tier: u32) -> Option<u32> {
     let (ctx, slots, _) = geometry_at(entry, tier)?;
-    let files = served_bytes(entry) / 1_048_576;
+    let mut files = served_bytes(entry) / 1_048_576;
+    if let Some(l) = entry.lazy {
+        files = files - u64::from(l.tensor_mb) + u64::from(l.resident_mb);
+    }
     let kv = u64::from(ctx) / 1024 * u64::from(entry.kv_kib_per_token);
     Some((files + kv + u64::from(slots) * u64::from(entry.state_mb_per_slot)) as u32)
 }
@@ -815,6 +860,11 @@ pub fn section_text(entry: &Entry, tier: u32, paths: &Paths) -> Result<String> {
     }
     if let Some(d) = &paths.draft {
         out.push_str(&format!("model-draft = {}\n", d.display()));
+    }
+    // Written from the field `memory_mb` reads, never from `lines`: an entry
+    // charged for a tensor on disk is always served with it there.
+    if entry.lazy.is_some() {
+        out.push_str("load-mode = mmap\nlazy-mode = on\n");
     }
     for line in entry.lines {
         out.push_str(line);
@@ -1520,6 +1570,74 @@ mod tests {
         )));
         assert!(s.contains("spec-draft-n-max = 2\ntemp = 0.6\ntop-p = 0.95\n"));
         assert!(section_text(u, 16, &p).is_err());
+    }
+
+    /// A tensor read from disk is served from disk and charged as measured:
+    /// the preset carries both load flags exactly where the arithmetic
+    /// stops charging the tensor, and nowhere else. Without the flags the
+    /// router would hold the whole table the plan said it would not.
+    #[test]
+    fn a_tensor_on_disk_is_served_from_disk_and_charged_as_measured() {
+        let p = Paths {
+            model: "/m/w.gguf".into(),
+            mmproj: Some("/m/p.gguf".into()),
+            draft: Some("/m/d.gguf".into()),
+        };
+        let flags = "load-mode = mmap\nlazy-mode = on\n";
+        for e in CATALOG {
+            // The flags come from `lazy` alone: a key in `lines` too would
+            // render twice, and the later one would undo the charge (review
+            // of #948).
+            assert!(
+                !e.lines
+                    .iter()
+                    .any(|l| l.contains("load-mode") || l.contains("lazy-mode")),
+                "{}: the load flags come from `lazy`, never from `lines`",
+                e.id
+            );
+            for t in tiers(e) {
+                let s = section_text(e, t, &p).unwrap();
+                let (ctx, slots, _) = geometry_at(e, t).unwrap();
+                let rest = u64::from(ctx) / 1024 * u64::from(e.kv_kib_per_token)
+                    + u64::from(slots) * u64::from(e.state_mb_per_slot);
+                let whole = served_bytes(e) / 1_048_576;
+                let mb = u64::from(memory_mb(e, t).unwrap());
+                match e.lazy {
+                    Some(l) => {
+                        assert!(s.contains(flags), "{} at {t}: {s}", e.id);
+                        assert!(l.resident_mb < l.tensor_mb, "{}", e.id);
+                        // The tensor is in one of the entry's files.
+                        let largest = e.pins.iter().map(|p| p.file.bytes).max().unwrap();
+                        assert!(u64::from(l.tensor_mb) <= largest / 1_048_576, "{}", e.id);
+                        assert_eq!(
+                            mb,
+                            whole - u64::from(l.tensor_mb) + u64::from(l.resident_mb) + rest,
+                            "{} at {t}",
+                            e.id
+                        );
+                    }
+                    None => {
+                        assert!(
+                            !s.contains("load-mode") && !s.contains("lazy-mode"),
+                            "{}",
+                            e.id
+                        );
+                        assert_eq!(mb, whole + rest, "{} at {t}", e.id);
+                    }
+                }
+            }
+        }
+        // Not vacuous: Qwen4's table is on disk, and its charge at 128 GB is
+        // the files less the table plus its resident peak.
+        let q = entry("qwen4-35b-a3b").unwrap();
+        assert_eq!(
+            q.lazy.map(|l| (l.tensor_mb, l.resident_mb)),
+            Some((10_986, 2_100))
+        );
+        assert_eq!(
+            memory_mb(q, 128),
+            Some(37_335 - 10_986 + 2_100 + 384 * 32 + 70)
+        );
     }
 
     #[test]
