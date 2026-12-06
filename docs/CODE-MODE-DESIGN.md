@@ -35,7 +35,8 @@ existing `AnswerShape` rule.
 
 ## 1. What changed since §3.12
 
-- **monty reached 1.0** (2026-09-25); v1.4.0 is current (2026-10-26).
+- **monty reached 1.0** (2026-09-25); v1.4.0 was current then (2026-10-26); mecha
+  pins 1.7.0 since 2026-12-06.
   `monty-pool` now ships in monty's own workspace and is "the recommended way to
   run Monty from Rust" for untrusted code. Its workers are CLI
   subprocesses, and a crash becomes `PoolError::Crashed` with the worker
@@ -51,7 +52,9 @@ existing `AnswerShape` rule.
   `itertools`, `datetime`, slicing and string methods. Absent: `enum`,
   `string`, `io`, `operator`.
 - **Exceptions are a closed set, each carrying one string.** A program
-  cannot define an exception class (classes cannot inherit), and a host
+  cannot define an exception class (since monty 1.7 a class may inherit
+  from another class the program defines, but not from a built-in type:
+  `class E(ValueError)` is a `TypeError`), and a host
   can raise only a built-in `ExcType` with one message: `MontyException`
   is a type, a message, a traceback, and structured data for the unicode
   and JSON errors alone (monty's `docs/limitations/exceptions.md`, not this repo's, and
@@ -413,7 +416,7 @@ Per program. **Two kinds of limit, and only the first is catchable:**
   process). R11 retired the live-handle and `peek` caps (§3).
 - **Backstops** are the wall clock (the interpreter's own deadline, with
   `monty-pool`'s per-turn `request_timeout` and `max_feed_duration` behind
-  it), monty's memory limit, and `max_suspensions`. Monty 1.4 has no
+  it), monty's memory limit, and `max_suspensions`. Monty 1.7 has no
   allocation-count limit, and its recursion limit raises a *catchable*
   `RecursionError`, so recursion is bounded but is not a backstop (§10,
   M1). They end the program from outside, uncatchably,
@@ -431,7 +434,7 @@ Per program. **Two kinds of limit, and only the first is catchable:**
 | wall clock | 600 s | the interpreter, from the program's start and across the host's answers. `monty-pool`'s `request_timeout` is **unset by default** and is set to the same value, but it bounds one protocol turn, not the program |
 | host bytes | 64 MB | the host, summed over every tool result a program is handed; the read that would cross it raises |
 | host bytes, all programs in the process | 256 MB | one process-wide pool every program draws from. `dispatch` runs a turn's calls under `join_all`, so two `code` calls in one message, a parent's program beside an `analyst` child's, and `mecha batch` are all concurrent, and per-program limits alone would not bound N × 64 MB. A read that would cross either limit raises |
-| memory, recursion | monty's limits | the pool worker, which bounds the interpreter's heap, the program's copies of its texts included. The host-byte rows above bound what the host reads and hands over before the worker sees it. Monty 1.4 has no allocation-count limit, and recursion raises a catchable `RecursionError`. On a Mac monty's ceiling is the only memory bound (below) |
+| memory, recursion | monty's limits | the pool worker, which bounds the interpreter's heap, the program's copies of its texts included. The host-byte rows above bound what the host reads and hands over before the worker sees it. Monty 1.7 has no allocation-count limit, and recursion raises a catchable `RecursionError`. On a Mac monty's ceiling is the only memory bound (below) |
 
 **Memory on a Mac: monty's ceiling holds, and nothing stands behind it.**
 On Linux, `[sandbox] memory_mb` puts the worker in a cgroup, a wall
@@ -699,7 +702,8 @@ attacker selects from their own text can be an address; that is a
   `recall`.
 - **The interpreter behind a trait** (`start`, `resume`; `dump`/`load`
   reserved for the sink slice), as `CODE-MODE-RESEARCH.md` asked.
-  - monty 1.4 through `monty-pool` is the implementation.
+  - monty through `monty-pool` is the implementation (1.4 at first, 1.7
+    since 2026-12-06).
   - The pool is a third process class beside llama-server seats and
     sandboxed MCP servers. It gets the whole of `connect`'s treatment,
     not half: the environment cleared, **and** the configured `Sandbox`
@@ -1137,14 +1141,19 @@ curl -s http://127.0.0.1:8080/v1/chat/completions -H 'content-type: application/
 - **`request_timeout` bounds one protocol turn, not a program.** The
   program's wall clock is the backend's own deadline, which also counts the
   host's time answering calls.
-- **`monty-pool` needs Rust 1.96**, and always builds its WebSocket
-  transport (rustls with aws-lc, a C build). The backend is the cargo
+- **`monty-pool` needs Rust 1.98** (1.96 until monty 1.7), and always
+  builds its remote transport (rustls with aws-lc, a C build; a WebSocket
+  until 1.7, gRPC since). The backend is the cargo
   feature `monty`.
   - It was off by default while the workspace promised 1.89.
   - **Since 2026-10-31 it is on by default (owner's ruling)**, and the
-    workspace's `rust-version` is 1.96. Every monty crate declares 1.96,
-    the highest in the tree.
-  - It adds 51 crates to `mecha-cli`'s build, from 284 to 335.
+    workspace's `rust-version` is monty's: 1.96 then, 1.98 since the move
+    to monty 1.7 on 2026-12-06. Every monty crate declares it, the highest
+    in the tree.
+  - It added 51 crates to `mecha-cli`'s build at 1.4, from 284 to 335. At
+    1.7, with gRPC in place of the WebSocket, it adds 43 by the count of
+    distinct names in `cargo tree -p mecha-cli` with and without default
+    features (355 against 312, 2026-12-06).
   - `--no-default-features` still builds a mecha without it, and that
     mecha says so by name.
 

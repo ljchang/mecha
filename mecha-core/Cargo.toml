@@ -44,12 +44,12 @@ regex = "1"
 # programs run in `monty-pool`'s subprocess workers, never in-process. Pinned
 # exactly, because the worker binary (`interpreter/worker.rs`) is pinned to
 # the same release and the two speak one wire protocol. On by default
-# (owner, 2026-10-31), which is why the workspace's rust-version is 1.96:
-# every monty crate declares it. Its WebSocket transport, which mecha never
-# uses, brings rustls with aws-lc (a C build). `--no-default-features` builds
+# (owner, 2026-10-31), which is why the workspace's rust-version follows monty's (1.98 since
+# monty 1.7): every monty crate declares it. Its remote transport, which mecha
+# never uses, brings rustls with aws-lc (a C build). `--no-default-features` builds
 # a mecha that knows code mode and says it cannot run it.
-monty-pool = { version = "=1.4.0", optional = true }
-monty-types = { version = "=1.4.0", optional = true }
+monty-pool = { version = "=1.7.0", optional = true }
+monty-types = { version = "=1.7.0", optional = true }
 # Unpacking the worker from its wheel (a zip); already in the tree.
 flate2 = "1"
 

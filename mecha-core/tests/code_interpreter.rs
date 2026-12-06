@@ -262,7 +262,7 @@ async fn an_unregistered_function_cannot_be_reached_by_name_getattr_or_string() 
     );
 }
 
-/// The other half of the soundness answer: monty 1.4 has `eval` and `exec`,
+/// The other half of the soundness answer: monty 1.7 has `eval` and `exec`,
 /// so a *registered* name is reachable from a string the program builds.
 /// What a program can reach is its registered set, never its free names —
 /// a static scan of the source for names would under-count, and this test
@@ -291,7 +291,7 @@ async fn a_program_cannot_open_a_file_read_the_environment_or_reach_the_network(
     let Some(interp) = interpreter(Backstops::default()).await else {
         return;
     };
-    // Statement-form imports: `__import__` is absent in monty 1.4, so a
+    // Statement-form imports: `__import__` is absent in monty 1.7, so a
     // route through it dies of `NameError` before reaching the host and
     // measures nothing (review of #765). Every route must fail with an
     // exception the host's refusal produces, never `NameError`.
@@ -449,7 +449,7 @@ async fn open_reads_text_through_fs_read_and_nothing_else() {
         "{}",
         f.printed
     );
-    // `open(..., errors=...)` raises in monty 1.4 before any host call, so
+    // `open(..., errors=...)` raises in monty 1.7 before any host call, so
     // the description says so (M6: a bare `except` swallowed it, and a
     // program that read nothing answered that no file matched)
     let (f, calls) = run_with(
@@ -465,7 +465,9 @@ async fn open_reads_text_through_fs_read_and_nothing_else() {
         f.printed
     );
     assert!(calls.is_empty());
-    for m in ["io", "statistics"] {
+    // the description's module list, both ways: what it names is there, and
+    // what it says is absent is (`statistics` arrived in monty 1.7)
+    for (m, want) in [("io", "lacks"), ("statistics", "HAS")] {
         let (f, _) = run_with(
             &interp,
             &format!(
@@ -475,7 +477,7 @@ async fn open_reads_text_through_fs_read_and_nothing_else() {
             |_| Ok(Value::Null),
         )
         .await;
-        assert_eq!(f.printed.trim(), "lacks", "{m}: {}", f.printed);
+        assert_eq!(f.printed.trim(), want, "{m}: {}", f.printed);
     }
     // a failure from the tool reaches the program where it reads
     let (f, _) = run_with(
@@ -492,6 +494,8 @@ async fn open_reads_text_through_fs_read_and_nothing_else() {
         "open('x.txt', 'a')",
         "open('x.txt', 'rb').read()",
         "open('x.txt', mode='w').write('x')",
+        // monty 1.7 parses this mode (1.4 refused every `+` before the host)
+        "open('x.txt', 'wb+').write('x')",
         "open('x.txt', mode='rb').read()",
         "import os\nos.getenv('HOME')",
     ] {

@@ -767,20 +767,20 @@ fn describe(admission: &Admission) -> String {
     // A server's `fs_list` answers in one string, which a walk cannot use.
     let walks = admission.listings().any(|l| l == "fs_list");
     let modules = if walks {
-        "decimal, os and pathlib, but no third-party packages, io or statistics, and os and \
+        "decimal, os and pathlib, but no third-party packages or io, and os and \
          pathlib reach only the files the tools below do"
     } else if admission.contains("fs_read") {
-        "decimal and pathlib, but no third-party packages, os, io or statistics, and pathlib \
+        "decimal and pathlib, but no third-party packages, os or io, and pathlib \
          reads only the files the tools below do"
     } else {
-        "and decimal, but no third-party packages, os, io or statistics"
+        "and decimal, but no third-party packages, os or io"
     };
     let mut d = format!(
         "Use this when a question needs many tool results combined, or one result too long \
          to read: more than a handful of files, threads or items to count, filter, compare or \
          join, or a long file or log to search. One program reads them all in one step, and \
          only what it prints comes back to you. It runs a short Python program (monty, a \
-         subset of Python 3, with re, json, csv, collections, itertools, math, datetime, \
+         subset of Python 3, with re, json, csv, collections, itertools, math, statistics, datetime, \
          {modules}; a method is called, not passed as a value, so write \
          `key=lambda k: d[k]`, not `key=d.get`). It reaches data by calling the tools listed \
          at the end, with keyword arguments, and ",
@@ -2124,7 +2124,7 @@ fn render(f: Finished, cap: usize, shadowed: &[&str]) -> (String, bool) {
             ));
         }
     }
-    // `max(d, key=d.get)`: monty 1.4 cannot take a built-in type's method as
+    // `max(d, key=d.get)`: monty 1.7 cannot take a built-in type's method as
     // a value, though it calls one, and says only that the attribute is not
     // there, which the description's own warning did not prevent (M5: 9).
     if let Some(method) = is_error.then(|| method_as_value(&ending)).flatten() {

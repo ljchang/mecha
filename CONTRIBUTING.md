@@ -226,6 +226,7 @@ the moment it starts to.
 *Raised to 1.89 on 2026-08-10 for `rustyline` 18, which uses `file_lock`.*
 *Raised to 1.96 on 2026-10-31 for `monty-pool` 1.4 (code mode's interpreter,
 on by default from then): every monty crate declares `rust-version` 1.96.*
+*Raised to 1.98 on 2026-12-06 for `monty-pool` 1.7, whose crates declare 1.98.*
 
 ## Releases
 

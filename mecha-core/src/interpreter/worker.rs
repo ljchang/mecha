@@ -26,7 +26,7 @@ use crate::sidecar::Manifest;
 /// The monty release the worker and `monty-pool` are pinned to. Moving it is
 /// one PR: this constant, the four pins below, and the two `=` versions in
 /// `mecha-core/Cargo.toml`.
-pub const MONTY_VERSION: &str = "1.4.0";
+pub const MONTY_VERSION: &str = "1.7.0";
 
 /// The sidecar id the manifest records the install under.
 pub const SIDECAR: &str = "monty";
@@ -44,43 +44,43 @@ pub struct Pin {
 }
 
 /// The binary's path inside every wheel of this release.
-const WHEEL_MEMBER: &str = "pydantic_monty_runtime-1.4.0.data/scripts/monty";
+const WHEEL_MEMBER: &str = "pydantic_monty_runtime-1.7.0.data/scripts/monty";
 
-/// Read from `https://pypi.org/pypi/pydantic-monty-runtime/1.4.0/json` on
-/// 2026-10-30; the binary hashes from each wheel's `RECORD`, confirmed by
+/// Read from `https://pypi.org/pypi/pydantic-monty-runtime/1.7.0/json` on
+/// 2026-12-06; the binary hashes from each wheel's `RECORD`, confirmed by
 /// hashing the unpacked file. Only these committed values are trusted.
 const PINS: &[Pin] = &[
     Pin {
         target: "aarch64-linux",
-        wheel_path: "80/85/317a61daca57f3211d53f868977dbd1d491e0212082f0e79cd6df50137de/pydantic_monty_runtime-1.4.0-py3-none-musllinux_1_1_aarch64.whl",
-        wheel_sha256: "ae4e68d623b9038f8a41baa95e06e8d32402ad972120b068d14c336bb924eb03",
-        wheel_bytes: 12_315_943,
-        binary_sha256: "989eb5bacc6844fce2472820d28f0ab3247846d29ab62d0dbb521004f3224cc7",
-        binary_bytes: 25_375_416,
+        wheel_path: "5e/99/3bb2d13a4795627fec9d238d759fba5d260b393b42ea99e0a88bb92fbc85/pydantic_monty_runtime-1.7.0-py3-none-musllinux_1_1_aarch64.whl",
+        wheel_sha256: "31b168519fdd68a81003891f9225fa414b1e06c200c2c21ad332ac33202ea10f",
+        wheel_bytes: 14_085_431,
+        binary_sha256: "9f74a7301016d0dcdb61f409067e5abc21d28950662df6466f99131a2e2cefbf",
+        binary_bytes: 28_919_920,
     },
     Pin {
         target: "x86_64-linux",
-        wheel_path: "50/c4/fc238425268af5ca9642d5ae997cb1101c95b87e7876ceabf8275b42a1d3/pydantic_monty_runtime-1.4.0-py3-none-musllinux_1_1_x86_64.whl",
-        wheel_sha256: "af1f5d41c32207a2ecd9a9c4277290911c6e5f37299588097c7ff83240bb665c",
-        wheel_bytes: 13_021_113,
-        binary_sha256: "84357dfc96b0480e8fc99e30734775b75b58624c49c1a3ab1bf2fc2ae753439d",
-        binary_bytes: 29_730_128,
+        wheel_path: "26/b0/059f4a2afc0a58d9bc0bf261b401cb195f4c414b1aa87e611369ba9f996a/pydantic_monty_runtime-1.7.0-py3-none-musllinux_1_1_x86_64.whl",
+        wheel_sha256: "fb89f20c007c60d600236475025529357eede86cafa279d9b2bc502efdd67fc4",
+        wheel_bytes: 14_891_181,
+        binary_sha256: "1c00623047a8c16a5cd42c9e361f911ee8960ef31175b43f8c869f68af4af416",
+        binary_bytes: 33_762_224,
     },
     Pin {
         target: "aarch64-macos",
-        wheel_path: "cb/9b/0eedee19d738a168cb4fbcefb1be38cb7c729c750d0293379483e38fa71a/pydantic_monty_runtime-1.4.0-py3-none-macosx_11_0_arm64.whl",
-        wheel_sha256: "317edf6c62ea62c8a0f456ec13be889387cd16a917441fc087953cae042e6d75",
-        wheel_bytes: 13_763_884,
-        binary_sha256: "6c1d5b14023d213b4a862131739c5431ac980b5f89a3267c75fb6be2c2d39fdd",
-        binary_bytes: 27_764_848,
+        wheel_path: "1b/ef/f5162238aabab7c44b19062bd44de18da8be1a610b6408a260f5fe436bb1/pydantic_monty_runtime-1.7.0-py3-none-macosx_11_0_arm64.whl",
+        wheel_sha256: "206a7533bdb1743f6ac1d55dd608dbaca509da7d0c865a9ebc0ea3244d2ca112",
+        wheel_bytes: 15_837_813,
+        binary_sha256: "b3d4f60e0c1211e003d685c527c6b341baac8a209462f1bdfbb3e180644b8718",
+        binary_bytes: 31_656_256,
     },
     Pin {
         target: "x86_64-macos",
-        wheel_path: "7e/6e/654bf4e3867e48564c7f4dabf03023660c860f53a0065915c4fa1e816825/pydantic_monty_runtime-1.4.0-py3-none-macosx_10_12_x86_64.whl",
-        wheel_sha256: "9ba7ad3163cbf601d7d36e5c9b6edb7b1625f27683a910885682d224edb8c05e",
-        wheel_bytes: 12_643_236,
-        binary_sha256: "7cbbd968b33f45ebcca3822f5303738d19fa2c40e75bb5f9d04f03bd0ed1c556",
-        binary_bytes: 27_686_664,
+        wheel_path: "95/51/a61f65ad1c775d381ca9301809606de83942d0965322b0e9cd827dc508fd/pydantic_monty_runtime-1.7.0-py3-none-macosx_10_12_x86_64.whl",
+        wheel_sha256: "ebc0d9ece29d99917a2754b48c7ba3ec746011403ab1dc2bd073527c38f8c1fd",
+        wheel_bytes: 14_427_270,
+        binary_sha256: "472b31ea20cef2f0f1d83f8bdd8d7934c5e2e49e9b0931abee23ed20fadd0843",
+        binary_bytes: 31_320_544,
     },
 ];
 

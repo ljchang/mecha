@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Code mode's interpreter is monty 1.7.0** (it was 1.4.0). A program can now
+  `import statistics` and `fnmatch`, define a class that inherits from
+  another, write `from m import *`, and call `as_integer_ratio()` on a
+  number; arithmetic is faster. The `code` tool's description names
+  `statistics` among the modules it has. Still absent: `fractions`, `io`,
+  generators (`yield`), `del`, and passing a built-in method as a value
+  (`key=d.get`). **The new worker has to be installed**: its path is keyed by
+  version, so an existing install has nothing at
+  `~/.mecha/sidecars/monty/1.7.0/`, and with `[features] code` on (the
+  default) `mecha run`, `chat` and `tui` refuse to start until
+  `mecha features enable code` fetches it and checks it against its pin.
+- **Building mecha needs Rust 1.98 or newer** (it was 1.96), because every
+  monty 1.7 crate declares it.
+
 ### Added
 
 - **Qwen4-35B-A3B keeps its 11 GB per-layer embedding table on disk.** Its
