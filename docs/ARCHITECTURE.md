@@ -3899,8 +3899,8 @@ knows the flag (254 on; `sandbox::takes_expand_environment`): for a scope,
 `systemd-run` expands `${VAR}` in the command's arguments itself, from the
 environment outside the jail, and the arguments are the confined command —
 so a model's `${SOME_KEY}` would be resolved where the key is and handed into
-a jail whose environment was cleared. The default is off through 255 and
-documented to change (`a_limited_command_keeps_its_dollar_names_for_the_shell_inside`
+a jail whose environment was cleared. The default was off through 255 and
+is on in later releases (`a_limited_command_keeps_its_dollar_names_for_the_shell_inside`
 runs it for real). `systemd-run` applies cgroup properties best-effort — a controller
 the user manager was not delegated is dropped, not refused — so preflight
 reads `memory.max` / `memory.swap.max` / `cpu.max` back out of the scope's own

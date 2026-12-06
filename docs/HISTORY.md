@@ -83,7 +83,10 @@ run in fact avoids redoing or re-staging earlier work.
 - **A hand-over's note is written as its run starts.** A seed folded into a
   tail the file already held waited for the run's own recording, so a run
   killed first lost the seed and the owner's note (`tasks::seed_the_run`,
-  `Session::record_messages`).
+  `Session::record_messages`). A seed written at once outlives a run that
+  never answered it, so the next attempt takes it out of the tail before
+  adding its own (`tasks::drop_unanswered_seed`); the owner's earlier note
+  stays.
 - **The sandbox's scope expands nothing** (`Sandbox::bwrap_launcher`):
   `--expand-environment=no` wherever `systemd-run` knows it, as
   `serve/detach.rs` already said. See *Traps already hit* → Containment and
@@ -13784,11 +13787,13 @@ Under a memory or CPU limit a `bwrap` command is an argument to
 its arguments itself, from the environment of the process that called it:
 mecha's, outside the jail, where the provider keys are. The jail cleared its
 environment so a confined command could not read them, and the launcher in
-front of it would have filled them in before the jail existed. The default
-was off on the systemd this ran on (255) and its manual says it will turn
-on, so nothing had leaked; #944's review found the same expansion over the
-owner's prose in `serve/detach.rs`, and the sandbox's launcher had the same
-shape and was fixed second (#950, `Sandbox::bwrap_launcher`). The test that
+front of it would have filled them in before the jail existed. On the
+owner's machine the default was off (systemd 255), so nothing leaked there;
+the first description of the fix called it insurance on that evidence, and
+the review of #950 read the manual on the CI runner's systemd 259, where the
+default is on. #944's review had found the same expansion over the owner's
+prose in `serve/detach.rs`; the sandbox's launcher had the same shape and
+was fixed second (#950, `Sandbox::bwrap_launcher`). The test that
 means something runs the real backend with the name set outside and cleared
 inside. **When a command passes through a wrapper on its way to
 confinement, ask what the wrapper does to the text, and say the answer on

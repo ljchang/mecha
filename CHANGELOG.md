@@ -748,8 +748,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   itself, from mecha's own environment: a name the sandbox had cleared would
   have been filled in from outside it. The launcher now says
   `--expand-environment=no` (systemd 254 and later; earlier releases expand
-  nothing for a scope). On systemd 255, where this was checked, the default
-  is already off; its manual says a later release turns it on.
+  nothing for a scope). Through systemd 255 the expansion was off unless
+  asked for; later releases turn it on by default (259 documents it so), and
+  on those a limited sandbox did expand before this fix.
 
 - **A hand-over's note survives a run that is killed.** When a task's
   conversation ended on an unanswered message, the run's opening words and

@@ -660,10 +660,15 @@ impl Sandbox {
     /// arguments are the confined command. A model's `${ANTHROPIC_API_KEY}`
     /// would be resolved out here, where the key is, and handed into a jail
     /// whose environment was cleared so that it could not be read. The
-    /// default for `--scope` is off through systemd 255 and documented to
-    /// change, so it is not left to the version (review of #944, which fixed
-    /// the same thing in `serve/detach.rs`).
+    /// default for `--scope` was off through systemd 255 and is on in later
+    /// releases (259's manual says "the default"), so it is not left to the
+    /// version (review of #944, which fixed the same thing in
+    /// `serve/detach.rs`).
     pub fn bwrap_launcher(&self) -> Vec<String> {
+        // Asked only where there will be a scope to tell.
+        if self.cfg.memory_mb.is_none() && self.cfg.cpus.is_none() {
+            return vec!["bwrap".to_string()];
+        }
         self.bwrap_launcher_for(systemd_run_takes_expand_environment())
     }
 
