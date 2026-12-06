@@ -733,6 +733,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A provider's `reasoning_effort` is no longer sent on a request that turns
+  thinking off. Qwen4's template fails `enable_thinking: false` beside any
+  level but `off`, so a level on a Qwen4 entry made every internal pass that
+  turns thinking off (mail triage, the front door, persona edits, code mode)
+  fail with a server error. Qwen4 can now take `reasoning_effort = "xhigh"`
+  on its entry, which scored 40/40 on code mode where its default scored
+  36/40.
+
 - Session taint readers agree after an explicit goal-context clear, preventing
   stale clean checkpoints from covering new untrusted messages. A new suffix
   without a checkpoint remains unknown.

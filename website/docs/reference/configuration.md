@@ -109,7 +109,7 @@ enforced by the merge, not asked for in a comment. See
 | `output_price_per_mtok` | float | unset | Output price per million tokens. |
 | `temperature` | float | unset | Sampling temperature, sent verbatim by backends that accept one. Rejected on `anthropic`. |
 | `seed` | integer | unset | Sampling seed for repeatable draws. Rejected on `anthropic`. |
-| `reasoning_effort` | string | unset | The thinking level a llama-server's chat template reads, sent as `chat_template_kwargs.reasoning_effort` on every request. In the template's own words (see below). Only on a `local` provider with a `base_url` that names a `model`, and sent only on requests for that model. |
+| `reasoning_effort` | string | unset | The thinking level a llama-server's chat template reads, sent as `chat_template_kwargs.reasoning_effort` on every request that does not turn thinking off. In the template's own words (see below). Only on a `local` provider with a `base_url` that names a `model`, and sent only on requests for that model. |
 | `context_window` | integer | unset | Context available to one request; for llama-server, the per-slot window. |
 | `vision` | bool | inferred from provider kind | Defaults to enabled for `anthropic`, disabled for `openai`, `local`, and `openai-compatible`. Enable only when the endpoint and model accept images. |
 | `max_retries` | integer | `3` | Retries per request on transient failures (429, 5xx, transport). `0` disables. |
@@ -129,28 +129,45 @@ repetition loops that sampling noise would have broken. Pin the server's own def
 and set `seed` instead.
 
 `reasoning_effort` uses the template's vocabulary, not mecha's `[agent] effort`,
-because each model's template defines its own. Inkling 2 takes `none`, `minimal`,
-`low`, `medium`, `high`, `xhigh` or `max` (default `high`, 0.9). The value is
-always sent as a string, so name a level rather than a number.
-Qwen3.8 takes only `low`, `medium` and `xhigh`, and fails the request on anything
-else. A template that does not read the key ignores it. Unset, nothing is sent and
-the template keeps its default. The value is the same on every request, so the cached
-prefix still holds. A word the template does not accept fails on the server as a 500,
-which mecha retries as a server error before the turn fails. If a provider that just
-gained this line starts failing that way, the value is the first thing to check;
-the server's journal names it.
+because each model's template defines its own. Inkling 2 takes `none`,
+`minimal`, `low`, `medium`, `high`, `xhigh` or `max` (default `high`, 0.9). The
+value is always sent as a string, so name a level rather than a number. Qwen3.8
+takes only `low`, `medium` and `xhigh`, and fails the request on anything else.
+Qwen4 takes `xhigh`, `high`, `low` and `off`. A template that does not read the
+key ignores it. Unset, nothing is sent and the template keeps its default.
+
+A request that turns thinking off (mecha's internal passes do) goes without the
+word, so `enable_thinking: false` is never sent beside a level, which is the
+pair Qwen4's template fails. On a router those passes still get the model's
+preset level. On a single-model llama-server, which has no presets, they run at
+the template's default, whatever the entry names. For Inkling, which ignores the
+switch and thinks anyway, that is slower, and the voice director's pass can miss
+its 2.5 s deadline. Put the level on that server's command line
+(`--reasoning-effort low`) instead. On a Qwen4 entry name `xhigh`, `high` or
+`low`, never `off`, which fails every ordinary request. Every other request
+carries the same value, so the cached prefix still holds: the passes that go
+without it are one-shots that share no prefix with a conversation.
+
+A word the template does not accept fails on the server as a 500, which mecha
+retries as a server error before the turn fails. If a provider that just gained
+this line starts failing that way, the value is the first thing to check; the
+server's journal names it.
 
 On a router, prefer the model's own preset: `reasoning-effort = low` in its
 section applies to every request for that model, whichever provider entry sends
-it. An entry that names no `model` may not name `reasoning_effort`, and mecha
+it. The exception is a template that rejects a level beside thinking turned off,
+as Qwen4's does: the server adds a preset's level to those requests too, so name
+that model's level on its entry instead.
+
+An entry that names no `model` may not name `reasoning_effort`, and mecha
 refuses it when a run builds that entry: the entry does not choose which model
 reads the word (on a router, whichever is loaded), and a word one template
-accepts another rejects. An entry that names its model, like this one, may
-still name it. The word goes only to that model: `--model`, `MECHA_MODEL`, an
+accepts another rejects. An entry that names its model, like this one, may still
+name it. The word goes only to that model: `--model`, `MECHA_MODEL`, an
 experiment arm's `model`, a subagent profile or a persona binding that picks
-another model sends it without the word, and that model's preset governs. If that model's preset also names a level, the two must agree,
-or the router refuses the model, as it does a temperature that disagrees with
-its preset:
+another model sends it without the word, and that model's preset governs. If
+that model's preset also names a level, the two must agree, or the router
+refuses the model, as it does a temperature that disagrees with its preset:
 
 ```toml
 [providers.inkling]

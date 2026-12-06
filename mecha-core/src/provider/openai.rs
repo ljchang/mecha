@@ -112,12 +112,13 @@ impl OpenAiCompatible {
                 // this machine it asks its server and names whatever is
                 // resident (`router::asks_its_server`), and off it the request
                 // goes out under a fallback name. So its word could reach any
-                // template: Qwen4 raises on Inkling's `low` beside a declined
-                // thinking (2026-12-05). The model's own router preset carries
-                // it instead (`reasoning-effort =`), and so goes wherever the
-                // model does (owner, 2026-12-05). A following entry that names
-                // a model is not this case: it sends only to that model, or
-                // stands aside for the sibling entry naming the resident one.
+                // template, and a word one template accepts another rejects
+                // (`none` on Qwen4, `max` on Qwen3.8). The model's own router
+                // preset carries it instead (`reasoning-effort =`), and so goes
+                // wherever the model does (owner, 2026-12-05). A following
+                // entry that names a model is not this case: it sends only to
+                // that model, or stands aside for the sibling entry naming the
+                // resident one.
                 anyhow::ensure!(
                     cfg.model.is_some(),
                     "`reasoning_effort` cannot ride on an entry that names no `model`: the entry \
@@ -226,9 +227,24 @@ impl OpenAiCompatible {
         // single-model server, which serves one template whatever the
         // request names, this drops a word that would have been harmless:
         // the conservative direction.
+        //
+        // And never beside a declined thinking: a pass that turns thinking
+        // off (every `QuarantinedPass::no_thinking`, the voice director) has
+        // already said its level, and Qwen4's template raises on
+        // `enable_thinking: false` with any effort but `off` — an HTTP 500,
+        // measured on b12977 (2026-12-05). `enable_thinking: false` alone is
+        // that template's `off`; a template that ignores it (Inkling) keeps
+        // its preset's level on a router, which the server merges either way.
+        // On a single-model server there is no preset, so a template that
+        // ignores the switch thinks such a pass through at its own default:
+        // Inkling at 0.9 rather than the entry's `low`. That is slower, and
+        // for a deadline-bound pass (the voice director's 2.5 s) it is a
+        // timeout, the sentence spoken undirected. Dropped for every template
+        // rather than only the ones that raise, because nothing here knows
+        // which template it is talking to; a router's preset is the remedy.
         if let (Some(effort), true) = (
             &self.reasoning_effort,
-            self.llama_server && req.model == self.default_model,
+            self.llama_server && req.model == self.default_model && req.think != Some(false),
         ) {
             kwargs.insert("reasoning_effort".into(), json!(effort));
         }
@@ -1177,7 +1193,7 @@ mod tests {
         // Unset: the request is today's, with no kwargs at all.
         let plain = local(None).unwrap().body(&own_req(), false);
         assert!(plain.get("chat_template_kwargs").is_none());
-        // Set: on every request, verbatim, beside a declined thinking.
+        // Set: on every request for its model, verbatim...
         let low = local(Some("low")).unwrap();
         assert_eq!(
             low.body(&own_req(), false)["chat_template_kwargs"],
@@ -1190,9 +1206,20 @@ mod tests {
             tool_choice: crate::message::ToolChoice::Auto,
             ..own_req()
         };
+        // ...but never beside a declined thinking, the pair Qwen4's template
+        // raises on: `enable_thinking: false` goes alone.
         assert_eq!(
             low.body(&declined, false)["chat_template_kwargs"],
-            json!({"enable_thinking": false, "reasoning_effort": "low"})
+            json!({"enable_thinking": false})
+        );
+        // A request that asks for thinking keeps the word.
+        let asked = CompletionRequest {
+            think: Some(true),
+            ..declined.clone()
+        };
+        assert_eq!(
+            low.body(&asked, false)["chat_template_kwargs"],
+            json!({"enable_thinking": true, "reasoning_effort": "low"})
         );
         // Not a llama-server: refused at construction, not sent and 400'd.
         let err = OpenAiCompatible::from_config(&ProviderConfig {

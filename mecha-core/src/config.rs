@@ -510,6 +510,8 @@ pub struct ProviderConfig {
     /// llama-server merges into every request for that model whichever entry
     /// sends it; an entry naming a level its preset contradicts is refused
     /// with the model, as a temperature is (`router::sampling_mismatches`).
+    /// Never sent on a request that turns thinking off: Qwen4's template
+    /// raises on that pair, so its level lives here and not in its preset.
     pub reasoning_effort: Option<String>,
     /// How many tokens this model's context holds — for a local server, the
     /// `-c` it was started with.

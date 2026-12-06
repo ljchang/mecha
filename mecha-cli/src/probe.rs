@@ -1026,8 +1026,8 @@ fn repeat_provider(
         }
     } else {
         // Recorded on another model: its word was that template's, and
-        // pinning it here would send it to this one, which may raise on it
-        // (Inkling's `low` beside a declined thinking, on Qwen4). This
+        // pinning it here would send it to this one, which may reject it (a
+        // word one template accepts another rejects: `none` on Qwen4). This
         // model's own preset governs, as it does for a live run (review of
         // #941).
         p.reasoning_effort = None;
