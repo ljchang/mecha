@@ -97,15 +97,20 @@ run in fact avoids redoing or re-staging earlier work.
 - **Main's CI went red on macOS after the three merges**, on a test from
   #940 that drove a task door without `testenv::HomeGuard`. See *Traps
   already hit* → Measuring.
-- **The card's *chat* asks whose conversation the board names** (the pull
-  request after #950, at the owner's word, 2026-12-06): the last door that
+- **The card's *chat* asks whose conversation the board names** (#951, at
+  the owner's word, 2026-12-06): the last door that
   took the board's link on its word. `chat::ensure_session_as` resumes the
   named transcript only where `tasks::recorded_as_this_tasks` holds; any
   other is left untouched, the task gets a new conversation, and the page
   says so with a link to the one not continued. The cost was known and
   accepted: task chats made before the session kind and the task anchor
   were recorded open as new conversations (measured on the owner's machine
-  that day: 33 of the 34 sessions titled as task conversations).
+  that day: 33 of the 34 sessions titled as task conversations). Its review
+  found the predicate could never hold in a process under a corpus mark,
+  where every session is recorded as the mark: such a process is now asked
+  about its own mark (`tasks::recorded_as_this_tasks`), and seven task tests
+  that read a session's kind latch the override themselves. See *Traps
+  already hit* → Measuring.
 
 ### Always-on work, the second half (2026-11-20 to 11-23)
 
@@ -12973,6 +12978,19 @@ other eight ask. The fix puts the guard in the helpers' parameters
 (`work(&home, …)`), so a test without one does not compile (#950). **Where
 a helper depends on shared state, take the guard as an argument: a
 convention that most tests follow is one the next test will not.**
+
+**A suite that passes under a mark says nothing about a test run alone.**
+`session::ignore_kind_env_for_tests` is one bit for the whole test binary,
+set by whichever test calls it first. Eight tests in `mecha-cli` read a
+session's kind and never called it: seven on the task doors (#940, #945,
+#951) and one on a persona chat's echo. CI's leg that exports
+`MECHA_SESSION_KIND=test` passed every time, because some other test had
+always run first, and each of the eight failed when run by itself under the
+mark. The review of #951 found the first by running one test filtered; the
+rest came from running all 1,680 tests one process each (`--exact`, under
+the mark). **A dependency on a process-wide
+latch cannot be seen by a full run. Run each test alone under the condition
+to find it.**
 
 ### Learning
 

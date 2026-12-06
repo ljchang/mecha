@@ -8671,6 +8671,9 @@ mod tests {
     /// repeats it reads 1.0.
     #[tokio::test]
     async fn a_persona_chats_transcript_is_enough_to_read_its_echo() {
+        // The echo reads a session's kind: latched here, never left to
+        // another test.
+        mecha_core::session::ignore_kind_env_for_tests();
         let w = world_with(Mode::Say(
             "The kelp line runs north of the second buoy today".into(),
         ));

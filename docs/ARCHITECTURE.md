@@ -5587,6 +5587,14 @@ ordinary chat's model holds, so it names a conversation and proves nothing
 about whose it is; on its word alone the owner's open chat about something else
 would be handed, with its taint and its jail grants, to a run nobody watches.
 One that is not this task's stays held and the run starts from the record.
+**A process under a corpus mark is asked about its own mark**
+(`MECHA_SESSION_KIND`: a smoke test's `test`, a driver's `driven`, an
+experiment's): there `Session::create` records every session as the mark, a
+task's included, so a marked process takes a transcript of its own mark with
+the anchor still required, and an unmarked one — the owner's server — takes
+`Task` alone. Holding out for `Task` everywhere meant no run under a mark
+could pick its own task back up, and a smoke test of the card always showed
+the notice below.
 A
 pick-up's seed is folded into a tail that was never answered rather than
 pushed beside it (`tasks::seed_the_run`: a stopped run can end on its tool

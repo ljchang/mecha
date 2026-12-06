@@ -12073,6 +12073,9 @@ mod task_chat_wire_tests {
     /// a new conversation, and the page is told which one was not continued.
     #[tokio::test]
     async fn the_cards_chat_continues_only_this_tasks_own_conversation() {
+        // It reads a session's kind: latched here, never left to another
+        // test (review of #951).
+        mecha_core::session::ignore_kind_env_for_tests();
         let _home = crate::testenv::HomeGuard::new("task-chat-whose");
         const TASK: &str = "task-1a2b3c4d";
         let chat = test_chat();
@@ -12244,6 +12247,8 @@ mod task_run_release_tests {
     /// task's, and a run continuing it must not share it with this process.
     #[tokio::test]
     async fn the_recorded_session_is_released_under_any_key() {
+        // Reads a session's kind: latched here, never left to another test.
+        mecha_core::session::ignore_kind_env_for_tests();
         let chat = test_chat();
         let recorded = open_about(&chat, "resumed", TASK).await;
         open(&chat, "elsewhere").await;
@@ -12263,6 +12268,8 @@ mod task_run_release_tests {
     /// still held afterwards.
     #[tokio::test]
     async fn a_busy_copy_refuses_and_releases_nothing() {
+        // Reads a session's kind: latched here, never left to another test.
+        mecha_core::session::ignore_kind_env_for_tests();
         let chat = test_chat();
         let own = task_key(TASK);
         open(&chat, &own).await;

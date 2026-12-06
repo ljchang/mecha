@@ -1657,6 +1657,8 @@ mod tests {
     /// names — and this process gives it up first.
     #[tokio::test]
     async fn a_conversation_open_in_the_chat_is_carried_on() {
+        // Reads a session's kind: latched here, never left to another test.
+        mecha_core::session::ignore_kind_env_for_tests();
         let home = crate::testenv::HomeGuard::new("task-work-open");
         for (key, on_the_board) in [("t-1a2b3c4d", false), ("chat-from-drawer", true)] {
             let chat = super::super::chat::test_chat();
