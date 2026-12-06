@@ -651,10 +651,10 @@ pub struct TaskHandoverBody {
 ///
 /// What crossing buys, precisely: its questions park instead of expiring on
 /// a 120-second card, and the board can honestly say `waiting on mecha`,
-/// because now it is. It does **not** survive a restart of `mecha-serve`
-/// under the shipped unit: `KillMode=mixed` SIGKILLs what is left of the
-/// unit's cgroup once the main process exits, and a detached child is in it
-/// (review of #938; making it survive is an open design call).
+/// because now it is. And it outlives a restart of `mecha-serve`: the
+/// shipped unit's `KillMode=mixed` kills what is left of the unit's cgroup
+/// once the main process exits, so the child is launched in a scope of its
+/// own (`serve/detach.rs`; raised in review of #938, ruled 2026-12-05).
 ///
 /// Release first, then spawn. Reversing them would have two processes willing
 /// to append to one transcript for as long as the child takes to start, which

@@ -5586,6 +5586,30 @@ release — a run that refused, or one that could not be spawned — answers
 conversation this process no longer holds.
 (`ASSISTANT-FOLLOW-THROUGH-DESIGN.md` §Jobs from the web, step 3.)
 
+**A detached run outlives a restart of `mecha serve`** (`serve/detach.rs`;
+the owner's ruling, 2026-12-05). Systemd kills by cgroup, not by parentage:
+the shipped unit's `KillMode=mixed` signals the main process and then kills
+what is left in the unit's cgroup, which is where a child sits however it was
+detached, so every restart and deploy ended task runs, answered questions,
+*Run now* and drafting mid-work. Both detached starts (`mail::spawn_announced`,
+`mail::spawn_detached_note`) therefore launch through
+`systemd-run --user --scope`, a transient cgroup of the run's own. It execs
+in place, so the pid spawned is still the run's — what the start window
+compares a run marker against. The binary is named `/proc/<serve's pid>/exe`
+on that path, never `/proc/self/exe`: by the time the link is followed,
+`self` is `systemd-run`. The flags say `--expand-environment=no` outright:
+the argv carries the owner's prose, and `systemd-run` expanding `${VAR}` in a
+scope's command is off by default through systemd 255 and on after. The choice is made once at startup (`detach::decide`):
+a scope only where this process is in a service's cgroup, and where one
+cannot be made the run launches as before and startup says what was lost.
+Three consequences: stopping serve no longer stops a run (its marker does —
+the card's *stop*, `mecha tasks stop`); a run in flight across a deploy
+finishes on the binary it started with; and the update skill's `serve_held`
+gate no longer sees such a run, correctly, since the restart no longer
+touches it. A model switch (`model::recorded`) is still a plain child. macOS
+has no systemd and is unchanged; whether launchd ends these children with
+its job is not measured.
+
 Four rules make it safe, each one a rule that had previously been enforced in
 only one place:
 

@@ -337,6 +337,11 @@ for f in ~/.mecha/holds/*.hold; do [ -e "$f" ] || continue
 done
 ```
 
+A hold whose cgroup is a `mecha-run-….scope` is a background run started
+from the web (`serve/detach.rs`): it is in no unit you restart, a restart
+of `mecha-serve` does not touch it, and it finishes on the binary it started
+with — it holds the model until then, and the card's *stop* is how to end it.
+
 A hold whose cgroup is a unit you are about to restart is somebody's live
 run. On 2026-09-30 it was the owner's persona chat in `mecha-serve`. Wait
 for it to clear, or restart the other units now and that one after. A hold
