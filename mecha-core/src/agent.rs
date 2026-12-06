@@ -200,6 +200,16 @@ pub fn append_user_text(messages: &mut Vec<Message>, text: String) {
     }
 }
 
+/// The owner's words, added to a conversation by a front-end that is not
+/// the loop: [`append_user_text`], and a harness-marked tail they land on is
+/// unmarked so they stay the owner's to every reader ([`owner_text`] answers
+/// nothing for a marked message). A task run's seed carries the owner's note
+/// this way, and the tail it meets can be a follow-up's wake nobody answered
+/// (review of #945).
+pub fn append_owner_text(messages: &mut Vec<Message>, text: String) {
+    fold_steer(messages, text);
+}
+
 /// Keep harness completion notices distinguishable when a steer joins their
 /// user message. Existing harness blocks must all be recognized before
 /// unmarking the message.
@@ -2144,6 +2154,44 @@ const MAX_STEP_ESCALATIONS_PER_RUN: u32 = 5;
 /// the owner's bubble.
 pub(crate) const TOOL_IMAGE_STEM: &str = "[picture returned by ";
 
+/// How the seed of a handed-over task run begins (`mecha tasks work
+/// --resume`): the owner was in the conversation and has left it to the run.
+/// A stem, because the seed goes on to the terms. The owner's note is not
+/// part of it: it rides beside the seed as a block of its own. Here, and
+/// not beside the prompt in the CLI, because [`is_harness_voice`] is the
+/// closed list and lives in this crate.
+pub const HANDOVER_STEM: &str = "The owner has handed this over and left.";
+
+/// How the seed of a task picked back up begins (`--resume … --pick-up`):
+/// nobody had the conversation open.
+pub const PICK_UP_STEM: &str =
+    "The owner has asked for this task to be worked on in the background again";
+
+/// What holds for a task run nobody is watching, as both continuing seeds
+/// tell it (`commands::tasks` in the CLI). Here, and not beside the seeds,
+/// because a compaction carries these lines on word for word
+/// ([`crate::compact::RUN_TERMS_HEADER`]): the seed is the harness's voice,
+/// so nothing else would, and a long unwatched run is where they are needed.
+pub const UNATTENDED_TERMS: &str =
+    "- Nobody is at a keyboard. Anything needing approval will be refused, so do the \
+          part you can do and say plainly what needs a person.\n\
+         - If you genuinely need a decision, ask it in ONE `ask_user` call covering \
+          everything, with concrete `options` where you can. The run ENDS on your question \
+          and resumes later with their answer as the next turn — so a question you could \
+          have answered by looking costs them a morning, and three questions asked \
+          separately cost three.\n\
+         - Anything you send or publish is still STAGED for their review, not delivered.\n\
+         - The task's status is still theirs to move, and you still have no tool that does. \
+          Say where you got to in your last words: they are what you will be reading when \
+          you come back.\n";
+
+/// Whether `text` is a task run's continuing seed: the hand-over's or the
+/// pick-up's.
+pub(crate) fn is_continuing_seed(text: &str) -> bool {
+    let text = text.trim_start();
+    text.starts_with(HANDOVER_STEM) || text.starts_with(PICK_UP_STEM)
+}
+
 /// What the model is told after a turn that produced nothing.
 ///
 /// Wording is load-bearing, the way `ask_user`'s decline wording was: a vague
@@ -2232,6 +2280,9 @@ pub(crate) fn is_harness_voice(text: &str) -> bool {
         // back as a line typed in the head turn, to be mined as a fresh
         // steer and carried a second time.
         || text.starts_with(crate::compact::OWNER_LINES_HEADER)
+        // And the terms a background run was started under, carried the
+        // same way (`compact::RUN_TERMS_HEADER`): the harness's words.
+        || text.starts_with(crate::compact::RUN_TERMS_HEADER)
         // The seventh: the situation brief (`brief::render`), folded into
         // the first user turn when its delivery lever is on. A description
         // the harness wrote, never something the owner said.
@@ -2260,6 +2311,16 @@ pub(crate) fn is_harness_voice(text: &str) -> bool {
         // A persona's scene (IMAGE-SCENE-DESIGN.md §5.5): the harness's note
         // of what her last picture showed, never the owner's words.
         || crate::scene::stem_of(text).is_some()
+        // A delegated task's two continuing seeds (`mecha tasks work
+        // --resume`, with and without `--pick-up`): what the harness tells
+        // a run as it takes a conversation over. They land mid-conversation
+        // — pushed after an assistant turn, or folded beside a stopped
+        // turn's tool results — which is where the miner reads a follow-up
+        // or a steer, and where appraisal reads the owner coming back.
+        // Unregistered, every hand-over was mined as the owner's own
+        // intervention (review of #945).
+        || text.starts_with(HANDOVER_STEM)
+        || text.starts_with(PICK_UP_STEM)
         // A persona's today-block (PERSONA-LIFE-DESIGN.md §4.5): the
         // harness's note of what her sampled day has her doing now.
         || crate::persona::today::stem_of(text).is_some()
@@ -11288,6 +11349,43 @@ mod tests {
                 .any(|b| matches!(b, Block::Text { text } if text.trim_start() == words))),
             "the brief was put back after the cut"
         );
+    }
+
+    /// A task run's continuing seeds are the harness's, pushed or folded:
+    /// neither is the owner's text to a reader that mines interventions.
+    #[test]
+    fn a_task_runs_continuing_seeds_are_recognised_as_harness_voices() {
+        for stem in [HANDOVER_STEM, PICK_UP_STEM] {
+            let seed = format!("{stem} Carry on.\n\n- Nobody is at a keyboard.\n");
+            assert!(is_harness_voice(&seed), "{stem}");
+            assert_eq!(owner_text(&Message::user(&seed)), "", "pushed: {stem}");
+            // Folded beside what the owner did say: only their words are theirs.
+            let mut messages = vec![Message::user("and tell the group")];
+            append_user_text(&mut messages, seed.clone());
+            assert_eq!(
+                owner_text(&messages[0]),
+                "and tell the group",
+                "folded: {stem}"
+            );
+            // Onto a wake nobody answered, a harness-marked message: the
+            // seed leaves it marked, and the owner's note beside it does not
+            // vanish with the mark.
+            let mut wake = Message::user(crate::followup::WAKE_STEM);
+            wake.harness = true;
+            let mut messages = vec![wake];
+            append_user_text(&mut messages, seed.clone());
+            assert_eq!(owner_text(&messages[0]), "", "the seed alone: {stem}");
+            append_owner_text(&mut messages, "The owner adds: only two".into());
+            assert_eq!(messages.len(), 1);
+            assert_eq!(
+                owner_text(&messages[0]),
+                "The owner adds: only two",
+                "{stem}"
+            );
+        }
+        assert!(!is_harness_voice(
+            "has the owner handed this over and left? I can't tell"
+        ));
     }
 
     #[test]

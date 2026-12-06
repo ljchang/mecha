@@ -365,19 +365,23 @@ pub struct TaskWorkBody {
 /// acquiring a human, never by asking for one*. The way to give this run more
 /// is to open its conversation, where `ask` mode's cards already work.
 ///
-/// **A conversation the owner has open is carried on; anything else is a
-/// fresh run.** `tasks work --resume` does two things: it continues a
-/// transcript, and it opens with the hand-over's words — *the owner has
-/// handed this over and left; carry on from what you have both agreed
-/// above*. Those are true of a conversation this process holds, where the
-/// card's tap is the same act as the chat's *let it carry on without me*.
-/// They are false of a transcript that is merely on disk — the board names
-/// one after every run, and a finished run's has no owner in it (review of
-/// #940) — so that task gets what `mecha tasks work` gives it in a terminal:
-/// a new conversation seeded from the record. Every copy this process holds
-/// is released first (`chat::release_for_task_run`): a fresh run beside a
-/// conversation still held here would leave two transcripts for one task,
-/// and a continued one would leave two writers on one.
+/// **The task's conversation is continued, and the run is told which kind
+/// of continuing it is** ([`Continue`]). `tasks work --resume` continues a
+/// transcript and opens with the hand-over's words — *the owner has handed
+/// this over and left; carry on from what you have both agreed above*.
+/// Those are true of a conversation this process holds, where the card's
+/// tap is the same act as the chat's *let it carry on without me*. They are
+/// false of a transcript that is merely on disk — the board names one after
+/// every run, and a finished run's has no owner in it (review of #940) — so
+/// that one is continued with `--pick-up`, whose words are true of it: the
+/// owner asked for the task to be worked again and is not here. The run
+/// then remembers what the earlier one did instead of doing it again (the
+/// owner's preference, 2026-12-05). A task with no conversation, or one whose
+/// transcript the child finds it cannot continue, gets a new one seeded
+/// from the record. Every copy this process holds is released first
+/// (`chat::release_for_task_run`): a fresh run beside a conversation still
+/// held here would leave two transcripts for one task, and a continued one
+/// would leave two writers on one.
 ///
 /// **The answer is what happened** (`mail::spawn_announced`): started, once
 /// the child's run marker names the child's own pid, or a 409 with the
@@ -435,14 +439,20 @@ pub async fn task_work(State(state): St, Json(body): Json<TaskWorkBody>) -> Resp
         )
             .into_response();
     }
-    // The board's session is only a name to find held copies by: it reaches
-    // no command line. What the run continues is what was open here.
-    let named = row["session"].as_str().filter(|id| !id.trim().is_empty());
+    let named = row["session"]
+        .as_str()
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
     let open = match super::chat::release_for_task_run(&state, task, named).await {
         Ok(open) => open,
         Err(e) => return (StatusCode::CONFLICT, format!("{e:#}\n")).into_response(),
     };
-    let argv = work_argv(task, open.as_deref(), body.note.as_deref(), false);
+    let argv = work_argv(
+        task,
+        Continue::of(open.as_deref(), named),
+        body.note.as_deref(),
+        false,
+    );
     super::mail::start_response(
         spawn_task_run(task, &argv).await,
         "running in the background",
@@ -455,11 +465,51 @@ fn task_id_ok(task: &str) -> bool {
     !task.is_empty() && !task.starts_with('-') && is_bare_path_component(task)
 }
 
+/// Which conversation a task run continues, and so what it is told as it
+/// starts (`tasks::handover_prompt`, `tasks::pick_up_prompt`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Continue<'a> {
+    /// None: a new conversation, seeded from the task's record.
+    Fresh,
+    /// One the owner had open in the chat: the hand-over.
+    HandedOver(&'a str),
+    /// One nobody had open — an earlier run's, or a chat long closed: the
+    /// task is picked back up in it.
+    PickedUp(&'a str),
+}
+
+impl<'a> Continue<'a> {
+    /// `open` is the conversation this process held and has just released;
+    /// `named` is the session the board row names. A held one wins: the
+    /// owner was in it. The board's name is the store's own string and
+    /// reaches a command line here, so one a parser could read as a flag,
+    /// or that is not a single path segment, continues nothing. `open` is
+    /// not checked for shape: it is the id of a live session this process
+    /// held, off that session and not off the board.
+    ///
+    /// **This checks the name's shape, never whose conversation it is.**
+    /// The board's `session` is a field a model can write
+    /// (`kg_task_update`). Whose it is is asked on each arm where the
+    /// conversation is in hand, by one predicate
+    /// (`tasks::recorded_as_this_tasks`): `open` is the copy under the
+    /// task's own key, or one the board named whose own record says it is
+    /// this task's (`chat::release_for_task_run`); `named` is asked by the
+    /// child where the transcript is opened (`tasks::can_pick_up`), which
+    /// starts a new conversation over one that is not.
+    fn of(open: Option<&'a str>, named: Option<&'a str>) -> Self {
+        match (open, named) {
+            (Some(session), _) => Continue::HandedOver(session),
+            (None, Some(session)) if task_id_ok(session) => Continue::PickedUp(session),
+            _ => Continue::Fresh,
+        }
+    }
+}
+
 /// The command line of a detached task run. `again` is the chat's hand-over,
 /// which starts whatever the board says about who holds the task; the card's
 /// run leaves it off, so a task with a run in flight is refused, by the
 /// child, with its reason.
-fn work_argv(task: &str, carry_on: Option<&str>, note: Option<&str>, again: bool) -> Vec<String> {
+fn work_argv(task: &str, carry_on: Continue, note: Option<&str>, again: bool) -> Vec<String> {
     let mut argv: Vec<String> = vec![
         "tasks".into(),
         "work".into(),
@@ -469,9 +519,17 @@ fn work_argv(task: &str, carry_on: Option<&str>, note: Option<&str>, again: bool
     if again {
         argv.push("--again".into());
     }
-    if let Some(session) = carry_on {
-        argv.push("--resume".into());
-        argv.push(session.into());
+    match carry_on {
+        Continue::Fresh => {}
+        Continue::HandedOver(session) => {
+            argv.push("--resume".into());
+            argv.push(session.into());
+        }
+        Continue::PickedUp(session) => {
+            argv.push("--resume".into());
+            argv.push(session.into());
+            argv.push("--pick-up".into());
+        }
     }
     if let Some(note) = note.map(str::trim).filter(|s| !s.is_empty()) {
         argv.push("--note".into());
@@ -668,7 +726,12 @@ pub async fn task_handover(State(state): St, Json(body): Json<TaskHandoverBody>)
         Ok(id) => id,
         Err(e) => return (StatusCode::CONFLICT, format!("{e:#}\n")).into_response(),
     };
-    let argv = work_argv(&task, Some(&session), body.note.as_deref(), true);
+    let argv = work_argv(
+        &task,
+        Continue::HandedOver(&session),
+        body.note.as_deref(),
+        true,
+    );
     // Answered with what happened, like the card's run. A child that refuses
     // *after* the release leaves a conversation this process no longer holds
     // and no run, and the chat page that asked is still open on it — where
@@ -1322,13 +1385,25 @@ mod tests {
     /// The card's run and the chat's hand-over, as the child reads them.
     #[test]
     fn a_task_run_is_asked_for_in_one_shape() {
-        use super::work_argv;
+        use super::{work_argv, Continue};
         assert_eq!(
-            work_argv("task-1a2b", None, None, false),
+            work_argv("task-1a2b", Continue::Fresh, None, false),
             ["tasks", "work", "task-1a2b", "--unattended"]
         );
         assert_eq!(
-            work_argv("task-1a2b", Some("s-77"), Some("  "), false),
+            work_argv("task-1a2b", Continue::PickedUp("s-77"), None, false),
+            [
+                "tasks",
+                "work",
+                "task-1a2b",
+                "--unattended",
+                "--resume",
+                "s-77",
+                "--pick-up"
+            ]
+        );
+        assert_eq!(
+            work_argv("task-1a2b", Continue::HandedOver("s-77"), Some("  "), false),
             [
                 "tasks",
                 "work",
@@ -1339,7 +1414,12 @@ mod tests {
             ]
         );
         assert_eq!(
-            work_argv("task-1a2b", Some("s-77"), Some(" the short one "), true),
+            work_argv(
+                "task-1a2b",
+                Continue::HandedOver("s-77"),
+                Some(" the short one "),
+                true
+            ),
             [
                 "tasks",
                 "work",
@@ -1442,11 +1522,11 @@ mod tests {
     }
 
     /// The whole door, against a stand-in binary: a run that refuses comes
-    /// back as its own reason, and what it was asked is one fresh run — the
-    /// session the board names is gone, so there is nothing to carry on.
+    /// back as its own reason, and what it was asked is one fresh run, for a
+    /// task the board names no conversation for.
     #[tokio::test]
     async fn run_in_background_answers_with_the_reason_a_run_refused() {
-        let board = r#"{"today":"2026-01-05","items":[{"id":"task-1a2b3c4d","name":"Book the room","status":"next","session":"no-such-session-0000"}]}"#;
+        let board = r#"{"today":"2026-01-05","items":[{"id":"task-1a2b3c4d","name":"Book the room","status":"next","session":null}]}"#;
         let (fake, argv) = stand_in(Some(board));
         super::super::review::JSON_CHILD_EXE
             .scope(fake, async {
@@ -1492,16 +1572,41 @@ mod tests {
         (status, String::from_utf8_lossy(&bytes).into_owned())
     }
 
-    /// A transcript on disk is not a conversation to carry on. The board
-    /// names one after every run, and `--resume` opens with the hand-over's
-    /// words — false over a finished run's transcript — so a task nobody has
-    /// open gets a fresh run from the record.
+    /// Which continuing it is, from what was open and what the board names.
+    #[test]
+    fn a_held_conversation_is_handed_over_and_a_left_one_picked_up() {
+        use super::Continue;
+        assert_eq!(Continue::of(None, None), Continue::Fresh);
+        assert_eq!(
+            Continue::of(None, Some("s-earlier")),
+            Continue::PickedUp("s-earlier")
+        );
+        // The owner was in the held one, whatever the board names.
+        assert_eq!(
+            Continue::of(Some("s-open"), Some("s-earlier")),
+            Continue::HandedOver("s-open")
+        );
+        assert_eq!(
+            Continue::of(Some("s-open"), None),
+            Continue::HandedOver("s-open")
+        );
+        // The board's string reaches a command line: never as a flag, never
+        // as a path.
+        for bad in ["--note", "-x", "../s-1", "a/b"] {
+            assert_eq!(Continue::of(None, Some(bad)), Continue::Fresh, "{bad:?}");
+        }
+    }
+
+    /// A transcript nobody has open is picked back up, and never with the
+    /// hand-over's bare `--resume`: the board names one after every run, and
+    /// the hand-over's words — *carry on from what you have both agreed* —
+    /// are false over a finished run's transcript (review of #940).
     #[tokio::test]
-    async fn a_transcript_nobody_has_open_is_not_carried_on() {
+    async fn a_transcript_nobody_has_open_is_picked_up_not_handed_over() {
+        // No transcript is made here: whether it can be continued is the
+        // child's to find out, with the fresh run as its own fallback
+        // (`tasks::what_to_continue`), so this door only names it.
         let _home = crate::testenv::HomeGuard::new("task-work-fresh");
-        let dir = mecha_core::session::Session::default_dir().unwrap();
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("s-earlier-run.jsonl"), "{}\n").unwrap();
         let board = r#"{"today":"2026-01-05","items":[{"id":"task-1a2b3c4d","name":"Book the room","status":"next","session":"s-earlier-run"}]}"#;
         let (fake, argv) = stand_in(Some(board));
         super::super::review::JSON_CHILD_EXE
@@ -1510,7 +1615,7 @@ mod tests {
                 assert_eq!(status, axum::http::StatusCode::CONFLICT);
                 assert_eq!(
                     std::fs::read_to_string(&argv).unwrap(),
-                    "tasks\nwork\ntask-1a2b3c4d\n--unattended\n"
+                    "tasks\nwork\ntask-1a2b3c4d\n--unattended\n--resume\ns-earlier-run\n--pick-up\n"
                 );
             })
             .await;
@@ -1578,8 +1683,11 @@ mod tests {
     }
 
     /// The board's `session` is a field a model can write. An open chat it
-    /// names that is not this task's is neither given up nor handed to the
-    /// run: the run starts from the record, and the chat is still held.
+    /// names that is not this task's is neither given up nor handed over:
+    /// the chat is still held, and its name goes to the child only as a
+    /// pick-up, where `tasks::can_pick_up` asks the same question of the
+    /// transcript and starts a new conversation
+    /// (`tasks::tests::only_this_tasks_own_conversation_is_picked_up`).
     #[tokio::test]
     async fn an_open_chat_the_board_names_that_is_not_this_tasks_is_left_alone() {
         let chat = super::super::chat::test_chat();
@@ -1596,7 +1704,10 @@ mod tests {
                 assert_eq!(status, axum::http::StatusCode::CONFLICT);
                 assert_eq!(
                     std::fs::read_to_string(&argv).unwrap(),
-                    "tasks\nwork\ntask-1a2b3c4d\n--unattended\n"
+                    format!(
+                        "tasks\nwork\ntask-1a2b3c4d\n--unattended\n--resume\n{session}\n--pick-up\n"
+                    ),
+                    "never the hand-over's bare --resume"
                 );
                 assert!(super::super::chat::test_holds(&chat, "the-owners-chat").await);
             })
