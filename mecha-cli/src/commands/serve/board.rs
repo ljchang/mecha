@@ -1505,7 +1505,15 @@ mod tests {
         (fake, argv)
     }
 
-    async fn work(task: &str) -> (axum::http::StatusCode, String) {
+    /// The door, driven. It asks for the home's guard because every path
+    /// through it reads the mecha home: `child_cwd` makes a directory under
+    /// it for the child to start in, and a test holding no guard has that
+    /// directory deleted under it by whichever test moved the home (macOS CI
+    /// on c6281300d answered 502 for a board that was never read).
+    async fn work(
+        _home: &crate::testenv::HomeGuard,
+        task: &str,
+    ) -> (axum::http::StatusCode, String) {
         let response = super::task_work(
             axum::extract::State(super::super::tests::test_state()),
             axum::Json(super::TaskWorkBody {
@@ -1526,11 +1534,12 @@ mod tests {
     /// task the board names no conversation for.
     #[tokio::test]
     async fn run_in_background_answers_with_the_reason_a_run_refused() {
+        let home = crate::testenv::HomeGuard::new("task-work-refused");
         let board = r#"{"today":"2026-01-05","items":[{"id":"task-1a2b3c4d","name":"Book the room","status":"next","session":null}]}"#;
         let (fake, argv) = stand_in(Some(board));
         super::super::review::JSON_CHILD_EXE
             .scope(fake, async {
-                let (status, said) = work("task-1a2b3c4d").await;
+                let (status, said) = work(&home, "task-1a2b3c4d").await;
                 assert_eq!(status, axum::http::StatusCode::CONFLICT, "{said}");
                 assert_eq!(said, "the model is busy with 1 background run(s)\n");
                 assert_eq!(
@@ -1540,12 +1549,12 @@ mod tests {
                 std::fs::remove_file(&argv).unwrap();
 
                 // A task the board does not hold starts nothing.
-                let (status, said) = work("task-9z9z9z9z").await;
+                let (status, said) = work(&home, "task-9z9z9z9z").await;
                 assert_eq!(status, axum::http::StatusCode::NOT_FOUND, "{said}");
                 assert!(said.contains("no such task"), "{said}");
                 // Nor does an id a parser would read as a flag, or as a path.
                 for bad in ["--help", "../task-1a2b3c4d", " "] {
-                    let (status, _) = work(bad).await;
+                    let (status, _) = work(&home, bad).await;
                     assert_eq!(status, axum::http::StatusCode::BAD_REQUEST, "{bad:?}");
                 }
                 assert!(!argv.exists(), "a refused request still ran something");
@@ -1554,6 +1563,7 @@ mod tests {
     }
 
     async fn work_in(
+        _home: &crate::testenv::HomeGuard,
         state: super::super::WebState,
         task: &str,
     ) -> (axum::http::StatusCode, String) {
@@ -1606,12 +1616,12 @@ mod tests {
         // No transcript is made here: whether it can be continued is the
         // child's to find out, with the fresh run as its own fallback
         // (`tasks::what_to_continue`), so this door only names it.
-        let _home = crate::testenv::HomeGuard::new("task-work-fresh");
+        let home = crate::testenv::HomeGuard::new("task-work-fresh");
         let board = r#"{"today":"2026-01-05","items":[{"id":"task-1a2b3c4d","name":"Book the room","status":"next","session":"s-earlier-run"}]}"#;
         let (fake, argv) = stand_in(Some(board));
         super::super::review::JSON_CHILD_EXE
             .scope(fake, async {
-                let (status, _) = work("task-1a2b3c4d").await;
+                let (status, _) = work(&home, "task-1a2b3c4d").await;
                 assert_eq!(status, axum::http::StatusCode::CONFLICT);
                 assert_eq!(
                     std::fs::read_to_string(&argv).unwrap(),
@@ -1626,7 +1636,7 @@ mod tests {
     /// the child that refused is still answered with its reason.
     #[tokio::test]
     async fn another_runs_marker_does_not_vouch_for_this_one() {
-        let _home = crate::testenv::HomeGuard::new("task-work-marker");
+        let home = crate::testenv::HomeGuard::new("task-work-marker");
         crate::commands::tasks::markers()
             .unwrap()
             .mark_running_for("task-1a2b3c4d", None, Some("s-someone-else"))
@@ -1635,7 +1645,7 @@ mod tests {
         let (fake, _argv) = stand_in(Some(board));
         super::super::review::JSON_CHILD_EXE
             .scope(fake, async {
-                let (status, said) = work("task-1a2b3c4d").await;
+                let (status, said) = work(&home, "task-1a2b3c4d").await;
                 assert_eq!(status, axum::http::StatusCode::CONFLICT, "{said}");
                 assert_eq!(said, "the model is busy with 1 background run(s)\n");
             })
@@ -1647,6 +1657,7 @@ mod tests {
     /// names — and this process gives it up first.
     #[tokio::test]
     async fn a_conversation_open_in_the_chat_is_carried_on() {
+        let home = crate::testenv::HomeGuard::new("task-work-open");
         for (key, on_the_board) in [("t-1a2b3c4d", false), ("chat-from-drawer", true)] {
             let chat = super::super::chat::test_chat();
             // Under the task's key the harness put it there; under another
@@ -1669,7 +1680,7 @@ mod tests {
             let (fake, argv) = stand_in(Some(&board));
             super::super::review::JSON_CHILD_EXE
                 .scope(fake, async {
-                    let (status, _) = work_in(state.clone(), "task-1a2b3c4d").await;
+                    let (status, _) = work_in(&home, state.clone(), "task-1a2b3c4d").await;
                     assert_eq!(status, axum::http::StatusCode::CONFLICT, "{key}");
                     assert_eq!(
                         std::fs::read_to_string(&argv).unwrap(),
@@ -1690,6 +1701,7 @@ mod tests {
     /// (`tasks::tests::only_this_tasks_own_conversation_is_picked_up`).
     #[tokio::test]
     async fn an_open_chat_the_board_names_that_is_not_this_tasks_is_left_alone() {
+        let home = crate::testenv::HomeGuard::new("task-work-not-its");
         let chat = super::super::chat::test_chat();
         let session = super::super::chat::test_open_session(&chat, "the-owners-chat").await;
         let mut state = super::super::tests::test_state();
@@ -1700,7 +1712,7 @@ mod tests {
         let (fake, argv) = stand_in(Some(&board));
         super::super::review::JSON_CHILD_EXE
             .scope(fake, async {
-                let (status, _) = work_in(state.clone(), "task-1a2b3c4d").await;
+                let (status, _) = work_in(&home, state.clone(), "task-1a2b3c4d").await;
                 assert_eq!(status, axum::http::StatusCode::CONFLICT);
                 assert_eq!(
                     std::fs::read_to_string(&argv).unwrap(),
@@ -1718,11 +1730,12 @@ mod tests {
     /// and the answer is not "no such task".
     #[tokio::test]
     async fn run_in_background_does_not_read_a_truncated_board_as_no_such_task() {
+        let home = crate::testenv::HomeGuard::new("task-work-truncated");
         let board = r#"{"today":"2026-01-05","truncated":true,"items":[{"id":"task-0000aaaa","name":"Another","status":"next"}]}"#;
         let (fake, argv) = stand_in(Some(board));
         super::super::review::JSON_CHILD_EXE
             .scope(fake, async {
-                let (status, said) = work("task-1a2b3c4d").await;
+                let (status, said) = work(&home, "task-1a2b3c4d").await;
                 assert_eq!(status, axum::http::StatusCode::BAD_GATEWAY);
                 assert!(said.contains("truncated"), "{said}");
                 assert!(!said.contains("no such task"), "{said}");
@@ -1735,6 +1748,7 @@ mod tests {
     /// child's own refusal comes after its run marker and can read as a start.
     #[tokio::test]
     async fn run_in_background_refuses_a_closed_task_without_spawning() {
+        let _home = crate::testenv::HomeGuard::new("task-work-closed");
         let board = r#"{"today":"2026-01-05","items":[{"id":"task-1a2b3c4d","name":"Book the room","status":"done","session":null}]}"#;
         let (fake, argv) = stand_in(Some(board));
         super::super::review::JSON_CHILD_EXE
@@ -1763,6 +1777,7 @@ mod tests {
     /// page that asked no longer has a conversation to stay on.
     #[tokio::test]
     async fn a_hand_over_refused_after_its_release_says_it_was_released() {
+        let _home = crate::testenv::HomeGuard::new("task-handover-refused");
         let chat = super::super::chat::test_chat();
         // `task_key`'s rule: the id's last eight alphanumerics.
         let session = super::super::chat::test_open_session(&chat, "t-1a2b3c4d").await;
@@ -1815,6 +1830,7 @@ mod tests {
     /// page that asked is told so, exactly as for a run that refused.
     #[tokio::test]
     async fn a_hand_over_that_cannot_spawn_its_run_says_it_was_released() {
+        let _home = crate::testenv::HomeGuard::new("task-handover-nospawn");
         let chat = super::super::chat::test_chat();
         super::super::chat::test_open_session(&chat, "t-5e6f7a8b").await;
         let mut state = super::super::tests::test_state();
@@ -1853,10 +1869,11 @@ mod tests {
     /// about which conversation is the task's.
     #[tokio::test]
     async fn run_in_background_starts_nothing_when_the_board_cannot_be_read() {
+        let home = crate::testenv::HomeGuard::new("task-work-unread");
         let (fake, argv) = stand_in(None);
         super::super::review::JSON_CHILD_EXE
             .scope(fake, async {
-                let (status, said) = work("task-1a2b3c4d").await;
+                let (status, said) = work(&home, "task-1a2b3c4d").await;
                 assert_eq!(status, axum::http::StatusCode::BAD_GATEWAY, "{said}");
                 assert!(said.contains("nothing was started"), "{said}");
                 assert!(!argv.exists(), "a run was started without the board");

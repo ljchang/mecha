@@ -2187,7 +2187,12 @@ pub const UNATTENDED_TERMS: &str =
 
 /// Whether `text` is a task run's continuing seed: the hand-over's or the
 /// pick-up's.
-pub(crate) fn is_continuing_seed(text: &str) -> bool {
+///
+/// Public for `serve/chat.rs` `transcript_entries_with`, which marks such a
+/// block as a harness turn when it reads a transcript back. That reader had
+/// a copy of this function, and a third seed added here would have gone
+/// unrecognised there (review of #945).
+pub fn is_continuing_seed(text: &str) -> bool {
     let text = text.trim_start();
     text.starts_with(HANDOVER_STEM) || text.starts_with(PICK_UP_STEM)
 }

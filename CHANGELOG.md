@@ -742,6 +742,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A sandboxed command under a memory or CPU limit keeps its `${NAME}`s.**
+  With `[sandbox] memory_mb` or `cpus` set, a `bwrap` command runs inside a
+  `systemd-run --scope`, which can expand `${NAME}` in the command's text
+  itself, from mecha's own environment: a name the sandbox had cleared would
+  have been filled in from outside it. The launcher now says
+  `--expand-environment=no` (systemd 254 and later; earlier releases expand
+  nothing for a scope). On systemd 255, where this was checked, the default
+  is already off; its manual says a later release turns it on.
+
+- **A hand-over's note survives a run that is killed.** When a task's
+  conversation ended on an unanswered message, the run's opening words and
+  the note the owner added were written only when the run finished. They are
+  now written as the run starts.
+
 - A provider's `reasoning_effort` is no longer sent on a request that turns
   thinking off. Qwen4's template fails `enable_thinking: false` beside any
   level but `off`, so a level on a Qwen4 entry made every internal pass that

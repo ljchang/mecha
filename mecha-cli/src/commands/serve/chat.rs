@@ -1947,18 +1947,6 @@ pub(super) fn result_preview(content: &str) -> String {
     )
 }
 
-/// Whether a text block is what a task run was told as it took a
-/// conversation over: the hand-over's seed or the pick-up's
-/// (`commands::tasks`). The harness's voice, registered as one, and the one
-/// such voice the transcript still carries — marked the harness's, and drawn
-/// by the page as a line with the words behind it (`chat-wake.js`
-/// `continuingSeed`), never as the owner's bubble.
-fn is_continuing_seed(text: &str) -> bool {
-    let text = text.trim_start();
-    text.starts_with(mecha_core::agent::HANDOVER_STEM)
-        || text.starts_with(mecha_core::agent::PICK_UP_STEM)
-}
-
 /// The voice facade prefixes its spoken-style preamble onto the first user
 /// turn of every call. For a person re-reading the conversation it is
 /// harness plumbing, not their words, so display strips it — keyed on the
@@ -2232,8 +2220,10 @@ pub(super) fn transcript_entries_with(
                         // the pick-up — which is the only mark in the
                         // conversation of where the owner stopped watching.
                         // Shown as the harness's turn, never in the owner's
-                        // bubble (review of #945).
-                        Block::Text { text: t } if is_continuing_seed(t) => {
+                        // bubble (review of #945): the page draws it as a
+                        // line with the words behind it (`chat-wake.js`
+                        // `continuingSeed`).
+                        Block::Text { text: t } if mecha_core::agent::is_continuing_seed(t) => {
                             if !text.is_empty() {
                                 said.push(Entry::User {
                                     text: std::mem::take(&mut text),

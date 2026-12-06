@@ -3894,7 +3894,14 @@ docker's `--memory`/`--cpus`, and under bwrap a transient systemd scope
 (`Sandbox::bwrap_launcher`: `systemd-run --user --scope` with `MemoryMax`,
 `MemorySwapMax=0`, `CPUQuota`, exec'ing `bwrap` in place) — a cgroup, so the
 ceiling covers the whole command tree where an rlimit would cover one
-process. `systemd-run` applies cgroup properties best-effort — a controller
+process. The launcher says `--expand-environment=no` wherever `systemd-run`
+knows the flag (254 on; `sandbox::takes_expand_environment`): for a scope,
+`systemd-run` expands `${VAR}` in the command's arguments itself, from the
+environment outside the jail, and the arguments are the confined command —
+so a model's `${SOME_KEY}` would be resolved where the key is and handed into
+a jail whose environment was cleared. The default is off through 255 and
+documented to change (`a_limited_command_keeps_its_dollar_names_for_the_shell_inside`
+runs it for real). `systemd-run` applies cgroup properties best-effort — a controller
 the user manager was not delegated is dropped, not refused — so preflight
 reads `memory.max` / `memory.swap.max` / `cpu.max` back out of the scope's own
 cgroup (`Sandbox::prove_limits`) and refuses on any mismatch, and a missing
