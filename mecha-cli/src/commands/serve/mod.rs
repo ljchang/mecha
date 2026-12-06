@@ -7206,6 +7206,76 @@ mod boundary_tests {
         assert_eq!(w.session_id.as_deref(), Some(on.session_id.as_str()));
     }
 
+    /// J2 end to end, on the reading the owner confirmed: with auto on, the
+    /// job a run proposes in a chat that read no outside content is a job
+    /// when the run ends — read-only, switched on, marked as the standing
+    /// rule's — and the chat is told. With auto off the same proposal waits,
+    /// and no job exists.
+    #[tokio::test]
+    async fn chat_auto_makes_the_runs_clean_job_proposal_a_job_and_off_leaves_it_waiting() {
+        use mecha_core::job_proposal::{self, JobProposalStore};
+        let home = crate::testenv::HomeGuard::new("web-chat-auto-job");
+        let _graph = NoGraph::under(&home.dir);
+        let store = JobProposalStore::open_default().unwrap();
+        let triggers = mecha_core::trigger::TriggerStore::open_default().unwrap();
+
+        let off = app(chat::test_chat_proposing_job("summary-off"));
+        converse(&off, "chat-off", "send me a summary every weekday").await;
+        let items = store.items().unwrap();
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert!(items[0].is_proposed(), "auto off leaves it waiting");
+        assert!(!triggers.exists("summary-off"), "and nothing is scheduled");
+
+        let chat = chat::test_chat_proposing_job("summary-on");
+        let on = app(Arc::clone(&chat));
+        let r = on
+            .clone()
+            .oneshot(json_post(
+                "/api/chat/chat-on/auto",
+                serde_json::json!({ "on": true }).to_string(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+        converse(&on, "chat-on", "send me a summary every weekday").await;
+
+        let items = store.items().unwrap();
+        assert_eq!(items.len(), 2, "{items:?}");
+        let waiting = items.iter().find(|p| p.name == "summary-off").unwrap();
+        assert!(
+            waiting.is_proposed() && !triggers.exists("summary-off"),
+            "another chat's proposal is not this run's"
+        );
+        let done = items.iter().find(|p| p.name == "summary-on").unwrap();
+        assert_eq!(done.status, job_proposal::ACCEPTED, "{done:?}");
+        assert_eq!(done.accepted_by, Some(job_proposal::Acceptance::Auto));
+        let t = triggers.get("summary-on").unwrap();
+        assert_eq!(t.proposal.as_deref(), Some(done.id.as_str()));
+        assert_eq!(t.accepted_by, Some(job_proposal::Acceptance::Auto));
+        assert_eq!(
+            t.permission_mode,
+            mecha_core::config::PermissionMode::ReadOnly
+        );
+        assert!(t.enabled && t.tools.is_empty() && t.notify.is_none());
+        // Its own directory, never the chat's jail.
+        let ws = t.workspace.expect("a work directory");
+        assert!(ws.ends_with("summary-on"), "{}", ws.display());
+        // And the Jobs page says where it came from.
+        let listed = on.clone().oneshot(get("/api/jobs")).await.unwrap();
+        assert_eq!(listed.status(), StatusCode::OK);
+        let listed = axum::body::to_bytes(listed.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        let listed: serde_json::Value = serde_json::from_slice(&listed).unwrap();
+        let row = listed["jobs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|j| j["name"] == "summary-on")
+            .expect("the job is listed");
+        assert_eq!(row["proposed"], "auto");
+    }
+
     #[tokio::test]
     async fn chat_mode_rejects_a_decoded_path_escape_before_creating_state() {
         let home = crate::testenv::HomeGuard::new("web-mode-path");

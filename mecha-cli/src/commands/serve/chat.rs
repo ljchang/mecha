@@ -615,6 +615,11 @@ impl ChatState {
                 {
                     tracing::warn!("{why}");
                 }
+                if let Some(why) =
+                    setup::register_proposed_jobs(&mut prepared.agent, &prepared.config)
+                {
+                    tracing::warn!("{why}");
+                }
             })
         };
         let follower = Arc::new(crate::follow::Follower::start(opts, finish).await?);
@@ -4533,6 +4538,20 @@ fn begin_turn(
     )
     .then(crate::commands::followups::baseline)
     .flatten();
+    // The proposed jobs already waiting, on the same terms and for the same
+    // rule (J2, read with F7): no baseline on a woken or handed-over turn,
+    // so a run nobody watches cannot have a job accepted for it.
+    let job_baseline = follow_ups_may_auto_accept(
+        opts.unattended,
+        ws.session.kept().is_some(),
+        bound
+            .agent
+            .registry()
+            .get(mecha_core::tool::propose_job::NAME)
+            .is_some(),
+    )
+    .then(crate::commands::proposed_jobs::baseline)
+    .flatten();
     let follow_auto = Arc::clone(&ws.auto);
     let follow_session = ws.session.kept().map(|s| s.meta.id.clone());
     // Where the workflow says its drafts stage: what `mecha followups
@@ -5368,6 +5387,29 @@ fn begin_turn(
         // `review_policy::auto_accepts`, through the same accept the
         // proposals pane drives. Before `Done`, like the drafts' offer: how
         // the run's proposals were taken is part of how it ended.
+        // J2: the run's job proposals, by the same switch read at the same
+        // moment, through the accept the proposals pane drives.
+        if let (Some(baseline), Some(session_id)) = (job_baseline, follow_session.clone()) {
+            if follow_auto.load(std::sync::atomic::Ordering::SeqCst) {
+                let finished_clean = matches!(&outcome, Ok(o) if !o.stop_cause.is_early());
+                let lines = tokio::task::spawn_blocking(move || {
+                    crate::commands::proposed_jobs::settle_auto_lines(
+                        &session_id,
+                        &baseline,
+                        finished_clean,
+                    )
+                })
+                .await
+                .unwrap_or_else(|e| {
+                    vec![crate::commands::proposed_jobs::unsettled_line(
+                        &e.to_string(),
+                    )]
+                });
+                for text in lines {
+                    let _ = bcast.send(WireEvent::Notice { text });
+                }
+            }
+        }
         if let (Some(baseline), Some(session_id)) = (follow_baseline, follow_session) {
             if follow_auto.load(std::sync::atomic::Ordering::SeqCst) {
                 let finished_clean = matches!(&outcome, Ok(o) if !o.stop_cause.is_early());
@@ -6148,10 +6190,12 @@ pub struct AutoBody {
 /// saying a person changed it, and what it does and does not cover.
 pub(super) fn auto_notice(on: bool) -> &'static str {
     if on {
-        "auto on: follow-ups proposed here are accepted for you when the conversation \
-         has read no outside content; the rest, and every draft, still wait for you"
+        "auto on: follow-ups and scheduled jobs proposed here are accepted for you when \
+         the conversation has read no outside content; the rest, and every draft, still \
+         wait for you"
     } else {
-        "auto off: follow-ups proposed here wait for you in Review → Follow-ups"
+        "auto off: follow-ups and scheduled jobs proposed here wait for you in Review → \
+         Proposals"
     }
 }
 
@@ -8852,9 +8896,54 @@ pub(super) fn test_chat_drawing(
 /// it under a `HomeGuard` — and then says so: the F7 auto tests' run.
 #[cfg(test)]
 pub(super) fn test_chat_proposing(what: &'static str) -> Arc<ChatState> {
+    let mut registry = mecha_core::tool::Registry::new();
+    registry.insert(Arc::new(mecha_core::tool::follow_up::ProposeFollowUp::new(
+        Arc::new(mecha_core::followup::FollowUpStore::open_default().unwrap()),
+        Arc::new(mecha_core::clock::SystemClock),
+    )));
+    test_chat_calling(
+        mecha_core::tool::follow_up::NAME,
+        serde_json::json!({"what": what, "in_hours": 2}),
+        registry,
+    )
+}
+
+/// The same chat for a scheduled job: every turn proposes the job `name`
+/// with `propose_job`, over the default proposal and trigger stores — the
+/// J2 auto test's run. Call it under a `HomeGuard`.
+#[cfg(test)]
+pub(super) fn test_chat_proposing_job(name: &'static str) -> Arc<ChatState> {
+    let mut registry = mecha_core::tool::Registry::new();
+    registry.insert(Arc::new(mecha_core::tool::propose_job::ProposeJob::new(
+        Arc::new(mecha_core::job_proposal::JobProposalStore::open_default().unwrap()),
+        mecha_core::trigger::TriggerStore::default_root().unwrap(),
+        Arc::new(mecha_core::clock::SystemClock),
+        None,
+    )));
+    test_chat_calling(
+        mecha_core::tool::propose_job::NAME,
+        serde_json::json!({
+            "name": name,
+            "description": "A weekday summary of the board",
+            "prompt": "Summarise what changed on the task board since yesterday.",
+            "schedule": "0 7 * * 1-5",
+        }),
+        registry,
+    )
+}
+
+/// A chat whose model calls `tool` with `input` once every turn, and then
+/// says so.
+#[cfg(test)]
+fn test_chat_calling(
+    tool: &'static str,
+    input: serde_json::Value,
+    registry: mecha_core::tool::Registry,
+) -> Arc<ChatState> {
     use mecha_core::message::{Block, CompletionResponse, StopReason};
     struct Proposes {
-        what: &'static str,
+        tool: &'static str,
+        input: serde_json::Value,
         calls: std::sync::atomic::AtomicUsize,
     }
     #[async_trait::async_trait]
@@ -8885,8 +8974,8 @@ pub(super) fn test_chat_proposing(what: &'static str) -> Arc<ChatState> {
                 (
                     Block::ToolUse {
                         id: format!("propose-{n}"),
-                        name: mecha_core::tool::follow_up::NAME.into(),
-                        input: serde_json::json!({"what": self.what, "in_hours": 2}),
+                        name: self.tool.into(),
+                        input: self.input.clone(),
                     },
                     StopReason::ToolUse,
                 )
@@ -8908,14 +8997,10 @@ pub(super) fn test_chat_proposing(what: &'static str) -> Arc<ChatState> {
             })
         }
     }
-    let mut registry = mecha_core::tool::Registry::new();
-    registry.insert(Arc::new(mecha_core::tool::follow_up::ProposeFollowUp::new(
-        Arc::new(mecha_core::followup::FollowUpStore::open_default().unwrap()),
-        Arc::new(mecha_core::clock::SystemClock),
-    )));
     test_chat_from(
         Box::new(Proposes {
-            what,
+            tool,
+            input,
             calls: Default::default(),
         }),
         registry,

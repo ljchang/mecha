@@ -1,0 +1,353 @@
+//! `propose_job`: the model asks for a scheduled job to be set up.
+//!
+//! A proposal and nothing more (`crate::job_proposal`): the call writes one
+//! record to the job proposal store and returns. Nothing is scheduled until
+//! the proposal is accepted, and the accept — never this tool — writes the
+//! trigger (`ASSISTANT-FOLLOW-THROUGH-DESIGN.md` §Jobs from the web, step 4).
+//!
+//! Registered where `propose_follow_up` is, as a part of that feature
+//! (`Feature::ProposedJobs`), and refused at call time where the run has no
+//! recorded conversation: an incognito chat's words are kept nowhere, and a
+//! proposal is its words.
+
+use super::{Capabilities, Tool, ToolCtx, ToolOutput};
+use crate::agent::Taint;
+use crate::clock::Clock;
+use crate::job_proposal::{self, JobProposalStore};
+use anyhow::Result;
+use async_trait::async_trait;
+use chrono_tz::Tz;
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+pub const NAME: &str = "propose_job";
+
+/// How many coming runs the confirmation reads back.
+const RUNS_SAID: usize = 3;
+
+pub struct ProposeJob {
+    store: Arc<JobProposalStore>,
+    /// The trigger store's root, read only to refuse a name already taken.
+    triggers: PathBuf,
+    clock: Arc<dyn Clock>,
+    /// The owner's zone (`[agent] timezone`): what the cron line is read in.
+    tz: Tz,
+}
+
+impl ProposeJob {
+    pub fn new(
+        store: Arc<JobProposalStore>,
+        triggers: PathBuf,
+        clock: Arc<dyn Clock>,
+        tz: Option<Tz>,
+    ) -> Self {
+        ProposeJob {
+            store,
+            triggers,
+            clock,
+            // The Jobs form's fallback, so a proposal and a hand-made job
+            // on one machine read their schedules in one zone.
+            tz: tz.unwrap_or(chrono_tz::UTC),
+        }
+    }
+}
+
+#[async_trait]
+impl Tool for ProposeJob {
+    fn name(&self) -> &str {
+        "propose_job"
+    }
+
+    fn description(&self) -> &str {
+        "Propose a scheduled job — work that runs on its own on a repeating schedule, such as \
+         a morning summary or a weekly check — when the user asks for something to recur. It \
+         is only a proposal: the user accepts or rejects it, and nothing is scheduled until \
+         they accept.\n\
+         \n\
+         Every run of a job starts fresh and has read none of this conversation, so `prompt` \
+         must stand alone: say everything a run needs, in full, as a brief for someone who \
+         was not here. A job reads; anything it would send is held as a draft for the user to \
+         review. `schedule` is five cron fields (minute hour day-of-month month day-of-week) \
+         in the user's timezone, at most once an hour. `name` is a short lowercase handle \
+         (letters, digits, `-`, `_`), and `description` is one line the user will recognise \
+         the job by. Do not propose a job for work that happens once, and propose at most one \
+         per request."
+    }
+
+    fn input_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "description": "A short lowercase handle, e.g. weekday-summary."
+                },
+                "description": {
+                    "type": "string",
+                    "description": "What the job is, in one line."
+                },
+                "prompt": {
+                    "type": "string",
+                    "description": "What each run is asked. It must stand alone."
+                },
+                "schedule": {
+                    "type": "string",
+                    "description": "Five cron fields in the user's timezone, e.g. 0 7 * * 1-5."
+                }
+            },
+            "required": ["name", "description", "prompt", "schedule"]
+        })
+    }
+
+    /// A proposal reaches nobody and changes nothing the owner has not
+    /// decided, so it is available while planning, as `ask_user` is.
+    fn read_only(&self) -> bool {
+        true
+    }
+
+    /// Nothing: it returns only its own confirmation.
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::default()
+    }
+
+    fn effect(&self) -> Option<crate::tool::effect::Effect> {
+        Some(crate::tool::effect::Effect::StoreWrite)
+    }
+
+    async fn call(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput> {
+        const INSTEAD: &str = "Tell the user the schedule and the prompt instead; they can make \
+                               the job in Tasks → Jobs.";
+        let Some(session) = ctx.recorded_session.as_deref().filter(|s| !s.is_empty()) else {
+            return Ok(ToolOutput::err(format!(
+                "This conversation is not recorded, so nothing it proposes is kept either. \
+                 {INSTEAD}"
+            )));
+        };
+        let field = |key: &str| input.get(key).and_then(Value::as_str).unwrap_or("");
+        let now = self.clock.now();
+        let asked = match job_proposal::admit(
+            field("name"),
+            field("description"),
+            field("prompt"),
+            field("schedule"),
+            self.tz,
+            now,
+        ) {
+            Ok(asked) => asked,
+            Err(e) => return Ok(ToolOutput::err(e)),
+        };
+        // A name already a job cannot be accepted, and said now the model
+        // can pick another. Checked again at the accept, which is the one
+        // that counts: a job may be made between the two.
+        if self.triggers.join(format!("{}.toml", asked.name)).exists() {
+            return Ok(ToolOutput::err(format!(
+                "A job named `{}` already exists. Propose this one under another name, or tell \
+                 the user that job can be edited in Tasks → Jobs.",
+                asked.name
+            )));
+        }
+        // The conversation's taint as recorded before this batch, and full
+        // taint where nobody stamped one (`tool::follow_up`, same reasons).
+        let taint = ctx.recorded_taint.unwrap_or(Taint {
+            private: true,
+            untrusted: true,
+        });
+        match self.store.propose(asked, self.tz, session, taint, now) {
+            Ok(p) => {
+                let runs: Vec<String> = p
+                    .next_runs(now, RUNS_SAID)
+                    .iter()
+                    .map(|t| {
+                        t.with_timezone(&self.tz)
+                            .format("%a %b %-d %H:%M")
+                            .to_string()
+                    })
+                    .collect();
+                Ok(ToolOutput::ok(format!(
+                    "Proposed job `{}` ({}): \"{}\". On `{}` it would next run {} ({}). The user \
+                     accepts or rejects it; nothing is scheduled until they do.",
+                    p.name,
+                    job_proposal::short(&p.id),
+                    p.description,
+                    p.schedule,
+                    runs.join(", "),
+                    p.timezone
+                )))
+            }
+            // A store that cannot be written is said, never reported as
+            // proposed: the user would wait for a job nobody recorded.
+            Err(e) => Ok(ToolOutput::err(format!(
+                "The job could not be proposed ({e:#}). {INSTEAD}"
+            ))),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::clock::FixedClock;
+
+    struct Scratch(std::path::PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn tool() -> (Scratch, Arc<JobProposalStore>, ProposeJob) {
+        let dir = std::env::temp_dir().join(format!("propose-job-tool-{}", uuid::Uuid::new_v4()));
+        let store = Arc::new(JobProposalStore::open(dir.join("job-proposals")).unwrap());
+        std::fs::create_dir_all(dir.join("triggers")).unwrap();
+        let clock = Arc::new(FixedClock("2026-12-07T12:00:00Z".parse().unwrap()));
+        let t = ProposeJob::new(
+            Arc::clone(&store),
+            dir.join("triggers"),
+            clock,
+            Some("America/New_York".parse().unwrap()),
+        );
+        (Scratch(dir), store, t)
+    }
+
+    fn ctx(session: Option<&str>, taint: Option<Taint>) -> ToolCtx {
+        ToolCtx {
+            recorded_session: session.map(String::from),
+            recorded_taint: taint,
+            workspace: "/tmp/w".into(),
+            ..ToolCtx::default()
+        }
+    }
+
+    fn weekday_summary() -> Value {
+        json!({
+            "name": "weekday-summary",
+            "description": "A weekday summary",
+            "prompt": "Summarise what changed on the board since yesterday.",
+            "schedule": "0 7 * * 1-5",
+        })
+    }
+
+    #[tokio::test]
+    async fn a_proposal_is_recorded_with_its_conversation_and_no_job_is_made() {
+        let (d, store, t) = tool();
+        let out = t
+            .call(
+                weekday_summary(),
+                &ctx(Some("sess-a"), Some(Taint::default())),
+            )
+            .await
+            .unwrap();
+        assert!(!out.is_error, "{}", out.content);
+        // Spelled as a literal in `name()` for the replay classifier's
+        // source scan; the constant callers use must agree with it.
+        assert_eq!(t.name(), NAME);
+        let items = store.items().unwrap();
+        assert_eq!(items.len(), 1);
+        let p = &items[0];
+        assert_eq!(p.session_id, "sess-a");
+        assert_eq!(p.status, job_proposal::PROPOSED);
+        assert_eq!(p.timezone, "America/New_York");
+        assert!(p.job.is_none() && !p.armed());
+        // The model is read back what it scheduled, in the owner's zone:
+        // 07:00 in New York the next three weekdays.
+        assert!(
+            out.content
+                .contains("Tue Dec 8 07:00, Wed Dec 9 07:00, Thu Dec 10 07:00 (America/New_York)"),
+            "{}",
+            out.content
+        );
+        assert!(out.content.contains("nothing is scheduled"));
+        // Nothing was written beside the proposal: no trigger, no work
+        // directory.
+        assert_eq!(std::fs::read_dir(d.0.join("triggers")).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn no_recorded_conversation_is_refused_and_nothing_is_stored() {
+        let (_d, store, t) = tool();
+        let out = t.call(weekday_summary(), &ctx(None, None)).await.unwrap();
+        assert!(out.is_error);
+        assert!(out.content.contains("Tasks → Jobs"), "{}", out.content);
+        assert!(store.items().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_unstamped_taint_is_recorded_as_full_taint_and_a_batchs_is_not_the_conversations() {
+        let (_d, store, t) = tool();
+        let out = t
+            .call(weekday_summary(), &ctx(Some("s"), None))
+            .await
+            .unwrap();
+        assert!(!out.is_error, "{}", out.content);
+        let taint = store.items().unwrap()[0].taint.unwrap();
+        assert!(taint.private && taint.untrusted);
+
+        let mut other = weekday_summary();
+        other["name"] = json!("another");
+        let c = ToolCtx {
+            taint: Some(Taint {
+                private: true,
+                untrusted: true,
+            }),
+            ..ctx(Some("s"), Some(Taint::default()))
+        };
+        let out = t.call(other, &c).await.unwrap();
+        assert!(!out.is_error, "{}", out.content);
+        let p = store
+            .items()
+            .unwrap()
+            .into_iter()
+            .find(|p| p.name == "another")
+            .unwrap();
+        assert_eq!(p.taint, Some(Taint::default()));
+        assert!(!p.armed());
+    }
+
+    #[tokio::test]
+    async fn what_cannot_be_a_job_is_refused_in_words_and_nothing_is_stored() {
+        let (d, store, t) = tool();
+        let c = ctx(Some("s"), Some(Taint::default()));
+        let with = |key: &str, value: Value| {
+            let mut v = weekday_summary();
+            v[key] = value;
+            v
+        };
+        for bad in [
+            json!({}),
+            with("name", json!("Weekday Summary")),
+            with("name", json!("../../etc/cron")),
+            with("description", json!("")),
+            with("prompt", json!("  ")),
+            with("prompt", json!(null)),
+            with("schedule", json!("every weekday at seven")),
+            with("schedule", json!("*/10 * * * *")),
+        ] {
+            let out = t.call(bad.clone(), &c).await.unwrap();
+            assert!(out.is_error, "{bad} was accepted");
+        }
+        assert!(store.items().unwrap().is_empty());
+
+        // A name that is already a job is said, so the model can pick another.
+        std::fs::write(d.0.join("triggers").join("weekday-summary.toml"), "").unwrap();
+        let out = t.call(weekday_summary(), &c).await.unwrap();
+        assert!(out.is_error);
+        assert!(out.content.contains("already exists"), "{}", out.content);
+        assert!(store.items().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_zone_nobody_set_is_utc_as_the_jobs_form_has_it() {
+        let dir = std::env::temp_dir().join(format!("propose-job-tool-{}", uuid::Uuid::new_v4()));
+        let _d = Scratch(dir.clone());
+        let store = Arc::new(JobProposalStore::open(dir.join("job-proposals")).unwrap());
+        let clock = Arc::new(FixedClock("2026-12-07T12:00:00Z".parse().unwrap()));
+        let t = ProposeJob::new(Arc::clone(&store), dir.join("triggers"), clock, None);
+        let out = t
+            .call(weekday_summary(), &ctx(Some("s"), Some(Taint::default())))
+            .await
+            .unwrap();
+        assert!(!out.is_error, "{}", out.content);
+        assert_eq!(store.items().unwrap()[0].timezone, "UTC");
+    }
+}

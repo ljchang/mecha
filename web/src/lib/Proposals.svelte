@@ -3,8 +3,8 @@
   import { refuses } from './features.js';
   import { apiFetch as fetch } from './api.js';
   // The proposal stores on the phone: harness candidates, rule proposals,
-  // the graph's entity proposals and proposed follow-ups. One pane over four
-  // stores, because they
+  // the graph's entity proposals, and the follow-ups and scheduled jobs a
+  // conversation proposed. One pane over five stores, because they
   // answer the same shape and take the same verbs — the same argument the
   // TUI's `/queues` review level is built on, and the reason `mecha harness
   // list` used to be printed on a card nobody could open.
@@ -18,7 +18,7 @@
 
   // Short enough to sit three-across on a phone. The store's own word for
   // itself ("harness candidates") comes from the API and heads the list.
-  const shortName = { harness: 'Harness', rules: 'Rules', entities: 'Entities', followups: 'Follow-ups' };
+  const shortName = { harness: 'Harness', rules: 'Rules', entities: 'Entities', followups: 'Follow-ups', proposedjobs: 'Jobs' };
 
   let stores = $state(null);
   let listing = $state(null); // { label, rows }
@@ -165,7 +165,7 @@
     <div class="chips">
       <!-- The entities store is the graph's: with the graph off its routes
            answer `feature_off`, so it is not offered. -->
-      {#each (stores ?? [{ store: 'harness' }, { store: 'rules' }, { store: 'entities' }, { store: 'followups' }]).filter((s) => s.store !== 'entities' || !refuses(features.rows, 'graph')) as s}
+      {#each (stores ?? [{ store: 'harness' }, { store: 'rules' }, { store: 'entities' }, { store: 'followups' }, { store: 'proposedjobs' }]).filter((s) => s.store !== 'entities' || !refuses(features.rows, 'graph')) as s}
         <button class="chipbtn" class:active={s.store === store} onclick={() => pick(s.store)}>
           {shortName[s.store] ?? s.store}
           <span class="chipcount">{dash(s.depth)}</span>
@@ -246,6 +246,9 @@
         {:else if store === 'followups'}
           Accepting schedules it: at its time a reminder appears in Tasks → Workflows, with a
           link back to the chat it came from.
+        {:else if store === 'proposedjobs'}
+          Accepting makes it a job, switched on: it runs on its schedule, reads only, and holds
+          anything it would send in the Outbox. Edit, pause or delete it in Tasks → Jobs.
         {:else}
           Decided here exactly as the command line decides it.
         {/if}

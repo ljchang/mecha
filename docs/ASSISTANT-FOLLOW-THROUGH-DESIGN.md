@@ -688,3 +688,70 @@ did).
 `mecha-serve`.** The unit's `KillMode=mixed` ended it — the open design call
 from #938 — so both detached starts now launch the run in a systemd scope of
 its own (`serve/detach.rs`; `ARCHITECTURE.md` §the task board).
+
+### Step 4: a conversation proposes a job
+
+J2, built on the reading the owner confirmed when asked on 2026-12-06: a
+proposed job waits for the owner, and a chat's auto setting accepts it only
+where the conversation that proposed it had read no outside content.
+
+**The shape is follow-ups' again, with a different thing at the end.** A
+tool, `propose_job`, writes a record to a store of its own
+(`job_proposal::JobProposalStore`, `~/.mecha/job-proposals/`, one file each).
+Nothing is scheduled by the tool. Accepting a record writes the trigger
+(`proposed_jobs::accept_as`), and that is the only writer.
+
+- **What a proposal may say.** Four things: a name, a one-line description,
+  the prompt, and a five-field schedule (`job_proposal::admit`). Nothing
+  else is in the tool's schema, so a proposal cannot name tools, a
+  permission mode, a notify command, a workspace or a model. The schedule
+  must parse, fire, and never fire twice within an hour over its next 48
+  runs; the prompt is capped at 4,000 characters and the description at
+  200, both printable text only. The time zone is the owner's configured
+  one, never the model's.
+- **What it becomes.** A read-only job, switched on, in a work directory of
+  its own (`work::ensure`, never the chat's jail), with no tool overrides
+  and no notify command (`job_proposal::trigger_for`). Its results land in
+  Review as any job's do (step 1), and the owner widens or edits it in the
+  Jobs form. The trigger records which proposal it came from and who
+  accepted it (`Trigger::proposal`, `Trigger::accepted_by`); the Jobs row
+  shows a *proposed* chip, and the form keeps both across an edit.
+- **Where the owner answers.** Review → Proposals → Jobs
+  (`/api/proposals/proposedjobs`), and `mecha proposed-jobs list | show |
+  accept | reject`. `show` prints the whole prompt, since the prompt is what
+  will run, with the warning ahead of it when the proposing conversation
+  had read outside content. A proposal is one of the queues Home and
+  `mecha review` count.
+- **Refused at the door.** A name that is already a job, a name already
+  waiting as a proposal, a fourth open proposal from one conversation
+  (`MAX_OPEN_PER_SESSION`), a call with no recorded session, a store that
+  cannot be read whole. Accepting re-checks the name under the trigger
+  store's lock: a job of that name made since is never overwritten.
+- **Auto.** One function, `review_policy::auto_accepts_job`: auto on, the
+  proposal's recorded taint carries no outside content (unknown counts as
+  outside), and the run finished cleanly. The scope is step 3's: only the
+  proposals this run made in this conversation, by an id-diff against a
+  baseline taken at the run's start, and only while auto is on when it
+  ends. A woken or handed-over turn takes no baseline, so a run nobody is
+  watching cannot have a job accepted for it. The chat is told what was
+  accepted and what waits, with the reason. The chip's words name jobs
+  where the feature is shown.
+- **The switch.** None of its own. `Feature::ProposedJobs` is a part of
+  `followups`: on wherever follow-ups are on, and
+  `[tools] disabled = ["propose_job"]` takes this tool away alone. It is
+  offered where `propose_follow_up` is: the web chat, its voice calls and
+  the TUI.
+- **Forgetting a chat** removes its proposal records. A job an accepted
+  proposal became is kept, since by then it is the owner's job, and the
+  forget report names it with the command that deletes it
+  (`forget::jobs_kept`).
+
+**Not here.** A job accepted from a proposal that had read outside content
+runs like any other job, from a clean start: the owner's read of the whole
+prompt, behind the warning, is the gate (`TRIFECTA.md` §A proposed job). A
+proposal cannot edit or delete an existing job, and cannot
+propose one more frequent than hourly. Slack and the readline `mecha chat`
+do not offer the tool. There is no measure of whether accepted jobs were
+useful (follow-ups' step 4 has no twin yet). An auto-accepted job is not
+announced anywhere but the chat it was proposed in and the Jobs tab. The
+demo site's fixtures have no proposed-jobs row.

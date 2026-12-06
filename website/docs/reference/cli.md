@@ -1120,6 +1120,26 @@ enable followups`, or Settings → Features). Turning it off stops new
 proposals; these verbs still decide the ones already waiting. `show` warns
 when the proposing conversation had read content from outside.
 
+## `proposed-jobs`
+
+Scheduled jobs a conversation proposed with `propose_job`, waiting on your
+answer. A proposal is a name, a one-line description, a prompt and a
+schedule. Nothing is scheduled until you accept one: accepting creates the
+job, read-only and switched on, in Tasks → Jobs.
+
+```bash
+mecha proposed-jobs list [--json] [--all]   # waiting on you (--all: decided too)
+mecha proposed-jobs show <id>               # one whole: the prompt, the schedule, its next runs
+mecha proposed-jobs accept <id>             # make it a job
+mecha proposed-jobs reject <id> --reason "…"
+```
+
+The tool is offered with `[features] followups` on, unless
+`[tools] disabled` names `propose_job`. `show` prints the whole prompt and
+warns when the proposing conversation had read content from outside. Accept
+refuses when a job of that name already exists. Edit or delete the job
+afterwards in Tasks → Jobs or with `mecha trigger`.
+
 ## `questions`
 
 Read and answer a question parked by a delegated run. Answering resumes its

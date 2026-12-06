@@ -95,6 +95,9 @@ pub(super) struct Job {
     pub tool_profile: Option<String>,
     /// What the file says that this form keeps but does not edit.
     pub kept: Vec<String>,
+    /// Set on a job a conversation proposed: who accepted it — `owner`,
+    /// `auto` or `unknown`. Absent on a job the owner wrote.
+    pub proposed: Option<&'static str>,
     pub next: Option<DateTime<Utc>>,
     pub running: Option<Running>,
     /// Why the run marker could not be read: whether it is running is
@@ -159,8 +162,29 @@ pub(super) fn kept_fields(t: &Trigger) -> Vec<String> {
         catch_up,
         notify,
         serves,
+        proposal,
+        accepted_by,
     } = t;
     let mut out = Vec::new();
+    // First: whose words the prompt began as is the thing to know before
+    // reading the rest. Kept through an edit made here, like every line
+    // below — the form changes the prompt, never where the job came from.
+    if proposal.is_some() {
+        use mecha_core::followup::Acceptance;
+        out.push(
+            match accepted_by {
+                Some(Acceptance::Auto) => {
+                    "proposed by a conversation, and accepted automatically by its chat's auto \
+                     setting"
+                }
+                Some(Acceptance::Owner) => "proposed by a conversation, and accepted by you",
+                Some(Acceptance::Unknown) | None => {
+                    "proposed by a conversation; who accepted it is not recorded"
+                }
+            }
+            .to_string(),
+        );
+    }
     if notify.is_some() {
         out.push("a notify command".to_string());
     }
@@ -321,6 +345,10 @@ fn job_of(
         tools: t.tools.clone(),
         tool_profile: t.tool_profile.map(profile_word),
         kept: kept_fields(t),
+        proposed: t
+            .proposal
+            .as_ref()
+            .map(|_| t.accepted_by.map_or("unknown", |by| by.as_str())),
         next: t.enabled.then(|| t.next_fire(now, fallback)).flatten(),
         running,
         running_unknown,
@@ -920,6 +948,38 @@ mod tests {
         ] {
             assert!(kept.iter().any(|k| k == want), "{want} in {kept:?}");
         }
+        assert!(
+            !kept.iter().any(|k| k.contains("proposed")),
+            "a job the owner wrote is not called proposed: {kept:?}"
+        );
+    }
+
+    /// A job a conversation proposed says so first on its form, with who
+    /// accepted it, and an edit made here keeps both: the form changes the
+    /// prompt, never where the job came from.
+    #[test]
+    fn a_proposed_jobs_origin_is_shown_and_survives_an_edit() {
+        use mecha_core::followup::Acceptance;
+        let mut t = Trigger::new("brief", "0 7 * * *".parse().unwrap(), "the model's brief");
+        t.proposal = Some("20261207T120000-0a1b2c3d".into());
+        for (by, said) in [
+            (Some(Acceptance::Auto), "accepted automatically"),
+            (Some(Acceptance::Owner), "accepted by you"),
+            (Some(Acceptance::Unknown), "not recorded"),
+            (None, "not recorded"),
+        ] {
+            t.accepted_by = by;
+            let kept = kept_fields(&t);
+            assert!(
+                kept[0].starts_with("proposed by a conversation") && kept[0].contains(said),
+                "{by:?}: {kept:?}"
+            );
+        }
+        t.accepted_by = Some(Acceptance::Auto);
+        apply(&mut t, &body("0 8 * * *"), None).unwrap();
+        assert_eq!(t.prompt, "what changed overnight?");
+        assert_eq!(t.proposal.as_deref(), Some("20261207T120000-0a1b2c3d"));
+        assert_eq!(t.accepted_by, Some(Acceptance::Auto));
     }
 
     #[test]

@@ -118,6 +118,16 @@ run in fact avoids redoing or re-staging earlier work.
   task conversation reopened from the drawer and then from the card was
   held twice. It now sends the page to the copy that is open, and refuses
   one a run is writing.
+- **A conversation proposes a scheduled job** (step 4 of the same design,
+  ruling J2, 2026-12-06): `propose_job` records a proposal of a name, a
+  description, a prompt and a schedule; the owner accepts it in Review →
+  Proposals → Jobs or with `mecha proposed-jobs accept`, and only that
+  writes the trigger, read-only and in its own work directory. A chat's
+  auto setting accepts one whose conversation had read no outside content,
+  on the reading of J2 the owner confirmed that day. It is a part of
+  `followups` with no switch of its own. `job_proposal::admit`,
+  `proposed_jobs::accept_as` and `review_policy::auto_accepts_job` hold the
+  rules.
 
 ### Always-on work, the second half (2026-11-20 to 11-23)
 

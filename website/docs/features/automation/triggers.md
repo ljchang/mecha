@@ -155,6 +155,16 @@ Definitions are one TOML file per trigger, which you can edit by hand
 hand edit and a running scheduler never see a half-written file.
 `MECHA_TRIGGERS_DIR` overrides the location.
 
+A conversation can *propose* a trigger, and that does not change who writes
+this directory. With [`followups`](/docs/reference/configuration) on, the
+`propose_job` tool records a proposal elsewhere (`~/.mecha/job-proposals/`):
+a name, a one-line description, a prompt and a schedule. Only your accepting
+it, in Review → Proposals → Jobs or with
+[`mecha proposed-jobs accept`](/docs/reference/cli#proposed-jobs), writes the
+trigger file, read-only and in a work directory of its own. A proposal cannot
+name tools or a permission mode, cannot run more often than hourly, and
+cannot replace a trigger that already exists.
+
 ```toml
 # ~/.mecha/triggers/briefing.toml
 schedule = "0 7 * * 1-5"

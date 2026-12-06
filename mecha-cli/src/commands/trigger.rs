@@ -392,6 +392,17 @@ fn show(name: &str, last: bool) -> Result<()> {
     if t.carry_last_answer {
         println!("  carries     its last answer, and that run's taint, into the next run");
     }
+    if let Some(id) = &t.proposal {
+        println!(
+            "  proposed    by a conversation (`mecha proposed-jobs show {}`); accepted by {}",
+            mecha_core::job_proposal::short(id),
+            match t.accepted_by {
+                Some(mecha_core::followup::Acceptance::Owner) => "you",
+                Some(mecha_core::followup::Acceptance::Auto) => "its chat's auto setting",
+                _ => "nobody on record",
+            }
+        );
+    }
     // The run's own anchor is always `trigger:<name>`; this is the owner's
     // optional link from it to a standing priority, checked at load.
     println!(

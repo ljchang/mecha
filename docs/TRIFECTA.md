@@ -200,6 +200,27 @@ mismatch comes back marked untrusted with a note saying why. There is
 deliberately no bounded-string shape — "ignore previous instructions" fits in
 very few characters, so a length cap vouches for nothing.
 
+## A proposed job — a model's text becoming a clean run's prompt
+
+`propose_job` lets a conversation write the prompt of a scheduled run, and a
+scheduled run starts with no taint. So a conversation that read a hostile
+page could propose a job whose prompt is the page's instruction, to run
+later as the owner's own words beside the owner's mail.
+
+**Owned by: the owner's read of the prompt, and nothing a model can do.**
+The tool only records a proposal; the trigger is written by an acceptance.
+The proposal keeps the conversation's recorded taint (unknown counts as
+outside content), a chat's auto setting never accepts one that carries it
+(`review_policy::auto_accepts_job`), and both owner surfaces show the whole
+prompt before the accept, with a warning ahead of it. What an accepted job
+can do is narrowed by the shape, not the prompt: read-only, no tool
+overrides, its own work directory, and a routed send stages to the outbox.
+**The residue, stated:** once the owner accepts a tainted proposal, its runs
+are not marked as having an untrusted prompt, and a read-only run still
+holds read-only tools that can send (`http_fetch`), which the interlock
+refuses only once the run has read outside content itself. The read is the
+gate.
+
 ## Scheduled pushes — a way out with no model in it
 
 Two timers send private data off the machine on a schedule, with no review

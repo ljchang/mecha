@@ -7986,6 +7986,28 @@ baseline and so never auto-accepts: a follow-up cannot schedule the next
 without the owner. Drafts are not covered (F7); the drafts' own
 `/review auto` rule is unchanged.
 
+**A conversation proposes a scheduled job the same way, and only an
+acceptance writes the trigger** (design §Jobs from the web, step 4; ruling
+J2). `propose_job` writes `~/.mecha/job-proposals/`
+(`job_proposal::JobProposalStore`), never the trigger store. Its schema is
+four fields — name, description, prompt, schedule — so a proposal cannot name
+tools, a permission mode, a notify command or a workspace, and
+`job_proposal::admit` refuses a schedule that fires more than hourly. The one
+writer is `proposed_jobs::accept_as` (the Proposals pane's Accept and
+`mecha proposed-jobs accept`): a read-only trigger, switched on, in its own
+work directory, carrying `proposal` and `accepted_by`. It re-checks the name
+under the trigger store's lock, so a job of that name made since the proposal
+is refused rather than overwritten; a retry of the same acceptance is
+recognised by the trigger's `proposal` id. `Trigger` is
+`deny_unknown_fields`, so those two fields are a wire format: **a binary
+older than this one cannot load a trigger that carries them**, which matters
+to a second machine sharing the store and to a rollback. Auto follows the
+follow-ups' rule through `review_policy::auto_accepts_job` and
+`proposed_jobs::settle_auto_lines`, with the same baseline, the same scope
+and the same refusal of a woken turn. `Feature::ProposedJobs` is a part of
+`followups` with no switch of its own. `forget` removes a session's
+proposals and keeps the job an accepted one became, naming it in the report.
+
 **A due follow-up wakes its conversation, in `mecha serve` only**
 (`ChatState::spawn_follow_up_waker`, design §Step 2). Serve holds the web
 chats, and a second writer on a transcript forks it, so the trigger tick only

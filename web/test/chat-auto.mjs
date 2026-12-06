@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { autoChip, autoOffered, autoFrom } from '../src/lib/chat-auto.js';
+import { autoChip, autoCoversJobs, autoOffered, autoFrom } from '../src/lib/chat-auto.js';
 
 const off = autoChip(false);
 assert.equal(off.label, 'auto off');
@@ -16,6 +16,20 @@ for (const c of [on, off]) {
   assert.match(c.title, /^Follow-ups only/, 'the chip says what it covers');
   assert.match(c.title, /drafts?/i, 'and what it does not');
 }
+// With proposed jobs on, the chip names them too: the switch must not accept
+// a kind of thing its tooltip never mentioned.
+for (const c of [autoChip(true, true), autoChip(false, true)]) {
+  assert.match(c.title, /^Follow-ups and scheduled jobs only/, 'jobs are named when covered');
+  assert.match(c.title, /drafts?/i);
+}
+const jobRows = (shown) => new Map([['proposed_jobs', { id: 'proposed_jobs', shown }]]);
+assert.equal(autoCoversJobs(jobRows(true)), true);
+assert.equal(autoCoversJobs(jobRows(false)), false, 'withheld by [tools], or follow-ups off');
+assert.match(
+  fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'lib', 'Chat.svelte'), 'utf8'),
+  /autoChip\(auto, autoCoversJobs\(features\.rows\)\)/,
+  'the chat asks the registry what auto covers',
+);
 
 const rows = (shown) => new Map([['followups', { id: 'followups', shown }]]);
 assert.equal(autoOffered({ memoryIntent: false, incognito: false, rows: rows(true) }), true);

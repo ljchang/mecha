@@ -1026,3 +1026,89 @@ fn an_assistant_chats_scene_records_go_with_it() {
     assert!(!prompts.exists());
     assert!(kept_prompts.exists());
 }
+
+/// The proposal records hold the conversation's words and go with it. The
+/// job an accepted one became is the owner's: kept, and named so they can
+/// decide. A job made again under the name by hand is not named at all.
+#[test]
+fn a_proposed_jobs_record_goes_and_the_job_it_became_is_kept_and_said() {
+    use crate::job_proposal::{self, Acceptance, JobProposalStore};
+    let home = scratch("proposed-jobs");
+    let roots = Roots::under(&home.0);
+    let ws = home.0.join("work/web/chat-gone");
+    session(&roots, GONE, &ws, CANARY);
+    session(
+        &roots,
+        KEPT,
+        &home.0.join("work/web/chat-kept"),
+        "an afternoon",
+    );
+
+    let now: chrono::DateTime<chrono::Utc> = "2026-12-07T12:00:00Z".parse().unwrap();
+    let store = JobProposalStore::open(&roots.job_proposals).unwrap();
+    let triggers = crate::trigger::TriggerStore::open(&roots.triggers).unwrap();
+    let propose = |name: &str, session: &str| {
+        let prompt = if session == GONE {
+            CANARY
+        } else {
+            "an ordinary brief"
+        };
+        let asked =
+            job_proposal::admit(name, "A summary", prompt, "@daily", chrono_tz::UTC, now).unwrap();
+        store
+            .propose(asked, chrono_tz::UTC, session, Default::default(), now)
+            .unwrap()
+    };
+    let accept = |p: &job_proposal::JobProposal| {
+        store
+            .decide(&p.id, job_proposal::ACCEPTED, now, |p| {
+                p.job = Some(p.name.clone());
+                Ok(())
+            })
+            .unwrap()
+    };
+    // Accepted, and still the job it became.
+    let became = accept(&propose("morning-summary", GONE));
+    triggers
+        .save(&job_proposal::trigger_for(&became, Acceptance::Owner, now))
+        .unwrap();
+    // Accepted, then deleted and made again by hand under the same name.
+    let remade = accept(&propose("remade", GONE));
+    triggers
+        .save(&crate::trigger::Trigger::new(
+            "remade",
+            "@daily".parse().unwrap(),
+            "the owner's own words",
+        ))
+        .unwrap();
+    // Still waiting, and another conversation's.
+    let waiting = propose("waiting", GONE);
+    let theirs = propose("theirs", KEPT);
+
+    let report = forget(
+        &roots,
+        GONE,
+        &Graph::answering(vec![Ok(GraphOutcome::Absent)]),
+    )
+    .unwrap();
+
+    assert!(report.complete, "{:?}", report.errors);
+    assert!(report.removed.contains(&("proposed jobs".to_string(), 3)));
+    for gone in [&became, &remade, &waiting] {
+        assert!(store.get(&gone.id).is_err(), "{} was kept", gone.name);
+    }
+    assert!(store.get(&theirs.id).is_ok());
+    // Both jobs are still jobs; only the one that is still the proposal's is
+    // named, once, with the way to remove it.
+    assert!(triggers.exists("morning-summary") && triggers.exists("remade"));
+    let said: Vec<&String> = report
+        .residue
+        .iter()
+        .filter(|r| r.contains("the job `"))
+        .collect();
+    assert_eq!(said.len(), 1, "{:?}", report.residue);
+    assert!(said[0].contains("`morning-summary`") && said[0].contains("mecha trigger rm"));
+    // The store itself holds no trace of the conversation.
+    assert!(holding(&roots.job_proposals, GONE).is_empty());
+    assert!(holding(&roots.job_proposals, CANARY).is_empty());
+}

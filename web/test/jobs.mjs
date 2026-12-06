@@ -1,5 +1,5 @@
 // Behaviour checks for Tasks → Jobs' helpers (src/lib/jobs.js).
-import { presetOf, cronOf, scheduleWords, slugFrom, validName, readoutLine, nextWords, atIn, STARTERS, KINDS } from '../src/lib/jobs.js';
+import { presetOf, cronOf, scheduleWords, slugFrom, validName, readoutLine, nextWords, atIn, proposedWords, STARTERS, KINDS } from '../src/lib/jobs.js';
 
 let pass = 0;
 let fail = 0;
@@ -50,6 +50,11 @@ t('a paused job says so before any time', nextWords({ enabled: false, next: '202
 t('a job with no next run says it never runs', nextWords({ enabled: true, next: null }) === 'this schedule never runs');
 t('a time is read in the job’s zone', atIn('2026-12-04T12:00:00Z', 'America/New_York') === 'Fri 4 Dec 07:00');
 t('a bad zone still says a time', atIn('2026-12-04T12:00:00Z', 'Nowhere/Here').includes('UTC'));
+t('a job the owner wrote has no proposed chip', proposedWords(null) === null && proposedWords(undefined) === null);
+t('an auto-accepted job says nobody tapped accept', /accepted automatically/.test(proposedWords('auto')));
+t('an accepted job says who accepted', /accepted by you/.test(proposedWords('owner')));
+t('an unknown acceptance is said, not guessed', /not recorded/.test(proposedWords('unknown')) && /not recorded/.test(proposedWords('a_later_rule')));
+t('every proposed chip says whose words the prompt was', ['auto', 'owner', 'unknown'].every((b) => /conversation's words/.test(proposedWords(b))));
 t('every starter is complete and valid', STARTERS.every((s) => validName(s.name) && cronOf(s.preset) && s.prompt.length > 40));
 
 console.log(`\n${pass} passed, ${fail} failed`);

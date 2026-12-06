@@ -115,6 +115,7 @@ pub mod install;
 pub mod instrument;
 mod interpretation;
 pub mod interpreter;
+pub mod job_proposal;
 pub mod jobs;
 pub mod launchd;
 pub mod layers;

@@ -25,7 +25,7 @@
   import { rowSummary, ROUTING_KEYS } from './outbox-view.js';
   import { features } from './features.svelte.js';
   import { isShown } from './features.js';
-  import { autoChip, autoFrom, autoOffered } from './chat-auto.js';
+  import { autoChip, autoCoversJobs, autoFrom, autoOffered } from './chat-auto.js';
   // The chat view: a rendering of the conversation the server owns, plus a
   // live SSE feed of the run in flight. Sending during a run steers it —
   // the server folds the text into the tool-results turn.
@@ -685,8 +685,8 @@
           break;
         case 'auto':
           // The server's word, like `mode`: a chip reading off over a chat
-          // that accepts follow-ups on the owner's behalf is the dangerous
-          // staleness.
+          // that accepts follow-ups and jobs on the owner's behalf is the
+          // dangerous staleness.
           auto = autoFrom(ev.on);
           break;
         case 'grants':
@@ -2038,9 +2038,9 @@
     }
   }
 
-  // One tap toggles, no confirmation: it covers follow-ups only, a tainted
-  // proposal still waits, and every accepted one is a workflow the owner can
-  // close. Optimistic like `setMode`, settled by the server's `auto` event.
+  // One tap toggles, no confirmation: it covers proposals only (follow-ups,
+  // and scheduled jobs), a tainted one still waits, and every accepted one
+  // is a workflow the owner can close or a job they can delete. Optimistic like `setMode`, settled by the server's `auto` event.
   async function toggleAuto() {
     const prev = auto;
     const next = !auto;
@@ -2233,7 +2233,7 @@
         title="read-only: reads run, sends stage · ask: every other call becomes an approval card · allow: nothing asks (the interlock still refuses sends once this conversation holds private and untrusted content)"
       >{MODE_LABEL[mode] ?? mode}</button>
       {#if autoOffered({ memoryIntent, incognito, rows: features.rows })}
-        {@const chip = autoChip(auto)}
+        {@const chip = autoChip(auto, autoCoversJobs(features.rows))}
         <button
           class="chip modechip autochip"
           class:on={auto}

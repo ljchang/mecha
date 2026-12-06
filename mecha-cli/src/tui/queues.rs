@@ -1413,6 +1413,7 @@ mod tests {
             ("rule proposals", false, "proposals"),
             ("harness changes", false, "harness"),
             ("follow-ups", false, "followups"),
+            ("proposed jobs", false, "proposed-jobs"),
         ] {
             let src = row(name, 3, "")
                 .review_source()
