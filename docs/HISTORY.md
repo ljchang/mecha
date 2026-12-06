@@ -14,6 +14,91 @@ still worth knowing about, because the next person will otherwise re-derive it.
 
 ## What shipped, and when
 
+### Jobs from the web: results in Review, the Jobs tab, the hand-off buttons (2026-12-03 to 12-06)
+
+The owner, two weeks into the always-on machinery (2026-12-02), could not
+make a job or review its work from the web app: every way to start
+background work was a terminal command or a hand-off buried in a chat. The
+rulings (J1–J5) and each step as built are in
+`ASSISTANT-FOLLOW-THROUGH-DESIGN.md` §Jobs from the web. Steps 1 to 3 of
+four are merged and deployed; step 4, the model-proposed job, is not built.
+
+- **What a job came back with, in Review** (#937, merged and deployed
+  2026-12-03, `d100e4cfb`). `serve/results.rs` reads a finished job's answer
+  (`Session::first_run_answer`), the drafts it staged and the questions it
+  parked, with useful / not useful / dismiss as the owner's verdict. The
+  morning briefing's `notify` publish was removed from the owner's trigger
+  the same day; that file is in `~/.mecha/triggers/`, in no repository.
+- **The Jobs tab** (#938, merged and deployed 2026-12-05, `eea4730a2`).
+  A fourth Tasks sub-tab over the trigger store (`serve/jobs.rs`): scheduled
+  jobs listed, made, edited, run and stopped. The form owns five fields and
+  on/off and keeps every other field of a trigger as it found it; saves are
+  versioned; a machine with no scheduler installed says so
+  (`setup::scheduler_installed`).
+- **The hand-off buttons** (#940). A task card gains *run in background*
+  beside *chat* (the old *ask mecha*, renamed at the owner's word).
+  `board::task_work` had existed since the board's phase 4 and the web had
+  never called it; it now refuses a closed task or a truncated board,
+  releases the copies this process holds of the task's conversation
+  (`chat::release_for_task_run`) and starts the run through
+  `mail::spawn_announced`, which waits for the child's run marker or its
+  exit and answers a refusal in the child's own last line. A chat reply
+  gains *Schedule*, which opens New job with the owner's message and creates
+  nothing until they save (`web/src/lib/job-handoff.js`).
+- **A background run outlives a restart of `mecha-serve`** (#944, the
+  owner's ruling of 2026-12-05). `serve/detach.rs` launches it with
+  `systemd-run --user --scope`, so it is not in the unit's cgroup when
+  `KillMode=mixed` kills what is left there. For a deploy: such a run is in
+  no unit a restart touches and finishes on the binary it started from
+  (the `update` skill's hold loop names its scope, `mecha-run-….scope`).
+- **A second tap continues the task's earlier conversation** (#945; the
+  owner leaned this way and the merge is the ruling). `mecha tasks work
+  --unattended --resume <session> --pick-up`; `tasks::can_pick_up` decides
+  between continuing and starting fresh. A transcript that is absent starts
+  fresh; one that is present and unreadable refuses. The run's opening words
+  are the harness's, never the owner's (`agent::HANDOVER_STEM`,
+  `agent::PICK_UP_STEM`, both in `agent::is_harness_voice`), the web chat
+  draws them as one line, and the terms an unwatched run works under
+  (`agent::UNATTENDED_TERMS`) cross a compaction word for word
+  (`compact::RUN_TERMS_HEADER`).
+- **The board's link to a conversation is not trusted on its word**
+  (#940 and #945, found by the review of #945). See *Traps already hit* →
+  Containment and state. `tasks::recorded_as_this_tasks` is the test.
+
+#940, #944 and #945 were merged on 2026-12-06 (main `b0bc28cc3`) and
+deployed the same hour. #944 and #945 were stacked on #940 and had never
+been built together, so main with all three was tested as one tree before
+the first merge, and the merged main has that tree's hash: 1,669
+`mecha-cli` and 5,495 `mecha-core` tests with all features, clippy clean,
+the web tests, the build and the demo check.
+
+**Not verified, as of the deploy:** a real task run started from the card
+against the live board and model (a smoke test must not start one); a live
+run surviving a real restart of `mecha-serve` (the tests use a transient
+unit); the opening words' one-line form in a browser; whether a picked-up
+run in fact avoids redoing or re-staging earlier work.
+
+### Always-on work, the second half (2026-11-20 to 11-23)
+
+Merged after the entry below was written, and all in the binary installed on
+2026-12-06. Each is described, as built, in its design doc; this is the
+list the handoff carried as open.
+
+- **Follow-ups, step 3: the owner's standing word accepts** (#910).
+  `review_policy::auto_accepts`; the web chat's **auto** chip is its switch.
+- **Follow-ups, step 4: the acted-on measure** (#903). `mecha followups
+  measure` (`followup::measure`), a sensor nothing reads. On 2026-12-06 it
+  reported that no follow-up had yet been woken and answered.
+- **Unattended ask-and-resume** (#904). A run nobody watches parks its
+  question (`questions.rs`) and the owner answers it from the web
+  (`serve/questions.rs`: `list`, `answer`, `abandon`).
+- **Tasks → Running now** (#906, `serve/background.rs`), reached since
+  #938 from the Jobs tab's *Running now* chip.
+- **The GitHub board, steps 2 to 6** (#902 the board, #908 the typed
+  reference, #909 summaries, #912 usage, #913 the picker, #914 a release
+  asset's id). `GITHUB-DASHBOARD-DESIGN.md` §7 marks each; conda and
+  container counts in step 5 are the part not built.
+
 ### Always-on work: follow-ups, the trigger's carry, Slack dedup, the GitHub collector (2026-11-17 to 11-19)
 
 Started from a review of Anthropic's "Building always-on agents" against
@@ -13640,6 +13725,27 @@ and is what finally exercised the path.)
   cannot apply either, now refuses the combination. The silently-degrading
   guard, in config form: a key that is accepted and ignored reads to the
   operator as a key that works.
+
+**A link a model can write says which, never whose.** A task's
+conversation is named on the board by a `session` field, and that field is
+a parameter of `kg_task_update`, a tool an ordinary chat's model holds;
+only the parameter's description asks it not to invent a value. #940 took
+the board's word for which conversation to hand a background run, and #945
+for which to pick back up. A model, or an injection steering one, could
+point a task at the owner's open chat about something else, and the next
+tap on *run in background* would have handed that chat, with its taint and
+its jail grants, to a run nobody watches. #940's review had ended, on a
+name checked for its form and for a transcript on disk, before #945's
+review asked whose conversation it was. The fix asks the
+transcript itself (`tasks::recorded_as_this_tasks`): the session's kind,
+written once when it is made and never rewritten, and its goal anchor, both
+the harness's own marks. The card's *chat* button
+(`chat::open_task_conversation`) still takes the board's word; that
+conversation opens on the owner's own screen, and most task chats on the
+owner's machine predate the marks the test needs. **Before continuing
+"the conversation X names", ask who can write X; a pointer held where a
+model writes is a request, and the thing it points at has to vouch for
+itself.**
 
 ### Unattended runs
 
