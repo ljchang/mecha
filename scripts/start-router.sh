@@ -418,6 +418,9 @@ fi
 # second beside it, so both parts and the draft must sit in one snapshot
 # (`hub_all`). Written out line by line rather than through `qwen_sampling`, so
 # `catalog.rs`'s agreement test reads every line the section has.
+# `load-mode` and `lazy-mode` keep the second part (the 11 GB per-layer
+# embeddings) on disk, read a row at a time: 1.7 GB held after the load
+# against 11.5, speed unchanged (catalog.rs's `lazy` has the measurement).
 # Needs b12977 or newer (`qwen4exp`): an older engine still starts the router
 # with this section, since every key here predates it, but fails the load.
 # No `reasoning-effort`: the template raises on any level beside a declined
@@ -437,6 +440,8 @@ mmproj = $MP
 model-draft = ${S}${QD}
 ctx-size = 393216
 parallel = 1
+load-mode = mmap
+lazy-mode = on
 image-min-tokens = 1024
 spec-type = draft-mtp
 n-gpu-layers-draft = 999

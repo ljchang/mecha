@@ -388,6 +388,13 @@ rather than the 82 the naive per-layer arithmetic predicts.
   repository and revision, so it lands in the same snapshot directory, where
   llama.cpp looks for it (`a_split_file_is_pinned_whole_beside_its_first_part`).
   `present`, `fetch` and the memory arithmetic count shards like any file.
+- **A tensor on disk is one field, flags and charge together.** An entry
+  whose tensor llama.cpp reads from disk on demand names it in
+  `Entry::lazy`: `section_text` writes `load-mode = mmap` and `lazy-mode =
+  on` from that field, and `memory_mb` charges the tensor's measured
+  resident peak in place of its size from the same field, so a preset never
+  holds what the plan said it would not
+  (`a_tensor_on_disk_is_served_from_disk_and_charged_as_measured`).
 - **One fit rule.** No entry asks more of a tier than the production chat
   model does there, to a tenth (`every_offered_tier_has_a_geometry_that_fits`),
   since the router holds one chat model at a time.

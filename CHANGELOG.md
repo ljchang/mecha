@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Qwen4-35B-A3B keeps its 11 GB per-layer embedding table on disk.** Its
+  preset now loads with `load-mode = mmap` and `lazy-mode = on`, so llama.cpp
+  reads the table a row at a time instead of holding it: measured on the
+  GB10, the server held 1.7 GB after loading instead of 11.5, about 8 GB
+  less in use, with no change in speed or long-context recall to 360k. The
+  catalog's memory arithmetic charges the 2.1 GB measured resident in place
+  of the table. The window stays 384k and the entry stays at 128 GB. On the
+  GB10, restart the router (`llama-local`) for the presets to regenerate.
+
 - **The GB10's router serves Qwen4-35B-A3B.** `scripts/start-router.sh` writes
   a `qwen4-35b-a3b` section when both weight parts, the MTP draft and the
   projector are on disk, line for line the catalog entry at 128 GB
