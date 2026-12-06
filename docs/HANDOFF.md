@@ -22,20 +22,48 @@ maps which document holds what.
 
 ## Where the work is
 
-**Always-on work (2026-11-19).** Follow-ups (#896, #897) and the GitHub
-collector (#898) are merged and deployed (`9f76e2461`, 2026-11-19 01:26Z);
-both are off until the owner switches them on in Settings → Features. Follow-ups also need `[outbox] tools` to name the
-send tools, or a due one records "no outbox route" and only reminds. The
-collector needs `~/.mecha/github/repos.toml`, and its timer
-(`scripts/mecha-github-collect.{service,timer}`, daily at 06:40 Eastern per G10) is
-not installed. Open work:
-- **Follow-ups step 3, auto-accept** (F2): untainted proposals in auto review
-  mode. The web chat has no auto mode yet.
-- **Step 4, the acted-on measure:** did the owner open, reply in or act on
-  the chat within a day of a woken answer.
-- **Unattended ask-and-resume** (item 4 of the always-on list): not started.
-- **GitHub board steps 2–6** (`GITHUB-DASHBOARD-DESIGN.md` §7): the board,
-  the typed link, summaries, usage, the picker.
+**Jobs from the web (2026-12-06).** Steps 1 to 3 of
+`ASSISTANT-FOLLOW-THROUGH-DESIGN.md` §Jobs from the web are merged and
+deployed (#937, #938, #940, #944, #945; main `b0bc28cc3`, installed
+2026-12-06): a finished job's result in Review, the Jobs tab, a task card's
+*run in background*, a chat reply's *Schedule*, a background run that
+outlives a restart of `mecha-serve`, and a second tap that continues the
+task's conversation. HISTORY has the entry. Open work:
+- **Step 4, the model-proposed job (`propose_job`):** not started. Ruling J2
+  reads it with follow-ups' F7 (auto accepts only a proposal whose run read
+  no outside content; a tainted one waits), and the owner answered yes to
+  that reading when asked on 2026-12-06.
+- **None of it has been used for real yet.** Not verified: a task run
+  started from the card against the live board and model; a live run
+  surviving a real restart; a picked-up run avoiding work already done.
+- **The card's *chat* button takes the board's word for whose conversation
+  it opens** (`chat::open_task_conversation`), the gap #940 and #945 closed
+  for background runs (`tasks::recorded_as_this_tasks`). Applying the same
+  test there opens a new conversation for every task chat made before the
+  session kind and task anchor were recorded, which is most of them on the
+  owner's machine. The owner's call.
+- **`sandbox.rs` `bwrap_launcher`** makes its systemd scope without
+  `--expand-environment=no`, the flag `serve/detach.rs` passes. It predates
+  this work; a small separate fix.
+- **Left from review, each minor:** `serve/chat.rs` keeps its own copy of
+  `is_continuing_seed`; nothing tests that `tasks work` picks the pick-up
+  wording or its second ownership check; a handed-over run killed early
+  loses the owner's note from the transcript; `mecha workflow resume` opens
+  with the hand-over's wording; a parked question survives a pick-up and
+  only the button guards it; the 20 s start window (`mail::spawn_announced`)
+  was not timed against a real start; the Jobs form's `set_enabled` has no
+  test and a failed preview dead-ends Save.
+
+**Always-on work (2026-11-23).** Follow-ups and the GitHub collector are on
+in the owner's config (`mecha features`, 2026-12-06), and the collector's
+daily timer is installed (`mecha-github-collect.timer`, seen 2026-12-06).
+Follow-ups still need `[outbox] tools` to name the send tools, or a due one
+records "no outbox route" and only reminds. What the earlier list carried as
+open has shipped and is in HISTORY (#902 to #914). Open work:
+- **No follow-up has been woken and answered yet** (`mecha followups
+  measure`, 2026-12-06), so the acted-on measure has nothing to count.
+- **GitHub board:** conda and container counts
+  (`GITHUB-DASHBOARD-DESIGN.md` §7, step 5).
 - **The vault** waits until this autonomous-work shape is built (owner's
   ruling), so its use cases are known.
 
