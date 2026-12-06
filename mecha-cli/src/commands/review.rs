@@ -471,7 +471,7 @@ pub(crate) const GRAPH_LIST_LIMIT: usize = 500;
 ///
 /// It lives beside the queue names rather than inside either surface because
 /// there are now **two** of them: the TUI's `/queues` modal and the web
-/// review tab. Four stores answer the same shape and take the same verbs, so
+/// review tab. Five stores answer the same shape and take the same verbs, so
 /// they share one generic level in each surface rather than owning a pane
 /// each — three copies of "list, show, accept, reject" would be three things
 /// to keep correct, which is how `/queues` came to say "no modal for that one

@@ -22,9 +22,14 @@ export function autoChip(on, jobs = false) {
   };
 }
 
-/** Whether proposed jobs are on, so auto covers them too (a part of follow-ups). */
+/**
+ * Whether proposed jobs are on, so auto covers them too (a part of
+ * follow-ups). A registry with no such row — an older server, a fixture, a
+ * list not loaded yet — is a no: the tooltip says what the switch accepts,
+ * and a row nobody sent is not something it accepts.
+ */
 export function autoCoversJobs(rows) {
-  return isShown(rows, 'proposed_jobs');
+  return !!rows?.get('proposed_jobs') && isShown(rows, 'proposed_jobs');
 }
 
 /**

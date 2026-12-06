@@ -25,6 +25,8 @@ for (const c of [autoChip(true, true), autoChip(false, true)]) {
 const jobRows = (shown) => new Map([['proposed_jobs', { id: 'proposed_jobs', shown }]]);
 assert.equal(autoCoversJobs(jobRows(true)), true);
 assert.equal(autoCoversJobs(jobRows(false)), false, 'withheld by [tools], or follow-ups off');
+assert.equal(autoCoversJobs(new Map()), false, 'a server that sent no such row accepts no jobs');
+assert.equal(autoCoversJobs(null), false, 'and neither does a list not loaded yet');
 assert.match(
   fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'lib', 'Chat.svelte'), 'utf8'),
   /autoChip\(auto, autoCoversJobs\(features\.rows\)\)/,
