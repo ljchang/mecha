@@ -702,7 +702,8 @@ attacker selects from their own text can be an address; that is a
   `recall`.
 - **The interpreter behind a trait** (`start`, `resume`; `dump`/`load`
   reserved for the sink slice), as `CODE-MODE-RESEARCH.md` asked.
-  - monty 1.4 through `monty-pool` is the implementation.
+  - monty through `monty-pool` is the implementation (1.4 at first, 1.7
+    since 2026-12-06).
   - The pool is a third process class beside llama-server seats and
     sandboxed MCP servers. It gets the whole of `connect`'s treatment,
     not half: the environment cleared, **and** the configured `Sandbox`

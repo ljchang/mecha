@@ -494,6 +494,8 @@ async fn open_reads_text_through_fs_read_and_nothing_else() {
         "open('x.txt', 'a')",
         "open('x.txt', 'rb').read()",
         "open('x.txt', mode='w').write('x')",
+        // monty 1.7 parses this mode (1.4 refused every `+` before the host)
+        "open('x.txt', 'wb+').write('x')",
         "open('x.txt', mode='rb').read()",
         "import os\nos.getenv('HOME')",
     ] {
