@@ -5618,7 +5618,10 @@ without me* releases that key on the key alone, so the same string would have
 chosen the history of a hand-over. A conversation that is not the task's is
 left on disk untouched; the task gets a new one, and the page names the one
 that was not continued with a link to it (`task_earlier` on the transcript
-read). That includes a task chat made before a conversation recorded its
+read). One that is the task's is then asked who else is writing it, as
+`resume_locked` asks at its own load: held here under another key, the page
+is sent to that copy (`chat::OpenElsewhere`) and no second one is made; with
+a run's live marker on it, the door refuses in words. That includes a task chat made before a conversation recorded its
 kind and its task: it is opened from that link or the drawer, as an ordinary
 resumed chat, with no hand-over button. Both continuing seeds are
 registered harness voices (`agent::HANDOVER_STEM`, `agent::PICK_UP_STEM`):

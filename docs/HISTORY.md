@@ -113,7 +113,11 @@ run in fact avoids redoing or re-staging earlier work.
   already hit* → Measuring. The second pass found that fix had been made in
   one of two places: the release of a held copy still asked for `task`, so
   under a mark the server kept a copy the run picked up. Both now ask
-  `tasks::a_task_conversation_under`.
+  `tasks::a_task_conversation_under`. The third pass named an older gap at
+  the same load: it never asked who else was writing the transcript, so a
+  task conversation reopened from the drawer and then from the card was
+  held twice. It now sends the page to the copy that is open, and refuses
+  one a run is writing.
 
 ### Always-on work, the second half (2026-11-20 to 11-23)
 
