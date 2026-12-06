@@ -11,6 +11,7 @@
   import { verbOf, isHeldRepeat } from './keymap.js';
   import { HOLD_MS } from './mail-queue.svelte.js';
   import { AGENT, CLOSED_STATUSES, QUIET_STOPS } from './background.js';
+  import { handedLine, notRunningLine, takeBoardNote } from './job-handoff.js';
   import Results from './Results.svelte';
   import { answeredChat, chatHref, resumesInChat } from './question-resume.js';
   // The GTD board, over `mecha tasks …` — which reaches the graph's own
@@ -191,7 +192,7 @@
       }
       resuming[q.id] = 0;
       // The resume is detached, so there is nothing to await — the same
-      // arrangement `ask mecha` has, and the board is the meeting point for
+      // arrangement *run in background* has, and the board is the meeting point for
       // the same reason. It takes a moment for the child to move the ball
       // back to the agent, so the watcher does the looking.
       await load();
@@ -638,7 +639,8 @@
     return bits.length ? bits.join(' · ') : null;
   }
 
-  // **Ask mecha opens the conversation; it does not fire a run off.**
+  // **Chat opens the conversation; it does not fire a run off.** (The
+  // button read *ask mecha* until #940, and older notes call it that.)
   //
   // D2 — "the run is a conversation from the start, not a fire-and-forget
   // job" — which the old path dropped: it spawned a detached unattended
@@ -667,6 +669,51 @@
       error = String(e?.message ?? e);
     } finally {
       busy = false;
+    }
+  }
+
+  // **Run in background: the other hand-off, chosen on purpose.** *Chat*
+  // stays the conversation (D2); this starts the run nobody watches —
+  // reads run, sends stage, a question parks — carrying on the task's
+  // conversation when it has one (step 3 of Jobs from the web;
+  // serve/board.rs `task_work`).
+  //
+  // The server answers once the run has announced itself or refused, so
+  // the tap takes a few seconds and ends in one of two things that are
+  // true: a line saying where the run is — kept, because a started run
+  // moves its card out of this view — or the reason it did not start, on
+  // the card it was asked of.
+  let starting = $state(null);
+  let handed = $state(null);
+  let handErr = $state({});
+  // What a chat's hand-over left for this page on its way here: still
+  // starting, or refused after its conversation was released.
+  let arrived = $state(takeBoardNote());
+  async function runInBackground(t) {
+    if (starting) return;
+    starting = t.id;
+    delete handErr[t.id];
+    try {
+      const res = await fetch('/api/tasks/work', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ task: t.id }),
+      });
+      if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
+      handed = handedLine(t.name, await res.json().catch(() => null));
+      await load();
+      watch();
+    } catch (e) {
+      // On the card it was asked of — or, if that card was closed while
+      // it started, at the top of the board, where it is still seen.
+      const why = notRunningLine(e?.message ?? e);
+      if (selected === t.id) handErr[t.id] = why;
+      else arrived = { warn: true, text: `“${t.name}”: ${why}` };
+      // The board all the same: a run that started and ended at once has
+      // moved its card, and the refusal alone would leave it stale.
+      await load({ poll: true });
+    } finally {
+      starting = null;
     }
   }
 
@@ -1077,6 +1124,22 @@
         <button class="undo" onclick={undoHeldTask}>Undo <kbd>z</kbd></button>
       </div>
     {:else if closureNote}<div class="noteline">{closureNote}</div>{/if}
+    {#if arrived}
+      <div class={arrived.warn ? 'warnline' : 'noteline holding'} role={arrived.warn ? 'alert' : 'status'}>
+        {#if arrived.warn}{@render hazardGlyph()}{/if}
+        <span class="grow">{arrived.text}</span>
+        <button class="undo" onclick={() => (arrived = null)} aria-label="dismiss">✕</button>
+      </div>
+    {/if}
+    {#if handed}
+      <!-- Where the card went: a started run moves its task to `waiting`,
+           out of the view it was tapped in. -->
+      <div class="noteline holding" role="status">
+        <span class="grow">{handed}</span>
+        <button class="undo" onclick={() => navigate('tasks/background')}>Running now</button>
+        <button class="undo" onclick={() => (handed = null)} aria-label="dismiss">✕</button>
+      </div>
+    {/if}
     {#if data === null && !error && !OWN_VIEWS.includes(filter)}
       <div class="empty">reaching the graph…</div>
     {/if}
@@ -1168,7 +1231,7 @@
       {#if !closed(t)}
         <button
           class="tick"
-          disabled={busy}
+          disabled={busy || starting === t.id}
           title="done (↵)"
           aria-label="mark done"
           onclick={() => { cursor = i; holdStatus(t, 'done'); }}
@@ -1193,6 +1256,8 @@
           cursor = i;
           selected = selected === t.id ? null : t.id;
           if (selected === t.id) loadPlan(t);
+          // A refusal is about the tap that got it: closing the card ends it.
+          else delete handErr[t.id];
         }}
       >
         <div class="name">{t.name}</div>
@@ -1265,7 +1330,7 @@
             {#if working(t)}
               <button
                 class="statusbtn stopbtn"
-                disabled={busy}
+                disabled={busy || starting === t.id}
                 onclick={(e) => {
                   e.stopPropagation();
                   stopMecha(t.id);
@@ -1274,12 +1339,26 @@
             {:else}
               <button
                 class="statusbtn askbtn"
-                disabled={busy}
+                disabled={busy || starting === t.id}
                 onclick={(e) => {
                   e.stopPropagation();
                   askMecha(t.id);
                 }}
-              >ask mecha</button>
+                title="open a chat about this task — it works on it there, with you watching"
+              >chat</button>
+              <!-- Not while its run's question is open: answering that, on
+                   the card below, is how the run goes on. -->
+              {#if stateOf(t) !== 'needs' && !closed(t)}
+                <button
+                  class="statusbtn"
+                  disabled={busy || starting !== null}
+                  title="it works on this with nobody watching — sends are staged for you, and a question waits here"
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    runInBackground(t);
+                  }}
+                >{starting === t.id ? 'starting…' : 'run in background'}</button>
+              {/if}
             {/if}
             {#if t.session && !working(t)}
               <!-- The way back into the run that worked this. The board
@@ -1289,8 +1368,12 @@
                    `<button>`, and interactive content nested in one is invalid
                    HTML that browsers disagree about and assistive tech cannot
                    traverse. The navigation is a hash change either way. -->
+              <!-- Not while a run is starting on it: between the release and
+                   the child's marker the transcript has no named writer, and
+                   opening it here would make a second. -->
               <button
                 class="statusbtn"
+                disabled={starting === t.id}
                 onclick={(e) => {
                   e.stopPropagation();
                   location.hash = `chat/${encodeURIComponent(t.session)}`;
@@ -1310,6 +1393,9 @@
               >{openSource === t.id ? 'hide' : 'read'} the {sourceWord(t)}</button>
             {/if}
           </div>
+          {#if handErr[t.id]}
+            <div class="warnline" role="alert"><span>{handErr[t.id]}</span></div>
+          {/if}
           <!-- **Talking to a run that is still going.** A sibling of the card
                row, never inside it: the row is a `<button>`, and an `<input>`
                nested in one cannot reliably be focused or typed into at all —
@@ -1327,7 +1413,7 @@
                 type="text"
                 placeholder="tell it something — it arrives with the next results"
                 bind:value={steerText[t.id]}
-                disabled={busy}
+                disabled={busy || starting === t.id}
                 onclick={(e) => e.stopPropagation()}
                 onkeydown={(e) => {
                   e.stopPropagation();
@@ -1365,7 +1451,7 @@
             {#each LIFECYCLE.filter(([status]) => status !== t.status) as [status, verb]}
               <button
                 class="statusbtn"
-                disabled={busy}
+                disabled={busy || starting === t.id}
                 onclick={(e) => {
                   e.stopPropagation();
                   setStatus(t.id, status);
@@ -1377,7 +1463,7 @@
                    `done` is not on this list because the row's tick owns it. -->
               <button
                 class="statusbtn"
-                disabled={busy}
+                disabled={busy || starting === t.id}
                 onclick={(e) => { e.stopPropagation(); setStatus(t.id, 'next'); }}
               >reopen</button>
             {/if}

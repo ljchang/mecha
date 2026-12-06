@@ -1,5 +1,6 @@
 <script>
   import { followUpWake } from './chat-wake.js';
+  import { handoverOutcome, jobDraftFrom, offerBoardNote, offerJobDraft, scheduleOffered, scheduleRequests } from './job-handoff.js';
   import { tick, untrack } from 'svelte';
   import { apiFetch as fetch } from './api.js';
   import { tameName, validName } from './library.js';
@@ -88,6 +89,7 @@
   // The board task this conversation is about, and whether a hand-over is in
   // flight. A task chat is the same chat with a subject.
   let task = $state(null);
+  let taskChat = $state(false);
   let handing = $state(false);
   // **Incognito** (`docs/INCOGNITO-DESIGN.md`): a chat nothing keeps. The
   // server says which kind a chat is (`incognito` on the transcript read);
@@ -318,25 +320,65 @@
   // fact about the owner rather than about the run.
   async function handOver() {
     if (handing || !task?.id) return;
+    // The task as it was when the button was tapped: the answer can land
+    // after a switch to another chat, where `task` is another task's or
+    // nothing at all (review of #940).
+    const { id, name } = task;
     handing = true;
     handNote = null;
     try {
       const res = await fetch('/api/tasks/handover', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ task: task.id }),
+        body: JSON.stringify({ task: id }),
       });
-      if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
-      // The conversation is no longer this process's to append to, so the
-      // page must stop acting as though it were. The board is where it is
-      // watched from now.
+      // The server answers once the run has announced itself or refused
+      // (serve/board.rs `task_handover`). A release that was refused leaves
+      // the conversation here, and the page stays with the reason. Anything
+      // past the release — a run that started, one still starting, or one
+      // that refused — leaves a conversation this process no longer holds,
+      // so the page goes to the board, where it is watched from, taking
+      // what happened with it.
+      const out = handoverOutcome(name, res.ok, await res.text());
+      // The page has moved to another conversation since the tap: what
+      // became of this one is not that one's to show, and it is not this
+      // answer's to navigate away from. The board still gets its line.
+      const here = task?.id === id;
+      if (out.stay) {
+        if (here) handNote = out.stay;
+        return;
+      }
+      if (out.note) offerBoardNote(out.note);
+      if (!here) return;
       handNote = 'handed over — it carries on from here';
-      location.hash = 'tasks';
+      location.hash = out.go;
     } catch (e) {
-      handNote = String(e?.message ?? e);
+      if (task?.id === id) handNote = String(e?.message ?? e);
     } finally {
       handing = false;
     }
+  }
+
+  // **A request made into a job** (step 3 of Jobs from the web). The last
+  // reply of a turn offers *Schedule*, which opens the New job form holding
+  // the message that turn answered — the owner's words, never the reply's,
+  // edited and saved there by their own tap. Not in an incognito chat, whose
+  // words are kept nowhere; not in a memory session; and not in a task's
+  // conversation, whose opening turn is the harness's brief and whose
+  // hand-off is the button above it.
+  const schedulable = $derived(
+    scheduleOffered({ incognito, memory: !!memoryIntent, task, taskChat })
+      ? scheduleRequests(entries, running)
+      : new Map()
+  );
+  // The reply at `i`'s action, or null where it offers none.
+  function scheduleAt(i) {
+    const request = schedulable.get(i);
+    if (!request) return null;
+    return () => {
+      offerJobDraft(jobDraftFrom(request));
+      location.hash = 'jobs/new';
+    };
   }
 
   // **A read taken mid-run is the history, not the run.** While a run holds
@@ -446,6 +488,9 @@
       // What this conversation is about, when it is about a board task.
       // Absent for an ordinary chat, which renders exactly as before.
       task = data.task ?? null;
+      // A task's conversation even where `task` is absent: one resumed from
+      // the drawer or after a restart (serve/chat.rs `is_task_chat`).
+      taskChat = data.task_chat ?? false;
       incognito = data.incognito ?? false;
       if (planGen === todoGen) todo = data.todo ?? [];
       taint = data.taint;
@@ -844,6 +889,15 @@
     editing = null;
     pictureNote = null; // a path in the chat being left, as the modal's is
     incognito = false;
+    // The conversation being left is not the one arriving: its task header
+    // and *let it carry on without me* must not stay up, enabled, until the
+    // transcript read lands — a tap there handed over the task just left
+    // (review of #940).
+    task = null;
+    taskChat = false;
+    // Nor what its hand-over said: a refusal left on the page would read as
+    // the arriving conversation's.
+    handNote = null;
     gone = null;
     goneNote = null;
   }
@@ -2464,7 +2518,7 @@
              (`reply-export.js`), so the server keeps no trace, and a reply
              saved to the device is the owner's own act, like text copied
              out (INCOGNITO-DESIGN §1, R2's refinement). -->
-        <div class="answer"><ChatProse text={entry.text} actions="mecha" listen={isShown(features.rows, 'calls') ? { chat: key, ...ownerVoice(), ...replyContext(entries, i) } : null} hidePictureRefs download /></div>
+        <div class="answer"><ChatProse text={entry.text} actions="mecha" listen={isShown(features.rows, 'calls') ? { chat: key, ...ownerVoice(), ...replyContext(entries, i) } : null} hidePictureRefs onschedule={scheduleAt(i)} download /></div>
       {:else if entry.kind === 'tool'}
         <!-- The chip names the call and says which one it was; the tap opens
              the whole of it — what it was called with, then what came back,
