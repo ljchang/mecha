@@ -3,6 +3,7 @@
   import { handoverOutcome, jobDraftFrom, offerBoardNote, offerJobDraft, scheduleOffered, scheduleRequests } from './job-handoff.js';
   import { tick, untrack } from 'svelte';
   import { apiFetch as fetch } from './api.js';
+  import { chatHref } from './question-resume.js';
   import { tameName, validName } from './library.js';
   import ModelChip from './ModelChip.svelte';
   import ChatProse from './ChatProse.svelte';
@@ -2465,7 +2466,7 @@
         <div class="handnote">
           This is a new conversation. The one the board had linked to this task is not recorded
           as this task's own, so it was not continued.
-          <a href={`#chat/${encodeURIComponent(taskEarlier)}`}>Open that one</a>
+          <a href={chatHref(taskEarlier)}>Open that one</a>
         </div>
       {/if}
     </div>

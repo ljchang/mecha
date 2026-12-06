@@ -2628,20 +2628,32 @@ pub(crate) fn recorded_as_this_tasks(
 
 /// [`recorded_as_this_tasks`], for a process whose sessions are recorded
 /// under `mark` (`None`: under no mark).
-fn recorded_as_this_tasks_under(
+pub(crate) fn recorded_as_this_tasks_under(
     mark: Option<mecha_core::session::SessionKind>,
     meta: &mecha_core::session::SessionMeta,
     convo: &mecha_core::agent::Conversation,
     task_id: &str,
 ) -> bool {
-    use mecha_core::session::SessionKind;
     let this: Option<mecha_core::goal::GoalRef> = format!("task:{task_id}").parse().ok();
-    let a_task_conversation_here = match meta.kind {
-        Some(SessionKind::Task) => true,
+    a_task_conversation_under(mark, meta.kind) && this.is_some() && convo.goal_anchor == this
+}
+
+/// The kind half of [`recorded_as_this_tasks`], as one function: whether a
+/// header's kind is one a task conversation made by a process under `mark`
+/// can carry. **Every door that asks about the kind asks here.** The release
+/// of a held copy (`chat::held_as_this_tasks`) kept its own `== Task` while
+/// this one learned about marks, so under a mark the server kept a copy the
+/// run then picked up, two writers on one transcript (review of #951,
+/// pass 2).
+pub(crate) fn a_task_conversation_under(
+    mark: Option<mecha_core::session::SessionKind>,
+    kind: Option<mecha_core::session::SessionKind>,
+) -> bool {
+    match kind {
+        Some(mecha_core::session::SessionKind::Task) => true,
         Some(kind) => mark == Some(kind),
         None => false,
-    };
-    a_task_conversation_here && this.is_some() && convo.goal_anchor == this
+    }
 }
 
 /// Both the early preflight and the later authoritative read use this door.

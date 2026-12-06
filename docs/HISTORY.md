@@ -110,7 +110,10 @@ run in fact avoids redoing or re-staging earlier work.
   where every session is recorded as the mark: such a process is now asked
   about its own mark (`tasks::recorded_as_this_tasks`), and seven task tests
   that read a session's kind latch the override themselves. See *Traps
-  already hit* → Measuring.
+  already hit* → Measuring. The second pass found that fix had been made in
+  one of two places: the release of a held copy still asked for `task`, so
+  under a mark the server kept a copy the run picked up. Both now ask
+  `tasks::a_task_conversation_under`.
 
 ### Always-on work, the second half (2026-11-20 to 11-23)
 

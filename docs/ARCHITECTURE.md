@@ -5594,7 +5594,10 @@ task's included, so a marked process takes a transcript of its own mark with
 the anchor still required, and an unmarked one — the owner's server — takes
 `Task` alone. Holding out for `Task` everywhere meant no run under a mark
 could pick its own task back up, and a smoke test of the card always showed
-the notice below.
+the notice below. The kind is asked in one function
+(`tasks::a_task_conversation_under`) by the release of a held copy and by
+the pick-up alike: while the release kept its own `== Task`, a marked server
+kept a copy the run then resumed, two writers on one transcript.
 A
 pick-up's seed is folded into a tail that was never answered rather than
 pushed beside it (`tasks::seed_the_run`: a stopped run can end on its tool

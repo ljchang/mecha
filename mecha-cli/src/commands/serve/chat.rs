@@ -2681,14 +2681,34 @@ pub(super) async fn release_for_task_run(
 /// kind is a task's and its conversation is out with a run, so its anchor
 /// cannot be read. An incognito chat is nobody's task.
 fn held_as_this_tasks(ws: &WebSession, task_id: &str) -> Option<bool> {
+    held_as_this_tasks_under(
+        mecha_core::session::SessionKind::test_override(),
+        ws,
+        task_id,
+    )
+}
+
+/// [`held_as_this_tasks`], for a process whose sessions are recorded under
+/// `mark`. The kind is asked first and through the pick-up's own function
+/// (`tasks::a_task_conversation_under`): the two doors decide one thing, and
+/// a copy this one keeps while that one resumes it is a second writer. The
+/// early answer has to stay, because "cannot tell" below is read as
+/// releasable, and without it an ordinary chat whose conversation is out
+/// with a run would be released.
+fn held_as_this_tasks_under(
+    mark: Option<mecha_core::session::SessionKind>,
+    ws: &WebSession,
+    task_id: &str,
+) -> Option<bool> {
     let Some(session) = ws.session.kept() else {
         return Some(false);
     };
-    if session.meta.kind != Some(mecha_core::session::SessionKind::Task) {
+    if !crate::commands::tasks::a_task_conversation_under(mark, session.meta.kind) {
         return Some(false);
     }
     let convo = ws.conversation.as_ref()?;
-    Some(crate::commands::tasks::recorded_as_this_tasks(
+    Some(crate::commands::tasks::recorded_as_this_tasks_under(
+        mark,
         &session.meta,
         convo,
         task_id,
@@ -2817,12 +2837,16 @@ fn ensure_session_as<'a>(
         let recorded = init.resume_from.as_deref().and_then(|id| {
             let path = Session::find(&chat.sessions_dir, id).ok()?;
             let (meta, convo) = Session::load(&path).ok()?;
-            let task = init.task.as_ref().and_then(|t| t["id"].as_str());
-            if task.is_some_and(|task| {
-                !crate::commands::tasks::recorded_as_this_tasks(&meta, &convo, task)
-            }) {
-                left_behind = Some(meta.id);
-                return None;
+            // Asked wherever a task is being opened. A task record with no
+            // id cannot show the transcript is its own, and that is a no.
+            if let Some(task) = init.task.as_ref() {
+                let its_own = task["id"].as_str().is_some_and(|task| {
+                    crate::commands::tasks::recorded_as_this_tasks(&meta, &convo, task)
+                });
+                if !its_own {
+                    left_behind = Some(meta.id);
+                    return None;
+                }
             }
             Some((meta, path, convo))
         });
@@ -12048,6 +12072,16 @@ mod task_chat_wire_tests {
         task: &str,
         named: &str,
     ) -> (String, Option<String>) {
+        let task = serde_json::json!({"id": task, "name": "Book the room"});
+        open_as(chat, key, task, named).await
+    }
+
+    async fn open_as(
+        chat: &Arc<ChatState>,
+        key: &str,
+        task: serde_json::Value,
+        named: &str,
+    ) -> (String, Option<String>) {
         let bound = chat.follower.current();
         let mut sessions = chat.sessions.lock().await;
         let ws = ensure_session_as(
@@ -12059,7 +12093,7 @@ mod task_chat_wire_tests {
                 resume_from: Some(named.to_string()),
                 title: Some(format!("{TASK_TITLE_PREFIX}Book the room")),
                 withheld: vec!["kg_task_update".to_string()],
-                task: Some(serde_json::json!({"id": task, "name": "Book the room"})),
+                task: Some(task),
                 ..Default::default()
             },
         )
@@ -12120,6 +12154,79 @@ mod task_chat_wire_tests {
         // A transcript that is gone left nothing behind to name.
         let (_, left) = open_for(&chat, "t-0a0b0c0d", "task-0a0b0c0d", "s-not-here").await;
         assert_eq!(left, None);
+
+        // A task record with no id cannot show a transcript is its own, so
+        // the answer is no rather than no question asked.
+        let nameless = serde_json::json!({"name": "Book the room"});
+        let (id, left) = open_as(&chat, "t-noid0000", nameless, &own).await;
+        assert_ne!(id, own, "resumed for a task that names no id");
+        assert_eq!(left.as_deref(), Some(own.as_str()));
+    }
+
+    /// The release of a held copy and the pick-up decide one thing, so they
+    /// answer alike under a mark too. A task conversation made by a marked
+    /// process says the mark in its header; reopened from the drawer it is
+    /// held under another key, and the run that picks it up must find it
+    /// released. Answering "not this task's" here while the pick-up said
+    /// yes left two writers on one transcript (review of #951, pass 2).
+    #[tokio::test]
+    async fn a_held_copy_is_judged_as_the_pick_up_judges_it_under_a_mark() {
+        use mecha_core::session::SessionKind;
+        mecha_core::session::ignore_kind_env_for_tests();
+        let home = crate::testenv::HomeGuard::new("task-chat-held-mark");
+        const TASK: &str = "task-1a2b3c4d";
+        let chat = test_chat();
+        // On disk as a marked process leaves a task conversation: the mark
+        // for a kind, the task for an anchor.
+        let anchored = |task: &str| {
+            let workspace = home.dir.join("ws");
+            std::fs::create_dir_all(&workspace).unwrap();
+            let session = Session::create(
+                chat.sessions_dir(),
+                SessionMeta {
+                    id: Session::new_id(),
+                    created_at: chrono::Utc::now(),
+                    provider: "local".into(),
+                    model: "test".into(),
+                    workspace,
+                    title: Some("task: Book the room".into()),
+                    kind: Some(SessionKind::Test),
+                },
+            )
+            .unwrap();
+            let id = session.meta.id.clone();
+            crate::commands::run::seed_goal_anchor(
+                &mut mecha_core::agent::Conversation::new(),
+                crate::commands::run::structural_pointer(format!("task:{task}")),
+                Some(&session),
+            )
+            .unwrap();
+            id
+        };
+        let (own, anothers) = (anchored(TASK), anchored("task-9z8y7x6w"));
+        let mut sessions = chat.sessions.lock().await;
+        let own = resume_locked(&chat, &mut sessions, &own, false, true).unwrap();
+        let anothers = resume_locked(&chat, &mut sessions, &anothers, false, true).unwrap();
+        let held = |key: &str, mark| {
+            let ws = sessions.get(key).and_then(ChatSlot::ordinary).unwrap();
+            let meta = &ws.session.kept().unwrap().meta;
+            let convo = ws.conversation.as_ref().unwrap();
+            let answer = held_as_this_tasks_under(mark, ws, TASK);
+            // Whatever it answers, the pick-up answers the same.
+            assert_eq!(
+                answer,
+                Some(crate::commands::tasks::recorded_as_this_tasks_under(
+                    mark, meta, convo, TASK
+                )),
+                "the two doors disagree under {mark:?}"
+            );
+            answer
+        };
+        assert_eq!(held(&own, Some(SessionKind::Test)), Some(true));
+        assert_eq!(held(&anothers, Some(SessionKind::Test)), Some(false));
+        // Another mark's, and an unmarked process: a `test` header is nobody's.
+        assert_eq!(held(&own, Some(SessionKind::Driven)), Some(false));
+        assert_eq!(held(&own, None), Some(false));
     }
 
     /// A task's transcript reopened from the drawer, or after a restart or a
