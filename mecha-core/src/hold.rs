@@ -339,7 +339,10 @@ impl Holds {
             std::process::id(),
             uuid::Uuid::new_v4().simple()
         ));
-        write_whole(&path, &hold)?;
+        // Named: bare, a missing directory read as "No such file or
+        // directory" with nothing to say whose (#939's macOS CI failure).
+        write_whole(&path, &hold)
+            .with_context(|| format!("writing a hold in {}", self.dir.display()))?;
         let held = Held {
             cancel: path.with_extension("cancel"),
             path,
