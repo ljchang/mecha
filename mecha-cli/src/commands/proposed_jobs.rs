@@ -177,6 +177,7 @@ pub fn accept_as(
             p.timezone
         );
         let mut t = job_proposal::trigger_for(p, by, now);
+        let mut by = by;
         let _lock = triggers.lock()?;
         if triggers.exists(&t.name) {
             let existing = triggers.get(&t.name).with_context(|| {
@@ -192,6 +193,9 @@ pub fn accept_as(
                  reject this one and ask for it under another name, or delete that job first",
                 t.name
             );
+            // The first attempt wrote the job and is who accepted it: the
+            // retry finishes the record, and the two must not disagree.
+            by = existing.accepted_by.unwrap_or(by);
         } else {
             // Its own work directory, as the form's and `trigger add`'s jobs
             // have — never the proposing conversation's jail or its grants.
@@ -563,6 +567,20 @@ mod tests {
             std::fs::read(triggers.path_of("weekday-summary")).unwrap(),
             before,
             "the job the first attempt wrote is left as it wrote it"
+        );
+
+        // Who accepted is whoever wrote the job: an auto accept that died
+        // after the write, finished by the owner's click, is still auto's
+        // on both records.
+        let p = propose(&store, "friday-review", "chat-1", Taint::default());
+        let mut t = job_proposal::trigger_for(&p, Acceptance::Auto, now());
+        t.workspace = Some(mecha_core::work::ensure(&t.name).unwrap());
+        triggers.save(&t).unwrap();
+        let done = accept(&store, &triggers, &p.id).unwrap();
+        assert_eq!(done.accepted_by, Some(Acceptance::Auto));
+        assert_eq!(
+            triggers.get("friday-review").unwrap().accepted_by,
+            Some(Acceptance::Auto)
         );
     }
 

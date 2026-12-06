@@ -221,7 +221,7 @@ struct StoreRow {
     opens: String,
 }
 
-/// GET /api/proposals — the four stores and what each is holding, off one
+/// GET /api/proposals — the five stores and what each is holding, off one
 /// `mecha review queues --json`, so the chips carry counts before anything is
 /// opened. The depths are the home page's own, from the same reader.
 pub async fn stores(State(state): St) -> Response {
@@ -268,7 +268,7 @@ struct Listing {
 }
 
 /// GET /api/proposals/{store} — the store's pending items, normalized by the
-/// one parser all four stores share.
+/// one parser all five stores share.
 pub async fn list(State(_state): St, UrlPath(store): UrlPath<String>) -> Response {
     let (_, src) = match source_of(&store) {
         Ok(v) => v,
