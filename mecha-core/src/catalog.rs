@@ -470,11 +470,17 @@ pub const CATALOG: &[Entry] = &[
         // Through both open versions (#32218, and the rewrite at 8b4c3aae)
         // it decoded 5–14% faster on code and 5–15% slower on prose,
         // accepting 0.39 of three drafted tokens and 0.50 of two (GB10,
-        // 2026-11-21 and -22). The template's own default effort (0.9,
-        // "high") stands unless the provider entry names another in its
-        // template's words (`[providers.<name>] reasoning_effort`, sent as
-        // `chat_template_kwargs.reasoning_effort`; docs/LLAMA-SERVER.md has
-        // each served template's vocabulary).
+        // 2026-11-21 and -22).
+        //
+        // Effort `low`, in the preset rather than on a provider (owner,
+        // 2026-12-05): llama-server merges it into every request for this
+        // model, so a table that follows the router gets it too, and a word
+        // never reaches a template it would raise on. `low` halved code
+        // mode's wall time on the GB10 (M9: 40/40, 60 s against 110 s a run)
+        // and shortened persona replies from ~730 tokens to ~160; the
+        // template ignores `enable_thinking`, so this is its only lever. A
+        // request's own `reasoning_effort` still overrides it
+        // (docs/LLAMA-SERVER.md has each served template's vocabulary).
         //
         // `reasoning-preserve` is set, never left to the build, as for every
         // Qwen preset (`start-router.sh`'s `qwen_sampling`): the template
@@ -491,6 +497,7 @@ pub const CATALOG: &[Entry] = &[
             "top-k = 0",
             "min-p = 0.05",
             "reasoning-preserve = true",
+            "reasoning-effort = low",
         ],
         temperature: Some(1.0),
         // Measured on the GB10 (2026-11-21), weights and projector loaded:

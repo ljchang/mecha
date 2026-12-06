@@ -494,15 +494,22 @@ pub struct ProviderConfig {
     /// Rejected on `anthropic` for the same reason as `temperature`.
     pub seed: Option<u64>,
     /// The `reasoning_effort` this provider's chat template reads, sent
-    /// verbatim as `chat_template_kwargs.reasoning_effort` on every request —
-    /// so it is a fixed term of the prompt, and the cached prefix holds.
+    /// verbatim as `chat_template_kwargs.reasoning_effort` on every request
+    /// for the model this entry names — so it is a fixed term of that
+    /// model's prompt, and the cached prefix holds.
     /// llama-server only: a template takes whatever vocabulary its model was
     /// trained on (Inkling 2: `none` to `max`, or a number in [0, 0.99];
     /// Qwen3.8: `low`, `medium`, `xhigh`, and a template exception for
     /// anything else), so this is the template's word, never `[agent]
     /// effort` translated — mecha's `max` would 500 every Qwen3.8 request.
     /// Unset, nothing is sent and the template keeps its own default.
-    /// Refused on a provider that is not a llama-server.
+    /// Refused on a provider that is not a llama-server, and on one that names
+    /// no `model`: that entry does not choose which model reads the word (on
+    /// a router, whatever is resident), so it would reach any template.
+    /// Prefer the model's router preset (`reasoning-effort = <level>`), which
+    /// llama-server merges into every request for that model whichever entry
+    /// sends it; an entry naming a level its preset contradicts is refused
+    /// with the model, as a temperature is (`router::sampling_mismatches`).
     pub reasoning_effort: Option<String>,
     /// How many tokens this model's context holds — for a local server, the
     /// `-c` it was started with.
@@ -1951,6 +1958,15 @@ impl Config {
         if let Some(v) = get("MECHA_MODEL") {
             let name = self.default_provider.clone();
             if let Some(p) = self.providers.get_mut(&name) {
+                // The entry's level was named for its own model, the only one
+                // `openai::body` sends it to. A model swapped in place would
+                // carry it to a template it was never checked against (Inkling's
+                // `low` beside a declined thinking is a 500 on Qwen4), so it
+                // goes, and the new model's preset governs, as under `--model`
+                // (review of #941).
+                if p.model.as_deref() != Some(v.as_str()) {
+                    p.reasoning_effort = None;
+                }
                 p.model = Some(v);
             }
             self.pin_provider(None);
@@ -2868,6 +2884,20 @@ mod tests {
         assert_eq!(c.providers["local"].model.as_deref(), Some("qwen3.8-27b"));
         assert!(!c.providers["local"].follow_loaded);
         assert!(c.providers["gemma26"].follow_loaded, "only the entry named");
+
+        // The entry's level stays with the model it was named for: another
+        // model swapped in takes none, the same model keeps it (review of #941).
+        let mut c = fresh();
+        c.providers.get_mut("local").unwrap().reasoning_effort = Some("low".into());
+        c.merge_env_from(env(&[("MECHA_MODEL", "qwen4-35b-a3b")]));
+        assert_eq!(c.providers["local"].reasoning_effort, None);
+        let mut c = fresh();
+        c.providers.get_mut("local").unwrap().reasoning_effort = Some("low".into());
+        c.merge_env_from(env(&[("MECHA_MODEL", "local")]));
+        assert_eq!(
+            c.providers["local"].reasoning_effort.as_deref(),
+            Some("low")
+        );
 
         let mut c = fresh();
         c.merge_env_from(env(&[("MECHA_PROVIDER", "gemma26")]));

@@ -32,8 +32,8 @@ pub enum Cmd {
     /// and wait until it is resident; every run after this one follows it.
     /// The model it replaces finishes any reply in flight first, unless
     /// `--now`. If the new model fails to come up, the previous one is loaded
-    /// back. A model whose preset temperature disagrees with its provider
-    /// entry is refused.
+    /// back. A model whose preset temperature or reasoning effort disagrees
+    /// with its provider entry is refused.
     Use {
         name: String,
         /// Give up on the *load* after this many seconds, and, separately, on
@@ -122,7 +122,8 @@ struct Model {
     /// The provider entries naming this model on this router. One is the
     /// working case; none means a run can never choose it by default.
     providers: Vec<String>,
-    /// Entries whose `temperature` disagrees with this model's preset;
+    /// Entries whose `temperature` or `reasoning_effort` disagrees with this
+    /// model's preset;
     /// `mecha model use` refuses the model while any remain (R4).
     sampling_mismatches: Vec<String>,
     /// Why default runs would not follow this model once it is loaded — no
@@ -443,8 +444,8 @@ pub(super) async fn use_(
         if !mismatches.is_empty() {
             bail!(
                 "refusing to load {model}: its preset's sampling disagrees with config, so every \
-                 request would silently re-tune it —\n  {}\nMake the entry's temperature match \
-                 the preset in scripts/start-router.sh (or unset it).",
+                 request would silently re-tune it —\n  {}\nMake the entry's temperature and \
+                 reasoning_effort match the preset in scripts/start-router.sh (or unset them).",
                 mismatches.join("\n  ")
             );
         }

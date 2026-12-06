@@ -176,9 +176,10 @@ Ollama's compatibility endpoint, and anything else speaking the dialect. Point
 servers usually do not check it.
 
 The shape is lossier than Anthropic's in places — no cache breakpoints, and
-`[agent] effort` is accepted and ignored. A llama-server entry can instead name
-its template's own thinking level with `reasoning_effort` (see the
-[configuration reference](/docs/reference/configuration)). `temperature` and `seed` *are*
+`[agent] effort` is accepted and ignored. A llama-server's thinking level is its
+template's own word, set best in the model's router preset
+(`reasoning-effort =`); an entry that names its model can also name it with
+`reasoning_effort` (see the [configuration reference](/docs/reference/configuration)). `temperature` and `seed` *are*
 sent here when configured, which is what makes a pinned local replay possible
 at all.
 

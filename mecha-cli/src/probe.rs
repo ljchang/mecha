@@ -938,18 +938,19 @@ pub async fn drive_arm_under(
                 return Ok(Err(format!("the change does not apply: {e:#}")));
             }
         }
-        let mut provider_cfg = provider_cfg.clone();
-        provider_cfg.seed = recorded.seed;
-        provider_cfg.temperature = recorded.temperature;
-        // The recorded effort, not today's: a session at the template's
-        // default repeated under a later `reasoning_effort = "low"` would
-        // think a fifth as long and credit the difference to the change
-        // (review of #921).
-        provider_cfg.reasoning_effort = recorded.reasoning_effort.clone();
+        let provider_cfg = repeat_provider(provider_cfg, recorded, model);
+        let provider = match mecha_core::provider::build(&provider_cfg) {
+            Ok(p) => p,
+            Err(e) => {
+                return Ok(Err(format!(
+                    "the recorded provider cannot be rebuilt: {e:#}"
+                )))
+            }
+        };
         let (verdict, stats) = match mecha_core::mismatch::drive(
             case,
             recorded,
-            mecha_core::provider::build(&provider_cfg)?,
+            provider,
             cfg,
             model,
             prepared.agent.context(),
@@ -997,6 +998,41 @@ fn within_horizon(max_turns: u32, horizon: Option<u32>) -> u32 {
         Some(h) => h,
         None => max_turns,
     }
+}
+
+/// The provider a repeat runs under: today's entry with the recording's
+/// sampling terms, so the arm differs from the recording only in what the
+/// probe changes.
+fn repeat_provider(
+    provider_cfg: &ProviderConfig,
+    recorded: &RunConfig,
+    model: &str,
+) -> ProviderConfig {
+    let mut p = provider_cfg.clone();
+    p.seed = recorded.seed;
+    p.temperature = recorded.temperature;
+    if recorded.model == model {
+        // The recorded effort, not today's: a session at the template's
+        // default repeated under a later `reasoning_effort = "low"` would
+        // think a fifth as long and credit the difference to the change
+        // (review of #921).
+        p.reasoning_effort = recorded.reasoning_effort.clone();
+        // The entry names the model the repeat sends, so the recorded word
+        // reaches that model: a provider sends its effort only to the model
+        // it names, and refuses one with no model at all (review of #941,
+        // where a model-less default would have aborted the whole pass).
+        if p.reasoning_effort.is_some() {
+            p.model = Some(model.to_string());
+        }
+    } else {
+        // Recorded on another model: its word was that template's, and
+        // pinning it here would send it to this one, which may raise on it
+        // (Inkling's `low` beside a declined thinking, on Qwen4). This
+        // model's own preset governs, as it does for a live run (review of
+        // #941).
+        p.reasoning_effort = None;
+    }
+    p
 }
 
 /// Non-executing continuation used by both trace and followup probes.
@@ -1242,6 +1278,52 @@ pub fn compare(
             *unchanged += 1;
             Some("unchanged (both fail)")
         }
+    }
+}
+
+#[cfg(test)]
+mod repeat_provider_tests {
+    use super::*;
+
+    /// The recorded word is replayed only to the model it was recorded on;
+    /// a repeat on another model carries none, whatever today's entry says
+    /// (review of #941).
+    #[test]
+    fn a_recorded_level_reaches_only_the_model_it_was_recorded_on() {
+        let today = ProviderConfig {
+            kind: "local".into(),
+            base_url: Some("http://127.0.0.1:8080".into()),
+            reasoning_effort: Some("xhigh".into()),
+            ..Default::default()
+        };
+        let recorded = RunConfig {
+            model: "inkling-2-mini".into(),
+            reasoning_effort: Some("low".into()),
+            seed: Some(7),
+            ..RunConfig::default()
+        };
+        let same = repeat_provider(&today, &recorded, "inkling-2-mini");
+        assert_eq!(same.reasoning_effort.as_deref(), Some("low"));
+        assert_eq!(same.model.as_deref(), Some("inkling-2-mini"));
+        assert_eq!(same.seed, Some(7));
+        let other = repeat_provider(&today, &recorded, "qwen4-35b-a3b");
+        assert_eq!(
+            other.reasoning_effort, None,
+            "not Inkling's word, nor today's"
+        );
+        assert_eq!(other.model, None, "nothing pinned");
+        assert_eq!(other.seed, Some(7), "sampling terms still replay");
+        // A recording with no word repeats with none, on its own model too.
+        let plain = RunConfig {
+            model: "qwen4-35b-a3b".into(),
+            ..RunConfig::default()
+        };
+        let p = repeat_provider(&today, &plain, "qwen4-35b-a3b");
+        assert_eq!(p.reasoning_effort, None);
+        assert!(
+            mecha_core::provider::build(&p).is_ok(),
+            "builds with no model named"
+        );
     }
 }
 
