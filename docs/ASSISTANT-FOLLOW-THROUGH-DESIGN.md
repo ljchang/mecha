@@ -593,7 +593,7 @@ has existed since the board's phase 4 and which the web had never called.
   conversation from before sessions recorded a kind therefore gets a new
   conversation on a second tap, as it did before the pick-up existed.
   A process under a corpus mark (`MECHA_SESSION_KIND`) records its task
-  conversations as the mark, so it is asked about its own mark instead of
+  conversations as the mark, so it is asked about its own mark as well as
   `task`; an unmarked process takes `task` alone.
   The terms a run nobody watches is told (`agent::UNATTENDED_TERMS`) are
   carried across a compaction word for word (`compact::RUN_TERMS_HEADER`):

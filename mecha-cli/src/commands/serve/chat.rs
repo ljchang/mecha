@@ -2896,20 +2896,20 @@ fn ensure_session_as<'a>(
                     session: meta.id.clone(),
                 }));
             }
-            if let Some(task) = crate::commands::tasks::markers()
-                .ok()
-                .and_then(|m| m.live_writer_of(&meta.id))
-            {
-                anyhow::bail!(
-                    "a run is working {task} in this conversation — open it once that run has \
-                     ended, or stop the run (`mecha tasks stop {task}`)"
-                );
-            }
-            if let Some(name) = crate::commands::trigger::live_writer_of(&meta.id) {
-                anyhow::bail!(
-                    "the `{name}` job is still running in this conversation — open it again \
-                     when it has finished"
-                );
+            // Fail-closed, through the lookup the archive door uses: a
+            // marker store that cannot be read is "cannot tell", and that
+            // is a refusal. `live_writer_of` alone reads it as no writer,
+            // which opens this door in the one case it is here for (review
+            // of #951, pass 4).
+            match crate::commands::tasks::detached_writer(&meta.id) {
+                Ok(None) => {}
+                Ok(Some(writer)) => anyhow::bail!("{}", writer.refusal("this conversation")),
+                Err(e) => {
+                    return Err(e.context(
+                        "cannot tell whether another run is writing this conversation, so it \
+                         was not opened",
+                    ))
+                }
             }
         }
         let workspace = match init.workspace {
@@ -12266,6 +12266,25 @@ mod task_chat_wire_tests {
         );
         assert!(!test_holds(&chat, "t-1a2b3c4d").await);
         markers.clear(TASK);
+        // A marker store that cannot be read is "cannot tell", and that is
+        // a refusal too: never "nobody is writing it".
+        let dir = markers.dir().to_path_buf();
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::write(&dir, b"not a directory").unwrap();
+        let refused = try_open_as(
+            &chat,
+            "t-1a2b3c4d",
+            serde_json::json!({"id": TASK, "name": "Book the room"}),
+            &own,
+        )
+        .await
+        .expect_err("opened without knowing who else is writing it");
+        assert!(
+            format!("{refused:#}").contains("cannot tell"),
+            "{refused:#}"
+        );
+        assert!(!test_holds(&chat, "t-1a2b3c4d").await);
+        std::fs::remove_file(&dir).unwrap();
 
         // A task record with no id cannot show a transcript is its own, so
         // the answer is no rather than no question asked.
