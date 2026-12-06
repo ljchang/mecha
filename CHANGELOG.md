@@ -27,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Qwen4-35B-A3B in the chat model catalog** (`mecha model add
   qwen4-35b-a3b`), with its vision projector and MTP draft. It is offered at
-  128 GB only, with a 384k window: its files alone are 37 GB. It needs
+  128 GB only, the one tier it has run at, with a 384k window. It needs
   llama.cpp b12977 or newer, and `model add` says so before downloading
   anything. The catalog can now pin a model whose weights come split across
   several files.

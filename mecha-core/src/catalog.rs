@@ -1572,6 +1572,16 @@ mod tests {
         };
         let flags = "load-mode = mmap\nlazy-mode = on\n";
         for e in CATALOG {
+            // The flags come from `lazy` alone: a key in `lines` too would
+            // render twice, and the later one would undo the charge (review
+            // of #948).
+            assert!(
+                !e.lines
+                    .iter()
+                    .any(|l| l.contains("load-mode") || l.contains("lazy-mode")),
+                "{}: the load flags come from `lazy`, never from `lines`",
+                e.id
+            );
             for t in tiers(e) {
                 let s = section_text(e, t, &p).unwrap();
                 let (ctx, slots, _) = geometry_at(e, t).unwrap();
