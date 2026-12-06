@@ -3971,7 +3971,7 @@ The `Interpreter`/`Program` traits keep the backend swappable; `monty.rs`
   other `OsCall` (environment, clock, a write, a file call without that
   tool) is a `PermissionError` naming the functions the program was given
   (`os_refusal`). A `FunctionCall` under any other name is refused in the
-  program. Monty 1.4
+  program. Monty 1.7
   has `eval` and `exec`, so a registered name is reachable from a built
   string: reach is the registered set, never the source's free names.
 - **The worker pool is a third process class, confined like an MCP

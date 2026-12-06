@@ -1380,7 +1380,7 @@ fn list_call(dir: &str) -> ExternalCall {
 
 /// The path an OS call was given. Monty hands a `PosixPath`, resolved against
 /// the program's directory, whose repr is `PosixPath('<the path>')` with no
-/// escaping, which the worker test holds for 1.4.0 with a path that has a
+/// escaping, which the worker test holds for 1.7.0 with a path that has a
 /// quote in it.
 fn os_path(o: ObjectRef<'_>) -> Option<String> {
     if o.type_name() != "PosixPath" {

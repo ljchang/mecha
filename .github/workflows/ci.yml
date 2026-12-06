@@ -101,7 +101,7 @@ jobs:
         rust: [pinned]
         include:
           - os: ubuntu-latest
-            rust: "1.96"
+            rust: "1.98"
     steps:
       - uses: actions/checkout@v7
 

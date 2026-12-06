@@ -1290,7 +1290,7 @@ fn the_ending_survives_the_cut() {
 
 /// Reach is the registered set: a tool outside the admitted set cannot be
 /// called by name, by `getattr`, or from a string through `eval`/`exec`
-/// (monty 1.4 has both), and `message_send`, `image_generate`, `ask_user`
+/// (monty 1.7 has both), and `message_send`, `image_generate`, `ask_user`
 /// and a device tool — each `read_only()`, each kept out by its effect
 /// class — are absent from a program. None of them ran.
 #[cfg(feature = "monty")]
@@ -1462,7 +1462,7 @@ fn only_a_method_taken_without_a_call_is_monty_s_gap() {
     );
 }
 
-/// `max(d, key=d.get)` fails in monty 1.4 with "'dict' object has no
+/// `max(d, key=d.get)` fails in monty 1.7 with "'dict' object has no
 /// attribute 'get'", though `d.get(k)` works; the result says why and what
 /// to write instead (M5: 9 programs, past the description's warning).
 #[cfg(feature = "monty")]
@@ -1749,10 +1749,7 @@ fn only_the_builtin_listing_hands_a_program_names() {
     let told = describe(&server);
     assert!(!told.contains("returns a list of names"), "{told}");
     assert!(!told.contains(EXAMPLE), "{told}");
-    assert!(
-        told.contains("no third-party packages, os, io or statistics"),
-        "{told}"
-    );
+    assert!(told.contains("no third-party packages, os or io"), "{told}");
     assert!(!told.contains("os and pathlib"), "{told}");
     assert!(
         told.contains(

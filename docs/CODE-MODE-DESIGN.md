@@ -51,7 +51,9 @@ existing `AnswerShape` rule.
   `itertools`, `datetime`, slicing and string methods. Absent: `enum`,
   `string`, `io`, `operator`.
 - **Exceptions are a closed set, each carrying one string.** A program
-  cannot define an exception class (classes cannot inherit), and a host
+  cannot define an exception class (since monty 1.7 a class may inherit
+  from another class the program defines, but not from a built-in type:
+  `class E(ValueError)` is a `TypeError`), and a host
   can raise only a built-in `ExcType` with one message: `MontyException`
   is a type, a message, a traceback, and structured data for the unicode
   and JSON errors alone (monty's `docs/limitations/exceptions.md`, not this repo's, and
@@ -1137,13 +1139,15 @@ curl -s http://127.0.0.1:8080/v1/chat/completions -H 'content-type: application/
 - **`request_timeout` bounds one protocol turn, not a program.** The
   program's wall clock is the backend's own deadline, which also counts the
   host's time answering calls.
-- **`monty-pool` needs Rust 1.96**, and always builds its WebSocket
-  transport (rustls with aws-lc, a C build). The backend is the cargo
+- **`monty-pool` needs Rust 1.98** (1.96 until monty 1.7), and always
+  builds its remote transport (rustls with aws-lc, a C build; a WebSocket
+  until 1.7, gRPC since). The backend is the cargo
   feature `monty`.
   - It was off by default while the workspace promised 1.89.
   - **Since 2026-10-31 it is on by default (owner's ruling)**, and the
-    workspace's `rust-version` is 1.96. Every monty crate declares 1.96,
-    the highest in the tree.
+    workspace's `rust-version` is monty's: 1.96 then, 1.98 since the move
+    to monty 1.7 on 2026-12-06. Every monty crate declares it, the highest
+    in the tree.
   - It adds 51 crates to `mecha-cli`'s build, from 284 to 335.
   - `--no-default-features` still builds a mecha without it, and that
     mecha says so by name.
