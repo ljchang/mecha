@@ -1,8 +1,9 @@
 // The chat header's **auto** chip (`ASSISTANT-FOLLOW-THROUGH-DESIGN.md` F7,
 // and J2 for jobs): while on, the follow-ups and scheduled jobs this
 // conversation proposes are accepted for the owner when it has read no
-// outside content. Drafts are not covered — they always wait. The server owns the state (`POST /api/chat/{key}/auto`, the
-// `auto` event, the transcript's `auto`); the chip only shows it.
+// outside content. Drafts are not covered — they always wait. The server
+// owns the state (`POST /api/chat/{key}/auto`, the `auto` event, the
+// transcript's `auto`); the chip only shows it.
 
 import { isShown } from './features.js';
 

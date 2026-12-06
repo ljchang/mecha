@@ -1299,8 +1299,6 @@ fn read_lines(path: &Path) -> Result<Vec<String>> {
     }
 }
 
-/// The ids (file stems) of the `*.json` items in `dir` the predicate picks,
-/// touching nothing — the read half of [`remove_items`].
 /// What to say of each job conversation `id` proposed that is still a job:
 /// one line apiece, for the report's residue. A job is this conversation's
 /// only while its file names the proposal — one deleted and made again
@@ -1348,6 +1346,8 @@ fn jobs_kept(roots: &Roots, id: &str) -> Vec<String> {
     out
 }
 
+/// The ids (file stems) of the `*.json` items in `dir` the predicate picks,
+/// touching nothing — the read half of [`remove_items`].
 fn matching_items(dir: &Path, pick: impl Fn(&Value) -> bool) -> Result<Vec<String>> {
     if !dir.is_dir() {
         return Ok(Vec::new());

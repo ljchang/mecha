@@ -2040,7 +2040,8 @@
 
   // One tap toggles, no confirmation: it covers proposals only (follow-ups,
   // and scheduled jobs), a tainted one still waits, and every accepted one
-  // is a workflow the owner can close or a job they can delete. Optimistic like `setMode`, settled by the server's `auto` event.
+  // is a workflow the owner can close or a job they can delete. Optimistic
+  // like `setMode`, settled by the server's `auto` event.
   async function toggleAuto() {
     const prev = auto;
     const next = !auto;
