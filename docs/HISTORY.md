@@ -97,6 +97,15 @@ run in fact avoids redoing or re-staging earlier work.
 - **Main's CI went red on macOS after the three merges**, on a test from
   #940 that drove a task door without `testenv::HomeGuard`. See *Traps
   already hit* → Measuring.
+- **The card's *chat* asks whose conversation the board names** (the pull
+  request after #950, at the owner's word, 2026-12-06): the last door that
+  took the board's link on its word. `chat::ensure_session_as` resumes the
+  named transcript only where `tasks::recorded_as_this_tasks` holds; any
+  other is left untouched, the task gets a new conversation, and the page
+  says so with a link to the one not continued. The cost was known and
+  accepted: task chats made before the session kind and the task anchor
+  were recorded open as new conversations (measured on the owner's machine
+  that day: 33 of the 34 sessions titled as task conversations).
 
 ### Always-on work, the second half (2026-11-20 to 11-23)
 
@@ -13774,9 +13783,10 @@ review asked whose conversation it was. The fix asks the
 transcript itself (`tasks::recorded_as_this_tasks`): the session's kind,
 written once when it is made and never rewritten, and its goal anchor, both
 the harness's own marks. The card's *chat* button
-(`chat::open_task_conversation`) still takes the board's word; that
-conversation opens on the owner's own screen, and most task chats on the
-owner's machine predate the marks the test needs. **Before continuing
+(`chat::open_task_conversation`) took the board's word for a few days
+longer, on the reasoning that its conversation opens on the owner's own
+screen; but what it opened sat under the task's key, one tap from the
+hand-over, and it was closed the same way. **Before continuing
 "the conversation X names", ask who can write X; a pointer held where a
 model writes is a request, and the thing it points at has to vouch for
 itself.**

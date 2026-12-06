@@ -224,6 +224,13 @@ pub(super) struct WebSession {
     /// "I can't see what the goal is" was a complaint about a chat that knew
     /// perfectly well and did not say.
     task: Option<serde_json::Value>,
+    /// The conversation the board named for this task and this one did not
+    /// continue, because its own record does not say it is the task's
+    /// (`ensure_session_as`). Said on the page with a way to open it: to the
+    /// owner it is either an older task chat, made before the marks the test
+    /// reads were recorded, or a sign that the board's link was pointed
+    /// somewhere it should not be. In memory only; a restart forgets it.
+    left_behind: Option<String>,
     /// Permission posture for this session's runs. Read-only is the default
     /// (the trigger posture: reads run, sends stage); `ask` turns tool calls
     /// into live approval cards. `allow` is deliberately not offered from
@@ -799,6 +806,7 @@ impl ChatState {
                 // security list would go stale at the first switch.
                 withheld: Arc::from([]),
                 task: None,
+                left_behind: None,
                 // Nothing is recorded for an incognito chat; the check that
                 // reads this finds no transcript to write to.
                 recorded_generation: bound.generation,
@@ -2791,11 +2799,32 @@ fn ensure_session_as<'a>(
         // Picking one back up, or starting one. `Session::load` restores the
         // messages *and* the recorded taint, so a conversation that read a
         // hostile page before the restart still remembers after it.
+        //
+        // **A task's conversation is picked back up only where its own
+        // record says it is this task's** (`tasks::recorded_as_this_tasks`:
+        // a task's kind, and this task's anchor — both the harness's marks).
+        // `resume_from` is the board's `session`, a field a model in an
+        // ordinary chat can write (`kg_task_update`), and what is loaded
+        // here goes under the task's own key, where *let it carry on
+        // without me* hands it to a run nobody watches, on that key alone
+        // (`release_for_task_run`). On the board's word, a model could put
+        // the owner's chat about something else there, with its taint and
+        // its grants (the card's run was closed against this in #940 and
+        // #945; this is the same door for the card's *chat*). Asked of the
+        // bytes that will be resumed, at the one load. One that is not the
+        // task's is left on disk untouched, and named to the page.
+        let mut left_behind = None;
         let recorded = init.resume_from.as_deref().and_then(|id| {
             let path = Session::find(&chat.sessions_dir, id).ok()?;
-            Session::load(&path)
-                .ok()
-                .map(|(meta, convo)| (meta, path, convo))
+            let (meta, convo) = Session::load(&path).ok()?;
+            let task = init.task.as_ref().and_then(|t| t["id"].as_str());
+            if task.is_some_and(|task| {
+                !crate::commands::tasks::recorded_as_this_tasks(&meta, &convo, task)
+            }) {
+                left_behind = Some(meta.id);
+                return None;
+            }
+            Some((meta, path, convo))
         });
         let workspace = match init.workspace {
             Some(w) => {
@@ -2931,6 +2960,7 @@ fn ensure_session_as<'a>(
                 titled_at: 0,
                 withheld: Arc::from(init.withheld),
                 task: init.task,
+                left_behind,
                 recorded_generation: bound.generation,
             })),
         );
@@ -3216,6 +3246,9 @@ pub async fn transcript(
         // Whether it is a task's conversation at all — true where `task` is
         // absent too: one resumed from the drawer or after a restart.
         "task_chat": is_task_chat(ws),
+        // A conversation the board linked to this task that was not
+        // continued here, by its id, for the page to say and to offer.
+        "task_earlier": ws.left_behind,
         "questions": ws.questions.cards(),
         "held_by_run": ws.conversation.is_none(),
         // The owner's messages not yet read by any run, in the order they
@@ -7030,6 +7063,7 @@ fn resume_locked(
             // both stamp `task: …`, and nothing lets a model set one.
             withheld: Arc::from(withheld),
             task: None,
+            left_behind: None,
             recorded_generation: bound.generation,
         })),
     );
@@ -9169,6 +9203,7 @@ mod held_tests {
                 last_usage: Arc::default(),
                 withheld: Arc::from([]),
                 task: None,
+                left_behind: None,
                 mode: Arc::new(StdMutex::new(PermissionMode::ReadOnly)),
                 auto: Arc::default(),
                 questions: Default::default(),
@@ -9249,6 +9284,7 @@ mod held_tests {
                 last_usage: Arc::default(),
                 withheld: Arc::from([]),
                 task: None,
+                left_behind: None,
                 mode: Arc::new(StdMutex::new(PermissionMode::ReadOnly)),
                 auto: Arc::default(),
                 questions: Default::default(),
@@ -9407,6 +9443,7 @@ mod held_tests {
                 last_usage: Arc::default(),
                 withheld: Arc::from([]),
                 task: None,
+                left_behind: None,
                 mode: Arc::new(StdMutex::new(PermissionMode::ReadOnly)),
                 auto: Arc::default(),
                 questions: Default::default(),
@@ -9636,6 +9673,7 @@ mod held_tests {
                 last_usage: Arc::default(),
                 withheld: Arc::from([]),
                 task: None,
+                left_behind: None,
                 mode: Arc::new(StdMutex::new(PermissionMode::ReadOnly)),
                 auto: Arc::default(),
                 questions: Default::default(),
@@ -9767,6 +9805,7 @@ mod workflow_recording_tests {
                     last_usage: Arc::default(),
                     withheld: Arc::from([]),
                     task: Some(serde_json::json!({"id":case,"name":case})),
+                    left_behind: None,
                     mode: Arc::new(StdMutex::new(PermissionMode::ReadOnly)),
                     auto: Arc::default(),
                     questions: Default::default(),
@@ -11999,6 +12038,85 @@ mod task_chat_wire_tests {
             .await
             .unwrap();
         serde_json::from_slice(&bytes).unwrap()
+    }
+
+    /// The card's *chat*, as `open_task_conversation` opens one: the board's
+    /// `session` as the transcript to pick back up.
+    async fn open_for(
+        chat: &Arc<ChatState>,
+        key: &str,
+        task: &str,
+        named: &str,
+    ) -> (String, Option<String>) {
+        let bound = chat.follower.current();
+        let mut sessions = chat.sessions.lock().await;
+        let ws = ensure_session_as(
+            chat,
+            &bound,
+            &mut sessions,
+            key,
+            SessionInit {
+                resume_from: Some(named.to_string()),
+                title: Some(format!("{TASK_TITLE_PREFIX}Book the room")),
+                withheld: vec!["kg_task_update".to_string()],
+                task: Some(serde_json::json!({"id": task, "name": "Book the room"})),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        (ws.session.id().to_string(), ws.left_behind.clone())
+    }
+
+    /// The board says which conversation is a task's, in a field a model can
+    /// write. The card's *chat* picks back up only one whose own record says
+    /// it is this task's; any other is left exactly as it was, the task gets
+    /// a new conversation, and the page is told which one was not continued.
+    #[tokio::test]
+    async fn the_cards_chat_continues_only_this_tasks_own_conversation() {
+        let _home = crate::testenv::HomeGuard::new("task-chat-whose");
+        const TASK: &str = "task-1a2b3c4d";
+        let chat = test_chat();
+        let mut state = super::super::tests::test_state();
+        state.chat = Some(Arc::clone(&chat));
+
+        // Its own, made by the card and since dropped out of this process
+        // (a restart): picked back up.
+        let own = test_open_task_session(&chat, "t-1a2b3c4d", TASK).await;
+        test_forget_session(&chat, "t-1a2b3c4d").await;
+        let (id, left) = open_for(&chat, "t-1a2b3c4d", TASK, &own).await;
+        assert_eq!(id, own);
+        assert_eq!(left, None);
+        assert!(state_of(&state, "t-1a2b3c4d").await["task_earlier"].is_null());
+
+        // The owner's chat about something else, named by the board for
+        // another task: not resumed, not written to, still held where it was.
+        let owners = test_open_session(&chat, "the-owners-chat").await;
+        let path = Session::find(chat.sessions_dir(), &owners).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let (id, left) = open_for(&chat, "t-5e6f7a8b", "task-5e6f7a8b", &owners).await;
+        assert_ne!(id, owners, "the owner's chat was put under a task's key");
+        assert_eq!(left.as_deref(), Some(owners.as_str()));
+        assert_eq!(std::fs::read(&path).unwrap(), before, "it was written to");
+        assert!(test_holds(&chat, "the-owners-chat").await);
+        assert_eq!(
+            state_of(&state, "t-5e6f7a8b").await["task_earlier"],
+            owners.as_str()
+        );
+        // The new one is the task's by its own record, so the next opening
+        // (after a restart) picks it up.
+        test_forget_session(&chat, "t-5e6f7a8b").await;
+        let (again, left) = open_for(&chat, "t-5e6f7a8b", "task-5e6f7a8b", &id).await;
+        assert_eq!(again, id);
+        assert_eq!(left, None);
+
+        // Another task's conversation is not this one's either.
+        let (id, left) = open_for(&chat, "t-9z8y7x6w", "task-9z8y7x6w", &own).await;
+        assert_ne!(id, own);
+        assert_eq!(left.as_deref(), Some(own.as_str()));
+
+        // A transcript that is gone left nothing behind to name.
+        let (_, left) = open_for(&chat, "t-0a0b0c0d", "task-0a0b0c0d", "s-not-here").await;
+        assert_eq!(left, None);
     }
 
     /// A task's transcript reopened from the drawer, or after a restart or a

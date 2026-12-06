@@ -5600,7 +5600,16 @@ copy (`tasks::recorded_as_this_tasks`), for the same reason: a pick-up loads
 the transcript the board names into a run nobody watches, and a string a model
 can write must not choose that history. Any other transcript gets a new
 conversation, which also moves the board's link back onto one that is the
-task's. Both continuing seeds are
+task's. **The card's *chat* asks it too** (`chat::ensure_session_as`, at the
+one load of the transcript `open_task_conversation` was handed): what it
+resumes goes under the task's own key, and the chat's *let it carry on
+without me* releases that key on the key alone, so the same string would have
+chosen the history of a hand-over. A conversation that is not the task's is
+left on disk untouched; the task gets a new one, and the page names the one
+that was not continued with a link to it (`task_earlier` on the transcript
+read). That includes a task chat made before a conversation recorded its
+kind and its task: it is opened from that link or the drawer, as an ordinary
+resumed chat, with no hand-over button. Both continuing seeds are
 registered harness voices (`agent::HANDOVER_STEM`, `agent::PICK_UP_STEM`):
 they land where the miner reads a follow-up or a steer, and unregistered every
 hand-over was mined as the owner's intervention. The owner's `--note` rides
