@@ -2167,6 +2167,31 @@ pub const HANDOVER_STEM: &str = "The owner has handed this over and left.";
 pub const PICK_UP_STEM: &str =
     "The owner has asked for this task to be worked on in the background again";
 
+/// What holds for a task run nobody is watching, as both continuing seeds
+/// tell it (`commands::tasks` in the CLI). Here, and not beside the seeds,
+/// because a compaction carries these lines on word for word
+/// ([`crate::compact::RUN_TERMS_HEADER`]): the seed is the harness's voice,
+/// so nothing else would, and a long unwatched run is where they are needed.
+pub const UNATTENDED_TERMS: &str =
+    "- Nobody is at a keyboard. Anything needing approval will be refused, so do the \
+          part you can do and say plainly what needs a person.\n\
+         - If you genuinely need a decision, ask it in ONE `ask_user` call covering \
+          everything, with concrete `options` where you can. The run ENDS on your question \
+          and resumes later with their answer as the next turn — so a question you could \
+          have answered by looking costs them a morning, and three questions asked \
+          separately cost three.\n\
+         - Anything you send or publish is still STAGED for their review, not delivered.\n\
+         - The task's status is still theirs to move, and you still have no tool that does. \
+          Say where you got to in your last words: they are what you will be reading when \
+          you come back.\n";
+
+/// Whether `text` is a task run's continuing seed: the hand-over's or the
+/// pick-up's.
+pub(crate) fn is_continuing_seed(text: &str) -> bool {
+    let text = text.trim_start();
+    text.starts_with(HANDOVER_STEM) || text.starts_with(PICK_UP_STEM)
+}
+
 /// What the model is told after a turn that produced nothing.
 ///
 /// Wording is load-bearing, the way `ask_user`'s decline wording was: a vague
@@ -2255,6 +2280,9 @@ pub(crate) fn is_harness_voice(text: &str) -> bool {
         // back as a line typed in the head turn, to be mined as a fresh
         // steer and carried a second time.
         || text.starts_with(crate::compact::OWNER_LINES_HEADER)
+        // And the terms a background run was started under, carried the
+        // same way (`compact::RUN_TERMS_HEADER`): the harness's words.
+        || text.starts_with(crate::compact::RUN_TERMS_HEADER)
         // The seventh: the situation brief (`brief::render`), folded into
         // the first user turn when its delivery lever is on. A description
         // the harness wrote, never something the owner said.

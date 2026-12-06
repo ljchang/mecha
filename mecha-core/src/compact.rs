@@ -196,6 +196,9 @@ pub fn render_for_summary(messages: &[Message], max_result_chars: usize) -> Stri
                 // reads through here) is not handed them as a blob of JSON
                 // to paraphrase out of its budget.
                 Block::Text { text } if text.trim_start().starts_with(OWNER_LINES_HEADER) => {}
+                // And a background run's carried terms, the same way
+                // ([`RUN_TERMS_HEADER`]).
+                Block::Text { text } if text.trim_start().starts_with(RUN_TERMS_HEADER) => {}
                 Block::Text { text } if !text.trim().is_empty() => {
                     // **The harness's own voice is labelled as the harness,
                     // not as the owner.** A peer's delivered message, a
@@ -370,6 +373,43 @@ pub fn owner_lines_budget(context_window: Option<u64>) -> usize {
     }
 }
 
+/// Heads the terms a task run nobody watches was started under, carried
+/// across a compaction word for word.
+///
+/// A run that continues a conversation is told the terms in its seed
+/// (`agent::UNATTENDED_TERMS`: approvals are refused, one `ask_user` call
+/// ends the run, sends are staged, the status is the owner's). The seed is
+/// the harness's voice, so [`OWNER_LINES_HEADER`] does not carry it, and
+/// left to the summary the terms survive only as far as a paraphrase keeps
+/// them — in the long run, which is the one that compacts and the one with
+/// nobody to ask (review of #945). The enforcement is elsewhere and holds
+/// either way; these lines are what stops a run learning it one refused
+/// call at a time, or asking three questions where one would wait.
+///
+/// Only the terms, never the whole seed: the pick-up's holds the task's
+/// record as it stood that day, and a stale copy of that in the head is
+/// the hazard the situation brief is stripped for.
+pub const RUN_TERMS_HEADER: &str =
+    "[What the background run working in this conversation was told when it took it over, \
+     word for word. The turn it was said in was compacted; this still holds while nobody \
+     is watching:]";
+
+/// Whether the stretch being cut holds a continuing seed that stated the
+/// unattended terms.
+fn states_run_terms(messages: &[Message]) -> bool {
+    messages
+        .iter()
+        .filter(|m| m.role == Role::User)
+        .flat_map(|m| m.content.iter())
+        .any(|block| match block {
+            Block::Text { text } => {
+                crate::agent::is_continuing_seed(text)
+                    && text.contains(crate::agent::UNATTENDED_TERMS)
+            }
+            _ => false,
+        })
+}
+
 /// The owner's earlier lines as a compaction carries them: the earliest,
 /// how many between were left out for room, and the latest.
 #[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -522,6 +562,13 @@ pub fn rebuild_within(
             .map(|text| carried_line(&text)),
         owner_bytes,
     );
+    // The terms a background run was started under: stated in the stretch
+    // being cut, or carried by an earlier compaction. The head's own words
+    // stay where they are, so a seed that is in the head needs no carrying.
+    let run_terms = states_run_terms(&messages[1..cut.min(messages.len())])
+        || head.content.iter().any(|block| {
+            matches!(block, Block::Text { text } if text.trim_start().starts_with(RUN_TERMS_HEADER))
+        });
     // Drop what a previous compaction left: the carried block, because there
     // is only ever one *current* state and the old copy is a wrong one; and
     // the previous summary, because the summariser has already read it —
@@ -547,6 +594,8 @@ pub fn rebuild_within(
                 && !t.starts_with(SUMMARY_HEADER)
                 // Carried again below, with this compaction's lines added.
                 && !t.starts_with(OWNER_LINES_HEADER)
+                // And again below, once.
+                && !t.starts_with(RUN_TERMS_HEADER)
                 && !t.starts_with(crate::date_context::REFERENCE_STEM)
                 // And any situation brief the head carried (3a): the brief
                 // is re-folded after the cut, and a stale head copy would
@@ -559,6 +608,12 @@ pub fn rebuild_within(
         .push(Block::text(format!("\n\n{SUMMARY_HEADER}\n{summary}")));
     if !owner_lines.is_empty() {
         head.content.push(Block::text(owner_lines.block()));
+    }
+    if run_terms {
+        head.content.push(Block::text(format!(
+            "\n\n{RUN_TERMS_HEADER}\n{}",
+            crate::agent::UNATTENDED_TERMS
+        )));
     }
     if !carried.is_empty() {
         let mut block = format!("\n\n{CARRIED_HEADER}\n");
@@ -1624,6 +1679,69 @@ mod tests {
             );
             assert_eq!(messages[cut].role, Role::Assistant);
         }
+    }
+
+    /// What a run nobody watches was told when it took a conversation over
+    /// crosses a compaction word for word, once, and is nobody's line: the
+    /// seed is the harness's voice, so the owner's carried lines leave it
+    /// out, and the summary would otherwise be all that kept the terms.
+    #[test]
+    fn a_background_runs_terms_cross_a_compaction_word_for_word() {
+        use crate::agent::{HANDOVER_STEM, PICK_UP_STEM, UNATTENDED_TERMS};
+        let said = |text: &str| Message::assistant(vec![Block::text(text)]);
+        for stem in [HANDOVER_STEM, PICK_UP_STEM] {
+            let seed = format!("{stem} Carry on from above.\n\n{UNATTENDED_TERMS}");
+            let messages = vec![
+                Message::user("book the room"),
+                said("Which day?"),
+                Message::user("Tuesday"),
+                said("Booked."),
+                Message::user(seed.clone()),
+                said("Carrying on."),
+                Message::user("(tool results)"),
+                said("Done so far."),
+            ];
+            let once = rebuild(&messages, 6, "the room was booked", &[]);
+            let head = once[0].text();
+            assert!(head.contains(RUN_TERMS_HEADER), "{stem}: {head}");
+            assert_eq!(head.matches(UNATTENDED_TERMS).count(), 1, "{stem}");
+            // The harness's block, never a line the owner typed: neither
+            // the terms nor the seed's own words are carried as theirs.
+            let owners = crate::agent::owner_text(&once[0]);
+            assert!(!owners.contains("Nobody is at a keyboard"), "{owners}");
+            assert!(!owners.contains(stem), "{owners}");
+            // The owner's own line is still carried, in its own block.
+            assert!(head.contains(OWNER_LINES_HEADER) && head.contains("Tuesday"));
+            // A later compaction carries it again, and there is one copy.
+            let mut longer = once.clone();
+            longer.push(Message::user("(more tool results)"));
+            longer.push(said("Still going."));
+            let twice = rebuild(&longer, longer.len() - 1, "more was done", &[]);
+            assert_eq!(twice[0].text().matches(RUN_TERMS_HEADER).count(), 1);
+            assert_eq!(twice[0].text().matches(UNATTENDED_TERMS).count(), 1);
+            // The summariser is not handed the block to paraphrase.
+            let shown = render_for_summary(&longer, 10_000);
+            assert!(!shown.contains(RUN_TERMS_HEADER), "{shown}");
+        }
+        // No seed, no terms; and a seed that stated none carries none.
+        let plain = vec![
+            Message::user("book the room"),
+            said("Which day?"),
+            Message::user("Tuesday"),
+            said("Booked."),
+        ];
+        assert!(!rebuild(&plain, 3, "asked", &[])[0]
+            .text()
+            .contains(RUN_TERMS_HEADER));
+        let bare = vec![
+            Message::user("book the room"),
+            said("Which day?"),
+            Message::user(format!("{HANDOVER_STEM} Carry on.")),
+            said("Carrying on."),
+        ];
+        assert!(!rebuild(&bare, 3, "asked", &[])[0]
+            .text()
+            .contains(RUN_TERMS_HEADER));
     }
 
     /// What the owner typed in the turns a compaction cuts is carried word

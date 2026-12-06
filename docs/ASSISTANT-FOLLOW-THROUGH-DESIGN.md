@@ -592,6 +592,10 @@ has existed since the board's phase 4 and which the web had never called.
   proves nothing about whose it is (`tasks::recorded_as_this_tasks`). A task
   conversation from before sessions recorded a kind therefore gets a new
   conversation on a second tap, as it did before the pick-up existed.
+  The terms a run nobody watches is told (`agent::UNATTENDED_TERMS`) are
+  carried across a compaction word for word (`compact::RUN_TERMS_HEADER`):
+  both seeds are the harness's voice, so nothing else would carry them, and
+  the long run is the one that compacts.
   **One door still says the hand-over's words over a transcript nobody has
   open: `mecha workflow resume`**, which runs `tasks work --resume` on the
   session an earlier run recorded. It was left alone here, not ruled on: a

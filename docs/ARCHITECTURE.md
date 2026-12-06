@@ -5556,29 +5556,9 @@ the task's conversation and tells the run which kind of continuing it is
 (`--resume`, whose opening says they have just left and to carry on from what
 was agreed), and one nobody has open — the board names one after every run —
 is picked back up (`--resume … --pick-up`, `tasks::pick_up_prompt`), because
-the hand-over's words are false over a transcript that is merely on disk. A
-pick-up's seed is folded into a tail that was never answered rather than
-pushed beside it (`tasks::seed_the_run`: a stopped run can end on its tool
-results), and a transcript that cannot be continued starts a new conversation
-instead of refusing (`tasks::what_to_continue`) — absent meaning the lookup
-found nothing and no file is still named for that id, since a lookup that found
-nothing is also what an unreadable transcript looks like, and that one refuses
-(`tasks::can_pick_up`). **And only a conversation the harness recorded as this
-task's is picked up** — the same predicate the release above asks of a held
-copy (`tasks::recorded_as_this_tasks`), for the same reason: a pick-up loads
-the transcript the board names into a run nobody watches, and a string a model
-can write must not choose that history. Any other transcript gets a new
-conversation, which also moves the board's link back onto one that is the
-task's. Both continuing seeds are
-registered harness voices (`agent::HANDOVER_STEM`, `agent::PICK_UP_STEM`):
-they land where the miner reads a follow-up or a steer, and unregistered every
-hand-over was mined as the owner's intervention. The owner's `--note` rides
-beside the seed as a block of its own, so it stays theirs, and the web
-transcript shows the seed as the harness's turn. One consequence: a
-compaction no longer carries the seed verbatim as an owner's line — it is
-summarised with the rest of what the harness said. It first releases every copy this process
-holds (`chat::release_for_task_run`) — by the task's key *and* by session id,
-because `#chat/<id>` after a restart resumes the same transcript under another
+the hand-over's words are false over a transcript that is merely on disk. It
+first releases every copy this process holds (`chat::release_for_task_run`) —
+by the task's key *and* by session id, because `#chat/<id>` after a restart resumes the same transcript under another
 key, and a copy left here would be a second writer. **A copy found by the
 board's name is released only where its own record says it is this task's**
 (`tasks::recorded_as_this_tasks`: the header's kind is `Task` and the goal
@@ -5588,6 +5568,32 @@ ordinary chat's model holds, so it names a conversation and proves nothing
 about whose it is; on its word alone the owner's open chat about something else
 would be handed, with its taint and its jail grants, to a run nobody watches.
 One that is not this task's stays held and the run starts from the record.
+A
+pick-up's seed is folded into a tail that was never answered rather than
+pushed beside it (`tasks::seed_the_run`: a stopped run can end on its tool
+results), and a transcript that cannot be continued starts a new conversation
+instead of refusing (`tasks::what_to_continue`) — absent meaning the lookup
+found nothing and no file is still named for that id, since a lookup that found
+nothing is also what an unreadable transcript looks like, and that one refuses
+(`tasks::can_pick_up`). **And only a conversation the harness recorded as this
+task's is picked up** — the same predicate the release asks of a held
+copy (`tasks::recorded_as_this_tasks`), for the same reason: a pick-up loads
+the transcript the board names into a run nobody watches, and a string a model
+can write must not choose that history. Any other transcript gets a new
+conversation, which also moves the board's link back onto one that is the
+task's. Both continuing seeds are
+registered harness voices (`agent::HANDOVER_STEM`, `agent::PICK_UP_STEM`):
+they land where the miner reads a follow-up or a steer, and unregistered every
+hand-over was mined as the owner's intervention. The owner's `--note` rides
+beside the seed as a block of its own, so it stays theirs, and the web chat
+draws the seed as one line with the words behind it, never as the owner's
+bubble (`chat-wake.js` `continuingSeed`). Registered, the seed is no longer
+carried across a compaction as an owner's line, so the terms it states are
+carried by name instead: `compact::RUN_TERMS_HEADER` puts
+`agent::UNATTENDED_TERMS` back in the head word for word at every cut after a
+seed that stated them — the terms only, never the seed, whose copy of the
+task's record is as old as the day it was written. `--pick-up` is accepted
+only with `--unattended`: its opening says the owner is not here.
 `mail::spawn_announced`
 then waits for the child's run marker to name the child's own pid, or for the
 child to exit, whose last line comes back as a 409: a detached child's output

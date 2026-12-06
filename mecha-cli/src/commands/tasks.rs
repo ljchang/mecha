@@ -185,7 +185,9 @@ pub enum Cmd {
         /// every `resume` surface can see who holds it.
         #[arg(long)]
         resume: Option<String>,
-        /// With `--resume`: nobody had that conversation open.
+        /// With `--resume` and `--unattended`: nobody had that conversation
+        /// open. Its opening says the owner is not here, so it is not
+        /// accepted for a run somebody is watching.
         ///
         /// **Picking a task back up**, which is not a hand-over. A hand-over
         /// continues a conversation the owner was in a moment ago, and its
@@ -196,7 +198,7 @@ pub enum Cmd {
         /// be continued — gone from this machine, or holding versioned goal
         /// context — starts a fresh run instead of refusing, because the
         /// owner asked for the task to be worked, not for that file.
-        #[arg(long, requires = "resume")]
+        #[arg(long, requires_all = ["resume", "unattended"])]
         pick_up: bool,
     },
 }
@@ -3548,19 +3550,9 @@ pub(crate) fn handover_prompt() -> String {
 
 /// What holds for a run nobody is watching, as the run is told it. Shared by
 /// the two seeds that continue a conversation, because the terms are the
-/// same whichever way the conversation got here.
-const UNATTENDED_TERMS: &str =
-    "- Nobody is at a keyboard. Anything needing approval will be refused, so do the \
-          part you can do and say plainly what needs a person.\n\
-         - If you genuinely need a decision, ask it in ONE `ask_user` call covering \
-          everything, with concrete `options` where you can. The run ENDS on your question \
-          and resumes later with their answer as the next turn — so a question you could \
-          have answered by looking costs them a morning, and three questions asked \
-          separately cost three.\n\
-         - Anything you send or publish is still STAGED for their review, not delivered.\n\
-         - The task's status is still theirs to move, and you still have no tool that does. \
-          Say where you got to in your last words: they are what you will be reading when \
-          you come back.\n";
+/// same whichever way the conversation got here. Core's, because a
+/// compaction carries them on word for word (`compact::RUN_TERMS_HEADER`).
+const UNATTENDED_TERMS: &str = mecha_core::agent::UNATTENDED_TERMS;
 
 /// What a run is told when it picks a task back up in a conversation nobody
 /// had open.
