@@ -175,10 +175,13 @@ class LocalCheckpoint(Checkpoint):
 
 
 class RemoteCheckpoint(Checkpoint):
-    """Each tensor fetched once into STAGE/tensors/<name>.bin (+ .json), by HTTP range from the
-    pinned revision, rate-capped; a complete file is never fetched again."""
+    """Each tensor fetched once into STAGE/<REV>/tensors/<name>.bin (+ .json), by HTTP range from
+    the pinned revision, rate-capped; a complete file is never fetched again. Keyed by the
+    revision because a tensor's cache is reused on its size alone: a bumped REV must not graft
+    the old revision's tensors under the new one's name (review of #953)."""
 
     def __init__(self, stage, rate):
+        stage = os.path.join(stage, REV)
         self.stage, self.rate = stage, rate
         self.url = f"https://huggingface.co/{REPO}/resolve/{REV}/"
         os.makedirs(os.path.join(stage, "tensors"), exist_ok=True)
@@ -351,8 +354,9 @@ def graft(base_p, imatrix_p, out_p, ckpt, quantize, log=print, check_pins=True):
     if not os.path.isfile(imatrix_p):
         raise Refused(f"{imatrix_p}: no such imatrix")
     for p in (base_p, base_p2, imatrix_p):
-        if os.path.exists(out_p) and os.path.samefile(p, out_p):
-            raise Refused(f"{out_p} is an input; the graft is written beside its inputs, never over one")
+        for o in (out_p, out_p2):
+            if os.path.exists(o) and os.path.samefile(p, o) and not (o == out_p2 and os.path.islink(o)):
+                raise Refused(f"{o} is an input; the graft is written beside its inputs, never over one")
     if check_pins and sha256(imatrix_p) != IMATRIX_SHA256:
         raise Refused(f"{imatrix_p}: not unsloth's pinned imatrix_unsloth.gguf_file")
     if check_pins and isinstance(ckpt, LocalCheckpoint) and sha256(ckpt.edit_path) != EDIT_SHA256:
@@ -378,7 +382,11 @@ def graft(base_p, imatrix_p, out_p, ckpt, quantize, log=print, check_pins=True):
         w3 = layout(kind, bf16_to_f32(raw, shape), base)
         if list(w3.shape[::-1]) != [int(x) for x in t.shape] + [1] * (3 - len(t.shape)):
             raise Refused(f"{ck}: shape {shape} against {gn} {list(t.shape)}: not the same model")
-        return gn, t, w3, im.values(gn, w3.shape[2], w3.shape[0])
+        v = im.values(gn, w3.shape[2], w3.shape[0])
+        if v is None and t.tensor_type != Q.Q8_0:
+            # unsloth's K-quants were made with it; without it this would be another quantization
+            raise Refused(f"the imatrix has no entry for {gn}, a {t.tensor_type.name} tensor")
+        return gn, t, w3, v
 
     # The proof: each (kind, type) the edit touches, re-made from an unedited twin.
     edited = {split_name(k) for k in edits}
@@ -413,11 +421,12 @@ def graft(base_p, imatrix_p, out_p, ckpt, quantize, log=print, check_pins=True):
         log(f"proof {gn:30s} {qt.name}: weighted error {ours:.6f} vs {theirs:.6f}")
 
     tmp = out_p + ".partial"
-    shutil.copyfile(base_p, tmp)
     try:
+        shutil.copyfile(base_p, tmp)
         written = _write(tmp, edits, load, quantize, rng, log)
     except BaseException:
-        os.remove(tmp)  # a refusal or a stop mid-way leaves no 24 GB half-graft behind
+        if os.path.exists(tmp):
+            os.remove(tmp)  # a refusal or a stop mid-way leaves no 24 GB half-graft behind
         raise
     check = {t.name: t for t in GGUFReader(tmp).tensors}
     for gn, h in written:
@@ -469,7 +478,8 @@ def main(argv=None):
     ap.add_argument("imatrix")
     ap.add_argument("out")
     ap.add_argument("--lib", help="libggml-base (default: beside llama-server on PATH)")
-    ap.add_argument("--stage", help="where fetched tensors are kept (default: OUT's directory/.qwen4-uncensor-stage)")
+    ap.add_argument("--stage", help="where fetched tensors are kept, under a directory per revision "
+                    "(default: OUT's directory/.qwen4-uncensor-stage)")
     ap.add_argument("--checkpoint", help="a local copy of the checkpoint (index, shards, edit.safetensors): nothing is fetched")
     ap.add_argument("--rate", default="10M", help="curl --limit-rate for the fetch (default 10M)")
     a = ap.parse_args(argv)

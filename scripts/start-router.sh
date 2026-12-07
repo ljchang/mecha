@@ -434,7 +434,7 @@ fi
 # by scripts/qwen4-uncensor-graft.py (its docstring has the checks and the
 # measurements). Only the first part changes: the graft links the second
 # beside it, and the MTP draft and projector are the base's own, since the
-# checkpoint leaves both untouched. The graft is named for the base blob, the
+# checkpoint leaves both untouched. The graft is named for both base blobs, the
 # checkpoint's revision and the script, as Inkling's is, so a change to any of
 # them names a file not built yet; with no graft there is no preset.
 QWEN4_GRAFT_SCRIPT="$(cd "$(dirname "$0")" && pwd)/qwen4-uncensor-graft.py"
@@ -473,17 +473,21 @@ S=$(hub_all "$R" "$QW" "$QW2" "$QD")
 if [ -n "$S" ] && MP=$(hub_mmproj "$R"); then
   qwen4 qwen4-35b-a3b "${S}${QW}" "$MP" "${S}${QD}"
   b=$(readlink "${S}${QW}" 2>/dev/null || true)
+  b2=$(readlink "${S}${QW2}" 2>/dev/null || true)
   s=$(sha256sum "$QWEN4_GRAFT_SCRIPT" 2>/dev/null || shasum -a 256 "$QWEN4_GRAFT_SCRIPT" 2>/dev/null || true)
   case "$b" in */blobs/*) b=$(basename "$b") ;; *) b="" ;; esac
-  if [ -n "$b" ] && [ -n "$s" ]; then
-    G="${MECHA_GRAFT_DIR:-$HOME/models/qwen4-graft}/Qwen4-35B-A3B-Uncensored-UD-Q4_K_XL-${b:0:12}-ou${QWEN4_UNC_REV:0:8}-g${s:0:8}-00001-of-00002.gguf"
+  case "$b2" in */blobs/*) b2=$(basename "$b2") ;; *) b2="" ;; esac
+  if [ -n "$b" ] && [ -n "$b2" ] && [ -n "$s" ]; then
+    # Both parts' blobs: the graft links part 2 as it was at build time, so a
+    # re-upload of either must name a graft not built yet.
+    G="${MECHA_GRAFT_DIR:-$HOME/models/qwen4-graft}/Qwen4-35B-A3B-Uncensored-UD-Q4_K_XL-${b:0:12}+${b2:0:12}-ou${QWEN4_UNC_REV:0:8}-g${s:0:8}-00001-of-00002.gguf"
     if [ -s "$G" ] && [ -s "${G%-00001-of-00002.gguf}-00002-of-00002.gguf" ]; then
       qwen4 qwen4-35b-a3b-uncensored "$G" "$MP" "${S}${QD}"
     else
       warn "skipping qwen4-35b-a3b-uncensored: no graft at $G; to build it (fetches about 14 GB into .qwen4-uncensor-stage beside it, removable once built): hf download unsloth/Qwen4-35B-A3B-GGUF imatrix_unsloth.gguf_file --revision $QWEN4_IMATRIX_REV, then mkdir -p '$(dirname "$G")' && uv run '$QWEN4_GRAFT_SCRIPT' '${S}${QW}' <that file> '$G'"
     fi
   else
-    warn "skipping qwen4-35b-a3b-uncensored: no graft can be pinned — its base is not a blob symlink, or $QWEN4_GRAFT_SCRIPT is missing"
+    warn "skipping qwen4-35b-a3b-uncensored: no graft can be pinned — a part of its base is not a blob symlink, or $QWEN4_GRAFT_SCRIPT is missing"
   fi
 else
   warn "skipping qwen4-35b-a3b: weights (both parts), MTP draft or projector not on disk in one snapshot: hf download unsloth/Qwen4-35B-A3B-GGUF $QW $QW2 $QD mmproj-BF16.gguf"

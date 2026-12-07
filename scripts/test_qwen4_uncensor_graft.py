@@ -119,7 +119,8 @@ class World:
     """Original weights, the edit, an edited checkpoint, and a base quantized from the originals."""
 
     def __init__(self, d, seed=0, base_from_edited=False, ckpt_in_gguf_layout=False, arch="qwen4exp",
-                 base_quantize=fake_quantize, extra_edited=(), base_seed=None, off_basis_noise=0.0):
+                 base_quantize=fake_quantize, extra_edited=(), base_seed=None, off_basis_noise=0.0,
+                 imatrix_entries=True):
         rng = np.random.default_rng(seed)
         self.d = Path(d)
         self.orig, self.edited, self.edit = {}, {}, {}
@@ -182,10 +183,13 @@ class World:
         # an imatrix with one expert never routed to (count 0)
         self.imatrix = self.d / "imatrix.gguf"
         iw = GGUFWriter(str(self.imatrix), "imatrix")
-        for n in LAYERS:
+        for n in (LAYERS if imatrix_entries else ()):
             name = G.gguf_name(n, "mlp.experts.down_proj")
             iw.add_tensor(name + ".in_sum2", np.full(E * FF, 2.0, np.float32))
             iw.add_tensor(name + ".counts", np.array([4.0, 0.0], np.float32))
+        if not imatrix_entries:
+            iw.add_tensor("unrelated.in_sum2", np.ones(4, np.float32))
+            iw.add_tensor("unrelated.counts", np.ones(1, np.float32))
         iw.write_header_to_file()
         iw.write_kv_data_to_file()
         iw.write_tensors_to_file()
@@ -305,6 +309,44 @@ class Graft(unittest.TestCase):
             return q6_k(w3, div=8) if qtype == Q.Q6_K else fake_quantize(w3, qtype, imat)
         with self.assertRaisesRegex(G.Refused, "weighted error"):
             self.world(base_quantize=coarse).run()
+
+    def test_a_k_quant_with_no_imatrix_entry_is_refused(self):
+        with self.assertRaisesRegex(G.Refused, "no entry for blk.0.ffn_down_exps.weight"):
+            self.world(imatrix_entries=False).run()
+
+    def test_the_remote_stage_is_kept_per_revision(self):
+        # A tensor staged under another revision (or the old flat layout) is not reused.
+        w = self.world()
+        stage = w.d / "stage"
+        mine = stage / G.REV
+        (mine / "tensors").mkdir(parents=True)
+        for f, dest in (("model.safetensors.index.json", "index.json"), ("edit.safetensors", "edit.safetensors")):
+            (mine / dest).write_bytes((w.ckdir / f).read_bytes())
+        name = "model.language_model.layers.0.mlp.shared_expert.down_proj.weight"
+        old = stage / "tensors"
+        old.mkdir()
+        G.write_json(old / f"{name}.json", {"dtype": "BF16", "shape": [H, INNER]})
+        (old / f"{name}.bin").write_bytes(b"\0" * (2 * H * INNER))
+        fetched = []
+        saved = (G.INDEX_SHA256, G.EDIT_SHA256, G.RemoteCheckpoint._curl, G.RemoteCheckpoint._header)
+        try:
+            G.INDEX_SHA256 = G.sha256(mine / "index.json")
+            G.EDIT_SHA256 = G.sha256(mine / "edit.safetensors")
+            def no_network(*a):
+                fetched.append(a[-1])
+                raise G.Refused("fetch")
+            G.RemoteCheckpoint._curl = lambda self, args, out: no_network(out)
+            G.RemoteCheckpoint._header = lambda self, shard: no_network(shard)
+            ck = G.RemoteCheckpoint(str(stage), "1M")
+            self.assertEqual(ck.stage, str(mine))
+            with self.assertRaises(G.Refused):
+                ck.tensor(name)  # not served from the old layout: fetched (here, refused)
+            self.assertEqual(fetched, ["model-00001-of-00001.safetensors"], "it went to the network")
+            G.write_json(mine / "tensors" / f"{name}.json", {"dtype": "BF16", "shape": [H, INNER]})
+            (mine / "tensors" / f"{name}.bin").write_bytes(b"\1" * (2 * H * INNER))
+            self.assertEqual(ck.tensor(name)[2], b"\1" * (2 * H * INNER))
+        finally:
+            G.INDEX_SHA256, G.EDIT_SHA256, G.RemoteCheckpoint._curl, G.RemoteCheckpoint._header = saved
 
     def test_a_missing_imatrix_is_refused_not_a_traceback(self):
         w = self.world()

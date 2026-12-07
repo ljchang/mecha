@@ -353,9 +353,37 @@ class StartRouter(unittest.TestCase):
 
     def qwen4_graft_for(self, rev):
         """The name start-router.sh expects for an uncensored graft of this base blob (part 1)."""
-        b = f"{rev}-{self.Q4_FILES[0].replace('/', '-')}"[:12]
+        return self.qwen4_graft_of(rev, rev)
+
+    def qwen4_graft_of(self, rev1, rev2):
+        b = f"{rev1}-{self.Q4_FILES[0].replace('/', '-')}"[:12]
+        b2 = f"{rev2}-{self.Q4_FILES[1].replace('/', '-')}"[:12]
         g = hashlib.sha256(SCRIPT.with_name("qwen4-uncensor-graft.py").read_bytes()).hexdigest()[:8]
-        return self.grafts / f"Qwen4-35B-A3B-Uncensored-UD-Q4_K_XL-{b}-ou0b86787a-g{g}-00001-of-00002.gguf"
+        return self.grafts / f"Qwen4-35B-A3B-Uncensored-UD-Q4_K_XL-{b}+{b2}-ou0b86787a-g{g}-00001-of-00002.gguf"
+
+    def test_a_qwen4_graft_over_a_superseded_part_2_is_not_served(self):
+        # A re-upload of the per-layer table alone: part 1's blob is the same,
+        # but the graft links the old table, so it must not be served.
+        self.cache.production()
+        self.qwen4("r", age=100)
+        g = self.qwen4_graft_for("r")
+        g.write_bytes(b"GGUF")
+        Path(str(g).replace("-00001-of-00002.gguf", "-00002-of-00002.gguf")).write_bytes(b"GGUF")
+        _, _, err, ini = self.run_script()
+        self.assertIn("[qwen4-35b-a3b-uncensored]", ini, err)
+        snap = self.cache.root / f"models--{self.Q4}" / "snapshots"
+        new = snap / "new"
+        new.mkdir()
+        for f in self.Q4_FILES:
+            (new / f).parent.mkdir(parents=True, exist_ok=True)
+            if f == self.Q4_FILES[1]:
+                self.cache.put(self.Q4, "new", f)
+            else:
+                (new / f).symlink_to(os.readlink(snap / "r" / f) if os.path.isabs(os.readlink(snap / "r" / f))
+                                     else os.path.relpath((snap / "r" / f).resolve(), (new / f).parent))
+        _, _, err, ini = self.run_script()
+        self.assertNotIn("[qwen4-35b-a3b-uncensored]", ini, err)
+        self.assertIn(str(self.qwen4_graft_of("r", "new")), err)
 
     def test_qwen4s_twin_is_served_only_from_a_whole_graft_with_the_bases_draft_and_projector(self):
         self.cache.production()
