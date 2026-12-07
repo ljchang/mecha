@@ -15,6 +15,7 @@ stub that prints its arguments.
 """
 import hashlib
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -418,6 +419,34 @@ class StartRouter(unittest.TestCase):
         self.assertEqual({k: v for k, v in twin.items() if k != "model"},
                          {k: v for k, v in base.items() if k != "model"})
         self.assertNoBlankInside(ini, "qwen4-35b-a3b-uncensored", err)
+        self.assertNotIn("skipping qwen4", err)
+
+    def test_a_qwen4_graft_whose_part_2_link_dangles_is_skipped_by_name(self):
+        # Part 2 links the base's blob; a cache prune that took the blob leaves part 1 whole
+        # and the link dangling. The twin must go, and the warning must say why.
+        self.cache.production()
+        self.qwen4()
+        g = self.qwen4_graft_for("r")
+        g.write_bytes(b"GGUF")
+        p2 = Path(str(g).replace("-00001-of-00002.gguf", "-00002-of-00002.gguf"))
+        gone = g.parent / "pruned-blob"
+        gone.write_bytes(b"GGUF")
+        p2.symlink_to(gone)
+        _, _, err, ini = self.run_script()
+        self.assertIn("[qwen4-35b-a3b-uncensored]", ini, err)
+        gone.unlink()
+        _, _, err, ini = self.run_script()
+        self.assertNotIn("[qwen4-35b-a3b-uncensored]", ini, err)
+        self.assertIn(f"its graft's part 2 ({p2}) is missing or dangling", err)
+        self.assertNotIn("no graft at", err, "part 1 is there: the build-from-nothing line would mislead")
+        # The line it prints is the whole repair: run it, and the twin is back.
+        m = re.search(r"restore it: (ln -sfn '([^']+)' '[^']+')", err)
+        fix, target = m.group(1), Path(m.group(2))
+        self.assertEqual(target, (self.cache.root / f"models--{self.Q4}" / "snapshots" / "r" / self.Q4_FILES[1]).resolve())
+        target.write_bytes(b"GGUF")  # the fake cache's blobs are empty; the real table is 11 GB
+        subprocess.run(["sh", "-c", fix], check=True)
+        _, _, err, ini = self.run_script()
+        self.assertIn("[qwen4-35b-a3b-uncensored]", ini, err)
         self.assertNotIn("skipping qwen4", err)
 
     def test_a_qwen4_graft_of_a_superseded_base_is_not_served(self):
