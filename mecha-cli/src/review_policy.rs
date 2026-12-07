@@ -131,7 +131,11 @@ pub fn auto_releases(mode: ReviewMode, tainted: bool, finished_clean: bool) -> b
 /// auto was useless for it). What makes that safe is not this function but
 /// where an accepted follow-up goes: it wakes *its own conversation*, which
 /// keeps everything it had read, in a turn that holds no sending tool the
-/// outbox does not route. Auto hands an injection one more unattended turn
+/// outbox does not route (the unattended branch of the web chat's
+/// `begin_turn` withholds every tool whose declared egress is not `None`
+/// and that the route does not name; pinned by
+/// `a_woken_turn_cannot_reach_an_unrouted_chosen_destination`). Auto hands
+/// an injection one more unattended turn
 /// that can read and stage, and nothing else; and a woken turn's own
 /// proposals are never auto-accepted, so it cannot hand itself another.
 ///

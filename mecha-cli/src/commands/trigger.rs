@@ -1887,13 +1887,20 @@ mod tests {
         let first = body
             .find("session.append(&Record::Message(user))?;")
             .unwrap();
-        let marked = body
-            .find("if t.prompt_taint.is_some() {\n        session.append(&Record::Taint(convo.taint))?;")
+        // Two finds with the order between them, not one string holding the
+        // line break and its indentation: a reformat must not read as a
+        // lost guard (review of #959).
+        let asked = body
+            .find("if t.prompt_taint.is_some()")
             .expect("the carried taint is recorded beside the prompt");
+        let marked = asked
+            + body[asked..]
+                .find("session.append(&Record::Taint(convo.taint))?;")
+                .unwrap();
         let ran = body
             .find("prepared.agent.run_in(&cx, &mut convo, None)")
             .unwrap();
-        assert!(seeded < first && first < marked && marked < ran);
+        assert!(seeded < first && first < asked && asked < marked && marked < ran);
     }
 
     const CLEAN: Option<mecha_core::agent::Taint> = Some(mecha_core::agent::Taint {
