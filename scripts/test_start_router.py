@@ -420,6 +420,25 @@ class StartRouter(unittest.TestCase):
         self.assertNoBlankInside(ini, "qwen4-35b-a3b-uncensored", err)
         self.assertNotIn("skipping qwen4", err)
 
+    def test_a_qwen4_graft_whose_part_2_link_dangles_is_skipped_by_name(self):
+        # Part 2 links the base's blob; a cache prune that took the blob leaves part 1 whole
+        # and the link dangling. The twin must go, and the warning must say why.
+        self.cache.production()
+        self.qwen4()
+        g = self.qwen4_graft_for("r")
+        g.write_bytes(b"GGUF")
+        p2 = Path(str(g).replace("-00001-of-00002.gguf", "-00002-of-00002.gguf"))
+        gone = g.parent / "pruned-blob"
+        gone.write_bytes(b"GGUF")
+        p2.symlink_to(gone)
+        _, _, err, ini = self.run_script()
+        self.assertIn("[qwen4-35b-a3b-uncensored]", ini, err)
+        gone.unlink()
+        _, _, err, ini = self.run_script()
+        self.assertNotIn("[qwen4-35b-a3b-uncensored]", ini, err)
+        self.assertIn(f"its graft's part 2 ({p2}) is missing or links to a pruned blob", err)
+        self.assertNotIn("no graft at", err, "part 1 is there: the build-from-nothing line would mislead")
+
     def test_a_qwen4_graft_of_a_superseded_base_is_not_served(self):
         self.cache.production()
         self.qwen4("old", age=100)

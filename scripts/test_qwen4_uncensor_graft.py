@@ -120,7 +120,7 @@ class World:
 
     def __init__(self, d, seed=0, base_from_edited=False, ckpt_in_gguf_layout=False, arch="qwen4exp",
                  base_quantize=fake_quantize, extra_edited=(), base_seed=None, off_basis_noise=0.0,
-                 imatrix_entries=True):
+                 imatrix_entries=True, nan_in=None):
         rng = np.random.default_rng(seed)
         self.d = Path(d)
         self.orig, self.edited, self.edit = {}, {}, {}
@@ -144,6 +144,9 @@ class World:
             v = self.edited.get((n, kind), w)
             if ckpt_in_gguf_layout:
                 v = to_gguf_layout(kind, v)
+            if (n, kind) == nan_in:
+                v = v.copy()
+                v.reshape(-1)[7] = np.nan
             ck[hf_name(n, kind)] = v
         self.ckdir = self.d / "ckpt"
         self.ckdir.mkdir()
@@ -281,6 +284,15 @@ class Graft(unittest.TestCase):
         self.assertFalse(Path(str(w.out) + ".partial").exists(), "a refusal mid-way leaves no half-graft")
         self.assertFalse(w.out.exists())
 
+    def test_a_non_finite_tensor_is_refused_before_anything_is_written(self):
+        # NaN reads false against every bound, so without its own check it would be grafted.
+        n, kind = sorted((n, k) for n in EDITED for k in kinds_of(n))[0]
+        w = self.world(nan_in=(n, kind))
+        with self.assertRaisesRegex(G.Refused, "1 non-finite values"):
+            w.run()
+        self.assertFalse(w.out.exists())
+        self.assertFalse(Path(str(w.out) + ".partial").exists())
+
     def test_another_architecture_is_refused(self):
         with self.assertRaisesRegex(G.Refused, "not qwen4exp"):
             self.world(arch="qwen35moe").run()
@@ -390,6 +402,22 @@ class Pieces(unittest.TestCase):
         self.assertAlmostEqual(ratio, 1 - S, places=4)
         self.assertGreater(off, G.OFF_BASIS_MAX)
         self.assertAlmostEqual(off, 0.3, places=2)
+
+    def test_a_few_experts_without_the_edit_are_not_averaged_away(self):
+        # 256 experts, 8 left as the base: pooled, the ratio reads about -0.45, inside RATIO_TOL
+        # of -0.5, and off B nothing moved. Per matrix, the worst one reads 1.
+        rng = np.random.default_rng(11)
+        e, h, i = 256, 64, 32
+        B = np.linalg.qr(rng.standard_normal((h, 2)))[0].astype(np.float32)
+        wb = rng.standard_normal((e, h, i)).astype(np.float32)
+        w3 = wb - S * np.einsum("ok,kp,epi->eoi", B, B.T, wb)
+        w3[[3, 40, 77, 101, 150, 199, 230, 255]] = wb[[3, 40, 77, 101, 150, 199, 230, 255]]
+        pooled = float((np.einsum("ok,eoi->eki", B, w3) * np.einsum("ok,eoi->eki", B, wb)).sum()
+                       / (np.einsum("ok,eoi->eki", B, wb) ** 2).sum())
+        self.assertLess(abs(pooled - (1 - S)), G.RATIO_TOL, "the case must be one pooling would pass")
+        ratio, _, off = G.check_edit(w3, wb, B, S, np.random.default_rng(0))
+        self.assertAlmostEqual(ratio, 1.0, places=4)
+        self.assertLess(off, 1e-5)
 
     def test_the_imatrix_is_read_as_llama_quantize_reads_it(self):
         with tempfile.TemporaryDirectory() as d:

@@ -330,7 +330,12 @@ def check_edit(w3, wb, B, s, rng):
     """(ratio on B, ratio on a random basis, largest relative change off B of any one matrix) of
     checkpoint w3 vs base wb."""
     pe, pb = np.einsum("ok,eoi->eki", B, w3), np.einsum("ok,eoi->eki", B, wb)
-    ratio = float((pe * pb).sum() / (pb * pb).sum())
+    # The worst matrix, not the pooled sum: a few of 256 experts carrying none of the edit would
+    # average back inside RATIO_TOL, and they move off B by nothing, so the off-basis arm below
+    # cannot see them either (review of #953). Measured per expert on the real graft (2026-12-07):
+    # every one within 0.0023 of 1 - s, so the per-matrix reading costs no tolerance.
+    per = (pe * pb).sum(axis=(1, 2)) / (pb * pb).sum(axis=(1, 2))
+    ratio = float(per[np.abs(per - (1 - s)).argmax()])
     # A random basis orthogonal to B, which the edit leaves exactly alone, so it reads 1 whatever
     # the width; anything else means the tensors differ beyond the edit.
     R = rng.standard_normal(B.shape).astype(np.float32)
@@ -380,6 +385,11 @@ def graft(base_p, imatrix_p, out_p, ckpt, quantize, log=print, check_pins=True):
         if t is None:
             raise Refused(f"{base_p} has no {gn}")
         w3 = layout(kind, bf16_to_f32(raw, shape), base)
+        if not np.isfinite(w3).all():
+            # Only edit.safetensors and the index are pinned by hash, never a shard or a staged
+            # tensor, and a NaN passes every check below (it propagates into each ratio as nan,
+            # and nan compares false): a corrupt fetch would be grafted (review of #953).
+            raise Refused(f"{ck}: {int((~np.isfinite(w3)).sum())} non-finite values: a corrupt fetch or shard")
         if list(w3.shape[::-1]) != [int(x) for x in t.shape] + [1] * (3 - len(t.shape)):
             raise Refused(f"{ck}: shape {shape} against {gn} {list(t.shape)}: not the same model")
         v = im.values(gn, w3.shape[2], w3.shape[0])

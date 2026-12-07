@@ -2745,7 +2745,7 @@ mod tests {
             .any(|b| b.tag == PIN.tag && b.target == Some(target)));
     }
 
-    /// The real thing, over the network (~700 MB on a CUDA machine): fetch,
+    /// The real thing, over the network (680–830 MB on a CUDA machine, by target): fetch,
     /// unpack, check, link — then again, which fetches nothing.
     #[tokio::test]
     #[ignore]

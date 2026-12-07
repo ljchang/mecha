@@ -56,7 +56,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   every line of `qwen4-35b-a3b`'s but the weights. On 32 borderline requests
   the stock model refused 19 with thinking off and 6 with it on, the graft
   none. On the GB10, build the graft (the router's warning prints the line),
-  then restart the router (`llama-local`).
+  then restart the router (`llama-local`). If a cache prune removes the
+  base's per-layer table, the router skips the twin and says why.
 
 - **Qwen4-35B-A3B keeps its 11 GB per-layer embedding table on disk.** Its
   preset now loads with `load-mode = mmap` and `lazy-mode = on`, so llama.cpp

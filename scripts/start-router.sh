@@ -481,8 +481,13 @@ if [ -n "$S" ] && MP=$(hub_mmproj "$R"); then
     # Both parts' blobs: the graft links part 2 as it was at build time, so a
     # re-upload of either must name a graft not built yet.
     G="${MECHA_GRAFT_DIR:-$HOME/models/qwen4-graft}/Qwen4-35B-A3B-Uncensored-UD-Q4_K_XL-${b:0:12}+${b2:0:12}-ou${QWEN4_UNC_REV:0:8}-g${s:0:8}-00001-of-00002.gguf"
-    if [ -s "$G" ] && [ -s "${G%-00001-of-00002.gguf}-00002-of-00002.gguf" ]; then
+    G2="${G%-00001-of-00002.gguf}-00002-of-00002.gguf"
+    if [ -s "$G" ] && [ -s "$G2" ]; then
       qwen4 qwen4-35b-a3b-uncensored "$G" "$MP" "${S}${QD}"
+    elif [ -s "$G" ]; then
+      # Part 2 is a link to the base's blob, so a cache prune that took the blob leaves part 1
+      # whole and part 2 dangling: say so, or the twin just vanishes from the router unexplained.
+      warn "skipping qwen4-35b-a3b-uncensored: its graft's part 2 ($G2) is missing or links to a pruned blob; rebuild it (part 1 is kept): uv run '$QWEN4_GRAFT_SCRIPT' '${S}${QW}' <unsloth's imatrix_unsloth.gguf_file at $QWEN4_IMATRIX_REV> '$G'"
     else
       warn "skipping qwen4-35b-a3b-uncensored: no graft at $G; to build it (fetches about 14 GB into .qwen4-uncensor-stage beside it, removable once built): hf download unsloth/Qwen4-35B-A3B-GGUF imatrix_unsloth.gguf_file --revision $QWEN4_IMATRIX_REV, then mkdir -p '$(dirname "$G")' && uv run '$QWEN4_GRAFT_SCRIPT' '${S}${QW}' <that file> '$G'"
     fi
