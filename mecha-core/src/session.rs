@@ -2272,6 +2272,29 @@ impl Session {
         self.record_programs(convo)
     }
 
+    /// Record a change a front-end made to the messages before its run
+    /// starts, given what the file already holds: one step of
+    /// [`Session::record_run`]'s walk, with none of the run's metadata.
+    ///
+    /// For a seed folded into a tail the file already has (`tasks work`'s
+    /// continuing seeds): an appended message a door can write itself, but
+    /// an edit in place has to land as the extension or rewrite it is, and
+    /// waiting for the run's own recording loses it when the run is killed
+    /// first (review of #945). The caller's snapshot for the run is then
+    /// `after`.
+    pub fn record_messages(&self, before: &[Message], after: &[Message]) -> Result<()> {
+        let mut sink = self;
+        record_transition(
+            &mut sink,
+            before,
+            after,
+            &mut |session: &mut &Session, record: &Record| session.append(record),
+            &mut |session: &mut &Session, before: &[Message]| {
+                Ok(Session::read(&session.path).is_ok_and(|t| t.convo.messages == before))
+            },
+        )
+    }
+
     /// What this run's programs read (`Record::Program`): each call's bytes
     /// stored once in the session's blob directory, then one record of the
     /// calls pointing into it. Nothing when the run ran no program.

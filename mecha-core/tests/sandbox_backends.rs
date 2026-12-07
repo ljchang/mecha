@@ -411,3 +411,41 @@ async fn a_bwrap_memory_ceiling_kills_an_allocation_past_it() {
     .await;
     assert!(!ok, "an allocation past the ceiling is killed");
 }
+
+/// A `${NAME}` in a confined command is the command's own text. Under a
+/// resource limit the command is an argument to `systemd-run --scope`, which
+/// can expand `${NAME}` itself, from the environment *outside* the jail —
+/// where the provider keys are. So a name set out here and cleared in there
+/// must reach the command unset (`--expand-environment=no`; with `=yes` this
+/// test answers with the name's outer value).
+///
+/// The name is one cargo already put in this process's environment and the
+/// jail does not pass through, so nothing is set here: `set_var` beside the
+/// other tests' spawns would be a race (review of #950).
+#[tokio::test]
+async fn a_limited_command_keeps_its_dollar_names_for_the_shell_inside() {
+    const OUTSIDE: &str = "CARGO_MANIFEST_DIR";
+    if unavailable("bwrap", bwrap_present())
+        || unavailable("systemd-run --user --scope", user_scope_available())
+        || unavailable(
+            "a name set outside the jail (run under cargo)",
+            std::env::var_os(OUTSIDE).is_some_and(|v| !v.is_empty()),
+        )
+    {
+        return;
+    }
+    let dir = tmpdir("bwrap-expand");
+    let sandbox = Sandbox::new(SandboxConfig {
+        kind: Backend::Bwrap,
+        memory_mb: Some(256),
+        ..Default::default()
+    });
+    let (ok, said) = run(
+        &sandbox,
+        &format!("v=\"${{{OUTSIDE}}}\"; echo \"[$v]\""),
+        &dir,
+    )
+    .await;
+    assert!(ok, "the limited command runs");
+    assert_eq!(said, "[]", "the name was resolved outside the jail");
+}

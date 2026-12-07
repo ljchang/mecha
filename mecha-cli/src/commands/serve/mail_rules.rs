@@ -208,6 +208,8 @@ mod tests {
 
     #[tokio::test]
     async fn mail_rules_routes_delegate_json_drafts_and_literal_names_to_cli_children() {
+        // The children start in a directory under the home (`child_cwd`).
+        let _home = crate::testenv::HomeGuard::new("mail-rules-route");
         let dir = std::env::temp_dir().join(format!("mail-rules-route-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&dir).unwrap();
         let fake = dir.join("mecha");

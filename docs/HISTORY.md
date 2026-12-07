@@ -78,6 +78,26 @@ run surviving a real restart of `mecha-serve` (the tests use a transient
 unit); the opening words' one-line form in a browser; whether a picked-up
 run in fact avoids redoing or re-staging earlier work.
 
+**The small items after it** (#950, 2026-12-06), at the owner's word:
+
+- **A hand-over's note is written as its run starts.** A seed folded into a
+  tail the file already held waited for the run's own recording, so a run
+  killed first lost the seed and the owner's note (`tasks::seed_the_run`,
+  `Session::record_messages`). A seed written at once outlives a run that
+  never answered it, so the next attempt takes it out of the tail before
+  adding its own (`tasks::drop_unanswered_seed`); the owner's earlier note
+  stays.
+- **The sandbox's scope expands nothing** (`Sandbox::bwrap_launcher`):
+  `--expand-environment=no` wherever `systemd-run` knows it, as
+  `serve/detach.rs` already said. See *Traps already hit* → Containment and
+  state.
+- `agent::is_continuing_seed` has one copy; the choice of a run's opening
+  words and the second ownership check are `tasks::seed_for` and
+  `tasks::still_this_tasks`, each with a test.
+- **Main's CI went red on macOS after the three merges**, on a test from
+  #940 that drove a task door without `testenv::HomeGuard`. See *Traps
+  already hit* → Measuring.
+
 ### Always-on work, the second half (2026-11-20 to 11-23)
 
 Merged after the entry below was written, and all in the binary installed on
@@ -12931,6 +12951,20 @@ draft after `serve` started. A condition that belongs to a run is sampled per
 run. Ask of any recorded condition when it was read; for the surfaces that
 still hold one per process, see HANDOFF.
 
+**A test that reads a process-global holds the lock that owns it, and the
+helper's signature is where to say so.** Every test that drives the task
+doors spawns a child from `serve::child_cwd`, a directory made under the
+mecha home. Tests that move the home hold `testenv::HomeGuard` and delete
+the home when they finish. Eight of the ten door tests held no guard: they
+passed on every pull request's run and failed on main (macOS, `c6281300d`)
+when another test's home was deleted between the directory being made and
+the child changing into it, as a 502 from a board that was never read. Two
+of the ten had the guard because they also wrote a marker; nothing made the
+other eight ask. The fix puts the guard in the helpers' parameters
+(`work(&home, …)`), so a test without one does not compile (#950). **Where
+a helper depends on shared state, take the guard as an argument: a
+convention that most tests follow is one the next test will not.**
+
 ### Learning
 
 **2026-08-30 — the safeguard's release condition was satisfied by the
@@ -13746,6 +13780,24 @@ owner's machine predate the marks the test needs. **Before continuing
 "the conversation X names", ask who can write X; a pointer held where a
 model writes is a request, and the thing it points at has to vouch for
 itself.**
+
+**A launcher that reads its arguments is a second interpreter for them.**
+Under a memory or CPU limit a `bwrap` command is an argument to
+`systemd-run --scope`, and for a scope `systemd-run` can expand `${VAR}` in
+its arguments itself, from the environment of the process that called it:
+mecha's, outside the jail, where the provider keys are. The jail cleared its
+environment so a confined command could not read them, and the launcher in
+front of it would have filled them in before the jail existed. On the
+owner's machine the default was off (systemd 255), so nothing leaked there;
+the first description of the fix called it insurance on that evidence, and
+the review of #950 read the manual on the CI runner's systemd 259, where the
+default is on. #944's review had found the same expansion over the owner's
+prose in `serve/detach.rs`; the sandbox's launcher had the same shape and
+was fixed second (#950, `Sandbox::bwrap_launcher`). The test that
+means something runs the real backend with the name set outside and cleared
+inside. **When a command passes through a wrapper on its way to
+confinement, ask what the wrapper does to the text, and say the answer on
+the command line instead of leaving it to a default.**
 
 ### Unattended runs
 

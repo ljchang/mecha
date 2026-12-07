@@ -3012,12 +3012,7 @@ async fn work(
             let (meta, prior) = load_task_resume(&path)?;
             // Asked again of the transcript this run will hold: the first
             // asking was a preflight, and its snapshot was thrown away.
-            if pick_up && !recorded_as_this_tasks(&meta, &prior, task_id) {
-                bail!(
-                    "the conversation the board names is not recorded as this task's, so \
-                     nothing was started"
-                );
-            }
+            still_this_tasks(pick_up, &meta, &prior, task_id)?;
             eprintln!(
                 "taking over {} ({} message(s) already said)",
                 meta.id,
@@ -3162,21 +3157,14 @@ async fn work(
     // paraphrase of it — the compaction lesson, arriving through a door where
     // nothing was even under pressure.
     let today = board["today"].as_str().unwrap_or_default();
-    // A continuing seed is the harness's voice and is registered as one
-    // (`agent::HANDOVER_STEM`, `agent::PICK_UP_STEM`), so the owner's note
-    // rides beside it as a block of its own: their words stay theirs to
-    // every reader that tells the two apart. The first seed of a new
-    // conversation is its head task, and carries its note inside as before.
-    let (seed, noted) = if pick_up {
-        (
-            pick_up_prompt(&task, today, note, &reach),
-            owners_note(note),
-        )
-    } else if resume.is_some() {
-        (handover_prompt(), owners_note(note))
-    } else {
-        (work_prompt(&task, today, note, unattended, &reach), None)
-    };
+    let (seed, noted) = seed_for(
+        Opening::of(resume.is_some(), pick_up),
+        &task,
+        today,
+        note,
+        unattended,
+        &reach,
+    );
     // Both continuing seeds fold: a chat stopped mid-turn and then handed
     // over ends on its tool results exactly as a stopped run does.
     let recorded = seed_the_run(&mut convo, &session, seed, noted, resume.is_some())?;
@@ -3608,6 +3596,73 @@ pub(crate) fn pick_up_prompt(
     p
 }
 
+/// How a task run opens, which is what it is told as it starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Opening {
+    /// A new conversation, seeded from the record.
+    Fresh,
+    /// A conversation the owner was in and handed over.
+    HandedOver,
+    /// A transcript nobody had open, picked back up.
+    PickedUp,
+}
+
+impl Opening {
+    /// From what [`what_to_continue`] settled: `pick_up` is true only with a
+    /// transcript to continue, and a pick-up is never read as a hand-over —
+    /// the hand-over's words say the owner was just here.
+    fn of(resuming: bool, pick_up: bool) -> Self {
+        match (resuming, pick_up) {
+            (true, true) => Opening::PickedUp,
+            (true, false) => Opening::HandedOver,
+            (false, _) => Opening::Fresh,
+        }
+    }
+}
+
+/// The seed for an opening, and the owner's note where it rides beside the
+/// seed instead of inside it.
+///
+/// A continuing seed is the harness's voice and is registered as one
+/// (`agent::HANDOVER_STEM`, `agent::PICK_UP_STEM`), so the owner's note
+/// rides beside it as a block of its own: their words stay theirs to every
+/// reader that tells the two apart. The first seed of a new conversation is
+/// its head task, and carries its note inside as before.
+fn seed_for(
+    opening: Opening,
+    task: &Value,
+    today: &str,
+    note: Option<&str>,
+    unattended: bool,
+    reach: &Reach,
+) -> (String, Option<String>) {
+    match opening {
+        Opening::PickedUp => (pick_up_prompt(task, today, note, reach), owners_note(note)),
+        Opening::HandedOver => (handover_prompt(), owners_note(note)),
+        Opening::Fresh => (work_prompt(task, today, note, unattended, reach), None),
+    }
+}
+
+/// The second asking of [`recorded_as_this_tasks`], of the transcript the
+/// run will hold. Only a pick-up is asked: its conversation was named by the
+/// board, which a model can write. A hand-over's was held open by the owner,
+/// under the task's key or proven before it was released
+/// (`chat::release_for_task_run`).
+fn still_this_tasks(
+    pick_up: bool,
+    meta: &mecha_core::session::SessionMeta,
+    prior: &mecha_core::agent::Conversation,
+    task_id: &str,
+) -> Result<()> {
+    if pick_up && !recorded_as_this_tasks(meta, prior, task_id) {
+        bail!(
+            "the conversation the board names is not recorded as this task's, so nothing was \
+             started"
+        );
+    }
+    Ok(())
+}
+
 /// The owner's note to a continuing run, as the block that rides beside the
 /// seed: their words under one line of the harness's, and nothing when they
 /// said nothing.
@@ -3619,19 +3674,28 @@ fn owners_note(note: Option<&str>) -> Option<String> {
 /// Put a run's seed into its conversation, and return the snapshot
 /// `record_run` compares against when the run ends.
 ///
-/// A seed that is its own message is written at once, so a run that dies
-/// still leaves what it was asked. A seed that is folded is not: it reaches
-/// the file when the run is recorded, and a run killed before that leaves
-/// no trace of it. A continuing seed can meet a tail that is not an
+/// **Written at once, either way**, so a run that dies still leaves what it
+/// was asked — and what the owner added to it, which is theirs and is
+/// nowhere else. A continuing seed can meet a tail that is not an
 /// assistant's:
 /// a run stopped at a safe point keeps its partial turn, which can end on
 /// the user message carrying that turn's tool results. Pushing beside it is
 /// two user messages in a row — invalid on one backend and merely tolerated
 /// by another — so the seed is folded into that tail, the way an answered
 /// question's resume folds its answer (`questions::answer`). A fold edits
-/// the last message in place: nothing is appended by hand, and the snapshot
-/// is the one from before it, so `record_run` writes the change as the
-/// rewrite it was.
+/// the last message in place, so it is written as the edit it was
+/// (`Session::record_messages`: an extension of that message, or a rewrite
+/// where the file does not provably end on it). It used to wait for the
+/// run's own recording, and a hand-over killed before that lost the owner's
+/// note with the seed (review of #945).
+///
+/// **One continuing seed in the tail, the newest.** Written at once, a seed
+/// outlives a run that died before answering it, and the next attempt meets
+/// it in the tail it folds into. Left there, the run would read both as its
+/// instruction: two briefs, the older with a stale date (review of #950).
+/// So an earlier seed still in the tail is taken out first
+/// ([`drop_unanswered_seed`]). What the owner added to that attempt stays:
+/// it is theirs, and reads as part of the conversation before this seed.
 fn seed_the_run(
     convo: &mut mecha_core::agent::Conversation,
     session: &mecha_core::session::Session,
@@ -3641,6 +3705,7 @@ fn seed_the_run(
 ) -> Result<Vec<mecha_core::message::Message>> {
     let before = convo.messages.clone();
     if fold {
+        drop_unanswered_seed(&mut convo.messages);
         mecha_core::agent::append_user_text(&mut convo.messages, seed);
     } else {
         convo.push(mecha_core::message::Message::user(seed));
@@ -3652,12 +3717,27 @@ fn seed_the_run(
     if let Some(note) = owners_note {
         mecha_core::agent::append_owner_text(&mut convo.messages, note);
     }
-    if convo.messages.len() == before.len() {
-        return Ok(before);
-    }
-    let pushed = convo.messages.last().cloned().expect("just pushed");
-    session.append(&mecha_core::session::Record::Message(pushed))?;
+    // One writer for all of it: a pushed seed is an appended message, a
+    // fold an extension, and a superseded seed a rewrite.
+    session.record_messages(&before, &convo.messages)?;
     Ok(convo.messages.clone())
+}
+
+/// Take a continuing seed nobody answered out of the tail: one still in the
+/// last message, a user's, is from an attempt that ended before the model
+/// said anything. A message left with nothing in it goes too. A seed
+/// further back was answered, and is history.
+fn drop_unanswered_seed(messages: &mut Vec<mecha_core::message::Message>) {
+    use mecha_core::message::{Block, Role};
+    let Some(last) = messages.last_mut().filter(|m| m.role == Role::User) else {
+        return;
+    };
+    last.content.retain(
+        |b| !matches!(b, Block::Text { text } if mecha_core::agent::is_continuing_seed(text)),
+    );
+    if last.content.is_empty() {
+        messages.pop();
+    }
 }
 
 /// The task, as facts, with no instructions attached.
@@ -5389,8 +5469,9 @@ mod tests {
 
     /// A run stopped at a safe point can leave a user message last. A
     /// pick-up's seed is folded into it — never a second user message beside
-    /// it — and the snapshot is the one from before the fold, so the run's
-    /// recording writes the edit as the rewrite it was.
+    /// it — and the fold is written at once, as the edit it was: the file
+    /// reads back with the seed in that message, and the snapshot is the
+    /// conversation the file now holds.
     #[test]
     fn a_pick_up_folds_into_a_tail_that_was_never_answered() {
         use mecha_core::message::{Message, Role};
@@ -5401,6 +5482,7 @@ mod tests {
             "On it.",
         )]));
         convo.push(Message::user("and tell the group"));
+        session.append_messages(&convo.messages).unwrap();
         let before = convo.messages.clone();
         let snapshot =
             seed_the_run(&mut convo, &session, "pick it back up".into(), None, true).unwrap();
@@ -5410,8 +5492,228 @@ mod tests {
             .windows(2)
             .all(|w| !(w[0].role == Role::User && w[1].role == Role::User)));
         assert_ne!(convo.messages[2], before[2], "the seed is in the tail");
-        assert_eq!(snapshot, before, "the snapshot is from before the fold");
-        assert_eq!(message_records(&session), 0, "nothing appended by hand");
+        assert_eq!(snapshot, convo.messages, "the snapshot is what was written");
+        assert_eq!(message_records(&session), 3, "no message appended by hand");
+        let on_file = mecha_core::session::Session::read(&session.path).unwrap();
+        assert_eq!(on_file.convo.messages, convo.messages);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A hand-over killed before its run is recorded still leaves the seed
+    /// and the owner's note in the file: the note is theirs and was said
+    /// nowhere else. Then the run's own recording writes only what the run
+    /// added (review of #945).
+    #[test]
+    fn a_folded_seed_and_the_owners_note_are_on_file_before_the_run() {
+        use mecha_core::message::{Block, Message};
+        let (session, dir) = scratch_session();
+        let mut convo = mecha_core::agent::Conversation::new();
+        convo.push(Message::user("book the room"));
+        convo.push(Message::assistant(vec![Block::text("On it.")]));
+        convo.push(Message::user("and tell the group"));
+        session.append_messages(&convo.messages).unwrap();
+        let snapshot = seed_the_run(
+            &mut convo,
+            &session,
+            handover_prompt(),
+            owners_note(Some("only the first two")),
+            true,
+        )
+        .unwrap();
+        // The run is killed here: nothing more is written.
+        let on_file = mecha_core::session::Session::read(&session.path).unwrap();
+        assert_eq!(on_file.convo.messages, convo.messages);
+        let tail = on_file.convo.messages.last().unwrap();
+        assert!(
+            mecha_core::agent::owner_text(tail).contains("The owner adds: only the first two"),
+            "{tail:?}"
+        );
+        assert!(tail.content.iter().any(
+            |b| matches!(b, Block::Text { text } if mecha_core::agent::is_continuing_seed(text))
+        ));
+
+        // Or it runs, and its recording starts from that snapshot.
+        convo.push(Message::assistant(vec![Block::text("Told them.")]));
+        session.record_run(&snapshot, &convo).unwrap();
+        let on_file = mecha_core::session::Session::read(&session.path).unwrap();
+        assert_eq!(on_file.convo.messages, convo.messages);
+        assert_eq!(message_records(&session), 4, "the reply, appended once");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// An attempt killed before the model answered leaves its seed in the
+    /// tail. The next attempt takes that seed out and puts its own in: the
+    /// run reads one brief, and what the owner added the first time is
+    /// still there as theirs (review of #950).
+    #[test]
+    fn a_later_attempt_replaces_a_seed_nobody_answered() {
+        use mecha_core::agent::is_continuing_seed;
+        use mecha_core::message::{Block, Message, Role};
+        let seeds = |m: &Message| {
+            m.content
+                .iter()
+                .filter(|b| matches!(b, Block::Text { text } if is_continuing_seed(text)))
+                .count()
+        };
+        let reach = Reach::default();
+        let picked_up = |day: &str| pick_up_prompt(&task(), day, None, &reach);
+
+        // Folded into a tail the owner left unanswered.
+        let (session, dir) = scratch_session();
+        let mut convo = mecha_core::agent::Conversation::new();
+        convo.push(Message::user("book the room"));
+        convo.push(Message::assistant(vec![Block::text("On it.")]));
+        convo.push(Message::user("and tell the group"));
+        session.append_messages(&convo.messages).unwrap();
+        seed_the_run(
+            &mut convo,
+            &session,
+            picked_up("2026-12-01"),
+            owners_note(Some("only the first two")),
+            true,
+        )
+        .unwrap();
+        // Killed. The next attempt starts from the file.
+        let mut convo = mecha_core::session::Session::read(&session.path)
+            .unwrap()
+            .convo;
+        let snapshot = seed_the_run(
+            &mut convo,
+            &session,
+            picked_up("2026-12-05"),
+            owners_note(Some("all of them")),
+            true,
+        )
+        .unwrap();
+        assert_eq!(convo.messages.len(), 3);
+        let tail = convo.messages.last().unwrap();
+        assert_eq!(seeds(tail), 1, "{tail:?}");
+        let said = mecha_core::agent::owner_text(tail);
+        assert!(!said.contains("2026-12-01"), "the stale brief: {said}");
+        let (first, second) = (
+            said.find("only the first two").expect("the earlier note"),
+            said.find("all of them").expect("the later note"),
+        );
+        assert!(first < second, "{said}");
+        let on_file = mecha_core::session::Session::read(&session.path).unwrap();
+        assert_eq!(on_file.convo.messages, convo.messages);
+        assert_eq!(snapshot, convo.messages);
+        let _ = std::fs::remove_dir_all(dir);
+
+        // Pushed as a message of its own, after a finished turn.
+        let (session, dir) = scratch_session();
+        let mut convo = mecha_core::agent::Conversation::new();
+        convo.push(Message::user("book the room"));
+        convo.push(Message::assistant(vec![Block::text("Booked.")]));
+        session.append_messages(&convo.messages).unwrap();
+        seed_the_run(&mut convo, &session, handover_prompt(), None, true).unwrap();
+        let mut convo = mecha_core::session::Session::read(&session.path)
+            .unwrap()
+            .convo;
+        seed_the_run(&mut convo, &session, picked_up("2026-12-05"), None, true).unwrap();
+        assert_eq!(convo.messages.len(), 3, "replaced, not stacked");
+        assert_eq!(seeds(&convo.messages[2]), 1);
+        assert!(convo
+            .messages
+            .windows(2)
+            .all(|w| !(w[0].role == Role::User && w[1].role == Role::User)));
+        let on_file = mecha_core::session::Session::read(&session.path).unwrap();
+        assert_eq!(on_file.convo.messages, convo.messages);
+
+        // A seed the model answered is history, and stays.
+        convo.push(Message::assistant(vec![Block::text("Told them.")]));
+        seed_the_run(&mut convo, &session, handover_prompt(), None, true).unwrap();
+        assert_eq!(seeds(&convo.messages[2]), 1, "the answered one");
+        assert_eq!(seeds(&convo.messages[4]), 1, "the new one");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A file that does not end where the conversation did still gets the
+    /// fold, as a rewrite: the seed is never left for the run to record.
+    #[test]
+    fn a_fold_over_a_file_that_holds_less_is_still_written() {
+        use mecha_core::message::Message;
+        let (session, dir) = scratch_session();
+        let mut convo = mecha_core::agent::Conversation::new();
+        convo.push(Message::user("book the room"));
+        seed_the_run(&mut convo, &session, "pick it back up".into(), None, true).unwrap();
+        let on_file = mecha_core::session::Session::read(&session.path).unwrap();
+        assert_eq!(on_file.convo.messages, convo.messages);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Which seed a run opens with. A pick-up is told it is one — never the
+    /// hand-over's words, which say the owner was just here — and a
+    /// continuing seed leaves the owner's note beside it, where a new
+    /// conversation's seed carries it inside.
+    #[test]
+    fn each_opening_gets_its_own_seed() {
+        use mecha_core::agent::{HANDOVER_STEM, PICK_UP_STEM};
+        assert_eq!(Opening::of(false, false), Opening::Fresh);
+        assert_eq!(Opening::of(true, false), Opening::HandedOver);
+        assert_eq!(Opening::of(true, true), Opening::PickedUp);
+        // `what_to_continue` never answers this; it is not a continuing.
+        assert_eq!(Opening::of(false, true), Opening::Fresh);
+
+        let reach = Reach::default();
+        let seed = |opening| {
+            seed_for(
+                opening,
+                &task(),
+                "2026-08-26",
+                Some("only the first two"),
+                true,
+                &reach,
+            )
+        };
+        let (picked, noted) = seed(Opening::PickedUp);
+        assert!(picked.trim_start().starts_with(PICK_UP_STEM), "{picked}");
+        assert!(!picked.contains(HANDOVER_STEM));
+        assert_eq!(noted.as_deref(), Some("The owner adds: only the first two"));
+
+        let (handed, noted) = seed(Opening::HandedOver);
+        assert!(handed.trim_start().starts_with(HANDOVER_STEM), "{handed}");
+        assert!(!handed.contains(PICK_UP_STEM));
+        assert_eq!(noted.as_deref(), Some("The owner adds: only the first two"));
+
+        let (fresh, noted) = seed(Opening::Fresh);
+        assert!(!mecha_core::agent::is_continuing_seed(&fresh), "{fresh}");
+        assert!(fresh.contains("only the first two"), "{fresh}");
+        assert_eq!(noted, None, "a new conversation's note is in its seed");
+    }
+
+    /// The second asking, of the transcript the run will hold: a pick-up of
+    /// a conversation that is not this task's starts nothing, and a
+    /// hand-over is not asked — the owner was in that one.
+    #[test]
+    fn a_pick_up_is_asked_again_whose_conversation_it_holds() {
+        use mecha_core::session::SessionKind;
+        const TASK: &str = "task-1a2b3c4d";
+        let (session, dir) = scratch_session();
+        let mut own = mecha_core::agent::Conversation::new();
+        own.goal_anchor = Some(format!("task:{TASK}").parse().unwrap());
+        assert!(still_this_tasks(true, &session.meta, &own, TASK).is_ok());
+
+        let anothers = {
+            let mut convo = mecha_core::agent::Conversation::new();
+            convo.goal_anchor = Some("task:task-9z8y7x6w".parse().unwrap());
+            convo
+        };
+        let mut a_chat = session.meta.clone();
+        a_chat.kind = Some(SessionKind::Web);
+        for (meta, convo) in [
+            (&session.meta, &anothers),
+            (&session.meta, &mecha_core::agent::Conversation::new()),
+            (&a_chat, &own),
+        ] {
+            let refused = still_this_tasks(true, meta, convo, TASK).unwrap_err();
+            assert!(
+                format!("{refused:#}").contains("not recorded as this task's"),
+                "{refused:#}"
+            );
+            // Handed over by the owner, it is theirs to hand.
+            assert!(still_this_tasks(false, meta, convo, TASK).is_ok());
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -42,21 +42,17 @@ task's conversation. HISTORY has the entry. Open work:
   test there opens a new conversation for every task chat made before the
   session kind and task anchor were recorded, which is most of them on the
   owner's machine. The owner's call.
-- **`sandbox.rs` `bwrap_launcher`** makes its systemd scope without
-  `--expand-environment=no`, the flag `serve/detach.rs` passes. It predates
-  this work; a small separate fix.
-- **Left from review, each minor:** `serve/chat.rs` keeps its own copy of
-  `is_continuing_seed`; nothing tests that `tasks work` picks the pick-up
-  wording or its second ownership check; a handed-over run killed early
-  loses the owner's note from the transcript; `mecha workflow resume` opens
+- **Left from review, each minor:** `mecha workflow resume` opens
   with the hand-over's wording; a parked question survives a pick-up and
   only the button guards it; the 20 s start window (`mail::spawn_announced`)
   was not timed against a real start; the Jobs form's `set_enabled` has no
   test and a failed preview dead-ends Save.
 
 **Always-on work (2026-11-23).** Follow-ups and the GitHub collector are on
-in the owner's config (`mecha features`, 2026-12-06), and the collector's
-daily timer is installed (`mecha-github-collect.timer`, seen 2026-12-06).
+in the owner's config (`mecha features`, 2026-12-06), the collector's
+`~/.mecha/github/repos.toml` names repositories (seen 2026-12-06; without it
+the feature reads unready), and its daily timer is installed
+(`mecha-github-collect.timer`, seen 2026-12-06).
 Follow-ups still need `[outbox] tools` to name the send tools, or a due one
 records "no outbox route" and only reminds. What the earlier list carried as
 open has shipped and is in HISTORY (#902 to #914). Open work:

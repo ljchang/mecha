@@ -653,7 +653,28 @@ impl Sandbox {
     /// rides in the argv (through `env`) because an MCP server's command has
     /// its environment cleared after this is built, and `systemd-run --user`
     /// finds the user manager through it.
+    ///
+    /// **`--expand-environment=no`, wherever `systemd-run` knows the flag.**
+    /// With `--scope`, `systemd-run` expands `${VAR}` in the command's
+    /// arguments itself, from *this* process's environment — and the
+    /// arguments are the confined command. A model's `${ANTHROPIC_API_KEY}`
+    /// would be resolved out here, where the key is, and handed into a jail
+    /// whose environment was cleared so that it could not be read. The
+    /// default for `--scope` was off through systemd 255 and is on in later
+    /// releases (259's manual says "the default"), so it is not left to the
+    /// version (review of #944, which fixed the same thing in
+    /// `serve/detach.rs`).
     pub fn bwrap_launcher(&self) -> Vec<String> {
+        // Asked only where there will be a scope to tell.
+        if self.cfg.memory_mb.is_none() && self.cfg.cpus.is_none() {
+            return vec!["bwrap".to_string()];
+        }
+        self.bwrap_launcher_for(systemd_run_takes_expand_environment())
+    }
+
+    /// [`Sandbox::bwrap_launcher`], with what this machine's `systemd-run`
+    /// accepts stated, so both shapes can be asserted on without one.
+    fn bwrap_launcher_for(&self, expand_environment_flag: bool) -> Vec<String> {
         let mut properties = Vec::new();
         if let Some(mb) = self.cfg.memory_mb {
             properties.push(format!("MemoryMax={mb}M"));
@@ -679,6 +700,9 @@ impl Sandbox {
             "--quiet".to_string(),
             "--collect".to_string(),
         ];
+        if expand_environment_flag {
+            argv.push("--expand-environment=no".to_string());
+        }
         for p in properties {
             argv.extend(["-p".to_string(), p]);
         }
@@ -1213,6 +1237,44 @@ fn check_limits(expected: &[(&str, String)], read: &str) -> std::result::Result<
     Ok(())
 }
 
+/// The first release whose `systemd-run` knows `--expand-environment`.
+const EXPAND_ENVIRONMENT_SINCE: u32 = 254;
+
+/// Whether this machine's `systemd-run` takes `--expand-environment`, asked
+/// of it once per process.
+///
+/// An older one refuses the flag, and needs no protection: it expands
+/// nothing for a scope. One whose version cannot be read is given the flag:
+/// if it is too old it refuses to start the command, which preflight
+/// reports, and that is the direction to fail in — the other is a sandbox
+/// that starts and may expand.
+fn systemd_run_takes_expand_environment() -> bool {
+    static TAKES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *TAKES.get_or_init(|| {
+        let said = std::process::Command::new("systemd-run")
+            .arg("--version")
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+        takes_expand_environment(said.as_deref().and_then(systemd_version))
+    })
+}
+
+/// The rule, apart from the asking: unknown is given the flag.
+fn takes_expand_environment(version: Option<u32>) -> bool {
+    version.is_none_or(|v| v >= EXPAND_ENVIRONMENT_SINCE)
+}
+
+/// The release number in `systemd-run --version`'s first line
+/// (`systemd 255 (255.4-1ubuntu8)`).
+fn systemd_version(said: &str) -> Option<u32> {
+    let mut words = said.lines().next()?.split_whitespace();
+    (words.next()? == "systemd").then_some(())?;
+    words.next()?.parse().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1360,6 +1422,43 @@ mod tests {
             );
         }
         assert_eq!(&limited[limited.len() - 2..], ["--", "bwrap"]);
+    }
+
+    /// The scope does not expand the confined command's `${VAR}` from this
+    /// process's environment: the flag is there wherever `systemd-run` knows
+    /// it, before the `--`, and absent only for a release that would refuse
+    /// it and expands nothing for a scope anyway.
+    #[test]
+    fn the_scope_is_told_not_to_expand_the_confined_command() {
+        let limited = Sandbox::new(SandboxConfig {
+            memory_mb: Some(2048),
+            ..cfg(Backend::Bwrap)
+        });
+        let flag = "--expand-environment=no".to_string();
+        let with = limited.bwrap_launcher_for(true);
+        let at = with.iter().position(|a| *a == flag).expect("the flag");
+        let dashes = with.iter().position(|a| a == "--").unwrap();
+        assert!(at < dashes, "after `--` it would be bwrap's: {with:?}");
+        assert_eq!(&with[with.len() - 2..], ["--", "bwrap"]);
+        assert!(!limited.bwrap_launcher_for(false).contains(&flag));
+        // No limits, no scope, nothing to tell.
+        assert_eq!(
+            Sandbox::new(cfg(Backend::Bwrap)).bwrap_launcher_for(true),
+            vec!["bwrap"]
+        );
+
+        // Which machines get it: 254 on, and one that cannot say.
+        assert_eq!(
+            systemd_version("systemd 255 (255.4-1ubuntu8.19)\n+PAM"),
+            Some(255)
+        );
+        assert_eq!(systemd_version("systemd 253\n"), Some(253));
+        assert_eq!(systemd_version(""), None);
+        assert_eq!(systemd_version("bwrap 0.9.0"), None);
+        assert!(takes_expand_environment(Some(254)));
+        assert!(takes_expand_environment(Some(257)));
+        assert!(!takes_expand_environment(Some(253)));
+        assert!(takes_expand_environment(None), "unknown is given the flag");
     }
 
     /// A missing user manager is the limits' likeliest failure and says how
