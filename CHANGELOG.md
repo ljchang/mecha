@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The pinned engine is llama.cpp b13034** (it was b12977). Over the old pin it
+  normalizes Qwen4's MTP draft input over the full residual width (#33778)
+  and runs its draft projection as one matmul (#33702): draft acceptance at
+  depth 2 went from .70 to .73 on code and moved by at most .01 on prose and
+  chat. Gated on the GB10 on 2026-12-06 against b12977 on every local unit:
+  needles, tools, vision, embeddings and OCR identical; Gemma 4's long-context
+  regression (#32500) is unchanged.
 - **Code mode's interpreter is monty 1.7.0** (it was 1.4.0). A program can now
   `import statistics` and `fnmatch`, define a class that inherits from
   another, write `from m import *`, and call `as_integer_ratio()` on a
