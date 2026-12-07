@@ -30,6 +30,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Building mecha needs Rust 1.98 or newer** (it was 1.96), because every
   monty 1.7 crate declares it.
 
+### Fixed
+
+- **Forgetting a session reaches agent memory.** `mecha sessions forget` and
+  the web's permanent delete removed a conversation from every store except
+  the memory store, and did not say it was left. They now purge the session's
+  records there with everything derived from them, remove the sealed copies
+  the store's authority kept, and drop the session's lines from the episode
+  file. A memory store that is there and cannot be opened stops the forget
+  with the transcript kept, as any other failed store does; a build without
+  memory names the store as left. `mecha memory-session forget-session
+  SESSION_ID` does the same for a session whose transcript is already gone.
+
 ### Added
 
 - **`mecha sessions programs` lists the `code` programs your sessions

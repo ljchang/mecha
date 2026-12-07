@@ -14130,6 +14130,17 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   (`memory_home::BUILT`), the switch and the store's three files, never an
   open. Attachment is still an explicit `--episodic-memory`; `gated` turns
   `true` in the change that attaches the home store to an ordinary session.
+- **Forgetting a session reaches the home store** (`forget::forget` →
+  `memory_home::forget_session` → `SessionMemory::forget_session`). A
+  session's records are found by what they say of themselves, a source id
+  that begins `<session>:` or a transcript pointer naming it, because the
+  salted source digest cannot be listed by session; each source is
+  suppressed and the purge follows dependencies (`Memory::forget_session`).
+  The authority's files for the session go too: a seal holds the passages
+  it sealed. A store that is there and not whole is an error that keeps
+  the transcript, never an empty answer; a build without memory cannot
+  open the store and names it in the residue. Before 2026-12-07 the walk
+  did not ask the store at all and did not say so.
 - **Recall's taint is derived from what the store recorded, never asserted.**
   Everything recalled is private. A record is trusted only when a live
   capture says its bytes did not come from outside the harness

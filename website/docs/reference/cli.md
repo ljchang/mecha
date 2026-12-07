@@ -140,6 +140,7 @@ Available in builds with `memory-prototype`:
 mecha memory-session init
 mecha memory-session retry RUN_ID
 mecha memory-session forget RUN_ID
+mecha memory-session forget-session SESSION_ID
 mecha memory-session --request FILE init
 mecha memory-session --request FILE retry RUN_ID
 mecha memory-session --request FILE forget RUN_ID

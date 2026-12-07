@@ -1112,3 +1112,80 @@ fn a_proposed_jobs_record_goes_and_the_job_it_became_is_kept_and_said() {
     assert!(holding(&roots.job_proposals, GONE).is_empty());
     assert!(holding(&roots.job_proposals, CANARY).is_empty());
 }
+
+/// The episode file a home without the memory store keeps: the forgotten
+/// session's lines go and another's stay.
+#[test]
+fn the_episode_file_loses_the_sessions_lines_and_keeps_the_rest() {
+    let s = scratch("episodes");
+    let roots = seeded(&s.0);
+    let file = crate::tool::episodes::file_in(&s.0);
+    write(
+        &file,
+        &format!(
+            "{{\"session\":\"{GONE}\",\"call\":\"a\"}}\n{{\"session\":\"{KEPT}\",\"call\":\"a\"}}\n"
+        ),
+    );
+    let report = forget(
+        &roots,
+        GONE,
+        &Graph::answering(vec![Ok(GraphOutcome::Absent)]),
+    )
+    .unwrap();
+    assert!(
+        report.removed.contains(&("episodes".to_string(), 1)),
+        "{report:?}"
+    );
+    let left = std::fs::read_to_string(&file).unwrap();
+    assert!(left.contains(KEPT) && !left.contains(GONE), "{left}");
+}
+
+/// A home with no memory store was asked and held nothing.
+#[cfg(feature = "memory-prototype")]
+#[test]
+fn a_home_with_no_memory_store_is_asked_and_holds_nothing() {
+    let s = scratch("memory-absent");
+    let roots = seeded(&s.0);
+    let report = forget(
+        &roots,
+        GONE,
+        &Graph::answering(vec![Ok(GraphOutcome::Absent)]),
+    )
+    .unwrap();
+    assert!(
+        report.removed.contains(&("memory".to_string(), 0)),
+        "{report:?}"
+    );
+}
+
+/// A memory store that is there and not whole may hold the session: the
+/// forget says so and keeps the transcript to finish with, in a build that
+/// can open one; a build that cannot names it as left.
+#[test]
+fn a_memory_store_that_cannot_be_opened_is_never_read_as_empty() {
+    let s = scratch("memory-partial");
+    let roots = seeded(&s.0);
+    write(&crate::memory_home::db(&s.0), "not a store");
+    let report = forget(
+        &roots,
+        GONE,
+        &Graph::answering(vec![Ok(GraphOutcome::Absent)]),
+    )
+    .unwrap();
+    if cfg!(feature = "memory-prototype") {
+        assert!(
+            report.errors.iter().any(|e| e.starts_with("memory:")),
+            "{report:?}"
+        );
+        assert!(!report.complete);
+        assert!(roots.sessions.join(format!("{GONE}.{FORGETTING}")).exists());
+    } else {
+        assert!(
+            report
+                .residue
+                .iter()
+                .any(|r| r.starts_with("agent memory:")),
+            "{report:?}"
+        );
+    }
+}

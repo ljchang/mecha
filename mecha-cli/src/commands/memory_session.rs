@@ -42,6 +42,11 @@ pub enum Cmd {
     Retry { run_id: String },
     /// Withdraw a capture and its retained dependents.
     Forget { run_id: String },
+    /// Forget everything a session left: its records, what was derived
+    /// from them, and the sealed copies. `sessions forget` does this with
+    /// the rest of the session; this is for a session whose transcript is
+    /// already gone.
+    ForgetSession { session_id: String },
     /// Inspect bounded authenticated originals for host source selection.
     Sources {
         #[arg(long)]
@@ -132,6 +137,11 @@ pub async fn execute(args: Args) -> Result<()> {
             } else {
                 serde_json::to_value(memory.forget(&run_id)?)?
             }
+        }
+        Cmd::ForgetSession { session_id } => {
+            let memory = SessionMemory::open_for_recovery(&request)?;
+            let done = memory.forget_session(&session_id)?;
+            serde_json::json!({"protocol":SESSION_MEMORY_PROTOCOL,"session":session_id,"status":"forgotten","records":done.records,"files":done.files})
         }
         Cmd::Sources {
             workspace,

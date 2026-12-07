@@ -35,6 +35,63 @@ impl Memory {
     }
 }
 
+impl Memory {
+    /// Purge every record a session left, and what was derived from them.
+    ///
+    /// A session's records are found by what they say of themselves: a
+    /// source id that begins with the session's id and a colon (every host
+    /// connector names its sources so), or a transcript pointer naming the
+    /// session. The salted digest cannot be listed by session, so the
+    /// payload is what is read. Each source is suppressed first, as
+    /// [`Self::forget`] does, so a later capture of the same source is
+    /// refused. A session the store never held changes nothing: no epoch,
+    /// no rewrite of the file.
+    pub fn forget_session(&mut self, session: &str) -> Result<ForgetReport> {
+        anyhow::ensure!(!session.is_empty(), "a session has an id");
+        let prefix = format!("{session}:");
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        initialize_doomed(&tx)?;
+        tx.execute(
+            "INSERT OR IGNORE INTO doomed SELECT DISTINCT r.object_id FROM revision r \
+             JOIN object o ON o.id=r.object_id WHERE o.kind='evidence' AND (\
+             substr(json_extract(r.payload,'$.data.source.id'),1,length(?1))=?1 \
+             OR json_extract(r.payload,'$.data.transcript.session_id')=?2)",
+            [&prefix, session],
+        )?;
+        let seeded: i64 = tx.query_row("SELECT count(*) FROM doomed", [], |r| r.get(0))?;
+        if seeded == 0 {
+            let epoch: i64 = tx.query_row("SELECT security_epoch FROM meta", [], |r| r.get(0))?;
+            return Ok(ForgetReport {
+                objects: 0,
+                revisions: 0,
+                security_epoch: epoch,
+                scope: "local prototype database only",
+            });
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO suppression SELECT digest FROM source_item \
+             WHERE object_id IN (SELECT id FROM doomed)",
+            [],
+        )?;
+        let PurgeCounts { objects, revisions } = purge_seeded(&tx)?;
+        tx.execute(
+            "UPDATE meta SET security_epoch=security_epoch+1 WHERE singleton=1",
+            [],
+        )?;
+        let epoch: i64 = tx.query_row("SELECT security_epoch FROM meta", [], |r| r.get(0))?;
+        tx.commit()?;
+        self.conn.execute_batch("VACUUM;")?;
+        Ok(ForgetReport {
+            objects,
+            revisions,
+            security_epoch: epoch,
+            scope: "local prototype database only",
+        })
+    }
+}
+
 pub(super) struct PurgeCounts {
     pub(super) objects: usize,
     pub(super) revisions: usize,

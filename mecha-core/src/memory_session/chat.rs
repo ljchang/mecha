@@ -863,6 +863,82 @@ impl SessionMemory {
         self.memory()?.forget(&source)
     }
 }
+/// What forgetting a session removed from memory.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SessionForgotten {
+    /// Records purged from the store, derived ones included.
+    pub records: usize,
+    /// The authority's own files for the session: its attachment, its
+    /// turn order, and each run's or turn's begin, seal and results.
+    pub files: usize,
+}
+
+impl SessionMemory {
+    /// Forget a whole session: every record it left in the store, and every
+    /// file the authority keeps for it. A seal holds the passages it
+    /// sealed, so the files are content and not only bookkeeping.
+    ///
+    /// The session's own files are named by the digest of its id; the files
+    /// of its runs and turns are named by ids those hold. The store is
+    /// purged first: a failure there leaves the files, so a second forget
+    /// still finds every id.
+    pub fn forget_session(&self, session: &str) -> Result<SessionForgotten> {
+        self.authority.validate()?;
+        let own = authority::digest(session.as_bytes());
+        let lock = self.authority.root.join(format!("{own}.chat-lock"));
+        // Held only where the session ever attached: acquiring makes the
+        // file, and a session memory never saw should leave none behind.
+        let lease = if lock.try_exists()? {
+            Some(Lease::acquire(&self.authority, session)?)
+        } else {
+            None
+        };
+        let records = self.memory()?.forget_session(session)?.objects;
+        let mut names = Vec::new();
+        let mut ids = std::collections::BTreeSet::new();
+        for entry in std::fs::read_dir(&self.authority.root)? {
+            let name = entry?.file_name();
+            let Some(name) = name.to_str().map(str::to_owned) else {
+                continue;
+            };
+            let Some(suffix) = name.strip_prefix(&own).and_then(|s| s.strip_prefix('.')) else {
+                continue;
+            };
+            if suffix == "session" || suffix.starts_with("chat-turn-") {
+                let id = authority::read(&self.authority.root.join(&name), 128)?;
+                if let Ok(id) = String::from_utf8(id) {
+                    // `file` refuses anything that is not a run id, so a
+                    // changed pointer cannot name another file.
+                    if self.authority.file(&id, "begin").is_ok() {
+                        ids.insert(id);
+                    }
+                }
+            }
+            names.push(name);
+        }
+        for entry in std::fs::read_dir(&self.authority.root)? {
+            let name = entry?.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if name.split_once('.').is_some_and(|(id, _)| ids.contains(id)) {
+                names.push(name.to_owned());
+            }
+        }
+        names.sort();
+        names.dedup();
+        // The lock last, and after the lease on it is let go.
+        let mut files = 0;
+        for name in names.iter().filter(|n| **n != format!("{own}.chat-lock")) {
+            std::fs::remove_file(self.authority.root.join(name))?;
+            files += 1;
+        }
+        if lease.is_some() {
+            drop(lease);
+            std::fs::remove_file(&lock)?;
+            files += 1;
+        }
+        Ok(SessionForgotten { records, files })
+    }
+}
 fn retry(memory: &SessionMemory, id: &str, known: Option<&Turn>) -> ChatMemoryReport {
     let prepared = (|| -> Result<_> {
         let (mut s, revision, f) = seal(&memory.authority, id)?;

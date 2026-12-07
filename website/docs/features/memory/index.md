@@ -143,7 +143,10 @@ older consumers. Ordinary invocations without this opt-in are unchanged.
 
 `memory-session --request FILE retry RUN_ID` retries only admission of a durable
 capture; it never repeats the action or calls a model. `forget RUN_ID` withdraws
-the episode and purges its dependent memory from the selected database. Both
+the episode and purges its dependent memory from the selected database.
+`forget-session SESSION_ID` does that for everything one session left, and
+`mecha sessions forget` runs it on the home store as part of forgetting the
+session. These
 commands work without the old task directory. Deleting or editing the original
 JSONL withholds its memory, but is not a substitute for explicitly purging stored
 copies. Keep the selected key and authority for recovery. Failed partial
