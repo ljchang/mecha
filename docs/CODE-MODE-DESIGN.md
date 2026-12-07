@@ -904,6 +904,25 @@ attacker selects from their own text can be an address; that is a
   - `replay_run` answers a replayed program's host calls from the same
     record. Without it, a replay of any session that ran a program
     diverges at the first host call.
+- **Replaying one program.** `code::replay` reads the record back as one
+  row per `code` call (`replay::stored`: the source, the result the
+  transcript holds, the call's own reads in order) and runs a row again in
+  the worker (`replay::replay`) with a host that holds no registry: a call
+  is answered with the next recorded call's bytes when the tool and the
+  input are the same, and refused otherwise, so nothing live is read. The
+  verdicts are kept apart: `Reproduced`; `ReproducedToTheCut`, when the
+  transcript holds only the head of a result the loop cut; `Diverged`; and
+  `NotReplayable` with its reason (bytes missing or mismatched, a model
+  pass, the interpreter). A model pass is never sent. Two things a replay
+  cannot restore, and says: the admitted set is not on record, so
+  `replay::reach` rebuilds it from the tools the session's programs are
+  recorded calling plus the two file reads; and a call the gate refused
+  left no record, so it is refused again in other words. `mecha sessions
+  programs --replay` is the reader. Measured on 2026-12-07 over the 411
+  programs of the non-test sessions on one machine: 399 reproduced whole,
+  6 to the cut, 6 diverged, none unreplayable; all 6 were written under
+  monty 1.4 and print another error message, or no error, under 1.7, which
+  makes the replay a check on an interpreter upgrade as well.
 - **It is a feature and a lever, not just a tool.** `code` follows
   `ARCHITECTURE.md` §Features → *Adding a feature*: a `Feature` variant,
   off by default, whose `own_state` asks the predicate its registration

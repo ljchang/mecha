@@ -244,6 +244,37 @@ pub enum Args {
         json: bool,
     },
 
+    /// The `code` programs the sessions recorded: one row each, read from
+    /// the transcripts. With `--replay`, each is run again in the
+    /// interpreter with its tool calls answered from its own record and
+    /// from nothing live, and reported as reproduced, diverged, or not
+    /// replayable with the reason. Sends nothing to a model.
+    Programs {
+        /// Only this session (an id or a unique prefix).
+        id: Option<String>,
+
+        /// Only sessions of this kind.
+        #[arg(long)]
+        kind: Option<mecha_core::session::SessionKind>,
+
+        /// Count test sessions too; left out by default.
+        #[arg(long)]
+        include_tests: bool,
+
+        /// Run each program again from its record.
+        #[arg(long)]
+        replay: bool,
+
+        /// With `--replay`, print the recorded and the replayed result of
+        /// each program that diverged.
+        #[arg(long, requires = "replay")]
+        show: bool,
+
+        /// Emit JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+
     /// Take a conversation out of the web chat's list. The record is kept
     /// whole and every reader — learning, appraisal, the graph — still
     /// reads it; `unarchive` puts it back.
@@ -608,6 +639,18 @@ pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
         )?,
 
         Args::Stats { days, json } => stats(&dir, days, json)?,
+
+        Args::Programs {
+            id,
+            kind,
+            include_tests,
+            replay,
+            show,
+            json,
+        } => {
+            crate::commands::programs::execute(&dir, id, kind, include_tests, replay, show, json)
+                .await?
+        }
 
         Args::Archive { id } => {
             let id = resolve_id(&dir, &id)?;
