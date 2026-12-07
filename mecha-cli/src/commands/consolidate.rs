@@ -1,0 +1,298 @@
+//! `mecha sessions consolidate`: one round of the code library's
+//! consolidation over the programs the sessions recorded
+//! (`mecha_core::tool::library::consolidate`).
+//!
+//! This file is the two things the round asks for and where its result
+//! goes: the model (a quarantined pass on the configured provider), the
+//! check (`code::replay` against each program's own record), and the home
+//! store. A program enters the corpus only if it replays whole from its
+//! record today, so a rewrite is compared with something that still holds.
+
+use anyhow::{Context, Result};
+use async_trait::async_trait;
+use mecha_core::interpreter::Interpreter;
+use mecha_core::learning::{classify_origin, Origin};
+use mecha_core::memory_session::SessionMemory;
+use mecha_core::message::StopReason;
+use mecha_core::provider::Provider;
+use mecha_core::quarantine::QuarantinedPass;
+use mecha_core::session::{Session, SessionKind};
+use mecha_core::tool::code::replay::{self, Stored, Verdict};
+use mecha_core::tool::library::consolidate::{self, Check, Limits, Model, Program};
+use mecha_core::tool::library::fold;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+pub struct Options {
+    pub kind: Option<SessionKind>,
+    pub include_tests: bool,
+    pub include_driven: bool,
+    pub request: Option<PathBuf>,
+    pub rewrites: usize,
+    pub dry_run: bool,
+    pub json: bool,
+}
+
+struct Asked {
+    provider: Arc<dyn Provider>,
+    model: String,
+}
+
+#[async_trait]
+impl Model for Asked {
+    fn name(&self) -> &str {
+        &self.model
+    }
+    async fn ask(&self, system: &str, user: &str) -> Result<String> {
+        let request = QuarantinedPass::new(&self.model, mecha_core::provider::LOCAL_MAX_TOKENS)
+            .system(system)
+            .ask(user);
+        let response = self.provider.complete(&request, None).await?;
+        // A refusal and a cut-off reply both arrive as a success; neither
+        // is a program.
+        anyhow::ensure!(
+            response.stop_reason == StopReason::EndTurn,
+            "the model's reply ended as {:?}",
+            response.stop_reason
+        );
+        Ok(response.message.text())
+    }
+}
+
+/// One corpus program's record, and how its own replay used it.
+struct Recorded {
+    stored: Stored,
+    reach: BTreeSet<String>,
+    unused: usize,
+}
+
+struct Replayed {
+    interpreter: Arc<dyn Interpreter>,
+    programs: BTreeMap<(String, String), Recorded>,
+}
+
+#[async_trait]
+impl Check for Replayed {
+    async fn reproduces(&self, program: &Program, source: &str) -> bool {
+        let Some(recorded) = self
+            .programs
+            .get(&(program.session.clone(), program.call.clone()))
+        else {
+            return false;
+        };
+        let rewritten = Stored {
+            source: source.to_string(),
+            ..recorded.stored.clone()
+        };
+        let r = replay::replay(&rewritten, &recorded.reach, self.interpreter.clone()).await;
+        r.verdict == Verdict::Reproduced && r.unrecorded == 0 && r.unused == recorded.unused
+    }
+}
+
+pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -> Result<()> {
+    let cfg = mecha_core::config::Config::load_global()?;
+    use mecha_core::feature::{self, Feature};
+    if !feature::switched_on(&cfg, Feature::Code) {
+        anyhow::bail!(
+            "`code` is not switched on in [features], so no program is run (`{}`)",
+            feature::enable_command(&cfg, Feature::Code)
+        );
+    }
+    let home = mecha_core::work::mecha_home()?;
+    let request = match &options.request {
+        Some(path) => SessionMemory::load_request(&std::path::absolute(path)?)?,
+        None => mecha_core::memory_home::request(&home)?,
+    };
+    let memory = SessionMemory::open_for_recovery(&request)
+        .context("the store the library is kept in could not be opened")?;
+    let library = fold(memory.library_kept()?);
+    let interpreter = mecha_core::interpreter::for_runs(&cfg.sandbox, &home).await?;
+
+    // The corpus: every admitted session's programs that ran, and that
+    // replay whole from their record today.
+    let scan = mecha_core::runlog::Scan {
+        kind: options.kind,
+        include_tests: options.include_tests,
+        include_driven: options.include_driven,
+        ..Default::default()
+    };
+    let (listed, unreadable) = Session::list_counting(dir)?;
+    let mut corpus = Vec::new();
+    let mut check = Replayed {
+        interpreter: interpreter.clone(),
+        programs: BTreeMap::new(),
+    };
+    let mut host: BTreeSet<String> = BTreeSet::new();
+    let (mut seen, mut not_replayed) = (0usize, 0usize);
+    for (meta, path) in listed {
+        if !scan.admits(&meta) {
+            continue;
+        }
+        let Ok(transcript) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        if !transcript.contains(r#""name":"code""#) {
+            continue;
+        }
+        let messages = Session::messages_ever(&transcript);
+        let reads = mecha_core::tool::code::record::ever(&transcript, &meta.id);
+        let tools = super::programs::offered(&path);
+        host.extend(tools.iter().cloned());
+        let reach = replay::reach(&reads, tools.iter().map(String::as_str));
+        // The session's last recorded taint stands for all of it: a program
+        // written before outside content arrived is counted as untrusted
+        // too, which costs text and never admits any.
+        let origin = classify_origin(
+            Session::last_outcome_and_taint(&path)
+                .ok()
+                .and_then(|r| r.1),
+        );
+        for stored in replay::stored(&messages, &reads) {
+            seen += 1;
+            if stored.is_error {
+                continue;
+            }
+            let own = replay::replay(&stored, &reach, interpreter.clone()).await;
+            if own.verdict != Verdict::Reproduced || own.unrecorded != 0 {
+                not_replayed += 1;
+                continue;
+            }
+            corpus.push(Program {
+                session: meta.id.clone(),
+                call: stored.call.clone(),
+                origin,
+                source: stored.source.clone(),
+            });
+            check.programs.insert(
+                (meta.id.clone(), stored.call.clone()),
+                Recorded {
+                    stored,
+                    reach: reach.clone(),
+                    unused: own.unused,
+                },
+            );
+        }
+    }
+    let clean = corpus.iter().filter(|p| p.origin == Origin::Clean).count();
+    let sessions: BTreeSet<&str> = corpus.iter().map(|p| p.session.as_str()).collect();
+    eprintln!(
+        "{} programs recorded; {} ran and replay whole today, in {} sessions, {} of them from clean sessions",
+        seen,
+        corpus.len(),
+        sessions.len(),
+        clean
+    );
+    if unreadable > 0 {
+        eprintln!("mecha: {unreadable} session files could not be read and are not counted");
+    }
+
+    let (provider_name, provider_cfg) = cfg.provider(global.provider.as_deref())?;
+    let model = global
+        .model
+        .clone()
+        .or_else(|| provider_cfg.model.clone())
+        .context("no model is named for the provider")?;
+    let asked = Asked {
+        provider: mecha_core::provider::build(provider_cfg)?.into(),
+        model,
+    };
+    // The seats are llama-server's: a provider elsewhere holds none.
+    let _seat = match provider_cfg.kind == "local" {
+        true => super::distill::take_seat("library consolidation").await,
+        false => None,
+    };
+    eprintln!("asking {} ({provider_name})", asked.model);
+    let limits = Limits {
+        rewrites: options.rewrites,
+        ..Limits::default()
+    };
+    let round = consolidate::round(&corpus, &library, &asked, &check, &host, &limits).await?;
+
+    if !options.dry_run {
+        for shown in &round.shown {
+            memory.retain_shown(shown)?;
+        }
+        for support in &round.supports {
+            memory.retain_support(support)?;
+        }
+        for function in &round.functions {
+            memory.retain_function(function)?;
+        }
+        for name in &round.names {
+            memory.retain_name(name)?;
+        }
+        if let Some(snapshot) = &round.snapshot {
+            memory.retain_snapshot(snapshot)?;
+        }
+    }
+
+    let r = &round.report;
+    if options.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "programs_recorded": seen,
+                "programs_not_replayed": not_replayed,
+                "corpus": corpus.len(),
+                "clean": clean,
+                "shown": r.shown,
+                "proposed": r.proposed,
+                "refused": r.refused.iter().map(|(n, why)| serde_json::json!({"name": n, "why": format!("{why:?}")})).collect::<Vec<_>>(),
+                "rewrites": r.rewrites,
+                "stood": r.stood,
+                "changed": r.changed,
+                "unchecked": r.unchecked,
+                "unsupported": r.unsupported,
+                "admitted": round.functions.iter().zip(&round.names).map(|(f, n)| serde_json::json!({
+                    "id": f.id, "name": n.name, "gloss": n.gloss, "source": f.source,
+                    "support": round.supports.iter().filter(|s| s.function == f.id).count(),
+                })).collect::<Vec<_>>(),
+                "snapshot": round.snapshot,
+                "kept": !options.dry_run,
+            }))?
+        );
+        return Ok(());
+    }
+    println!(
+        "the proposer read {} programs and wrote {} helpers; {} were not tried",
+        r.shown,
+        r.proposed,
+        r.refused.len()
+    );
+    for (name, why) in &r.refused {
+        println!("  not tried: {name} ({why:?})");
+    }
+    println!(
+        "{} rewrites asked: {} call a function and reproduce, {} call one and do not, {} not checked",
+        r.rewrites, r.stood, r.changed, r.unchecked
+    );
+    for (function, name) in round.functions.iter().zip(&round.names) {
+        let supports: Vec<_> = round
+            .supports
+            .iter()
+            .filter(|s| s.function == function.id)
+            .collect();
+        let sessions: BTreeSet<&str> = supports.iter().map(|s| s.session.as_str()).collect();
+        println!(
+            "  admitted: {} ({} programs, {} sessions): {}",
+            name.name,
+            supports.len(),
+            sessions.len(),
+            name.gloss
+        );
+    }
+    for name in &r.unsupported {
+        println!("  not admitted: {name} (too few programs or sessions, or none clean)");
+    }
+    match (&round.snapshot, options.dry_run) {
+        (Some(s), false) => println!("snapshot {} written: {} functions", s.n, s.functions.len()),
+        (Some(s), true) => println!(
+            "dry run: snapshot {} would hold {} functions; nothing was kept",
+            s.n,
+            s.functions.len()
+        ),
+        (None, _) => println!("nothing admitted; the library is as it was"),
+    }
+    Ok(())
+}

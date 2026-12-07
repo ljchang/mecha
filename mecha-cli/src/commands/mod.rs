@@ -3,6 +3,8 @@ pub mod batch;
 pub mod charter;
 pub mod chat;
 pub mod config;
+#[cfg(feature = "memory-prototype")]
+pub mod consolidate;
 pub mod corrections;
 pub mod corroborate;
 pub mod diagnose;

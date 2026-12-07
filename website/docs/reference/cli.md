@@ -639,6 +639,17 @@ result), diverged, or not replayable with the reason. `--show` prints the
 recorded and the replayed result of each program that diverged. No model is
 called.
 
+`sessions consolidate` runs one round of the code library's consolidation, in a
+build with memory. A model reads programs from sessions that held no outside
+content and proposes helper functions; each stored program is then rewritten to
+call them, and a rewrite counts only if, replayed from the program's own
+record, it prints what the original printed. A helper is kept when that holds
+for two programs in two sessions. `--dry-run` reports the round and keeps
+nothing; `--rewrites N` bounds how many programs the model is asked to rewrite
+(60); `--include-driven` and `--include-tests` widen the sessions read, as for
+`programs`. What is kept goes to the memory store, where
+`mecha memory-session library` shows it. No run is offered the library yet.
+
 ## `replay`
 
 Re-run a recorded session against its recorded tool results and report where the

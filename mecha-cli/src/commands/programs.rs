@@ -41,7 +41,7 @@ fn verdict_name(v: &Verdict) -> String {
 
 /// Every tool the session's runs were offered, over all its `config`
 /// records: a resumed session's later programs ran under a later list.
-fn offered(path: &Path) -> Vec<String> {
+pub(crate) fn offered(path: &Path) -> Vec<String> {
     let mut names: Vec<String> = Session::run_configs(path)
         .unwrap_or_default()
         .into_iter()

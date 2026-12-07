@@ -244,6 +244,43 @@ pub enum Args {
         json: bool,
     },
 
+    /// One round of the code library's consolidation: a model reads programs
+    /// from clean sessions and proposes helper functions, each stored
+    /// program is rewritten to call them, and a helper is kept when the
+    /// rewrites that call it print what the originals printed, replayed
+    /// from their records, for two programs in two sessions. Kept in the
+    /// memory store; `mecha memory-session library` shows the result.
+    #[cfg(feature = "memory-prototype")]
+    Consolidate {
+        /// Only sessions of this kind.
+        #[arg(long)]
+        kind: Option<mecha_core::session::SessionKind>,
+
+        /// Read test sessions too; left out by default.
+        #[arg(long)]
+        include_tests: bool,
+
+        /// Read sessions another agent drove too; left out by default.
+        #[arg(long)]
+        include_driven: bool,
+
+        /// A memory store manifest, in place of the home store.
+        #[arg(long, value_name = "FILE")]
+        request: Option<std::path::PathBuf>,
+
+        /// The most programs the model is asked to rewrite.
+        #[arg(long, default_value_t = 60)]
+        rewrites: usize,
+
+        /// Report what the round would keep and keep nothing.
+        #[arg(long)]
+        dry_run: bool,
+
+        /// Emit JSON instead of text.
+        #[arg(long)]
+        json: bool,
+    },
+
     /// The `code` programs the sessions recorded, read from the transcripts:
     /// a row each for one session or a short list, and counts beyond that
     /// (`--json` has every row). With `--replay`, each is run again in the
@@ -645,6 +682,32 @@ pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
         )?,
 
         Args::Stats { days, json } => stats(&dir, days, json)?,
+
+        #[cfg(feature = "memory-prototype")]
+        Args::Consolidate {
+            kind,
+            include_tests,
+            include_driven,
+            request,
+            rewrites,
+            dry_run,
+            json,
+        } => {
+            crate::commands::consolidate::execute(
+                global,
+                &dir,
+                crate::commands::consolidate::Options {
+                    kind,
+                    include_tests,
+                    include_driven,
+                    request,
+                    rewrites,
+                    dry_run,
+                    json,
+                },
+            )
+            .await?
+        }
 
         Args::Programs {
             id,

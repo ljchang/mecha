@@ -14165,7 +14165,20 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   name are keyed by the session that supplied them and carry the content
   hash inside: a forget suppresses a source key for good, so a function
   keyed by its hash alone could never be kept again from another session.
-  Nothing offers the library to a run yet.
+  A function also depends on every program its proposer was shown
+  (`library::Shown`): a model that read a program may have carried any of
+  it into what it wrote. Nothing offers the library to a run yet.
+- **Consolidation asks a model and believes replay**
+  (`tool::library::consolidate::round`, `mecha sessions consolidate`). The
+  model proposes helpers from clean sessions' programs and rewrites each
+  stored program to call them; a rewrite counts only when `code::replay`
+  reproduces the original's result from the original's record, with no call
+  the record did not hold and the same calls left over. In the prototype
+  five of forty-nine rewrites changed the answer. A helper that names a
+  host function, opens a file or prints is refused before anything runs:
+  a library function that reads is not decided. The round reads Python as
+  text, with no parser; what it misreads does not reproduce and is not
+  admitted.
 - **Recall's taint is derived from what the store recorded, never asserted.**
   Everything recalled is private. A record is trusted only when a live
   capture says its bytes did not come from outside the harness
