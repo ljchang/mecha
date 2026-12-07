@@ -47,6 +47,13 @@ pub enum Cmd {
     /// the rest of the session; this is for a session whose transcript is
     /// already gone.
     ForgetSession { session_id: String },
+    /// Show the code library: each function with its name, the programs it
+    /// was checked against, how often it was offered and called, where it
+    /// stands, and whether the next run is offered it. Reads only.
+    Library,
+    /// Offer runs what the snapshot before the current one offered. Written
+    /// as a new snapshot; run again to undo.
+    LibraryRevert,
     /// Inspect bounded authenticated originals for host source selection.
     Sources {
         #[arg(long)]
@@ -142,6 +149,54 @@ pub async fn execute(args: Args) -> Result<()> {
             let memory = SessionMemory::open_for_recovery(&request)?;
             let done = memory.forget_session(&session_id)?;
             serde_json::json!({"protocol":SESSION_MEMORY_PROTOCOL,"session":session_id,"status":"forgotten","records":done.records,"files":done.files})
+        }
+        Cmd::Library => {
+            use mecha_core::tool::library::{fold, Standing};
+            let kept = SessionMemory::open_for_recovery(&request)?.library_kept()?;
+            let unreadable = kept.unreadable;
+            let library = fold(kept);
+            let offered: std::collections::BTreeSet<&str> = library
+                .on_offer()
+                .iter()
+                .map(|e| e.function.id.as_str())
+                .collect();
+            let functions: Vec<serde_json::Value> = library
+                .entries
+                .iter()
+                .map(|e| {
+                    let standing = match e.standing() {
+                        Standing::Probation => "probation".to_string(),
+                        Standing::Established => "established".to_string(),
+                        Standing::Retired(why) => format!("retired: {why:?}"),
+                    };
+                    serde_json::json!({
+                        "id": e.function.id,
+                        "name": e.name.as_ref().map(|n| &n.name),
+                        "gloss": e.name.as_ref().map(|n| &n.gloss),
+                        "source": e.function.source,
+                        "calls": e.function.calls,
+                        "from_session": e.function.session,
+                        "proposer": e.function.proposer,
+                        "support": e.support.len(),
+                        "sessions": e.sessions(),
+                        "offered": e.offered,
+                        "called": e.called,
+                        "held": e.held,
+                        "failed": e.failed,
+                        "standing": standing,
+                        "on_offer": offered.contains(e.function.id.as_str()),
+                    })
+                })
+                .collect();
+            serde_json::json!({"protocol":SESSION_MEMORY_PROTOCOL,"snapshot":library.snapshot,"functions":functions,"refused":library.refused,"unreadable":unreadable})
+        }
+        Cmd::LibraryRevert => {
+            use mecha_core::tool::library::Snapshot;
+            let memory = SessionMemory::open_for_recovery(&request)?;
+            let snapshot = Snapshot::reverting(&memory.library_kept()?.snapshots)
+                .ok_or_else(|| anyhow::anyhow!("no earlier snapshot to go back to"))?;
+            memory.retain_snapshot(&snapshot)?;
+            serde_json::json!({"protocol":SESSION_MEMORY_PROTOCOL,"status":"reverted","snapshot":snapshot})
         }
         Cmd::Sources {
             workspace,

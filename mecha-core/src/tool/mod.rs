@@ -18,6 +18,7 @@ pub mod goal_memory;
 pub mod hud;
 pub mod image_library;
 pub mod image_view;
+pub mod library;
 pub mod persona_propose;
 pub mod profile;
 pub mod propose_job;

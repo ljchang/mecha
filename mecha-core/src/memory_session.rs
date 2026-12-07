@@ -4,6 +4,7 @@ mod authority;
 pub mod chat;
 mod inline_notes;
 pub mod learning;
+mod library;
 pub(crate) mod native_writer;
 mod recall;
 pub use recall::{
@@ -397,6 +398,7 @@ impl SessionMemory {
             offer.judged = Some(passed);
             self.retain_offer(&offer)?;
         }
+        self.appraise_library_offer(session, passed)?;
         let Some(mut outcome) = self
             .episode_records()?
             .0

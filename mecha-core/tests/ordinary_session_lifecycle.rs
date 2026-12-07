@@ -276,6 +276,126 @@ fn forgetting_a_session_purges_its_records_and_its_sealed_files_and_no_others() 
     assert_eq!((never.records, never.files), (0, 0));
     assert_eq!(listed(), after);
 }
+/// The library is kept in the store and read whole by its own reader. A
+/// function's text is taken only from a clean session's support; forgetting
+/// that session takes the function and its name, and leaves the support
+/// another session gave, the same function kept from another session, and
+/// the snapshot. None of it is found by the readers beside it.
+#[test]
+fn the_library_is_kept_in_the_store_and_follows_its_sessions_forget() {
+    use mecha_core::learning::Origin;
+    use mecha_core::tool::library::{fold, function_id, Function, Name, Offer, Snapshot, Support};
+    use std::collections::BTreeSet;
+    let f = Fixture::new();
+    SessionMemory::initialize(&f.request).unwrap();
+    let mem = SessionMemory::open(&f.request, &f.workspace).unwrap();
+    let none = BTreeSet::new();
+    let source = "def tally(rows):\n    return len(rows)";
+    let id = function_id(source, &none);
+    let support = |session: &str, origin| Support {
+        session: session.into(),
+        call: "c1".into(),
+        function: id.clone(),
+        origin,
+    };
+    let function = |session: &str| {
+        Function::new(
+            source,
+            none.clone(),
+            &support(session, Origin::Clean),
+            "model",
+        )
+    };
+    // No support kept: no text is taken.
+    assert!(mem.retain_function(&function("first")).is_err());
+    // A session that held outside content supports and supplies nothing.
+    mem.retain_support(&support("outside", Origin::Untrusted))
+        .unwrap();
+    assert!(mem.retain_function(&function("outside")).is_err());
+    // An id that is not the content is refused.
+    mem.retain_support(&support("first", Origin::Clean))
+        .unwrap();
+    let mut forged = function("first");
+    forged.source.push_str(" + 1");
+    assert!(mem.retain_function(&forged).is_err());
+    let name = Name {
+        function: id.clone(),
+        name: "tally".into(),
+        gloss: "How many rows.".into(),
+    };
+    assert!(mem.retain_name(&name).is_err());
+    mem.retain_function(&function("first")).unwrap();
+    mem.retain_name(&name).unwrap();
+    mem.retain_support(&support("second", Origin::Clean))
+        .unwrap();
+    mem.retain_function(&function("second")).unwrap();
+    let snapshot = Snapshot {
+        n: 1,
+        functions: [id.clone()].into(),
+        previous: None,
+        cause: "consolidation".into(),
+    };
+    mem.retain_snapshot(&snapshot).unwrap();
+    assert!(mem.retain_snapshot(&snapshot).is_err());
+    mem.retain_library_offer(&Offer {
+        session: "run".into(),
+        snapshot: 1,
+        offered: [id.clone()].into(),
+        called: [id.clone()].into(),
+        judged: None,
+    })
+    .unwrap();
+    // Read back as kept, folded to one entry counted once.
+    let library = fold(mem.library_kept().unwrap());
+    assert_eq!((library.entries.len(), library.refused), (1, 0));
+    let entry = &library.entries[0];
+    assert_eq!(entry.function, function("first"));
+    assert_eq!(entry.name.as_ref(), Some(&name));
+    assert_eq!((entry.support.len(), entry.sessions()), (3, 3));
+    assert_eq!(
+        (entry.offered, entry.called, entry.held, entry.failed),
+        (1, 1, 1, 0)
+    );
+    assert_eq!(library.on_offer().len(), 1);
+    // A grade reaches the offer.
+    mem.appraise_episode("run", false).unwrap();
+    let graded = fold(mem.library_kept().unwrap());
+    assert_eq!((graded.entries[0].held, graded.entries[0].failed), (0, 1));
+    // The readers beside it see none of it.
+    assert!(mem.episodes().unwrap().0.is_empty());
+    let concepts = mem.concepts_kept().unwrap();
+    assert!(concepts.patterns.is_empty() && concepts.offers.is_empty() && concepts.unreadable == 0);
+    // Forgetting the session that supplied the text: its support, its
+    // function record and the name written for it go; the rest stays, and
+    // the same function stands on the second session's record, unnamed.
+    drop(mem);
+    let recovery = SessionMemory::open_for_recovery(&f.request).unwrap();
+    assert_eq!(recovery.forget_session("first").unwrap().records, 3);
+    let kept = recovery.library_kept().unwrap();
+    assert_eq!(
+        (kept.supports.len(), kept.functions.len(), kept.names.len()),
+        (2, 1, 0)
+    );
+    assert_eq!(
+        (kept.offers.len(), kept.snapshots.len(), kept.unreadable),
+        (1, 1, 0)
+    );
+    let library = fold(kept);
+    assert_eq!(library.entries[0].function, function("second"));
+    assert_eq!(library.entries[0].name, None);
+    // It can be named again, and the forgotten record cannot come back.
+    recovery.retain_name(&name).unwrap();
+    assert!(recovery
+        .retain_support(&support("first", Origin::Clean))
+        .is_err());
+    // Forgetting the last session that supplied it leaves supports and
+    // counts with no function: nothing is on offer.
+    assert_eq!(recovery.forget_session("second").unwrap().records, 3);
+    let library = fold(recovery.library_kept().unwrap());
+    assert!(library.entries.is_empty() && library.on_offer().is_empty());
+    assert_eq!(library.snapshot, Some(snapshot));
+}
+
 #[test]
 fn patterns_and_offers_are_kept_apart_and_a_grade_revises_both() {
     use mecha_core::tool::concepts::{fold, Kind, Offer, Pattern, ToolShape};

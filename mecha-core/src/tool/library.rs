@@ -1,0 +1,640 @@
+//! The code library: functions taken from programs earlier runs wrote, and
+//! the record each is counted against (`COMPOSITIONAL-LEARNING-DESIGN.md`
+//! §3.6).
+//!
+//! This module is the records and the fold over them, and nothing that
+//! runs: no model, no interpreter, no store. Where the records are kept is
+//! the caller's (`SessionMemory::library_kept`), as it is for
+//! `tool::concepts`.
+//!
+//! - **A function is named by its content.** [`function_id`] hashes the
+//!   source and the ids of the library functions it calls. A changed
+//!   function is another function; nothing that was checked against the
+//!   old one is checked against the new one by sharing a name.
+//! - **Text comes from clean sessions only.** A [`Function`] names the
+//!   [`Support`] whose session supplied its text, and [`fold`] drops a
+//!   function whose named support is missing or is not
+//!   [`Origin::Clean`](crate::learning::Origin). A session that is not
+//!   clean counts as support and supplies no text.
+//! - **Counts are folded, never stored.** Offered, called, held and failed
+//!   are read off the [`Offer`] records every time; an entry holds none.
+//! - **What runs are offered is a snapshot.** A consolidation writes a new
+//!   [`Snapshot`] and edits none; going back is a new snapshot that holds an
+//!   earlier one's set ([`Snapshot::reverting`]).
+
+use crate::learning::Origin;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
+
+/// A function's id: the sha256 of its source, with trailing space and
+/// outer blank lines removed, and of the ids it calls, in order.
+pub fn function_id(source: &str, calls: &BTreeSet<String>) -> String {
+    let mut hash = Sha256::new();
+    hash.update(normalised(source).as_bytes());
+    for call in calls {
+        hash.update([0]);
+        hash.update(call.as_bytes());
+    }
+    hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn normalised(source: &str) -> String {
+    let lines: Vec<&str> = source.lines().map(str::trim_end).collect();
+    let first = lines.iter().position(|l| !l.is_empty()).unwrap_or(0);
+    let last = lines
+        .iter()
+        .rposition(|l| !l.is_empty())
+        .map_or(0, |i| i + 1);
+    lines[first..last.max(first)].join("\n")
+}
+
+/// A stored program a function's rewrite was checked against: the rewrite
+/// that calls the function printed what the original printed, on replay.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Support {
+    pub session: String,
+    /// The `tool_use` id of the `code` call.
+    pub call: String,
+    pub function: String,
+    /// The session's recorded taint, unknown as untrusted
+    /// (`learning::classify_origin`).
+    pub origin: Origin,
+}
+
+impl Support {
+    pub fn source_id(&self) -> String {
+        format!("{}:{}:{}", self.session, self.call, self.function)
+    }
+}
+
+/// A definition. Written once; its id is its content.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Function {
+    pub id: String,
+    pub source: String,
+    /// The ids of the library functions it calls.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub calls: BTreeSet<String>,
+    /// The session and the call whose program supplied the text.
+    pub session: String,
+    pub call: String,
+    /// What proposed it: a model's name, or a compressor's.
+    pub proposer: String,
+}
+
+impl Function {
+    /// A definition with its id computed from what it holds.
+    pub fn new(
+        source: impl Into<String>,
+        calls: BTreeSet<String>,
+        support: &Support,
+        proposer: impl Into<String>,
+    ) -> Self {
+        let source = source.into();
+        Function {
+            id: function_id(&source, &calls),
+            source,
+            calls,
+            session: support.session.clone(),
+            call: support.call.clone(),
+            proposer: proposer.into(),
+        }
+    }
+
+    /// Begins with the session, so forgetting the session takes the text
+    /// it supplied, and the same text from another session is another
+    /// record that stays.
+    pub fn source_id(&self) -> String {
+        format!("{}:{}:function:{}", self.session, self.call, self.id)
+    }
+
+    /// The source id of the support that supplied the text.
+    pub fn support_id(&self) -> String {
+        format!("{}:{}:{}", self.session, self.call, self.id)
+    }
+}
+
+/// What a function is called and what it is for. Apart from the
+/// definition, so that a rename changes no id.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Name {
+    pub function: String,
+    pub name: String,
+    pub gloss: String,
+}
+
+impl Name {
+    /// Named after the function record it was written for, so it is
+    /// forgotten with that record's session and the same function kept
+    /// from another session can be named again.
+    pub fn source_id(&self, of: &Function) -> String {
+        format!("{}:name", of.source_id())
+    }
+}
+
+/// A run that was offered functions, and what it then did: the record a
+/// function is counted against.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Offer {
+    pub session: String,
+    /// The snapshot the run carried.
+    pub snapshot: u64,
+    pub offered: BTreeSet<String>,
+    /// The offered functions its programs called.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub called: BTreeSet<String>,
+    /// How the run's task was judged, once someone has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub judged: Option<bool>,
+}
+
+impl Offer {
+    pub fn source_id(&self) -> String {
+        format!("{}:library-offer", self.session)
+    }
+}
+
+/// The set of functions runs are offered, from when it was written until
+/// the next.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Snapshot {
+    pub n: u64,
+    pub functions: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous: Option<u64>,
+    /// What made it: a consolidation, a retirement, a revert.
+    pub cause: String,
+}
+
+impl Snapshot {
+    pub fn source_id(&self) -> String {
+        format!("snapshot-{}", self.n)
+    }
+
+    /// The snapshot that undoes `latest`: the set of the one before it,
+    /// under the next number. `None` when there is nothing to go back to.
+    pub fn reverting(all: &[Snapshot]) -> Option<Snapshot> {
+        let latest = all.iter().max_by_key(|s| s.n)?;
+        let before = all.iter().find(|s| Some(s.n) == latest.previous)?;
+        Some(Snapshot {
+            n: latest.n + 1,
+            functions: before.functions.clone(),
+            previous: Some(latest.n),
+            cause: format!("revert of snapshot {} to snapshot {}", latest.n, before.n),
+        })
+    }
+}
+
+/// What the store holds for the library, each kind oldest first, and how
+/// many records could not be read.
+#[derive(Debug, Clone, Default)]
+pub struct Kept {
+    pub supports: Vec<Support>,
+    pub functions: Vec<Function>,
+    pub names: Vec<Name>,
+    pub offers: Vec<Offer>,
+    pub snapshots: Vec<Snapshot>,
+    pub unreadable: usize,
+}
+
+/// Where a function stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Standing {
+    /// Admitted and not yet borne out: offered, and retired by one failure.
+    Probation,
+    /// Borne out [`ESTABLISHED_AFTER`] times.
+    Established,
+    /// Not offered again, and why.
+    Retired(Retired),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Retired {
+    /// Offered [`UNUSED_AFTER`] times and never called.
+    NeverCalled,
+    /// On probation, called in a run judged to have failed before it held.
+    FailedOnProbation,
+    /// Called at least [`JUDGED_AFTER`] times, and more often in runs
+    /// judged to have failed than not.
+    MostlyFailed,
+}
+
+/// A function offered to this many runs and called by none is not offered
+/// to another.
+pub const UNUSED_AFTER: usize = 5;
+/// A function is established once it has been called in this many runs
+/// not judged to have failed.
+pub const ESTABLISHED_AFTER: usize = 2;
+/// An established function is weighed by its failures once it has been
+/// called this many times.
+pub const JUDGED_AFTER: usize = 3;
+
+/// One function with everything counted against it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    pub function: Function,
+    pub name: Option<Name>,
+    /// The programs its rewrite was checked against, oldest first. Never
+    /// empty: the first is the one that supplied the text.
+    pub support: Vec<Support>,
+    /// Runs that were offered it.
+    pub offered: usize,
+    /// Of those, the runs whose programs called it.
+    pub called: usize,
+    /// Of those, the runs not judged to have failed.
+    pub held: usize,
+    /// And the runs judged to have failed.
+    pub failed: usize,
+}
+
+impl Entry {
+    pub fn standing(&self) -> Standing {
+        if self.called == 0 {
+            return if self.offered >= UNUSED_AFTER {
+                Standing::Retired(Retired::NeverCalled)
+            } else {
+                Standing::Probation
+            };
+        }
+        if self.held < ESTABLISHED_AFTER {
+            return if self.failed > 0 {
+                Standing::Retired(Retired::FailedOnProbation)
+            } else {
+                Standing::Probation
+            };
+        }
+        if self.called >= JUDGED_AFTER && self.failed > self.held {
+            return Standing::Retired(Retired::MostlyFailed);
+        }
+        Standing::Established
+    }
+
+    /// Distinct sessions among the supporting programs.
+    pub fn sessions(&self) -> usize {
+        self.support
+            .iter()
+            .map(|s| s.session.as_str())
+            .collect::<BTreeSet<_>>()
+            .len()
+    }
+}
+
+/// The library as it stands.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Library {
+    /// Every admissible function, in the order first kept.
+    pub entries: Vec<Entry>,
+    /// The newest snapshot, if one was ever written.
+    pub snapshot: Option<Snapshot>,
+    /// Function records dropped: no clean support supplied their text, or
+    /// their id is not the hash of what they hold.
+    pub refused: usize,
+}
+
+impl Library {
+    /// What the next run is offered: the newest snapshot's functions that
+    /// are still held, whose callees are all on offer too, and that are
+    /// not retired.
+    pub fn on_offer(&self) -> Vec<&Entry> {
+        let Some(snapshot) = &self.snapshot else {
+            return Vec::new();
+        };
+        let mut live: BTreeSet<&str> = self
+            .entries
+            .iter()
+            .filter(|e| {
+                snapshot.functions.contains(&e.function.id)
+                    && !matches!(e.standing(), Standing::Retired(_))
+            })
+            .map(|e| e.function.id.as_str())
+            .collect();
+        // A function whose callee is gone cannot run; dropping it may
+        // strand another, so repeat until nothing changes.
+        loop {
+            let stranded: Vec<&str> = self
+                .entries
+                .iter()
+                .filter(|e| live.contains(e.function.id.as_str()))
+                .filter(|e| e.function.calls.iter().any(|c| !live.contains(c.as_str())))
+                .map(|e| e.function.id.as_str())
+                .collect();
+            if stranded.is_empty() {
+                break;
+            }
+            for id in stranded {
+                live.remove(id);
+            }
+        }
+        self.entries
+            .iter()
+            .filter(|e| live.contains(e.function.id.as_str()))
+            .collect()
+    }
+}
+
+/// Records in the order they were kept, to the library. The same function
+/// kept from two sessions is one entry, the earliest admissible record
+/// standing for it; a session's latest offer is the one that counts.
+pub fn fold(kept: Kept) -> Library {
+    let mut library = Library {
+        snapshot: kept.snapshots.iter().max_by_key(|s| s.n).cloned(),
+        ..Library::default()
+    };
+    for function in kept.functions {
+        let supplied = kept
+            .supports
+            .iter()
+            .any(|s| s.source_id() == function.support_id() && s.origin == Origin::Clean);
+        if !supplied || function.id != function_id(&function.source, &function.calls) {
+            library.refused += 1;
+            continue;
+        }
+        if library.entries.iter().any(|e| e.function.id == function.id) {
+            continue;
+        }
+        let support: Vec<Support> = kept
+            .supports
+            .iter()
+            .filter(|s| s.function == function.id)
+            .cloned()
+            .collect();
+        let name = kept
+            .names
+            .iter()
+            .rev()
+            .find(|n| n.function == function.id)
+            .cloned();
+        library.entries.push(Entry {
+            function,
+            name,
+            support,
+            offered: 0,
+            called: 0,
+            held: 0,
+            failed: 0,
+        });
+    }
+    let mut latest: Vec<Offer> = Vec::new();
+    for offer in kept.offers {
+        match latest.iter_mut().find(|o| o.session == offer.session) {
+            Some(known) => *known = offer,
+            None => latest.push(offer),
+        }
+    }
+    for entry in &mut library.entries {
+        let id = &entry.function.id;
+        for offer in latest.iter().filter(|o| o.offered.contains(id)) {
+            entry.offered += 1;
+            if offer.called.contains(id) {
+                entry.called += 1;
+                if offer.judged == Some(false) {
+                    entry.failed += 1;
+                } else {
+                    entry.held += 1;
+                }
+            }
+        }
+    }
+    library
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn support(session: &str, function: &str, origin: Origin) -> Support {
+        Support {
+            session: session.into(),
+            call: "c1".into(),
+            function: function.into(),
+            origin,
+        }
+    }
+
+    /// A function with its clean support, as a consolidation keeps them.
+    fn admitted(session: &str, source: &str, calls: &[&str]) -> (Support, Function) {
+        let calls: BTreeSet<String> = calls.iter().map(|c| c.to_string()).collect();
+        let id = function_id(source, &calls);
+        let s = support(session, &id, Origin::Clean);
+        let f = Function::new(source, calls, &s, "model");
+        (s, f)
+    }
+
+    fn offer(session: &str, offered: &[&str], called: &[&str], judged: Option<bool>) -> Offer {
+        Offer {
+            session: session.into(),
+            snapshot: 1,
+            offered: offered.iter().map(|s| s.to_string()).collect(),
+            called: called.iter().map(|s| s.to_string()).collect(),
+            judged,
+        }
+    }
+
+    fn snapshot(n: u64, functions: &[&str], previous: Option<u64>) -> Snapshot {
+        Snapshot {
+            n,
+            functions: functions.iter().map(|s| s.to_string()).collect(),
+            previous,
+            cause: "consolidation".into(),
+        }
+    }
+
+    #[test]
+    fn an_id_is_the_content_and_ignores_only_outer_space() {
+        let none = BTreeSet::new();
+        let a = function_id("def f(x):\n    return x\n", &none);
+        assert_eq!(
+            a,
+            function_id("\n\ndef f(x):   \n    return x\n\n\n", &none)
+        );
+        assert_ne!(a, function_id("def f(x):\n   return x\n", &none));
+        assert_ne!(
+            a,
+            function_id("def f(x):\n    return x\n", &["g".to_string()].into())
+        );
+        assert_eq!(a.len(), 64);
+    }
+
+    /// Text is taken only from a clean session: a function whose named
+    /// support is untrusted, absent, or belongs to another function is
+    /// refused, and so is one whose id is not its content. An untrusted
+    /// session still counts as support for a function a clean one supplied.
+    #[test]
+    fn only_a_clean_support_supplies_text() {
+        let (clean, good) = admitted("s1", "def f(): return 1", &[]);
+        let (mut tainted, from_tainted) = admitted("s2", "def g(): return 2", &[]);
+        tainted.origin = Origin::Untrusted;
+        let (_, orphan) = admitted("s3", "def h(): return 3", &[]);
+        let (forged_support, mut forged) = admitted("s4", "def k(): return 4", &[]);
+        forged.source = "def k(): return 5".into();
+        let also = support("s5", &good.id, Origin::Untrusted);
+        let library = fold(Kept {
+            supports: vec![clean, tainted, forged_support, also],
+            functions: vec![good.clone(), from_tainted, orphan, forged],
+            ..Kept::default()
+        });
+        assert_eq!(library.refused, 3);
+        assert_eq!(library.entries.len(), 1);
+        assert_eq!(library.entries[0].function, good);
+        assert_eq!(library.entries[0].support.len(), 2);
+        assert_eq!(library.entries[0].sessions(), 2);
+    }
+
+    /// The same text from two sessions is one entry, and the entry stays
+    /// when only the second record is left.
+    #[test]
+    fn one_function_kept_from_two_sessions_is_one_entry() {
+        let (s1, f1) = admitted("s1", "def f(): return 1", &[]);
+        let (s2, f2) = admitted("s2", "def f(): return 1", &[]);
+        assert_eq!(f1.id, f2.id);
+        assert_ne!(f1.source_id(), f2.source_id());
+        let both = fold(Kept {
+            supports: vec![s1, s2.clone()],
+            functions: vec![f1.clone(), f2.clone()],
+            ..Kept::default()
+        });
+        assert_eq!((both.entries.len(), both.refused), (1, 0));
+        assert_eq!(both.entries[0].function, f1);
+        let second = fold(Kept {
+            supports: vec![s2],
+            functions: vec![f2.clone()],
+            ..Kept::default()
+        });
+        assert_eq!(second.entries[0].function, f2);
+    }
+
+    #[test]
+    fn counts_are_read_off_each_sessions_latest_offer() {
+        let (s, f) = admitted("s1", "def f(): return 1", &[]);
+        let id = f.id.clone();
+        let library = fold(Kept {
+            supports: vec![s],
+            functions: vec![f],
+            offers: vec![
+                offer("r1", &[&id], &[&id], None),
+                offer("r2", &[&id], &[], None),
+                offer("r3", &[&id], &[&id], None),
+                // Graded later: the revision replaces the first record.
+                offer("r3", &[&id], &[&id], Some(false)),
+                offer("r4", &["other"], &["other"], None),
+            ],
+            ..Kept::default()
+        });
+        let e = &library.entries[0];
+        assert_eq!((e.offered, e.called, e.held, e.failed), (3, 2, 1, 1));
+    }
+
+    #[test]
+    fn standing_follows_the_counts() {
+        let (s, f) = admitted("s1", "def f(): return 1", &[]);
+        let entry = |offered, called, held, failed| Entry {
+            function: f.clone(),
+            name: None,
+            support: vec![s.clone()],
+            offered,
+            called,
+            held,
+            failed,
+        };
+        assert_eq!(entry(0, 0, 0, 0).standing(), Standing::Probation);
+        assert_eq!(
+            entry(UNUSED_AFTER - 1, 0, 0, 0).standing(),
+            Standing::Probation
+        );
+        assert_eq!(
+            entry(UNUSED_AFTER, 0, 0, 0).standing(),
+            Standing::Retired(Retired::NeverCalled)
+        );
+        assert_eq!(entry(3, 1, 1, 0).standing(), Standing::Probation);
+        assert_eq!(
+            entry(3, 2, 1, 1).standing(),
+            Standing::Retired(Retired::FailedOnProbation)
+        );
+        assert_eq!(entry(3, 2, 2, 0).standing(), Standing::Established);
+        // Established, a failure is weighed and does not retire by itself.
+        assert_eq!(entry(4, 3, 2, 1).standing(), Standing::Established);
+        assert_eq!(
+            entry(9, 5, 2, 3).standing(),
+            Standing::Retired(Retired::MostlyFailed)
+        );
+    }
+
+    /// A run is offered the newest snapshot's functions that are held and
+    /// not retired, and none whose callee is not on offer with it.
+    #[test]
+    fn a_run_is_offered_the_snapshot_less_what_cannot_run() {
+        let (s1, base) = admitted("s1", "def base(): return 1", &[]);
+        let (s2, mid) = admitted("s2", "def mid(): return base()", &[&base.id]);
+        let (s3, top) = admitted("s3", "def top(): return mid()", &[&mid.id]);
+        let (s4, alone) = admitted("s4", "def alone(): return 0", &[]);
+        let (s5, unlisted) = admitted("s5", "def unlisted(): return 9", &[]);
+        let ids = [&base.id, &mid.id, &top.id, &alone.id].map(|s| s.as_str());
+        let kept = |offers: Vec<Offer>| Kept {
+            supports: vec![s1.clone(), s2.clone(), s3.clone(), s4.clone(), s5.clone()],
+            functions: vec![
+                base.clone(),
+                mid.clone(),
+                top.clone(),
+                alone.clone(),
+                unlisted.clone(),
+            ],
+            offers,
+            snapshots: vec![
+                snapshot(1, &[&unlisted.id], None),
+                snapshot(2, &[ids[0], ids[1], ids[2], ids[3], "forgotten"], Some(1)),
+            ],
+            ..Kept::default()
+        };
+        let names = |library: &Library| -> Vec<String> {
+            library
+                .on_offer()
+                .iter()
+                .map(|e| e.function.id.clone())
+                .collect()
+        };
+        let whole = fold(kept(vec![]));
+        assert_eq!(names(&whole), ids.map(String::from).to_vec());
+        // `base` fails on probation: it is retired, and what calls it, and
+        // what calls that, go with it.
+        let retired = fold(kept(vec![offer("r1", &[ids[0]], &[ids[0]], Some(false))]));
+        assert_eq!(names(&retired), vec![alone.id.clone()]);
+        // No snapshot, nothing offered.
+        let mut none = kept(vec![]);
+        none.snapshots.clear();
+        assert!(fold(none).on_offer().is_empty());
+    }
+
+    #[test]
+    fn a_revert_is_a_new_snapshot_holding_the_earlier_set() {
+        assert_eq!(Snapshot::reverting(&[]), None);
+        assert_eq!(Snapshot::reverting(&[snapshot(1, &["a"], None)]), None);
+        let all = [snapshot(1, &["a"], None), snapshot(2, &["a", "b"], Some(1))];
+        let back = Snapshot::reverting(&all).unwrap();
+        assert_eq!((back.n, back.previous), (3, Some(2)));
+        assert_eq!(back.functions, all[0].functions);
+        // Reverting the revert returns to what it undid.
+        let all = [all[0].clone(), all[1].clone(), back];
+        assert_eq!(
+            Snapshot::reverting(&all).unwrap().functions,
+            all[1].functions
+        );
+    }
+
+    #[test]
+    fn a_names_latest_record_stands() {
+        let (s, f) = admitted("s1", "def f(): return 1", &[]);
+        let name = |name: &str| Name {
+            function: f.id.clone(),
+            name: name.into(),
+            gloss: "one".into(),
+        };
+        let library = fold(Kept {
+            supports: vec![s],
+            functions: vec![f.clone()],
+            names: vec![name("first"), name("second")],
+            ..Kept::default()
+        });
+        assert_eq!(library.entries[0].name, Some(name("second")));
+    }
+}

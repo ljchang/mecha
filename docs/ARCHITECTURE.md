@@ -14153,6 +14153,19 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   the transcript, never an empty answer; a build without memory cannot
   open the store and names it in the residue. Before 2026-12-07 the walk
   did not ask the store at all and did not say so.
+- **The code library is kept in the home store and read by no one else**
+  (`tool::library`, `SessionMemory::library_kept`). Five kinds of evidence
+  record under connectors that begin `memory::HIDDEN_FROM_RECALL`, which
+  search and recall leave out in their SQL: a function reaches a run through
+  the library's reader and its replay check, never as recalled evidence,
+  which would hand code over as untrusted text and arm the interlock on
+  every run that carried it. A function's text is taken only from a support
+  whose session was clean (`retain_function` refuses otherwise, and
+  `library::fold` drops one that got in some other way). A function and a
+  name are keyed by the session that supplied them and carry the content
+  hash inside: a forget suppresses a source key for good, so a function
+  keyed by its hash alone could never be kept again from another session.
+  Nothing offers the library to a run yet.
 - **Recall's taint is derived from what the store recorded, never asserted.**
   Everything recalled is private. A record is trusted only when a live
   capture says its bytes did not come from outside the harness

@@ -141,6 +141,8 @@ mecha memory-session init
 mecha memory-session retry RUN_ID
 mecha memory-session forget RUN_ID
 mecha memory-session forget-session SESSION_ID
+mecha memory-session library
+mecha memory-session library-revert
 mecha memory-session --request FILE init
 mecha memory-session --request FILE retry RUN_ID
 mecha memory-session --request FILE forget RUN_ID
@@ -154,7 +156,10 @@ read, and `mecha features` reads `memory` from those three files. Keep a copy
 of the key somewhere else: a store whose key is lost cannot be opened. `retry`
 admits an already sealed capture after current source checks, and `forget`
 withdraws an episode and purges dependent memory in
-the selected store. These commands print JSON and execute no provider or tool.
+the selected store. `library` shows the functions kept from earlier programs, with what each was
+checked against and how often it was offered and called; `library-revert`
+goes back to the set offered before the last change. No run is offered the
+library yet. These commands print JSON and execute no provider or tool.
 They do not require the original task directory and do not discover other stores.
 See [the home store](/docs/features/memory#the-home-store-and-the-memory-switch)
 for the `memory` switch, and
