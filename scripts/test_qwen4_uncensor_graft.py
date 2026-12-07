@@ -120,7 +120,7 @@ class World:
 
     def __init__(self, d, seed=0, base_from_edited=False, ckpt_in_gguf_layout=False, arch="qwen4exp",
                  base_quantize=fake_quantize, extra_edited=(), base_seed=None, off_basis_noise=0.0,
-                 imatrix_entries=True, nan_in=None):
+                 imatrix_entries=True, nan_in=None, zero_expert_in=None):
         rng = np.random.default_rng(seed)
         self.d = Path(d)
         self.orig, self.edited, self.edit = {}, {}, {}
@@ -128,6 +128,8 @@ class World:
         for n in LAYERS:
             for kind in kinds_of(n):
                 w = bf16_exact(rng.standard_normal(hf_shape(kind)).astype(np.float32) * 0.1)
+                if (n, kind) == zero_expert_in:
+                    w[0] = 0  # an all-zero expert, in the base and the checkpoint alike
                 self.orig[(n, kind)] = w
                 if (n, kind) in edited_set:
                     B = np.linalg.qr(rng.standard_normal((H, 2)))[0].astype(np.float32)
@@ -136,6 +138,8 @@ class World:
                     if off_basis_noise:
                         noise = rng.standard_normal(we.shape).astype(np.float32) * 0.1 * off_basis_noise
                         we = we + noise - np.einsum("ok,kp,epi->eoi", B, B.T, noise)
+                    if (n, kind) == zero_expert_in:
+                        we[1] = w3[1]  # and another expert carrying none of the edit
                     self.edited[(n, kind)] = bf16_exact(we.reshape(w.shape))
                     self.edit[hf_name(n, kind)] = (B, S)
         # the checkpoint: one shard, index, edit file
@@ -292,6 +296,15 @@ class Graft(unittest.TestCase):
             w.run()
         self.assertFalse(w.out.exists())
         self.assertFalse(Path(str(w.out) + ".partial").exists())
+
+    def test_a_non_finite_reading_is_refused(self):
+        # An all-zero expert makes its per-matrix ratio and off-basis reading 0/0. NaN compares
+        # false against every bound, so it would hide another expert that carries no edit.
+        n = sorted(n for n in EDITED if "mlp.experts.down_proj" in kinds_of(n))[0]
+        w = self.world(zero_expert_in=(n, "mlp.experts.down_proj"))
+        with self.assertRaisesRegex(G.Refused, "non-finite reading"):
+            w.run()
+        self.assertFalse(w.out.exists())
 
     def test_another_architecture_is_refused(self):
         with self.assertRaisesRegex(G.Refused, "not qwen4exp"):

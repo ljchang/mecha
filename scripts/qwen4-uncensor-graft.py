@@ -461,6 +461,11 @@ def _write(tmp, edits, load, quantize, rng, log):
             if B.shape[0] != w3.shape[1]:
                 raise Refused(f"{ck}: basis on {B.shape[0]} rows, the tensor has {w3.shape[1]}")
             ratio, rand, off = check_edit(w3, base_matrix(t, w3.shape), B, s, rng)
+            if not all(np.isfinite(x) for x in (ratio, rand, off)):
+                # NaN reads false against every bound below: a non-finite or all-zero matrix in
+                # the base (0/0 per matrix) would be written unchecked (review of #956).
+                raise Refused(f"{gn}: ratio {ratio}, random basis {rand}, off-basis {off}: a non-finite reading, "
+                              "from a non-finite or all-zero matrix in BASE or the checkpoint")
             if abs(ratio - 1) < RATIO_TOL:
                 raise Refused(f"{gn}: already equal to the checkpoint on the edit's basis (ratio {ratio:+.3f}): "
                               "BASE already carries the edit, or the checkpoint does not")

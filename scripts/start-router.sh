@@ -485,9 +485,10 @@ if [ -n "$S" ] && MP=$(hub_mmproj "$R"); then
     if [ -s "$G" ] && [ -s "$G2" ]; then
       qwen4 qwen4-35b-a3b-uncensored "$G" "$MP" "${S}${QD}"
     elif [ -s "$G" ]; then
-      # Part 2 is a link to the base's blob, so a cache prune that took the blob leaves part 1
-      # whole and part 2 dangling: say so, or the twin just vanishes from the router unexplained.
-      warn "skipping qwen4-35b-a3b-uncensored: its graft's part 2 ($G2) is missing or links to a pruned blob; rebuild it (part 1 is kept): uv run '$QWEN4_GRAFT_SCRIPT' '${S}${QW}' <unsloth's imatrix_unsloth.gguf_file at $QWEN4_IMATRIX_REV> '$G'"
+      # hub_all found the base's part 2, and the graft's name carries its blob, so the file
+      # part 2 linked at build time is still here: the link alone was lost, and re-linking
+      # restores exactly what the build left (graft()'s last step), with no rebuild.
+      warn "skipping qwen4-35b-a3b-uncensored: its graft's part 2 ($G2) is missing or dangling; restore it: ln -sfn '$(readlink -f "${S}${QW2}")' '$G2'"
     else
       warn "skipping qwen4-35b-a3b-uncensored: no graft at $G; to build it (fetches about 14 GB into .qwen4-uncensor-stage beside it, removable once built): hf download unsloth/Qwen4-35B-A3B-GGUF imatrix_unsloth.gguf_file --revision $QWEN4_IMATRIX_REV, then mkdir -p '$(dirname "$G")' && uv run '$QWEN4_GRAFT_SCRIPT' '${S}${QW}' <that file> '$G'"
     fi
