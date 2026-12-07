@@ -107,7 +107,13 @@ pub async fn execute(
             continue;
         }
         let messages = Session::messages_ever(&transcript);
-        let reads = mecha_core::tool::code::record::ever(&transcript, &meta.id);
+        // The bytes are read, and checked against their hashes, only for a
+        // replay: the list needs the calls alone.
+        let reads = if do_replay {
+            mecha_core::tool::code::record::ever(&transcript, &meta.id)
+        } else {
+            Session::programs_ever(&transcript)
+        };
         let programs = replay::stored(&messages, &reads);
         if programs.is_empty() {
             continue;
@@ -143,7 +149,15 @@ pub async fn execute(
     }
 
     if json {
-        println!("{}", serde_json::to_string_pretty(&rows)?);
+        // An object, as `stats --json` is: a reader of this mode must see a
+        // session that could not be read, which is not zero programs.
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "rows": rows,
+                "sessions_unreadable": unreadable,
+            }))?
+        );
         return Ok(());
     }
     let listed_rows = id.is_some() || rows.len() <= ROWS_SHOWN;
@@ -178,7 +192,7 @@ pub async fn execute(
         rows.iter().filter(|r| r.reads > 0).count()
     );
     if unreadable > 0 {
-        println!("{unreadable} session files could not be read and are not counted");
+        eprintln!("mecha: {unreadable} session files could not be read and are not counted");
     }
     if do_replay {
         // Per kind, so a rate is never read across surfaces that differ.

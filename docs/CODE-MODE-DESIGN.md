@@ -901,9 +901,9 @@ attacker selects from their own text can be an address; that is a
     "what this draft answers" view may open them is ruling R9. That view
     is read by a person, but any model pass over a draft that reads the
     same join (a forecast, a title) would inherit the prose.
-  - `replay_run` answers a replayed program's host calls from the same
-    record. Without it, a replay of any session that ran a program
-    diverges at the first host call.
+  - `replay_run` answers a replayed session's whole `code` call from the
+    transcript, so a program is not run again there; running one from this
+    record is the next bullet's.
 - **Replaying one program.** `code::replay` reads the record back as one
   row per `code` call (`replay::stored`: the source, the result the
   transcript holds, the call's own reads in order) and runs a row again in
@@ -911,9 +911,9 @@ attacker selects from their own text can be an address; that is a
   is answered with the next recorded call's bytes when the tool and the
   input are the same, and refused otherwise, so nothing live is read. The
   verdicts are kept apart: `Reproduced`; `ReproducedToTheCut`, when the
-  transcript holds only the head of a result the loop cut; `Diverged`; and
-  `NotReplayable` with its reason (bytes missing or mismatched, a model
-  pass, the interpreter). A model pass is never sent. Two things a replay
+  transcript holds only part of a result the original budget cut or
+  trimmed; `Diverged`; and `NotReplayable` with its reason (bytes missing
+  or mismatched, a model pass, the interpreter, a call the gate refused). A model pass is never sent. Two things a replay
   cannot restore, and says: the admitted set is not on record, so
   `replay::reach` rebuilds it from the tools the session's programs are
   recorded calling plus the two file reads; and a call the gate refused

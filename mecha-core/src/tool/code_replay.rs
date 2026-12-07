@@ -130,6 +130,9 @@ pub enum Why {
     ModelPass,
     /// The interpreter could not run it at all.
     Interpreter,
+    /// The recorded result is the gate's refusal of the `code` call: no
+    /// program ran, so there is nothing to run again.
+    NeverRan,
 }
 
 impl Why {
@@ -139,6 +142,7 @@ impl Why {
             Why::BytesMismatched => "bytes-mismatched",
             Why::ModelPass => "model-pass",
             Why::Interpreter => "interpreter",
+            Why::NeverRan => "never-ran",
         }
     }
 }
@@ -148,8 +152,9 @@ impl Why {
 pub enum Verdict {
     /// It returned what the transcript holds, whole.
     Reproduced,
-    /// The transcript holds only the head of a result the loop cut for
-    /// length, and the replay's result begins with that head.
+    /// The transcript holds only part of the result, because the original
+    /// call's budget cut its end or dropped a traceback's middle frames, and
+    /// the replay's result agrees with every part it holds.
     ReproducedToTheCut,
     /// It ran from its record and returned something else.
     Diverged,
@@ -168,6 +173,14 @@ pub struct Replay {
     /// Recorded calls the program never asked for.
     pub unused: usize,
 }
+
+/// How the gate's refusals of a call begin (`Decision::Deny`, `Blocked`, a
+/// hook): a `code` call that ended on one ran no program.
+const REFUSALS: [&str; 3] = [
+    crate::experiment::DENIED_PREFIX,
+    "Blocked by policy:",
+    "Blocked by a hook:",
+];
 
 /// The loop's prefix on a result past its call's share of the output budget
 /// (`render`): a replay runs under no budget, so the recorded result is
@@ -207,12 +220,37 @@ fn same(recorded: &str, replayed: &str) -> Option<Verdict> {
         Some(rest) => rest.split_once('\n')?.1,
         None => head,
     };
+    // A long traceback lost its middle frames to the original call's budget
+    // (`trim_traceback`), which a replay under none keeps: what stands
+    // before the notice must open the replay's result and what stands after
+    // must close it (or, when the loop also cut it, follow).
+    if let Some((before, after)) = around_dropped_frames(body) {
+        let rest = replayed.strip_prefix(before)?;
+        let closes = match cut {
+            false => rest.ends_with(after),
+            true => rest.contains(after),
+        };
+        return closes.then_some(Verdict::ReproducedToTheCut);
+    }
     match cut {
         false => (body == replayed).then_some(Verdict::Reproduced),
         true => replayed
             .starts_with(body)
             .then_some(Verdict::ReproducedToTheCut),
     }
+}
+
+/// `text` on either side of `trim_traceback`'s one line, when it has one:
+/// `  [N frames (M lines) dropped to fit the output budget]`.
+fn around_dropped_frames(text: &str) -> Option<(&str, &str)> {
+    const END: &str = " lines) dropped to fit the output budget]\n";
+    let end = text.find(END)?;
+    let start = text[..end].rfind('\n').map_or(0, |i| i + 1);
+    let line = &text[start..end];
+    let counts = line.strip_prefix("  [")?;
+    let (frames, lines) = counts.split_once(" frames (")?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    (digits(frames) && digits(lines)).then(|| (&text[..start], &text[end + END.len()..]))
 }
 
 /// Run `program` again in `interpreter`, answering its host calls from its
@@ -228,6 +266,9 @@ pub async fn replay(
         unrecorded: 0,
         unused: program.reads.len(),
     };
+    if program.is_error && REFUSALS.iter().any(|p| program.printed.starts_with(p)) {
+        return unanswerable(Why::NeverRan);
+    }
     for read in &program.reads {
         match read.bytes {
             Bytes::Held(_) => {}
@@ -345,6 +386,29 @@ mod tests {
     use crate::message::Role;
     use serde_json::json;
 
+    /// An interpreter that must never be started.
+    struct Never;
+    #[async_trait::async_trait]
+    impl Interpreter for Never {
+        fn name(&self) -> &'static str {
+            "never"
+        }
+        async fn preflight(&self) -> anyhow::Result<()> {
+            Ok(())
+        }
+        async fn start(
+            &self,
+            _: &str,
+            _: &[String],
+            _: tokio_util::sync::CancellationToken,
+        ) -> anyhow::Result<(
+            Box<dyn crate::interpreter::Program>,
+            crate::interpreter::Step,
+        )> {
+            panic!("a program without its bytes must not be started")
+        }
+    }
+
     fn msg(role: Role, content: Vec<Block>) -> Message {
         Message {
             role,
@@ -448,6 +512,14 @@ mod tests {
         let cut = format!("{over}a\nb\n\n{CUT} showing the first 3 of 9 bytes]");
         assert_eq!(same(&cut, "a\nbcd"), Some(Verdict::ReproducedToTheCut));
         assert_eq!(same(&cut, "a\nXcd"), None);
+        // A traceback whose middle frames the original budget dropped.
+        let trimmed = "out\nTraceback (most recent call last):\n  [2 frames (4 lines) dropped to \
+                       fit the output budget]\n  File \"x\", line 3\n    f()\nValueError: no";
+        let full = "out\nTraceback (most recent call last):\n  File \"x\", line 1\n    a()\n  \
+                    File \"x\", line 2\n    b()\n  File \"x\", line 3\n    f()\nValueError: no";
+        assert_eq!(same(trimmed, full), Some(Verdict::ReproducedToTheCut));
+        assert_eq!(same(trimmed, &full.replace("no", "yes")), None);
+        assert_eq!(same(trimmed, &full.replace("out", "other")), None);
         // The envelope around a result that read outside bytes is the
         // loop's, outermost: whole, and around a cut one.
         let wrap = |body: &str| {
@@ -468,31 +540,24 @@ mod tests {
         );
     }
 
+    /// A `code` call the gate refused ran no program: named, not diverged.
+    #[tokio::test]
+    async fn a_refused_call_is_not_a_program_that_diverged() {
+        let program = Stored {
+            call: "c1".into(),
+            source: "print(1)".into(),
+            printed: "Blocked by policy: not in this run".into(),
+            is_error: true,
+            reads: Vec::new(),
+        };
+        let r = replay(&program, &BTreeSet::new(), Arc::new(Never)).await;
+        assert_eq!(r.verdict, Verdict::NotReplayable(Why::NeverRan));
+    }
+
     /// A read whose bytes the store lost is not replayable by name, before
     /// anything runs: never a divergence, and never an empty answer.
     #[tokio::test]
     async fn a_program_whose_bytes_are_gone_is_not_replayable() {
-        struct Never;
-        #[async_trait::async_trait]
-        impl Interpreter for Never {
-            fn name(&self) -> &'static str {
-                "never"
-            }
-            async fn preflight(&self) -> anyhow::Result<()> {
-                Ok(())
-            }
-            async fn start(
-                &self,
-                _: &str,
-                _: &[String],
-                _: tokio_util::sync::CancellationToken,
-            ) -> anyhow::Result<(
-                Box<dyn crate::interpreter::Program>,
-                crate::interpreter::Step,
-            )> {
-                panic!("a program without its bytes must not be started")
-            }
-        }
         let mut gone = read("c1.host-1", "c1", "fs_read", json!({"path": "a"}), "");
         gone.bytes = Bytes::Missing;
         let program = Stored {
