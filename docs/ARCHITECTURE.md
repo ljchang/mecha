@@ -5587,6 +5587,17 @@ ordinary chat's model holds, so it names a conversation and proves nothing
 about whose it is; on its word alone the owner's open chat about something else
 would be handed, with its taint and its jail grants, to a run nobody watches.
 One that is not this task's stays held and the run starts from the record.
+**A process under a corpus mark is asked about its own mark**
+(`MECHA_SESSION_KIND`: a smoke test's `test`, a driver's `driven`, an
+experiment's): there `Session::create` records every session as the mark, a
+task's included, so a marked process takes a transcript of its own mark with
+the anchor still required, and an unmarked one — the owner's server — takes
+`Task` alone. Holding out for `Task` everywhere meant no run under a mark
+could pick its own task back up, and a smoke test of the card always showed
+the notice below. The kind is asked in one function
+(`tasks::a_task_conversation_under`) by the release of a held copy and by
+the pick-up alike: while the release kept its own `== Task`, a marked server
+kept a copy the run then resumed, two writers on one transcript.
 A
 pick-up's seed is folded into a tail that was never answered rather than
 pushed beside it (`tasks::seed_the_run`: a stopped run can end on its tool
@@ -5600,7 +5611,19 @@ copy (`tasks::recorded_as_this_tasks`), for the same reason: a pick-up loads
 the transcript the board names into a run nobody watches, and a string a model
 can write must not choose that history. Any other transcript gets a new
 conversation, which also moves the board's link back onto one that is the
-task's. Both continuing seeds are
+task's. **The card's *chat* asks it too** (`chat::ensure_session_as`, at the
+one load of the transcript `open_task_conversation` was handed): what it
+resumes goes under the task's own key, and the chat's *let it carry on
+without me* releases that key on the key alone, so the same string would have
+chosen the history of a hand-over. A conversation that is not the task's is
+left on disk untouched; the task gets a new one, and the page names the one
+that was not continued with a link to it (`task_earlier` on the transcript
+read). One that is the task's is then asked who else is writing it, as
+`resume_locked` asks at its own load: held here under another key, the page
+is sent to that copy (`chat::OpenElsewhere`) and no second one is made; with
+a run's live marker on it, the door refuses in words. That includes a task chat made before a conversation recorded its
+kind and its task: it is opened from that link or the drawer, as an ordinary
+resumed chat, with no hand-over button. Both continuing seeds are
 registered harness voices (`agent::HANDOVER_STEM`, `agent::PICK_UP_STEM`):
 they land where the miner reads a follow-up or a steer, and unregistered every
 hand-over was mined as the owner's intervention. The owner's `--note` rides

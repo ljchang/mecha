@@ -2602,15 +2602,58 @@ fn clip(text: &str, max: usize) -> String {
 /// writing one string (review of #945). The kind stops an ordinary chat
 /// being named, including one whose anchor a person was asked to confirm;
 /// the anchor stops another task's conversation being named.
+///
+/// **A process under a corpus mark is asked about its own mark.**
+/// `MECHA_SESSION_KIND` — a smoke test's `test`, a driver's `driven`, an
+/// experiment's — makes `Session::create` record every session the process
+/// makes as that mark, a task's included, so there the mark is all a task
+/// conversation's header can say, and holding out for `task` meant no run
+/// under a mark could ever pick its own task back up (review of #951).
+/// Such a process takes a transcript of its own mark, with the anchor
+/// still required. An unmarked one — the owner's server, a plain `tasks
+/// work` — takes `task` and nothing else, exactly as before: to it a marked
+/// transcript is nobody's.
 pub(crate) fn recorded_as_this_tasks(
     meta: &mecha_core::session::SessionMeta,
     convo: &mecha_core::agent::Conversation,
     task_id: &str,
 ) -> bool {
+    recorded_as_this_tasks_under(
+        mecha_core::session::SessionKind::test_override(),
+        meta,
+        convo,
+        task_id,
+    )
+}
+
+/// [`recorded_as_this_tasks`], for a process whose sessions are recorded
+/// under `mark` (`None`: under no mark).
+pub(crate) fn recorded_as_this_tasks_under(
+    mark: Option<mecha_core::session::SessionKind>,
+    meta: &mecha_core::session::SessionMeta,
+    convo: &mecha_core::agent::Conversation,
+    task_id: &str,
+) -> bool {
     let this: Option<mecha_core::goal::GoalRef> = format!("task:{task_id}").parse().ok();
-    meta.kind == Some(mecha_core::session::SessionKind::Task)
-        && this.is_some()
-        && convo.goal_anchor == this
+    a_task_conversation_under(mark, meta.kind) && this.is_some() && convo.goal_anchor == this
+}
+
+/// The kind half of [`recorded_as_this_tasks`], as one function: whether a
+/// header's kind is one a task conversation made by a process under `mark`
+/// can carry. **Every door that asks about the kind asks here.** The release
+/// of a held copy (`chat::held_as_this_tasks`) kept its own `== Task` while
+/// this one learned about marks, so under a mark the server kept a copy the
+/// run then picked up, two writers on one transcript (review of #951,
+/// pass 2).
+pub(crate) fn a_task_conversation_under(
+    mark: Option<mecha_core::session::SessionKind>,
+    kind: Option<mecha_core::session::SessionKind>,
+) -> bool {
+    match kind {
+        Some(mecha_core::session::SessionKind::Task) => true,
+        Some(kind) => mark == Some(kind),
+        None => false,
+    }
 }
 
 /// Both the early preflight and the later authoritative read use this door.
@@ -5303,6 +5346,8 @@ mod tests {
     /// conversation: the board's link would move off one that still exists.
     #[test]
     fn an_unreadable_transcript_is_not_a_missing_one() {
+        // Reads a session's kind: latched here, never left to another test.
+        mecha_core::session::ignore_kind_env_for_tests();
         const TASK: &str = "task-1a2b3c4d";
         let (session, dir) = scratch_session();
         anchored_to(&session, TASK);
@@ -5354,6 +5399,8 @@ mod tests {
     /// a new conversation.
     #[test]
     fn only_this_tasks_own_conversation_is_picked_up() {
+        // Reads a session's kind: latched here, never left to another test.
+        mecha_core::session::ignore_kind_env_for_tests();
         use mecha_core::session::{Record, Session, SessionKind, SessionMeta};
         const TASK: &str = "task-1a2b3c4d";
         let (own, dir) = scratch_session();
@@ -5688,6 +5735,10 @@ mod tests {
     #[test]
     fn a_pick_up_is_asked_again_whose_conversation_it_holds() {
         use mecha_core::session::SessionKind;
+        // It reads a session's kind, so it says so itself: under the CI leg
+        // that exports the mark, another test having latched this first is
+        // scheduling, not a guarantee.
+        mecha_core::session::ignore_kind_env_for_tests();
         const TASK: &str = "task-1a2b3c4d";
         let (session, dir) = scratch_session();
         let mut own = mecha_core::agent::Conversation::new();
@@ -5713,6 +5764,65 @@ mod tests {
             );
             // Handed over by the owner, it is theirs to hand.
             assert!(still_this_tasks(false, meta, convo, TASK).is_ok());
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A process under a corpus mark records its task conversations as the
+    /// mark, so it is asked about its own mark and no other; an unmarked
+    /// process takes `task` alone. The anchor is required every time.
+    #[test]
+    fn a_marked_process_knows_its_own_task_conversations_and_no_other_marks() {
+        use mecha_core::session::SessionKind;
+        const TASK: &str = "task-1a2b3c4d";
+        let (session, dir) = scratch_session();
+        let mut own = mecha_core::agent::Conversation::new();
+        own.goal_anchor = Some(format!("task:{TASK}").parse().unwrap());
+        let of_kind = |kind: Option<SessionKind>| {
+            let mut meta = session.meta.clone();
+            meta.kind = kind;
+            meta
+        };
+        let asked = |mark: Option<SessionKind>, kind: Option<SessionKind>| {
+            recorded_as_this_tasks_under(mark, &of_kind(kind), &own, TASK)
+        };
+        let marks = [
+            SessionKind::Test,
+            SessionKind::Driven,
+            SessionKind::Experiment,
+        ];
+        // Unmarked — the owner's server — exactly as before the mark was
+        // considered: `task`, and nothing a mark wrote.
+        assert!(asked(None, Some(SessionKind::Task)));
+        for kind in marks {
+            assert!(!asked(None, Some(kind)), "unmarked took {kind:?}");
+        }
+        assert!(!asked(None, Some(SessionKind::Web)));
+        assert!(!asked(None, None), "a header with no kind is nobody's");
+        for mark in marks {
+            // Its own mark, and a `task` recorded before the mark was set.
+            assert!(asked(Some(mark), Some(mark)), "{mark:?}");
+            assert!(asked(Some(mark), Some(SessionKind::Task)), "{mark:?}");
+            // Never another mark's, an ordinary chat's, or an unknown's.
+            for other in marks.into_iter().filter(|k| *k != mark) {
+                assert!(!asked(Some(mark), Some(other)), "{mark:?} took {other:?}");
+            }
+            assert!(!asked(Some(mark), Some(SessionKind::Web)));
+            assert!(!asked(Some(mark), None));
+            // And the anchor still has to be this task's.
+            let anothers = {
+                let mut convo = mecha_core::agent::Conversation::new();
+                convo.goal_anchor = Some("task:task-9z8y7x6w".parse().unwrap());
+                convo
+            };
+            for convo in [&anothers, &mecha_core::agent::Conversation::new()] {
+                assert!(!recorded_as_this_tasks_under(
+                    Some(mark),
+                    &of_kind(Some(mark)),
+                    convo,
+                    TASK
+                ));
+            }
         }
         let _ = std::fs::remove_dir_all(dir);
     }

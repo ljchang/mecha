@@ -3,6 +3,7 @@
   import { handoverOutcome, jobDraftFrom, offerBoardNote, offerJobDraft, scheduleOffered, scheduleRequests } from './job-handoff.js';
   import { tick, untrack } from 'svelte';
   import { apiFetch as fetch } from './api.js';
+  import { chatHref } from './question-resume.js';
   import { tameName, validName } from './library.js';
   import ModelChip from './ModelChip.svelte';
   import ChatProse from './ChatProse.svelte';
@@ -90,6 +91,11 @@
   // flight. A task chat is the same chat with a subject.
   let task = $state(null);
   let taskChat = $state(false);
+  // A conversation the board linked to this task that the server did not
+  // continue, by its id: its own record does not say it is the task's
+  // (serve/chat.rs `ensure_session_as`). Said under the task's header with a
+  // way to open it, because the board's link has moved to this one.
+  let taskEarlier = $state(null);
   let handing = $state(false);
   // **Incognito** (`docs/INCOGNITO-DESIGN.md`): a chat nothing keeps. The
   // server says which kind a chat is (`incognito` on the transcript read);
@@ -491,6 +497,7 @@
       // A task's conversation even where `task` is absent: one resumed from
       // the drawer or after a restart (serve/chat.rs `is_task_chat`).
       taskChat = data.task_chat ?? false;
+      taskEarlier = data.task_earlier ?? null;
       incognito = data.incognito ?? false;
       if (planGen === todoGen) todo = data.todo ?? [];
       taint = data.taint;
@@ -895,6 +902,7 @@
     // (review of #940).
     task = null;
     taskChat = false;
+    taskEarlier = null;
     // Nor what its hand-over said: a refusal left on the page would read as
     // the arriving conversation's.
     handNote = null;
@@ -2451,6 +2459,16 @@
         </button>
       </div>
       {#if handNote}<div class="handnote">{handNote}</div>{/if}
+      {#if taskEarlier}
+        <!-- Not an error: an older task chat, made before a conversation
+             recorded which task it was for, lands here too. The link is
+             the only pointer left to it besides the drawer. -->
+        <div class="handnote">
+          This is a new conversation. The one the board had linked to this task is not recorded
+          as this task's own, so it was not continued.
+          <a href={chatHref(taskEarlier)}>Open that one</a>
+        </div>
+      {/if}
     </div>
   {/if}
   {#if !memoryIntent && todo.length}

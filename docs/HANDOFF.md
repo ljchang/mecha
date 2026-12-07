@@ -35,13 +35,15 @@ task's conversation. HISTORY has the entry. Open work:
   that reading when asked on 2026-12-06.
 - **None of it has been used for real yet.** Not verified: a task run
   started from the card against the live board and model; a live run
-  surviving a real restart; a picked-up run avoiding work already done.
-- **The card's *chat* button takes the board's word for whose conversation
-  it opens** (`chat::open_task_conversation`), the gap #940 and #945 closed
-  for background runs (`tasks::recorded_as_this_tasks`). Applying the same
-  test there opens a new conversation for every task chat made before the
-  session kind and task anchor were recorded, which is most of them on the
-  owner's machine. The owner's call.
+  surviving a real restart; a picked-up run avoiding work already done; the
+  line a task's chat shows when the board's conversation was not continued
+  (`task_earlier`), in a browser.
+- **The card's *chat* still loses the board's link over a transcript it
+  cannot read.** A named transcript that exists and does not load gets a
+  new conversation silently, and the board is moved onto it; `tasks work`
+  refuses in that case (`tasks::can_pick_up`) for exactly that reason. Left
+  from the review of #951, minor: refusing means the card's *chat* fails
+  until the file is fixed.
 - **Left from review, each minor:** `mecha workflow resume` opens
   with the hand-over's wording; a parked question survives a pick-up and
   only the button guards it; the 20 s start window (`mail::spawn_announced`)

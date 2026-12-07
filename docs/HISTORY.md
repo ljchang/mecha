@@ -97,6 +97,27 @@ run in fact avoids redoing or re-staging earlier work.
 - **Main's CI went red on macOS after the three merges**, on a test from
   #940 that drove a task door without `testenv::HomeGuard`. See *Traps
   already hit* → Measuring.
+- **The card's *chat* asks whose conversation the board names** (#951, at
+  the owner's word, 2026-12-06): the last door that
+  took the board's link on its word. `chat::ensure_session_as` resumes the
+  named transcript only where `tasks::recorded_as_this_tasks` holds; any
+  other is left untouched, the task gets a new conversation, and the page
+  says so with a link to the one not continued. The cost was known and
+  accepted: task chats made before the session kind and the task anchor
+  were recorded open as new conversations (measured on the owner's machine
+  that day: 33 of the 34 sessions titled as task conversations). Its review
+  found the predicate could never hold in a process under a corpus mark,
+  where every session is recorded as the mark: such a process is now asked
+  about its own mark (`tasks::recorded_as_this_tasks`), and seven task tests
+  that read a session's kind latch the override themselves. See *Traps
+  already hit* → Measuring. The second pass found that fix had been made in
+  one of two places: the release of a held copy still asked for `task`, so
+  under a mark the server kept a copy the run picked up. Both now ask
+  `tasks::a_task_conversation_under`. The third pass named an older gap at
+  the same load: it never asked who else was writing the transcript, so a
+  task conversation reopened from the drawer and then from the card was
+  held twice. It now sends the page to the copy that is open, and refuses
+  one a run is writing.
 
 ### Always-on work, the second half (2026-11-20 to 11-23)
 
@@ -12965,6 +12986,19 @@ other eight ask. The fix puts the guard in the helpers' parameters
 a helper depends on shared state, take the guard as an argument: a
 convention that most tests follow is one the next test will not.**
 
+**A suite that passes under a mark says nothing about a test run alone.**
+`session::ignore_kind_env_for_tests` is one bit for the whole test binary,
+set by whichever test calls it first. Eight tests in `mecha-cli` read a
+session's kind and never called it: seven on the task doors (#940, #945,
+#951) and one on a persona chat's echo. CI's leg that exports
+`MECHA_SESSION_KIND=test` passed every time, because some other test had
+always run first, and each of the eight failed when run by itself under the
+mark. The review of #951 found the first by running one test filtered; the
+rest came from running all 1,680 tests one process each (`--exact`, under
+the mark). **A dependency on a process-wide
+latch cannot be seen by a full run. Run each test alone under the condition
+to find it.**
+
 ### Learning
 
 **2026-08-30 — the safeguard's release condition was satisfied by the
@@ -13774,9 +13808,10 @@ review asked whose conversation it was. The fix asks the
 transcript itself (`tasks::recorded_as_this_tasks`): the session's kind,
 written once when it is made and never rewritten, and its goal anchor, both
 the harness's own marks. The card's *chat* button
-(`chat::open_task_conversation`) still takes the board's word; that
-conversation opens on the owner's own screen, and most task chats on the
-owner's machine predate the marks the test needs. **Before continuing
+(`chat::open_task_conversation`) took the board's word for a few days
+longer, on the reasoning that its conversation opens on the owner's own
+screen; but what it opened sat under the task's key, one tap from the
+hand-over, and it was closed the same way. **Before continuing
 "the conversation X names", ask who can write X; a pointer held where a
 model writes is a request, and the thing it points at has to vouch for
 itself.**
