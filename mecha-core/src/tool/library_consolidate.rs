@@ -277,17 +277,22 @@ pub fn refuse(
 pub struct Report {
     /// Programs the proposer was shown.
     pub shown: usize,
-    /// Helpers read out of the reply, and those not tried, with why.
+    /// Helpers read out of the reply; those not tried, with why; and those
+    /// tried, as written.
     pub proposed: usize,
     pub refused: Vec<(String, Refused)>,
+    pub tried: Vec<Helper>,
     /// Rewrites asked for; of those, the ones that called a function and
     /// reproduced, and the ones that called one and did not.
     pub rewrites: usize,
     pub stood: usize,
     pub changed: usize,
-    /// Rewrites not checked: no program in the reply, a function's name
-    /// given another meaning, or no function called.
-    pub unchecked: usize,
+    /// Rewrites not checked, by why: the reply held no program, the
+    /// program called no function, or it gave a function's name another
+    /// meaning.
+    pub no_program: usize,
+    pub no_call: usize,
+    pub redefined: usize,
     /// Helpers tried and not admitted: too few programs or sessions, or
     /// none of them clean.
     pub unsupported: Vec<String>,
@@ -307,12 +312,15 @@ pub struct Round {
     pub report: Report,
 }
 
-/// Up to `limit` clean programs, taken a session at a time so that no one
-/// session fills the sample, starting `turn` sessions in so that rounds
-/// read different programs.
-fn sample(corpus: &[Program], limit: usize, turn: usize) -> Vec<&Program> {
+/// Up to `limit` programs, clean ones only when `clean`, taken a session
+/// at a time so that no one session fills the sample, starting `turn`
+/// sessions in so that rounds read different programs.
+fn sample(corpus: &[Program], limit: usize, turn: usize, clean: bool) -> Vec<&Program> {
     let mut by: BTreeMap<&str, Vec<&Program>> = BTreeMap::new();
-    for program in corpus.iter().filter(|p| p.origin == Origin::Clean) {
+    for program in corpus
+        .iter()
+        .filter(|p| !clean || p.origin == Origin::Clean)
+    {
         by.entry(&program.session).or_default().push(program);
     }
     let mut sessions: Vec<Vec<&Program>> = by.into_values().collect();
@@ -360,7 +368,7 @@ pub async fn round(
     let mut out = Round::default();
     let on_offer = library.on_offer();
     let turn = library.snapshot.as_ref().map_or(0, |s| s.n as usize);
-    let shown = sample(corpus, limits.shown, turn);
+    let shown = sample(corpus, limits.shown, turn, true);
     out.report.shown = shown.len();
     if shown.len() < limits.programs {
         return Ok(out);
@@ -455,6 +463,7 @@ pub async fn round(
         }
         placed
     });
+    out.report.tried = tried.clone();
     if tried.is_empty() && on_offer.is_empty() {
         return Ok(out);
     }
@@ -481,7 +490,7 @@ pub async fn round(
     );
     // name -> the programs a standing rewrite of which reaches it.
     let mut uses: BTreeMap<String, Vec<&Program>> = BTreeMap::new();
-    for program in corpus.iter().take(limits.rewrites) {
+    for program in sample(corpus, limits.rewrites, turn, false) {
         out.report.rewrites += 1;
         let asked = format!(
             "The helpers:\n\n```python\n{defined}\n```\n\nThe program:\n\n```python\n{}\n```",
@@ -489,7 +498,7 @@ pub async fn round(
         );
         let reply = model.ask(REWRITE_SYSTEM, &asked).await?;
         let Some(rewrite) = fenced(&reply) else {
-            out.report.unchecked += 1;
+            out.report.no_program += 1;
             continue;
         };
         let called: Vec<&String> = names
@@ -497,8 +506,12 @@ pub async fn round(
             .copied()
             .filter(|name| calls(rewrite, name))
             .collect();
-        if called.is_empty() || names.iter().any(|name| defines(rewrite, name)) {
-            out.report.unchecked += 1;
+        if called.is_empty() {
+            out.report.no_call += 1;
+            continue;
+        }
+        if names.iter().any(|name| defines(rewrite, name)) {
+            out.report.redefined += 1;
             continue;
         }
         if !check

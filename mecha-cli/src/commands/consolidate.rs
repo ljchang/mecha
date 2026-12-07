@@ -242,7 +242,10 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
                 "rewrites": r.rewrites,
                 "stood": r.stood,
                 "changed": r.changed,
-                "unchecked": r.unchecked,
+                "no_program": r.no_program,
+                "no_call": r.no_call,
+                "redefined": r.redefined,
+                "tried": r.tried.iter().map(|h| serde_json::json!({"name": h.name, "source": h.source})).collect::<Vec<_>>(),
                 "unsupported": r.unsupported,
                 "admitted": round.functions.iter().zip(&round.names).map(|(f, n)| serde_json::json!({
                     "id": f.id, "name": n.name, "gloss": n.gloss, "source": f.source,
@@ -264,8 +267,9 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
         println!("  not tried: {name} ({why:?})");
     }
     println!(
-        "{} rewrites asked: {} call a function and reproduce, {} call one and do not, {} not checked",
-        r.rewrites, r.stood, r.changed, r.unchecked
+        "{} rewrites asked: {} call a function and reproduce, {} call one and do not; \
+         {} call none, {} redefine one, {} replies held no program",
+        r.rewrites, r.stood, r.changed, r.no_call, r.redefined, r.no_program
     );
     for (function, name) in round.functions.iter().zip(&round.names) {
         let supports: Vec<_> = round

@@ -163,7 +163,7 @@ fn a_call_and_a_definition_are_told_apart() {
 #[tokio::test]
 async fn a_round_admits_what_replay_and_two_sessions_bear_out() {
     let corpus = vec![
-        program("s3", "c1", Origin::Untrusted, "# spans"),
+        program("s0", "c1", Origin::Untrusted, "# spans"),
         program("s1", "c1", Origin::Clean, "# spans"),
         program("s2", "c1", Origin::Clean, "# pair"),
         program("s1", "c2", Origin::Clean, "# spans # changes"),
@@ -201,10 +201,9 @@ async fn a_round_admits_what_replay_and_two_sessions_bear_out() {
         ]
     );
     let r = &round.report;
-    assert_eq!(
-        (r.proposed, r.rewrites, r.stood, r.changed, r.unchecked),
-        (4, 7, 3, 1, 3)
-    );
+    assert_eq!((r.proposed, r.rewrites, r.stood, r.changed), (4, 7, 3, 1));
+    assert_eq!((r.no_program, r.no_call, r.redefined), (1, 1, 1));
+    assert_eq!(r.tried.len(), 2);
     // `pair` reproduced for one program: not enough. `spans` is reached by
     // three, `pair`'s among them.
     assert_eq!(r.admitted, ["spans"]);
@@ -217,7 +216,7 @@ async fn a_round_admits_what_replay_and_two_sessions_bear_out() {
     assert_eq!((spans.session.as_str(), spans.call.as_str()), ("s1", "c1"));
     assert_eq!(spans.proposer, "scripted");
     assert_eq!(spans.shown.len(), 6);
-    assert!(!spans.shown.contains("s3:c1"));
+    assert!(!spans.shown.contains("s0:c1"));
     assert_eq!(round.shown.len(), 6);
     let supported: Vec<(&str, Origin)> = round
         .supports
@@ -227,7 +226,7 @@ async fn a_round_admits_what_replay_and_two_sessions_bear_out() {
     assert_eq!(
         supported,
         [
-            ("s3", Origin::Untrusted),
+            ("s0", Origin::Untrusted),
             ("s1", Origin::Clean),
             ("s2", Origin::Clean)
         ]
@@ -372,7 +371,7 @@ fn a_sample_takes_a_session_at_a_time_and_moves_with_the_turn() {
         .chain([program("z", "c0", Origin::Untrusted, "")])
         .collect();
     let keys = |limit, turn| -> Vec<String> {
-        sample(&corpus, limit, turn)
+        sample(&corpus, limit, turn, true)
             .iter()
             .map(|p| p.key())
             .collect()
@@ -382,4 +381,5 @@ fn a_sample_takes_a_session_at_a_time_and_moves_with_the_turn() {
     assert_eq!(keys(3, 3), ["a:c1", "b:c0", "c:c1"]);
     assert_eq!(keys(99, 0).len(), 8);
     assert!(keys(99, 3).iter().all(|k| !k.starts_with("z:")));
+    assert_eq!(sample(&corpus, 99, 0, false).len(), 9);
 }
