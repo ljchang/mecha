@@ -70,6 +70,7 @@ struct Recorded {
 struct Replayed {
     interpreter: Arc<dyn Interpreter>,
     programs: BTreeMap<(String, String), Recorded>,
+    checked: std::sync::atomic::AtomicUsize,
 }
 
 #[async_trait]
@@ -86,7 +87,21 @@ impl Check for Replayed {
             ..recorded.stored.clone()
         };
         let r = replay::replay(&rewritten, &recorded.reach, self.interpreter.clone()).await;
-        r.verdict == Verdict::Reproduced && r.unrecorded == 0 && r.unused == recorded.unused
+        let same =
+            r.verdict == Verdict::Reproduced && r.unrecorded == 0 && r.unused == recorded.unused;
+        // One line a checked rewrite: a round is many model calls, and a
+        // silent one cannot be told from a stuck one.
+        let n = self
+            .checked
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1;
+        eprintln!(
+            "  rewrite {n} checked: {} {} {}",
+            program.session,
+            program.call,
+            if same { "reproduces" } else { "changed" }
+        );
+        same
     }
 }
 
@@ -122,6 +137,7 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
     let mut check = Replayed {
         interpreter: interpreter.clone(),
         programs: BTreeMap::new(),
+        checked: Default::default(),
     };
     let mut host: BTreeSet<String> = BTreeSet::new();
     let (mut seen, mut not_replayed) = (0usize, 0usize);
