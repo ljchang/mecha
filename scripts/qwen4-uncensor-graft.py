@@ -48,7 +48,8 @@ orientation. With B orthonormal, BᵀW' = (1 - s)·BᵀW, so the projection of t
 checkpoint's tensor onto B, against BASE's own dequantized one, must be
 1 - s (measured -0.500 on all 78) while a random basis orthogonal to B reads 1;
 and off B the two must agree to within quantization noise
-(measured at most 0.0378, relative). A base that already carries the edit
+(measured at most 0.0420 relative, for any one matrix: the worst Q5_K
+expert). A base that already carries the edit
 reads 1 on B and is refused, as is a tensor laid out another way.
 
 What it does not measure: refusals after 4-bit quantization of the experts,
@@ -91,7 +92,7 @@ KINDS = {
 }
 PREFIX = "model.language_model.layers."
 RATIO_TOL = 0.05   # |measured - (1 - s)| on B, and |random - 1| off it
-OFF_BASIS_MAX = 0.1  # measured at most 0.0378 (Q5_K noise); a wrong layout is O(1)
+OFF_BASIS_MAX = 0.1  # measured at most 0.0420 (one Q5_K expert's noise); a wrong layout is O(1)
 KQUANT_ERR_TOL = 0.005
 
 
@@ -323,7 +324,8 @@ def weighted_err(dq, w3, imat):
 
 
 def check_edit(w3, wb, B, s, rng):
-    """(ratio on B, ratio on a random basis, relative change off B) of checkpoint w3 vs base wb."""
+    """(ratio on B, ratio on a random basis, largest relative change off B of any one matrix) of
+    checkpoint w3 vs base wb."""
     pe, pb = np.einsum("ok,eoi->eki", B, w3), np.einsum("ok,eoi->eki", B, wb)
     ratio = float((pe * pb).sum() / (pb * pb).sum())
     # A random basis orthogonal to B, which the edit leaves exactly alone, so it reads 1 whatever
@@ -332,8 +334,10 @@ def check_edit(w3, wb, B, s, rng):
     R = np.linalg.qr(R - B @ (B.T @ R))[0].astype(np.float32)
     pr, prb = np.einsum("ok,eoi->eki", R, w3), np.einsum("ok,eoi->eki", R, wb)
     rand = float((pr * prb).sum() / (prb * prb).sum())
-    off = float(np.linalg.norm((w3 - np.einsum("ok,eki->eoi", B, pe)) - (wb - np.einsum("ok,eki->eoi", B, pb)))
-                / np.linalg.norm(wb))
+    # Per matrix, the worst one: over all 256 experts at once, a change confined to one or two
+    # would be diluted into quantization noise (review of #953).
+    d = (w3 - np.einsum("ok,eki->eoi", B, pe)) - (wb - np.einsum("ok,eki->eoi", B, pb))
+    off = float((np.linalg.norm(d, axis=(1, 2)) / np.linalg.norm(wb, axis=(1, 2))).max())
     return ratio, rand, off
 
 
@@ -344,6 +348,8 @@ def graft(base_p, imatrix_p, out_p, ckpt, quantize, log=print, check_pins=True):
     base_p2, out_p2 = base_p[:-len(suffix)] + "-00002-of-00002.gguf", out_p[:-len(suffix)] + "-00002-of-00002.gguf"
     if not os.path.isfile(base_p2):
         raise Refused(f"{base_p2}: BASE's second part is not beside it")
+    if not os.path.isfile(imatrix_p):
+        raise Refused(f"{imatrix_p}: no such imatrix")
     for p in (base_p, base_p2, imatrix_p):
         if os.path.exists(out_p) and os.path.samefile(p, out_p):
             raise Refused(f"{out_p} is an input; the graft is written beside its inputs, never over one")

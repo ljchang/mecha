@@ -306,6 +306,12 @@ class Graft(unittest.TestCase):
         with self.assertRaisesRegex(G.Refused, "weighted error"):
             self.world(base_quantize=coarse).run()
 
+    def test_a_missing_imatrix_is_refused_not_a_traceback(self):
+        w = self.world()
+        w.imatrix = w.d / "no-such-imatrix.gguf"
+        with self.assertRaisesRegex(G.Refused, "no such imatrix"):
+            w.run()
+
     def test_out_and_base_must_be_part_one_of_two(self):
         w = self.world()
         w.out = w.d / "out" / "graft.gguf"
@@ -326,6 +332,22 @@ class Pieces(unittest.TestCase):
         got = G.layout("linear_attn.out_proj.weight", w, Base())[0]
         np.testing.assert_array_equal(got, w[:, idx])
         np.testing.assert_array_equal(G.layout("mlp.shared_expert.down_proj.weight", w, Base())[0], w)
+
+    def test_one_expert_changed_off_the_basis_is_not_diluted_by_the_rest(self):
+        # 16 experts, one moved by 0.3 of its own norm in directions the edit does not touch:
+        # over the whole tensor that reads 0.3/4, inside the bound; per matrix it does not.
+        rng = np.random.default_rng(9)
+        e, h, i = 16, 64, 32
+        B = np.linalg.qr(rng.standard_normal((h, 2)))[0].astype(np.float32)
+        wb = rng.standard_normal((e, h, i)).astype(np.float32)
+        w3 = wb - S * np.einsum("ok,kp,epi->eoi", B, B.T, wb)
+        noise = rng.standard_normal((h, i)).astype(np.float32)
+        noise -= B @ (B.T @ noise)
+        w3[5] += noise * (0.3 * np.linalg.norm(wb[5]) / np.linalg.norm(noise))
+        ratio, _, off = G.check_edit(w3, wb, B, S, np.random.default_rng(0))
+        self.assertAlmostEqual(ratio, 1 - S, places=4)
+        self.assertGreater(off, G.OFF_BASIS_MAX)
+        self.assertAlmostEqual(off, 0.3, places=2)
 
     def test_the_imatrix_is_read_as_llama_quantize_reads_it(self):
         with tempfile.TemporaryDirectory() as d:
