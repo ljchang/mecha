@@ -1428,15 +1428,24 @@ mod tests {
 
     /// The same agreement for Qwen4: every line of the script's section but
     /// the file paths is the catalog's at 128 GB, and the files the script
-    /// looks up are the pinned ones, both parts and the draft.
+    /// looks up are the pinned ones, both parts and the draft. The section is
+    /// a function its uncensored twin shares, so the twin agrees too, and
+    /// differs only in the weights it is handed.
     #[test]
     fn the_scripts_qwen4_section_is_the_catalogs() {
         let script = include_str!("../../scripts/start-router.sh");
         let section = script
-            .split_once("\n[qwen4-35b-a3b]\n")
-            .expect("the script's qwen4 section moved")
+            .split_once("\nqwen4() {\n  cat >>\"$OUT\" <<EOF\n\n[$1]\n")
+            .expect("the script's qwen4 function moved")
             .1;
         let section = &section[..section.find("\nEOF").unwrap()];
+        assert!(section.starts_with("model = $2\nmmproj = $3\nmodel-draft = $4\n"));
+        assert!(script.contains("\n  qwen4 qwen4-35b-a3b \"${S}${QW}\" \"$MP\" \"${S}${QD}\"\n"));
+        assert!(
+            script
+                .contains("\n      qwen4 qwen4-35b-a3b-uncensored \"$G\" \"$MP\" \"${S}${QD}\"\n"),
+            "the twin is served with the base's projector and draft, through the same lines"
+        );
         let paths = ["model", "mmproj", "model-draft"];
         let settings = |text: &str| -> std::collections::BTreeMap<String, String> {
             text.lines()
