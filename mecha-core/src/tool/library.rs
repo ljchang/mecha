@@ -22,6 +22,9 @@
 //!   [`Snapshot`] and edits none; going back is a new snapshot that holds an
 //!   earlier one's set ([`Snapshot::reverting`]).
 
+#[path = "library_consolidate.rs"]
+pub mod consolidate;
+
 use crate::learning::Origin;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -68,6 +71,28 @@ impl Support {
     }
 }
 
+/// A program a proposer was shown when it wrote a function. A model that
+/// read a program may have carried any of it into what it wrote, so a
+/// function depends on every program its proposer was shown, and only a
+/// clean session's program is shown.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Shown {
+    pub session: String,
+    pub call: String,
+    pub origin: Origin,
+}
+
+impl Shown {
+    /// `<session>:<call>`, as a [`Function`] names it.
+    pub fn key(&self) -> String {
+        format!("{}:{}", self.session, self.call)
+    }
+
+    pub fn source_id(&self) -> String {
+        format!("{}:shown", self.key())
+    }
+}
+
 /// A definition. Written once; its id is its content.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Function {
@@ -81,6 +106,10 @@ pub struct Function {
     pub call: String,
     /// What proposed it: a model's name, or a compressor's.
     pub proposer: String,
+    /// Every program the proposer was shown ([`Shown::key`]). Empty for a
+    /// proposer that read the supplying program alone.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub shown: BTreeSet<String>,
 }
 
 impl Function {
@@ -99,7 +128,14 @@ impl Function {
             session: support.session.clone(),
             call: support.call.clone(),
             proposer: proposer.into(),
+            shown: BTreeSet::new(),
         }
+    }
+
+    /// The same definition, written after reading `shown` as well.
+    pub fn shown(mut self, shown: impl IntoIterator<Item = String>) -> Self {
+        self.shown = shown.into_iter().collect();
+        self
     }
 
     /// Begins with the session, so forgetting the session takes the text
@@ -191,6 +227,7 @@ impl Snapshot {
 #[derive(Debug, Clone, Default)]
 pub struct Kept {
     pub supports: Vec<Support>,
+    pub shown: Vec<Shown>,
     pub functions: Vec<Function>,
     pub names: Vec<Name>,
     pub offers: Vec<Offer>,
@@ -287,8 +324,9 @@ pub struct Library {
     pub entries: Vec<Entry>,
     /// The newest snapshot, if one was ever written.
     pub snapshot: Option<Snapshot>,
-    /// Function records dropped: no clean support supplied their text, or
-    /// their id is not the hash of what they hold.
+    /// Function records dropped: no clean support supplied their text, a
+    /// program their proposer was shown is not kept as clean, or their id
+    /// is not the hash of what they hold.
     pub refused: usize,
 }
 
@@ -346,7 +384,12 @@ pub fn fold(kept: Kept) -> Library {
             .supports
             .iter()
             .any(|s| s.source_id() == function.support_id() && s.origin == Origin::Clean);
-        if !supplied || function.id != function_id(&function.source, &function.calls) {
+        let shown = function.shown.iter().all(|key| {
+            kept.shown
+                .iter()
+                .any(|s| s.key() == *key && s.origin == Origin::Clean)
+        });
+        if !supplied || !shown || function.id != function_id(&function.source, &function.calls) {
             library.refused += 1;
             continue;
         }
@@ -479,6 +522,39 @@ mod tests {
         assert_eq!(library.entries[0].function, good);
         assert_eq!(library.entries[0].support.len(), 2);
         assert_eq!(library.entries[0].sessions(), 2);
+    }
+
+    /// A function written after reading other programs stands only while
+    /// each of them is kept, and kept as clean.
+    #[test]
+    fn a_function_stands_on_every_program_its_proposer_was_shown() {
+        let (s, f) = admitted("s1", "def f(): return 1", &[]);
+        let f = f.shown(["s1:c1".to_string(), "s2:c7".to_string()]);
+        let shown = |session: &str, call: &str, origin| Shown {
+            session: session.into(),
+            call: call.into(),
+            origin,
+        };
+        let entries = |shown: Vec<Shown>| {
+            fold(Kept {
+                supports: vec![s.clone()],
+                shown,
+                functions: vec![f.clone()],
+                ..Kept::default()
+            })
+            .entries
+            .len()
+        };
+        let both = vec![
+            shown("s1", "c1", Origin::Clean),
+            shown("s2", "c7", Origin::Clean),
+        ];
+        assert_eq!(entries(both.clone()), 1);
+        assert_eq!(entries(both[..1].to_vec()), 0);
+        assert_eq!(
+            entries(vec![both[0].clone(), shown("s2", "c7", Origin::Untrusted)]),
+            0
+        );
     }
 
     /// The same text from two sessions is one entry, and the entry stays

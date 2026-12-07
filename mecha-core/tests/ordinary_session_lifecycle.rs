@@ -284,7 +284,9 @@ fn forgetting_a_session_purges_its_records_and_its_sealed_files_and_no_others() 
 #[test]
 fn the_library_is_kept_in_the_store_and_follows_its_sessions_forget() {
     use mecha_core::learning::Origin;
-    use mecha_core::tool::library::{fold, function_id, Function, Name, Offer, Snapshot, Support};
+    use mecha_core::tool::library::{
+        fold, function_id, Function, Name, Offer, Shown, Snapshot, Support,
+    };
     use std::collections::BTreeSet;
     let f = Fixture::new();
     SessionMemory::initialize(&f.request).unwrap();
@@ -388,9 +390,38 @@ fn the_library_is_kept_in_the_store_and_follows_its_sessions_forget() {
     assert!(recovery
         .retain_support(&support("first", Origin::Clean))
         .is_err());
+    // A function its proposer wrote after reading a third session's
+    // program goes when that session is forgotten, though the session
+    // supplied no text and supports nothing.
+    let other = "def width(row):\n    return len(row)";
+    let other_id = function_id(other, &none);
+    let other_support = Support {
+        session: "second".into(),
+        call: "c2".into(),
+        function: other_id.clone(),
+        origin: Origin::Clean,
+    };
+    let read = |origin| Shown {
+        session: "read".into(),
+        call: "c9".into(),
+        origin,
+    };
+    let derived = Function::new(other, none.clone(), &other_support, "model")
+        .shown([read(Origin::Clean).key()]);
+    recovery.retain_support(&other_support).unwrap();
+    assert!(recovery.retain_function(&derived).is_err());
+    recovery.retain_shown(&read(Origin::Untrusted)).unwrap();
+    assert!(recovery.retain_function(&derived).is_err());
+    recovery.retain_shown(&read(Origin::Clean)).unwrap();
+    recovery.retain_function(&derived).unwrap();
+    assert_eq!(fold(recovery.library_kept().unwrap()).entries.len(), 2);
+    assert_eq!(recovery.forget_session("read").unwrap().records, 2);
+    let library = fold(recovery.library_kept().unwrap());
+    assert_eq!((library.entries.len(), library.refused), (1, 0));
+    assert_eq!(library.entries[0].function.id, id);
     // Forgetting the last session that supplied it leaves supports and
     // counts with no function: nothing is on offer.
-    assert_eq!(recovery.forget_session("second").unwrap().records, 3);
+    assert_eq!(recovery.forget_session("second").unwrap().records, 4);
     let library = fold(recovery.library_kept().unwrap());
     assert!(library.entries.is_empty() && library.on_offer().is_empty());
     assert_eq!(library.snapshot, Some(snapshot));

@@ -10,10 +10,11 @@
 use super::SessionMemory;
 use crate::learning::Origin;
 use crate::memory::{Capture, RevisionRef, SourceKey, HIDDEN_FROM_RECALL};
-use crate::tool::library::{function_id, Function, Kept, Name, Offer, Snapshot, Support};
+use crate::tool::library::{function_id, Function, Kept, Name, Offer, Shown, Snapshot, Support};
 use anyhow::{ensure, Context, Result};
 
 const SUPPORT: &str = "support-v1";
+const SHOWN: &str = "shown-v1";
 const FUNCTION: &str = "function-v1";
 const NAME: &str = "name-v1";
 const OFFER: &str = "offer-v1";
@@ -60,10 +61,18 @@ impl SessionMemory {
         Ok(())
     }
 
-    /// Keep a definition, depending on the support that supplied its text.
-    /// Refused unless that support is kept and its session was clean, and
-    /// unless the id is the hash of what the definition holds: text from a
-    /// session that held outside content is never kept as a function.
+    /// Keep that a proposer was shown a program.
+    pub fn retain_shown(&self, shown: &Shown) -> Result<()> {
+        let capture = self.library_capture(SHOWN, shown.source_id(), shown)?;
+        self.memory()?.capture(capture)?;
+        Ok(())
+    }
+
+    /// Keep a definition, depending on the support that supplied its text
+    /// and on every program its proposer was shown. Refused unless each of
+    /// those is kept and its session was clean, and unless the id is the
+    /// hash of what the definition holds: text from a session that held
+    /// outside content is never kept as a function.
     pub fn retain_function(&self, function: &Function) -> Result<()> {
         ensure!(
             function.id == function_id(&function.source, &function.calls),
@@ -77,8 +86,22 @@ impl SessionMemory {
             support.origin == Origin::Clean,
             "a function's text must come from a clean session"
         );
+        let mut inputs = vec![reference];
+        let shown = self.memory()?.kept(&connector(SHOWN), &self.access())?;
+        for key in &function.shown {
+            let reference = shown
+                .records
+                .iter()
+                .find_map(|(reference, capture)| {
+                    let shown: Shown = serde_json::from_str(&capture.text).ok()?;
+                    (shown.key() == *key && shown.origin == Origin::Clean)
+                        .then(|| reference.clone())
+                })
+                .context("a program a function's proposer was shown is not kept as clean")?;
+            inputs.push(reference);
+        }
         let capture = self.library_capture(FUNCTION, function.source_id(), function)?;
-        self.memory()?.capture_derived(capture, &[reference])?;
+        self.memory()?.capture_derived(capture, &inputs)?;
         Ok(())
     }
 
@@ -162,6 +185,13 @@ impl SessionMemory {
             &access,
             SUPPORT,
             &mut kept.supports,
+            &mut kept.unreadable,
+        )?;
+        read(
+            &memory,
+            &access,
+            SHOWN,
+            &mut kept.shown,
             &mut kept.unreadable,
         )?;
         read(
