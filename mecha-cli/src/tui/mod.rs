@@ -93,6 +93,9 @@ struct Running {
     /// cannot propose, or the store could not be read whole — and then
     /// nothing is accepted on the owner's behalf.
     followups_before: Option<std::collections::HashSet<String>>,
+    /// The same before half for proposed jobs (`propose_job`; ruling J2,
+    /// read with F7), `None` on the same three conditions.
+    jobs_before: Option<std::collections::HashSet<String>>,
 }
 
 /// What an off-loop `/remote-control` did.
@@ -1153,6 +1156,10 @@ fn install_frontend_tools(
     if let Some(s) = session {
         setup::register_recall(agent, s);
         notice = setup::register_follow_ups(agent, cfg);
+        // Beside it, and a part of it. One notice is shown: the first, since
+        // a home whose follow-up store cannot be opened rarely opens the
+        // store next to it.
+        notice = notice.or(setup::register_proposed_jobs(agent, cfg));
         // The conversation a proposed follow-up returns to — on the context
         // itself, since the outbox is off by default — and the one a staged
         // draft points back at. Here, not at the call site: `apply_switch`
@@ -1399,6 +1406,7 @@ async fn run_loop(
                 let persisted = app.running.as_mut().map(|r| std::mem::take(&mut r.persisted)).unwrap_or_default();
                 let baseline = app.running.as_mut().and_then(|r| r.outbox_before.take());
                 let follow_baseline = app.running.as_mut().and_then(|r| r.followups_before.take());
+                let job_baseline = app.running.as_mut().and_then(|r| r.jobs_before.take());
                 // **Steering the run ended before folding in.** The queue is
                 // drained at the top of each turn, so a run that finishes in
                 // one turn — no tool calls, just an answer — never reaches a
@@ -1423,7 +1431,14 @@ async fn run_loop(
                 // next run instead — and what was dropped is named, because
                 // silently discarding it is the other half of the same bug.
                 let cancelled = app.running.as_ref().is_some_and(|r| r.cancelling);
-                finish_run(app, outcome, persisted, baseline, follow_baseline, session)?;
+                finish_run(
+                    app,
+                    outcome,
+                    persisted,
+                    baseline,
+                    (follow_baseline, job_baseline),
+                    session,
+                )?;
                 if cancelled && !leftover.is_empty() {
                     app.transcript.push(Entry::Notice(format!(
                         "dropped {} queued line(s) — the run was stopped",
@@ -1489,7 +1504,11 @@ fn finish_run(
     outcome: RunResult,
     persisted: Vec<Message>,
     baseline: Option<std::collections::HashSet<String>>,
-    follow_baseline: Option<std::collections::HashSet<String>>,
+    // What had already been proposed when the run started: follow-ups, jobs.
+    (follow_baseline, job_baseline): (
+        Option<std::collections::HashSet<String>>,
+        Option<std::collections::HashSet<String>>,
+    ),
     session: Option<&Session>,
 ) -> Result<()> {
     let (result, convo) = outcome;
@@ -1598,7 +1617,30 @@ fn finish_run(
     if let (Some(baseline), Some(s)) = (follow_baseline, session) {
         settle_follow_ups(app, &s.meta.id, &baseline, finished_clean);
     }
+    if let (Some(baseline), Some(s)) = (job_baseline, session) {
+        settle_proposed_jobs(app, &s.meta.id, &baseline, finished_clean);
+    }
     Ok(())
+}
+
+/// `/review auto`'s half for proposed jobs (ruling J2, read with F7): this
+/// run's proposals, settled by `review_policy::auto_accepts_job` through the
+/// accept `mecha proposed-jobs accept` runs — the call the web chat's run
+/// end makes. Every other mode leaves them in the proposals pane.
+fn settle_proposed_jobs(
+    app: &mut App,
+    session_id: &str,
+    baseline: &std::collections::HashSet<String>,
+    finished_clean: bool,
+) {
+    if app.review != command::ReviewMode::Auto {
+        return;
+    }
+    for line in
+        crate::commands::proposed_jobs::settle_auto_lines(session_id, baseline, finished_clean)
+    {
+        app.transcript.push(Entry::Notice(line));
+    }
 }
 
 /// `/review auto`'s half for follow-ups (F2, and F7's rule for every
@@ -4080,6 +4122,13 @@ fn submit(
             .is_some())
     .then(crate::commands::followups::baseline)
     .flatten();
+    let jobs_before = (session.is_some()
+        && agent
+            .registry()
+            .get(mecha_core::tool::propose_job::NAME)
+            .is_some())
+    .then(crate::commands::proposed_jobs::baseline)
+    .flatten();
     let agent = Arc::clone(agent);
     // Everything up to and including the message just submitted is on disk.
     let persisted = app.convo.messages.clone();
@@ -4098,6 +4147,7 @@ fn submit(
         persisted,
         outbox_before: outbox_ids(),
         followups_before,
+        jobs_before,
     });
     Ok(())
 }
@@ -10049,11 +10099,14 @@ mod tests {
             Some("20261118T120000-stamped1")
         );
         assert!(agent.registry().get("propose_follow_up").is_some());
+        // Its part comes with it: no switch of its own.
+        assert!(agent.registry().get("propose_job").is_some());
         // No session, no stamp and no tool.
         let mut bare = fresh();
         install_frontend_tools(&mut bare, &asker, None, &on);
         assert!(bare.ctx().recorded_session.is_none());
         assert!(bare.registry().get("propose_follow_up").is_none());
+        assert!(bare.registry().get("propose_job").is_none());
         // The off switch: with the feature off, or the tool in
         // `[tools] disabled`, the session is still stamped (drafts need it)
         // but the tool is not offered.
@@ -10061,12 +10114,25 @@ mod tests {
         let mut quiet = fresh();
         install_frontend_tools(&mut quiet, &asker, Some(&session), &off);
         assert!(quiet.registry().get("propose_follow_up").is_none());
+        assert!(quiet.registry().get("propose_job").is_none());
         assert!(quiet.ctx().recorded_session.is_some());
         let mut disabled = on.clone();
         disabled.tools.disabled = vec!["propose_follow_up".into()];
         let mut withheld = fresh();
         install_frontend_tools(&mut withheld, &asker, Some(&session), &disabled);
         assert!(withheld.registry().get("propose_follow_up").is_none());
+        // Each is withheld alone: follow-ups off the surface leaves jobs on
+        // it, and the other way round.
+        assert!(withheld.registry().get("propose_job").is_some());
+        let mut no_jobs = on.clone();
+        no_jobs.tools.disabled = vec!["propose_job".into()];
+        let mut only_follow_ups = fresh();
+        install_frontend_tools(&mut only_follow_ups, &asker, Some(&session), &no_jobs);
+        assert!(only_follow_ups
+            .registry()
+            .get("propose_follow_up")
+            .is_some());
+        assert!(only_follow_ups.registry().get("propose_job").is_none());
     }
 
     #[test]
@@ -10633,6 +10699,7 @@ mod tests {
             persisted: Vec::new(),
             outbox_before: None,
             followups_before: None,
+            jobs_before: None,
         });
         let text = frame_text(&mut app, 80, 12, None);
         assert!(text.contains("working"), "{text}");
@@ -10694,6 +10761,66 @@ mod tests {
         assert_eq!(w.accepted_by, Some(followup::Acceptance::Auto));
         let text = frame_text(&mut app, 220, 20, None);
         assert!(text.contains("accepted automatically"), "{text}");
+        assert!(text.contains("read outside content"), "{text}");
+    }
+
+    /// J2 in the TUI: only `/review auto` makes this run's clean job
+    /// proposal a job, and a tainted one waits under every mode.
+    #[test]
+    fn review_auto_accepts_this_runs_clean_job_proposal_and_no_other_mode_does() {
+        use mecha_core::agent::Taint;
+        use mecha_core::job_proposal::{self, JobProposalStore};
+        let _home = crate::testenv::HomeGuard::new("tui-job-auto");
+        let store = JobProposalStore::open_default().unwrap();
+        let base = crate::commands::proposed_jobs::baseline().expect("readable");
+        let now = chrono::Utc::now();
+        let propose = |name: &str, taint: Taint| {
+            let asked = job_proposal::admit(
+                name,
+                "A summary",
+                "Summarise.",
+                "@daily",
+                chrono_tz::UTC,
+                now,
+            )
+            .unwrap();
+            store
+                .propose(asked, chrono_tz::UTC, "sess-tui", taint, now)
+                .unwrap()
+        };
+        let clean = propose("clean-one", Taint::default());
+        let tainted = propose(
+            "tainted-one",
+            Taint {
+                private: false,
+                untrusted: true,
+            },
+        );
+        let triggers = mecha_core::trigger::TriggerStore::open_default().unwrap();
+
+        let mut app = test_app();
+        for mode in [command::ReviewMode::Later, command::ReviewMode::Now] {
+            app.review = mode;
+            settle_proposed_jobs(&mut app, "sess-tui", &base, true);
+            assert!(
+                store.get(&clean.id).unwrap().is_proposed() && !triggers.exists("clean-one"),
+                "{mode:?} accepted"
+            );
+        }
+
+        app.review = command::ReviewMode::Auto;
+        settle_proposed_jobs(&mut app, "sess-tui", &base, true);
+        let done = store.get(&clean.id).unwrap();
+        assert_eq!(done.status, job_proposal::ACCEPTED);
+        assert_eq!(done.accepted_by, Some(job_proposal::Acceptance::Auto));
+        assert_eq!(
+            triggers.get("clean-one").unwrap().accepted_by,
+            Some(job_proposal::Acceptance::Auto)
+        );
+        assert!(store.get(&tainted.id).unwrap().is_proposed());
+        assert!(!triggers.exists("tainted-one"));
+        let text = frame_text(&mut app, 220, 20, None);
+        assert!(text.contains("Job accepted automatically"), "{text}");
         assert!(text.contains("read outside content"), "{text}");
     }
 

@@ -80,9 +80,9 @@ impl ReviewMode {
             ReviewMode::Later => "drafts wait in the outbox until you get to them",
             ReviewMode::Auto => {
                 "untainted drafts a run stages release when it finishes cleanly, \
-                 and its untainted follow-up proposals are accepted — tainted \
-                 ones still stop for review, and an errored or early-stopped \
-                 run releases and accepts nothing"
+                 and its untainted follow-up and job proposals are accepted — \
+                 tainted ones still stop for review, and an errored or \
+                 early-stopped run releases and accepts nothing"
             }
         }
     }
@@ -131,6 +131,25 @@ pub fn auto_releases(mode: ReviewMode, tainted: bool, finished_clean: bool) -> b
 pub fn auto_accepts(
     auto: bool,
     proposal: &mecha_core::followup::FollowUp,
+    finished_clean: bool,
+) -> bool {
+    auto && proposal.is_proposed() && !proposal.armed() && finished_clean
+}
+
+/// Whether one proposed job is accepted without the owner's click (ruling
+/// J2, which the owner confirmed on 2026-12-06 is read with F7): the rule of
+/// [`auto_accepts`], term for term — auto on, the proposal's own recorded
+/// taint clean (unknown waits), the run finished cleanly, the proposal still
+/// undecided.
+///
+/// A function of its own rather than a second caller of that one, so the
+/// two records cannot be confused at a call site and either rule can tighten
+/// without the other. A job is the heavier grant: a follow-up wakes one
+/// conversation once, and a job's prompt is asked on every run it ever
+/// makes — which is why the taint term is the one this must never lose.
+pub fn auto_accepts_job(
+    auto: bool,
+    proposal: &mecha_core::job_proposal::JobProposal,
     finished_clean: bool,
 ) -> bool {
     auto && proposal.is_proposed() && !proposal.armed() && finished_clean
@@ -863,6 +882,52 @@ mod tests {
             reason: None,
             accepted_by: None,
         }
+    }
+
+    /// The job rule is F7's, term for term: each of the five ways to wait
+    /// waits, and private data alone does not hold a proposal.
+    #[test]
+    fn only_an_untainted_job_proposal_under_auto_is_accepted_on_the_owners_behalf() {
+        use mecha_core::agent::Taint;
+        use mecha_core::job_proposal::{self, JobProposal};
+        let now = chrono::Utc::now();
+        let job = |taint: Option<Taint>| JobProposal {
+            id: "20261207T090000-rule5678".into(),
+            status: job_proposal::PROPOSED.into(),
+            name: "weekday-summary".into(),
+            description: "A weekday summary".into(),
+            prompt: "Summarise the board.".into(),
+            schedule: "0 7 * * 1-5".parse().unwrap(),
+            timezone: "UTC".into(),
+            session_id: "sess-a".into(),
+            taint,
+            proposed_at: now,
+            decided_at: None,
+            job: None,
+            reason: None,
+            accepted_by: None,
+        };
+        let clean = job(Some(Taint::default()));
+        assert!(auto_accepts_job(true, &clean, true));
+        assert!(!auto_accepts_job(false, &clean, true), "auto off waits");
+        assert!(
+            !auto_accepts_job(true, &clean, false),
+            "an early stop waits"
+        );
+        let outside = Taint {
+            private: false,
+            untrusted: true,
+        };
+        assert!(!auto_accepts_job(true, &job(Some(outside)), true));
+        assert!(!auto_accepts_job(true, &job(None), true), "unknown waits");
+        let private = Taint {
+            private: true,
+            untrusted: false,
+        };
+        assert!(auto_accepts_job(true, &job(Some(private)), true));
+        let mut decided = clean.clone();
+        decided.status = job_proposal::REJECTED.into();
+        assert!(!auto_accepts_job(true, &decided, true));
     }
 
     /// F7's whole rule: auto on and a clean recorded taint, from a run that

@@ -53,6 +53,9 @@ pub struct Roots {
     /// Follow-ups a run proposed (`crate::followup`): each names the
     /// conversation it returns to, so it goes with that conversation.
     pub followups: PathBuf,
+    /// Jobs a conversation proposed (`crate::job_proposal`): each record
+    /// holds the conversation's words as a prompt, and goes with it.
+    pub job_proposals: PathBuf,
     pub messages: PathBuf,
     pub learning: PathBuf,
     pub harness: PathBuf,
@@ -101,6 +104,7 @@ impl Roots {
             outbox: crate::outbox::OutboxStore::default_root()?,
             questions: crate::questions::QuestionStore::default_root()?,
             followups: crate::followup::FollowUpStore::default_root()?,
+            job_proposals: crate::job_proposal::JobProposalStore::default_root()?,
             messages: crate::mailbox::MailboxStore::default_root()?,
             learning: crate::learning::LearningStore::default_root()?,
             harness: crate::harness::HarnessStore::default_root()?,
@@ -128,6 +132,7 @@ impl Roots {
             outbox: home.join("outbox"),
             questions: home.join("questions"),
             followups: home.join("followups"),
+            job_proposals: home.join("job-proposals"),
             messages: home.join("messages"),
             learning: home.join("learning"),
             harness: home.join("learning").join("harness"),
@@ -294,6 +299,13 @@ pub fn forget(roots: &Roots, id: &str, graph: &dyn GraphRedactor) -> Result<Repo
             Vec::new()
         }
     };
+    // Proposed jobs: the records go, with the follow-ups, last. **A job an
+    // accepted one became is kept**, and said: it is the owner's, by their
+    // own accept or their standing rule's, listed in Tasks → Jobs where it
+    // can be read and deleted — and ending a schedule as a side effect of
+    // forgetting a chat is not what forgetting asked for. Read now, while
+    // the records that name those jobs are still here.
+    report.residue.extend(jobs_kept(roots, id));
     report.attempt("messages", purge_mailbox(&roots.messages, id));
     // The index of what earlier sessions read and said (`tool::spans`):
     // passages copied out of the transcript, found by meaning.
@@ -553,9 +565,14 @@ pub fn forget(roots: &Roots, id: &str, graph: &dyn GraphRedactor) -> Result<Repo
             "follow-ups",
             remove_items(&roots.followups, |v| field_is(v, "session_id", id)).map(|v| v.len()),
         );
+        report.attempt(
+            "proposed jobs",
+            remove_items(&roots.job_proposals, |v| field_is(v, "session_id", id)).map(|v| v.len()),
+        );
     } else {
         report.errors.push(
-            "outbox, questions and follow-ups: kept until the stores above finish, for the retry"
+            "outbox, questions, follow-ups and proposed jobs: kept until the stores above \
+             finish, for the retry"
                 .into(),
         );
     }
@@ -1163,6 +1180,7 @@ fn still_naming(roots: &Roots, id: &str) -> (Vec<PathBuf>, Vec<PathBuf>) {
         &roots.outbox,
         &roots.questions,
         &roots.followups,
+        &roots.job_proposals,
         &roots.messages,
         &roots.learning,
         &roots.harness,
@@ -1279,6 +1297,53 @@ fn read_lines(path: &Path) -> Result<Vec<String>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
     }
+}
+
+/// What to say of each job conversation `id` proposed that is still a job:
+/// one line apiece, for the report's residue. A job is this conversation's
+/// only while its file names the proposal — one deleted and made again
+/// under the name is the owner's own. A file that cannot be read may be the
+/// one, and is said as that.
+fn jobs_kept(roots: &Roots, id: &str) -> Vec<String> {
+    let Ok(files) = json_files(&roots.job_proposals) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for path in files {
+        let Some(v) = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        else {
+            continue;
+        };
+        if !field_is(&v, "session_id", id) {
+            continue;
+        }
+        let (Some(proposal), Some(job)) = (v["id"].as_str(), v["job"].as_str()) else {
+            continue;
+        };
+        // The name came from a record on disk: it is a file stem only if it
+        // is a trigger's name, and nothing else is joined to the store.
+        if crate::trigger::Trigger::valid_name(job).is_err()
+            || !roots.triggers.join(format!("{job}.toml")).exists()
+        {
+            continue;
+        }
+        match crate::trigger::TriggerStore::read_at(&roots.triggers, job) {
+            Ok(t) if t.proposal.as_deref() == Some(proposal) => out.push(format!(
+                "the job `{job}`, which this conversation proposed, is kept: its prompt began \
+                 as this conversation's words. Delete it in Tasks → Jobs, or with `mecha \
+                 trigger rm {job}`, if it should go too"
+            )),
+            Ok(_) => {}
+            Err(_) => out.push(format!(
+                "the job `{job}` could not be read; this conversation proposed a job of that \
+                 name, so it may hold its words"
+            )),
+        }
+    }
+    out.sort();
+    out
 }
 
 /// The ids (file stems) of the `*.json` items in `dir` the predicate picks,

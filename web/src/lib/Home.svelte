@@ -137,6 +137,7 @@
     'mail rules': 'Mail rules',
     'harness changes': 'Harness',
     'follow-ups': 'Follow-ups',
+    'proposed jobs': 'Proposed jobs',
     'image candidates': 'Image library',
   };
   // A card that has a surface on this phone navigates to it; the ones that
@@ -155,6 +156,7 @@
     'rule proposals': 'review/rules',
     'graph entities': 'review/entities',
     'follow-ups': 'review/followups',
+    'proposed jobs': 'review/proposedjobs',
     'image candidates': 'library/candidates',
   };
 </script>

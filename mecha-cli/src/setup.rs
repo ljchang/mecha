@@ -3171,6 +3171,48 @@ pub fn register_follow_ups(agent: &mut Agent, cfg: &mecha_core::config::Config) 
     }
 }
 
+/// Give the agent `propose_job`, over the owner's job proposal store.
+///
+/// Registered exactly where [`register_follow_ups`] is, and for its reason:
+/// the proposal waits for the owner in the web app, and the chat's **auto**
+/// (or the TUI's `/review auto`) is the standing word that may accept it —
+/// neither of which a trigger, a batch, an eval or Slack has. A trigger in
+/// particular never holds it: a job cannot propose the next job.
+///
+/// **A part of follow-ups** (`Feature::ProposedJobs`): on wherever
+/// `[features] followups` is, and withheld alone by `[tools] disabled`. The
+/// cron line a model gives is read in the owner's zone, taken here from the
+/// same config the Jobs form falls back to.
+pub fn register_proposed_jobs(
+    agent: &mut Agent,
+    cfg: &mecha_core::config::Config,
+) -> Option<String> {
+    let name = mecha_core::tool::propose_job::NAME;
+    if !mecha_core::feature::switched_on(cfg, mecha_core::feature::Feature::ProposedJobs)
+        || !cfg.tools.registers(name)
+    {
+        return None;
+    }
+    let opened = mecha_core::job_proposal::JobProposalStore::open_default()
+        .and_then(|store| Ok((store, mecha_core::trigger::TriggerStore::default_root()?)));
+    match opened {
+        Ok((store, triggers)) => {
+            agent
+                .registry_mut()
+                .insert(Arc::new(mecha_core::tool::propose_job::ProposeJob::new(
+                    Arc::new(store),
+                    triggers,
+                    Arc::new(mecha_core::clock::SystemClock),
+                    cfg.agent.timezone(),
+                )));
+            None
+        }
+        Err(e) => Some(format!(
+            "proposed jobs are unavailable: the store could not be opened ({e:#})"
+        )),
+    }
+}
+
 /// `@path` reads from a file; anything else is the literal value. Lets
 /// `--system @prompts/reviewer.md` work without a second flag.
 pub fn read_maybe_file(value: &str) -> Result<String> {
@@ -3427,7 +3469,7 @@ impl mecha_core::tool::ask::Asker for NoOneToAsk {
 /// `mecha trigger run` installs it too, after `prepare`, so the replaying
 /// process still does not hold it.)
 ///
-/// Four qualify; the first three, measured, account for the store:
+/// Five qualify; the first three, measured, account for the store:
 ///
 /// | tool | registered by | sessions it blocked |
 /// |---|---|---|
@@ -3435,6 +3477,7 @@ impl mecha_core::tool::ask::Asker for NoOneToAsk {
 /// | `recall` | the session-recording front-ends | 122 |
 /// | `show_file` | a front-end with a thread attached | 55 |
 /// | `propose_follow_up` | the web chat and the TUI, since 2026-11-18 | new |
+/// | `propose_job` | the web chat and the TUI, beside it | new |
 ///
 /// Together they take the store from **22% replayable to 76%**, measured by
 /// comparing each session's recorded tool list against the surface
@@ -3488,6 +3531,14 @@ pub fn surface_only_registry() -> Registry {
             std::path::PathBuf::from("(no store — a replay never calls this)"),
         )),
         Arc::new(mecha_core::clock::SystemClock),
+    )));
+    r.insert(Arc::new(mecha_core::tool::propose_job::ProposeJob::new(
+        Arc::new(mecha_core::job_proposal::JobProposalStore::open_unchecked(
+            std::path::PathBuf::from("(no store — a replay never calls this)"),
+        )),
+        std::path::PathBuf::from("(no triggers — a replay never calls this)"),
+        Arc::new(mecha_core::clock::SystemClock),
+        None,
     )));
     r
 }
@@ -3617,7 +3668,13 @@ mod surface_only_tests {
         names.sort();
         assert_eq!(
             names,
-            ["ask_user", "propose_follow_up", "recall", "show_file"]
+            [
+                "ask_user",
+                "propose_follow_up",
+                "propose_job",
+                "recall",
+                "show_file"
+            ]
         );
     }
 

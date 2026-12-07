@@ -473,6 +473,9 @@ pub enum Command {
     /// Follow-ups a conversation proposed: list, read, accept (schedules the
     /// reminder) or reject.
     Followups(commands::followups::Args),
+    /// Scheduled jobs a conversation proposed: list, read, accept (makes the
+    /// job) or reject.
+    ProposedJobs(commands::proposed_jobs::Args),
     /// Meeting polls: where each stands, the pick card, and the timer's sweep.
     Polls(commands::polls::Args),
 
@@ -703,7 +706,7 @@ impl Command {
             // and left the child running unheld (review of D13).
             Command::Workflow(_) => false,
             // A store of proposals: list, read, accept, reject. No model.
-            Command::Followups(_) => false,
+            Command::Followups(_) | Command::ProposedJobs(_) => false,
             // Long-lived: hold per turn (`follow::Follower::enter`) or per
             // fire (`trigger::run_agent`), or do not follow yet (`chat`,
             // `tui` — REMOTE-SURFACE-DESIGN §14 step 4).
@@ -837,6 +840,7 @@ impl Command {
             | Command::Polls(_)
             | Command::Proposals(_)
             | Command::Followups(_)
+            | Command::ProposedJobs(_)
             | Command::Review(_)
             | Command::Skills(_)
             | Command::Imagelib(_)
@@ -1121,6 +1125,7 @@ async fn dispatch() -> Result<()> {
         Command::Workflow(args) => commands::workflow::run(&cli.global, args).await,
         Command::Questions(args) => commands::questions::run(&cli.global, args).await,
         Command::Followups(args) => commands::followups::run(args),
+        Command::ProposedJobs(args) => commands::proposed_jobs::run(args),
         Command::Polls(args) => commands::polls::run(&cli.global, args).await,
         Command::Kg(args) => commands::kg::run(&cli.global, args).await,
         #[cfg(feature = "memory-prototype")]

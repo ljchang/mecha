@@ -90,6 +90,8 @@ pub enum Feature {
     /// calls and the TUI, the owner accepting each one in Review. A store
     /// under the mecha home, in every build.
     Followups,
+    /// A conversation proposes a scheduled job (`propose_job`).
+    ProposedJobs,
     /// The GitHub board's collector: CI on the default branch, new issues and
     /// outside pull requests, and per-day counts, into a store under the
     /// mecha home (`GITHUB-DASHBOARD-DESIGN.md`), through `gh`'s own login.
@@ -128,6 +130,7 @@ impl Feature {
         Feature::Corrections,
         Feature::Recall,
         Feature::Followups,
+        Feature::ProposedJobs,
         Feature::Github,
     ];
 
@@ -164,6 +167,7 @@ impl Feature {
             Feature::Corrections => "corrections",
             Feature::Recall => "recall",
             Feature::Followups => "followups",
+            Feature::ProposedJobs => "proposed_jobs",
             Feature::Github => "github",
         }
     }
@@ -207,6 +211,9 @@ impl Feature {
             Feature::Followups => {
                 "Follow-ups (a conversation proposes checking back later; you accept each one)"
             }
+            Feature::ProposedJobs => {
+                "Proposed jobs (a conversation proposes a scheduled job; you accept each one)"
+            }
             Feature::Github => "GitHub board (CI, new issues and use, collected through `gh`)",
         }
     }
@@ -233,6 +240,10 @@ impl Feature {
             // trial home cannot run one and a switch would buy nothing; the
             // lever is each persona's `[life]` table.
             Feature::World => Some(Feature::Personas),
+            // No switch of its own: it is offered where follow-ups are, through
+            // the same tool registration, and decided by the same chat's auto.
+            // `[tools] disabled = ["propose_job"]` takes it away alone.
+            Feature::ProposedJobs => Some(Feature::Followups),
             _ => None,
         }
     }
@@ -319,7 +330,8 @@ impl Feature {
             | Feature::Dictate
             | Feature::Calls
             | Feature::Cloning
-            | Feature::Publishing => self.switch_owner().gated(),
+            | Feature::Publishing
+            | Feature::ProposedJobs => self.switch_owner().gated(),
         }
     }
 
@@ -393,7 +405,8 @@ impl Feature {
             | Feature::Dictate
             | Feature::Calls
             | Feature::Cloning
-            | Feature::Publishing => false,
+            | Feature::Publishing
+            | Feature::ProposedJobs => false,
         }
     }
 
@@ -1139,7 +1152,8 @@ fn evidence(facts: &Facts, f: Feature) -> bool {
         | Feature::Dictate
         | Feature::Calls
         | Feature::Cloning
-        | Feature::Publishing => false,
+        | Feature::Publishing
+        | Feature::ProposedJobs => false,
     }
 }
 
@@ -2230,6 +2244,16 @@ fn own_state(facts: &Facts, f: Feature) -> State {
                 tools_off(crate::tool::follow_up::NAME)
             }
         }
+        // A part: on wherever follow-ups are, unless `[tools]` withholds the
+        // tool — the predicate its registration asks
+        // (`setup::register_proposed_jobs`).
+        Feature::ProposedJobs => {
+            if cfg.tools.registers(crate::tool::propose_job::NAME) {
+                on("proposals wait in Review → Proposals → Jobs")
+            } else {
+                tools_off(crate::tool::propose_job::NAME)
+            }
+        }
         // What `mecha github collect` needs before its first call: `gh`, and
         // a selection. Whether `gh` is logged in only a call can say, and the
         // collector's log says it (`mecha doctor`), never this row.
@@ -2904,12 +2928,13 @@ mod tests {
                 | Feature::Corrections
                 | Feature::Recall
                 | Feature::Followups
+                | Feature::ProposedJobs
                 | Feature::Github => {}
             }
         }
-        // The match above lists 31 — raise this with it, and a variant
+        // The match above lists 32 — raise this with it, and a variant
         // added to the match but not to `ALL` fails here.
-        assert_eq!(Feature::ALL.len(), 31);
+        assert_eq!(Feature::ALL.len(), 32);
     }
 
     #[test]

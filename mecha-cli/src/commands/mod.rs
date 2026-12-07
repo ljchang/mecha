@@ -36,6 +36,7 @@ pub mod outbox;
 pub mod persona;
 pub mod polls;
 pub mod proposals;
+pub mod proposed_jobs;
 pub mod questions;
 pub mod reflect;
 pub mod reflections;

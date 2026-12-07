@@ -117,6 +117,7 @@ fn mail_rules_review_queue_follows_the_existing_queues() {
             "rule proposals",
             "harness changes",
             "follow-ups",
+            "proposed jobs",
             "image candidates",
             "mail rules",
         ]

@@ -20,6 +20,7 @@ pub mod image_library;
 pub mod image_view;
 pub mod persona_propose;
 pub mod profile;
+pub mod propose_job;
 pub mod recall;
 pub mod request_access;
 pub mod skill;

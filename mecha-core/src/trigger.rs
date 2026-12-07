@@ -292,6 +292,18 @@ pub struct Trigger {
     /// it said.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub carry_last_answer: bool,
+
+    /// The proposal this job was accepted from, when a conversation proposed
+    /// it (`job_proposal.rs`); absent on a job the owner wrote. It says
+    /// whose words the prompt began as, and is kept through every later
+    /// edit: where a job came from does not change when its prompt does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposal: Option<String>,
+    /// Who accepted that proposal: the owner's own hand, or the standing
+    /// auto rule of the chat that proposed it. A wire enum; a word this
+    /// build cannot name loads as `unknown`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted_by: Option<crate::followup::Acceptance>,
 }
 
 /// The carried block's opening when the run it came from read nothing from
@@ -414,6 +426,8 @@ impl Trigger {
             notify: None,
             serves: None,
             carry_last_answer: false,
+            proposal: None,
+            accepted_by: None,
         }
     }
 
@@ -1545,6 +1559,32 @@ mod tests {
         let row = r#"{"trigger":"morning","started_at":"2026-03-02T12:00:00Z","status":"ok"}"#;
         let r: RunRecord = serde_json::from_str(row).unwrap();
         assert!(r.carried_from.is_none() && r.carry_error.is_none());
+    }
+
+    /// Where a job came from is written only on a job a conversation
+    /// proposed, so the owner's own files are byte-for-byte what they were;
+    /// and who accepted it is a wire enum, so a word from a newer build
+    /// loads as unknown and never as the owner's hand.
+    #[test]
+    fn a_proposed_jobs_origin_is_written_only_where_there_is_one() {
+        let t = daily_7am("morning");
+        let text = toml::to_string(&t).unwrap();
+        assert!(!text.contains("proposal") && !text.contains("accepted_by"));
+
+        let mut proposed = t.clone();
+        proposed.proposal = Some("20261207T120000-0a1b2c3d".into());
+        proposed.accepted_by = Some(crate::followup::Acceptance::Auto);
+        let text = toml::to_string(&proposed).unwrap();
+        assert!(text.contains("accepted_by = \"auto\""), "{text}");
+        let back: Trigger = toml::from_str(&text).unwrap();
+        assert_eq!(back.proposal, proposed.proposal);
+        assert_eq!(back.accepted_by, Some(crate::followup::Acceptance::Auto));
+
+        let later: Trigger = toml::from_str(&text.replace("\"auto\"", "\"a_later_rule\"")).unwrap();
+        assert_eq!(
+            later.accepted_by,
+            Some(crate::followup::Acceptance::Unknown)
+        );
     }
 
     /// The ledger is a wire format: a row written before a trigger could

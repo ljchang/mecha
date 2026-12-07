@@ -133,6 +133,18 @@ export function readoutLine(r, days) {
   return `last ${days} days, ${total} run${total === 1 ? '' : 's'}: ${parts.map(([n, w]) => `${n} ${w}`).join(' · ')}`;
 }
 
+/**
+ * Where a job a conversation proposed came from, for the row's chip: who
+ * accepted it, as the server's `proposed` says (`owner`, `auto`, `unknown`).
+ * Null for a job the owner wrote, which has no chip.
+ */
+export function proposedWords(by) {
+  if (!by) return null;
+  if (by === 'auto') return 'Proposed by a conversation, and accepted automatically by its chat\'s auto setting. Its prompt began as that conversation\'s words.';
+  if (by === 'owner') return 'Proposed by a conversation, and accepted by you. Its prompt began as that conversation\'s words.';
+  return 'Proposed by a conversation; who accepted it is not recorded. Its prompt began as that conversation\'s words.';
+}
+
 /** The permission a job's file grants, in words. */
 export function permissionWords(p) {
   if (p === 'read_only') return 'reads and drafts — anything it would send waits in your Outbox';

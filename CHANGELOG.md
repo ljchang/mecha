@@ -25,6 +25,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A conversation can propose a scheduled job.** With `[features] followups`
+  on, the web chat, its voice calls and the TUI offer `propose_job`: a name,
+  a one-line description, a prompt and a schedule. Each proposal waits in
+  Review → Proposals → Jobs (or `mecha proposed-jobs`), and nothing is
+  scheduled until you accept it. An accepted proposal becomes a read-only
+  job in Tasks → Jobs, marked *proposed*, which you can edit there. A chat's
+  **auto** setting accepts a proposal on its own only when the conversation
+  had read no outside content; any other waits for you. A proposal cannot
+  name tools or permissions, cannot run more often than hourly, and cannot
+  replace a job that already exists. `[tools] disabled = ["propose_job"]`
+  turns it off and leaves follow-ups on. Trigger files gain two optional
+  fields (`proposal`, `accepted_by`), which an older `mecha` refuses to
+  load: update every machine that shares the trigger store before accepting
+  a proposal.
+
 - **Qwen4-35B-A3B keeps its 11 GB per-layer embedding table on disk.** Its
   preset now loads with `load-mode = mmap` and `lazy-mode = on`, so llama.cpp
   reads the table a row at a time instead of holding it: measured on the

@@ -29,10 +29,13 @@ deployed (#937, #938, #940, #944, #945; main `b0bc28cc3`, installed
 *run in background*, a chat reply's *Schedule*, a background run that
 outlives a restart of `mecha-serve`, and a second tap that continues the
 task's conversation. HISTORY has the entry. Open work:
-- **Step 4, the model-proposed job (`propose_job`):** not started. Ruling J2
-  reads it with follow-ups' F7 (auto accepts only a proposal whose run read
-  no outside content; a tainted one waits), and the owner answered yes to
-  that reading when asked on 2026-12-06.
+- **Step 4, the model-proposed job (`propose_job`), is built and not yet
+  deployed or used.** Not verified: a real model calling the tool; the
+  Proposals → Jobs pane and the Jobs row's *proposed* chip in a browser. It
+  comes on with `followups` (no switch of its own), so it is live at the
+  next deploy. Left open, each a choice rather than a defect: no measure of
+  whether accepted jobs were useful; an auto-accepted job is announced only
+  in its chat; the demo fixtures have no proposed-jobs row.
 - **None of it has been used for real yet.** Not verified: a task run
   started from the card against the live board and model; a live run
   surviving a real restart; a picked-up run avoiding work already done; the

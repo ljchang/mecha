@@ -528,7 +528,7 @@ setup` asks about it. `mecha features enable <id>` writes `true` in place; a
 # memory = false     # the assistant's own encrypted memory of its runs
 # corrections = false  # drafts you changed or rejected, steers and next messages read as corrections, recalled on a like ask
 # recall = false     # what your earlier chats and runs said, found when it bears on a chat
-# followups = false  # a conversation offers to check back later; each waits in Review for you
+# followups = false  # a conversation offers to check back later, or proposes a scheduled job; each waits in Review for you
 # github = false     # the GitHub board's collector: CI, new issues, use (`mecha github collect`)
 ```
 
@@ -548,6 +548,14 @@ later, and each offer waits in Review → Proposals → Follow-ups until you
 accept it. `[tools] disabled = ["propose_follow_up"]` takes the tool away too.
 Switching it off stops new proposals only; ones already made stay in Review,
 and `mecha followups` still lists, accepts and rejects them.
+
+The same switch offers `propose_job`: a conversation can propose a scheduled
+job, as a name, a one-line description, a prompt and a schedule. Each one
+waits in Review → Proposals → Jobs, and nothing is scheduled until you accept
+it. An accepted proposal becomes a read-only job in Tasks → Jobs, where you
+can edit it. `[tools] disabled = ["propose_job"]` takes this tool away and
+leaves follow-ups on. `mecha proposed-jobs` lists, shows, accepts and rejects
+them.
 
 The switch is the only switch; a settings table such as `[image]` or
 `[documents]` is only settings. What a switch that is not `true` turns off
@@ -1114,6 +1122,7 @@ Manage them with `mecha trigger add` / `edit` / `rm`, or edit the files directly
 | `MECHA_TRIGGERS_DIR` | Trigger definitions and their ledger. Default `~/.mecha/triggers`. |
 | `MECHA_QUESTIONS_DIR` | Questions a delegated run is waiting on you to answer. Default `~/.mecha/questions`. |
 | `MECHA_FOLLOWUPS_DIR` | Follow-ups a conversation proposed, waiting on you to accept or reject. Default `~/.mecha/followups`. |
+| `MECHA_JOB_PROPOSALS_DIR` | Scheduled jobs a conversation proposed, waiting on you to accept or reject. Default `~/.mecha/job-proposals`. |
 | `MECHA_MAIL_DIR` | The mail account registry and its per-account credentials. Default `~/.mecha/mail`. |
 | `MECHA_GOOGLE_DIR` / `MECHA_OUTLOOK_DIR` | Token stores of the older single-account `mecha-google` / `mecha-outlook` binaries, which `mecha-mail import` reads. Default `~/.mecha/google`, `~/.mecha/outlook`. |
 | `MECHA_DOCS_CLIENT_ID` / `MECHA_DOCS_CLIENT_SECRET` | OAuth client for `mecha-docs auth`, in place of `--client-id` / `--client-secret`. |

@@ -582,6 +582,7 @@ pub fn examine_with(home: &Path, mail: &MailStores, now: DateTime<Utc>) -> Vec<F
     findings.extend(check_outbox(&home.join("outbox"), now, charter));
     findings.extend(check_questions(&home.join("questions"), now, charter));
     findings.extend(check_followups(&home.join("followups"), now));
+    findings.extend(check_job_proposals(&home.join("job-proposals")));
     findings.extend(check_frontdoor(&home.join("requests"), now, charter));
     findings.extend(check_triggers(&home.join("triggers"), now, charter));
     findings.extend(check_hud(&home.join("hud"), now));
@@ -1405,6 +1406,36 @@ fn check_followups(root: &Path, now: DateTime<Utc>) -> Vec<Finding> {
                 needs_terminal: true,
             }),
         });
+    }
+    out
+}
+
+/// Proposed jobs (`job_proposal.rs`): only whether the store reads whole. A
+/// proposal left undecided is the owner's queue, which Home counts; it has
+/// no time of its own to run past, as a follow-up has.
+fn check_job_proposals(root: &Path) -> Vec<Finding> {
+    let mut out = Vec::new();
+    if !root.is_dir() {
+        return out;
+    }
+    let store = crate::job_proposal::JobProposalStore::open_unchecked(root.to_path_buf());
+    match store.items_counting() {
+        Ok((_, 0)) => {}
+        Ok((_, skipped)) => out.push(Finding::unreadable(
+            "proposed_jobs",
+            &format!(
+                "{skipped} proposed job record{} could not be read — no conversation can propose \
+                 another until {} fixed or removed",
+                if skipped == 1 { "" } else { "s" },
+                if skipped == 1 { "it is" } else { "they are" }
+            ),
+            root.display().to_string(),
+        )),
+        Err(e) => out.push(Finding::unreadable(
+            "proposed_jobs",
+            "the job proposal store",
+            format!("{}: {e:#}", root.display()),
+        )),
     }
     out
 }
@@ -3431,6 +3462,30 @@ fn render_age(now: DateTime<Utc>, stamp: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// No store is no finding, and neither is a proposal left waiting; a
+    /// record that cannot be read is one, because it stops every new proposal.
+    #[test]
+    fn the_job_proposal_store_is_a_finding_only_when_it_cannot_be_read_whole() {
+        let root = std::env::temp_dir().join(format!("mecha-doctor-jp-{}", uuid::Uuid::new_v4()));
+        assert!(check_job_proposals(&root).is_empty());
+        let store = crate::job_proposal::JobProposalStore::open(&root).unwrap();
+        let now: DateTime<Utc> = "2026-12-07T12:00:00Z".parse().unwrap();
+        let asked =
+            crate::job_proposal::admit("j", "d", "p", "@daily", chrono_tz::UTC, now).unwrap();
+        store
+            .propose(asked, chrono_tz::UTC, "s", Default::default(), now)
+            .unwrap();
+        assert!(check_job_proposals(&root).is_empty());
+        std::fs::write(root.join("torn.json"), "{").unwrap();
+        let found = check_job_proposals(&root);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].component, "proposed_jobs");
+        assert!(found[0]
+            .summary
+            .contains("1 proposed job record could not be read"));
+        let _ = std::fs::remove_dir_all(root);
+    }
 
     /// No store is no finding; an unreadable record is one, because it stops
     /// every new proposal; and a proposal undecided past its own time is
