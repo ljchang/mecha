@@ -367,10 +367,45 @@ mod tests {
             seen: 1,
         };
         let memory = SessionMemory::open_for_recovery(&request).unwrap();
-        memory.retain_episodes(&[episode]).unwrap();
+        memory
+            .retain_episodes(std::slice::from_ref(&episode))
+            .unwrap();
         assert_eq!(forget_session(&home, "s1").unwrap(), 1);
         assert_eq!(memory.episodes().unwrap().0, vec![]);
         assert_eq!(forget_session(&home, "s1").unwrap(), 0);
+
+        // And the session forget walk asks it: a conversation the store
+        // holds an episode of is purged there with the rest.
+        struct NoGraph;
+        impl crate::forget::GraphRedactor for NoGraph {
+            fn redact_session(&self, _: &str) -> anyhow::Result<crate::forget::GraphOutcome> {
+                Ok(crate::forget::GraphOutcome::Absent)
+            }
+        }
+        let roots = crate::forget::Roots::under(&home);
+        let id = "20261207T120000-0badcafe";
+        crate::session::Session::create(
+            &roots.sessions,
+            crate::session::SessionMeta {
+                id: id.into(),
+                created_at: chrono::Utc::now(),
+                provider: "scripted".into(),
+                model: "m".into(),
+                workspace: workspace.clone(),
+                title: None,
+                kind: Some(crate::session::SessionKind::Web),
+            },
+        )
+        .unwrap();
+        let mut walked = episode.clone();
+        walked.session = id.into();
+        memory.retain_episodes(&[walked]).unwrap();
+        let report = crate::forget::forget(&roots, id, &NoGraph).unwrap();
+        assert!(
+            report.removed.contains(&("memory".to_string(), 1)),
+            "{report:?}"
+        );
+        assert_eq!(memory.episodes().unwrap().0, vec![]);
 
         // A manifest cannot claim the home store's database with a key and
         // authority of its own: the admission is for the whole home request.

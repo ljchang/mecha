@@ -41,8 +41,11 @@ impl Memory {
     /// A session's records are found by what they say of themselves: a
     /// source id that begins with the session's id and a colon (every host
     /// connector names its sources so), or a transcript pointer naming the
-    /// session. The salted digest cannot be listed by session, so the
-    /// payload is what is read. Each source is suppressed first, as
+    /// session. A task names its session in its own record and can be
+    /// reached no other way: it has no source and may depend on nothing, so
+    /// neither a digest nor the dependency walk leads to it; its plans
+    /// depend on it and follow. The salted digest cannot be listed by
+    /// session, so the payload is what is read. Each source is suppressed first, as
     /// [`Self::forget`] does, so a later capture of the same source is
     /// refused. A session the store never held changes nothing: no epoch,
     /// no rewrite of the file.
@@ -55,9 +58,10 @@ impl Memory {
         initialize_doomed(&tx)?;
         tx.execute(
             "INSERT OR IGNORE INTO doomed SELECT DISTINCT r.object_id FROM revision r \
-             JOIN object o ON o.id=r.object_id WHERE o.kind='evidence' AND (\
+             JOIN object o ON o.id=r.object_id WHERE (o.kind='evidence' AND (\
              substr(json_extract(r.payload,'$.data.source.id'),1,length(?1))=?1 \
-             OR json_extract(r.payload,'$.data.transcript.session_id')=?2)",
+             OR json_extract(r.payload,'$.data.transcript.session_id')=?2)) \
+             OR (o.kind='task' AND json_extract(r.payload,'$.data.session_id')=?2)",
             [&prefix, session],
         )?;
         let seeded: i64 = tx.query_row("SELECT count(*) FROM doomed", [], |r| r.get(0))?;

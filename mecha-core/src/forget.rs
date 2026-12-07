@@ -338,12 +338,11 @@ pub fn forget(roots: &Roots, id: &str, graph: &dyn GraphRedactor) -> Result<Repo
     );
     #[cfg(not(feature = "memory-prototype"))]
     if crate::memory_home::store(&roots.home) != crate::memory_home::Store::Absent {
-        report.residue.push(
+        report.residue.push(format!(
             "agent memory: this build cannot open the memory store, so anything it \
-             holds of this conversation is still there; a build with memory forgets it \
-             (`mecha memory-session forget-session`)"
-                .to_string(),
-        );
+                 holds of this conversation is still there; a build with memory forgets it \
+                 (`mecha memory-session forget-session {id}`)"
+        ));
     }
     // The episode file a home without the store keeps instead.
     report.attempt(

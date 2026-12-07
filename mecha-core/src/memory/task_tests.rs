@@ -802,3 +802,41 @@ fn plan_schema_v10_is_recognized_after_explicit_extension() -> Result<()> {
     sql::check_identity(&f.db.conn)?;
     Ok(())
 }
+
+/// Forgetting a session takes its tasks, which name the session in their
+/// own record and hang from no source, and an imported transcript's
+/// records, which name it by their pointer; another session's stay.
+#[test]
+fn forgetting_a_session_takes_its_tasks_and_its_transcript_records() -> Result<()> {
+    const GONE: &str = "20261110T120000-abcdef12";
+    const STAYS: &str = "20261110T120001-abcdef12";
+    let mut f = Fixture::new()?;
+    let gone = f.db.task_session("owner", GONE, access())?;
+    let stays = f.db.task_session("owner", STAYS, access())?;
+    f.db.task_create(&gone, &op("create-gone"), draft())?;
+    let kept = f.db.task_create(&stays, &op("create-stays"), draft())?;
+    for id in [GONE, STAYS] {
+        let log = format!(
+            "{}\n{}\n",
+            serde_json::json!({"record":"meta","id":id,"created_at":"2026-11-10T12:00:00Z"}),
+            serde_json::json!({"record":"message","role":"user","content":[{"type":"text","text":"amber fixtures"}]})
+        );
+        f.db.import_session_jsonl(log.as_bytes(), "owner", access().scopes)?;
+    }
+    let naming = |db: &Memory, id: &str| -> Result<i64> {
+        Ok(db.conn.query_row(
+            "SELECT count(*) FROM revision WHERE instr(payload, ?1) > 0",
+            [id],
+            |r| r.get(0),
+        )?)
+    };
+    // Not vacuous: each session has a task and a transcript record.
+    assert!(naming(&f.db, GONE)? >= 2 && naming(&f.db, STAYS)? >= 2);
+    let stays_before = naming(&f.db, STAYS)?;
+    let report = f.db.forget_session(GONE)?;
+    assert!(report.objects >= 2, "{report:?}");
+    assert_eq!(naming(&f.db, GONE)?, 0);
+    assert_eq!(naming(&f.db, STAYS)?, stays_before);
+    assert_eq!(f.db.task_read(&stays, &kept.task)?.value.session_id, STAYS);
+    Ok(())
+}
