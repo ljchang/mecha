@@ -386,14 +386,16 @@ pub(super) fn eligible_index(
     if with_mentions {
         scorer.execute_batch("CREATE VIRTUAL TABLE mentions USING fts5(revision UNINDEXED,text,tokenize='unicode61');")?;
     }
-    let mut statement = conn.prepare(
+    let mut statement = conn.prepare(&format!(
         "SELECT r.id,r.object_id,r.seq,r.payload,memory_fts.text
          FROM memory_fts JOIN revision r ON r.id=memory_fts.revision
          JOIN object o ON o.id=r.object_id
          WHERE o.kind='evidence' AND r.lifecycle='active' AND r.seq<=?1
+         AND {}
          AND NOT EXISTS (SELECT 1 FROM revision newer
              WHERE newer.object_id=r.object_id AND newer.seq>r.seq AND newer.seq<=?1)",
-    )?;
+        super::kept::VISIBLE_TO_RECALL
+    ))?;
     let rows = statement.query_map([query.known_at.sequence], |r| {
         Ok((
             RevisionRef {
