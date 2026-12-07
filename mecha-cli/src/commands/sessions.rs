@@ -262,6 +262,11 @@ pub enum Args {
         #[arg(long)]
         include_tests: bool,
 
+        /// Count sessions another agent drove too; left out by default, as
+        /// every corpus readout leaves them out.
+        #[arg(long)]
+        include_driven: bool,
+
         /// Run each program again from its record.
         #[arg(long)]
         replay: bool,
@@ -645,12 +650,22 @@ pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
             id,
             kind,
             include_tests,
+            include_driven,
             replay,
             show,
             json,
         } => {
-            crate::commands::programs::execute(&dir, id, kind, include_tests, replay, show, json)
-                .await?
+            crate::commands::programs::execute(
+                &dir,
+                id,
+                kind,
+                include_tests,
+                include_driven,
+                replay,
+                show,
+                json,
+            )
+            .await?
         }
 
         Args::Archive { id } => {

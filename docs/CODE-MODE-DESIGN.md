@@ -919,7 +919,7 @@ attacker selects from their own text can be an address; that is a
   recorded calling plus the two file reads; and a call the gate refused
   left no record, so it is refused again in other words. `mecha sessions
   programs --replay` is the reader. Measured on 2026-12-07 over the 411
-  programs of the non-test sessions on one machine: 399 reproduced whole,
+  programs of one machine's web and driven sessions (`--include-driven`): 399 reproduced whole,
   6 to the cut, 6 diverged, none unreplayable; all 6 were written under
   monty 1.4 and print another error message, or no error, under 1.7, which
   makes the replay a check on an interpreter upgrade as well.

@@ -39,24 +39,49 @@ fn verdict_name(v: &Verdict) -> String {
     }
 }
 
-/// The session's own tool list, from its `config` record: names only.
-fn offered(transcript: &str) -> Vec<String> {
-    transcript
-        .lines()
-        .find(|l| l.contains(r#""record":"config""#))
-        .and_then(|l| serde_json::from_str::<serde_json::Value>(l).ok())
-        .and_then(|v| v.get("tools").and_then(|t| t.as_array()).cloned())
+/// Every tool the session's runs were offered, over all its `config`
+/// records: a resumed session's later programs ran under a later list.
+fn offered(path: &Path) -> Vec<String> {
+    let mut names: Vec<String> = Session::run_configs(path)
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|t| t.as_str().map(str::to_string))
-        .collect()
+        .flat_map(|c| c.tools)
+        .collect();
+    names.sort();
+    names.dedup();
+    names
 }
 
+/// What the replay's verdicts say, per kind, and how many of the programs
+/// that reproduced did so without their record answering every call or
+/// with recorded calls left over: a `reproduced` that refused a call the
+/// original made is not the same finding as one that used its whole record.
+fn summarise(rows: &[Row]) -> Vec<String> {
+    let mut by: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+    for r in rows {
+        *by.entry((r.kind.as_str(), r.verdict.as_deref().unwrap_or("-")))
+            .or_default() += 1;
+    }
+    let mut lines: Vec<String> = by
+        .into_iter()
+        .map(|((kind, verdict), n)| format!("  {kind:10} {verdict:32} {n}"))
+        .collect();
+    let count = |f: fn(&Row) -> usize| rows.iter().filter(|r| f(r) > 0).count();
+    lines.push(format!(
+        "  {} made a call their record did not hold next; {} left recorded calls unused",
+        count(|r| r.unrecorded.unwrap_or(0)),
+        count(|r| r.unused.unwrap_or(0)),
+    ));
+    lines
+}
+
+#[allow(clippy::too_many_arguments)]
 pub async fn execute(
     dir: &Path,
     id: Option<String>,
     kind: Option<SessionKind>,
     include_tests: bool,
+    include_driven: bool,
     do_replay: bool,
     show: bool,
     json: bool,
@@ -86,16 +111,29 @@ pub async fn execute(
         None
     };
 
+    let scan = mecha_core::runlog::Scan {
+        kind,
+        include_tests,
+        include_driven,
+        ..Default::default()
+    };
+    // Sessions left out by kind: tests, experiments, driven.
+    let mut hidden = (0usize, 0usize, 0usize);
     let mut rows = Vec::new();
     for (meta, path) in listed {
         if only.as_ref().is_some_and(|p| *p != path) {
             continue;
         }
+        // The corpus's own admission, so a session the owner withdrew with
+        // `sessions mark`, a test and another agent's driven run are left
+        // out here as they are everywhere, and counted. One named session
+        // is read whatever its kind.
         if only.is_none() {
-            match (kind, meta.kind) {
-                (Some(want), got) if got != Some(want) => continue,
-                (None, Some(SessionKind::Test)) if !include_tests => continue,
-                _ => {}
+            hidden.0 += usize::from(scan.hides_test(&meta));
+            hidden.1 += usize::from(scan.hides_experiment(&meta));
+            hidden.2 += usize::from(scan.hides_driven(&meta));
+            if !scan.admits(&meta) {
+                continue;
             }
         }
         let Ok(transcript) = std::fs::read_to_string(&path) else {
@@ -118,7 +156,7 @@ pub async fn execute(
         if programs.is_empty() {
             continue;
         }
-        let tools = offered(&transcript);
+        let tools = offered(&path);
         let reach = replay::reach(&reads, tools.iter().map(String::as_str));
         for program in programs {
             let mut row = Row {
@@ -156,6 +194,9 @@ pub async fn execute(
             serde_json::to_string_pretty(&serde_json::json!({
                 "rows": rows,
                 "sessions_unreadable": unreadable,
+                "hidden_tests": hidden.0,
+                "hidden_experiments": hidden.1,
+                "hidden_driven": hidden.2,
             }))?
         );
         return Ok(());
@@ -169,8 +210,12 @@ pub async fn execute(
     }
     if listed_rows {
         for r in &rows {
+            let stray = match (r.unrecorded.unwrap_or(0), r.unused.unwrap_or(0)) {
+                (0, 0) => String::new(),
+                (a, b) => format!("  ({a} calls not in the record, {b} recorded calls unused)"),
+            };
             println!(
-                "{}  {:8}  {:>4} lines  {:>4} reads  {}{}",
+                "{}  {:8}  {:>4} lines  {:>4} reads  {}{}{stray}",
                 r.session,
                 r.kind,
                 r.lines,
@@ -194,16 +239,58 @@ pub async fn execute(
     if unreadable > 0 {
         eprintln!("mecha: {unreadable} session files could not be read and are not counted");
     }
+    if hidden != (0, 0, 0) {
+        println!(
+            "left out by kind: {} test, {} experiment, {} driven sessions \
+             (--include-tests, --include-driven, or --kind)",
+            hidden.0, hidden.1, hidden.2
+        );
+    }
     if do_replay {
-        // Per kind, so a rate is never read across surfaces that differ.
-        let mut by: BTreeMap<(&str, &str), usize> = BTreeMap::new();
-        for r in &rows {
-            *by.entry((r.kind.as_str(), r.verdict.as_deref().unwrap_or("-")))
-                .or_default() += 1;
-        }
-        for ((kind, verdict), n) in by {
-            println!("  {kind:10} {verdict:32} {n}");
+        for line in summarise(&rows) {
+            println!("{line}");
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(verdict: &str, unrecorded: usize, unused: usize) -> Row {
+        Row {
+            session: "s".into(),
+            kind: "web".into(),
+            call: "c".into(),
+            lines: 1,
+            reads: 0,
+            is_error: false,
+            verdict: Some(verdict.into()),
+            unrecorded: Some(unrecorded),
+            unused: Some(unused),
+        }
+    }
+
+    /// A program that reproduced while refusing a call, or with recorded
+    /// calls left over, is counted apart: the verdict alone does not say it.
+    #[test]
+    fn the_summary_counts_replays_that_did_not_use_their_whole_record() {
+        let rows = [
+            row("reproduced", 0, 0),
+            row("reproduced", 1, 2),
+            row("diverged", 0, 1),
+        ];
+        let lines = summarise(&rows);
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("reproduced") && l.trim_end().ends_with('2')));
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("diverged") && l.trim_end().ends_with('1')));
+        assert_eq!(
+            lines.last().unwrap().trim(),
+            "1 made a call their record did not hold next; 2 left recorded calls unused"
+        );
+    }
 }

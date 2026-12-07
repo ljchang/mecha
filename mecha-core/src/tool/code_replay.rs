@@ -13,12 +13,16 @@
 //!   tool and the input are the same, and refused otherwise. A replay
 //!   against live tools would read a tree and a mailbox that have both moved
 //!   since, and a difference would say nothing about the program.
-//! - **Three outcomes, kept apart.** [`Verdict::Reproduced`]: it printed
-//!   what the transcript holds. [`Verdict::Diverged`]: it ran from the
+//! - **Four outcomes, kept apart.** [`Verdict::Reproduced`]: it printed
+//!   what the transcript holds. [`Verdict::ReproducedToTheCut`]: the
+//!   transcript holds only part of the result, and the replay agrees with
+//!   that part. [`Verdict::Diverged`]: it ran from the
 //!   record and printed something else. [`Verdict::NotReplayable`]: the
 //!   record cannot answer for it, with the reason by name. A program that
 //!   could not be replayed is never counted as one that diverged, and
-//!   neither is ever counted as reproduced.
+//!   neither is ever counted as reproduced. A verdict says what
+//!   was returned; [`Replay::unrecorded`] and [`Replay::unused`] say whether
+//!   the record answered every call, which a matching result does not prove.
 //! - **A model pass is not replayed.** `llm_query` and `llm_map` ask a
 //!   model, whose answer no record here holds; a program that asks is
 //!   [`Why::ModelPass`], and no pass is sent.
