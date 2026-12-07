@@ -7158,8 +7158,8 @@ mod boundary_tests {
         );
     }
 
-    /// F7 end to end: with auto on, the follow-up a run proposes in a chat
-    /// that read no outside content is a workflow when the run ends,
+    /// F7 end to end: with auto on, the follow-up a run proposes (here in
+    /// a chat that read no outside content) is a workflow when the run ends,
     /// recorded as the standing rule's; the same proposal from a chat with
     /// auto off waits in the pane, and the auto chat's run leaves it alone.
     #[tokio::test]
@@ -7206,8 +7206,8 @@ mod boundary_tests {
         assert_eq!(w.session_id.as_deref(), Some(on.session_id.as_str()));
     }
 
-    /// J2 end to end, on the reading the owner confirmed: with auto on, the
-    /// job a run proposes in a chat that read no outside content is a job
+    /// J2 end to end: with auto on, the job a run proposes (here in a chat
+    /// that read no outside content, so the job carries no taint) is a job
     /// when the run ends — read-only, switched on, marked as the standing
     /// rule's — and the chat is told. With auto off the same proposal waits,
     /// and no job exists.

@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A chat's auto setting now accepts what is proposed after the conversation
+  has read outside content.** It used to accept a follow-up or a scheduled
+  job only from a conversation that had read nothing from outside, which
+  left it doing nothing for work that starts from an email. A follow-up
+  accepted this way wakes the same conversation, which keeps what it read. A
+  job accepted this way is marked *read outside content* in Tasks → Jobs,
+  and every run of it counts as having read outside content: it cannot send
+  to an address a model chooses once your private data is in the run, and
+  what it drafts waits for you. Auto accepts at most three such jobs per
+  conversation; the next waits in Review. A job you accept yourself is
+  unchanged, and drafts still never release themselves from a conversation
+  that read outside content. Trigger files gain a third optional field
+  (`prompt_taint`) that an older `mecha` refuses to load.
 - **The pinned engine is llama.cpp b13034** (it was b12977). Over the old pin it
   normalizes Qwen4's MTP draft input over the full residual width (#33778)
   and runs its draft projection as one matmul (#33702): draft acceptance at
@@ -62,8 +75,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Review → Proposals → Jobs (or `mecha proposed-jobs`), and nothing is
   scheduled until you accept it. An accepted proposal becomes a read-only
   job in Tasks → Jobs, marked *proposed*, which you can edit there. A chat's
-  **auto** setting accepts a proposal on its own only when the conversation
-  had read no outside content; any other waits for you. A proposal cannot
+  **auto** setting accepts a proposal on its own (see Changed, above, for
+  one made after reading outside content). A proposal cannot
   name tools or permissions, cannot run more often than hourly, and cannot
   replace a job that already exists. `[tools] disabled = ["propose_job"]`
   turns it off and leaves follow-ups on. Trigger files gain two optional

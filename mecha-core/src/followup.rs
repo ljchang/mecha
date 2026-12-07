@@ -109,9 +109,9 @@ pub enum Acceptance {
     Owner,
     /// The owner's standing rule, applied by the harness when the proposing
     /// run ended: a web chat's **auto** switched on, or the TUI's `/review
-    /// auto`, and the proposal's recorded taint clean
-    /// (`review_policy::auto_accepts`). The owner's word, given before the
-    /// proposal existed — not a decision on this one.
+    /// auto` (`review_policy::auto_accepts`). The owner's word, given before
+    /// the proposal existed — not a decision on this one, and not a read of
+    /// it.
     Auto,
     #[serde(other)]
     Unknown,
@@ -523,7 +523,7 @@ pub fn workflow_for(
         Acceptance::Owner => format!("Owner accepted follow-up {}", f.id),
         Acceptance::Auto => format!(
             "Follow-up {} accepted automatically: auto was on in its conversation (the \
-             owner's standing rule) and it had read no outside content",
+             owner's standing rule)",
             f.id
         ),
         Acceptance::Unknown => format!("Follow-up {} accepted by an unrecorded hand", f.id),

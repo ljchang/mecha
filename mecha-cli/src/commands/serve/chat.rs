@@ -6198,9 +6198,16 @@ pub(super) fn auto_notice(on: bool, jobs: bool) -> String {
         "follow-ups"
     };
     if on {
+        // Said where the owner turns it on: what it accepts no longer stops
+        // at outside content (2026-12-07), and what a job pays for that.
+        let carried = if jobs {
+            " (a job proposed after that runs as having read it)"
+        } else {
+            ""
+        };
         format!(
-            "auto on: {what} proposed here are accepted for you when the conversation has \
-             read no outside content; the rest, and every draft, still wait for you"
+            "auto on: {what} proposed here are accepted for you, also once the conversation \
+             has read outside content{carried}; every draft still waits for you"
         )
     } else {
         format!("auto off: {what} proposed here wait for you in Review → Proposals")

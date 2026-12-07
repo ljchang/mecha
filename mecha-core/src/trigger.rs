@@ -304,6 +304,17 @@ pub struct Trigger {
     /// build cannot name loads as `unknown`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accepted_by: Option<crate::followup::Acceptance>,
+    /// What the conversation that proposed this job had read when it wrote
+    /// the prompt, kept only where nobody read the prompt before it became a
+    /// job: a proposal that had read outside content, accepted by a chat's
+    /// auto setting (`job_proposal::trigger_for`). **Every run of the job
+    /// starts with this already in its conversation**, so the prompt is
+    /// treated as the outside content it may be, by the interlock and by
+    /// everything else that reads a run's taint. Absent on a job the owner
+    /// wrote or accepted by hand, where the owner's read of the prompt is
+    /// the gate. Kept through every later edit, like `proposal`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_taint: Option<crate::agent::Taint>,
 }
 
 /// The carried block's opening when the run it came from read nothing from
@@ -428,6 +439,7 @@ impl Trigger {
             carry_last_answer: false,
             proposal: None,
             accepted_by: None,
+            prompt_taint: None,
         }
     }
 
@@ -1584,6 +1596,39 @@ mod tests {
         assert_eq!(
             later.accepted_by,
             Some(crate::followup::Acceptance::Unknown)
+        );
+    }
+
+    /// What a job's prompt carries into its runs is written only where it
+    /// carries something, and reads back as it was written: a file without
+    /// it is a job whose runs start clean.
+    #[test]
+    fn a_prompts_taint_is_written_only_where_there_is_one_and_round_trips() {
+        let t = daily_7am("morning");
+        assert!(!toml::to_string(&t).unwrap().contains("prompt_taint"));
+        assert!(t.prompt_taint.is_none());
+
+        let mut carried = t.clone();
+        carried.proposal = Some("20261207T120000-0a1b2c3d".into());
+        carried.accepted_by = Some(crate::followup::Acceptance::Auto);
+        carried.prompt_taint = Some(crate::agent::Taint {
+            private: true,
+            untrusted: true,
+        });
+        let text = toml::to_string(&carried).unwrap();
+        let back: Trigger = toml::from_str(&text).unwrap();
+        assert_eq!(back.prompt_taint, carried.prompt_taint, "{text}");
+        assert_eq!(back.prompt, carried.prompt);
+
+        // One leg written, the other absent: absent is false, as `Taint`
+        // reads everywhere.
+        let half: Trigger = toml::from_str(&text.replace("private = true\n", "")).unwrap();
+        assert_eq!(
+            half.prompt_taint,
+            Some(crate::agent::Taint {
+                private: false,
+                untrusted: true,
+            })
         );
     }
 

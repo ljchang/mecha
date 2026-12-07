@@ -19,10 +19,16 @@
 //!   drafts are half a thought; its untainted drafts still surface for
 //!   review — they just never release themselves.
 //!
-//! The follow-up proposals a run makes are decided beside the drafts, by
-//! [`auto_accepts`]: the same standing word (`/review auto`, or a web chat's
-//! **auto** button), the same two exclusions, read off the proposal's own
-//! recorded taint (`ASSISTANT-FOLLOW-THROUGH-DESIGN.md` F7).
+//! The follow-up and job proposals a run makes are decided beside the
+//! drafts, by [`auto_accepts`] and [`auto_accepts_job`]: the same standing
+//! word (`/review auto`, or a web chat's **auto** button) and the same
+//! early-stop exclusion. **The taint exclusion is the drafts' alone**
+//! (owner's ruling, 2026-12-07; `ASSISTANT-FOLLOW-THROUGH-DESIGN.md` F7 and
+//! J2): a proposal from a conversation that read outside content is
+//! accepted too, because what it becomes keeps that taint — a follow-up
+//! wakes its own conversation, and a job carries its proposal's taint into
+//! every run (`Trigger::prompt_taint`). A draft is different in kind: its
+//! release is the send itself, with nothing after it to carry anything.
 //!
 //! What deliberately does *not* live here: how a mode is uttered (a slash
 //! command, a command word) and where held drafts are shown (a modal, a
@@ -80,8 +86,9 @@ impl ReviewMode {
             ReviewMode::Later => "drafts wait in the outbox until you get to them",
             ReviewMode::Auto => {
                 "untainted drafts a run stages release when it finishes cleanly, \
-                 and its untainted follow-up and job proposals are accepted — \
-                 tainted ones still stop for review, and an errored or \
+                 and its follow-up and job proposals are accepted — tainted \
+                 drafts still stop for review, a job proposed after reading \
+                 outside content runs as having read it, and an errored or \
                  early-stopped run releases and accepts nothing"
             }
         }
@@ -108,51 +115,77 @@ pub fn auto_releases(mode: ReviewMode, tainted: bool, finished_clean: bool) -> b
 
 /// Whether one proposed follow-up is accepted without the owner's click
 /// (`ASSISTANT-FOLLOW-THROUGH-DESIGN.md` F7, and F2 for the TUI). The whole
-/// rule, beside the drafts' one and on the same reasoning:
+/// rule:
 ///
 /// - `auto` — the owner's standing word for this conversation: the web
 ///   chat's **auto** button, or the TUI's `/review auto`. Set by an explicit
 ///   gesture only, as a [`ReviewMode`] is; nothing a model or a message says
 ///   reaches it.
-/// - **The proposal's own recorded taint**, never the conversation's as it
-///   stands now: [`FollowUp::armed`] reads unknown as untrusted, so a record
-///   with no taint — written by hand, or by an older binary — waits too. A
-///   proposal from a conversation that had read outside content is an
-///   injection's way to schedule itself, and the owner's standing word was
-///   given before that content arrived.
 /// - `finished_clean` — the drafts rule's early-stop exclusion, which F2
 ///   named: a run the owner stopped, or one that errored, proposed half a
-///   thought, and its follow-up waits for a decision like a tainted one.
+///   thought, and its follow-up waits for a decision.
+///
+/// **The proposal's taint is not a term** (owner's ruling, 2026-12-07,
+/// replacing F7's "when the conversation read no outside content": work
+/// that starts from an email has read outside content by definition, and
+/// auto was useless for it). What makes that safe is not this function but
+/// where an accepted follow-up goes: it wakes *its own conversation*, which
+/// keeps everything it had read, in a turn that holds no sending tool the
+/// outbox does not route (the unattended branch of the web chat's
+/// `begin_turn` withholds every tool whose declared egress is not `None`
+/// and that the route does not name; pinned by
+/// `a_woken_turn_cannot_reach_an_unrouted_chosen_destination`). Auto hands
+/// an injection one more unattended turn
+/// that can read and stage, and nothing else; and a woken turn's own
+/// proposals are never auto-accepted, so it cannot hand itself another.
 ///
 /// Only a proposal still `proposed` qualifies; a decision is made once.
-/// Drafts are not this function's: F7 leaves them to [`auto_releases`].
-///
-/// [`FollowUp::armed`]: mecha_core::followup::FollowUp::armed
+/// Drafts are not this function's: [`auto_releases`] keeps its taint term.
 pub fn auto_accepts(
     auto: bool,
     proposal: &mecha_core::followup::FollowUp,
     finished_clean: bool,
 ) -> bool {
-    auto && proposal.is_proposed() && !proposal.armed() && finished_clean
+    auto && proposal.is_proposed() && finished_clean
 }
 
+/// How many jobs a chat's auto setting accepts from one conversation's
+/// proposals made after it read outside content. The next one waits for the
+/// owner. A brake, not a judgement of any one proposal: nobody reads these
+/// prompts before they become jobs, so an outsider's text that got one job
+/// accepted must not be able to get an unbounded number.
+pub const AUTO_JOBS_AFTER_OUTSIDE: usize = 3;
+
 /// Whether one proposed job is accepted without the owner's click (ruling
-/// J2, which the owner confirmed on 2026-12-06 is read with F7): the rule of
-/// [`auto_accepts`], term for term — auto on, the proposal's own recorded
-/// taint clean (unknown waits), the run finished cleanly, the proposal still
-/// undecided.
+/// J2). [`auto_accepts`]' rule — auto on, the run finished cleanly, the
+/// proposal still undecided — and one term of its own:
 ///
-/// A function of its own rather than a second caller of that one, so the
-/// two records cannot be confused at a call site and either rule can tighten
-/// without the other. A job is the heavier grant: a follow-up wakes one
-/// conversation once, and a job's prompt is asked on every run it ever
-/// makes — which is why the taint term is the one this must never lose.
+/// - `accepted_after_outside` — how many jobs auto has already accepted
+///   from this conversation's proposals that had read outside content
+///   (unknown taint counts as having read it). At
+///   [`AUTO_JOBS_AFTER_OUTSIDE`], another such proposal waits. A proposal
+///   that read no outside content is never held by the count.
+///
+/// **The proposal's taint does not hold it** (owner's ruling, 2026-12-07,
+/// replacing the 2026-12-06 reading that a tainted proposal waits). The
+/// taint is carried instead: `job_proposal::trigger_for` writes it on the
+/// job, and every run of that job starts with it, so the prompt nobody read
+/// is treated as the outside content it may be for as long as the job
+/// exists. A job is the heavier grant — its prompt is asked on every run it
+/// ever makes — which is why the carrying is in the type and not here.
+///
+/// A function of its own rather than a second caller of [`auto_accepts`],
+/// so the two records cannot be confused at a call site and either rule can
+/// tighten without the other.
 pub fn auto_accepts_job(
     auto: bool,
     proposal: &mecha_core::job_proposal::JobProposal,
     finished_clean: bool,
+    accepted_after_outside: usize,
 ) -> bool {
-    auto && proposal.is_proposed() && !proposal.armed() && finished_clean
+    auto && proposal.is_proposed()
+        && finished_clean
+        && (!proposal.armed() || accepted_after_outside < AUTO_JOBS_AFTER_OUTSIDE)
 }
 
 /// The drafts one run staged: pending items that were not pending when it
@@ -884,10 +917,13 @@ mod tests {
         }
     }
 
-    /// The job rule is F7's, term for term: each of the five ways to wait
-    /// waits, and private data alone does not hold a proposal.
+    /// The job rule: auto on, a run that finished, a proposal still
+    /// undecided. Outside content does not hold a proposal (the taint is
+    /// carried onto the job instead), until auto has accepted its ceiling of
+    /// such jobs from the conversation; a clean proposal is never held by
+    /// that count.
     #[test]
-    fn only_an_untainted_job_proposal_under_auto_is_accepted_on_the_owners_behalf() {
+    fn a_job_proposal_under_auto_is_accepted_whatever_it_read_up_to_the_ceiling() {
         use mecha_core::agent::Taint;
         use mecha_core::job_proposal::{self, JobProposal};
         let now = chrono::Utc::now();
@@ -908,55 +944,87 @@ mod tests {
             accepted_by: None,
         };
         let clean = job(Some(Taint::default()));
-        assert!(auto_accepts_job(true, &clean, true));
-        assert!(!auto_accepts_job(false, &clean, true), "auto off waits");
+        assert!(auto_accepts_job(true, &clean, true, 0));
+        assert!(!auto_accepts_job(false, &clean, true, 0), "auto off waits");
         assert!(
-            !auto_accepts_job(true, &clean, false),
+            !auto_accepts_job(true, &clean, false, 0),
             "an early stop waits"
         );
-        let outside = Taint {
+        let outside = job(Some(Taint {
             private: false,
             untrusted: true,
-        };
-        assert!(!auto_accepts_job(true, &job(Some(outside)), true));
-        assert!(!auto_accepts_job(true, &job(None), true), "unknown waits");
+        }));
+        let unknown = job(None);
+        for read_outside in [&outside, &unknown] {
+            assert!(auto_accepts_job(true, read_outside, true, 0));
+            assert!(auto_accepts_job(
+                true,
+                read_outside,
+                true,
+                AUTO_JOBS_AFTER_OUTSIDE - 1
+            ));
+            assert!(
+                !auto_accepts_job(true, read_outside, true, AUTO_JOBS_AFTER_OUTSIDE),
+                "at the ceiling the next one waits"
+            );
+            assert!(!auto_accepts_job(false, read_outside, true, 0));
+            assert!(!auto_accepts_job(true, read_outside, false, 0));
+        }
+        // The ceiling counts outside-content jobs and holds only those.
+        assert!(auto_accepts_job(
+            true,
+            &clean,
+            true,
+            AUTO_JOBS_AFTER_OUTSIDE + 5
+        ));
         let private = Taint {
             private: true,
             untrusted: false,
         };
-        assert!(auto_accepts_job(true, &job(Some(private)), true));
+        assert!(auto_accepts_job(
+            true,
+            &job(Some(private)),
+            true,
+            AUTO_JOBS_AFTER_OUTSIDE
+        ));
         let mut decided = clean.clone();
         decided.status = job_proposal::REJECTED.into();
-        assert!(!auto_accepts_job(true, &decided, true));
+        assert!(!auto_accepts_job(true, &decided, true, 0));
     }
 
-    /// F7's whole rule: auto on and a clean recorded taint, from a run that
-    /// finished. Tainted, unknown, auto off, an early stop, or a proposal
-    /// already decided — each waits for the owner.
+    /// F7's rule since 2026-12-07: auto on, from a run that finished, a
+    /// proposal still undecided. What the conversation had read does not
+    /// hold it: the follow-up wakes that same conversation.
     #[test]
-    fn only_an_untainted_proposal_under_auto_is_accepted_on_the_owners_behalf() {
+    fn a_proposal_under_auto_is_accepted_whatever_its_conversation_read() {
         use mecha_core::agent::Taint;
         let clean = follow_up(Some(Taint::default()));
         assert!(auto_accepts(true, &clean, true));
         assert!(!auto_accepts(false, &clean, true), "auto off waits");
         assert!(!auto_accepts(true, &clean, false), "an early stop waits");
         let read_outside = follow_up(Some(Taint {
-            private: false,
+            private: true,
             untrusted: true,
         }));
-        assert!(!auto_accepts(true, &read_outside, true), "tainted waits");
-        // Unknown is untrusted: a record with no taint never qualifies.
-        assert!(!auto_accepts(true, &follow_up(None), true), "unknown waits");
-        // Private data alone is not outside content: the owner's own mail in
-        // the conversation does not stop a follow-up about it.
-        let private = follow_up(Some(Taint {
-            private: true,
-            untrusted: false,
-        }));
-        assert!(auto_accepts(true, &private, true));
+        let unknown = follow_up(None);
+        for f in [&read_outside, &unknown] {
+            assert!(auto_accepts(true, f, true));
+            assert!(!auto_accepts(false, f, true), "auto off waits");
+            assert!(!auto_accepts(true, f, false), "an early stop waits");
+        }
         let mut decided = follow_up(Some(Taint::default()));
         decided.status = mecha_core::followup::REJECTED.into();
         assert!(!auto_accepts(true, &decided, true), "decided once");
+    }
+
+    /// The drafts rule did not move with the proposals': a tainted draft
+    /// never releases itself, under any mode.
+    #[test]
+    fn a_tainted_draft_still_never_releases_itself() {
+        for mode in MODES {
+            assert!(!auto_releases(mode, true, true), "{mode:?}");
+        }
+        assert!(auto_releases(ReviewMode::Auto, false, true));
     }
 
     #[test]

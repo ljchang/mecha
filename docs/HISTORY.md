@@ -125,11 +125,21 @@ run in fact avoids redoing or re-staging earlier work.
   description, a prompt and a schedule; the owner accepts it in Review →
   Proposals → Jobs or with `mecha proposed-jobs accept`, and only that
   writes the trigger, read-only and in its own work directory. A chat's
-  auto setting accepts one whose conversation had read no outside content,
-  on the reading of J2 the owner confirmed that day. It is a part of
+  auto setting accepted only one whose conversation had read no outside
+  content, on the reading of J2 built that day. It is a part of
   `followups` with no switch of its own. `job_proposal::admit`,
   `proposed_jobs::accept_as` and `review_policy::auto_accepts_job` hold the
   rules.
+- **Auto accepts what a conversation proposes after reading outside
+  content** (the owner's ruling, 2026-12-07, a day after step 4 shipped:
+  "Auto mode should be able to run if there is outside content", because
+  work started from an email could never finish itself otherwise). The
+  taint term left `review_policy::auto_accepts` and `auto_accepts_job`; the
+  drafts' rule kept it. A follow-up needed nothing more, since it wakes its
+  own conversation. A job starts a fresh one, so the proposal's taint now
+  travels: `job_proposal::trigger_for` writes `Trigger::prompt_taint` where
+  nobody read the prompt, and every run starts with it. Auto stops at three
+  such jobs per conversation (`review_policy::AUTO_JOBS_AFTER_OUTSIDE`).
 
 ### Always-on work, the second half (2026-11-20 to 11-23)
 
