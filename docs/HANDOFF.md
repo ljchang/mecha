@@ -22,18 +22,21 @@ maps which document holds what.
 
 ## Where the work is
 
-**Jobs from the web (2026-12-06).** Steps 1 to 3 of
+**Jobs from the web (2026-12-07).** Steps 1 to 4 of
 `ASSISTANT-FOLLOW-THROUGH-DESIGN.md` §Jobs from the web are merged and
-deployed (#937, #938, #940, #944, #945; main `b0bc28cc3`, installed
-2026-12-06): a finished job's result in Review, the Jobs tab, a task card's
-*run in background*, a chat reply's *Schedule*, a background run that
-outlives a restart of `mecha-serve`, and a second tap that continues the
-task's conversation. HISTORY has the entry. Open work:
-- **Step 4, the model-proposed job (`propose_job`), is built and not yet
-  deployed or used.** Not verified: a real model calling the tool; the
-  Proposals → Jobs pane and the Jobs row's *proposed* chip in a browser. It
-  comes on with `followups` (no switch of its own), so it is live at the
-  next deploy. Left open, each a choice rather than a defect: no measure of
+deployed (#937, #938, #940, #944, #945, #950, #951, #952; main `660b698f9`,
+installed 2026-12-07 with the monty 1.7.0 worker #949 needs): a finished
+job's result in Review, the Jobs tab, a task card's *run in background*, a
+chat reply's *Schedule*, a background run that outlives a restart of
+`mecha-serve`, a second tap that continues the task's conversation, and a
+conversation's proposed job. HISTORY has the entry. Open work:
+- **Step 4, the model-proposed job (`propose_job`), is deployed and not yet
+  used.** Not verified: a real model calling the tool; the Proposals → Jobs
+  pane and the Jobs row's *proposed* chip in a browser. It came on with
+  `followups` (no switch of its own; `mecha features` reads `proposed_jobs
+  on`, seen 2026-12-07). Left open, each a choice rather than a defect: a
+  chat's auto setting has no ceiling on the jobs it accepts over a long
+  conversation (`proposed_jobs::settle_auto`); no measure of
   whether accepted jobs were useful; an auto-accepted job is announced only
   in its chat; the demo fixtures have no proposed-jobs row.
 - **None of it has been used for real yet.** Not verified: a task run
