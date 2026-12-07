@@ -29,13 +29,24 @@ assert.equal(autoCoversJobs(new Map()), false, 'a server that sent no such row a
 assert.equal(autoCoversJobs(null), false, 'and neither does a list not loaded yet');
 assert.match(
   fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'lib', 'Chat.svelte'), 'utf8'),
-  /autoChip\(auto, autoCoversJobs\(features\.rows\)\)/,
+  /autoChip\(auto, autoCoversJobs\(features\.rows\), isShown\(features\.rows, 'followups'\)\)/,
   'the chat asks the registry what auto covers',
 );
 
 const rows = (shown) => new Map([['followups', { id: 'followups', shown }]]);
 assert.equal(autoOffered({ memoryIntent: false, incognito: false, rows: rows(true) }), true);
 assert.equal(autoOffered({ memoryIntent: false, incognito: false, rows: rows(false) }), false, 'feature off hides it');
+// Follow-ups' own tool withheld, jobs still offered: the chip is the only
+// control over what that chat proposes, so it stays, and names jobs alone.
+const jobsOnly = new Map([
+  ['followups', { id: 'followups', shown: false }],
+  ['proposed_jobs', { id: 'proposed_jobs', shown: true }],
+]);
+assert.equal(autoOffered({ memoryIntent: false, incognito: false, rows: jobsOnly }), true);
+assert.equal(autoOffered({ memoryIntent: false, incognito: true, rows: jobsOnly }), false);
+assert.match(autoChip(true, true, false).title, /^Scheduled jobs only/);
+assert.match(autoChip(true, true, true).title, /^Follow-ups and scheduled jobs only/);
+assert.match(autoChip(true, false, true).title, /^Follow-ups only/);
 assert.equal(autoOffered({ memoryIntent: false, incognito: true, rows: rows(true) }), false, 'incognito proposes nothing');
 assert.equal(autoOffered({ memoryIntent: true, incognito: false, rows: rows(true) }), false, 'a memory chat has no chip');
 // Not answered is shown, as every feature-gated control is.

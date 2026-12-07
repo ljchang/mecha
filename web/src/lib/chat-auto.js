@@ -12,8 +12,12 @@ import { isShown } from './features.js';
  * chat can propose a scheduled job here ({@link autoCoversJobs}): the
  * tooltip names exactly what the switch accepts, no more.
  */
-export function autoChip(on, jobs = false) {
-  const what = jobs ? 'Follow-ups and scheduled jobs only' : 'Follow-ups only';
+export function autoChip(on, jobs = false, followUps = true) {
+  const what = !jobs
+    ? 'Follow-ups only'
+    : followUps
+      ? 'Follow-ups and scheduled jobs only'
+      : 'Scheduled jobs only';
   return {
     label: on ? 'auto on' : 'auto off',
     pressed: on ? 'true' : 'false',
@@ -37,9 +41,11 @@ export function autoCoversJobs(rows) {
  * Whether the chip is offered at all: never in a memory or incognito chat
  * (no recorded conversation, so nothing to propose into), and not with
  * `[features] followups` off — a switch for what does not run promises it.
+ * With follow-ups' own tool withheld and jobs still offered, the chip stays:
+ * it is the only control over what such a chat proposes.
  */
 export function autoOffered({ memoryIntent, incognito, rows }) {
-  return !memoryIntent && !incognito && isShown(rows, 'followups');
+  return !memoryIntent && !incognito && (isShown(rows, 'followups') || autoCoversJobs(rows));
 }
 
 /** The state after a server word: the event's or the transcript's, off when absent. */

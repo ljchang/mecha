@@ -2234,7 +2234,7 @@
         title="read-only: reads run, sends stage · ask: every other call becomes an approval card · allow: nothing asks (the interlock still refuses sends once this conversation holds private and untrusted content)"
       >{MODE_LABEL[mode] ?? mode}</button>
       {#if autoOffered({ memoryIntent, incognito, rows: features.rows })}
-        {@const chip = autoChip(auto, autoCoversJobs(features.rows))}
+        {@const chip = autoChip(auto, autoCoversJobs(features.rows), isShown(features.rows, 'followups'))}
         <button
           class="chip modechip autochip"
           class:on={auto}
