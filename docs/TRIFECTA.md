@@ -207,10 +207,11 @@ scheduled run starts a fresh conversation. So a conversation that read a
 hostile page could propose a job whose prompt is the page's instruction, to
 run later as the owner's own words beside the owner's mail.
 
-**Owned by: the owner's read of the prompt, or the taint that travels with
-it. Never neither.** The tool only records a proposal; the trigger is written
-by an acceptance, and the proposal keeps the conversation's recorded taint
-(unknown counts as outside content). There are two acceptances:
+**Owned by: the owner's read of the prompt, or, for a prompt written after
+reading outside content, the taint that travels with it.** The tool only
+records a proposal; the trigger is written by an acceptance, and the
+proposal keeps the conversation's recorded taint (unknown counts as outside
+content). There are two acceptances:
 
 - *The owner's own.* Both owner surfaces show the whole prompt before the
   accept, with a warning ahead of it where the conversation had read outside
@@ -243,6 +244,19 @@ such jobs per conversation (`review_policy::AUTO_JOBS_AFTER_OUTSIDE`), so
 one hostile text cannot schedule an unbounded number; the job is listed in
 Tasks → Jobs with a *read outside content* chip, and stays until the owner
 deletes it.
+
+**The residue of the auto path, stated: a prompt written beside private
+data alone.** Where the proposing conversation had read private data and no
+outside content, auto accepts the proposal as it did before the ruling and
+nothing travels (`JobProposal::carried_taint` is `None`): nobody read the
+prompt, and any private data the model quoted into it is unmarked in a run
+that holds `http_fetch`. No outsider wrote that prompt, so there is no
+instruction in it to follow; the exposure is a later run reading a hostile
+page that asks for what the prompt holds, with the interlock's private leg
+unarmed for it. Carrying the private leg would close that and would refuse
+such a job every model-chosen send after its first outside read, which
+changes what an auto-accepted job from an ordinary conversation can do; it
+is the owner's choice and has not been made (review of #959).
 
 **The residue of the owner's own accept, stated:** once the owner accepts a
 tainted proposal by hand, its runs are not marked as having an untrusted

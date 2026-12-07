@@ -2,7 +2,7 @@
   import { untrack } from 'svelte';
   import { apiFetch as fetch } from './api.js';
   import { openChatHref, when } from './background.js';
-  import { atIn, nextWords, permissionWords, proposedChip, proposedWords, readoutLine, scheduleWords } from './jobs.js';
+  import { atIn, nextWords, OUTSIDE_WORDS, permissionWords, proposedChip, proposedWords, readoutLine, scheduleWords } from './jobs.js';
   import { takeJobDraft } from './job-handoff.js';
   import JobForm from './JobForm.svelte';
   // Tasks → Jobs → Scheduled (`#jobs`): what is set up to run on its own
@@ -166,7 +166,7 @@
         <div class="head">
           {#if j.running}<span class="chip agent">running</span>{:else if !j.enabled}<span class="chip">paused</span>{/if}
           {#if j.permission !== 'read_only'}<span class="chip broke" title={permissionWords(j.permission)}>{j.permission === 'allow' ? 'can write' : j.permission}</span>{/if}
-          {#if j.proposed}<span class="chip" title={proposedWords(j.proposed, j.outside)}>{proposedChip(j.proposed, j.outside)}</span>{/if}
+          {#if j.proposed}<span class="chip" title={proposedWords(j.proposed, j.outside)}>{proposedChip(j.proposed, j.outside)}</span>{:else if j.outside}<span class="chip" title={OUTSIDE_WORDS}>read outside content</span>{/if}
           <span class="when">{scheduleWords(j.schedule)} · {j.timezone}</span>
         </div>
         <h3>{j.name}</h3>

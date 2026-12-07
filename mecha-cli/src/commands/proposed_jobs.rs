@@ -254,6 +254,11 @@ pub enum Held {
     /// and auto has already accepted its ceiling of such jobs from this
     /// conversation (`review_policy::AUTO_JOBS_AFTER_OUTSIDE`).
     Ceiling,
+    /// It had read outside content, and the store could not be read whole,
+    /// so how many such jobs auto has already accepted is unknown. Unknown
+    /// is never "under the ceiling" (`JobProposalStore::propose`'s rule for
+    /// its own cap).
+    Uncounted(usize),
     /// The run that proposed it stopped early or failed.
     StoppedEarly,
     /// The accept itself failed; the proposal is still proposed.
@@ -268,6 +273,11 @@ impl Held {
                 "auto has already accepted {} jobs this conversation proposed after reading \
                  outside content, so it waits for you in {PANE}",
                 crate::review_policy::AUTO_JOBS_AFTER_OUTSIDE
+            ),
+            Held::Uncounted(skipped) => format!(
+                "this conversation had read outside content and the proposal store could not be \
+                 read whole ({skipped} unreadable record(s)), so how many such jobs auto has \
+                 accepted is unknown; it waits for you in {PANE}"
             ),
             Held::StoppedEarly => format!("the run stopped early, so it waits for you in {PANE}"),
             Held::Failed(why) => {
@@ -288,7 +298,11 @@ impl Held {
 /// whole life: every proposal of this session's that auto accepted and that
 /// had read outside content, whether or not its job still exists. A job the
 /// owner deleted does not give the slot back; the count is of what auto has
-/// done without a read, not of what is scheduled now.
+/// done without a read, not of what is scheduled now. **A store that cannot
+/// be read whole has no count**: an unreadable record may be one of the
+/// accepted ones, so every proposal that had read outside content waits
+/// (review of #959). One that had not is unaffected; the count is not its
+/// rule.
 ///
 /// The scope is `followups::settle_auto`'s: an id-diff against the run's
 /// start, within its conversation. What was already waiting is none of this
@@ -305,16 +319,20 @@ pub fn settle_auto(
     if !auto {
         return Ok(settled);
     }
-    let all = store.items()?;
-    let mut after_outside = all
-        .iter()
-        .filter(|p| {
-            p.session_id == session_id
-                && p.status == job_proposal::ACCEPTED
-                && p.accepted_by == Some(Acceptance::Auto)
-                && p.armed()
-        })
-        .count();
+    let (all, skipped) = store.items_counting()?;
+    let mut after_outside = if skipped > 0 {
+        // Unknown, and unknown is at the ceiling.
+        usize::MAX
+    } else {
+        all.iter()
+            .filter(|p| {
+                p.session_id == session_id
+                    && p.status == job_proposal::ACCEPTED
+                    && p.accepted_by == Some(Acceptance::Auto)
+                    && p.armed()
+            })
+            .count()
+    };
     let mine: Vec<JobProposal> = all
         .into_iter()
         .filter(|p| p.session_id == session_id && p.is_proposed() && !baseline.contains(&p.id))
@@ -323,10 +341,12 @@ pub fn settle_auto(
         if !crate::review_policy::auto_accepts_job(auto, &p, finished_clean, after_outside) {
             // The early stop is said first: it holds every proposal of the
             // run, and the ceiling only the ones a finished run would lose.
-            let why = if finished_clean {
-                Held::Ceiling
-            } else {
+            let why = if !finished_clean {
                 Held::StoppedEarly
+            } else if skipped > 0 {
+                Held::Uncounted(skipped)
+            } else {
+                Held::Ceiling
             };
             settled.held.push((p, why));
             continue;
@@ -334,7 +354,7 @@ pub fn settle_auto(
         match accept_as(store, triggers, &p.id, Acceptance::Auto) {
             Ok(done) => {
                 if done.armed() {
-                    after_outside += 1;
+                    after_outside = after_outside.saturating_add(1);
                 }
                 settled.accepted.push(done);
             }
@@ -757,6 +777,39 @@ mod tests {
         propose(&store, "elsewhere", "chat-2", OUTSIDE);
         let s = settle_auto(&store, &triggers, "chat-2", &base, true, true).unwrap();
         assert_eq!((s.accepted.len(), s.held.len()), (1, 0));
+    }
+
+    /// A store that cannot be read whole has no count, and no count is not
+    /// "under the ceiling": the unreadable record may be an accepted job's.
+    /// A proposal made after reading outside content waits, saying so; a
+    /// clean one, which the count never held, is still accepted.
+    #[test]
+    fn a_store_not_read_whole_holds_what_the_ceiling_would_count() {
+        let (_home, store, triggers) = stores("proposed-jobs-uncounted");
+        let base = baseline().unwrap();
+        let outside = propose(&store, "outside", "chat-1", OUTSIDE);
+        let clean = propose(&store, "clean", "chat-1", Taint::default());
+        std::fs::write(store.root().join("torn.json"), "{").unwrap();
+        let s = settle_auto(&store, &triggers, "chat-1", &base, true, true).unwrap();
+        assert_eq!(s.accepted.len(), 1);
+        assert_eq!(s.accepted[0].id, clean.id);
+        assert_eq!(s.held.len(), 1);
+        assert_eq!(
+            (s.held[0].0.id.as_str(), &s.held[0].1),
+            (outside.id.as_str(), &Held::Uncounted(1))
+        );
+        assert!(!triggers.exists("outside"));
+        let line = held_line(&s.held[0].0, &s.held[0].1);
+        assert!(
+            line.contains("could not be read whole") && line.contains(PANE),
+            "{line}"
+        );
+
+        // Readable again: the count is known, and it is accepted.
+        std::fs::remove_file(store.root().join("torn.json")).unwrap();
+        let s = settle_auto(&store, &triggers, "chat-1", &base, true, true).unwrap();
+        assert_eq!((s.accepted.len(), s.held.len()), (1, 0));
+        assert!(triggers.exists("outside"));
     }
 
     /// Two proposals in one run at the last slot: one is taken, one waits.

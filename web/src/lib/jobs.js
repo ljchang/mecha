@@ -151,7 +151,7 @@ export function proposedWords(by, outside = false) {
  * conversation that proposed it had read outside content, so every run
  * starts as one that has.
  */
-export const OUTSIDE_WORDS = 'That conversation had read outside content and nobody read the prompt first, so every run counts as having read outside content: it cannot send to an address a model chooses once your private data is in the run, and what it drafts waits for you.';
+export const OUTSIDE_WORDS = 'The conversation that proposed it had read outside content and nobody read the prompt first, so every run counts as having read outside content: it cannot send to an address a model chooses once your private data is in the run, and what it drafts waits for you.';
 
 /** The proposed chip's label: who accepted, and the outside-content mark. */
 export function proposedChip(by, outside = false) {

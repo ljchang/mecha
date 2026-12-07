@@ -45,9 +45,11 @@ conversation's proposed job. HISTORY has the entry. Open work:
   owner's ruling, 2026-12-07; `TRIFECTA.md` §A proposed job has the cost).
   Not verified: a real run of a job carrying `Trigger::prompt_taint`
   refusing a fetch once private data is in it; the *read outside content*
-  chip in a browser. Left open: there is no gesture that clears the mark
-  once the owner has read an auto-accepted job's prompt, and a job the
-  owner accepts by hand still runs from a clean start.
+  chip in a browser. Left open, each the owner's choice: there is no
+  gesture that clears the mark once the owner has read an auto-accepted
+  job's prompt; a job the owner accepts by hand still runs from a clean
+  start; and a job auto accepts from a conversation that read private data
+  but no outside content carries nothing (`JobProposal::carried_taint`).
 - **None of it has been used for real yet.** Not verified: a task run
   started from the card against the live board and model; a live run
   surviving a real restart; a picked-up run avoiding work already done; the

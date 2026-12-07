@@ -774,7 +774,13 @@ Nothing is scheduled by the tool. Accepting a record writes the trigger
   and the chat says why. Counted from the proposal records over the
   conversation's whole life, so deleting a job gives no slot back. A
   proposal that read no outside content is never held by the count, and the
-  owner's own accepts are not counted.
+  owner's own accepts are not counted. A store that cannot be read whole
+  has no count, and every such proposal waits (`Held::Uncounted`).
+- **Not carried: private data alone.** A proposal from a conversation that
+  had read private data and no outside content is accepted by auto as
+  before, and its job starts clean. `TRIFECTA.md` §A proposed job states
+  what that leaves open and what carrying the private leg would cost; the
+  choice is the owner's.
 - **The switch.** None of its own. `Feature::ProposedJobs` is a part of
   `followups`: on wherever follow-ups are on, and
   `[tools] disabled = ["propose_job"]` takes this tool away alone. It is
