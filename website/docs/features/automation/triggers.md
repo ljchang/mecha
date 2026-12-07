@@ -165,6 +165,17 @@ trigger file, read-only and in a work directory of its own. A proposal cannot
 name tools or a permission mode, cannot run more often than hourly, and
 cannot replace a trigger that already exists.
 
+A chat's **auto** setting is your standing accept for that conversation, and
+it accepts a proposed job without showing it to you. Where the conversation
+had read outside content (mail, a web page, a document) nobody has read that
+prompt, so the trigger file records what the conversation had read
+(`prompt_taint`) and every run starts as one that has read outside content:
+it cannot send to an address a model chooses once your private data is in
+the run, and what it drafts waits for you. Tasks → Jobs shows such a job
+with a *read outside content* chip. Auto accepts at most three of them per
+conversation; the next waits in Review. A job you accept yourself carries no
+such mark, because you were shown its prompt.
+
 ```toml
 # ~/.mecha/triggers/briefing.toml
 schedule = "0 7 * * 1-5"

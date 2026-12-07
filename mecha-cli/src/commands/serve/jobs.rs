@@ -98,6 +98,10 @@ pub(super) struct Job {
     /// Set on a job a conversation proposed: who accepted it — `owner`,
     /// `auto` or `unknown`. Absent on a job the owner wrote.
     pub proposed: Option<&'static str>,
+    /// Its prompt was proposed after reading outside content and accepted
+    /// with nobody reading it, so every run starts as one that has read
+    /// outside content (`Trigger::prompt_taint`).
+    pub outside: bool,
     pub next: Option<DateTime<Utc>>,
     pub running: Option<Running>,
     /// Why the run marker could not be read: whether it is running is
@@ -164,6 +168,7 @@ pub(super) fn kept_fields(t: &Trigger) -> Vec<String> {
         serves,
         proposal,
         accepted_by,
+        prompt_taint,
     } = t;
     let mut out = Vec::new();
     // First: whose words the prompt began as is the thing to know before
@@ -183,6 +188,15 @@ pub(super) fn kept_fields(t: &Trigger) -> Vec<String> {
                 }
             }
             .to_string(),
+        );
+    }
+    // Beside where it came from: what that costs every run. Read off the
+    // file, so it is said for a job whose `proposal` line was lost too.
+    if prompt_taint.is_some_and(|t| t.untrusted) {
+        out.push(
+            "its prompt was written after reading outside content and nobody read it first, so \
+             every run counts as having read outside content"
+                .to_string(),
         );
     }
     if notify.is_some() {
@@ -349,6 +363,7 @@ fn job_of(
             .proposal
             .as_ref()
             .map(|_| t.accepted_by.map_or("unknown", |by| by.as_str())),
+        outside: t.prompt_taint.is_some_and(|t| t.untrusted),
         next: t.enabled.then(|| t.next_fire(now, fallback)).flatten(),
         running,
         running_unknown,
@@ -976,10 +991,22 @@ mod tests {
             );
         }
         t.accepted_by = Some(Acceptance::Auto);
+        // A prompt nobody read: said on the form, and kept by an edit made
+        // here, which changes the words and not what wrote the first ones.
+        assert!(!kept_fields(&t)
+            .iter()
+            .any(|k| k.contains("outside content")));
+        let carried = mecha_core::agent::Taint {
+            private: true,
+            untrusted: true,
+        };
+        t.prompt_taint = Some(carried);
+        assert!(kept_fields(&t)[1].contains("every run counts as having read outside content"));
         apply(&mut t, &body("0 8 * * *"), None).unwrap();
         assert_eq!(t.prompt, "what changed overnight?");
         assert_eq!(t.proposal.as_deref(), Some("20261207T120000-0a1b2c3d"));
         assert_eq!(t.accepted_by, Some(Acceptance::Auto));
+        assert_eq!(t.prompt_taint, Some(carried));
     }
 
     #[test]

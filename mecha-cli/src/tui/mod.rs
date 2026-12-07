@@ -10706,11 +10706,12 @@ mod tests {
         assert!(text.contains("type to steer"), "{text}");
     }
 
-    /// `/review auto` takes this run's clean follow-up proposal through the
-    /// owner's accept path, recorded as the standing rule's, and leaves a
-    /// tainted one proposed; every other mode accepts nothing (F2/F7).
+    /// `/review auto` takes this run's follow-up proposals through the
+    /// owner's accept path, recorded as the standing rule's — the one made
+    /// after reading outside content with the clean one (2026-12-07); every
+    /// other mode accepts nothing (F2/F7).
     #[test]
-    fn review_auto_accepts_this_runs_clean_follow_ups_and_no_other_mode_does() {
+    fn review_auto_accepts_this_runs_follow_ups_and_no_other_mode_does() {
         use mecha_core::agent::Taint;
         use mecha_core::followup::{self, FollowUpStore};
         let home = crate::testenv::HomeGuard::new("tui-followup-auto");
@@ -10743,7 +10744,8 @@ mod tests {
             app.review = mode;
             settle_follow_ups(&mut app, "sess-tui", &base, true);
             assert!(
-                store.get(&clean.id).unwrap().is_proposed(),
+                store.get(&clean.id).unwrap().is_proposed()
+                    && store.get(&tainted.id).unwrap().is_proposed(),
                 "{mode:?} accepted"
             );
         }
@@ -10753,7 +10755,10 @@ mod tests {
         let done = store.get(&clean.id).unwrap();
         assert_eq!(done.status, followup::ACCEPTED);
         assert_eq!(done.accepted_by, Some(followup::Acceptance::Auto));
-        assert!(store.get(&tainted.id).unwrap().is_proposed());
+        let also = store.get(&tainted.id).unwrap();
+        assert_eq!(also.status, followup::ACCEPTED);
+        assert_eq!(also.accepted_by, Some(followup::Acceptance::Auto));
+        assert!(also.armed(), "accepting does not clear what it had read");
         let w = mecha_core::workflow::WorkflowStore::default_store()
             .unwrap()
             .get(done.workflow_id.as_deref().unwrap())
@@ -10761,13 +10766,14 @@ mod tests {
         assert_eq!(w.accepted_by, Some(followup::Acceptance::Auto));
         let text = frame_text(&mut app, 220, 20, None);
         assert!(text.contains("accepted automatically"), "{text}");
-        assert!(text.contains("read outside content"), "{text}");
+        assert!(!text.contains("not accepted automatically"), "{text}");
     }
 
-    /// J2 in the TUI: only `/review auto` makes this run's clean job
-    /// proposal a job, and a tainted one waits under every mode.
+    /// J2 in the TUI: only `/review auto` makes this run's job proposals
+    /// jobs, and the one made after reading outside content becomes a job
+    /// whose runs start as having read it (2026-12-07).
     #[test]
-    fn review_auto_accepts_this_runs_clean_job_proposal_and_no_other_mode_does() {
+    fn review_auto_accepts_this_runs_job_proposals_and_no_other_mode_does() {
         use mecha_core::agent::Taint;
         use mecha_core::job_proposal::{self, JobProposalStore};
         let _home = crate::testenv::HomeGuard::new("tui-job-auto");
@@ -10806,6 +10812,10 @@ mod tests {
                 store.get(&clean.id).unwrap().is_proposed() && !triggers.exists("clean-one"),
                 "{mode:?} accepted"
             );
+            assert!(
+                store.get(&tainted.id).unwrap().is_proposed() && !triggers.exists("tainted-one"),
+                "{mode:?} accepted"
+            );
         }
 
         app.review = command::ReviewMode::Auto;
@@ -10817,9 +10827,19 @@ mod tests {
             triggers.get("clean-one").unwrap().accepted_by,
             Some(job_proposal::Acceptance::Auto)
         );
-        assert!(store.get(&tainted.id).unwrap().is_proposed());
-        assert!(!triggers.exists("tainted-one"));
-        let text = frame_text(&mut app, 220, 20, None);
+        assert_eq!(triggers.get("clean-one").unwrap().prompt_taint, None);
+        assert_eq!(
+            store.get(&tainted.id).unwrap().accepted_by,
+            Some(job_proposal::Acceptance::Auto)
+        );
+        assert_eq!(
+            triggers.get("tainted-one").unwrap().prompt_taint,
+            Some(Taint {
+                private: false,
+                untrusted: true,
+            })
+        );
+        let text = frame_text(&mut app, 220, 40, None);
         assert!(text.contains("Job accepted automatically"), "{text}");
         assert!(text.contains("read outside content"), "{text}");
     }

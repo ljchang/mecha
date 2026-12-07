@@ -557,6 +557,11 @@ can edit it. `[tools] disabled = ["propose_job"]` takes this tool away and
 leaves follow-ups on. `mecha proposed-jobs` lists, shows, accepts and rejects
 them.
 
+A chat's **auto** setting accepts both kinds for you, also once the
+conversation has read outside content. A job accepted that way
+[runs as having read it](/docs/features/automation/triggers); drafts are
+never released by it.
+
 The switch is the only switch; a settings table such as `[image]` or
 `[documents]` is only settings. What a switch that is not `true` turns off
 today: web search, image generation and the character library, and PDF

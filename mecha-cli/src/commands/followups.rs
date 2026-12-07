@@ -259,7 +259,7 @@ fn accepted_by(f: &FollowUp) -> Option<&'static str> {
     match (f.status.as_str(), f.accepted_by) {
         (followup::ACCEPTED, Some(Acceptance::Owner)) => Some("you"),
         (followup::ACCEPTED, Some(Acceptance::Auto)) => {
-            Some("automatically — auto was on in its chat, and it had read no outside content")
+            Some("automatically — auto was on in its chat")
         }
         (followup::ACCEPTED, _) => Some("not recorded"),
         _ => None,
@@ -399,8 +399,6 @@ pub struct Settled {
 /// Why a proposal the rule looked at still waits for the owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Held {
-    /// Its conversation had read outside content, or its taint is unknown.
-    ReadOutside,
     /// The run that proposed it stopped early or failed.
     StoppedEarly,
     /// The accept itself failed; the proposal is still proposed.
@@ -411,9 +409,6 @@ impl Held {
     /// The line a surface prints beside the proposal's words.
     pub fn says(&self) -> String {
         match self {
-            Held::ReadOutside => "this conversation had read outside content, so it waits for you \
-                                  in Review → Follow-ups"
-                .into(),
             Held::StoppedEarly => {
                 "the run stopped early, so it waits for you in Review → Follow-ups".into()
             }
@@ -454,12 +449,9 @@ pub fn settle_auto(
         .collect();
     for f in mine {
         if !crate::review_policy::auto_accepts(auto, &f, finished_clean) {
-            let why = if f.armed() {
-                Held::ReadOutside
-            } else {
-                Held::StoppedEarly
-            };
-            settled.held.push((f, why));
+            // Auto is on and the proposal is undecided (both checked above),
+            // so the one way left to wait is the run's own ending.
+            settled.held.push((f, Held::StoppedEarly));
             continue;
         }
         match accept_as(
@@ -755,13 +747,15 @@ mod tests {
         f
     }
 
-    /// F7 at a run's end, over real stores: with auto on, the clean
-    /// proposal this run made becomes a workflow through the owner's own
-    /// accept path, recorded as the standing rule's; a tainted one and one
-    /// of unknown taint stay proposed; the one waiting from before the run
-    /// and another conversation's are untouched.
+    /// F7 at a run's end, over real stores: with auto on, every proposal
+    /// this run made becomes a workflow through the owner's own accept
+    /// path, recorded as the standing rule's — the one made after reading
+    /// outside content and the one of unknown taint with the clean one
+    /// (2026-12-07). Each keeps its recorded taint: the wake reads it. The
+    /// one waiting from before the run and another conversation's are
+    /// untouched.
     #[test]
-    fn auto_accepts_this_runs_clean_proposals_and_leaves_the_rest() {
+    fn auto_accepts_this_runs_proposals_whatever_they_read_and_leaves_the_rest() {
         let (_d, store, workflows) = stores();
         let earlier = proposed_with(
             &store,
@@ -785,16 +779,16 @@ mod tests {
         let other = proposed_with(&store, "sess-b", "another chat", Some(Taint::default()));
 
         let settled = settle_auto(&store, &workflows, "sess-a", &base, true, true, None).unwrap();
-        assert_eq!(settled.accepted.len(), 1, "{settled:?}");
-        assert_eq!(settled.accepted[0].id, clean.id);
-        let held: Vec<(&str, &Held)> = settled
-            .held
-            .iter()
-            .map(|(f, why)| (f.id.as_str(), why))
-            .collect();
-        assert!(held.contains(&(tainted.id.as_str(), &Held::ReadOutside)));
-        assert!(held.contains(&(unknown.id.as_str(), &Held::ReadOutside)));
-        assert_eq!(held.len(), 2);
+        assert!(settled.held.is_empty(), "{settled:?}");
+        let mut accepted: Vec<&str> = settled.accepted.iter().map(|f| f.id.as_str()).collect();
+        accepted.sort_unstable();
+        let mut mine = vec![clean.id.as_str(), tainted.id.as_str(), unknown.id.as_str()];
+        mine.sort_unstable();
+        assert_eq!(accepted, mine);
+        // Accepting changes who decided, never what the conversation read.
+        assert_eq!(store.get(&tainted.id).unwrap().taint, tainted.taint);
+        assert!(store.get(&tainted.id).unwrap().armed());
+        assert!(store.get(&unknown.id).unwrap().armed());
 
         let done = store.get(&clean.id).unwrap();
         assert_eq!(done.status, followup::ACCEPTED);
@@ -809,14 +803,14 @@ mod tests {
             w.events
         );
         assert!(show(&done, chrono_tz::UTC).contains("accepted by automatically"));
-        for f in [&tainted, &unknown, &earlier, &other] {
+        for f in [&earlier, &other] {
             assert!(
                 store.get(&f.id).unwrap().is_proposed(),
                 "{} was decided",
                 f.what
             );
         }
-        assert_eq!(workflows.list().unwrap().len(), 1);
+        assert_eq!(workflows.list().unwrap().len(), 3);
     }
 
     /// Auto off reads nothing and accepts nothing; an early-stopped run's

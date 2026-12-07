@@ -200,26 +200,76 @@ mismatch comes back marked untrusted with a note saying why. There is
 deliberately no bounded-string shape — "ignore previous instructions" fits in
 very few characters, so a length cap vouches for nothing.
 
-## A proposed job — a model's text becoming a clean run's prompt
+## A proposed job — a model's text becoming a later run's prompt
 
 `propose_job` lets a conversation write the prompt of a scheduled run, and a
-scheduled run starts with no taint. So a conversation that read a hostile
-page could propose a job whose prompt is the page's instruction, to run
-later as the owner's own words beside the owner's mail.
+scheduled run starts a fresh conversation. So a conversation that read a
+hostile page could propose a job whose prompt is the page's instruction, to
+run later as the owner's own words beside the owner's mail.
 
-**Owned by: the owner's read of the prompt, and nothing a model can do.**
-The tool only records a proposal; the trigger is written by an acceptance.
-The proposal keeps the conversation's recorded taint (unknown counts as
-outside content), a chat's auto setting never accepts one that carries it
-(`review_policy::auto_accepts_job`), and both owner surfaces show the whole
-prompt before the accept, with a warning ahead of it. What an accepted job
-can do is narrowed by the shape, not the prompt: read-only, no tool
-overrides, its own work directory, and a routed send stages to the outbox.
-**The residue, stated:** once the owner accepts a tainted proposal, its runs
-are not marked as having an untrusted prompt, and a read-only run still
-holds read-only tools that can send (`http_fetch`), which the interlock
-refuses only once the run has read outside content itself. The read is the
-gate.
+**Owned by: the owner's read of the prompt, or, for a prompt written after
+reading outside content, the taint that travels with it.** The tool only
+records a proposal; the trigger is written by an acceptance, and the
+proposal keeps the conversation's recorded taint (unknown counts as outside
+content). There are two acceptances:
+
+- *The owner's own.* Both owner surfaces show the whole prompt before the
+  accept, with a warning ahead of it where the conversation had read outside
+  content. The read is the gate, and the job runs from a clean start.
+- *A chat's auto setting* (the owner's ruling, 2026-12-07: auto accepts a
+  proposal made after reading outside content too, so that work started
+  from an email can finish itself). Nobody reads that prompt, so the job
+  keeps the proposal's taint (`Trigger::prompt_taint`, written by
+  `job_proposal::trigger_for`) and **every run starts with it already in the
+  conversation**. The interlock then treats the run as one that has read
+  outside content: a send to an address a model names is refused once
+  private data is in the run, and from the first turn where the proposing
+  conversation had read private data too, since the prompt may hold it. Its
+  drafts never release themselves, and what is learned from it is classified
+  as from outside.
+
+What an accepted job can do is narrowed by the shape either way, not the
+prompt: read-only, no tool overrides, its own work directory, and a routed
+send stages to the outbox. A woken or handed-over turn cannot have a job
+accepted for it.
+
+**The cost of the auto path, stated.** With auto on, text from an email or a
+page can become a standing job with no human reading it. What that job can
+do is bounded, not nothing: it runs on its schedule (hourly at most), reads
+what a read-only run can read, and puts its answer in Review, where an
+outsider's words are then in front of the owner as a job's result. It can
+still search the web (`web_search` is a blind sender, and an armed run is
+served only by blind backends at quick depth). Auto accepts at most three
+such jobs per conversation (`review_policy::AUTO_JOBS_AFTER_OUTSIDE`), so
+one hostile text cannot schedule an unbounded number; the job is listed in
+Tasks → Jobs with a *read outside content* chip, and stays until the owner
+deletes it.
+
+**The residue of the auto path, stated: a prompt written beside private
+data alone.** Where the proposing conversation had read private data and no
+outside content, auto accepts the proposal as it did before the ruling and
+nothing travels (`JobProposal::carried_taint` is `None`): nobody read the
+prompt, and any private data the model quoted into it is unmarked in a run
+that holds `http_fetch`. No outsider wrote that prompt, so there is no
+instruction in it to follow; the exposure is a later run reading a hostile
+page that asks for what the prompt holds, with the interlock's private leg
+unarmed for it. Carrying the private leg would close that and would refuse
+such a job every model-chosen send after its first outside read, which
+changes what an auto-accepted job from an ordinary conversation can do; it
+is the owner's choice and has not been made (review of #959).
+
+**The residue of the owner's own accept, stated:** once the owner accepts a
+tainted proposal by hand, its runs are not marked as having an untrusted
+prompt, and a read-only run still holds read-only tools that can send
+(`http_fetch`), which the interlock refuses only once the run has read
+outside content itself. The read is the gate.
+
+**Follow-ups are the lighter case of the same ruling.** Auto accepts a
+follow-up proposed after reading outside content too. Nothing has to travel:
+the follow-up wakes its own conversation, which kept its taint, in a turn
+with every unrouted sending tool withheld, and a woken turn's own proposals
+are never accepted automatically (`ASSISTANT-FOLLOW-THROUGH-DESIGN.md`
+§Step 3).
 
 ## Scheduled pushes — a way out with no model in it
 

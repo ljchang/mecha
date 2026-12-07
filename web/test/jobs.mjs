@@ -1,5 +1,5 @@
 // Behaviour checks for Tasks → Jobs' helpers (src/lib/jobs.js).
-import { presetOf, cronOf, scheduleWords, slugFrom, validName, readoutLine, nextWords, atIn, proposedWords, STARTERS, KINDS } from '../src/lib/jobs.js';
+import { presetOf, cronOf, scheduleWords, slugFrom, validName, readoutLine, nextWords, atIn, proposedWords, proposedChip, OUTSIDE_WORDS, STARTERS, KINDS } from '../src/lib/jobs.js';
 
 let pass = 0;
 let fail = 0;
@@ -55,6 +55,9 @@ t('an auto-accepted job says nobody tapped accept', /accepted automatically/.tes
 t('an accepted job says who accepted', /accepted by you/.test(proposedWords('owner')));
 t('an unknown acceptance is said, not guessed', /not recorded/.test(proposedWords('unknown')) && /not recorded/.test(proposedWords('a_later_rule')));
 t('every proposed chip says whose words the prompt was', ['auto', 'owner', 'unknown'].every((b) => /conversation's words/.test(proposedWords(b))));
+t('a prompt nobody read says what every run pays for it', proposedWords('auto', true).endsWith(OUTSIDE_WORDS) && /cannot send to an address a model chooses/.test(OUTSIDE_WORDS));
+t('a job without the mark says nothing of outside content', !/outside content/.test(proposedWords('auto')) && !/outside content/.test(proposedWords('auto', false)));
+t('the chip names the mark', proposedChip('auto', true) === 'proposed · auto · read outside content' && proposedChip('auto') === 'proposed · auto' && proposedChip('owner') === 'proposed' && proposedChip(null, true) === null);
 t('every starter is complete and valid', STARTERS.every((s) => validName(s.name) && cronOf(s.preset) && s.prompt.length > 40));
 
 console.log(`\n${pass} passed, ${fail} failed`);

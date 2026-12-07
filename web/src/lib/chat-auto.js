@@ -1,7 +1,8 @@
 // The chat header's **auto** chip (`ASSISTANT-FOLLOW-THROUGH-DESIGN.md` F7,
 // and J2 for jobs): while on, the follow-ups and scheduled jobs this
-// conversation proposes are accepted for the owner when it has read no
-// outside content. Drafts are not covered — they always wait. The server
+// conversation proposes are accepted for the owner, also once it has read
+// outside content (since 2026-12-07; a job proposed after that runs as
+// having read it). Drafts are not covered — they always wait. The server
 // owns the state (`POST /api/chat/{key}/auto`, the `auto` event, the
 // transcript's `auto`); the chip only shows it.
 
@@ -22,8 +23,8 @@ export function autoChip(on, jobs = false, followUps = true) {
     label: on ? 'auto on' : 'auto off',
     pressed: on ? 'true' : 'false',
     title: on
-      ? `${what}: what this chat proposes is accepted for you when the conversation has read no outside content. Tainted ones, and every draft, still wait for you. Tap to turn off.`
-      : `${what}: tap to have what this chat proposes accepted for you when the conversation has read no outside content. Drafts always wait.`,
+      ? `${what}: what this chat proposes is accepted for you, also once the conversation has read outside content${jobs ? ' (a job proposed after that runs as having read it)' : ''}. Every draft still waits for you. Tap to turn off.`
+      : `${what}: tap to have what this chat proposes accepted for you, also once the conversation has read outside content. Drafts always wait.`,
   };
 }
 
