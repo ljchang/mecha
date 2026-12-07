@@ -4208,6 +4208,15 @@ The `Interpreter`/`Program` traits keep the backend swappable; `monty.rs`
 - **A subagent is never a program function.** It declares no effect class,
   so it resolves `Undeclared` and is not admitted: depth above one is not in
   this slice (§12), and an `analyst` child is a call the model makes.
+- **One stored program replays from its record and from nothing else**
+  (`tool/code_replay.rs`; `CODE-MODE-DESIGN.md` §7). The replay's host has
+  no registry: the next recorded call's bytes answer a call with the same
+  tool and input, and anything else is refused and counted, never read from
+  the machine. Reproduced, reproduced to the loop's cut, diverged and not
+  replayable are four verdicts, never folded: a program whose bytes are gone
+  or that asked a model is not one that diverged. `CodeTool::run_until` is
+  the runner both the tool and the replay use, so a replay cannot drift from
+  what a run does.
 - **What a program read is recorded** (slice 3e, §7; `tool/code_record.rs`).
   Each host call that ran becomes a `record::ProgramCall` (tool, input,
   `external`, `is_error`, and the bytes in hand) on `ToolOutput::reads`; the

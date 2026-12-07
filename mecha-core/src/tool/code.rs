@@ -92,6 +92,9 @@ pub mod shape;
 #[path = "code_record.rs"]
 pub mod record;
 
+#[path = "code_replay.rs"]
+pub mod replay;
+
 /// The tool's registered name.
 pub const NAME: &str = "code";
 
@@ -643,6 +646,19 @@ impl CodeTool {
     }
 
     async fn run(&self, program: &str, host: &HostCalls, ctx: &ToolCtx) -> ToolOutput {
+        self.run_until(program, host, ctx.cancel.clone().unwrap_or_default())
+            .await
+    }
+
+    /// [`CodeTool::run`] with the run's Stop in hand and nothing else of a
+    /// call's context: all a program takes from one, which is what lets
+    /// [`replay`] run a stored program with no run around it.
+    async fn run_until(
+        &self,
+        program: &str,
+        host: &HostCalls,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> ToolOutput {
         let source = program;
         let reach = match host.reach(&self.admission).await {
             Ok(r) => r,
@@ -657,7 +673,6 @@ impl CodeTool {
         };
         let mut externals: Vec<String> = HOST_FUNCTIONS.iter().map(|s| s.to_string()).collect();
         externals.extend(reach.iter().cloned());
-        let cancel = ctx.cancel.clone().unwrap_or_default();
         // The shims answer only what a tool answers in their shape: a
         // server's `fs_list` returns one string, so it is not walked.
         let files = crate::interpreter::FileTools {

@@ -32,6 +32,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`mecha sessions programs` lists the `code` programs your sessions
+  recorded (a row each for one session or a short list, counts beyond
+  that, every row with `--json`), and `--replay` runs each again from its record.** A replayed
+  program's tool calls are answered with the bytes recorded when it first
+  ran, and with nothing live, so a file or a mailbox that has changed since
+  does not change the answer. Each program is reported as reproduced,
+  reproduced up to where a long result was cut, diverged, or not replayable
+  with the reason; `--show` prints both results of one that diverged. It
+  sends nothing to a model and changes nothing a run does. Test sessions,
+  experiment sessions and sessions another agent drove are left out as in
+  every corpus readout, and counted; `--include-tests`, `--include-driven`
+  or `--kind` reads them.
 - **A conversation can propose a scheduled job.** With `[features] followups`
   on, the web chat, its voice calls and the TUI offer `propose_job`: a name,
   a one-line description, a prompt and a schedule. Each proposal waits in

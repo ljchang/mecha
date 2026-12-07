@@ -1746,3 +1746,84 @@ async fn m1_measure() {
         median(&mut per_local)
     );
 }
+
+/// One stored program for the replay tests: `source`, what the transcript
+/// holds as its result, and its recorded reads.
+fn stored_program(
+    source: &str,
+    printed: &str,
+    reads: Vec<mecha_core::tool::code::record::ProgramCall>,
+) -> mecha_core::tool::code::replay::Stored {
+    mecha_core::tool::code::replay::Stored {
+        call: "c1".into(),
+        source: source.into(),
+        printed: printed.into(),
+        is_error: false,
+        reads,
+    }
+}
+
+fn recorded_read(n: usize, path: &str, text: &str) -> mecha_core::tool::code::record::ProgramCall {
+    mecha_core::tool::code::record::ProgramCall::ran(
+        format!("c1.host-{n}"),
+        "c1",
+        "fs_read",
+        serde_json::json!({ "path": path }),
+        false,
+        false,
+        std::sync::Arc::from(text),
+    )
+}
+
+/// A stored program is run again in the real worker with its reads answered
+/// from its record (`CODE-MODE-DESIGN.md` §7, "Replaying one program"): the
+/// same record reproduces, another record's bytes diverge, a read the record
+/// does not hold is refused and counted and never answered from the machine,
+/// and a model pass makes the program not replayable without one being sent.
+#[tokio::test]
+async fn a_stored_program_replays_from_its_record_and_from_nothing_else() {
+    use mecha_core::tool::code::replay::{reach, replay, Verdict, Why};
+    let Some(monty) = interpreter(Backstops::default()).await else {
+        return;
+    };
+    let monty: std::sync::Arc<dyn Interpreter> = std::sync::Arc::new(monty);
+    let source = "a = open('notes/a.txt').read()\nb = fs_read(path='notes/b.txt')\n\
+                  print(len(a), b.upper())";
+    let reads = vec![
+        recorded_read(1, "notes/a.txt", "alpha"),
+        recorded_read(2, "notes/b.txt", "beta"),
+    ];
+    let names = reach(&reads, ["fs_read", "fs_list", "shell"]);
+
+    let same = stored_program(source, "5 BETA\n", reads.clone());
+    let r = replay(&same, &names, monty.clone()).await;
+    assert_eq!(r.verdict, Verdict::Reproduced, "replayed: {}", r.printed);
+    assert_eq!((r.unrecorded, r.unused), (0, 0));
+
+    // The transcript says one thing and the record yields another.
+    let other = stored_program(source, "5 GAMMA", reads.clone());
+    let r = replay(&other, &names, monty.clone()).await;
+    assert_eq!(r.verdict, Verdict::Diverged);
+    assert_eq!(r.printed, "5 BETA\n");
+
+    // A read the record does not hold next: refused, counted, and the file
+    // of that name on this machine is never opened.
+    let stray = stored_program(
+        "try:\n    print(fs_read(path='/etc/hostname'))\nexcept RuntimeError as e:\n    \
+         print('refused')",
+        "refused\n",
+        reads.clone(),
+    );
+    let r = replay(&stray, &names, monty.clone()).await;
+    assert_eq!(r.verdict, Verdict::Reproduced, "replayed: {}", r.printed);
+    assert_eq!((r.unrecorded, r.unused), (1, 2));
+
+    // A model pass: named, and nothing is sent.
+    let asks = stored_program(
+        "print(llm_query('Is it?', 'text', 'bool'))",
+        "True",
+        Vec::new(),
+    );
+    let r = replay(&asks, &names, monty.clone()).await;
+    assert_eq!(r.verdict, Verdict::NotReplayable(Why::ModelPass));
+}
