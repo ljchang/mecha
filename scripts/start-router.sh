@@ -477,10 +477,10 @@ if [ -n "$S" ] && MP=$(hub_mmproj "$R"); then
   case "$b" in */blobs/*) b=$(basename "$b") ;; *) b="" ;; esac
   if [ -n "$b" ] && [ -n "$s" ]; then
     G="${MECHA_GRAFT_DIR:-$HOME/models/qwen4-graft}/Qwen4-35B-A3B-Uncensored-UD-Q4_K_XL-${b:0:12}-ou${QWEN4_UNC_REV:0:8}-g${s:0:8}-00001-of-00002.gguf"
-    if [ -s "$G" ] && [ -f "${G%-00001-of-00002.gguf}-00002-of-00002.gguf" ]; then
+    if [ -s "$G" ] && [ -s "${G%-00001-of-00002.gguf}-00002-of-00002.gguf" ]; then
       qwen4 qwen4-35b-a3b-uncensored "$G" "$MP" "${S}${QD}"
     else
-      warn "skipping qwen4-35b-a3b-uncensored: no graft at $G; to build it (fetches about 14 GB): hf download unsloth/Qwen4-35B-A3B-GGUF imatrix_unsloth.gguf_file --revision $QWEN4_IMATRIX_REV, then mkdir -p '$(dirname "$G")' && uv run '$QWEN4_GRAFT_SCRIPT' '${S}${QW}' <that file> '$G'"
+      warn "skipping qwen4-35b-a3b-uncensored: no graft at $G; to build it (fetches about 14 GB into .qwen4-uncensor-stage beside it, removable once built): hf download unsloth/Qwen4-35B-A3B-GGUF imatrix_unsloth.gguf_file --revision $QWEN4_IMATRIX_REV, then mkdir -p '$(dirname "$G")' && uv run '$QWEN4_GRAFT_SCRIPT' '${S}${QW}' <that file> '$G'"
     fi
   else
     warn "skipping qwen4-35b-a3b-uncensored: no graft can be pinned — its base is not a blob symlink, or $QWEN4_GRAFT_SCRIPT is missing"

@@ -379,7 +379,11 @@ class StartRouter(unittest.TestCase):
         _, _, err, ini = self.run_script()
         self.assertNotIn("[qwen4-35b-a3b-uncensored]", ini, err)
 
-        Path(str(g).replace("-00001-of-00002.gguf", "-00002-of-00002.gguf")).write_bytes(b"GGUF")
+        p2 = Path(str(g).replace("-00001-of-00002.gguf", "-00002-of-00002.gguf"))
+        p2.write_bytes(b"")
+        _, _, err, ini = self.run_script()
+        self.assertNotIn("[qwen4-35b-a3b-uncensored]", ini, "an empty part 2 is a placeholder too")
+        p2.write_bytes(b"GGUF")
         _, _, err, ini = self.run_script()
         twin = self.section(ini, "qwen4-35b-a3b-uncensored")
         self.assertEqual(twin.get("model"), str(g), err)

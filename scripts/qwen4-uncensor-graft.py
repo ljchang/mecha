@@ -78,7 +78,8 @@ REV = "0b86787a3396095bc19ab2746ac58040ee53cc01"
 # Content pins: the edit file is LFS (this is its oid), the index a git file.
 EDIT_SHA256 = "e21d8173df3f732ae308ce8fbcee6bdf97f51701817b956d5c45ad21a009ce91"
 INDEX_SHA256 = "0e83dee470bca51ebfd44394ac57cd7136e3ce497660af7c47c171348242e947"
-# unsloth/Qwen4-35B-A3B-GGUF imatrix_unsloth.gguf_file at 85a51187d937 (LFS oid).
+# unsloth/Qwen4-35B-A3B-GGUF imatrix_unsloth.gguf_file at IMATRIX_REV (LFS oid).
+IMATRIX_REV = "85a51187d937d87d799be9a10fa30732ee31432c"
 IMATRIX_SHA256 = "47db5944ed3727c94f750061785bdb5949f34e77e8e5ecc715f313d9e5e96694"
 
 # checkpoint suffix (after model.language_model.layers.<n>.) -> GGUF suffix (after blk.<n>.)
@@ -246,8 +247,10 @@ def layout(kind, w, base):
     if kind == "linear_attn.out_proj.weight":
         # convert_hf_to_gguf's _LinearAttentionVReorderBase: the input columns' V heads go from
         # grouped by K head to tiled — [out, k_heads, v_per_k, head_v] with the middle two swapped.
-        k_heads = int(base.fields["qwen4exp.ssm.group_count"].contents())
-        v_heads = int(base.fields["qwen4exp.ssm.time_step_rank"].contents())
+        fk, fv = base.fields.get("qwen4exp.ssm.group_count"), base.fields.get("qwen4exp.ssm.time_step_rank")
+        if fk is None or fv is None:
+            raise Refused("BASE names no ssm.group_count or ssm.time_step_rank: the V-head reorder cannot be laid out")
+        k_heads, v_heads = int(fk.contents()), int(fv.contents())
         o, i = w.shape
         w = w.reshape(o, k_heads, v_heads // k_heads, i // v_heads).transpose(0, 2, 1, 3).reshape(o, i)
     return np.ascontiguousarray(w if w.ndim == 3 else w[None], dtype=np.float32)
@@ -405,6 +408,25 @@ def graft(base_p, imatrix_p, out_p, ckpt, quantize, log=print, check_pins=True):
 
     tmp = out_p + ".partial"
     shutil.copyfile(base_p, tmp)
+    try:
+        written = _write(tmp, edits, load, quantize, rng, log)
+    except BaseException:
+        os.remove(tmp)  # a refusal or a stop mid-way leaves no 24 GB half-graft behind
+        raise
+    check = {t.name: t for t in GGUFReader(tmp).tensors}
+    for gn, h in written:
+        if hashlib.sha256(bytes(check[gn].data.tobytes())).hexdigest() != h:
+            raise Refused(f"read-back of {gn} failed; {tmp} left for inspection")
+    os.replace(tmp, out_p)
+    if os.path.lexists(out_p2):
+        os.remove(out_p2)
+    os.symlink(os.path.realpath(base_p2), out_p2)
+    log(f"grafted {len(written)} tensors: {out_p} (part 2 linked: {out_p2})")
+    return written
+
+
+def _write(tmp, edits, load, quantize, rng, log):
+    """Check and re-encode each edited tensor into TMP in place; the (name, sha256) written."""
     written = []
     with open(tmp, "r+b") as fo:
         for ck, (B, s) in edits.items():
@@ -428,15 +450,6 @@ def graft(base_p, imatrix_p, out_p, ckpt, quantize, log=print, check_pins=True):
             written.append((gn, hashlib.sha256(q).hexdigest()))
             log(f"{gn:30s} {t.tensor_type.name} s={s:.2f} ratio={ratio:+.3f} random={rand:+.3f} "
                 f"off-basis={off:.4f} {time.time() - t0:.0f}s")
-    check = {t.name: t for t in GGUFReader(tmp).tensors}
-    for gn, h in written:
-        if hashlib.sha256(bytes(check[gn].data.tobytes())).hexdigest() != h:
-            raise Refused(f"read-back of {gn} failed; {tmp} left for inspection")
-    os.replace(tmp, out_p)
-    if os.path.lexists(out_p2):
-        os.remove(out_p2)
-    os.symlink(os.path.realpath(base_p2), out_p2)
-    log(f"grafted {len(written)} tensors: {out_p} (part 2 linked: {out_p2})")
     return written
 
 

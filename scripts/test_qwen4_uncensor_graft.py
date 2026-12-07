@@ -119,7 +119,7 @@ class World:
     """Original weights, the edit, an edited checkpoint, and a base quantized from the originals."""
 
     def __init__(self, d, seed=0, base_from_edited=False, ckpt_in_gguf_layout=False, arch="qwen4exp",
-                 base_quantize=fake_quantize, extra_edited=(), base_seed=None):
+                 base_quantize=fake_quantize, extra_edited=(), base_seed=None, off_basis_noise=0.0):
         rng = np.random.default_rng(seed)
         self.d = Path(d)
         self.orig, self.edited, self.edit = {}, {}, {}
@@ -132,6 +132,9 @@ class World:
                     B = np.linalg.qr(rng.standard_normal((H, 2)))[0].astype(np.float32)
                     w3 = w if w.ndim == 3 else w[None]
                     we = w3 - S * np.einsum("ok,kp,epi->eoi", B, B.T, w3)
+                    if off_basis_noise:
+                        noise = rng.standard_normal(we.shape).astype(np.float32) * 0.1 * off_basis_noise
+                        we = we + noise - np.einsum("ok,kp,epi->eoi", B, B.T, noise)
                     self.edited[(n, kind)] = bf16_exact(we.reshape(w.shape))
                     self.edit[hf_name(n, kind)] = (B, S)
         # the checkpoint: one shard, index, edit file
@@ -266,6 +269,14 @@ class Graft(unittest.TestCase):
             w.run()
         self.assertFalse(w.out.exists())
 
+    def test_a_checkpoint_changed_off_the_edits_basis_is_refused(self):
+        # Edited on B as published, and also moved elsewhere: the 1 - s arm alone would pass it.
+        w = self.world(off_basis_noise=0.5)
+        with self.assertRaisesRegex(G.Refused, "not this edit"):
+            w.run()
+        self.assertFalse(Path(str(w.out) + ".partial").exists(), "a refusal mid-way leaves no half-graft")
+        self.assertFalse(w.out.exists())
+
     def test_another_architecture_is_refused(self):
         with self.assertRaisesRegex(G.Refused, "not qwen4exp"):
             self.world(arch="qwen35moe").run()
@@ -341,6 +352,8 @@ class Pieces(unittest.TestCase):
     def test_the_router_pins_the_scripts_revision(self):
         router = (HERE / "start-router.sh").read_text()
         self.assertIn(f"\nQWEN4_UNC_REV={G.REV}\n", router)
+        # the build line's download must fetch the imatrix the script will accept
+        self.assertIn(f"\nQWEN4_IMATRIX_REV={G.IMATRIX_REV}\n", router)
         self.assertIn("qwen4-uncensor-graft.py", router)
 
 
@@ -349,9 +362,14 @@ def real_lib():
     return p if p and os.path.exists(p) else None
 
 
-@unittest.skipUnless(real_lib(), "no llama.cpp libggml-base on this machine")
 class RealQuantizer(unittest.TestCase):
     def test_ggml_q8_0_is_ggufs_and_q6_k_decodes(self):
+        # The only test of the real quantizer: a skip reads like a pass, so
+        # MECHA_TEST_REQUIRE_BACKENDS=1 turns it into a failure, as elsewhere.
+        if not real_lib():
+            if os.environ.get("MECHA_TEST_REQUIRE_BACKENDS") == "1":
+                self.fail("MECHA_TEST_REQUIRE_BACKENDS=1 and no libggml-base (QWEN4_GRAFT_LIB, or beside llama-server)")
+            self.skipTest("no llama.cpp libggml-base on this machine")
         qz = G.ggml_quantizer(real_lib())
         x = bf16_exact(np.random.default_rng(5).standard_normal((2, 4, 256)).astype(np.float32))
         self.assertEqual(qz(x, Q.Q8_0, None), quants.quantize(x.reshape(-1, 256), Q.Q8_0).tobytes())
