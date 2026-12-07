@@ -328,7 +328,11 @@ pub fn settle_auto(
             .filter(|p| {
                 p.session_id == session_id
                     && p.status == job_proposal::ACCEPTED
-                    && p.accepted_by == Some(Acceptance::Auto)
+                    // Whatever `trigger_for` writes a mark for takes a
+                    // slot: auto's, and an acceptance this build cannot
+                    // name (a record another version wrote). Only the
+                    // owner's own accept does not count.
+                    && p.accepted_by != Some(Acceptance::Owner)
                     && p.armed()
             })
             .count()
@@ -777,6 +781,30 @@ mod tests {
         propose(&store, "elsewhere", "chat-2", OUTSIDE);
         let s = settle_auto(&store, &triggers, "chat-2", &base, true, true).unwrap();
         assert_eq!((s.accepted.len(), s.held.len()), (1, 0));
+    }
+
+    /// An acceptance this build cannot name takes a slot, as it writes a
+    /// mark: `trigger_for` treats it as auto's, so the count does too, or a
+    /// record another version wrote would be a marked job that cost nothing
+    /// (review of #959).
+    #[test]
+    fn an_acceptance_this_build_cannot_name_takes_a_slot() {
+        use crate::review_policy::AUTO_JOBS_AFTER_OUTSIDE as CEILING;
+        let (_home, store, triggers) = stores("proposed-jobs-unnamed");
+        for n in 0..CEILING {
+            let name = format!("other-{n}");
+            let p = propose(&store, &name, "chat-1", OUTSIDE);
+            accept_as(&store, &triggers, &p.id, Acceptance::Unknown).unwrap();
+            assert!(triggers.get(&name).unwrap().prompt_taint.is_some());
+        }
+        let base = baseline().unwrap();
+        let over = propose(&store, "over", "chat-1", OUTSIDE);
+        let s = settle_auto(&store, &triggers, "chat-1", &base, true, true).unwrap();
+        assert!(s.accepted.is_empty());
+        assert_eq!(
+            (s.held[0].0.id.as_str(), &s.held[0].1),
+            (over.id.as_str(), &Held::Ceiling)
+        );
     }
 
     /// A store that cannot be read whole has no count, and no count is not

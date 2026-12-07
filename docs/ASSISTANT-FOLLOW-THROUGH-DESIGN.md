@@ -758,7 +758,7 @@ Nothing is scheduled by the tool. Accepting a record writes the trigger
   writes the proposal's recorded taint on the trigger
   (`Trigger::prompt_taint`), and every run of that job starts with it in its
   conversation (`first_taint` in the CLI's `trigger.rs`), recorded on the
-  transcript beside the prompt. The run is then, to the interlock and to
+  transcript ahead of the prompt (`open_run`). The run is then, to the interlock and to
   everything else that reads a run's taint, one that has read outside
   content: a send to an address a model chooses is refused once private
   data is in the run (from the first turn, where the proposing conversation
@@ -794,9 +794,10 @@ Nothing is scheduled by the tool. Accepting a record writes the trigger
 **Not here.** A job *the owner* accepted from a proposal that had read
 outside content runs like any other job, from a clean start: the owner's
 read of the whole prompt, behind the warning, is the gate (`TRIFECTA.md` §A
-proposed job). There is no gesture that clears the mark from an
-auto-accepted job once the owner has read its prompt; making the job again
-by hand is the way today. A proposal cannot edit or delete an existing job,
+proposed job). No button clears the mark from an auto-accepted job. `mecha trigger edit`
+can: it opens the whole file, prompt and `[prompt_taint]` table together,
+so deleting the table there is the owner's read of that prompt. The Jobs
+form keeps the mark through an edit and offers no way to drop it. A proposal cannot edit or delete an existing job,
 and cannot
 propose one more frequent than hourly. Slack and the readline `mecha chat`
 do not offer the tool. There is no measure of whether accepted jobs were

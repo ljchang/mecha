@@ -43,6 +43,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Building mecha needs Rust 1.98 or newer** (it was 1.96), because every
   monty 1.7 crate declares it.
 
+### Fixed
+
+- **An auto-accepted job's mark is written to a run's transcript before its
+  prompt, and the ceiling counts every acceptance that writes one.** The
+  mark used to follow the prompt by one record, so a run stopped between the
+  two left an unread prompt on a transcript that read clean. And a job
+  accepted under a record this version could not name carried the mark
+  without counting toward the three a conversation is allowed.
+
 ### Added
 
 - **`mecha sessions programs` lists the `code` programs your sessions
