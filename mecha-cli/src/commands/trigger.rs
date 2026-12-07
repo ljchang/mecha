@@ -403,6 +403,12 @@ fn show(name: &str, last: bool) -> Result<()> {
             }
         );
     }
+    if t.prompt_taint.is_some_and(|t| t.untrusted) {
+        println!(
+            "  runs as     having read outside content: its prompt was proposed after reading \
+             some, and nobody read it first"
+        );
+    }
     // The run's own anchor is always `trigger:<name>`; this is the owner's
     // optional link from it to a standing priority, checked at load.
     println!(
@@ -1204,6 +1210,26 @@ fn carried_block(
     ))
 }
 
+/// What a trigger run has read before its first request.
+///
+/// Two things can be in the first turn that the owner did not write. A
+/// carried answer arms at the fold, from the stem the harness chose: the
+/// same rule a resume reads off the transcript. And **a prompt nobody read**
+/// (`Trigger::prompt_taint`: a conversation that had read outside content
+/// proposed the job, and its chat's auto setting accepted it) is itself what
+/// that conversation had read, so the run starts as one that has read it.
+/// That is the whole of what lets auto accept such a proposal: the interlock
+/// then refuses this run a send to an address a model names once private
+/// data is in play, whatever the prompt says.
+fn first_taint(t: &Trigger, first: &Message) -> mecha_core::agent::Taint {
+    let mut taint = mecha_core::agent::Taint::default();
+    taint.arm_for_content(std::slice::from_ref(first));
+    if let Some(carried) = t.prompt_taint {
+        taint.merge(carried);
+    }
+    taint
+}
+
 /// A trigger run's first turn: the prompt, and beside it — as its own block,
 /// because a stem is matched at the start of one — what the last run said.
 fn first_turn(prompt: &str, carried: Option<String>) -> Message {
@@ -1400,11 +1426,15 @@ async fn run_agent(
     // `serves` — stays on the trigger file and is read from there.
     super::run::seed_goal_anchor(&mut convo, trigger_goal, Some(&session))?;
     let user = first_turn(&t.prompt, carried);
-    // Armed at the fold, from the stem the harness chose; the same rule a
-    // resume reads off the transcript.
-    convo.taint.arm_for_content(std::slice::from_ref(&user));
+    convo.taint.merge(first_taint(t, &user));
     convo.push(user.clone());
     session.append(&Record::Message(user))?;
+    // A prompt nobody read is on the record as soon as it is in the
+    // transcript, not only at the run's closing checkpoint: a run that dies
+    // before that one would otherwise be picked up with both legs clear.
+    if t.prompt_taint.is_some() {
+        session.append(&Record::Taint(convo.taint))?;
+    }
     let recorded = convo.messages.clone();
 
     // The timeout cancels rather than aborts: the run stops at the next safe
@@ -1817,9 +1847,53 @@ mod tests {
 
     fn armed_by(block: Option<String>) -> mecha_core::agent::Taint {
         let turn = first_turn("brief me", block);
-        let mut taint = mecha_core::agent::Taint::default();
-        taint.arm_for_content(std::slice::from_ref(&turn));
-        taint
+        first_taint(&morning(), &turn)
+    }
+
+    /// A job whose prompt nobody read starts every run as one that has read
+    /// what its conversation had read; a job without the mark starts clean,
+    /// as the owner's own always have. And the mark is on the transcript as
+    /// soon as the prompt is: pinned in the source, since a run cannot be
+    /// fired here without a provider.
+    #[test]
+    fn a_job_whose_prompt_nobody_read_starts_its_run_having_read_it() {
+        use mecha_core::agent::Taint;
+        let turn = first_turn("brief me", None);
+        assert_eq!(first_taint(&morning(), &turn), Taint::default());
+
+        let both = Taint {
+            private: true,
+            untrusted: true,
+        };
+        let mut proposed = morning();
+        proposed.prompt_taint = Some(both);
+        let taint = first_taint(&proposed, &turn);
+        assert_eq!(taint, both);
+        assert!(taint.trifecta_armed());
+
+        // Each leg as recorded: outside content alone does not arm private.
+        proposed.prompt_taint = Some(Taint {
+            private: false,
+            untrusted: true,
+        });
+        let taint = first_taint(&proposed, &turn);
+        assert!(taint.untrusted && !taint.private);
+
+        let src = include_str!("trigger.rs");
+        let body = &src[src.find("async fn run_agent(").unwrap()..];
+        let seeded = body
+            .find("convo.taint.merge(first_taint(t, &user));")
+            .unwrap();
+        let first = body
+            .find("session.append(&Record::Message(user))?;")
+            .unwrap();
+        let marked = body
+            .find("if t.prompt_taint.is_some() {\n        session.append(&Record::Taint(convo.taint))?;")
+            .expect("the carried taint is recorded beside the prompt");
+        let ran = body
+            .find("prepared.agent.run_in(&cx, &mut convo, None)")
+            .unwrap();
+        assert!(seeded < first && first < marked && marked < ran);
     }
 
     const CLEAN: Option<mecha_core::agent::Taint> = Some(mecha_core::agent::Taint {

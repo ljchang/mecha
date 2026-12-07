@@ -107,6 +107,22 @@ impl JobProposal {
         self.taint.is_none_or(|t| t.untrusted)
     }
 
+    /// The taint its prompt carries into a job nobody read first: `None`
+    /// where the proposing conversation had read no outside content, and
+    /// otherwise everything it had read. A record with no taint is unknown,
+    /// which is both legs: its prompt may hold private data and may be an
+    /// outsider's instruction.
+    pub fn carried_taint(&self) -> Option<Taint> {
+        match self.taint {
+            Some(t) if !t.untrusted => None,
+            Some(t) => Some(t),
+            None => Some(Taint {
+                private: true,
+                untrusted: true,
+            }),
+        }
+    }
+
     /// The zone its schedule is read in. A name this build cannot read is
     /// `None`, and the caller says so rather than guessing UTC.
     pub fn tz(&self) -> Option<Tz> {
@@ -497,6 +513,14 @@ pub fn short(id: &str) -> &str {
 /// make from the same four fields — read-only, switched on, nothing else
 /// set — and marked with where it came from and who accepted it. The work
 /// directory is the caller's to make, once the job is known to be writable.
+///
+/// **A prompt nobody read keeps what its conversation had read.** The owner
+/// accepting by hand is shown the whole prompt first, and that read is the
+/// gate. Any other acceptance (a chat's auto setting; a hand this build
+/// cannot name) read nothing, so where the proposing conversation had read
+/// outside content the job carries that taint into every run
+/// ([`JobProposal::carried_taint`], `Trigger::prompt_taint`): the run is one
+/// that has read outside content from its first turn.
 pub fn trigger_for(p: &JobProposal, by: Acceptance, now: DateTime<Utc>) -> Trigger {
     let mut t = Trigger::new(&p.name, p.schedule.clone(), &p.prompt);
     t.description = Some(p.description.clone());
@@ -504,6 +528,10 @@ pub fn trigger_for(p: &JobProposal, by: Acceptance, now: DateTime<Utc>) -> Trigg
     t.created_at = Some(now);
     t.proposal = Some(p.id.clone());
     t.accepted_by = Some(by);
+    t.prompt_taint = match by {
+        Acceptance::Owner => None,
+        Acceptance::Auto | Acceptance::Unknown => p.carried_taint(),
+    };
     t
 }
 
@@ -773,6 +801,60 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// The rule that lets a chat's auto setting accept a proposal from a
+    /// conversation that read outside content: nobody read that prompt, so
+    /// the job keeps what its conversation had read and every run starts
+    /// with it. The owner's own accept is a read, and carries nothing.
+    #[test]
+    fn a_prompt_nobody_read_keeps_what_its_conversation_had_read() {
+        let (s, dir) = store("carried");
+        let outside = Taint {
+            private: false,
+            untrusted: true,
+        };
+        let both = Taint {
+            private: true,
+            untrusted: true,
+        };
+        let private = Taint {
+            private: true,
+            untrusted: false,
+        };
+        let proposed = s
+            .propose(
+                asked("weekday-summary", "0 7 * * 1-5"),
+                chrono_tz::UTC,
+                "chat-1",
+                clean(),
+                now(),
+            )
+            .unwrap();
+        for (recorded, by, carried) in [
+            // Auto, over outside content: carried whole, each leg as recorded.
+            (Some(outside), Acceptance::Auto, Some(outside)),
+            (Some(both), Acceptance::Auto, Some(both)),
+            // No record is unknown: both legs.
+            (None, Acceptance::Auto, Some(both)),
+            // No outside content: the job starts clean, as it always did.
+            (Some(clean()), Acceptance::Auto, None),
+            (Some(private), Acceptance::Auto, None),
+            // The owner read the prompt: that read is the gate.
+            (Some(both), Acceptance::Owner, None),
+            (None, Acceptance::Owner, None),
+            // A hand this build cannot name read nothing it can vouch for.
+            (Some(both), Acceptance::Unknown, Some(both)),
+        ] {
+            let mut p = proposed.clone();
+            p.taint = recorded;
+            let t = trigger_for(&p, by, now());
+            assert_eq!(
+                t.prompt_taint, carried,
+                "recorded {recorded:?}, accepted by {by:?}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn an_accepted_proposal_is_the_job_the_form_would_make_and_says_where_it_came_from() {
         let (s, dir) = store("trigger");
@@ -798,6 +880,8 @@ mod tests {
         assert_eq!(t.permission_mode, crate::config::PermissionMode::ReadOnly);
         assert!(t.enabled && t.tools.is_empty() && t.skills.is_empty());
         assert!(t.notify.is_none() && t.workspace.is_none() && t.provider.is_none());
+        // Its conversation had read no outside content: its runs start clean.
+        assert!(t.prompt_taint.is_none());
         assert!(t.validate().is_ok());
         let _ = std::fs::remove_dir_all(dir);
     }

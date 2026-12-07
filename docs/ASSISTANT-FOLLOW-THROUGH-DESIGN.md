@@ -81,7 +81,7 @@ mean it.
 | F4 | **Web first.** The TUI and Slack follow. |
 | F5 | **It has an off switch** (2026-11-18): `[features] followups`, the Settings → Features toggle, off until the owner turns it on; `[tools] disabled` withholds the tool too. Off stops new proposals; decided and waiting ones stay. |
 | F6 | **Voice calls propose too** (2026-11-18): a spoken turn in a web chat and the voice facade's own slot both name their conversation, so a follow-up from a call returns to it. |
-| F7 | **A per-chat auto button** (2026-11-22) in the web chat's header, beside the read-only / ask / allow mode button, off by default; a click toggles it. While it is on, that chat's follow-up proposals are accepted automatically **when the conversation read no outside content**; a tainted (or unknown-taint) proposal still waits for the owner. **Drafts are not covered** — they still always wait. The owner intends to extend auto to drafts later; that is a separate step and ruling. This supersedes F2's "on the surfaces that have an auto mode" for the web; the TUI's `/review auto` accepts untainted proposals from its session too, as F2 said. |
+| F7 | **A per-chat auto button** (2026-11-22) in the web chat's header, beside the read-only / ask / allow mode button, off by default; a click toggles it. While it is on, that chat's follow-up proposals are accepted automatically. As first ruled, only **when the conversation read no outside content**; **the owner removed that condition on 2026-12-07** ("Auto mode should be able to run if there is outside content": work started from an email has read outside content by definition, and auto did nothing for it), so a tainted or unknown-taint proposal is accepted too (§Step 3 says what keeps that safe). **Drafts are not covered** — they still always wait. The owner intends to extend auto to drafts later; that is a separate step and ruling. This supersedes F2's "on the surfaces that have an auto mode" for the web; the TUI's `/review auto` accepts untainted proposals from its session too, as F2 said. |
 
 **The shape.** A run calls `propose_follow_up` with one line and a time; the
 tool writes a record to `~/.mecha/followups/` (`followup.rs`) carrying the
@@ -114,7 +114,7 @@ only proposals, and acceptance crosses the owner.
 |---|---|---|
 | 1 | The store, the tool (web chat and TUI), `mecha followups`, the proposals pane, the Home card, Open chat on a workflow | merged (#896) |
 | 2 | F1: a due follow-up wakes a staging-only run in its conversation, run by the host that owns it; its answer lands in the chat and the workflow's reminder says it was answered | merged (#897) |
-| 3 | F7 (and F2 for the TUI): the web chat's **auto** chip and the TUI's `/review auto` accept a run's untainted proposals when it ends, through the owner's accept path, recorded `accepted_by: auto` (§Step 3). Follow-ups only: auto for drafts is a later step and its own ruling | this change |
+| 3 | F7 (and F2 for the TUI): the web chat's **auto** chip and the TUI's `/review auto` accept a run's proposals when it ends (untainted ones only until 2026-12-07; see F7), through the owner's accept path, recorded `accepted_by: auto` (§Step 3). Follow-ups only: auto for drafts is a later step and its own ruling | this change |
 | 4 | The acted-on measure: whether the owner opened, replied in or acted on the chat within a day of a woken answer | this change: `mecha followups measure` (§Step 4); "opened" is not measured |
 
 ### Step 2: a due follow-up wakes its conversation
@@ -189,10 +189,22 @@ still only reminds.
 ### Step 3: the owner's standing word accepts
 
 F7's rule is one function, `review_policy::auto_accepts`, beside the drafts'
-`auto_releases`: **auto on, the proposal's own recorded taint clean
-(`FollowUp::armed` false, so unknown waits), and the run finished cleanly**.
-Private data alone does not hold a proposal — the owner's own mail in the
-conversation is not an injection's way in; outside content is.
+`auto_releases`: **auto on, and the run finished cleanly**. Until 2026-12-07
+it had a third term, the proposal's own recorded taint clean; the owner
+removed it (F7).
+
+**What the taint term was guarding, and what guards it now.** A proposal
+from a conversation that read outside content may be an outsider's
+instruction, and auto accepts it with nobody reading it. An accepted
+follow-up does one thing: it wakes *its own conversation* (§Step 2). That
+conversation keeps everything it had read, the woken turn holds no sending
+tool the outbox does not route, and anything it would send is staged for the
+owner. A woken turn takes no baseline, so nothing it proposes is accepted
+automatically. Auto therefore hands an injected instruction one more
+unattended turn that can read and stage, once, at a time it chose, and
+nothing after it. That is the cost the owner accepted. The proposal's taint
+is still recorded and still shown (the pane's warning, `followups show`);
+accepting does not clear it.
 
 - **The switch.** On the web, the chat header's **auto** chip, beside the
   mode chip, offered only with `[features] followups` on and never in an
@@ -218,7 +230,8 @@ conversation is not an injection's way in; outside content is.
 - **Not taken.** A woken follow-up's own run never auto-accepts (it takes no
   baseline): a follow-up cannot schedule the next one without the owner. An
   early-stopped or failed run's proposals wait, as its drafts do. Each one
-  left waiting is said in the chat with the reason.
+  left waiting is said in the chat with the reason. (Since 2026-12-07 the
+  conversation having read outside content is no longer one of the reasons.)
 - **Not here.** Drafts (F7 leaves them to a later step and ruling), Slack
   and the voice facade's own slot (neither has an auto switch for
   follow-ups; Slack does not propose), the readline `mecha chat`.
@@ -447,7 +460,7 @@ delivered through its `notify` command to a published page outside the app.
 | # | Ruling |
 |---|---|
 | J1 | **A scheduled job may draft messages.** Its sends stage to the Outbox, as a trigger's already do. |
-| J2 | **A model-proposed job asks in ask mode and is accepted in the chat's auto mode.** Read with follow-ups' F7 rule: auto accepts a proposal whose run read no outside content; a tainted one waits. |
+| J2 | **A model-proposed job asks in ask mode and is accepted in the chat's auto mode.** First built on the reading that auto accepts only a proposal whose conversation read no outside content (2026-12-06). **The owner ruled otherwise on 2026-12-07**: auto accepts a proposal made after reading outside content too, or it could not complete work that starts from an email. Such a job carries its proposal's taint into every run (§Step 4, *Auto*). |
 | J3 | **The morning briefing lives in the web app.** No published copy. |
 | J4 | **Jobs live in Tasks**, as a fourth sub-tab — To do · Review · Outbox · Jobs — on the recommendation, to be iterated once used: Jobs is what is set up (absorbing Running now), Review is what came back. |
 | J5 | **Order:** results in Review, then the Jobs tab and its form, then the hand-off buttons, then proposed jobs. |
@@ -691,9 +704,11 @@ its own (`serve/detach.rs`; `ARCHITECTURE.md` §the task board).
 
 ### Step 4: a conversation proposes a job
 
-J2, built on the reading the owner confirmed when asked on 2026-12-06: a
-proposed job waits for the owner, and a chat's auto setting accepts it only
-where the conversation that proposed it had read no outside content.
+J2: a proposed job waits for the owner, and a chat's auto setting accepts
+it. Built first on the reading that auto accepts only where the proposing
+conversation had read no outside content (2026-12-06); since the owner's
+ruling of 2026-12-07 auto accepts either way, and a job accepted with nobody
+reading its prompt keeps what its conversation had read.
 
 **The shape is follow-ups' again, with a different thing at the end.** A
 tool, `propose_job`, writes a record to a store of its own
@@ -727,15 +742,39 @@ Nothing is scheduled by the tool. Accepting a record writes the trigger
   (`MAX_OPEN_PER_SESSION`), a call with no recorded session, a store that
   cannot be read whole. Accepting re-checks the name under the trigger
   store's lock: a job of that name made since is never overwritten.
-- **Auto.** One function, `review_policy::auto_accepts_job`: auto on, the
-  proposal's recorded taint carries no outside content (unknown counts as
-  outside), and the run finished cleanly. The scope is step 3's: only the
-  proposals this run made in this conversation, by an id-diff against a
-  baseline taken at the run's start, and only while auto is on when it
-  ends. A woken or handed-over turn takes no baseline, so a run nobody is
-  watching cannot have a job accepted for it. The chat is told what was
-  accepted and what waits, with the reason. The chip's words name jobs
-  where the feature is shown.
+- **Auto.** One function, `review_policy::auto_accepts_job`: auto on, and
+  the run finished cleanly. The scope is step 3's: only the proposals this
+  run made in this conversation, by an id-diff against a baseline taken at
+  the run's start, and only while auto is on when it ends. A woken or
+  handed-over turn takes no baseline, so a run nobody is watching cannot
+  have a job accepted for it. The chat is told what was accepted and what
+  waits, with the reason. The chip's words name jobs where the feature is
+  shown.
+- **A prompt nobody read keeps what its conversation had read** (2026-12-07).
+  A job is not a follow-up: its runs start a fresh conversation, so nothing
+  would carry the proposing conversation's taint unless the job did. It
+  does. Where the proposal had read outside content (unknown counts) and
+  the acceptance was not the owner's own hand, `job_proposal::trigger_for`
+  writes the proposal's recorded taint on the trigger
+  (`Trigger::prompt_taint`), and every run of that job starts with it in its
+  conversation (`first_taint` in the CLI's `trigger.rs`), recorded on the
+  transcript beside the prompt. The run is then, to the interlock and to
+  everything else that reads a run's taint, one that has read outside
+  content: a send to an address a model chooses is refused once private
+  data is in the run (from the first turn, where the proposing conversation
+  had read private data too), what it drafts never releases itself, and
+  what is learned from it is classified as from outside. The mark survives
+  an edit in the Jobs form and is shown there, on the Jobs row's chip, in
+  `mecha trigger show`, and in the chat line that announces the job. The
+  owner's own accept writes no mark: they were shown the whole prompt, and
+  that read is the gate, as before.
+- **A ceiling on what nobody read.** Auto accepts at most
+  `review_policy::AUTO_JOBS_AFTER_OUTSIDE` (3) jobs from one conversation's
+  proposals made after reading outside content; the next waits in the pane,
+  and the chat says why. Counted from the proposal records over the
+  conversation's whole life, so deleting a job gives no slot back. A
+  proposal that read no outside content is never held by the count, and the
+  owner's own accepts are not counted.
 - **The switch.** None of its own. `Feature::ProposedJobs` is a part of
   `followups`: on wherever follow-ups are on, and
   `[tools] disabled = ["propose_job"]` takes this tool away alone. It is
@@ -746,10 +785,13 @@ Nothing is scheduled by the tool. Accepting a record writes the trigger
   forget report names it with the command that deletes it
   (`forget::jobs_kept`).
 
-**Not here.** A job accepted from a proposal that had read outside content
-runs like any other job, from a clean start: the owner's read of the whole
-prompt, behind the warning, is the gate (`TRIFECTA.md` §A proposed job). A
-proposal cannot edit or delete an existing job, and cannot
+**Not here.** A job *the owner* accepted from a proposal that had read
+outside content runs like any other job, from a clean start: the owner's
+read of the whole prompt, behind the warning, is the gate (`TRIFECTA.md` §A
+proposed job). There is no gesture that clears the mark from an
+auto-accepted job once the owner has read its prompt; making the job again
+by hand is the way today. A proposal cannot edit or delete an existing job,
+and cannot
 propose one more frequent than hourly. Slack and the readline `mecha chat`
 do not offer the tool. There is no measure of whether accepted jobs were
 useful (follow-ups' step 4 has no twin yet). An auto-accepted job is not

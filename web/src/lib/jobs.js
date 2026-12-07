@@ -138,11 +138,25 @@ export function readoutLine(r, days) {
  * accepted it, as the server's `proposed` says (`owner`, `auto`, `unknown`).
  * Null for a job the owner wrote, which has no chip.
  */
-export function proposedWords(by) {
+export function proposedWords(by, outside = false) {
   if (!by) return null;
-  if (by === 'auto') return 'Proposed by a conversation, and accepted automatically by its chat\'s auto setting. Its prompt began as that conversation\'s words.';
-  if (by === 'owner') return 'Proposed by a conversation, and accepted by you. Its prompt began as that conversation\'s words.';
-  return 'Proposed by a conversation; who accepted it is not recorded. Its prompt began as that conversation\'s words.';
+  const tail = outside ? ` ${OUTSIDE_WORDS}` : '';
+  if (by === 'auto') return `Proposed by a conversation, and accepted automatically by its chat's auto setting. Its prompt began as that conversation's words.${tail}`;
+  if (by === 'owner') return `Proposed by a conversation, and accepted by you. Its prompt began as that conversation's words.${tail}`;
+  return `Proposed by a conversation; who accepted it is not recorded. Its prompt began as that conversation's words.${tail}`;
+}
+
+/**
+ * What a job pays for a prompt nobody read (the server's `outside`): the
+ * conversation that proposed it had read outside content, so every run
+ * starts as one that has.
+ */
+export const OUTSIDE_WORDS = 'That conversation had read outside content and nobody read the prompt first, so every run counts as having read outside content: it cannot send to an address a model chooses once your private data is in the run, and what it drafts waits for you.';
+
+/** The proposed chip's label: who accepted, and the outside-content mark. */
+export function proposedChip(by, outside = false) {
+  if (!by) return null;
+  return `${by === 'auto' ? 'proposed · auto' : 'proposed'}${outside ? ' · read outside content' : ''}`;
 }
 
 /** The permission a job's file grants, in words. */

@@ -7976,10 +7976,12 @@ baseline taken at the run's start, as the outbox's is — and accepts each one
 `review_policy::auto_accepts` admits through `accept_as`, the writer the
 pane's Accept drives, so the two differ only in `accepted_by` (`Acceptance::
 Owner | Auto`, on the proposal and its workflow, said in the `created` event,
-the workflow card and `followups measure`). The rule: auto on, the proposal's
-own recorded taint carries no outside content (unknown is outside; private
-alone is not), and the run finished cleanly. Everything else waits in the
-pane, said in the chat. The flag is written only by the owner's gesture, never
+the workflow card and `followups measure`). The rule: auto on, and the run
+finished cleanly. **The proposal's taint is not a term** (the owner's ruling,
+2026-12-07; until then a proposal made after reading outside content
+waited): the accepted follow-up wakes its own conversation, which keeps what
+it read, in a turn with no unrouted sending tool. Everything else waits in
+the pane, said in the chat. The flag is written only by the owner's gesture, never
 a tool or turn text, and lives in memory with the conversation as the mode
 does, so a resume or a restart starts it off. A woken follow-up run takes no
 baseline and so never auto-accepts: a follow-up cannot schedule the next
@@ -8004,7 +8006,17 @@ older than this one cannot load a trigger that carries them**, which matters
 to a second machine sharing the store and to a rollback. Auto follows the
 follow-ups' rule through `review_policy::auto_accepts_job` and
 `proposed_jobs::settle_auto_lines`, with the same baseline, the same scope
-and the same refusal of a woken turn. `Feature::ProposedJobs` is a part of
+and the same refusal of a woken turn. **A job's runs start a fresh
+conversation, so a proposal accepted with nobody reading it carries its
+taint onto the job**: where it had read outside content and the acceptance
+was not the owner's hand, `job_proposal::trigger_for` sets
+`Trigger::prompt_taint` (a third such field, with the same rollback cost),
+and the CLI's `first_taint` merges it into every run's conversation before
+the first request, with a `Record::Taint` beside the prompt so a run that
+dies early is not picked up clean. Do not add a path that builds a trigger
+run's conversation without it. Auto stops at
+`review_policy::AUTO_JOBS_AFTER_OUTSIDE` such jobs per conversation, counted
+from the proposal records. `Feature::ProposedJobs` is a part of
 `followups` with no switch of its own. `forget` removes a session's
 proposals and keeps the job an accepted one became, naming it in the report.
 

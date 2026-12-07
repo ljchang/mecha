@@ -35,10 +35,19 @@ conversation's proposed job. HISTORY has the entry. Open work:
   pane and the Jobs row's *proposed* chip in a browser. It came on with
   `followups` (no switch of its own; `mecha features` reads `proposed_jobs
   on`, seen 2026-12-07). Left open, each a choice rather than a defect: a
-  chat's auto setting has no ceiling on the jobs it accepts over a long
-  conversation (`proposed_jobs::settle_auto`); no measure of
+  chat's auto setting has a ceiling only on jobs proposed after reading
+  outside content (`review_policy::AUTO_JOBS_AFTER_OUTSIDE`), and none on
+  the rest over a long conversation (`proposed_jobs::settle_auto`); no
+  measure of
   whether accepted jobs were useful; an auto-accepted job is announced only
   in its chat; the demo fixtures have no proposed-jobs row.
+- **Auto accepts proposals made after reading outside content** (the
+  owner's ruling, 2026-12-07; `TRIFECTA.md` §A proposed job has the cost).
+  Not verified: a real run of a job carrying `Trigger::prompt_taint`
+  refusing a fetch once private data is in it; the *read outside content*
+  chip in a browser. Left open: there is no gesture that clears the mark
+  once the owner has read an auto-accepted job's prompt, and a job the
+  owner accepts by hand still runs from a clean start.
 - **None of it has been used for real yet.** Not verified: a task run
   started from the card against the live board and model; a live run
   surviving a real restart; a picked-up run avoiding work already done; the
