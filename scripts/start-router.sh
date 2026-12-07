@@ -418,7 +418,8 @@ fi
 # Split in two parts: the preset names the first, and llama-server opens the
 # second beside it, so both parts and the draft must sit in one snapshot
 # (`hub_all`). Written out line by line rather than through `qwen_sampling`, so
-# `catalog.rs`'s agreement test reads every line the section has.
+# `catalog.rs`'s agreement test reads every line the section has; a function
+# because its uncensored twin below shares every line but the weights.
 # `load-mode` and `lazy-mode` keep the second part (the 11 GB per-layer
 # embeddings) on disk, read a row at a time: 1.7 GB held after the load
 # against 11.5, speed unchanged (catalog.rs's `lazy` has the measurement).
@@ -427,18 +428,25 @@ fi
 # No `reasoning-effort`: the template raises on any level beside a declined
 # thinking but `off`, and on `off` beside the thinking llama-server enables by
 # default (docs/LLAMA-SERVER.md), so its own default `high` stands.
-R=unsloth--Qwen4-35B-A3B-GGUF
-QW=UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf
-QW2=UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf
-QD=MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf
-S=$(hub_all "$R" "$QW" "$QW2" "$QD")
-if [ -n "$S" ] && MP=$(hub_mmproj "$R"); then
+#
+# Its uncensored twin is OpenUncensored's checkpoint, which changes 78
+# residual writers of layers 8-33 by a rank-2 edit, re-encoded onto this file
+# by scripts/qwen4-uncensor-graft.py (its docstring has the checks and the
+# measurements). Only the first part changes: the graft links the second
+# beside it, and the MTP draft and projector are the base's own, since the
+# checkpoint leaves both untouched. The graft is named for the base blob, the
+# checkpoint's revision and the script, as Inkling's is, so a change to any of
+# them names a file not built yet; with no graft there is no preset.
+QWEN4_GRAFT_SCRIPT="$(cd "$(dirname "$0")" && pwd)/qwen4-uncensor-graft.py"
+QWEN4_UNC_REV=0b86787a3396095bc19ab2746ac58040ee53cc01
+QWEN4_IMATRIX_REV=85a51187d937d87d799be9a10fa30732ee31432c
+qwen4() {
   cat >>"$OUT" <<EOF
 
-[qwen4-35b-a3b]
-model = ${S}${QW}
-mmproj = $MP
-model-draft = ${S}${QD}
+[$1]
+model = $2
+mmproj = $3
+model-draft = $4
 ctx-size = 393216
 parallel = 1
 load-mode = mmap
@@ -456,6 +464,27 @@ repeat-penalty = 1.0
 reasoning-budget = 4096
 reasoning-preserve = true
 EOF
+}
+R=unsloth--Qwen4-35B-A3B-GGUF
+QW=UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf
+QW2=UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf
+QD=MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf
+S=$(hub_all "$R" "$QW" "$QW2" "$QD")
+if [ -n "$S" ] && MP=$(hub_mmproj "$R"); then
+  qwen4 qwen4-35b-a3b "${S}${QW}" "$MP" "${S}${QD}"
+  b=$(readlink "${S}${QW}" 2>/dev/null || true)
+  s=$(sha256sum "$QWEN4_GRAFT_SCRIPT" 2>/dev/null || shasum -a 256 "$QWEN4_GRAFT_SCRIPT" 2>/dev/null || true)
+  case "$b" in */blobs/*) b=$(basename "$b") ;; *) b="" ;; esac
+  if [ -n "$b" ] && [ -n "$s" ]; then
+    G="${MECHA_GRAFT_DIR:-$HOME/models/qwen4-graft}/Qwen4-35B-A3B-Uncensored-UD-Q4_K_XL-${b:0:12}-ou${QWEN4_UNC_REV:0:8}-g${s:0:8}-00001-of-00002.gguf"
+    if [ -s "$G" ] && [ -f "${G%-00001-of-00002.gguf}-00002-of-00002.gguf" ]; then
+      qwen4 qwen4-35b-a3b-uncensored "$G" "$MP" "${S}${QD}"
+    else
+      warn "skipping qwen4-35b-a3b-uncensored: no graft at $G; to build it (fetches about 14 GB): hf download unsloth/Qwen4-35B-A3B-GGUF imatrix_unsloth.gguf_file --revision $QWEN4_IMATRIX_REV, then mkdir -p '$(dirname "$G")' && uv run '$QWEN4_GRAFT_SCRIPT' '${S}${QW}' <that file> '$G'"
+    fi
+  else
+    warn "skipping qwen4-35b-a3b-uncensored: no graft can be pinned — its base is not a blob symlink, or $QWEN4_GRAFT_SCRIPT is missing"
+  fi
 else
   warn "skipping qwen4-35b-a3b: weights (both parts), MTP draft or projector not on disk in one snapshot: hf download unsloth/Qwen4-35B-A3B-GGUF $QW $QW2 $QD mmproj-BF16.gguf"
 fi

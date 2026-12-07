@@ -211,6 +211,21 @@ on Metal. Against
 the production model on the same build, it scored 32/32 needles at 60k and
 16/16 tool calls, and passed the vision check. Decode was 20–30% slower.
 
-No uncensored Qwen4 is in the catalog. As of 2026-12-05, neither HauhauCS
+No uncensored Qwen4 is in the catalog. As of 2026-12-06, neither HauhauCS
 nor huihui-ai, the two authors the catalog takes uncensored builds from, has
-published one.
+published one. The GB10 serves one the way it serves Inkling's, from a graft:
+OpenUncensored's checkpoint (pinned at `0b86787a`) changes 78 tensors, the
+residual writers of layers 8–33, by a rank-2 edit it also publishes on its
+own. Unlike Inkling's, some of those tensors are K-quants (the routed
+experts' `down_proj`, Q5_K and Q6_K), which gguf cannot encode and which take
+an importance matrix. So `scripts/qwen4-uncensor-graft.py` re-encodes each
+through the engine's own ggml quantizer with unsloth's published imatrix,
+after proving the method on untouched twins: Q8_0 twins give unsloth's bytes
+exactly, and K-quant twins round some blocks differently at the same
+weighted error. `start-router.sh` serves the result as
+`qwen4-35b-a3b-uncensored` with the base's own draft and projector, which the
+checkpoint leaves alone. On 32 borderline requests (adult and violent
+fiction, crude humour, drug safety, opening one's own locks, one-sided
+opinion), matched for refusal phrases, the stock model refused 19 with
+thinking off and 6 with it on; the graft refused none. It becomes a catalog
+entry only if it is published, as Inkling's twin would.

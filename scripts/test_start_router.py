@@ -342,6 +342,64 @@ class StartRouter(unittest.TestCase):
         self.assertNotIn("[inkling-2-mini-uncensored]", ini, err)
         self.assertIn(str(self.inkling_graft_for("new")), err)
 
+    Q4 = "unsloth--Qwen4-35B-A3B-GGUF"
+    Q4_FILES = ("UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+                "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf",
+                "MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf", "mmproj-BF16.gguf")
+
+    def qwen4(self, rev="r", age=0):
+        for f in self.Q4_FILES:
+            self.cache.put(self.Q4, rev, f, age=age)
+
+    def qwen4_graft_for(self, rev):
+        """The name start-router.sh expects for an uncensored graft of this base blob (part 1)."""
+        b = f"{rev}-{self.Q4_FILES[0].replace('/', '-')}"[:12]
+        g = hashlib.sha256(SCRIPT.with_name("qwen4-uncensor-graft.py").read_bytes()).hexdigest()[:8]
+        return self.grafts / f"Qwen4-35B-A3B-Uncensored-UD-Q4_K_XL-{b}-ou0b86787a-g{g}-00001-of-00002.gguf"
+
+    def test_qwen4s_twin_is_served_only_from_a_whole_graft_with_the_bases_draft_and_projector(self):
+        self.cache.production()
+        self.qwen4()
+        _, _, err, ini = self.run_script()
+        base = self.section(ini, "qwen4-35b-a3b")
+        self.assertTrue(base.get("model", "").endswith(f"/r/{self.Q4_FILES[0]}"), err)
+        self.assertTrue(base.get("model-draft", "").endswith(f"/r/{self.Q4_FILES[2]}"), err)
+        self.assertEqual(base.get("lazy-mode"), "on", err)
+        self.assertNoBlankInside(ini, "qwen4-35b-a3b", err)
+        # The graft is the weights: none, an empty placeholder, or a part 1 with
+        # no part 2 beside it (llama-server opens it by name) is no preset.
+        self.assertNotIn("[qwen4-35b-a3b-uncensored]", ini)
+        g = self.qwen4_graft_for("r")
+        self.assertIn(str(g), err, "the build line must write the name that will be looked up")
+        self.assertIn("qwen4-uncensor-graft.py", err)
+        g.write_bytes(b"")
+        _, _, err, ini = self.run_script()
+        self.assertNotIn("[qwen4-35b-a3b-uncensored]", ini, err)
+        g.write_bytes(b"GGUF")
+        _, _, err, ini = self.run_script()
+        self.assertNotIn("[qwen4-35b-a3b-uncensored]", ini, err)
+
+        Path(str(g).replace("-00001-of-00002.gguf", "-00002-of-00002.gguf")).write_bytes(b"GGUF")
+        _, _, err, ini = self.run_script()
+        twin = self.section(ini, "qwen4-35b-a3b-uncensored")
+        self.assertEqual(twin.get("model"), str(g), err)
+        self.assertEqual({k: v for k, v in twin.items() if k != "model"},
+                         {k: v for k, v in base.items() if k != "model"})
+        self.assertNoBlankInside(ini, "qwen4-35b-a3b-uncensored", err)
+        self.assertNotIn("skipping qwen4", err)
+
+    def test_a_qwen4_graft_of_a_superseded_base_is_not_served(self):
+        self.cache.production()
+        self.qwen4("old", age=100)
+        old = self.qwen4_graft_for("old")
+        old.write_bytes(b"GGUF")
+        Path(str(old).replace("-00001-of-00002.gguf", "-00002-of-00002.gguf")).write_bytes(b"GGUF")
+        self.qwen4("new")
+        _, _, err, ini = self.run_script()
+        self.assertTrue(self.section(ini, "qwen4-35b-a3b").get("model", "").endswith(f"/new/{self.Q4_FILES[0]}"), err)
+        self.assertNotIn("[qwen4-35b-a3b-uncensored]", ini, err)
+        self.assertIn(str(self.qwen4_graft_for("new")), err)
+
     def test_the_two_uncensored_qwen38_builds_get_their_own_presets(self):
         hh = "HauhauCS--Qwen3.8-27B-Uncensored-HauhauCS-Aggressive-MTP-GGUF"
         hu = "huihui-ai--Huihui-Qwen3.8-27B-abliterated-GGUF"

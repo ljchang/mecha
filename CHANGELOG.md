@@ -25,6 +25,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The GB10's router serves an uncensored Qwen4-35B-A3B** as
+  `qwen4-35b-a3b-uncensored`, when its graft is built.
+  `scripts/qwen4-uncensor-graft.py` takes the 78 tensors OpenUncensored's
+  checkpoint changes (about 14 GB, fetched by range from a pinned revision)
+  and re-encodes them onto unsloth's UD-Q4_K_XL through ggml's quantizer
+  with unsloth's importance matrix, refusing unless untouched twins reproduce
+  the base and each tensor carries the published edit. The preset shares
+  every line of `qwen4-35b-a3b`'s but the weights. On 32 borderline requests
+  the stock model refused 19 with thinking off and 6 with it on, the graft
+  none. On the GB10, build the graft (the router's warning prints the line),
+  then restart the router (`llama-local`).
+
 - **Qwen4-35B-A3B keeps its 11 GB per-layer embedding table on disk.** Its
   preset now loads with `load-mode = mmap` and `lazy-mode = on`, so llama.cpp
   reads the table a row at a time instead of holding it: measured on the
