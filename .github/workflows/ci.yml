@@ -386,6 +386,9 @@ jobs:
       # And the one the uncensored Inkling preset serves: its claim is that
       # gguf's Q8_0 re-encodes to the base's own bytes.
       - run: pipx run uv run scripts/test_inkling_uncensor_graft.py
+      # And the uncensored Qwen4's, whose K-quants go through ggml's quantizer:
+      # here an injected one, since CI has no engine (the real-lib case skips).
+      - run: pipx run uv run scripts/test_qwen4_uncensor_graft.py
 
   # The integration tests skip themselves when a sandbox backend is missing, and
   # a silently skipped test reads exactly like a passing one. This job installs
