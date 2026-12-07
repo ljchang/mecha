@@ -160,9 +160,10 @@ pub const AUTO_JOBS_AFTER_OUTSIDE: usize = 3;
 /// J2). [`auto_accepts`]' rule — auto on, the run finished cleanly, the
 /// proposal still undecided — and one term of its own:
 ///
-/// - `accepted_after_outside` — how many jobs auto has already accepted
-///   from this conversation's proposals that had read outside content
-///   (unknown taint counts as having read it). At
+/// - `accepted_after_outside` — how many jobs have already been accepted
+///   without the owner's read (by auto, or by an acceptance the caller's
+///   build cannot name) from this conversation's proposals that had read
+///   outside content (unknown taint counts as having read it). At
 ///   [`AUTO_JOBS_AFTER_OUTSIDE`], another such proposal waits. A proposal
 ///   that read no outside content is never held by the count.
 ///

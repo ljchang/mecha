@@ -251,11 +251,12 @@ pub struct Settled {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Held {
     /// Its conversation had read outside content (or its taint is unknown),
-    /// and auto has already accepted its ceiling of such jobs from this
-    /// conversation (`review_policy::AUTO_JOBS_AFTER_OUTSIDE`).
+    /// and the ceiling of such jobs accepted without the owner's read is
+    /// already reached for this conversation
+    /// (`review_policy::AUTO_JOBS_AFTER_OUTSIDE`).
     Ceiling,
     /// It had read outside content, and the store could not be read whole,
-    /// so how many such jobs auto has already accepted is unknown. Unknown
+    /// so how many such jobs were already accepted is unknown. Unknown
     /// is never "under the ceiling" (`JobProposalStore::propose`'s rule for
     /// its own cap).
     Uncounted(usize),
@@ -270,14 +271,14 @@ impl Held {
     pub fn says(&self) -> String {
         match self {
             Held::Ceiling => format!(
-                "auto has already accepted {} jobs this conversation proposed after reading \
-                 outside content, so it waits for you in {PANE}",
+                "{} jobs this conversation proposed after reading outside content have already \
+                 been accepted without you reading them, so it waits for you in {PANE}",
                 crate::review_policy::AUTO_JOBS_AFTER_OUTSIDE
             ),
             Held::Uncounted(skipped) => format!(
                 "this conversation had read outside content and the proposal store could not be \
-                 read whole ({skipped} unreadable record(s)), so how many such jobs auto has \
-                 accepted is unknown; it waits for you in {PANE}"
+                 read whole ({skipped} unreadable record(s)), so how many such jobs were \
+                 already accepted is unknown; it waits for you in {PANE}"
             ),
             Held::StoppedEarly => format!("the run stopped early, so it waits for you in {PANE}"),
             Held::Failed(why) => {
@@ -295,10 +296,12 @@ impl Held {
 /// A proposal made after reading outside content is accepted too, and the
 /// job it becomes carries that taint (`job_proposal::trigger_for`). The
 /// ceiling on such jobs is counted from the store, over the conversation's
-/// whole life: every proposal of this session's that auto accepted and that
-/// had read outside content, whether or not its job still exists. A job the
-/// owner deleted does not give the slot back; the count is of what auto has
-/// done without a read, not of what is scheduled now. **A store that cannot
+/// whole life: every proposal of this session's that had read outside content
+/// and was accepted by anything but the owner's own hand (auto, or an
+/// acceptance this build cannot name: whatever `trigger_for` writes a mark
+/// for), whether or not its job still exists. A job the owner deleted does
+/// not give the slot back; the count is of what was accepted without a
+/// read, not of what is scheduled now. **A store that cannot
 /// be read whole has no count**: an unreadable record may be one of the
 /// accepted ones, so every proposal that had read outside content waits
 /// (review of #959). One that had not is unaffected; the count is not its
