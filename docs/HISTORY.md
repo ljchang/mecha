@@ -14,14 +14,15 @@ still worth knowing about, because the next person will otherwise re-derive it.
 
 ## What shipped, and when
 
-### Jobs from the web: results in Review, the Jobs tab, the hand-off buttons (2026-12-03 to 12-06)
+### Jobs from the web: results in Review, the Jobs tab, the hand-off buttons, the proposed job (2026-12-03 to 12-07)
 
 The owner, two weeks into the always-on machinery (2026-12-02), could not
 make a job or review its work from the web app: every way to start
 background work was a terminal command or a hand-off buried in a chat. The
 rulings (J1–J5) and each step as built are in
-`ASSISTANT-FOLLOW-THROUGH-DESIGN.md` §Jobs from the web. Steps 1 to 3 of
-four are merged and deployed; step 4, the model-proposed job, is not built.
+`ASSISTANT-FOLLOW-THROUGH-DESIGN.md` §Jobs from the web. All four steps are
+merged and deployed; step 4, the model-proposed job, is #952 (main
+`660b698f9`, installed 2026-12-07).
 
 - **What a job came back with, in Review** (#937, merged and deployed
   2026-12-03, `d100e4cfb`). `serve/results.rs` reads a finished job's answer
@@ -118,8 +119,9 @@ run in fact avoids redoing or re-staging earlier work.
   task conversation reopened from the drawer and then from the card was
   held twice. It now sends the page to the copy that is open, and refuses
   one a run is writing.
-- **A conversation proposes a scheduled job** (step 4 of the same design,
-  ruling J2, 2026-12-06): `propose_job` records a proposal of a name, a
+- **A conversation proposes a scheduled job** (#952, step 4 of the same
+  design, ruling J2, 2026-12-06; merged and deployed 2026-12-07,
+  `660b698f9`): `propose_job` records a proposal of a name, a
   description, a prompt and a schedule; the owner accepts it in Review →
   Proposals → Jobs or with `mecha proposed-jobs accept`, and only that
   writes the trigger, read-only and in its own work directory. A chat's
