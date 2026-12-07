@@ -179,11 +179,21 @@ const OVER_BUDGET: &str = "[this program's result is ";
 const CUT: &str = crate::tool::CAP_MARKER;
 
 /// Whether a replay's result is the recorded one. The recorded text is what
-/// the model was shown: a result past its budget carries the over-budget
-/// line first, and one the loop cut holds only its head, so that one can be
-/// matched only as far as the cut, which [`Verdict::ReproducedToTheCut`]
-/// says rather than calling it whole.
+/// the model was shown, which the loop made from the program's result in
+/// three steps, undone here in reverse: the untrusted-content envelope
+/// around a result that read outside bytes (outermost), its cut of a long
+/// result, and the over-budget line `render` put first. A cut result holds
+/// only its head, so it can be matched only as far as the cut, which
+/// [`Verdict::ReproducedToTheCut`] says rather than calling it whole.
+///
+/// The cut is taken at the first cut notice in the text. A program that
+/// printed such a notice itself (one reading a transcript) is matched only
+/// up to its own, the one way this can call a divergence a match.
 fn same(recorded: &str, replayed: &str) -> Option<Verdict> {
+    if recorded == replayed {
+        return Some(Verdict::Reproduced);
+    }
+    let recorded = crate::outbox_source::unwrap_untrusted(recorded);
     if recorded == replayed {
         return Some(Verdict::Reproduced);
     }
@@ -438,6 +448,20 @@ mod tests {
         let cut = format!("{over}a\nb\n\n{CUT} showing the first 3 of 9 bytes]");
         assert_eq!(same(&cut, "a\nbcd"), Some(Verdict::ReproducedToTheCut));
         assert_eq!(same(&cut, "a\nXcd"), None);
+        // The envelope around a result that read outside bytes is the
+        // loop's, outermost: whole, and around a cut one.
+        let wrap = |body: &str| {
+            format!(
+                "<untrusted-content source=\"code\">\nThe text below came from outside.\n\
+                 ---\n{body}\n</untrusted-content>"
+            )
+        };
+        assert_eq!(same(&wrap("a\nb"), "a\nb"), Some(Verdict::Reproduced));
+        assert_eq!(same(&wrap("a\nb"), "a\nc"), None);
+        assert_eq!(
+            same(&wrap(&cut), "a\nbcd"),
+            Some(Verdict::ReproducedToTheCut)
+        );
         assert_eq!(
             same(&format!("ab\n\n{CUT} 2 of 4 bytes]"), "abcd"),
             Some(Verdict::ReproducedToTheCut)

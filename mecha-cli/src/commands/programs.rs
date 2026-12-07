@@ -9,6 +9,10 @@ use mecha_core::tool::code::replay::{self, Verdict};
 use std::collections::BTreeMap;
 use std::path::Path;
 
+/// The longest list printed as a table; past it the counts are printed and
+/// the elision is said.
+const ROWS_SHOWN: usize = 40;
+
 /// One program's line of the report.
 #[derive(serde::Serialize)]
 struct Row {
@@ -61,9 +65,21 @@ pub async fn execute(
         Some(prefix) => Some(Session::find(dir, prefix)?),
         None => None,
     };
-    let (listed, unreadable) = Session::list_counting(dir)?;
+    let (listed, mut unreadable) = Session::list_counting(dir)?;
     let interpreter = if do_replay {
         let cfg = mecha_core::config::Config::load_global()?;
+        // A replay runs programs, which is what the switch is off for: the
+        // same two questions `setup.rs` asks before it registers `code`.
+        use mecha_core::feature::{self, Feature};
+        if !feature::switched_on(&cfg, Feature::Code) {
+            anyhow::bail!(
+                "`code` is not switched on in [features], so no program is run (`{}`)",
+                feature::enable_command(&cfg, Feature::Code)
+            );
+        }
+        if !cfg.tools.registers(mecha_core::tool::code::NAME) {
+            anyhow::bail!("`code` is turned off in [tools], so no program is run");
+        }
         let home = mecha_core::work::mecha_home()?;
         Some(mecha_core::interpreter::for_runs(&cfg.sandbox, &home).await?)
     } else {
@@ -83,6 +99,8 @@ pub async fn execute(
             }
         }
         let Ok(transcript) = std::fs::read_to_string(&path) else {
+            // Listed, and its body cannot be read: a finding, not no programs.
+            unreadable += 1;
             continue;
         };
         if !transcript.contains(r#""name":"code""#) {
@@ -128,7 +146,14 @@ pub async fn execute(
         println!("{}", serde_json::to_string_pretty(&rows)?);
         return Ok(());
     }
-    if id.is_some() || rows.len() <= 40 {
+    let listed_rows = id.is_some() || rows.len() <= ROWS_SHOWN;
+    if !listed_rows {
+        println!(
+            "{} rows not shown: name a session, or pass --json for every row",
+            rows.len()
+        );
+    }
+    if listed_rows {
         for r in &rows {
             println!(
                 "{}  {:8}  {:>4} lines  {:>4} reads  {}{}",

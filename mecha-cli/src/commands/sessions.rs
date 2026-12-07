@@ -244,8 +244,9 @@ pub enum Args {
         json: bool,
     },
 
-    /// The `code` programs the sessions recorded: one row each, read from
-    /// the transcripts. With `--replay`, each is run again in the
+    /// The `code` programs the sessions recorded, read from the transcripts:
+    /// a row each for one session or a short list, and counts beyond that
+    /// (`--json` has every row). With `--replay`, each is run again in the
     /// interpreter with its tool calls answered from its own record and
     /// from nothing live, and reported as reproduced, diverged, or not
     /// replayable with the reason. Sends nothing to a model.
@@ -267,7 +268,7 @@ pub enum Args {
 
         /// With `--replay`, print the recorded and the replayed result of
         /// each program that diverged.
-        #[arg(long, requires = "replay")]
+        #[arg(long, requires = "replay", conflicts_with = "json")]
         show: bool,
 
         /// Emit JSON instead of a table.

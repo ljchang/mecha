@@ -624,8 +624,9 @@ cat "$(mecha sessions path 20260805T091500)"
 mecha sessions programs --replay
 ```
 
-`sessions programs` lists the `code` programs the sessions recorded, one row
-each. With `--replay` each is run again in the interpreter with its tool calls
+`sessions programs` lists the `code` programs the sessions recorded: a row each
+for one session or a list of up to 40, counts beyond that, and every row with
+`--json`. With `--replay` each is run again in the interpreter with its tool calls
 answered from its own record and from nothing live, and is reported as
 reproduced, reproduced to the cut (the transcript kept only the head of a long
 result), diverged, or not replayable with the reason. `--show` prints the
