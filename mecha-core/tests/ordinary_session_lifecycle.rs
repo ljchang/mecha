@@ -257,6 +257,18 @@ fn forgetting_a_session_purges_its_records_and_its_sealed_files_and_no_others() 
     // Suppressed: the forgotten source is refused, and nothing comes back.
     assert!(recovery.retain_episodes(&kept[..1]).is_err());
     assert_eq!(recovery.episodes().unwrap().0, kept[2..]);
+    // A pointer that does not name a run stops the forget and removes
+    // nothing: the files it would have led to could not be found again.
+    private(format!("{}.session", hex(b"bent")), b"not a run id");
+    let bent = listed();
+    assert!(recovery.forget_session("bent").is_err());
+    assert_eq!(listed(), bent);
+    fs::remove_file(
+        f.request
+            .authority
+            .join(format!("{}.session", hex(b"bent"))),
+    )
+    .unwrap();
     // A second forget, and a session the store never held, find nothing.
     let again = recovery.forget_session("gone").unwrap();
     assert_eq!((again.records, again.files), (0, 0));

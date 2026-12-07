@@ -880,62 +880,77 @@ impl SessionMemory {
     ///
     /// The session's own files are named by the digest of its id; the files
     /// of its runs and turns are named by ids those hold. The store is
-    /// purged first: a failure there leaves the files, so a second forget
-    /// still finds every id.
+    /// purged first and the pointers are removed last, so a failure at any
+    /// step leaves a second forget every id to follow.
     pub fn forget_session(&self, session: &str) -> Result<SessionForgotten> {
         self.authority.validate()?;
         let own = authority::digest(session.as_bytes());
         let lock = self.authority.root.join(format!("{own}.chat-lock"));
-        // Held only where the session ever attached: acquiring makes the
-        // file, and a session memory never saw should leave none behind.
-        let lease = if lock.try_exists()? {
-            Some(Lease::acquire(&self.authority, session)?)
-        } else {
-            None
-        };
-        let records = self.memory()?.forget_session(session)?.objects;
-        let mut names = Vec::new();
-        let mut ids = std::collections::BTreeSet::new();
-        for entry in std::fs::read_dir(&self.authority.root)? {
-            let name = entry?.file_name();
-            let Some(name) = name.to_str().map(str::to_owned) else {
-                continue;
-            };
-            let Some(suffix) = name.strip_prefix(&own).and_then(|s| s.strip_prefix('.')) else {
-                continue;
-            };
-            if suffix == "session" || suffix.starts_with("chat-turn-") {
-                let id = authority::read(&self.authority.root.join(&name), 128)?;
-                if let Ok(id) = String::from_utf8(id) {
-                    // `file` refuses anything that is not a run id, so a
-                    // changed pointer cannot name another file.
-                    if self.authority.file(&id, "begin").is_ok() {
-                        ids.insert(id);
-                    }
+        // Held throughout, and the lock file unlinked while it is still
+        // held, so no other writer of this session can come in between.
+        // Acquiring makes the file where the session never attached; it
+        // goes at the end like any other.
+        let attached = lock.try_exists()?;
+        let lease = Lease::acquire(&self.authority, session)?;
+        let swept = (|| -> Result<(usize, usize)> {
+            let records = self.memory()?.forget_session(session)?.objects;
+            let mut names = Vec::new();
+            let mut ids = std::collections::BTreeSet::new();
+            for entry in std::fs::read_dir(&self.authority.root)? {
+                let name = entry?.file_name();
+                let Some(name) = name.to_str().map(str::to_owned) else {
+                    continue;
+                };
+                let Some(suffix) = name.strip_prefix(&own).and_then(|s| s.strip_prefix('.')) else {
+                    continue;
+                };
+                if suffix == "session" || suffix.starts_with("chat-turn-") {
+                    // The pointer is the only way back to the run's own files,
+                    // and those hold sealed passages: one that does not name a
+                    // run stops the forget, since deleting it would leave them
+                    // where nothing could find them again.
+                    let bytes = authority::read(&self.authority.root.join(&name), 128)?;
+                    let id = String::from_utf8(bytes)
+                        .map_err(|_| anyhow::anyhow!("{name} does not name a run"))?;
+                    self.authority
+                        .file(&id, "begin")
+                        .map_err(|_| anyhow::anyhow!("{name} does not name a run"))?;
+                    ids.insert(id);
+                }
+                names.push(name);
+            }
+            for entry in std::fs::read_dir(&self.authority.root)? {
+                let name = entry?.file_name();
+                let Some(name) = name.to_str() else { continue };
+                if name.split_once('.').is_some_and(|(id, _)| ids.contains(id)) {
+                    names.push(name.to_owned());
                 }
             }
-            names.push(name);
-        }
-        for entry in std::fs::read_dir(&self.authority.root)? {
-            let name = entry?.file_name();
-            let Some(name) = name.to_str() else { continue };
-            if name.split_once('.').is_some_and(|(id, _)| ids.contains(id)) {
-                names.push(name.to_owned());
+            // The runs' files first and the session's pointers after them: a
+            // pointer is the only index into the files it names, so a failure
+            // part-way leaves one for the next forget to follow. The lock is
+            // last of all.
+            let own_prefix = format!("{own}.");
+            let lock_name = format!("{own}.chat-lock");
+            names.retain(|n| *n != lock_name);
+            names.sort_by_key(|n| (n.starts_with(&own_prefix), n.clone()));
+            names.dedup();
+            let mut files = 0;
+            for name in &names {
+                std::fs::remove_file(self.authority.root.join(name))?;
+                files += 1;
             }
-        }
-        names.sort();
-        names.dedup();
-        // The lock last, and after the lease on it is let go.
-        let mut files = 0;
-        for name in names.iter().filter(|n| **n != format!("{own}.chat-lock")) {
-            std::fs::remove_file(self.authority.root.join(name))?;
-            files += 1;
-        }
-        if lease.is_some() {
-            drop(lease);
+            Ok((records, files))
+        })();
+        // The lock goes with the rest, and also where the forget failed for
+        // a session that never attached: acquiring made it, and a refused
+        // forget should leave nothing it did not find.
+        if swept.is_ok() || !attached {
             std::fs::remove_file(&lock)?;
-            files += 1;
         }
+        drop(lease);
+        let (records, files) = swept?;
+        let files = files + usize::from(attached);
         Ok(SessionForgotten { records, files })
     }
 }
