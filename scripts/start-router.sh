@@ -70,9 +70,10 @@ hub_pair() {
   return 0
 }
 
-# The newest snapshot holding EVERY named file, as real files — hub_pair's
-# rule for a set: a split model's parts and its draft must come from one
-# revision, and llama-server opens a later part by name beside the first.
+# The newest snapshot holding EVERY named file, as real files: llama-server
+# opens a later part of a split model by name beside the first, so the parts
+# must come from one revision. (A draft found this way would come from it too,
+# hub_pair's rule; Qwen4's is pinned to its own revision instead.)
 # Each snapshot is tried whole, so a newer one missing a part does not hide an
 # older one that has them all (found on review of #942). Prints the snapshot
 # directory, or nothing; always succeeds.
@@ -95,8 +96,10 @@ hub_all() {
 # pinning the projector to the weights' snapshot would lose vision on exactly
 # the upgrade it should survive. unsloth's Qwen3.8 is that case: the
 # UD-Q4_K_XL sits in the newer snapshot, the projector (unchanged since
-# 2026-08-14) only in the older one. The draft head is the exception, paired
-# by hub_pair, because a draft from another revision mis-drafts silently.
+# 2026-08-14) only in the older one. A draft is never found this loosely,
+# because a draft from an unmeasured revision mis-drafts silently: Gemma's is
+# paired with its weights by hub_pair, and Qwen4's is read from the revision
+# it was measured at (QWEN4_DRAFT_REV).
 hub_mmproj() {
   local d
   while IFS= read -r d; do
@@ -422,9 +425,10 @@ fi
 # revision re-uploads every part 1 for the built-in head we never load. So the
 # draft is named by revision, never "the newest", because a draft is measured
 # against the weights it runs beside (catalog.rs has the measurement), and one
-# from an unmeasured upload would mis-draft silently. Written out line by line rather than through `qwen_sampling`, so
-# `catalog.rs`'s agreement test reads every line the section has; a function
-# because its uncensored twin below shares every line but the weights.
+# from an unmeasured upload would mis-draft silently. Written out line by
+# line rather than through `qwen_sampling`, so `catalog.rs`'s agreement test
+# reads every line the section has; a function because its uncensored twin
+# below shares every line but the weights.
 # `load-mode` and `lazy-mode` keep the second part (the 11 GB per-layer
 # embeddings) on disk, read a row at a time: 1.7 GB held after the load
 # against 11.5, speed unchanged (catalog.rs's `lazy` has the measurement).

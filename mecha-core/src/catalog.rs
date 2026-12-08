@@ -613,8 +613,9 @@ pub const CATALOG: &[Entry] = &[
         // tokens: at two, decode was 6–14% faster than at three on every
         // prompt (acceptance 0.40–0.70), and with the 2026-12-07 draft three
         // was still 9% slower than two (two faster in 21 of 24 pairs) and
-        // four slower again; only code gains from a third token. The draft was measured on CUDA only,
-        // never on Metal, though a Mac at 128 GB is offered this entry.
+        // four slower again; only code gains from a third token. The draft
+        // was measured on CUDA only, never on Metal, though a Mac at 128 GB is
+        // offered this entry.
         //
         // The template's `reasoning_effort` (`xhigh` `high` `low` `off`) is
         // never named here: llama-server merges a preset's level into every
