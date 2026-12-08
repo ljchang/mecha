@@ -121,7 +121,8 @@ pub struct MemorySearch {
     store: PathBuf,
     persona: String,
     embedder: Option<Embedder>,
-    /// `[agent] timezone`, for the day each memory is dated by.
+    /// `[agent] timezone`: whose calendar the part of the month each memory
+    /// is placed by is read from ([`super::recall::part_of_month`]).
     tz: Option<chrono_tz::Tz>,
 }
 

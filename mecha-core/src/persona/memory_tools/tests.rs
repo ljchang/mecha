@@ -254,6 +254,9 @@ fn a_conversation_read_in_full_leaves_out_the_memory_notes_it_was_given() {
     );
     assert!(!r.text.contains("tide line"), "{}", r.text);
     assert!(!r.text.contains("limpets"), "{}", r.text);
+    // Holds for this stretch because the memory blocks were its only dates.
+    // It is not a promise about every stretch: a `memory_search` result an
+    // old chat stored is a tool result, and comes back clipped, date and all.
     assert!(!names_a_date(&r.text), "{}", r.text);
 }
 
