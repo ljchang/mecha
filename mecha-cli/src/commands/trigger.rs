@@ -1230,6 +1230,27 @@ fn first_taint(t: &Trigger, first: &Message) -> mecha_core::agent::Taint {
     taint
 }
 
+/// Puts a run's first turn on the conversation and on the record, with what
+/// it has read by then ([`first_taint`]).
+///
+/// **A carried mark is written before the prompt it marks**, not after and
+/// not only at the run's closing checkpoint: a transcript with no taint
+/// record reads clean, so the other order leaves one append — a full disk,
+/// a kill — between an unread prompt on the record and anything saying so,
+/// and a run picked up from there would start with both legs clear. Written
+/// first, every prefix of the file that holds the prompt holds its mark. A
+/// failed append fails the run: a run that cannot record what it read does
+/// not start.
+fn open_run(session: &Session, convo: &mut Conversation, t: &Trigger, user: Message) -> Result<()> {
+    convo.taint.merge(first_taint(t, &user));
+    if t.prompt_taint.is_some() {
+        session.append(&Record::Taint(convo.taint))?;
+    }
+    convo.push(user.clone());
+    session.append(&Record::Message(user))?;
+    Ok(())
+}
+
 /// A trigger run's first turn: the prompt, and beside it — as its own block,
 /// because a stem is matched at the start of one — what the last run said.
 fn first_turn(prompt: &str, carried: Option<String>) -> Message {
@@ -1425,16 +1446,7 @@ async fn run_agent(
     // model's. What the trigger serves further up — its optional charter
     // `serves` — stays on the trigger file and is read from there.
     super::run::seed_goal_anchor(&mut convo, trigger_goal, Some(&session))?;
-    let user = first_turn(&t.prompt, carried);
-    convo.taint.merge(first_taint(t, &user));
-    convo.push(user.clone());
-    session.append(&Record::Message(user))?;
-    // A prompt nobody read is on the record as soon as it is in the
-    // transcript, not only at the run's closing checkpoint: a run that dies
-    // before that one would otherwise be picked up with both legs clear.
-    if t.prompt_taint.is_some() {
-        session.append(&Record::Taint(convo.taint))?;
-    }
+    open_run(&session, &mut convo, t, first_turn(&t.prompt, carried))?;
     let recorded = convo.messages.clone();
 
     // The timeout cancels rather than aborts: the run stops at the next safe
@@ -1852,9 +1864,7 @@ mod tests {
 
     /// A job whose prompt nobody read starts every run as one that has read
     /// what its conversation had read; a job without the mark starts clean,
-    /// as the owner's own always have. And the mark is on the transcript as
-    /// soon as the prompt is: pinned in the source, since a run cannot be
-    /// fired here without a provider.
+    /// as the owner's own always have.
     #[test]
     fn a_job_whose_prompt_nobody_read_starts_its_run_having_read_it() {
         use mecha_core::agent::Taint;
@@ -1878,29 +1888,84 @@ mod tests {
         });
         let taint = first_taint(&proposed, &turn);
         assert!(taint.untrusted && !taint.private);
+    }
+
+    /// The mark is on the transcript *before* the prompt it marks, so no
+    /// prefix of the file holds the unread prompt and reads clean: the
+    /// transcript is cut after each record in turn and read back. An
+    /// unmarked job writes no taint record at its start, as before. And
+    /// `run_agent` opens its run through this door, ahead of the first
+    /// request (a run cannot be fired here without a provider, so that one
+    /// step is pinned in the source).
+    #[test]
+    fn a_carried_mark_is_recorded_before_the_prompt_it_marks() {
+        use mecha_core::agent::Taint;
+        let home = crate::testenv::HomeGuard::new("trigger-open-run");
+        let sessions = home.dir.join("sessions");
+        let open = |t: &Trigger| {
+            let session = Session::create(
+                &sessions,
+                SessionMeta {
+                    id: Session::new_id(),
+                    created_at: Utc::now(),
+                    provider: "scripted".into(),
+                    model: "scripted".into(),
+                    workspace: sessions.clone(),
+                    title: None,
+                    kind: Some(mecha_core::session::SessionKind::Trigger),
+                },
+            )
+            .unwrap();
+            let mut convo = Conversation::new();
+            open_run(&session, &mut convo, t, first_turn(&t.prompt, None)).unwrap();
+            (session, convo)
+        };
+
+        let both = Taint {
+            private: true,
+            untrusted: true,
+        };
+        let mut proposed = morning();
+        proposed.prompt_taint = Some(both);
+        let (session, convo) = open(&proposed);
+        assert_eq!(convo.taint, both);
+        assert_eq!(convo.messages.len(), 1);
+        let text = std::fs::read_to_string(&session.path).unwrap();
+        let mut cut = String::new();
+        let mut saw_prompt = false;
+        for line in text.lines() {
+            cut.push_str(line);
+            cut.push('\n');
+            let read = Session::parse(&session.path, &cut).unwrap();
+            if !read.convo.messages.is_empty() {
+                saw_prompt = true;
+                assert_eq!(
+                    read.convo.taint, both,
+                    "a prefix holds the prompt and not its mark"
+                );
+            }
+        }
+        assert!(saw_prompt);
+
+        let (session, convo) = open(&morning());
+        assert_eq!(convo.taint, Taint::default());
+        let text = std::fs::read_to_string(&session.path).unwrap();
+        assert!(
+            !text
+                .lines()
+                .any(|l| matches!(serde_json::from_str::<Record>(l), Ok(Record::Taint(_)))),
+            "a job without the mark starts with no taint record"
+        );
 
         let src = include_str!("trigger.rs");
         let body = &src[src.find("async fn run_agent(").unwrap()..];
-        let seeded = body
-            .find("convo.taint.merge(first_taint(t, &user));")
-            .unwrap();
-        let first = body
-            .find("session.append(&Record::Message(user))?;")
-            .unwrap();
-        // Two finds with the order between them, not one string holding the
-        // line break and its indentation: a reformat must not read as a
-        // lost guard (review of #959).
-        let asked = body
-            .find("if t.prompt_taint.is_some()")
-            .expect("the carried taint is recorded beside the prompt");
-        let marked = asked
-            + body[asked..]
-                .find("session.append(&Record::Taint(convo.taint))?;")
-                .unwrap();
+        let opened = body
+            .find("open_run(&session, &mut convo, t, first_turn(")
+            .expect("run_agent opens its run through open_run");
         let ran = body
             .find("prepared.agent.run_in(&cx, &mut convo, None)")
             .unwrap();
-        assert!(seeded < first && first < asked && asked < marked && marked < ran);
+        assert!(opened < ran);
     }
 
     const CLEAN: Option<mecha_core::agent::Taint> = Some(mecha_core::agent::Taint {
