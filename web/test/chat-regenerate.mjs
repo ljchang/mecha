@@ -139,6 +139,20 @@ function page({ running = false, status = 200, continuingHere = null } = {}) {
 }
 
 {
+  // A reply started between the press and the send: the server refuses the
+  // Continue (409) rather than steering, and the words come back.
+  const p = page({ continuingHere: 'images/a.png', status: 409 });
+  await p.typed('make it night');
+  const s = p.state();
+  is(s.bodies.length, 1, 'the refused Continue was sent once');
+  is(
+    [s.draft, s.attachments, s.continuing?.path],
+    ['make it night', ['inbox/notes.pdf'], 'images/a.png'],
+    'its words, its files and the Continue are given back',
+  );
+}
+
+{
   const p = page({ continuingHere: 'images/a.png', running: true });
   await p.typed('make it night');
   const s = p.state();

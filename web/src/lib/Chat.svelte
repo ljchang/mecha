@@ -1682,6 +1682,13 @@
     } catch (e) {
       if (sessionKey !== key) return false;
       onFail?.();
+      // A refused Continue (a reply started under it: the server answers
+      // 409 rather than steering) gives the owner's words and files back,
+      // unless something new has been typed since (review of #966).
+      if (from && !draft && !attachments.length) {
+        draft = typed;
+        attachments = attached;
+      }
       pushEntry({ kind: 'notice', text: `send failed: ${e?.message ?? e}` });
       return false;
     }

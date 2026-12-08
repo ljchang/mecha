@@ -5021,33 +5021,43 @@ fn begin_turn(
                 // chat's model is a local one (`incognito_gates`), so the
                 // words stay on this machine. The assistant has no library
                 // character of its own, so nobody is "you" here.
-                HarnessDraw::Continue(c) => {
-                    let names = super::persona_chat::PanelNames {
-                        library: mecha_core::imagelib::Library::default_dir().unwrap_or_default(),
-                        character: None,
-                        persona: None,
-                    };
-                    super::persona_chat::words_change(
-                        &cx,
-                        &mut conversation,
-                        &c.picture,
-                        &c.words,
-                        agent.provider(),
-                        &bound_for_task.model,
-                        &names,
-                    )
-                    .await
-                    .map(|(call, change)| {
-                        (
-                            c.picture.as_str(),
-                            call,
-                            change,
-                            edit::DONE,
-                            edit::NOT_DRAWN,
+                // A library that cannot be found is said, never read from an
+                // empty path: that would resolve against the server's working
+                // directory, and its names feed who the reader may name
+                // (review of #966).
+                HarnessDraw::Continue(c) => match mecha_core::imagelib::Library::default_dir() {
+                    Err(e) => Err((
+                        c.picture.as_str(),
+                        format!("the image library could not be found ({e:#})"),
+                    )),
+                    Ok(library) => {
+                        let names = super::persona_chat::PanelNames {
+                            library,
+                            character: None,
+                            persona: None,
+                        };
+                        super::persona_chat::words_change(
+                            &cx,
+                            &mut conversation,
+                            &c.picture,
+                            &c.words,
+                            agent.provider(),
+                            &bound_for_task.model,
+                            &names,
                         )
-                    })
-                    .map_err(|why| (c.picture.as_str(), why))
-                }
+                        .await
+                        .map(|(call, change)| {
+                            (
+                                c.picture.as_str(),
+                                call,
+                                change,
+                                edit::DONE,
+                                edit::NOT_DRAWN,
+                            )
+                        })
+                        .map_err(|why| (c.picture.as_str(), why))
+                    }
+                },
             };
             let (fact, drawn, done, not_drawn) = match planned {
                 Ok((picture, call, change, done, not_drawn)) => {
