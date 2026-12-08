@@ -3493,6 +3493,7 @@ impl PersonaChats {
                 qvec.as_deref(),
                 &already,
                 tz,
+                chrono::Utc::now(),
             )
         })
         .await;
@@ -3520,7 +3521,12 @@ impl PersonaChats {
     ) -> Option<String> {
         let dir = self.store.clone();
         let read = tokio::task::spawn_blocking(move || {
-            mecha_core::persona::recall::chat_start(&Store::load(&dir), &persona, tz)
+            mecha_core::persona::recall::chat_start(
+                &Store::load(&dir),
+                &persona,
+                tz,
+                chrono::Utc::now(),
+            )
         })
         .await;
         let unread = |why: &str| {

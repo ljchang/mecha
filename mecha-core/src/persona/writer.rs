@@ -46,7 +46,7 @@ use super::memory::{
 };
 use super::{Origin, Persona, UserFacts};
 use crate::agent::Taint;
-use crate::message::{Message, Role};
+use crate::message::{Block, Message, Role};
 
 /// The most of a stretch the model reads: head and tail, the tail larger —
 /// what was settled lives at the end. The distiller's split.
@@ -257,12 +257,39 @@ pub fn has_reply(chat: &Chat, s: Stretch) -> bool {
 /// The stretch as prose for the model: the compaction summariser's rendering
 /// (tool results clipped, harness text labelled as the harness, reasoning
 /// dropped), with the two speakers named as who they are, then bounded.
+/// The memory notes folded into the chat are left out
+/// ([`without_memory_notes`]): a writer shown them could write an old memory
+/// down again as part of this one, and a date copied out of an old block
+/// into a summary is memory text, which no later rendering can take back.
 pub fn render(chat: &Chat, s: Stretch, display: &str) -> String {
     bound(
-        &named(&messages_in(chat, s), display),
+        &named(&without_memory_notes(messages_in(chat, s)), display),
         HEAD_CHARS,
         TAIL_CHARS,
     )
+}
+
+/// A stretch without the memory notes that were folded into it: they are
+/// what the persona had been told by then, not something either of them
+/// said. A chat recorded while those notes named each memory by its date
+/// would otherwise hand the dates on, to a persona reading the conversation
+/// in full or to the writer remembering it (review of #964, passes 3 and 7).
+pub(crate) fn without_memory_notes(messages: Vec<Message>) -> Vec<Message> {
+    messages
+        .into_iter()
+        .map(|mut m| {
+            if m.role == Role::User {
+                // By the stem, not by either mark: a memory block in a
+                // wording this build does not know is still a memory block,
+                // and is exactly the old dated one this drops
+                // (`message::is_recorded_note` reads it the same way).
+                m.content.retain(|b| {
+                    !matches!(b, Block::Text { text } if super::recall::stem_of(text).is_some())
+                });
+            }
+            m
+        })
+        .collect()
 }
 
 /// `messages` as the summariser renders them, with `[user]` and

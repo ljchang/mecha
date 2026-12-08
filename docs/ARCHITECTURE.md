@@ -8021,9 +8021,9 @@ taint onto the job**: where it had read outside content and the acceptance
 was not the owner's hand, `job_proposal::trigger_for` sets
 `Trigger::prompt_taint` (a third such field, with the same rollback cost),
 and the CLI's `first_taint` merges it into every run's conversation before
-the first request, with a `Record::Taint` beside the prompt so a run that
-dies early is not picked up clean. Do not add a path that builds a trigger
-run's conversation without it. Auto stops at
+the first request; `open_run` writes a `Record::Taint` *ahead of* the prompt,
+so no prefix of the transcript holds the prompt and reads clean. Do not add
+a path that builds a trigger run's conversation without it. Auto stops at
 `review_policy::AUTO_JOBS_AFTER_OUTSIDE` such jobs per conversation, counted
 from the proposal records. `Feature::ProposedJobs` is a part of
 `followups` with no switch of its own. `forget` removes a session's

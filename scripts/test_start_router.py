@@ -346,11 +346,21 @@ class StartRouter(unittest.TestCase):
     Q4 = "unsloth--Qwen4-35B-A3B-GGUF"
     Q4_FILES = ("UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
                 "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf",
-                "MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf", "mmproj-BF16.gguf")
+                "mmproj-BF16.gguf")
+    # The draft lives at its own pinned revision, never beside the weights.
+    Q4_DRAFT = "MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf"
+    Q4_DRAFT_REV = re.search(r"^QWEN4_DRAFT_REV=([0-9a-f]{40})$", SCRIPT.read_text(), re.M).group(1)
 
     def qwen4(self, rev="r", age=0):
         for f in self.Q4_FILES:
             self.cache.put(self.Q4, rev, f, age=age)
+        self.qwen4_draft()
+
+    def qwen4_draft(self, rev=None):
+        rev = rev or self.Q4_DRAFT_REV
+        link = self.cache.root / f"models--{self.Q4}" / "snapshots" / rev / self.Q4_DRAFT
+        if not link.is_symlink():
+            self.cache.put(self.Q4, rev, self.Q4_DRAFT)
 
     def qwen4_graft_for(self, rev):
         """The name start-router.sh expects for an uncensored graft of this base blob (part 1)."""
@@ -392,7 +402,7 @@ class StartRouter(unittest.TestCase):
         _, _, err, ini = self.run_script()
         base = self.section(ini, "qwen4-35b-a3b")
         self.assertTrue(base.get("model", "").endswith(f"/r/{self.Q4_FILES[0]}"), err)
-        self.assertTrue(base.get("model-draft", "").endswith(f"/r/{self.Q4_FILES[2]}"), err)
+        self.assertTrue(base.get("model-draft", "").endswith(f"/{self.Q4_DRAFT_REV}/{self.Q4_DRAFT}"), err)
         self.assertEqual(base.get("lazy-mode"), "on", err)
         self.assertNoBlankInside(ini, "qwen4-35b-a3b", err)
         # The graft is the weights: none, an empty placeholder, or a part 1 with
@@ -448,6 +458,28 @@ class StartRouter(unittest.TestCase):
         _, _, err, ini = self.run_script()
         self.assertIn("[qwen4-35b-a3b-uncensored]", ini, err)
         self.assertNotIn("skipping qwen4", err)
+
+    def test_qwen4s_draft_is_read_from_its_pinned_revision_only(self):
+        # A draft is measured beside the weights it runs with, so one in the
+        # weights' own snapshot, or in a newer upload, is never the one served.
+        self.cache.production()
+        for f in self.Q4_FILES:
+            self.cache.put(self.Q4, "r", f, age=100)
+        self.qwen4_draft("r")
+        self.qwen4_draft("newer")
+        _, _, err, ini = self.run_script()
+        self.assertNotIn("[qwen4-35b-a3b]", ini, err)
+        self.assertNotIn("[qwen4-35b-a3b-uncensored]", ini, err)
+        self.assertIn(f"{self.Q4_DRAFT} --revision {self.Q4_DRAFT_REV}", err, "the skip must name the fetch that fixes it")
+        # The pinned draft, in a snapshot newer than the weights' and holding
+        # nothing else: the weights still come from theirs.
+        self.qwen4_draft()
+        _, _, err, ini = self.run_script()
+        base = self.section(ini, "qwen4-35b-a3b")
+        self.assertTrue(base.get("model", "").endswith(f"/r/{self.Q4_FILES[0]}"), err)
+        self.assertTrue(base.get("mmproj", "").endswith("/r/mmproj-BF16.gguf"), err)
+        self.assertTrue(base.get("model-draft", "").endswith(f"/{self.Q4_DRAFT_REV}/{self.Q4_DRAFT}"), err)
+        self.assertNotIn("skipping qwen4-35b-a3b:", err)
 
     def test_a_qwen4_graft_of_a_superseded_base_is_not_served(self):
         self.cache.production()
