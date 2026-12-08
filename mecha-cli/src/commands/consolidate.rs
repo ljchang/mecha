@@ -162,12 +162,16 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
             snapshot: c.snapshot,
             offered: c.offered.iter().cloned().collect(),
             called: BTreeSet::new(),
+            // The appraisal writes its verdict on an offer already kept. A
+            // session appraised before its offer was counted has none to
+            // write on, so its episode's verdict is read here.
             judged: kept
                 .offers
                 .iter()
                 .rev()
                 .find(|o| o.session == meta.id)
-                .and_then(|o| o.judged),
+                .and_then(|o| o.judged)
+                .or_else(|| memory.episode_judged(&meta.id).ok().flatten()),
         });
         if !transcript.contains(r#""name":"code""#) {
             offers.extend(offer);
@@ -195,13 +199,14 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
         );
         for stored in replay::stored(&messages, &reads) {
             seen += 1;
+            if stored.is_error {
+                continue;
+            }
+            // A program that raised did not show a function working.
             if let (Some(offer), Some(carried)) = (&mut offer, &carried) {
                 offer
                     .called
                     .extend(carried.called(&stored.source, &kept.functions));
-            }
-            if stored.is_error {
-                continue;
             }
             let Some(prelude) = &prelude else {
                 not_replayed += 1;

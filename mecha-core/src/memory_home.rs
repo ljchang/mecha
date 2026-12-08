@@ -173,6 +173,22 @@ mod open {
         }
     }
 
+    /// Every library function the home store keeps, for running a recorded
+    /// program again after the functions its run carried. A home with no
+    /// store keeps none; a store that cannot be opened is an error.
+    pub fn library_functions(home: &Path) -> Result<Vec<crate::tool::library::Function>> {
+        match super::store(home) {
+            Store::Absent => Ok(Vec::new()),
+            Store::Whole => {
+                let memory = SessionMemory::open_for_recovery(&request(home)?)?;
+                Ok(memory.library_kept()?.functions)
+            }
+            Store::Partial | Store::Unreadable => {
+                anyhow::bail!("the memory store is there and cannot be opened")
+            }
+        }
+    }
+
     /// Forget a session in the home store: its records and the
     /// authority's files for it. A home with no store holds nothing; a
     /// store that is there and cannot be opened is an error, never an
@@ -252,7 +268,7 @@ mod open {
 }
 
 #[cfg(feature = "memory-prototype")]
-pub use open::{forget_session, initialize, library, request};
+pub use open::{forget_session, initialize, library, library_functions, request};
 
 #[cfg(test)]
 mod tests {

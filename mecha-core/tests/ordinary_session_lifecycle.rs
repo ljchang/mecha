@@ -162,9 +162,14 @@ fn episodes_are_kept_in_the_store_and_a_grade_revises_the_outcome() {
     let kept = [episode("a", None), episode("", Some("the key is red7"))];
     assert_eq!(mem.retain_episodes(&kept).unwrap(), 2);
     assert_eq!(mem.episodes().unwrap().0, kept);
+    assert_eq!(mem.episode_judged("s1").unwrap(), None, "not judged yet");
     // Judged a failure: the conclusion is retired by a revision of its own
     // record, and what the call did stays.
     assert!(mem.appraise_episode("s1", false).unwrap());
+    // A reader that comes after the appraisal, as the count of a library
+    // offer does, finds the verdict.
+    assert_eq!(mem.episode_judged("s1").unwrap(), Some(false));
+    assert_eq!(mem.episode_judged("another").unwrap(), None);
     let reopened = SessionMemory::open(&f.request, &f.workspace).unwrap();
     assert_eq!(reopened.episodes().unwrap().0, kept[..1]);
     // The last judgement stands, and no record was added to make it.

@@ -649,7 +649,7 @@ impl CodeTool {
         self.description = describe(&self.admission);
         if let Some(offering) = &self.offering {
             self.description.push_str(
-                "These functions, written from earlier programs, are already defined in every \
+                "\n\nThese functions, written from earlier programs, are already defined in every \
                  program. Call them where they fit, and do not define or import them:\n",
             );
             self.description.push_str(&offering.listing());

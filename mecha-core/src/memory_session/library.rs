@@ -1,4 +1,4 @@
-//! The code library kept in the store (`tool::library`): five kinds of
+//! The code library kept in the store (`tool::library`): six kinds of
 //! record under connectors general recall never serves
 //! (`memory::HIDDEN_FROM_RECALL`), read only by [`SessionMemory::library_kept`].
 //!

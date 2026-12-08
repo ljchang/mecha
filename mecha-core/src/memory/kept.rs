@@ -22,8 +22,8 @@ use rusqlite::{params, TransactionBehavior};
 /// and of recall, and read only by [`Memory::kept`].
 pub const HIDDEN_FROM_RECALL: &str = "host-library-";
 
-/// The SQL test for a revision row `r` whose payload is hidden from recall:
-/// false for every record that is not evidence, which has no connector.
+/// The SQL test for a revision row `r` whose payload recall may see: true
+/// for every record that is not evidence, which has no connector.
 pub(super) const VISIBLE_TO_RECALL: &str =
     "coalesce(substr(json_extract(r.payload,'$.data.source.connector'),1,13),'')<>'host-library-'";
 

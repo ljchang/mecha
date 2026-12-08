@@ -14154,7 +14154,7 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   open the store and names it in the residue. Before 2026-12-07 the walk
   did not ask the store at all and did not say so.
 - **The code library is kept in the home store and read by no one else**
-  (`tool::library`, `SessionMemory::library_kept`). Five kinds of evidence
+  (`tool::library`, `SessionMemory::library_kept`). Six kinds of evidence
   record under connectors that begin `memory::HIDDEN_FROM_RECALL`, which
   search and recall leave out in their SQL: a function reaches a run through
   the library's reader and its replay check, never as recalled evidence,

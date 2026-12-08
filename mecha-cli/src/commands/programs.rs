@@ -39,6 +39,27 @@ fn verdict_name(v: &Verdict) -> String {
     }
 }
 
+#[cfg(feature = "memory-prototype")]
+fn kept_functions() -> Option<Vec<mecha_core::tool::library::Function>> {
+    let read = mecha_core::work::mecha_home()
+        .and_then(|home| mecha_core::memory_home::library_functions(&home));
+    match read {
+        Ok(functions) => Some(functions),
+        Err(e) => {
+            eprintln!(
+                "mecha: the code library could not be read, so programs that ran after its functions are not replayed: {e:#}"
+            );
+            None
+        }
+    }
+}
+
+/// A build without memory holds no library, and no run it made carried one.
+#[cfg(not(feature = "memory-prototype"))]
+fn kept_functions() -> Option<Vec<mecha_core::tool::library::Function>> {
+    None
+}
+
 /// Every tool the session's runs were offered, over all its `config`
 /// records: a resumed session's later programs ran under a later list.
 pub(crate) fn offered(path: &Path) -> Vec<String> {
@@ -110,6 +131,10 @@ pub async fn execute(
     } else {
         None
     };
+    // Every kept library function, read once for a replay. A store that
+    // cannot be read is said, and the programs that need it are not run.
+    let library: Option<Vec<mecha_core::tool::library::Function>> =
+        if do_replay { kept_functions() } else { None };
 
     let scan = mecha_core::runlog::Scan {
         kind,
@@ -158,6 +183,18 @@ pub async fn execute(
         }
         let tools = offered(&path);
         let reach = replay::reach(&reads, tools.iter().map(String::as_str));
+        // The library functions the session's runs carried ran ahead of
+        // each program, as `sessions consolidate` replays them. `None`
+        // when one is gone or the store could not be read.
+        let prelude = match Session::run_configs(&path)
+            .unwrap_or_default()
+            .into_iter()
+            .rev()
+            .find_map(|c| c.library)
+        {
+            None => Some(String::new()),
+            Some(carried) => library.as_ref().and_then(|kept| carried.prelude(kept)),
+        };
         for program in programs {
             let mut row = Row {
                 session: meta.id.clone(),
@@ -171,7 +208,21 @@ pub async fn execute(
                 unused: None,
             };
             if let Some(interpreter) = &interpreter {
-                let r = replay::replay(&program, &reach, interpreter.clone()).await;
+                let r = match &prelude {
+                    Some(prelude) => {
+                        let ran = replay::Stored {
+                            source: format!("{prelude}{}", program.source),
+                            ..program.clone()
+                        };
+                        replay::replay(&ran, &reach, interpreter.clone()).await
+                    }
+                    None => replay::Replay {
+                        verdict: Verdict::NotReplayable(replay::Why::LibraryGone),
+                        printed: String::new(),
+                        unrecorded: 0,
+                        unused: program.reads.len(),
+                    },
+                };
                 if show && r.verdict == Verdict::Diverged {
                     println!(
                         "--- {} {}\n--- recorded\n{}\n--- replayed\n{}",

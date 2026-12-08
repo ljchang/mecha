@@ -4246,6 +4246,10 @@ fn code_is_offered_the_library_functions_its_tools_can_serve() {
     assert!(described.starts_with(&before), "the description only grows");
     let added = &described[before.len()..];
     assert!(
+        added.starts_with("\n\nThese functions"),
+        "the listing starts its own paragraph: {added:?}"
+    );
+    assert!(
         added.contains("  loaded(path): What it is for.\n"),
         "{added}"
     );

@@ -137,11 +137,16 @@ pub enum Why {
     /// The recorded result is the gate's refusal of the `code` call: no
     /// program ran, so there is nothing to run again.
     NeverRan,
+    /// The run carried library functions and one is no longer kept, or
+    /// the store they are kept in could not be read: the program cannot
+    /// run after the definitions it ran after.
+    LibraryGone,
 }
 
 impl Why {
     pub fn as_str(&self) -> &'static str {
         match self {
+            Why::LibraryGone => "library-gone",
             Why::BytesMissing => "bytes-missing",
             Why::BytesMismatched => "bytes-mismatched",
             Why::ModelPass => "model-pass",
