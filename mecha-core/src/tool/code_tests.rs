@@ -4212,10 +4212,13 @@ const TWICE: &str = "def twice(text):\n    doubled = text + text\n    return dou
 const LOADED: &str = "def loaded(path):\n    text = fs_read(path=path)\n    return text.strip()";
 const MAILED: &str = "def mailed(q):\n    hits = mail_search(query=q)\n    return hits";
 const GREP: &str = "def grep(text):\n    found = text.upper()\n    return found";
+const SUM: &str = "def sum(rows, key):\n    total = len(rows) + len(key)\n    return total";
+const WALKED: &str = "def walked(d):\n    names = [n for n in fs_list(path=d)]\n    return names";
 
 /// A run is offered the functions its tools can serve, named in the
 /// description and recorded on the run; one that reads through a tool the
-/// run lacks, or is named like a host function, is left out.
+/// run lacks, or is named like a host function or one of Python's own, is
+/// left out.
 #[test]
 fn code_is_offered_the_library_functions_its_tools_can_serve() {
     let library = offering_of(&[
@@ -4223,6 +4226,8 @@ fn code_is_offered_the_library_functions_its_tools_can_serve() {
         (LOADED, &["fs_read"]),
         (MAILED, &["mail_search"]),
         (GREP, &[]),
+        (SUM, &[]),
+        (WALKED, &["fs_list"]),
     ]);
     let mut agent = agent_over(
         registry_of(vec![Arc::new(crate::tool::builtin::FsRead)]),
@@ -4258,7 +4263,7 @@ fn code_is_offered_the_library_functions_its_tools_can_serve() {
         "{added}"
     );
     assert!(
-        !added.contains("mailed") && !added.contains("grep"),
+        !added.contains("mailed") && !added.contains("grep") && !added.contains("sum("),
         "{added}"
     );
     let carried = agent.library_carried().unwrap().clone();
@@ -4267,6 +4272,12 @@ fn code_is_offered_the_library_functions_its_tools_can_serve() {
     agent
         .registry_mut()
         .insert(Arc::new(Fake::read("mail_search", "hits")));
+    assert_eq!(agent.library_carried().unwrap().offered.len(), 3);
+    // A tool that has `fs_list`'s name and answers with one string is not
+    // the tool a function walks names through.
+    agent
+        .registry_mut()
+        .insert(Arc::new(Fake::read("fs_list", "a\nb")));
     assert_eq!(agent.library_carried().unwrap().offered.len(), 3);
     // The run record says what was carried, and it defines them again.
     let functions: Vec<crate::tool::library::Function> = Vec::new();

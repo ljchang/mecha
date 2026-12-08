@@ -1091,6 +1091,8 @@ fn build(
     // From here the agent keeps `code` built last, over whatever the front
     // end inserts after `prepare` returns (`recall`, `ask_user`, the TUI's).
     // A profile that narrowed it away keeps it away.
+    #[cfg_attr(not(feature = "memory-prototype"), allow(unused_mut))]
+    let mut library_unread = false;
     if let Some(interpreter) = code {
         if agent.registry().get(mecha_core::tool::code::NAME).is_some() {
             agent.enable_code(interpreter);
@@ -1105,9 +1107,12 @@ fn build(
                 {
                     Ok(Some(library)) => agent.offer_library(library),
                     Ok(None) => {}
-                    Err(e) => eprintln!(
-                        "mecha: the code library could not be read, so `code` is offered none of its functions: {e:#}"
-                    ),
+                    Err(e) => {
+                        library_unread = true;
+                        eprintln!(
+                            "mecha: the code library could not be read, so `code` is offered none of its functions: {e:#}"
+                        );
+                    }
                 }
             }
             // And held to the profile after each rebuild, not only this once.
@@ -1158,7 +1163,14 @@ fn build(
         }
     }
 
-    let levers_off = levers_off(opts, &cfg);
+    // A library that could not be read was not on for this run, whatever
+    // the switches say: the record must not count the run with those that
+    // carried one.
+    let thrown = levers_off(opts, &cfg);
+    let levers_off: Vec<Lever> = Lever::ALL
+        .into_iter()
+        .filter(|l| thrown.contains(l) || (library_unread && *l == Lever::CodeLibrary))
+        .collect();
     Ok(Prepared {
         agent,
         provider_name,

@@ -241,6 +241,91 @@ pub const HOST_FUNCTIONS: [&str; 13] = [
     "split",
 ];
 
+/// Python's own names a program may be relying on. A library function is
+/// defined ahead of every program a run writes, so one under any of these
+/// would rebind the name for code written without knowing it was taken.
+pub const BUILTIN_NAMES: [&str; 72] = [
+    "abs",
+    "aiter",
+    "all",
+    "anext",
+    "any",
+    "ascii",
+    "bin",
+    "bool",
+    "breakpoint",
+    "bytearray",
+    "bytes",
+    "callable",
+    "chr",
+    "classmethod",
+    "compile",
+    "complex",
+    "delattr",
+    "dict",
+    "dir",
+    "divmod",
+    "enumerate",
+    "eval",
+    "exec",
+    "filter",
+    "float",
+    "format",
+    "frozenset",
+    "getattr",
+    "globals",
+    "hasattr",
+    "hash",
+    "help",
+    "hex",
+    "id",
+    "input",
+    "int",
+    "isinstance",
+    "issubclass",
+    "iter",
+    "len",
+    "list",
+    "locals",
+    "map",
+    "max",
+    "memoryview",
+    "min",
+    "next",
+    "object",
+    "oct",
+    "open",
+    "ord",
+    "pow",
+    "print",
+    "property",
+    "range",
+    "repr",
+    "reversed",
+    "round",
+    "set",
+    "setattr",
+    "slice",
+    "sorted",
+    "staticmethod",
+    "str",
+    "sum",
+    "super",
+    "tuple",
+    "type",
+    "vars",
+    "zip",
+    "exit",
+    "quit",
+];
+
+/// Whether every program already gives `name` a meaning: a host function
+/// or one of Python's own. No library function is admitted or offered
+/// under one.
+pub fn reserved(name: &str) -> bool {
+    HOST_FUNCTIONS.contains(&name) || BUILTIN_NAMES.contains(&name)
+}
+
 /// The two of [`HOST_FUNCTIONS`] that make sub-calls.
 const SUBCALL_FUNCTIONS: [&str; 2] = ["llm_map", "llm_query"];
 
@@ -643,8 +728,15 @@ impl CodeTool {
     pub fn offering(mut self, library: &super::library::Offering) -> Self {
         let admission = &self.admission;
         self.offering = library.admitted(
-            |tool| admission.contains(tool),
-            |name| HOST_FUNCTIONS.contains(&name) || admission.contains(name),
+            // `fs_list` is read through as a list of names, which only the
+            // tool that lists names answers with: a server's tool of that
+            // name returns one string, and a function iterating it would
+            // be wrong without an error.
+            |tool| {
+                admission.contains(tool)
+                    && (tool != "fs_list" || admission.listings().any(|l| l == "fs_list"))
+            },
+            |name| reserved(name) || admission.contains(name),
         );
         self.description = describe(&self.admission);
         if let Some(offering) = &self.offering {

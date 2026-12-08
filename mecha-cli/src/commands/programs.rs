@@ -186,6 +186,10 @@ pub async fn execute(
         // The library functions the session's runs carried ran ahead of
         // each program, as `sessions consolidate` replays them. `None`
         // when one is gone or the store could not be read.
+        // The session's last run stands for all of it, as its offer record
+        // does: a stored program names no run, so one written before a
+        // resume under another snapshot runs after the later definitions
+        // and may read as diverged.
         let prelude = match Session::run_configs(&path)
             .unwrap_or_default()
             .into_iter()

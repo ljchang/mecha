@@ -284,7 +284,8 @@ pub fn reads(source: &str, host: &Host) -> BTreeSet<String> {
 /// on offer. A tool no program may call is refused by name, and so is a
 /// file idiom where no session had the tool that answers it.
 pub fn refuse(helper: &Helper, host: &Host, taken: &BTreeSet<String>) -> Option<Refused> {
-    if taken.contains(&helper.name) {
+    // A name every program already gives a meaning could never be offered.
+    if taken.contains(&helper.name) || crate::tool::code::reserved(&helper.name) {
         return Some(Refused::NameTaken);
     }
     let closed = host.offered.difference(&host.reads).map(String::as_str);

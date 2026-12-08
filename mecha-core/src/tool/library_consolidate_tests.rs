@@ -126,7 +126,7 @@ fn a_helper_that_is_small_reaches_out_or_takes_a_name_is_not_tried() {
     let read = "def read(path):\n    with open(path) as f:\n        return f.read()";
     assert_eq!(refused(read), None);
     assert_eq!(
-        refused("def find(q):\n    hits = mail_search(query=q)\n    return hits"),
+        refused("def mailed(q):\n    hits = mail_search(query=q)\n    return hits"),
         None
     );
     assert_eq!(
@@ -160,6 +160,17 @@ fn a_helper_that_is_small_reaches_out_or_takes_a_name_is_not_tried() {
         refuse(&helper(SPANS), &host(), &["spans".to_string()].into()),
         Some(Refused::NameTaken)
     );
+    // A name every program already has, from Python or from the host,
+    // would be rebound under code that did not know it was taken.
+    for name in ["sum", "open", "len", "grep"] {
+        assert_eq!(
+            refused(&format!(
+                "def {name}(rows, key):\n    total = rows.count(key)\n    return total"
+            )),
+            Some(Refused::NameTaken),
+            "{name}"
+        );
+    }
 }
 
 #[test]
