@@ -51,7 +51,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::memory::{Filter, Memory, Recallable, Table, MEMORY_DB};
-use super::writer::{bound, messages_in, named, read_chat, Stretch};
+use super::writer::{bound, messages_in, named, read_chat, without_memory_notes, Stretch};
 use super::{Answers, Origin, Persona, Settings, Store, UserFacts};
 use crate::embed::Embedder;
 use crate::message::{Block, Message, Role};
@@ -381,29 +381,6 @@ pub fn read_episode(
         ),
         untrusted,
     })
-}
-
-/// An earlier conversation without the memory notes that were folded into
-/// it: they are what the persona had been told by then, not something either
-/// of them said, and the chat reading this already carries its own. A chat
-/// recorded while those notes named each memory by its date would otherwise
-/// hand the dates back here, read in full (review of #964, pass 3).
-fn without_memory_notes(messages: Vec<Message>) -> Vec<Message> {
-    messages
-        .into_iter()
-        .map(|mut m| {
-            if m.role == Role::User {
-                // By the stem, not by either mark: a memory block in a
-                // wording this build does not know is still a memory block,
-                // and is exactly the old dated one this drops
-                // (`message::is_recorded_note` reads it the same way).
-                m.content.retain(|b| {
-                    !matches!(b, Block::Text { text } if super::recall::stem_of(text).is_some())
-                });
-            }
-            m
-        })
-        .collect()
 }
 
 /// An earlier conversation as a files-only persona may read it (§10.4,
