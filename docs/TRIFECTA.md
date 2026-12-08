@@ -238,8 +238,10 @@ page can become a standing job with no human reading it. What that job can
 do is bounded, not nothing: it runs on its schedule (hourly at most), reads
 what a read-only run can read, and puts its answer in Review, where an
 outsider's words are then in front of the owner as a job's result. It can
-still search the web (`web_search` is a blind sender, and an armed run is
-served only by blind backends at quick depth). Auto accepts at most three
+still search the web: `web_search` is a blind sender. The narrowing to blind
+backends at quick depth applies once a run holds *both* legs
+(`Taint::trifecta_armed`), so a job carrying only the outside-content mark
+searches as any run does until it reads private data. Auto accepts at most three
 such jobs per conversation (`review_policy::AUTO_JOBS_AFTER_OUTSIDE`), so
 one hostile text cannot schedule an unbounded number; the job is listed in
 Tasks → Jobs with a *read outside content* chip, and stays until the owner

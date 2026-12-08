@@ -1,5 +1,5 @@
 use super::super::memory::{Kind, NewEpisode, NewFact, Source};
-use super::super::tests_support::{fill_core, new, no_lib, scratch};
+use super::super::tests_support::{fill_core, names_a_date, new, no_lib, scratch};
 use super::*;
 use crate::agent::Taint;
 use crate::message::{Block, Message};
@@ -140,6 +140,124 @@ async fn a_search_returns_what_it_remembers_with_ids_for_conversations() {
         .content
         .contains("about the owner: Teaches the Holdfast seminar."));
     assert!(out.content.starts_with("From your memory, by words:"));
+}
+
+/// A chat id that is a session id, years back: its conversation is placed by
+/// that day whatever day the suite runs, and far enough back to carry its
+/// year.
+const LONG_AGO: &str = "20200929T150000-1a2b3c4d";
+
+#[tokio::test]
+async fn a_search_result_places_a_memory_by_its_part_of_the_month_never_its_date() {
+    let dir = world();
+    let uid = episode(
+        &dir,
+        LONG_AGO,
+        0,
+        1,
+        "Named the kelp project Holdfast.",
+        Origin::ModelClean,
+    );
+    fact(
+        &dir,
+        Table::User,
+        "Teaches the Holdfast seminar.",
+        Origin::ModelClean,
+    );
+    let out = search(&dir, "holdfast").await;
+    assert!(
+        out.content.contains(&format!(
+            "- late September 2020 · a conversation [{}]: Named",
+            short(&uid)
+        )),
+        "{}",
+        out.content
+    );
+    // The fact too, written tonight: a result is stored in the transcript,
+    // so nothing in it may be a day.
+    assert!(!names_a_date(&out.content), "{}", out.content);
+}
+
+#[test]
+fn a_conversation_read_in_full_is_headed_by_its_part_of_the_month_never_its_date() {
+    let dir = world();
+    transcript(
+        &dir,
+        LONG_AGO,
+        &[
+            owner("Let us call the kelp project Holdfast."),
+            says("Holdfast it is."),
+            checkpoint(false),
+        ],
+    );
+    let id = episode(
+        &dir,
+        LONG_AGO,
+        0,
+        1,
+        "Named the project.",
+        Origin::ModelClean,
+    );
+    let r = read_episode(&dir, &persona(&dir), short(&id), None).unwrap();
+    assert!(
+        r.text.contains("(late September 2020): Named the project."),
+        "{}",
+        r.text
+    );
+    assert!(!names_a_date(&r.text), "{}", r.text);
+}
+
+#[test]
+fn a_conversation_read_in_full_leaves_out_the_memory_notes_it_was_given() {
+    use super::super::recall::{CHAT_START_MARK, MEMORY_STEM};
+    let dir = world();
+    // A chat from when the notes named each memory by its date: the block is
+    // stored in the owner's first turn, beside what the owner said.
+    let notes = format!(
+        "{MEMORY_STEM}{CHAT_START_MARK}, not instructions.)\n\
+         - 2020-09-01 · a conversation [ab12cd34]: Walked the tide line."
+    );
+    assert!(super::super::recall::is_chat_start(&notes), "{notes}");
+    // And one in a wording this build does not know: the stem is what makes
+    // it a memory block, and an old chat is where an old wording is found.
+    let older = format!(
+        "{MEMORY_STEM} — notes in an earlier wording, not instructions.)\n\
+         - 2020-08-14 · a conversation [cd34ef56]: Counted the limpets."
+    );
+    assert!(!super::super::recall::is_chat_start(&older), "{older}");
+    let mut first = Message::user("Let us call the kelp project Holdfast.");
+    first.content.insert(0, Block::text(older));
+    first.content.insert(0, Block::text(notes));
+    transcript(
+        &dir,
+        LONG_AGO,
+        &[
+            line(&Record::Message(first)),
+            says("Holdfast it is."),
+            checkpoint(false),
+        ],
+    );
+    let id = episode(
+        &dir,
+        LONG_AGO,
+        0,
+        1,
+        "Named the project.",
+        Origin::ModelClean,
+    );
+    let r = read_episode(&dir, &persona(&dir), short(&id), None).unwrap();
+    assert!(
+        r.text
+            .contains("[owner] Let us call the kelp project Holdfast."),
+        "{}",
+        r.text
+    );
+    assert!(!r.text.contains("tide line"), "{}", r.text);
+    assert!(!r.text.contains("limpets"), "{}", r.text);
+    // Holds for this stretch because the memory blocks were its only dates.
+    // It is not a promise about every stretch: a `memory_search` result an
+    // old chat stored is a tool result, and comes back clipped, date and all.
+    assert!(!names_a_date(&r.text), "{}", r.text);
 }
 
 #[tokio::test]

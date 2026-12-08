@@ -70,9 +70,10 @@ hub_pair() {
   return 0
 }
 
-# The newest snapshot holding EVERY named file, as real files — hub_pair's
-# rule for a set: a split model's parts and its draft must come from one
-# revision, and llama-server opens a later part by name beside the first.
+# The newest snapshot holding EVERY named file, as real files: llama-server
+# opens a later part of a split model by name beside the first, so the parts
+# must come from one revision. (A draft found this way would come from it too,
+# hub_pair's rule; Qwen4's is pinned to its own revision instead.)
 # Each snapshot is tried whole, so a newer one missing a part does not hide an
 # older one that has them all (found on review of #942). Prints the snapshot
 # directory, or nothing; always succeeds.
@@ -95,8 +96,10 @@ hub_all() {
 # pinning the projector to the weights' snapshot would lose vision on exactly
 # the upgrade it should survive. unsloth's Qwen3.8 is that case: the
 # UD-Q4_K_XL sits in the newer snapshot, the projector (unchanged since
-# 2026-08-14) only in the older one. The draft head is the exception, paired
-# by hub_pair, because a draft from another revision mis-drafts silently.
+# 2026-08-14) only in the older one. A draft is never found this loosely,
+# because a draft from an unmeasured revision mis-drafts silently: Gemma's is
+# paired with its weights by hub_pair, and Qwen4's is read from the revision
+# it was measured at (QWEN4_DRAFT_REV).
 hub_mmproj() {
   local d
   while IFS= read -r d; do
@@ -416,10 +419,16 @@ fi
 # Qwen4-35B-A3B, the catalog's `qwen4-35b-a3b` (catalog.rs has the
 # measurements: 384k on one slot fits the 128 GB tier, MTP at n-max 2 beat 3).
 # Split in two parts: the preset names the first, and llama-server opens the
-# second beside it, so both parts and the draft must sit in one snapshot
-# (`hub_all`). Written out line by line rather than through `qwen_sampling`, so
-# `catalog.rs`'s agreement test reads every line the section has; a function
-# because its uncensored twin below shares every line but the weights.
+# second beside it, so both parts must sit in one snapshot (`hub_all`). The
+# MTP draft is read from its own pinned revision instead: Qwen re-released the
+# MTP head alone on 2026-12-07 (the main weights unchanged), and unsloth's new
+# revision re-uploads every part 1 for the built-in head we never load. So the
+# draft is named by revision, never "the newest", because a draft is measured
+# against the weights it runs beside (catalog.rs has the measurement), and one
+# from an unmeasured upload would mis-draft silently. Written out line by
+# line rather than through `qwen_sampling`, so `catalog.rs`'s agreement test
+# reads every line the section has; a function because its uncensored twin
+# below shares every line but the weights.
 # `load-mode` and `lazy-mode` keep the second part (the 11 GB per-layer
 # embeddings) on disk, read a row at a time: 1.7 GB held after the load
 # against 11.5, speed unchanged (catalog.rs's `lazy` has the measurement).
@@ -440,6 +449,7 @@ fi
 QWEN4_GRAFT_SCRIPT="$(cd "$(dirname "$0")" && pwd)/qwen4-uncensor-graft.py"
 QWEN4_UNC_REV=0b86787a3396095bc19ab2746ac58040ee53cc01
 QWEN4_IMATRIX_REV=85a51187d937d87d799be9a10fa30732ee31432c
+QWEN4_DRAFT_REV=252c8a4e6592fd0e6e9a603f0230eb55eddcbe5c
 qwen4() {
   cat >>"$OUT" <<EOF
 
@@ -469,9 +479,12 @@ R=unsloth--Qwen4-35B-A3B-GGUF
 QW=UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf
 QW2=UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf
 QD=MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf
-S=$(hub_all "$R" "$QW" "$QW2" "$QD")
-if [ -n "$S" ] && MP=$(hub_mmproj "$R"); then
-  qwen4 qwen4-35b-a3b "${S}${QW}" "$MP" "${S}${QD}"
+S=$(hub_all "$R" "$QW" "$QW2")
+D="$HUB/models--$R/snapshots/$QWEN4_DRAFT_REV/$QD"
+if [ -n "$S" ] && [ ! -f "$D" ]; then
+  warn "skipping qwen4-35b-a3b: its MTP draft is not on disk at its pinned revision: hf download unsloth/Qwen4-35B-A3B-GGUF $QD --revision $QWEN4_DRAFT_REV"
+elif [ -n "$S" ] && MP=$(hub_mmproj "$R"); then
+  qwen4 qwen4-35b-a3b "${S}${QW}" "$MP" "$D"
   b=$(readlink "${S}${QW}" 2>/dev/null || true)
   b2=$(readlink "${S}${QW2}" 2>/dev/null || true)
   s=$(sha256sum "$QWEN4_GRAFT_SCRIPT" 2>/dev/null || shasum -a 256 "$QWEN4_GRAFT_SCRIPT" 2>/dev/null || true)
@@ -483,7 +496,7 @@ if [ -n "$S" ] && MP=$(hub_mmproj "$R"); then
     G="${MECHA_GRAFT_DIR:-$HOME/models/qwen4-graft}/Qwen4-35B-A3B-Uncensored-UD-Q4_K_XL-${b:0:12}+${b2:0:12}-ou${QWEN4_UNC_REV:0:8}-g${s:0:8}-00001-of-00002.gguf"
     G2="${G%-00001-of-00002.gguf}-00002-of-00002.gguf"
     if [ -s "$G" ] && [ -s "$G2" ]; then
-      qwen4 qwen4-35b-a3b-uncensored "$G" "$MP" "${S}${QD}"
+      qwen4 qwen4-35b-a3b-uncensored "$G" "$MP" "$D"
     elif [ -s "$G" ]; then
       # hub_all found the base's part 2, and the graft's name carries its blob, so the file
       # part 2 linked at build time is still here: the link alone was lost, and re-linking
@@ -496,7 +509,7 @@ if [ -n "$S" ] && MP=$(hub_mmproj "$R"); then
     warn "skipping qwen4-35b-a3b-uncensored: no graft can be pinned — a part of its base is not a blob symlink, or $QWEN4_GRAFT_SCRIPT is missing"
   fi
 else
-  warn "skipping qwen4-35b-a3b: weights (both parts), MTP draft or projector not on disk in one snapshot: hf download unsloth/Qwen4-35B-A3B-GGUF $QW $QW2 $QD mmproj-BF16.gguf"
+  warn "skipping qwen4-35b-a3b: weights (both parts) or projector not on disk in one snapshot: hf download unsloth/Qwen4-35B-A3B-GGUF $QW $QW2 mmproj-BF16.gguf, and its draft: hf download unsloth/Qwen4-35B-A3B-GGUF $QD --revision $QWEN4_DRAFT_REV"
 fi
 
 # **An empty cache, or the router offers every GGUF on the machine.** Presets
