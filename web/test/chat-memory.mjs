@@ -14,6 +14,7 @@ const memorySend = source.includes('  async function sendMemory(') ? read('  asy
 function page({ phase = 'ready', ordinal = 3, status = 200, text = '  preserve my words\n', response = { started: true }, during = null, fastDone = false } = {}) {
   return new Function('parseGrantCommand', 'settings', `
     let key = 'memory-test', draft = settings.text, attachments = [], memoryIntent = true;
+    let continuing = null, continuingHere = null;
     let memory = {phase: settings.phase, next_turn_ordinal: settings.ordinal};
     let memorySending = false, running = settings.phase === 'running', memoryConnected = true;
     let memoryRevision = 0, memoryNeedsResume = false;
@@ -103,7 +104,7 @@ export function racePage(fetch, EventSource, connectInitially) {
   let entries = [], partialRun = false, liveFrom = 0, doneSeq = 0;
   let task, taskChat = false, taskEarlier = null, incognito = false, todo, taint, model, usage, error = null, grants = [];
   let viewSignal = null, loadGen = 0, todoGen = 0, queue = [], queueSeq = 0;
-  let attachments = [], drawer = false;
+  let attachments = [], drawer = false, continuing = null, continuingHere = null;
   const receivedInputs = new Set(), inputDelivery = new Map();
   ${memoryDeclarations}
   memoryIntent = true; memoryConnected = !connectInitially;

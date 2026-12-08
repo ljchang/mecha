@@ -1,6 +1,8 @@
 // Regenerate in the assistant's chat (IMAGE-DESIGN.md §5.4; owner,
 // 2026-10-10): the picture showing goes out as `regenerate` beside the line
-// the owner sees, and the harness draws it before the model replies.
+// the owner sees, and the harness draws it before the model replies. And
+// Continue (owner, 2026-12-08): the typed words go out as `continue`, the
+// change to the picture pressed on.
 //
 // `npm test` in web/. Same rig as `edit-send.mjs`: `send` and `regenerate`
 // are read OUT of Chat.svelte, so this exercises the text that ships.
@@ -37,10 +39,11 @@ function is(actual, expected, what) {
 }
 
 // A page with a half-typed draft and a file in the composer.
-function page({ running = false, status = 200 } = {}) {
+function page({ running = false, status = 200, continuingHere = null } = {}) {
   return new Function(
     'running',
     'status',
+    'continuingHere',
     'parseGrantCommand',
     `'use strict';
      const bodies = [], notes = [], urls = [];
@@ -50,6 +53,8 @@ function page({ running = false, status = 200 } = {}) {
      let chosenVersion = new Map([['images/a.png', 'images/a.png']]);
      const withAttachments = (typed, files) => [typed, ...files].join(' ');
      const composeRegenerateMessage = (p) => 'Regenerate ' + p;
+     const composeContinueMessage = (p, w) => 'Continue ' + p + ': ' + w;
+     let continuing = continuingHere ? { key, path: continuingHere } : null;
      const closeIncognito = () => {};
      const receiveInput = () => {};
      const pushEntry = (e) => notes.push(e.text);
@@ -67,9 +72,9 @@ function page({ running = false, status = 200 } = {}) {
      return {
        regen: () => regenerate('images/a.png', 'images/b.png'),
        typed: (t) => { draft = t; return send(); },
-       state: () => ({ bodies, notes, urls, draft, attachments, grantsOpen, chosen: [...chosenVersion.keys()] }),
+       state: () => ({ bodies, notes, urls, draft, attachments, grantsOpen, continuing, chosen: [...chosenVersion.keys()] }),
      };`,
-  )(running, status, parseGrantCommand);
+  )(running, status, continuingHere, parseGrantCommand);
 }
 
 {
@@ -104,6 +109,41 @@ function page({ running = false, status = 200 } = {}) {
   const body = p.state().bodies[0];
   is('regenerate' in body, false, 'a typed turn sends no regenerate field');
   is('regions' in body, false, 'nor any regions');
+  is('continue' in body, false, 'nor a continue');
+}
+
+{
+  // Typed under a Continue: the words are the change to that picture.
+  const p = page({ continuingHere: 'images/a.png' });
+  await p.typed('make it golden hour');
+  const s = p.state();
+  is(s.bodies.length, 1, 'a Continue sends one turn');
+  const { request_id, ...body } = s.bodies[0];
+  is(
+    body,
+    {
+      text: 'Continue images/a.png: make it golden hour inbox/notes.pdf',
+      attachments: ['inbox/notes.pdf'],
+      continue: { picture: 'images/a.png', words: 'make it golden hour' },
+    },
+    'as `continue`, with the words alone and the line the owner sees',
+  );
+  is(s.continuing, null, 'and the Continue is spent');
+}
+
+{
+  const p = page({ continuingHere: 'images/a.png' });
+  await p.typed('   ');
+  is(p.state().bodies.length, 0, 'a Continue with nothing said sends nothing');
+  is(p.state().notes.length, 1, 'and says why, since files were waiting');
+}
+
+{
+  const p = page({ continuingHere: 'images/a.png', running: true });
+  await p.typed('make it night');
+  const s = p.state();
+  is(s.bodies.length, 0, 'a Continue never steers a running reply');
+  is([s.draft, s.continuing?.path], ['make it night', 'images/a.png'], 'the words and the Continue wait');
 }
 
 {

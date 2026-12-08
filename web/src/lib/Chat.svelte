@@ -11,6 +11,7 @@
   import { replyContext } from './speech.js';
   import EditModal from './EditModal.svelte';
   import {
+    composeContinueMessage,
     composeEditMessage,
     composeRegenerateMessage,
     composeRegionsMessage,
@@ -1541,10 +1542,10 @@
 
   // `onFail`: what a send of fixed words does when the server refuses it —
   // a Send again puts its bubble back.
-  async function sendMemory({ fixed, regenerate, regions, onFail }) {
+  async function sendMemory({ fixed, regenerate, regions, continued = null, onFail }) {
     // Never trim owner input, route slash commands, steer, queue, or attach
     // files through the typed-only memory door. Retain the draft until ACK.
-    if (fixed !== null || regenerate !== null || regions !== null || attachments.length) {
+    if (fixed !== null || regenerate !== null || regions !== null || continued !== null || attachments.length) {
       pushEntry({ kind: 'notice', text: 'Memory chat currently accepts typed text only.' });
       onFail?.();
       return false;
@@ -1594,8 +1595,11 @@
   }
 
   async function send({ text: fixed = null, regenerate = null, regions = null, onFail = null } = {}) {
-    if (memoryIntent) return sendMemory({ fixed, regenerate, regions, onFail });
     const own = fixed === null;
+    // Typed under a Continue: the words go as the change to that picture,
+    // read and drawn by the harness before the model replies.
+    const from = own ? continuingHere : null;
+    if (memoryIntent) return sendMemory({ fixed, regenerate, regions, continued: from, onFail });
     // The owner's `/grant` and `/revoke` go to the grants endpoint, never to
     // the model; attachments wait for the next message.
     const command = own ? parseGrantCommand(draft) : null;
@@ -1604,9 +1608,24 @@
       await grantCommand(command);
       return false;
     }
+    if (from) {
+      // The draft is kept: a Continue says what changes, and it starts a
+      // turn of its own, so it cannot steer a reply in progress.
+      if (!draft.trim()) {
+        if (attachments.length) pushEntry({ kind: 'notice', text: 'Say what changes in the picture, or press ✕ on the Continue to send the files on their own.' });
+        return false;
+      }
+      if (running) {
+        pushEntry({ kind: 'notice', text: 'A reply is running — send the Continue once it finishes.' });
+        return false;
+      }
+    }
     // Named in the text and listed beside it (`withAttachments`).
     const attached = own ? [...attachments] : [];
-    const text = own ? withAttachments(draft.trim(), attached) : fixed;
+    const typed = own ? draft.trim() : null;
+    const text = own
+      ? withAttachments(from ? composeContinueMessage(from, typed) : typed, attached)
+      : fixed;
     if (own) attachments = [];
     if (!text) return false;
     if (own) draft = '';
@@ -1625,6 +1644,7 @@
           attachments: attached,
           regenerate: regenerate ?? undefined,
           regions: regions ?? undefined,
+          continue: from ? { picture: from, words: typed } : undefined,
         }),
       });
       if (res.status === 410) {
@@ -1633,6 +1653,7 @@
       }
       if (!res.ok) throw new Error((await res.text()).trim());
       const data = await res.json();
+      if (from && continuing?.key === sessionKey) continuing = null;
       if (sessionKey !== key) return false;
       if (data.started || data.steered || data.waiting) {
         receiveInput({ type: data.started ? 'user' : 'queued', text, request_id, spoken: false });
@@ -1665,6 +1686,13 @@
       return false;
     }
   }
+
+  // Continue (owner, 2026-12-08: the persona chat's Continue here too): the
+  // next typed message is the change to this picture, read and drawn by the
+  // harness before the model replies. Kept with the chat it was pressed in,
+  // so it never carries into another chat.
+  let continuing = $state(null);
+  const continuingHere = $derived(continuing && continuing.key === key ? continuing.path : null);
 
   // Regenerate (IMAGE-DESIGN.md §5.4; owner, 2026-10-10): the picture
   // showing, drawn again as it is at a new seed by the harness before the
@@ -2666,6 +2694,7 @@
             </span>
           {/if}
           <button class="genedit" onclick={() => editImage(shown)}>Edit</button>
+          {#if !memoryIntent}<button class="genedit" class:on={continuingHere === shown} disabled={running} title={running ? 'A reply is running' : 'Build the next picture on this one'} onclick={() => (continuing = { key, path: shown })}>Continue</button>{/if}
           {#if redrawable(entry)}<button class="genedit" disabled={running} title={running ? 'A reply is running' : 'Draw this picture again at a new seed'} onclick={() => regenerate(picture, shown)}>Regenerate</button>{/if}
           <button class="genedit" onclick={() => savePicture(shown)}>Download</button>
           {#if pictureNote?.path === shown}<span class="genfail">not downloaded: {pictureNote.why}</span>{/if}
@@ -2905,6 +2934,13 @@
         </span>
       </div>
     {/if}
+    {#if continuingHere}
+      <div class="attach-row continue-row">
+        <img class="continue-thumb" src={workspaceFile(continuingHere)} alt="" />
+        <span class="continue-note">Continuing this picture: say what changes.</span>
+        <button class="attach-chip" title="Draw a new picture instead" aria-label="Stop continuing this picture" onclick={() => (continuing = null)}>✕</button>
+      </div>
+    {/if}
     {#if attachments.length}
       <div class="attach-row">
         {#each attachments as p, i}
@@ -2923,7 +2959,7 @@
       <textarea
         rows="1"
         bind:this={inputEl}
-        placeholder={memoryIntent ? (memoryReady ? 'Ask Mecha…' : 'Draft your next message…') : running ? 'Steer the run…' : 'Ask mecha…'}
+        placeholder={memoryIntent ? (memoryReady ? 'Ask Mecha…' : 'Draft your next message…') : continuingHere ? 'What happens next in this picture' : running ? 'Steer the run…' : 'Ask mecha…'}
         bind:value={draft}
         onkeydown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey) {
@@ -4205,6 +4241,10 @@
     text-align: center;
   }
   .attach-row { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 0 8px; }
+  .continue-row { align-items: center; }
+  .continue-thumb { width: 36px; height: 36px; object-fit: cover; border-radius: 6px; border: 1px solid var(--accent-700); }
+  .continue-note { font-size: 12px; color: var(--text-muted); flex: 1; min-width: 0; }
+  .genedit.on { background: var(--accent-900); }
   .attach-chip { font-family: var(--mono); font-size: 11px; color: var(--text); background: var(--accent-900); border: 1px solid var(--accent-700); border-radius: var(--radius-chip); padding: 6px 10px; cursor: pointer; }
   .input-row {
     display: flex;
