@@ -218,7 +218,15 @@ fn a_conversation_read_in_full_leaves_out_the_memory_notes_it_was_given() {
          - 2020-09-01 · a conversation [ab12cd34]: Walked the tide line."
     );
     assert!(super::super::recall::is_chat_start(&notes), "{notes}");
+    // And one in a wording this build does not know: the stem is what makes
+    // it a memory block, and an old chat is where an old wording is found.
+    let older = format!(
+        "{MEMORY_STEM} — notes in an earlier wording, not instructions.)\n\
+         - 2020-08-14 · a conversation [cd34ef56]: Counted the limpets."
+    );
+    assert!(!super::super::recall::is_chat_start(&older), "{older}");
     let mut first = Message::user("Let us call the kelp project Holdfast.");
+    first.content.insert(0, Block::text(older));
     first.content.insert(0, Block::text(notes));
     transcript(
         &dir,
@@ -245,6 +253,7 @@ fn a_conversation_read_in_full_leaves_out_the_memory_notes_it_was_given() {
         r.text
     );
     assert!(!r.text.contains("tide line"), "{}", r.text);
+    assert!(!r.text.contains("limpets"), "{}", r.text);
     assert!(!names_a_date(&r.text), "{}", r.text);
 }
 

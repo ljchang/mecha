@@ -388,14 +388,17 @@ pub fn read_episode(
 /// recorded while those notes named each memory by its date would otherwise
 /// hand the dates back here, read in full (review of #964, pass 3).
 fn without_memory_notes(messages: Vec<Message>) -> Vec<Message> {
-    use super::recall::{is_chat_start, is_per_turn};
     messages
         .into_iter()
         .map(|mut m| {
             if m.role == Role::User {
-                m.content.retain(
-                    |b| !matches!(b, Block::Text { text } if is_chat_start(text) || is_per_turn(text)),
-                );
+                // By the stem, not by either mark: a memory block in a
+                // wording this build does not know is still a memory block,
+                // and is exactly the old dated one this drops
+                // (`message::is_recorded_note` reads it the same way).
+                m.content.retain(|b| {
+                    !matches!(b, Block::Text { text } if super::recall::stem_of(text).is_some())
+                });
             }
             m
         })
