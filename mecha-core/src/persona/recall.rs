@@ -165,15 +165,17 @@ pub fn local_day(stamp: &str, tz: Option<chrono_tz::Tz>) -> String {
 /// how the owner remembers it: shown one, a persona called a shared moment
 /// by its date alone, which told the owner nothing — and two conversations
 /// on one day were blended under it (2026-12-07). A stamp that will not
-/// parse is said to be unknown, never guessed.
+/// parse, or that lies more than a day ahead of the clock, is said to be
+/// unknown, never guessed.
 pub fn ago(stamp: &str, tz: Option<chrono_tz::Tz>, now: chrono::DateTime<chrono::Utc>) -> String {
     let Some(then) = local_date(stamp, tz) else {
         return "some time ago".to_owned();
     };
     let days = (zoned_date(now, tz) - then).num_days();
     match days {
-        // A stamp ahead of the clock is a skewed clock, not the future.
-        i64::MIN..=0 => "earlier today".to_owned(),
+        // Further ahead of the clock than skew explains: unknown, never today.
+        i64::MIN..=-2 => "some time ago".to_owned(),
+        -1..=0 => "earlier today".to_owned(),
         1 => "yesterday".to_owned(),
         2..=5 => "several days ago".to_owned(),
         6..=10 => "about a week ago".to_owned(),

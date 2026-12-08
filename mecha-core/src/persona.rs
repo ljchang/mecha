@@ -3076,7 +3076,8 @@ mod tests_support {
                 && digit(c.next())
                 && bare.contains('-')
                 && digit(bare.chars().last());
-            let slashed = w.contains('/') && digit(w.chars().next()) && digit(w.chars().last());
+            let slashed =
+                bare.contains('/') && digit(bare.chars().next()) && digit(bare.chars().last());
             let ordinal = ["st", "nd", "rd", "th"].iter().any(|s| {
                 bare.strip_suffix(s)
                     .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))

@@ -870,6 +870,8 @@ fn no_remembered_line_is_named_by_its_date_and_both_blocks_say_how_to_bring_one_
     for dated in [
         "- 2026-09-29 · Is repainting the porch.",
         "back on 9/29",
+        "back on 9/29.",
+        "we talked on 9/29, and again later",
         "the 29th",
         "September 29",
     ] {
@@ -945,8 +947,11 @@ fn how_long_ago_is_said_in_words_and_an_unreadable_stamp_is_said_to_be_unknown()
     let on = |day: &str| format!("{day}T09:00:00Z");
     for (day, said) in [
         ("2026-10-02", "earlier today"),
-        // A stamp ahead of the clock is a skewed clock, not the future.
-        ("2026-10-05", "earlier today"),
+        // A day ahead of the clock is a skewed clock; further ahead is not a
+        // day anyone can place, and is said to be unknown rather than today.
+        ("2026-10-03", "earlier today"),
+        ("2026-10-05", "some time ago"),
+        ("2031-01-01", "some time ago"),
         ("2026-10-01", "yesterday"),
         ("2026-09-30", "several days ago"),
         ("2026-09-27", "several days ago"),
