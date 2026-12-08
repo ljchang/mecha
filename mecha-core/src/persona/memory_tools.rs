@@ -248,6 +248,7 @@ impl Tool for MemorySearch {
             return Ok(ToolOutput::ok("Nothing you remember matches that."));
         }
         let mut untrusted = false;
+        let now = chrono::Utc::now();
         let mut lines = vec![if by_meaning {
             "From your memory, by meaning and by words:".to_string()
         } else {
@@ -255,7 +256,10 @@ impl Tool for MemorySearch {
         }];
         for r in found {
             untrusted |= r.origin == Origin::ModelUntrusted;
-            let day = super::recall::local_day(&r.date, self.tz);
+            // Never a calendar date, and never "yesterday": a tool result is
+            // stored, and a date is the store's label for a conversation, not
+            // the owner's (`recall::part_of_month`).
+            let day = super::recall::part_of_month(&r.date, self.tz, now);
             lines.push(match r.kind {
                 Recallable::Episodes => {
                     format!("- {day} · a conversation [{}]: {}", short(&r.uid), r.text)
@@ -365,7 +369,7 @@ pub fn read_episode(
         messages = words_only(messages);
     }
     let rendered = named(&messages, persona.display());
-    let day = super::recall::local_day(&ep.said_at(), tz);
+    let day = super::recall::part_of_month(&ep.said_at(), tz, chrono::Utc::now());
     let body = bound(&rendered, READ_HEAD_CHARS, MAX_READ_CHARS - READ_HEAD_CHARS);
     Ok(Read {
         text: format!(
