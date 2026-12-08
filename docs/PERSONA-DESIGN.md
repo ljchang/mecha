@@ -979,18 +979,18 @@ All of it rides in the message stream; nothing touches the system prompt
   **As built (2026-12-07): a memory is never shown by its date.** A line in
   either block, or in a memory tool's result, opens with how long ago it was
   in words — "about three weeks ago" in a turn's note, which is rebuilt
-  against the clock every turn, and the part of the month ("mid-November")
-  in text that is stored, which must stay true for as long as its chat
-  lives. Both blocks then say how to bring a memory up: by what happened, in
-  words the owner would recognise, qualified by roughly how long ago it was
-  where that helps, more of it the longer ago, and nothing the note does not
-  hold. A persona shown dates called a shared
-  moment by its date alone, and the owner could not tell which moment was
-  meant: a date is the store's label for a conversation, never common ground
-  (`recall::ago`, `recall::part_of_month`, `recall::HOW_TO_BRING_UP`). The
-  owner's own Memories page still shows the day. Not built here: a handle in
-  the pair's own words, and a record of whether a reference was taken up —
-  the common-ground proposal's (#882).
+  against the clock every turn, and the part of the month ("mid-November",
+  with its year once it is ten months back) in text that is stored, which
+  must stay true for as long as its chat lives. Both blocks then say how to
+  bring up a past conversation: by what happened, in words the owner would
+  recognise, qualified by roughly how long ago it was where that helps, more
+  of it the longer ago, and nothing the note does not hold. A persona shown
+  dates called a shared moment by its date alone, and the owner could not
+  tell which moment was meant: a date is the store's label for a
+  conversation, never common ground (`recall::ago`, `recall::part_of_month`,
+  `recall::HOW_TO_BRING_UP`). The owner's own Memories page still shows the
+  day. Not built here: a handle in the pair's own words, and a record of
+  whether a reference was taken up — the common-ground proposal's (#882).
 - **On demand**, two tools over this persona's stores only: `recall`
   (search episodes and facts) and `recall_open` (the transcript turns an
   episode points at).

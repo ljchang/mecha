@@ -1,5 +1,5 @@
 use super::super::memory::{Audience, Kind, NewEpisode, NewFact, Source};
-use super::super::tests_support::{fill_core, new, no_lib, scratch};
+use super::super::tests_support::{fill_core, names_a_date, new, no_lib, scratch};
 use super::*;
 use crate::agent::Taint;
 use crate::message::Message;
@@ -864,44 +864,6 @@ fn a_record_is_placed_by_the_owners_day_of_its_chat_not_the_night_it_was_written
     );
 }
 
-/// Whether `text` holds a calendar date in any of the shapes a stamp could
-/// leak as: `2026-09-30`, `9/30`, `30th`, or a month beside a day number.
-fn names_a_date(text: &str) -> bool {
-    const MONTHS: [&str; 12] = [
-        "January",
-        "February",
-        "March",
-        "April",
-        "May",
-        "June",
-        "July",
-        "August",
-        "September",
-        "October",
-        "November",
-        "December",
-    ];
-    let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
-    let words: Vec<&str> = text.split_whitespace().collect();
-    words.iter().enumerate().any(|(i, w)| {
-        let bare = w.trim_matches(|c: char| !c.is_alphanumeric());
-        let mut c = bare.chars();
-        let iso =
-            bare.len() >= 8 && digit(c.next()) && bare.contains('-') && digit(bare.chars().last());
-        let slashed = w.contains('/') && digit(w.chars().next()) && digit(w.chars().last());
-        let ordinal = ["st", "nd", "rd", "th"].iter().any(|s| {
-            bare.strip_suffix(s)
-                .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
-        });
-        let month_day = MONTHS.iter().any(|m| bare.ends_with(m))
-            && words.get(i + 1).is_some_and(|next| {
-                let n = next.trim_matches(|c: char| !c.is_alphanumeric());
-                n.len() <= 2 && !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())
-            });
-        iso || slashed || ordinal || month_day
-    })
-}
-
 #[test]
 fn no_remembered_line_is_named_by_its_date_and_both_blocks_say_how_to_bring_one_up() {
     // The detector first, or the assertions below could pass on anything.
@@ -1015,12 +977,31 @@ fn how_long_ago_is_said_in_words_and_an_unreadable_stamp_is_said_to_be_unknown()
         ("2026-09-20", "mid-September"),
         ("2026-09-21", "late September"),
         ("2026-02-28", "late February"),
-        // Another year than the clock's is named, or "late December" read in
-        // January would be taken for the one just gone by eleven months.
-        ("2025-12-31", "late December 2025"),
+        // Last December, said bare: within ten months it can only be that one.
+        ("2025-12-31", "late December"),
+        ("2025-12-06", "early December"),
+        // A day past the window, the year is named.
+        ("2025-12-05", "early December 2025"),
+        ("2019-06-15", "mid-June 2019"),
+        // A little ahead of the clock is skew; far ahead is not a month to
+        // leave bare.
+        ("2026-10-20", "mid-October"),
+        ("2027-03-03", "early March 2027"),
     ] {
         assert_eq!(part_of_month(&on(day), utc, now()), said, "{day}");
     }
+    // The same calendar year is not the test: written in December, a line
+    // from January is eleven months back, and a chat still alive in February
+    // would read a bare "early January" as the one just gone.
+    let december: chrono::DateTime<chrono::Utc> = "2026-12-20T15:00:00Z".parse().unwrap();
+    assert_eq!(
+        part_of_month(&on("2026-01-05"), utc, december),
+        "early January 2026"
+    );
+    assert_eq!(
+        part_of_month(&on("2026-03-05"), utc, december),
+        "early March"
+    );
     assert_eq!(
         part_of_month("2026-09-30 sometime", utc, now()),
         "at some point"

@@ -53,11 +53,13 @@ pub const CHAT_START_MARK: &str = " — notes from earlier conversations with th
 /// How a remembered moment is brought up, said in both blocks. A callback
 /// lands only when the listener can tell what is meant, so the reference has
 /// to be made of what the two of them shared — never of the store's own
-/// label for it, and never of more than the note holds.
-pub const HOW_TO_BRING_UP: &str = "If you bring one of these up, say what happened in words \
-     they would recognise — where you were, what was said or done — and you may say roughly how \
-     long ago it was; say more of it the longer ago it was. Never point at a moment by its date, \
-     and add nothing the note does not hold.";
+/// label for it, and never of more than the note holds. It speaks of
+/// conversations and moments, since it also sits over plain facts ("Has a
+/// cat."), which are known rather than brought up as an occasion.
+pub const HOW_TO_BRING_UP: &str = "If you bring up a past conversation or a moment from \
+     these notes, say what happened in words they would recognise — where you were, what was \
+     said or done — and you may say roughly how long ago it was; say more of it the longer ago \
+     it was. Never point at a moment by its date, and add nothing the note does not hold.";
 
 /// The most the block carries, in characters — memory is context, not the
 /// conversation. About-me notes take at most a third of it.
@@ -132,6 +134,9 @@ pub fn carries_chat_start(messages: &[Message]) -> bool {
     })
 }
 
+/// For the owner's own Memories page only: nothing a persona reads is dated
+/// ([`ago`], [`part_of_month`]).
+///
 /// The owner's calendar day of a stored stamp, in `[agent] timezone` (`None`
 /// is the machine's own zone, as `Config::timezone` documents). Stamps are
 /// UTC, and a chat at 23:00 in New York is already tomorrow there; the
@@ -197,11 +202,16 @@ pub fn ago(stamp: &str, tz: Option<chrono_tz::Tz>, now: chrono::DateTime<chrono:
 }
 
 /// The part of a month a stored stamp fell in — "early November", "mid-June",
-/// "late March" — in the owner's zone, with the year only when it is not
-/// `now`'s. For text that is stored (the chat-start block, a memory tool's
-/// result): it stays true however long the chat lives, where [`ago`] would
-/// not, and it names no day, so it cannot stand in for the moment itself.
-/// A stamp that will not parse is said to be unknown.
+/// "late March" — in the owner's zone. For text that is stored (the
+/// chat-start block, a memory tool's result): it stays true however long the
+/// chat lives, where [`ago`] would not, and it names no day, so it cannot
+/// stand in for the moment itself. A stamp that will not parse is said to be
+/// unknown.
+///
+/// The year is left off only inside [`BARE_MONTH_DAYS`] of `now`. Whether
+/// the two share a calendar year is the wrong test for text that outlives
+/// its clock: "mid-February" written in December is the same year, and read
+/// in a chat still alive in March it is the February just gone, a year out.
 pub fn part_of_month(
     stamp: &str,
     tz: Option<chrono_tz::Tz>,
@@ -217,12 +227,19 @@ pub fn part_of_month(
         11..=20 => format!("mid-{month}"),
         _ => format!("late {month}"),
     };
-    if then.year() == zoned_date(now, tz).year() {
+    // A stamp a little ahead of the clock is a skewed clock, as in `ago`.
+    let days = (zoned_date(now, tz) - then).num_days();
+    if (-31..=BARE_MONTH_DAYS).contains(&days) {
         part
     } else {
         format!("{part} {}", then.year())
     }
 }
+
+/// How far back a month is still said without its year: ten months, which
+/// leaves a stored line two more before the same month comes round again
+/// and the bare name would mean the wrong one.
+pub const BARE_MONTH_DAYS: i64 = 300;
 
 /// The owner's calendar day of a stored stamp, or `None` when it is not one.
 fn local_date(stamp: &str, tz: Option<chrono_tz::Tz>) -> Option<chrono::NaiveDate> {

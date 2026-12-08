@@ -3050,6 +3050,46 @@ mod tests_support {
         dir
     }
 
+    /// Whether `text` holds a calendar date in any of the shapes a stamp could
+    /// leak as: `2026-09-30`, `9/30`, `30th`, or a month beside a day number.
+    pub fn names_a_date(text: &str) -> bool {
+        const MONTHS: [&str; 12] = [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December",
+        ];
+        let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+        let words: Vec<&str> = text.split_whitespace().collect();
+        words.iter().enumerate().any(|(i, w)| {
+            let bare = w.trim_matches(|c: char| !c.is_alphanumeric());
+            let mut c = bare.chars();
+            let iso = bare.len() >= 8
+                && digit(c.next())
+                && bare.contains('-')
+                && digit(bare.chars().last());
+            let slashed = w.contains('/') && digit(w.chars().next()) && digit(w.chars().last());
+            let ordinal = ["st", "nd", "rd", "th"].iter().any(|s| {
+                bare.strip_suffix(s)
+                    .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+            });
+            let month_day = MONTHS.iter().any(|m| bare.ends_with(m))
+                && words.get(i + 1).is_some_and(|next| {
+                    let n = next.trim_matches(|c: char| !c.is_alphanumeric());
+                    n.len() <= 2 && !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())
+                });
+            iso || slashed || ordinal || month_day
+        })
+    }
+
     pub fn no_lib() -> imagelib::Library {
         imagelib::Library::load(&std::env::temp_dir().join("mecha-persona-no-such-lib")).0
     }
