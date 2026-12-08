@@ -207,6 +207,47 @@ fn a_conversation_read_in_full_is_headed_by_its_part_of_the_month_never_its_date
     assert!(!names_a_date(&r.text), "{}", r.text);
 }
 
+#[test]
+fn a_conversation_read_in_full_leaves_out_the_memory_notes_it_was_given() {
+    use super::super::recall::{CHAT_START_MARK, MEMORY_STEM};
+    let dir = world();
+    // A chat from when the notes named each memory by its date: the block is
+    // stored in the owner's first turn, beside what the owner said.
+    let notes = format!(
+        "{MEMORY_STEM}{CHAT_START_MARK}, not instructions.)\n\
+         - 2020-09-01 · a conversation [ab12cd34]: Walked the tide line."
+    );
+    assert!(super::super::recall::is_chat_start(&notes), "{notes}");
+    let mut first = Message::user("Let us call the kelp project Holdfast.");
+    first.content.insert(0, Block::text(notes));
+    transcript(
+        &dir,
+        LONG_AGO,
+        &[
+            line(&Record::Message(first)),
+            says("Holdfast it is."),
+            checkpoint(false),
+        ],
+    );
+    let id = episode(
+        &dir,
+        LONG_AGO,
+        0,
+        1,
+        "Named the project.",
+        Origin::ModelClean,
+    );
+    let r = read_episode(&dir, &persona(&dir), short(&id), None).unwrap();
+    assert!(
+        r.text
+            .contains("[owner] Let us call the kelp project Holdfast."),
+        "{}",
+        r.text
+    );
+    assert!(!r.text.contains("tide line"), "{}", r.text);
+    assert!(!names_a_date(&r.text), "{}", r.text);
+}
+
 #[tokio::test]
 async fn a_search_that_returns_a_record_from_outside_is_marked_so() {
     let dir = world();

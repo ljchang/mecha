@@ -353,7 +353,7 @@ pub fn read_episode(
     let untrusted = chat.turns[from as usize..to as usize]
         .iter()
         .any(|t| t.message.is_none() || t.taint.is_none_or(|t| t.untrusted));
-    let mut messages = messages_in(
+    let messages = messages_in(
         &chat,
         Stretch {
             from,
@@ -365,6 +365,7 @@ pub fn read_episode(
             },
         },
     );
+    let mut messages = without_memory_notes(messages);
     if persona.settings.files.answers == Answers::Files {
         messages = words_only(messages);
     }
@@ -379,6 +380,26 @@ pub fn read_episode(
         ),
         untrusted,
     })
+}
+
+/// An earlier conversation without the memory notes that were folded into
+/// it: they are what the persona had been told by then, not something either
+/// of them said, and the chat reading this already carries its own. A chat
+/// recorded while those notes named each memory by its date would otherwise
+/// hand the dates back here, read in full (review of #964, pass 3).
+fn without_memory_notes(messages: Vec<Message>) -> Vec<Message> {
+    use super::recall::{is_chat_start, is_per_turn};
+    messages
+        .into_iter()
+        .map(|mut m| {
+            if m.role == Role::User {
+                m.content.retain(
+                    |b| !matches!(b, Block::Text { text } if is_chat_start(text) || is_per_turn(text)),
+                );
+            }
+            m
+        })
+        .collect()
 }
 
 /// An earlier conversation as a files-only persona may read it (§10.4,

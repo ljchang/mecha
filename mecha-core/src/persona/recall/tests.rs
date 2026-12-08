@@ -298,11 +298,21 @@ fn the_block_stays_within_its_budget() {
         .unwrap();
     }
     let b = block(&w, &w.persona("mara")).unwrap();
+    // The budget bounds the sections, not the header over them, so the
+    // header is taken off before the count: a change to the stem's wording
+    // is then not a failure about facts. The slack is the section titles.
+    let header = b
+        .text
+        .split_once(")\n")
+        .expect("a header, then the notes")
+        .0;
+    let sections = b.text.chars().count() - header.chars().count();
     assert!(
-        b.text.chars().count() < BUDGET_CHARS + 600,
-        "{}",
-        b.text.len()
+        sections < BUDGET_CHARS + 300,
+        "{sections} characters of sections, {} of header",
+        header.chars().count()
     );
+    assert!(header.ends_with(HOW_TO_BRING_UP), "{header}");
     assert!(b.text.contains("number 399"), "newest first");
 }
 
