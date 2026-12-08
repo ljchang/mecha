@@ -2361,6 +2361,22 @@ pub struct SendBody {
     /// start a run only, as `regenerate`.
     #[serde(default)]
     pub regions: Option<RegionsEdit>,
+    /// Continue (owner, 2026-12-08: the persona chat's Continue in this
+    /// chat too): the owner's words as the change to this picture, read by
+    /// a one-shot on the chat's own model and drawn by the harness before
+    /// the model replies, as the persona chat draws its Continue
+    /// (IMAGE-DESIGN.md §5.3). Typed turns that start a run only, as
+    /// `regenerate`.
+    #[serde(default, rename = "continue")]
+    pub continued: Option<ContinueEdit>,
+}
+
+/// A Continue as the page sends it: the picture pressed on, and what the
+/// owner said changes in it.
+#[derive(serde::Deserialize, Clone, Debug)]
+pub struct ContinueEdit {
+    pub picture: String,
+    pub words: String,
 }
 
 /// A regions edit as the page sends it: the picture, the region index
@@ -2381,6 +2397,8 @@ enum HarnessDraw {
     Redraw(String),
     /// Painted regions (`SendBody::regions`).
     Regions(RegionsEdit),
+    /// Continue: the owner's words, read into a change (`SendBody::continued`).
+    Continue(ContinueEdit),
 }
 
 /// The pictures among an upload's paths, put on the turn as pixels — one
@@ -3644,9 +3662,35 @@ pub async fn send(
         )
             .into_response();
     }
+    let continued = body.continued.map(|c| ContinueEdit {
+        picture: c.picture.trim().to_string(),
+        words: c.words.trim().to_string(),
+    });
+    if let Some(c) = &continued {
+        if not_a_path(&c.picture) {
+            return (StatusCode::BAD_REQUEST, "not a picture path\n").into_response();
+        }
+        if c.words.is_empty() {
+            return (
+                StatusCode::BAD_REQUEST,
+                "a Continue says what changes in the picture\n",
+            )
+                .into_response();
+        }
+    }
+    // One picture drawn by the harness per turn: a Continue beside a
+    // Regenerate or painted regions would have to drop one of them.
+    if continued.is_some() && (regenerate.is_some() || regions.is_some()) {
+        return (
+            StatusCode::BAD_REQUEST,
+            "a Continue is its own turn, apart from Regenerate and painted regions\n",
+        )
+            .into_response();
+    }
     let draw = regenerate
         .map(HarnessDraw::Redraw)
-        .or(regions.map(HarnessDraw::Regions));
+        .or(regions.map(HarnessDraw::Regions))
+        .or(continued.map(HarnessDraw::Continue));
     match send_text(&chat, &key, text, request_id, body.attachments, draw, false).await {
         Ok(answer) => Json(answer).into_response(),
         Err((status, why)) => (status, why).into_response(),
@@ -4954,32 +4998,98 @@ fn begin_turn(
         let mut before = before;
         if let Some(draw) = &draw {
             use mecha_core::persona::edit;
-            let (picture, call, change, done, not_drawn) = match draw {
-                HarnessDraw::Redraw(picture) => (
+            // What the harness will draw, or why it cannot: only a
+            // Continue's words can fail to read, before anything is drawn.
+            let planned = match draw {
+                HarnessDraw::Redraw(picture) => Ok((
                     picture.as_str(),
                     edit::redraw_call(picture),
                     edit::REDRAWN.to_string(),
                     edit::REDRAW_DONE,
                     edit::REDRAW_NOT_DRAWN,
-                ),
-                HarnessDraw::Regions(r) => (
+                )),
+                HarnessDraw::Regions(r) => Ok((
                     r.picture.as_str(),
                     edit::regions_call(&r.picture, &r.mask, &r.regions),
                     edit::regions_change(&r.regions),
                     edit::DONE,
                     edit::NOT_DRAWN,
-                ),
+                )),
+                // Continue (owner, 2026-12-08): the owner's words read on
+                // the chat's own model, as the persona chat reads its
+                // Continue (`persona_chat::words_change`). An incognito
+                // chat's model is a local one (`incognito_gates`), so the
+                // words stay on this machine. The assistant has no library
+                // character of its own, so nobody is "you" here.
+                // A library that cannot be found is said, never read from an
+                // empty path: that would resolve against the server's working
+                // directory, and its names feed who the reader may name
+                // (review of #966).
+                HarnessDraw::Continue(c) => match mecha_core::imagelib::Library::default_dir() {
+                    Err(e) => Err((
+                        c.picture.as_str(),
+                        format!("the image library could not be found ({e:#})"),
+                    )),
+                    Ok(library) => {
+                        let names = super::persona_chat::PanelNames {
+                            library,
+                            character: None,
+                            persona: None,
+                        };
+                        super::persona_chat::words_change(
+                            &cx,
+                            &mut conversation,
+                            &c.picture,
+                            &c.words,
+                            agent.provider(),
+                            &bound_for_task.model,
+                            &names,
+                        )
+                        .await
+                        .map(|(call, change)| {
+                            (
+                                c.picture.as_str(),
+                                call,
+                                change,
+                                edit::DONE,
+                                edit::NOT_DRAWN,
+                            )
+                        })
+                        .map_err(|why| (c.picture.as_str(), why))
+                    }
+                },
             };
-            let dispatched = agent
-                .dispatch_one(
-                    &cx,
-                    &mut conversation,
-                    "image_generate",
-                    call,
-                    &Some(tx.clone()),
-                )
-                .await;
-            let fact = edit::fact(picture, &change, &dispatched.content);
+            let (fact, drawn, done, not_drawn) = match planned {
+                Ok((picture, call, change, done, not_drawn)) => {
+                    let dispatched = agent
+                        .dispatch_one(
+                            &cx,
+                            &mut conversation,
+                            "image_generate",
+                            call,
+                            &Some(tx.clone()),
+                        )
+                        .await;
+                    (
+                        edit::fact(picture, &change, &dispatched.content),
+                        !dispatched.is_error,
+                        done,
+                        not_drawn,
+                    )
+                }
+                // Said on the live stream as a refused call is, so the page
+                // shows a card saying why (`persona_chat::undrawn_card`).
+                Err((picture, why)) => {
+                    let result = edit::not_understood(&why);
+                    super::persona_chat::undrawn_card(&Some(tx.clone()), &result);
+                    (
+                        edit::fact(picture, "not understood", &result),
+                        false,
+                        edit::DONE,
+                        edit::NOT_DRAWN,
+                    )
+                }
+            };
             mecha_core::agent::append_user_text(&mut conversation.messages, fact.clone());
             if let Some(session) = session.kept() {
                 let index = conversation.messages.len() - 1;
@@ -4994,7 +5104,7 @@ fn begin_turn(
                 }
             }
             before = conversation.messages.clone().into();
-            cx.close_with = Some(if dispatched.is_error {
+            cx.close_with = Some(if !drawn {
                 mecha_core::agent::Closing {
                     line: not_drawn,
                     reply: edit::NOT_DRAWN_REPLY,
@@ -9588,6 +9698,13 @@ mod held_tests {
                 sink: Option<&mecha_core::provider::StreamSink>,
             ) -> Result<mecha_core::message::CompletionResponse> {
                 self.0.lock().unwrap().push(req.clone());
+                // A request with no tools is a Continue's one-shot reader
+                // (`persona_chat::words_change`): it answers the change.
+                if req.tools.is_empty() {
+                    return Answers(r#"{"light": "golden hour"}"#)
+                        .complete(req, sink)
+                        .await;
+                }
                 Answers("Here it is.").complete(req, sink).await
             }
         }
@@ -9740,6 +9857,52 @@ mod held_tests {
             .expect("a card")
             .clone();
         assert_eq!(card["version_of"], "images/a.png", "{card}");
+    }
+
+    /// Continue in the assistant's chat (owner, 2026-12-08: the persona
+    /// chat's Continue here too): the owner's words go to a one-shot reader
+    /// with no tools, the harness draws the change it reads on the picture
+    /// pressed, and the model's one request after it is a closing one. Fails
+    /// before this change, which had no `continue`: the words went to the
+    /// model, which chose for itself which picture, if any, to build on.
+    #[tokio::test]
+    async fn a_continue_in_the_assistants_chat_is_read_and_drawn_by_the_harness() {
+        let (drawn, asked, messages, _live, _home) = harness_drawn_turn(
+            "assistant-continue",
+            "Continue images/a.png: make it golden hour",
+            HarnessDraw::Continue(ContinueEdit {
+                picture: "images/a.png".into(),
+                words: "make it golden hour".into(),
+            }),
+        )
+        .await;
+        assert_eq!(drawn.len(), 1, "the harness drew once: {drawn:?}");
+        assert_eq!(drawn[0]["picture"], "images/a.png", "{drawn:?}");
+        assert_eq!(drawn[0]["scene"]["light"], "golden hour", "{drawn:?}");
+        let (reads, replies): (Vec<_>, Vec<_>) = asked.iter().partition(|r| r.tools.is_empty());
+        assert_eq!(reads.len(), 1, "one read of the owner's words");
+        let read = serde_json::to_string(&reads[0].messages).unwrap();
+        assert!(read.contains("make it golden hour"), "{read}");
+        assert_eq!(replies.len(), 1, "one request: the closing reply");
+        assert_eq!(
+            replies[0].tool_choice,
+            mecha_core::message::ToolChoice::None,
+            "the reply is a closing one"
+        );
+        let closing = replies[0].messages.last().unwrap().text();
+        assert!(
+            closing.ends_with(mecha_core::persona::edit::DONE),
+            "{closing}"
+        );
+        let entries = serde_json::to_value(transcript_entries(&messages)).unwrap();
+        let card = entries
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["kind"] == "tool" && e["name"] == "image_generate")
+            .expect("a card")
+            .clone();
+        assert_eq!(card["is_error"], false, "{card}");
     }
 
     /// Painted regions in the assistant's chat (owner, 2026-10-16: the chat's
