@@ -177,7 +177,9 @@ pub fn ago(stamp: &str, tz: Option<chrono_tz::Tz>, now: chrono::DateTime<chrono:
         i64::MIN..=-2 => "some time ago".to_owned(),
         -1..=0 => "earlier today".to_owned(),
         1 => "yesterday".to_owned(),
-        2..=5 => "several days ago".to_owned(),
+        // The one short interval a person names exactly.
+        2 => "two days ago".to_owned(),
+        3..=5 => "several days ago".to_owned(),
         6..=10 => "about a week ago".to_owned(),
         11..=17 => "about two weeks ago".to_owned(),
         18..=24 => "about three weeks ago".to_owned(),
@@ -229,9 +231,10 @@ pub fn part_of_month(
         11..=20 => format!("mid-{month}"),
         _ => format!("late {month}"),
     };
-    // A stamp a little ahead of the clock is a skewed clock, as in `ago`.
+    // A day ahead of the clock is a skewed clock, as in `ago`; further ahead
+    // is broken data, and carries its year like any month not just gone.
     let days = (zoned_date(now, tz) - then).num_days();
-    if (-31..=BARE_MONTH_DAYS).contains(&days) {
+    if (-1..=BARE_MONTH_DAYS).contains(&days) {
         part
     } else {
         format!("{part} {}", then.year())

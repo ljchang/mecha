@@ -853,7 +853,7 @@ fn a_record_is_placed_by_the_owners_day_of_its_chat_not_the_night_it_was_written
         .text
     };
     assert!(
-        turn(Some(ny)).contains("- several days ago · "),
+        turn(Some(ny)).contains("- two days ago · "),
         "{}",
         turn(Some(ny))
     );
@@ -953,7 +953,8 @@ fn how_long_ago_is_said_in_words_and_an_unreadable_stamp_is_said_to_be_unknown()
         ("2026-10-05", "some time ago"),
         ("2031-01-01", "some time ago"),
         ("2026-10-01", "yesterday"),
-        ("2026-09-30", "several days ago"),
+        ("2026-09-30", "two days ago"),
+        ("2026-09-29", "several days ago"),
         ("2026-09-27", "several days ago"),
         ("2026-09-26", "about a week ago"),
         ("2026-09-22", "about a week ago"),
@@ -988,9 +989,10 @@ fn how_long_ago_is_said_in_words_and_an_unreadable_stamp_is_said_to_be_unknown()
         // A day past the window, the year is named.
         ("2025-12-05", "early December 2025"),
         ("2019-06-15", "mid-June 2019"),
-        // A little ahead of the clock is skew; far ahead is not a month to
+        // A day ahead of the clock is skew; further ahead is not a month to
         // leave bare.
-        ("2026-10-20", "mid-October"),
+        ("2026-10-03", "early October"),
+        ("2026-10-20", "mid-October 2026"),
         ("2027-03-03", "early March 2027"),
     ] {
         assert_eq!(part_of_month(&on(day), utc, now()), said, "{day}");
