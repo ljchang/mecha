@@ -545,8 +545,10 @@ pub const CATALOG: &[Entry] = &[
         note: "Qwen's newest MoE: 20–30% slower than the production model here, and offered only at 128 GB, the one tier it has run at; 11 GB of its 37 GB download is read from disk as it is needed",
         // Every quantization in this revision is split in two, and the second
         // part is the same 11.5 GB in all of them: the per-layer embeddings,
-        // kept at one precision. One revision for all four: a draft from
-        // another revision mis-drafts silently.
+        // kept at one precision. The weights, their part 2 and the projector
+        // share one revision; the draft has its own, and only because it was
+        // measured beside these weights: a draft from an unmeasured revision
+        // mis-drafts silently.
         pins: &[
             Pin {
                 repo: "unsloth/Qwen4-35B-A3B-GGUF",
@@ -579,13 +581,22 @@ pub const CATALOG: &[Entry] = &[
                 role: Role::Projector,
             },
             // A separate draft file, though unsloth's notes say the head is
-            // in the weights: this revision's weights carry none.
+            // in the weights: the weights' revision carries none. Qwen
+            // re-released the MTP head alone on 2026-12-07, its main weights
+            // unchanged; unsloth's revision of that day re-uploads every
+            // part 1 for the head built into it, which a separate draft never
+            // loads, so only the draft moves. Measured on the GB10 (b13034,
+            // 2026-12-07) against the previous draft beside these weights, at
+            // two drafted tokens, temperature 1.0, 24 prompt-and-seed pairs
+            // each: decode 3.4% faster (22 of 24 pairs) and acceptance
+            // 0.54 to 0.57; 8.4% (24 of 24) on the uncensored twin, which uses
+            // this draft too. Needles 48/48, tool calls 32/32, vision read.
             Pin {
                 repo: "unsloth/Qwen4-35B-A3B-GGUF",
-                revision: "85a51187d937d87d799be9a10fa30732ee31432c",
+                revision: "252c8a4e6592fd0e6e9a603f0230eb55eddcbe5c",
                 file: HubFile {
                     path: "MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf",
-                    sha256: "397b01d27efe1fc0f3f53bafb33f9d4f065cb1c22d7e4b5d042823e03b571f89",
+                    sha256: "09ee7bbed8eb6e8108c4d5eadbfb34f24e899a74ebae65a6675e7b0d660d7cf6",
                     bytes: 2_006_805_984,
                 },
                 role: Role::Draft,
@@ -600,7 +611,9 @@ pub const CATALOG: &[Entry] = &[
         // and still left a whole answer (`finish_reason: stop`), so the
         // budget ends this template's thinking as it does Qwen3's. Two drafted
         // tokens: at two, decode was 6–14% faster than at three on every
-        // prompt (acceptance 0.40–0.70). The draft was measured on CUDA only,
+        // prompt (acceptance 0.40–0.70), and with the 2026-12-07 draft three
+        // was still 9% slower than two (two faster in 21 of 24 pairs) and
+        // four slower again; only code gains from a third token. The draft was measured on CUDA only,
         // never on Metal, though a Mac at 128 GB is offered this entry.
         //
         // The template's `reasoning_effort` (`xhigh` `high` `low` `off`) is
@@ -1428,7 +1441,8 @@ mod tests {
 
     /// The same agreement for Qwen4: every line of the script's section but
     /// the file paths is the catalog's at 128 GB, and the files the script
-    /// looks up are the pinned ones, both parts and the draft. The section is
+    /// looks up are the pinned ones, both parts and the draft, the draft at
+    /// its own pinned revision. The section is
     /// a function its uncensored twin shares, so the twin agrees too, and
     /// differs only in the weights it is handed.
     #[test]
@@ -1440,10 +1454,9 @@ mod tests {
             .1;
         let section = &section[..section.find("\nEOF").unwrap()];
         assert!(section.starts_with("model = $2\nmmproj = $3\nmodel-draft = $4\n"));
-        assert!(script.contains("\n  qwen4 qwen4-35b-a3b \"${S}${QW}\" \"$MP\" \"${S}${QD}\"\n"));
+        assert!(script.contains("\n  qwen4 qwen4-35b-a3b \"${S}${QW}\" \"$MP\" \"$D\"\n"));
         assert!(
-            script
-                .contains("\n      qwen4 qwen4-35b-a3b-uncensored \"$G\" \"$MP\" \"${S}${QD}\"\n"),
+            script.contains("\n      qwen4 qwen4-35b-a3b-uncensored \"$G\" \"$MP\" \"$D\"\n"),
             "the twin is served with the base's projector and draft, through the same lines"
         );
         let paths = ["model", "mmproj", "model-draft"];
@@ -1490,7 +1503,13 @@ mod tests {
         assert_eq!(shards.len(), 1, "the script names one later part");
         assert!(script.contains(&format!("\nQW2={}\n", shards[0])));
         assert!(script.contains(&format!("\nQD={}\n", pinned(Role::Draft)[0])));
-        assert!(script.contains(r#"S=$(hub_all "$R" "$QW" "$QW2" "$QD")"#));
+        assert!(script.contains(r#"S=$(hub_all "$R" "$QW" "$QW2")"#));
+        // The draft is read from its own pinned revision, and it must be the
+        // catalog's: one the script took from "the newest snapshot" could be
+        // an upload nobody measured beside these weights.
+        let draft = e.pins.iter().find(|p| p.role == Role::Draft).unwrap();
+        assert!(script.contains(&format!("\nQWEN4_DRAFT_REV={}\n", draft.revision)));
+        assert!(script.contains(r#"D="$HUB/models--$R/snapshots/$QWEN4_DRAFT_REV/$QD""#));
         let mmproj = include_str!("../../scripts/mmproj.sh");
         let first = mmproj
             .split_once("for p in \"${1%/}/")
