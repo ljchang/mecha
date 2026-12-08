@@ -51,7 +51,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::memory::{Filter, Memory, Recallable, Table, MEMORY_DB};
-use super::writer::{bound, messages_in, named, read_chat, Stretch};
+use super::writer::{bound, messages_in, named, read_chat, without_memory_notes, Stretch};
 use super::{Answers, Origin, Persona, Settings, Store, UserFacts};
 use crate::embed::Embedder;
 use crate::message::{Block, Message, Role};
@@ -121,7 +121,8 @@ pub struct MemorySearch {
     store: PathBuf,
     persona: String,
     embedder: Option<Embedder>,
-    /// `[agent] timezone`, for the day each memory is dated by.
+    /// `[agent] timezone`: whose calendar the part of the month each memory
+    /// is placed by is read from ([`super::recall::part_of_month`]).
     tz: Option<chrono_tz::Tz>,
 }
 
@@ -248,6 +249,7 @@ impl Tool for MemorySearch {
             return Ok(ToolOutput::ok("Nothing you remember matches that."));
         }
         let mut untrusted = false;
+        let now = chrono::Utc::now();
         let mut lines = vec![if by_meaning {
             "From your memory, by meaning and by words:".to_string()
         } else {
@@ -255,7 +257,10 @@ impl Tool for MemorySearch {
         }];
         for r in found {
             untrusted |= r.origin == Origin::ModelUntrusted;
-            let day = super::recall::local_day(&r.date, self.tz);
+            // Never a calendar date, and never "yesterday": a tool result is
+            // stored, and a date is the store's label for a conversation, not
+            // the owner's (`recall::part_of_month`).
+            let day = super::recall::part_of_month(&r.date, self.tz, now);
             lines.push(match r.kind {
                 Recallable::Episodes => {
                     format!("- {day} · a conversation [{}]: {}", short(&r.uid), r.text)
@@ -349,7 +354,7 @@ pub fn read_episode(
     let untrusted = chat.turns[from as usize..to as usize]
         .iter()
         .any(|t| t.message.is_none() || t.taint.is_none_or(|t| t.untrusted));
-    let mut messages = messages_in(
+    let messages = messages_in(
         &chat,
         Stretch {
             from,
@@ -361,11 +366,12 @@ pub fn read_episode(
             },
         },
     );
+    let mut messages = without_memory_notes(messages);
     if persona.settings.files.answers == Answers::Files {
         messages = words_only(messages);
     }
     let rendered = named(&messages, persona.display());
-    let day = super::recall::local_day(&ep.said_at(), tz);
+    let day = super::recall::part_of_month(&ep.said_at(), tz, chrono::Utc::now());
     let body = bound(&rendered, READ_HEAD_CHARS, MAX_READ_CHARS - READ_HEAD_CHARS);
     Ok(Read {
         text: format!(

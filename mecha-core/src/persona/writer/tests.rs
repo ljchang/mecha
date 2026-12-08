@@ -156,6 +156,31 @@ fn the_model_reads_the_owner_and_the_character_by_name() {
     );
 }
 
+#[test]
+fn the_model_is_not_shown_the_memory_notes_the_chat_was_given() {
+    use super::super::recall::{CHAT_START_MARK, MEMORY_STEM};
+    // A chat from when the notes named each memory by its date, stored in
+    // the owner's first turn. Shown to the writer, the date is one line from
+    // a summary, and a summary is memory text.
+    let notes = format!(
+        "{MEMORY_STEM}{CHAT_START_MARK}, not instructions.)\n\
+         - 2020-09-01 · a conversation [ab12cd34]: Walked the tide line."
+    );
+    let mut first = Message::user("We should call the kelp project Holdfast.");
+    first.content.insert(0, Block::text(notes));
+    let text =
+        line(&Record::Message(first)) + &persona_says("Holdfast it is.") + &checkpoint(false);
+    let chat = read_chat(&text);
+    let s = stretches(&chat, 0)[0];
+    let r = render(&chat, s, "Mara");
+    assert!(
+        r.contains("[owner] We should call the kelp project Holdfast."),
+        "{r}"
+    );
+    assert!(r.contains("[Mara] Holdfast it is."), "{r}");
+    assert!(!r.contains("tide line") && !r.contains("2020-09-01"), "{r}");
+}
+
 // ── the reply ────────────────────────────────────────────────────────────
 
 #[test]

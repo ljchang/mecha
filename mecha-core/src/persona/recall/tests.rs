@@ -1,9 +1,15 @@
 use super::super::memory::{Audience, Kind, NewEpisode, NewFact, Source};
-use super::super::tests_support::{fill_core, new, no_lib, scratch};
+use super::super::tests_support::{fill_core, names_a_date, new, no_lib, scratch};
 use super::*;
 use crate::agent::Taint;
 use crate::message::Message;
 use std::path::PathBuf;
+
+/// The clock every block here is read against: a fixed afternoon, so what a
+/// line says about how long ago never depends on the day the suite runs.
+fn now() -> chrono::DateTime<chrono::Utc> {
+    "2026-10-02T15:00:00Z".parse().unwrap()
+}
 
 struct World {
     dir: PathBuf,
@@ -46,7 +52,7 @@ fn fact(text: &str, kind: Kind, origin: Origin) -> NewFact {
 }
 
 fn block(w: &World, p: &Persona) -> Option<MemoryBlock> {
-    let r = chat_start(&w.store(), p, None).unwrap();
+    let r = chat_start(&w.store(), p, None, now()).unwrap();
     assert!(r.problems.is_empty(), "{:?}", r.problems);
     // Every chat-start block is material, stored once and kept: never taken
     // for a per-turn recall, which the projection of an old chat drops.
@@ -292,11 +298,21 @@ fn the_block_stays_within_its_budget() {
         .unwrap();
     }
     let b = block(&w, &w.persona("mara")).unwrap();
+    // The budget bounds the sections, not the header over them, so the
+    // header is taken off before the count: a change to the stem's wording
+    // is then not a failure about facts. The slack is the section titles.
+    let header = b
+        .text
+        .split_once(")\n")
+        .expect("a header, then the notes")
+        .0;
+    let sections = b.text.chars().count() - header.chars().count();
     assert!(
-        b.text.chars().count() < BUDGET_CHARS + 600,
-        "{}",
-        b.text.len()
+        sections < BUDGET_CHARS + 300,
+        "{sections} characters of sections, {} of header",
+        header.chars().count()
     );
+    assert!(header.ends_with(HOW_TO_BRING_UP), "{header}");
     assert!(b.text.contains("number 399"), "newest first");
 }
 
@@ -374,7 +390,7 @@ fn an_about_me_that_cannot_be_read_is_said_not_taken_for_empty() {
     let w = World::new(&["mara"]);
     let big = "x".repeat((crate::persona::MAX_PROSE_BYTES + 1) as usize);
     std::fs::write(w.dir.join("about-me.md"), big).unwrap();
-    let r = chat_start(&w.store(), &w.persona("mara"), None).unwrap();
+    let r = chat_start(&w.store(), &w.persona("mara"), None, now()).unwrap();
     assert!(r.block.is_none());
     assert_eq!(r.problems.len(), 1, "{:?}", r.problems);
     assert!(r.problems[0].contains("not read"));
@@ -483,7 +499,7 @@ fn a_shared_fact_this_version_cannot_read_is_said() {
         [],
     )
     .unwrap();
-    let r = chat_start(&w.store(), &w.persona("mara"), None).unwrap();
+    let r = chat_start(&w.store(), &w.persona("mara"), None, now()).unwrap();
     assert!(r.block.unwrap().text.contains("Has a cat."));
     assert_eq!(r.problems.len(), 1, "{:?}", r.problems);
     assert!(r.problems[0].contains("cannot read"), "{:?}", r.problems);
@@ -494,7 +510,7 @@ fn a_memory_that_will_not_open_still_lets_the_about_me_notes_ride() {
     let w = World::new(&["mara"]);
     std::fs::write(w.dir.join("about-me.md"), "I study kelp.\n").unwrap();
     std::fs::write(w.dir.join("mara").join("memory.db"), "not a database").unwrap();
-    let r = chat_start(&w.store(), &w.persona("mara"), None).unwrap();
+    let r = chat_start(&w.store(), &w.persona("mara"), None, now()).unwrap();
     assert!(r.block.unwrap().text.contains("I study kelp."));
     assert_eq!(r.problems.len(), 1, "{:?}", r.problems);
     assert!(r.problems[0].starts_with("its memory"), "{:?}", r.problems);
@@ -526,6 +542,7 @@ fn a_message_recalls_what_it_names_and_not_what_the_chat_already_holds() {
         None,
         "",
         None,
+        now(),
     )
     .unwrap()
     .unwrap();
@@ -550,16 +567,17 @@ fn a_message_recalls_what_it_names_and_not_what_the_chat_already_holds() {
         "How is the Holdfast work going?",
         None,
         "We call the kelp project Holdfast.",
-        None
+        None,
+        now()
     )
     .unwrap()
     .is_none());
     // "ok" calls nothing up, and neither does a word too short to be a
     // message, even one that names something remembered.
-    assert!(per_turn(&w.dir, &p, "ok", None, "", None)
+    assert!(per_turn(&w.dir, &p, "ok", None, "", None, now())
         .unwrap()
         .is_none());
-    assert!(per_turn(&w.dir, &p, "Holdfast?", None, "", None)
+    assert!(per_turn(&w.dir, &p, "Holdfast?", None, "", None, now())
         .unwrap()
         .is_none());
 }
@@ -580,23 +598,29 @@ fn a_recalled_record_from_outside_arms_its_turn_and_off_is_off() {
         .unwrap();
     let p = w.persona("mara");
     assert!(
-        per_turn(&w.dir, &p, "Tell me about Holdfast", None, "", None)
+        per_turn(&w.dir, &p, "Tell me about Holdfast", None, "", None, now())
             .unwrap()
             .is_none()
     );
     m.approve(&f.uid).unwrap();
-    let b = per_turn(&w.dir, &p, "Tell me about Holdfast", None, "", None)
+    let b = per_turn(&w.dir, &p, "Tell me about Holdfast", None, "", None, now())
         .unwrap()
         .unwrap();
     assert!(b.untrusted && b.text.starts_with(UNTRUSTED_MEMORY_STEM));
 
     let mut off = p.clone();
     off.settings.memory.semantic = false;
-    assert!(
-        per_turn(&w.dir, &off, "Tell me about Holdfast", None, "", None)
-            .unwrap()
-            .is_none()
-    );
+    assert!(per_turn(
+        &w.dir,
+        &off,
+        "Tell me about Holdfast",
+        None,
+        "",
+        None,
+        now()
+    )
+    .unwrap()
+    .is_none());
 }
 
 #[test]
@@ -608,7 +632,8 @@ fn a_persona_with_no_memory_recalls_nothing_per_turn_and_creates_nothing() {
         "Tell me about Holdfast",
         None,
         "",
-        None
+        None,
+        now()
     )
     .unwrap()
     .is_none());
@@ -661,7 +686,7 @@ fn a_shared_store_that_will_not_read_costs_only_its_own_facts() {
         )
         .unwrap();
     std::fs::write(w.dir.join("shared.db"), "not a database").unwrap();
-    let r = chat_start(&w.store(), &w.persona("mara"), None).unwrap();
+    let r = chat_start(&w.store(), &w.persona("mara"), None, now()).unwrap();
     let t = r.block.unwrap().text;
     assert!(
         t.contains("I study kelp.") && t.contains("Has a cat."),
@@ -693,7 +718,8 @@ fn a_common_word_never_arms_a_turn_untrusted() {
         "Thanks, that is all for the day",
         None,
         "",
-        None
+        None,
+        now()
     )
     .unwrap()
     .is_none());
@@ -727,7 +753,8 @@ fn an_episode_shown_cut_short_at_chat_start_is_not_folded_again() {
         "How is the Holdfast grant?",
         None,
         &already,
-        None
+        None,
+        now()
     )
     .unwrap()
     .is_none());
@@ -770,19 +797,19 @@ fn said_late(chat: &str, text: &str) -> NewFact {
 }
 
 #[test]
-fn a_record_is_dated_by_the_owners_day_of_its_chat_not_the_night_it_was_written() {
+fn a_record_is_placed_by_the_owners_day_of_its_chat_not_the_night_it_was_written() {
     let w = World::new(&["mara"]);
     let m = w.memory("mara");
-    // 02:49 UTC on the 30th is 22:49 on the 29th in New York.
+    // 02:49 UTC on 1 October is 22:49 on 30 September in New York.
     m.add_fact(
         Table::User,
-        said_late("20260930T024959-1a2b3c4d", "Is repainting the porch."),
+        said_late("20261001T024959-1a2b3c4d", "Is repainting the porch."),
     )
     .unwrap();
     m.add_episode(NewEpisode {
         // A stretch past the first turn has no start of its own.
         source: Some(Source {
-            chat: "20260930T024959-1a2b3c4d".into(),
+            chat: "20261001T024959-1a2b3c4d".into(),
             from: 12,
             to: 20,
         }),
@@ -792,31 +819,118 @@ fn a_record_is_dated_by_the_owners_day_of_its_chat_not_the_night_it_was_written(
         ..NewEpisode::default()
     })
     .unwrap();
-    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
     let ny: chrono_tz::Tz = "America/New_York".parse().unwrap();
     let p = w.persona("mara");
 
-    let text = chat_start(&w.store(), &p, Some(ny))
+    let text = chat_start(&w.store(), &p, Some(ny), now())
         .unwrap()
         .block
         .unwrap()
         .text;
     assert!(
-        text.contains("- 2026-09-29 · Is repainting the porch."),
+        text.contains("- late September · Is repainting the porch."),
         "{text}"
     );
-    assert!(text.contains("- 2026-09-29 · ["), "the episode too: {text}");
-    assert!(!text.contains(&today), "never the write night: {text}");
+    assert!(
+        text.contains("- late September · ["),
+        "the episode too: {text}"
+    );
 
-    let utc = chat_start(&w.store(), &p, Some(chrono_tz::UTC))
+    let utc = chat_start(&w.store(), &p, Some(chrono_tz::UTC), now())
         .unwrap()
         .block
         .unwrap()
         .text;
     assert!(
-        utc.contains("- 2026-09-30 · Is repainting the porch."),
+        utc.contains("- early October · Is repainting the porch."),
         "{utc}"
     );
+
+    // The clock is the afternoon of 2 October: two of the owner's days on
+    // from a New York evening, one on from a UTC morning.
+    let turn = |tz| {
+        per_turn(
+            &w.dir,
+            &p,
+            "how is the porch coming along",
+            None,
+            "",
+            tz,
+            now(),
+        )
+        .unwrap()
+        .unwrap()
+        .text
+    };
+    assert!(
+        turn(Some(ny)).contains("- two days ago · "),
+        "{}",
+        turn(Some(ny))
+    );
+    assert!(
+        turn(Some(chrono_tz::UTC)).contains("- yesterday · "),
+        "{}",
+        turn(Some(chrono_tz::UTC))
+    );
+}
+
+#[test]
+fn no_remembered_line_is_named_by_its_date_and_both_blocks_say_how_to_bring_one_up() {
+    // The detector first, or the assertions below could pass on anything.
+    for dated in [
+        "- 2026-09-29 · Is repainting the porch.",
+        "back on 9/29",
+        "back on 9/29.",
+        "we talked on 9/29, and again later",
+        "the 29th",
+        "September 29",
+    ] {
+        assert!(names_a_date(dated), "`{dated}`");
+    }
+    for plain in [
+        "- late September · [1a2b3c4d] Talked.",
+        "- mid-June 2025 · x",
+        "- about two weeks ago · y",
+    ] {
+        assert!(!names_a_date(plain), "`{plain}`");
+    }
+
+    let w = World::new(&["mara"]);
+    let m = w.memory("mara");
+    m.add_fact(
+        Table::User,
+        said_late("20260914T150000-1a2b3c4d", "Is repainting the porch."),
+    )
+    .unwrap();
+    m.add_fact(
+        Table::Persona,
+        said_late(
+            "20260914T150000-1a2b3c4d",
+            "We call the porch job Holdfast.",
+        ),
+    )
+    .unwrap();
+    m.add_episode(NewEpisode {
+        source: Some(Source {
+            chat: "20260914T150000-1a2b3c4d".into(),
+            from: 0,
+            to: 8,
+        }),
+        summary: "Talked about the porch and the paint that would not dry.".into(),
+        origin: Origin::ModelClean,
+        model: "m".into(),
+        ..NewEpisode::default()
+    })
+    .unwrap();
+    let p = w.persona("mara");
+
+    let start = block(&w, &p).unwrap().text;
+    assert!(
+        start.contains("- mid-September · Is repainting the porch."),
+        "{start}"
+    );
+    assert!(!names_a_date(&start), "{start}");
+    assert!(start.contains(HOW_TO_BRING_UP), "{start}");
 
     let turn = per_turn(
         &w.dir,
@@ -824,12 +938,91 @@ fn a_record_is_dated_by_the_owners_day_of_its_chat_not_the_night_it_was_written(
         "how is the porch coming along",
         None,
         "",
-        Some(ny),
+        None,
+        now(),
     )
     .unwrap()
     .unwrap()
     .text;
-    assert!(turn.contains("2026-09-29"), "{turn}");
+    assert!(turn.contains("about three weeks ago"), "{turn}");
+    assert!(!names_a_date(&turn), "{turn}");
+    assert!(turn.contains(HOW_TO_BRING_UP), "{turn}");
+    // Still a note in the harness's voice, told apart by its stem and mark.
+    assert!(is_per_turn(&turn) && crate::agent::is_harness_voice(&turn));
+}
+
+#[test]
+fn how_long_ago_is_said_in_words_and_an_unreadable_stamp_is_said_to_be_unknown() {
+    let utc = Some(chrono_tz::UTC);
+    let on = |day: &str| format!("{day}T09:00:00Z");
+    for (day, said) in [
+        ("2026-10-02", "earlier today"),
+        // A day ahead of the clock is a skewed clock; further ahead is not a
+        // day anyone can place, and is said to be unknown rather than today.
+        ("2026-10-03", "earlier today"),
+        ("2026-10-05", "some time ago"),
+        ("2031-01-01", "some time ago"),
+        ("2026-10-01", "yesterday"),
+        ("2026-09-30", "two days ago"),
+        ("2026-09-29", "several days ago"),
+        ("2026-09-27", "several days ago"),
+        ("2026-09-26", "about a week ago"),
+        ("2026-09-22", "about a week ago"),
+        ("2026-09-21", "about two weeks ago"),
+        ("2026-09-15", "about two weeks ago"),
+        ("2026-09-14", "about three weeks ago"),
+        ("2026-09-08", "about three weeks ago"),
+        ("2026-09-07", "around a month ago"),
+        ("2026-08-18", "around a month ago"),
+        ("2026-08-17", "about two months ago"),
+        ("2026-07-02", "about three months ago"),
+        ("2025-11-01", "about eleven months ago"),
+        ("2025-10-02", "about a year ago"),
+        ("2025-04-05", "about a year ago"),
+        ("2025-04-04", "over a year ago"),
+        ("2019-01-01", "over a year ago"),
+    ] {
+        assert_eq!(ago(&on(day), utc, now()), said, "{day}");
+    }
+    assert_eq!(ago("sometime in the autumn", utc, now()), "some time ago");
+
+    for (day, said) in [
+        ("2026-09-01", "early September"),
+        ("2026-09-10", "early September"),
+        ("2026-09-11", "mid-September"),
+        ("2026-09-20", "mid-September"),
+        ("2026-09-21", "late September"),
+        ("2026-02-28", "late February"),
+        // Last December, said bare: within ten months it can only be that one.
+        ("2025-12-31", "late December"),
+        ("2025-12-06", "early December"),
+        // A day past the window, the year is named.
+        ("2025-12-05", "early December 2025"),
+        ("2019-06-15", "mid-June 2019"),
+        // A day ahead of the clock is skew; further ahead is not a month to
+        // leave bare.
+        ("2026-10-03", "early October"),
+        ("2026-10-20", "mid-October 2026"),
+        ("2027-03-03", "early March 2027"),
+    ] {
+        assert_eq!(part_of_month(&on(day), utc, now()), said, "{day}");
+    }
+    // The same calendar year is not the test: written in December, a line
+    // from January is eleven months back, and a chat still alive in February
+    // would read a bare "early January" as the one just gone.
+    let december: chrono::DateTime<chrono::Utc> = "2026-12-20T15:00:00Z".parse().unwrap();
+    assert_eq!(
+        part_of_month(&on("2026-01-05"), utc, december),
+        "early January 2026"
+    );
+    assert_eq!(
+        part_of_month(&on("2026-03-05"), utc, december),
+        "early March"
+    );
+    assert_eq!(
+        part_of_month("2026-09-30 sometime", utc, now()),
+        "at some point"
+    );
 }
 
 #[test]
@@ -908,7 +1101,7 @@ fn a_fact_said_long_ago_but_written_tonight_does_not_crowd_out_a_newer_one() {
     }
     let facts = m.facts(Table::Persona, Filter::Recallable).unwrap();
     assert_eq!(facts[0].text, "Mara keeps a tide clock.", "{facts:?}");
-    let text = chat_start(&w.store(), &w.persona("mara"), Some(chrono_tz::UTC))
+    let text = chat_start(&w.store(), &w.persona("mara"), Some(chrono_tz::UTC), now())
         .unwrap()
         .block
         .unwrap()

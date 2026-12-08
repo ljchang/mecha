@@ -113,7 +113,8 @@ fn the_owner_can_approve_a_candidate_as_clean_and_recall_uses_the_clean_stem() {
 
     let personas = crate::persona::Store::load(&dir);
     let persona = personas.get("mara").unwrap();
-    let recalled = crate::persona::recall::chat_start(&personas, persona, None).unwrap();
+    let recalled =
+        crate::persona::recall::chat_start(&personas, persona, None, chrono::Utc::now()).unwrap();
     let block = recalled.block.unwrap();
     assert!(block.text.contains("field guide"), "{}", block.text);
     assert_eq!(
