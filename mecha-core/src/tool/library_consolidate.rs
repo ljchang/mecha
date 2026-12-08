@@ -27,10 +27,14 @@
 //! model meant, its rewrites do not reproduce, and it is not admitted; a
 //! call the reader sees inside a string costs a count and admits nothing.
 //!
-//! **A helper does not call a tool.** One that names a host function, or
-//! opens a file, is refused: a library function that reads is a decision
-//! of its own (§8), and until it is made a helper is a function of its
-//! arguments.
+//! **A helper may read, through the tools a program reads through**
+//! (ruled 2026-12-08, §8). A program's reach is read effects only, so a
+//! helper that calls one of those tools reaches nothing its caller could
+//! not, and replay answers its calls from the record as it answers the
+//! program's. What it reads through is kept on the function
+//! ([`Function::tools`]) so that a run without the tool is not offered it.
+//! A helper that names any other tool, or asks a model (`llm_query`,
+//! `llm_map`: replay cannot answer those), is refused.
 
 use super::{function_id, Function, Library, Name, Shown, Snapshot, Support};
 use crate::learning::Origin;
@@ -39,7 +43,7 @@ use async_trait::async_trait;
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const PROPOSE_SYSTEM: &str = "You refactor Python. You are shown programs an assistant wrote at different times to answer questions from files and other tool results. Write helper functions that several of them could call instead of repeating the same logic. Each helper is a plain top-level `def` that takes values and returns a value. It must not print, read a file, or call anything that is not a Python builtin, a standard-library function or another helper. Put an import inside the function that needs it. Give each a one-line docstring. Write at most 8, and only helpers at least two of the programs would use. Reply with one ```python block holding only the helpers.";
+pub const PROPOSE_SYSTEM: &str = "You refactor Python. You are shown programs an assistant wrote at different times to answer questions from files and other tool results. Write helper functions that several of them could call instead of repeating the same logic. Each helper is a plain top-level `def` that takes values and returns a value. It must not print or ask a model (llm_query, llm_map). It may read the way the programs do, by calling the same tool functions with keyword arguments or open(path); beyond those it calls only Python builtins, standard-library functions and other helpers. Put an import inside the function that needs it. Give each a one-line docstring. Write at most 8, and only helpers at least two of the programs would use. Reply with one ```python block holding only the helpers.";
 
 pub const REWRITE_SYSTEM: &str = "You refactor Python. You are given helper functions and one program. Rewrite the program to call the helpers wherever they fit, without changing anything it prints. The helpers are already defined when the program runs: do not copy, redefine or import them. If no helper fits, reply with the program unchanged. Reply with one ```python block holding the complete program.";
 
@@ -118,7 +122,8 @@ pub struct Helper {
 pub enum Refused {
     /// Fewer than [`BODY_FLOOR`] lines of code.
     Small,
-    /// It names something a function of its arguments does not.
+    /// It names something a helper may not: a way to print, to ask a
+    /// model or to run text, or a tool no program may call.
     Reaches(String),
     /// A function on offer already has the name, or the reply defined it
     /// twice.
@@ -229,11 +234,10 @@ pub fn defines(text: &str, name: &str) -> bool {
     .is_match(text)
 }
 
-/// What a helper may not name: the ways a program prints, reads or runs
-/// text, beside the host's own functions.
-const REACHES: [&str; 11] = [
+/// What a helper may not name: the ways a program prints, asks a model or
+/// runs text.
+const REACHES: [&str; 9] = [
     "print",
-    "open",
     "input",
     "exec",
     "eval",
@@ -242,27 +246,55 @@ const REACHES: [&str; 11] = [
     "llm_query",
     "llm_map",
     "__import__",
-    "listdir",
 ];
 
-/// Why `helper` is not tried, if it is not. `host` is every function the
-/// host gives a program; `taken` the names already on offer.
-pub fn refuse(
-    helper: &Helper,
-    host: &BTreeSet<String>,
-    taken: &BTreeSet<String>,
-) -> Option<Refused> {
+/// The tools a round knows of.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Host {
+    /// Every tool a session offered its model.
+    pub offered: BTreeSet<String>,
+    /// Those a program may call: read effects only.
+    pub reads: BTreeSet<String>,
+}
+
+/// The tools of `host.reads` that `source` reads through, by name or by the
+/// file idioms the host answers with them (`open`, `os` and `pathlib`). A
+/// name read as a word, so a variable called after a tool counts: that
+/// narrows where the function is offered and widens nothing.
+pub fn reads(source: &str, host: &Host) -> BTreeSet<String> {
+    let mut tools: BTreeSet<String> = host
+        .reads
+        .iter()
+        .filter(|name| word(name).is_match(source))
+        .cloned()
+        .collect();
+    let files = Regex::new(r"\b(open\s*\(|read_text\b)").expect("a fixed pattern");
+    let walks = Regex::new(r"\b(os\.|pathlib\b|Path\s*\(|glob\b|rglob\b|iterdir\b)")
+        .expect("a fixed pattern");
+    if files.is_match(source) {
+        tools.insert("fs_read".to_string());
+    }
+    if walks.is_match(source) {
+        tools.insert("fs_list".to_string());
+    }
+    tools
+}
+
+/// Why `helper` is not tried, if it is not. `taken` is the names already
+/// on offer. A tool no program may call is refused by name, and so is a
+/// file idiom where no session had the tool that answers it.
+pub fn refuse(helper: &Helper, host: &Host, taken: &BTreeSet<String>) -> Option<Refused> {
     if taken.contains(&helper.name) {
         return Some(Refused::NameTaken);
     }
-    for name in REACHES
-        .iter()
-        .copied()
-        .chain(host.iter().map(String::as_str))
-    {
+    let closed = host.offered.difference(&host.reads).map(String::as_str);
+    for name in REACHES.iter().copied().chain(closed) {
         if word(name).is_match(&helper.source) {
             return Some(Refused::Reaches(name.to_string()));
         }
+    }
+    if let Some(tool) = reads(&helper.source, host).difference(&host.reads).next() {
+        return Some(Refused::Reaches(tool.clone()));
     }
     for keyword in ["global", "nonlocal"] {
         if word(keyword).is_match(&helper.source) {
@@ -362,7 +394,7 @@ pub async fn round(
     library: &Library,
     model: &dyn Model,
     check: &dyn Check,
-    host: &BTreeSet<String>,
+    host: &Host,
     limits: &Limits,
 ) -> Result<Round> {
     let mut out = Round::default();
@@ -576,9 +608,14 @@ pub async fn round(
             .iter()
             .map(|c| ids[c].clone())
             .collect();
+        let tools: BTreeSet<String> = reaches(&helper.name)
+            .iter()
+            .flat_map(|name| reads(&known[name].0, host))
+            .collect();
         out.functions.push(
             Function::new(helper.source.clone(), called, &support, model.name())
-                .shown(shown_keys.iter().cloned()),
+                .shown(shown_keys.iter().cloned())
+                .reading(tools),
         );
         out.names.push(Name {
             function: id,

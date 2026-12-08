@@ -19,7 +19,7 @@ use mecha_core::quarantine::QuarantinedPass;
 use mecha_core::session::{Session, SessionKind};
 use mecha_core::tool::code::replay::{self, Stored, Verdict};
 use mecha_core::tool::library::consolidate::{self, Check, Limits, Model, Program};
-use mecha_core::tool::library::fold;
+use mecha_core::tool::library::{fold, Offer};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -121,7 +121,8 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
     };
     let memory = SessionMemory::open_for_recovery(&request)
         .context("the store the library is kept in could not be opened")?;
-    let library = fold(memory.library_kept()?);
+    let kept = memory.library_kept()?;
+    let library = fold(kept.clone());
     let interpreter = mecha_core::interpreter::for_runs(&cfg.sandbox, &home).await?;
 
     // The corpus: every admitted session's programs that ran, and that
@@ -139,8 +140,9 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
         programs: BTreeMap::new(),
         checked: Default::default(),
     };
-    let mut host: BTreeSet<String> = BTreeSet::new();
+    let mut host = consolidate::Host::default();
     let (mut seen, mut not_replayed) = (0usize, 0usize);
+    let mut offers: Vec<Offer> = Vec::new();
     for (meta, path) in listed {
         if !scan.admits(&meta) {
             continue;
@@ -148,14 +150,41 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
         let Ok(transcript) = std::fs::read_to_string(&path) else {
             continue;
         };
+        // What the session's runs carried of the library, the last run
+        // standing for the session as its offer record does.
+        let carried = Session::run_configs(&path)
+            .unwrap_or_default()
+            .into_iter()
+            .rev()
+            .find_map(|c| c.library);
+        let mut offer = carried.as_ref().map(|c| Offer {
+            session: meta.id.clone(),
+            snapshot: c.snapshot,
+            offered: c.offered.iter().cloned().collect(),
+            called: BTreeSet::new(),
+            judged: kept
+                .offers
+                .iter()
+                .rev()
+                .find(|o| o.session == meta.id)
+                .and_then(|o| o.judged),
+        });
         if !transcript.contains(r#""name":"code""#) {
+            offers.extend(offer);
             continue;
         }
+        // Its programs ran after the functions it carried; one that is
+        // gone leaves them unable to run again as they ran.
+        let prelude = match &carried {
+            Some(c) => c.prelude(&kept.functions),
+            None => Some(String::new()),
+        };
         let messages = Session::messages_ever(&transcript);
         let reads = mecha_core::tool::code::record::ever(&transcript, &meta.id);
         let tools = super::programs::offered(&path);
-        host.extend(tools.iter().cloned());
+        host.offered.extend(tools.iter().cloned());
         let reach = replay::reach(&reads, tools.iter().map(String::as_str));
+        host.reads.extend(reach.iter().cloned());
         // The session's last recorded taint stands for all of it: a program
         // written before outside content arrived is counted as untrusted
         // too, which costs text and never admits any.
@@ -166,10 +195,23 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
         );
         for stored in replay::stored(&messages, &reads) {
             seen += 1;
+            if let (Some(offer), Some(carried)) = (&mut offer, &carried) {
+                offer
+                    .called
+                    .extend(carried.called(&stored.source, &kept.functions));
+            }
             if stored.is_error {
                 continue;
             }
-            let own = replay::replay(&stored, &reach, interpreter.clone()).await;
+            let Some(prelude) = &prelude else {
+                not_replayed += 1;
+                continue;
+            };
+            let ran = Stored {
+                source: format!("{prelude}{}", stored.source),
+                ..stored.clone()
+            };
+            let own = replay::replay(&ran, &reach, interpreter.clone()).await;
             if own.verdict != Verdict::Reproduced || own.unrecorded != 0 {
                 not_replayed += 1;
                 continue;
@@ -189,6 +231,7 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
                 },
             );
         }
+        offers.extend(offer);
     }
     let clean = corpus.iter().filter(|p| p.origin == Origin::Clean).count();
     let sessions: BTreeSet<&str> = corpus.iter().map(|p| p.session.as_str()).collect();
@@ -225,7 +268,14 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
     };
     let round = consolidate::round(&corpus, &library, &asked, &check, &host, &limits).await?;
 
+    // The offers, counted from the transcripts: what each session carried
+    // and which of it its programs called. Kept only where the store does
+    // not already say the same.
+    offers.retain(|offer| !kept.offers.contains(offer));
     if !options.dry_run {
+        for offer in &offers {
+            memory.retain_library_offer(offer)?;
+        }
         for shown in &round.shown {
             memory.retain_shown(shown)?;
         }
@@ -264,10 +314,11 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
                 "tried": r.tried.iter().map(|h| serde_json::json!({"name": h.name, "source": h.source})).collect::<Vec<_>>(),
                 "unsupported": r.unsupported,
                 "admitted": round.functions.iter().zip(&round.names).map(|(f, n)| serde_json::json!({
-                    "id": f.id, "name": n.name, "gloss": n.gloss, "source": f.source,
+                    "id": f.id, "name": n.name, "gloss": n.gloss, "source": f.source, "tools": f.tools,
                     "support": round.supports.iter().filter(|s| s.function == f.id).count(),
                 })).collect::<Vec<_>>(),
                 "snapshot": round.snapshot,
+                "offers": offers.len(),
                 "kept": !options.dry_run,
             }))?
         );
@@ -294,8 +345,20 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
             .filter(|s| s.function == function.id)
             .collect();
         let sessions: BTreeSet<&str> = supports.iter().map(|s| s.session.as_str()).collect();
+        let reads = match function.tools.is_empty() {
+            true => String::new(),
+            false => format!(
+                ", reads through {}",
+                function
+                    .tools
+                    .iter()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(" and ")
+            ),
+        };
         println!(
-            "  admitted: {} ({} programs, {} sessions): {}",
+            "  admitted: {} ({} programs, {} sessions{reads}): {}",
             name.name,
             supports.len(),
             sessions.len(),
@@ -304,6 +367,13 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
     }
     for name in &r.unsupported {
         println!("  not admitted: {name} (too few programs or sessions, or none clean)");
+    }
+    if !offers.is_empty() {
+        println!(
+            "{} sessions' offers of the library counted{}",
+            offers.len(),
+            if options.dry_run { " (not kept)" } else { "" }
+        );
     }
     match (&round.snapshot, options.dry_run) {
         (Some(s), false) => println!("snapshot {} written: {} functions", s.n, s.functions.len()),

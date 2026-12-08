@@ -293,6 +293,7 @@ pub async fn replay(
         interpreter,
         limits: HostLimits::default(),
         pool: BytePool::process(),
+        offering: None,
     };
 
     let (tx, mut rx) = mpsc::unbounded_channel();

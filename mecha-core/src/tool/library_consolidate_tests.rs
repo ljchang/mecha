@@ -78,8 +78,13 @@ fn program(session: &str, call: &str, origin: Origin, says: &str) -> Program {
     }
 }
 
-fn host() -> BTreeSet<String> {
-    ["fs_read".to_string(), "mail_search".to_string()].into()
+/// Three tools offered, two of them reads.
+fn host() -> Host {
+    let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
+    Host {
+        offered: names(&["fs_read", "mail_search", "mail_send"]),
+        reads: names(&["fs_read", "mail_search"]),
+    }
 }
 
 #[test]
@@ -117,13 +122,30 @@ fn a_helper_that_is_small_reaches_out_or_takes_a_name_is_not_tried() {
         refused("def total(d):\n    \"\"\"Sum.\"\"\"\n    # the whole of it\n    return sum(d.values())"),
         Some(Refused::Small)
     );
+    // A helper may read as a program reads, and through nothing else.
+    let read = "def read(path):\n    with open(path) as f:\n        return f.read()";
+    assert_eq!(refused(read), None);
     assert_eq!(
-        refused("def read(path):\n    with open(path) as f:\n        return f.read()"),
-        Some(Refused::Reaches("open".into()))
+        refused("def find(q):\n    hits = mail_search(query=q)\n    return hits"),
+        None
     );
     assert_eq!(
-        refused("def find(q):\n    hits = mail_search(q)\n    return hits"),
-        Some(Refused::Reaches("mail_search".into()))
+        refused("def tell(to, q):\n    hits = mail_search(query=q)\n    return mail_send(to=to, body=hits)"),
+        Some(Refused::Reaches("mail_send".into()))
+    );
+    assert_eq!(
+        refused(
+            "def judge(text):\n    said = llm_query('Is it kind?', text, 'bool')\n    return said"
+        ),
+        Some(Refused::Reaches("llm_query".into()))
+    );
+    // Where no session had the file read, `open` has nothing to answer it.
+    let mut mail_only = host();
+    mail_only.reads.remove("fs_read");
+    mail_only.offered.remove("fs_read");
+    assert_eq!(
+        refuse(&helper(read), &mail_only, &none),
+        Some(Refused::Reaches("fs_read".into()))
     );
     assert_eq!(
         refused("def bump(n):\n    global count\n    count += n\n    return count"),
@@ -138,6 +160,50 @@ fn a_helper_that_is_small_reaches_out_or_takes_a_name_is_not_tried() {
         refuse(&helper(SPANS), &host(), &["spans".to_string()].into()),
         Some(Refused::NameTaken)
     );
+}
+
+#[test]
+fn what_a_helper_reads_through_is_read_from_its_text() {
+    let tools = |source: &str| reads(source, &host()).into_iter().collect::<Vec<_>>();
+    assert!(tools(SPANS).is_empty());
+    assert_eq!(tools("def a(p):\n    return fs_read(path=p)"), ["fs_read"]);
+    assert_eq!(tools("def a(p):\n    return open(p).read()"), ["fs_read"]);
+    assert_eq!(
+        tools("def a(root):\n    import os\n    return [open(n).read() for n in os.listdir(root)]"),
+        ["fs_list", "fs_read"]
+    );
+    assert_eq!(
+        tools("def a(q):\n    return mail_search(query=q).count('x')"),
+        ["mail_search"]
+    );
+    // Its own words are not a tool's: `reopen` and `fs_reader` name nothing.
+    assert!(tools("def a(t):\n    fs_reader = reopen(t)\n    return fs_reader").is_empty());
+}
+
+/// A helper that reads is admitted as any other is, and says what it reads
+/// through; so does a helper that only calls it.
+#[tokio::test]
+async fn a_helper_that_reads_is_admitted_with_the_tools_it_needs() {
+    const READS: &str = "def spans(path, mark):\n    \"\"\"Where mark occurs in a file.\"\"\"\n    text = fs_read(path=path)\n    found = [at for at in range(len(text)) if text.startswith(mark, at)]\n    return found";
+    let corpus = vec![
+        program("s1", "c1", Origin::Clean, "# pair"),
+        program("s2", "c1", Origin::Clean, "# pair"),
+    ];
+    let model = Scripted::proposing(&[READS, PAIR]);
+    let round = round_again(&corpus, &Library::default(), &model).await;
+    assert_eq!(round.report.admitted, ["spans", "pair"]);
+    let read: BTreeSet<String> = ["fs_read".to_string()].into();
+    assert_eq!(round.functions[0].tools, read);
+    assert_eq!(round.functions[1].tools, read);
+    // And a pure one carries none, so its record is as it was.
+    let kept = serde_json::to_string(&Function::new(
+        SPANS,
+        BTreeSet::new(),
+        &round.supports[0],
+        "m",
+    ))
+    .unwrap();
+    assert!(!kept.contains("tools"));
 }
 
 #[test]

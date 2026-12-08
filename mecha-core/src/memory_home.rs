@@ -156,6 +156,23 @@ mod open {
         })
     }
 
+    /// The code library the home store holds, as runs are offered it. A
+    /// home with no store, or a store with no snapshot, offers nothing; a
+    /// store that is there and cannot be opened is an error for the caller
+    /// to say, because it may hold a library the run then goes without.
+    pub fn library(home: &Path) -> Result<Option<crate::tool::library::Offering>> {
+        match super::store(home) {
+            Store::Absent => Ok(None),
+            Store::Whole => {
+                let memory = SessionMemory::open_for_recovery(&request(home)?)?;
+                Ok(crate::tool::library::fold(memory.library_kept()?).offering())
+            }
+            Store::Partial | Store::Unreadable => {
+                anyhow::bail!("the memory store is there and cannot be opened")
+            }
+        }
+    }
+
     /// Forget a session in the home store: its records and the
     /// authority's files for it. A home with no store holds nothing; a
     /// store that is there and cannot be opened is an error, never an
@@ -235,7 +252,7 @@ mod open {
 }
 
 #[cfg(feature = "memory-prototype")]
-pub use open::{forget_session, initialize, request};
+pub use open::{forget_session, initialize, library, request};
 
 #[cfg(test)]
 mod tests {

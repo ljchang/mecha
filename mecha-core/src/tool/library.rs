@@ -110,6 +110,11 @@ pub struct Function {
     /// proposer that read the supplying program alone.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub shown: BTreeSet<String>,
+    /// The host tools it reads through, its callees' among them: a run is
+    /// offered it only where it has every one. Read from the text, which
+    /// the id already covers.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub tools: BTreeSet<String>,
 }
 
 impl Function {
@@ -129,7 +134,14 @@ impl Function {
             call: support.call.clone(),
             proposer: proposer.into(),
             shown: BTreeSet::new(),
+            tools: BTreeSet::new(),
         }
+    }
+
+    /// The same definition, reading through `tools`.
+    pub fn reading(mut self, tools: BTreeSet<String>) -> Self {
+        self.tools = tools;
+        self
     }
 
     /// The same definition, written after reading `shown` as well.
@@ -368,6 +380,169 @@ impl Library {
             .iter()
             .filter(|e| live.contains(e.function.id.as_str()))
             .collect()
+    }
+}
+
+/// One function as a run is offered it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Offered {
+    pub id: String,
+    pub name: String,
+    /// Its `def` line without the `def` and the colon.
+    pub signature: String,
+    pub gloss: String,
+    pub source: String,
+    pub calls: BTreeSet<String>,
+    pub tools: BTreeSet<String>,
+}
+
+/// What a run's programs may call beside the host's functions: a
+/// snapshot's functions, defined ahead of every program.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Offering {
+    pub snapshot: u64,
+    /// By name, so the text a run carries is the same from run to run.
+    pub functions: Vec<Offered>,
+}
+
+/// What a run record says of the library it carried
+/// (`RunConfig::library`): enough to define the same functions again for a
+/// replay, and to count the offer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Carried {
+    pub snapshot: u64,
+    pub offered: Vec<String>,
+}
+
+impl Offering {
+    /// The part of it a run with these tools is offered: a function is
+    /// left out when the run lacks a tool it reads through, when a name
+    /// the run already gives a meaning is `taken`, or when a function it
+    /// calls was left out. `None` when nothing is left.
+    pub fn admitted(
+        &self,
+        has: impl Fn(&str) -> bool,
+        taken: impl Fn(&str) -> bool,
+    ) -> Option<Offering> {
+        let mut functions: Vec<Offered> = self
+            .functions
+            .iter()
+            .filter(|f| f.tools.iter().all(|t| has(t)) && !taken(&f.name))
+            .cloned()
+            .collect();
+        loop {
+            let live: BTreeSet<String> = functions.iter().map(|f| f.id.clone()).collect();
+            let before = functions.len();
+            functions.retain(|f| f.calls.iter().all(|c| live.contains(c)));
+            if functions.len() == before {
+                break;
+            }
+        }
+        (!functions.is_empty()).then_some(Offering {
+            snapshot: self.snapshot,
+            functions,
+        })
+    }
+
+    /// The definitions, as the text that runs ahead of a program.
+    pub fn prelude(&self) -> String {
+        let mut text = String::new();
+        for function in &self.functions {
+            text.push_str(function.source.trim_end());
+            text.push_str("\n\n");
+        }
+        text
+    }
+
+    /// A line a function, for the model: what it is called with and what
+    /// it is for.
+    pub fn listing(&self) -> String {
+        self.functions
+            .iter()
+            .map(|f| match f.gloss.is_empty() {
+                true => format!("  {}\n", f.signature),
+                false => format!("  {}: {}\n", f.signature, f.gloss),
+            })
+            .collect()
+    }
+
+    pub fn carried(&self) -> Carried {
+        Carried {
+            snapshot: self.snapshot,
+            offered: self.functions.iter().map(|f| f.id.clone()).collect(),
+        }
+    }
+}
+
+impl Carried {
+    /// The offered functions `program` calls by name, read as text.
+    pub fn called(&self, program: &str, kept: &[Function]) -> BTreeSet<String> {
+        kept.iter()
+            .filter(|f| self.offered.contains(&f.id))
+            .filter(|f| {
+                consolidate::helpers(&f.source)
+                    .iter()
+                    .any(|h| consolidate::calls(program, &h.name))
+            })
+            .map(|f| f.id.clone())
+            .collect()
+    }
+
+    /// The definitions a run carried, from the functions still kept, in
+    /// the order the run had them. `None` when one is gone: its programs
+    /// cannot be run again as they ran.
+    pub fn prelude(&self, kept: &[Function]) -> Option<String> {
+        let mut found: Vec<Offered> = Vec::new();
+        for id in &self.offered {
+            found.push(offered(kept.iter().find(|f| f.id == *id)?, None)?);
+        }
+        found.sort_by(|a, b| a.name.cmp(&b.name));
+        Some(
+            Offering {
+                snapshot: self.snapshot,
+                functions: found,
+            }
+            .prelude(),
+        )
+    }
+}
+
+/// A function as it is offered. `None` when its text holds no `def`.
+fn offered(function: &Function, name: Option<&Name>) -> Option<Offered> {
+    let helper = consolidate::helpers(&function.source).into_iter().next()?;
+    let first = function.source.lines().next()?.trim();
+    let signature = first
+        .strip_prefix("def ")
+        .unwrap_or(first)
+        .trim_end_matches(':')
+        .trim()
+        .to_string();
+    Some(Offered {
+        id: function.id.clone(),
+        name: helper.name,
+        signature,
+        gloss: name.map(|n| n.gloss.clone()).unwrap_or_default(),
+        source: function.source.clone(),
+        calls: function.calls.clone(),
+        tools: function.tools.clone(),
+    })
+}
+
+impl Library {
+    /// Everything on offer, before a run's own tools narrow it
+    /// ([`Offering::admitted`]). `None` when no snapshot was ever written.
+    pub fn offering(&self) -> Option<Offering> {
+        let snapshot = self.snapshot.as_ref()?.n;
+        let mut functions: Vec<Offered> = self
+            .on_offer()
+            .into_iter()
+            .filter_map(|e| offered(&e.function, e.name.as_ref()))
+            .collect();
+        functions.sort_by(|a, b| a.name.cmp(&b.name));
+        Some(Offering {
+            snapshot,
+            functions,
+        })
     }
 }
 

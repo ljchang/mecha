@@ -1641,6 +1641,8 @@ mod tests {
             ("system_read", opts.no_system_read),
             // Programs over tool results: a scorecard says so when it has them.
             ("the code tool", opts.no_code_tool),
+            // The functions this machine's sessions left: not the model's.
+            ("the code library", opts.no_code_library),
             // Off by default, but a machine's own config.toml could still
             // turn it on — a scorecard must not depend on that either.
             ("step escalation", opts.no_step_escalation),
@@ -1997,11 +1999,12 @@ mod tests {
                 Lever::PastAppraisals,
                 Lever::SuccessExamples,
                 Lever::SystemRead,
-                Lever::CodeTool
+                Lever::CodeTool,
+                Lever::CodeLibrary
             ],
             "messaging, step escalation, goal guidance, the brief's delivery, past \
              appraisals, success examples, system_read and code (their feature switches) \
-             ship off"
+             ship off, and the code library with code"
         );
     }
 

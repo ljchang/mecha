@@ -598,6 +598,9 @@ pub struct CodeTool {
     limits: HostLimits,
     pool: Arc<BytePool>,
     description: String,
+    /// The library functions defined ahead of every program
+    /// ([`CodeTool::offering`]).
+    offering: Option<super::library::Offering>,
 }
 
 impl CodeTool {
@@ -627,7 +630,36 @@ impl CodeTool {
             limits: HostLimits::default(),
             pool: BytePool::process(),
             description,
+            offering: None,
         }
+    }
+
+    /// Offer `library`'s functions to this tool's programs: those whose
+    /// tools are all admitted here and whose names neither a host function
+    /// nor an admitted tool has. They are named in the description and
+    /// defined ahead of each program. The description is part of the
+    /// cached prefix, so it changes only when the library's snapshot or
+    /// the run's tools do.
+    pub fn offering(mut self, library: &super::library::Offering) -> Self {
+        let admission = &self.admission;
+        self.offering = library.admitted(
+            |tool| admission.contains(tool),
+            |name| HOST_FUNCTIONS.contains(&name) || admission.contains(name),
+        );
+        self.description = describe(&self.admission);
+        if let Some(offering) = &self.offering {
+            self.description.push_str(
+                "These functions, written from earlier programs, are already defined in every \
+                 program. Call them where they fit, and do not define or import them:\n",
+            );
+            self.description.push_str(&offering.listing());
+        }
+        self
+    }
+
+    /// What this tool's programs are offered, if anything.
+    pub fn offered(&self) -> Option<&super::library::Offering> {
+        self.offering.as_ref()
     }
 
     pub fn with_limits(mut self, limits: HostLimits) -> Self {
@@ -683,9 +715,17 @@ impl CodeTool {
         let mut state = Run::new(self.limits, Arc::clone(&self.pool))
             .reaching(reach)
             .listing(self.admission.listings().map(str::to_string));
+        // The library's definitions run first, in the same program: a
+        // function of theirs reaches what the program reaches and no more.
+        let prelude = self.offering.as_ref().map(|o| o.prelude());
+        let ahead = prelude.as_ref().map_or(0, |p| p.lines().count());
+        let whole = match &prelude {
+            Some(prelude) => format!("{prelude}{program}"),
+            None => program.to_string(),
+        };
         let (mut program, mut step) = match self
             .interpreter
-            .start_with(program, &externals, files, cancel.clone())
+            .start_with(&whole, &externals, files, cancel.clone())
             .await
         {
             Ok(started) => started,
@@ -727,6 +767,10 @@ impl CodeTool {
                 }
             };
         };
+        let mut finished = finished;
+        if let (End::Raised(raised), true) = (&mut finished.end, ahead > 0) {
+            raised.traceback = relined(&raised.traceback, ahead);
+        }
         let stats = state.stats(Some(&finished.end));
         let mut names: Vec<&str> = HOST_FUNCTIONS.to_vec();
         names.extend(state.reach.iter().map(String::as_str));
@@ -2257,6 +2301,27 @@ fn shadowed<'n>(program: &str, names: &[&'n str]) -> Vec<&'n str> {
         })
     };
     names.iter().copied().filter(|n| assigned(n)).collect()
+}
+
+/// `traceback` with its line numbers counted from the model's own first
+/// line: `ahead` lines of library definitions ran before it. A frame inside
+/// a library function says so in place of a number the model cannot look up.
+fn relined(traceback: &str, ahead: usize) -> String {
+    let frame = regex::Regex::new(r"^(\s*File .*?, line )(\d+)(.*)$").expect("a fixed pattern");
+    let mut out: Vec<String> = Vec::new();
+    for line in traceback.lines() {
+        let Some(found) = frame.captures(line) else {
+            out.push(line.to_string());
+            continue;
+        };
+        let at: usize = found[2].parse().unwrap_or(0);
+        out.push(if at > ahead {
+            format!("{}{}{}", &found[1], at - ahead, &found[3])
+        } else {
+            format!("{}{at} of the library's functions{}", &found[1], &found[3])
+        });
+    }
+    out.join("\n")
 }
 
 /// A traceback no longer than about `room` bytes: the first line, a count

@@ -898,6 +898,27 @@ pub struct RunConfig {
         deserialize_with = "lenient_driven"
     )]
     pub driven: Option<crate::driven::Forced>,
+    /// The code library's functions `code` carried: the snapshot and the
+    /// ids, which is what defines them again for a replay and what an offer
+    /// is counted from. `None` on a run that carried none, and on a record
+    /// this build cannot read.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_library"
+    )]
+    pub library: Option<crate::tool::library::Carried>,
+}
+
+/// Wire-format rule, as for `experiment`.
+fn lenient_library<'de, D>(
+    d: D,
+) -> std::result::Result<Option<crate::tool::library::Carried>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let v = Option::<serde_json::Value>::deserialize(d)?;
+    Ok(v.and_then(|v| serde_json::from_value(v).ok()))
 }
 
 /// Wire-format rule, as for `experiment`.
@@ -989,6 +1010,7 @@ impl Default for RunConfig {
             features_on: None,
             experiment: None,
             driven: None,
+            library: None,
             rules_hash: None,
             rule_ids: Vec::new(),
             rules_skipped: Vec::new(),
@@ -1128,6 +1150,7 @@ impl RunConfig {
             // Set by the one front-end that forces it (`mecha run`), as
             // `mismatch_case` is: the agent cannot answer for it.
             driven: None,
+            library: agent.library_carried().cloned(),
             // A block rendered past a skipped file is not a measurement of
             // the rule set: unknown, never the hash of what was left.
             rules_hash: known.map(|r| r.hash.clone()),
