@@ -174,7 +174,7 @@ Measured on the GB10 only, not on a Mac:
 | id | files | tiers | ctx × slots | draft |
 |---|---|---|---|---|
 | `inkling-2-mini` (2026-11-22) | unsloth's `Mainline_Support` UD-Q4_K_XL + BF16 projector, one revision | 32, 64, 128 | 73728 × 1 at 32, 98304 × 1 at 64, 245760 × 1 at 128 | none |
-| `qwen4-35b-a3b` (2026-12-05) | unsloth's UD-Q4_K_XL in two parts + BF16 projector + Q8_0 MTP draft, one revision | 128 | 393216 × 1 | MTP, 2 tokens |
+| `qwen4-35b-a3b` (2026-12-05) | unsloth's UD-Q4_K_XL in two parts + BF16 projector, one revision; Q8_0 MTP draft at its own (2026-12-07) | 128 | 393216 × 1 | MTP, 2 tokens |
 
 **Inkling 2 Mini** needs engine b12611 or newer: that is the first release
 with the `inkling2_loop` fix (llama.cpp #32704; without it the output is
@@ -210,6 +210,20 @@ needles were measured to 360k, and it has never run on a 64 GB machine or
 on Metal. Against
 the production model on the same build, it scored 32/32 needles at 60k and
 16/16 tool calls, and passed the vision check. Decode was 20–30% slower.
+
+Its draft is the one pin at another revision. On 2026-12-07 Qwen re-released
+the MTP head alone, the main weights unchanged, and unsloth's revision of that
+day re-uploads every part 1 for the head built into it, which the separate
+draft makes unused. So only the draft moved, to `252c8a4e`, and
+`start-router.sh` reads it from that pinned revision rather than from the
+weights' snapshot or the newest one: a draft is measured beside the weights it
+runs with. Against the previous draft beside these weights on the GB10
+(b13034; two drafted tokens, temperature 1.0, 24 paired prompts and seeds),
+decode was 3.4% faster (22 of 24 pairs) and 8.4% on the uncensored graft (24
+of 24), with code gaining most and prose and chat least; needles, tool calls
+and vision were unchanged. Unsloth's published 1.34× to 1.63× was measured
+greedy, where a draft's top guess is the token far more often, and three
+drafted tokens still lost to two here.
 
 No uncensored Qwen4 is in the catalog. As of 2026-12-06, neither HauhauCS
 nor huihui-ai, the two authors the catalog takes uncensored builds from, has

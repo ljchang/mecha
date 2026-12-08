@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Qwen4-35B-A3B's MTP draft is Qwen's re-release of 2026-12-07** (unsloth
+  `252c8a4e`; the main weights are unchanged, so they stay at `85a51187`). On
+  the GB10 it decodes 3.4% faster than the old draft beside the same weights,
+  and 8.4% faster on the uncensored graft, at the same two drafted tokens;
+  needles, tool calls and vision are unchanged. `start-router.sh` now reads the
+  draft from its own pinned revision instead of from the weights' snapshot, so
+  an existing install needs one 2 GB fetch before the preset comes back: `hf
+  download unsloth/Qwen4-35B-A3B-GGUF MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf
+  --revision 252c8a4e6592fd0e6e9a603f0230eb55eddcbe5c` (the skip warning
+  prints it).
 - **A chat's auto setting now accepts what is proposed after the conversation
   has read outside content.** It used to accept a follow-up or a scheduled
   job only from a conversation that had read nothing from outside, which
