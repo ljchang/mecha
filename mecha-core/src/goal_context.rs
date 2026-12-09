@@ -395,6 +395,12 @@ impl DecisionBinding {
     /// not `earlier`'s (the previous decision's): it is the same for most
     /// of a session, so it is recorded where it changes and a replay
     /// carries it forward ([`DecisionBinding::with_system_from`]).
+    ///
+    /// The recording bound is on the record, not on the request: the
+    /// request is only digested here, so its size costs the record nothing.
+    /// Bounding the request refused every later turn of an ordinary chat
+    /// once its attached pictures passed 8 MiB, with nothing that large to
+    /// record (2026-12-08).
     #[allow(clippy::too_many_arguments)]
     pub fn compact(
         ordinal: u64,
@@ -407,10 +413,6 @@ impl DecisionBinding {
         earlier: Option<&Self>,
     ) -> Result<Self> {
         let bytes = serde_json::to_vec(messages)?;
-        ensure!(
-            bytes.len() + system.map_or(0, str::len) <= MAX_REQUEST_BYTES,
-            "goal context request exceeds 8 MiB recording bound"
-        );
         let heads = history_heads(conversation_messages)?;
         let last = conversation_messages.len().saturating_sub(1);
         let mut binding = Self {
@@ -440,6 +442,10 @@ impl DecisionBinding {
             }),
         };
         binding.request_digest = binding.computed_request_digest()?;
+        ensure!(
+            serde_json::to_vec(&binding)?.len() <= MAX_REQUEST_BYTES,
+            "goal context recorded boundary exceeds 8 MiB"
+        );
         Ok(binding)
     }
     pub fn is_compact(&self) -> bool {
@@ -1230,6 +1236,39 @@ mod tests {
         let wire = serde_json::to_value(&version).unwrap();
         assert!(wire.get("earlier").is_none(), "{wire}");
         assert!(!version.owner_prompt_block().contains("most recent"));
+    }
+
+    /// A compact binding records digests, so a request past the recording
+    /// bound is recorded at a digest's size, where a full binding, which
+    /// copies it, is still refused. Five pictures of about 1.5 MiB each,
+    /// attached to a chat, came to more than 8 MiB of request and refused
+    /// every later turn (2026-12-08).
+    #[test]
+    fn a_compact_binding_records_a_request_past_the_bound_by_its_digests() {
+        let picture = vec![0x89u8; 1536 * 1024];
+        let mut sent = vec![];
+        for n in 0..5 {
+            let mut turn = Message::user(format!("picture {n}"));
+            turn.content.push(crate::message::Block::image(
+                "image/png",
+                &picture,
+                Some(format!("inbox/picture-{n}.png")),
+            ));
+            sent.push(turn);
+            sent.push(Message::assistant(vec![crate::message::Block::text(
+                format!("seen {n}"),
+            )]));
+        }
+        sent.push(Message::user("and now?"));
+        assert!(serde_json::to_vec(&sent).unwrap().len() > MAX_REQUEST_BYTES);
+
+        let binding =
+            DecisionBinding::compact(1, 1, &sent, Some("system"), true, 0, &sent, None).unwrap();
+        binding.validate().unwrap();
+        binding.verify_messages(&sent).unwrap();
+        assert!(serde_json::to_vec(&binding).unwrap().len() < 4096);
+
+        assert!(DecisionBinding::new(1, 1, &sent, Some("system".into()), true, 0).is_err());
     }
 
     /// A compact binding is the same size whatever the conversation's
