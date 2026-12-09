@@ -162,7 +162,7 @@ fn a_helper_that_is_small_reaches_out_or_takes_a_name_is_not_tried() {
     );
     // A name every program already has, from Python or from the host,
     // would be rebound under code that did not know it was taken.
-    for name in ["sum", "open", "len", "grep"] {
+    for name in ["sum", "open", "len", "grep", "RuntimeError"] {
         assert_eq!(
             refused(&format!(
                 "def {name}(rows, key):\n    total = rows.count(key)\n    return total"

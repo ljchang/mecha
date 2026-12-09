@@ -244,7 +244,7 @@ pub const HOST_FUNCTIONS: [&str; 13] = [
 /// Python's own names a program may be relying on. A library function is
 /// defined ahead of every program a run writes, so one under any of these
 /// would rebind the name for code written without knowing it was taken.
-pub const BUILTIN_NAMES: [&str; 72] = [
+pub const BUILTIN_NAMES: [&str; 100] = [
     "abs",
     "aiter",
     "all",
@@ -317,6 +317,35 @@ pub const BUILTIN_NAMES: [&str; 72] = [
     "zip",
     "exit",
     "quit",
+    // The exceptions a program names in `except` and `raise`.
+    "ArithmeticError",
+    "AssertionError",
+    "AttributeError",
+    "BaseException",
+    "Exception",
+    "FileNotFoundError",
+    "ImportError",
+    "IndexError",
+    "IsADirectoryError",
+    "KeyError",
+    "KeyboardInterrupt",
+    "LookupError",
+    "MemoryError",
+    "ModuleNotFoundError",
+    "NameError",
+    "NotADirectoryError",
+    "NotImplementedError",
+    "OSError",
+    "OverflowError",
+    "PermissionError",
+    "RecursionError",
+    "RuntimeError",
+    "StopIteration",
+    "SyntaxError",
+    "TimeoutError",
+    "TypeError",
+    "ValueError",
+    "ZeroDivisionError",
 ];
 
 /// Whether every program already gives `name` a meaning: a host function

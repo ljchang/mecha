@@ -480,9 +480,11 @@ impl Carried {
         kept.iter()
             .filter(|f| self.offered.contains(&f.id))
             .filter(|f| {
-                consolidate::helpers(&f.source)
-                    .iter()
-                    .any(|h| consolidate::calls(program, &h.name))
+                // A program that gives the name its own meaning ran its own
+                // function, not the library's.
+                consolidate::helpers(&f.source).iter().any(|h| {
+                    consolidate::calls(program, &h.name) && !consolidate::defines(program, &h.name)
+                })
             })
             .map(|f| f.id.clone())
             .collect()
@@ -854,6 +856,24 @@ mod tests {
         let mut none = kept(vec![]);
         none.snapshots.clear();
         assert!(fold(none).on_offer().is_empty());
+    }
+
+    #[test]
+    fn a_program_that_defines_the_name_itself_did_not_call_the_function() {
+        let source = "def tally(rows):\n    n = len(rows)\n    return n";
+        let (_, function) = admitted("s1", source, &[]);
+        let carried = Carried {
+            snapshot: 1,
+            offered: vec![function.id.clone()],
+        };
+        let kept = [function.clone()];
+        assert_eq!(
+            carried.called("print(tally([1, 2]))", &kept),
+            [function.id.clone()].into()
+        );
+        let own = "def tally(rows):\n    return 0\nprint(tally([1]))";
+        assert!(carried.called(own, &kept).is_empty());
+        assert!(carried.called("print(len([1]))", &kept).is_empty());
     }
 
     #[test]
