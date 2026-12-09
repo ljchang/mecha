@@ -173,15 +173,16 @@ mod open {
         }
     }
 
-    /// Every library function the home store keeps, for running a recorded
-    /// program again after the functions its run carried. A home with no
+    /// Every library function the home store keeps and `library::fold`
+    /// lets through, for running a recorded program again after the
+    /// functions its run carried. A home with no
     /// store keeps none; a store that cannot be opened is an error.
     pub fn library_functions(home: &Path) -> Result<Vec<crate::tool::library::Function>> {
         match super::store(home) {
             Store::Absent => Ok(Vec::new()),
             Store::Whole => {
                 let memory = SessionMemory::open_for_recovery(&request(home)?)?;
-                Ok(memory.library_kept()?.functions)
+                Ok(crate::tool::library::fold(memory.library_kept()?).functions())
             }
             Store::Partial | Store::Unreadable => {
                 anyhow::bail!("the memory store is there and cannot be opened")
