@@ -580,11 +580,126 @@ struct PinRecord {
 }
 
 /// Whom the panel's extraction may name: the library's approved
-/// characters, and the persona by its character and its own name.
-struct PanelNames {
-    library: PathBuf,
-    character: Option<String>,
-    persona: String,
+/// characters, and the persona by its character and its own name. The
+/// assistant's chat has neither: no `character` and no `persona`.
+pub(super) struct PanelNames {
+    pub(super) library: PathBuf,
+    pub(super) character: Option<String>,
+    pub(super) persona: Option<String>,
+}
+
+/// Words said about a picture, read into the typed change that draws them
+/// (IMAGE-DESIGN.md §5.3 step 1): the picture's record and the owner's words
+/// through a one-shot extraction on the chat's own model, then the call and
+/// the change it records. The persona chat's panel and Continue use it, and
+/// so does the assistant chat's Continue. `Err` says why nothing can be drawn.
+pub(super) async fn words_change(
+    cx: &mecha_core::agent::RunContext,
+    conversation: &mut mecha_core::agent::Conversation,
+    picture: &str,
+    words: &str,
+    provider: &dyn mecha_core::provider::Provider,
+    model: &str,
+    names: &PanelNames,
+) -> Result<(serde_json::Value, String), String> {
+    use mecha_core::persona::edit;
+    // The picture's record, found by its bytes as the tool finds it.
+    let record = match (&cx.tools.scene, cx.tools.resolve(picture)) {
+        (Some(slot), Ok(path)) => tokio::fs::read(&path)
+            .await
+            .ok()
+            .and_then(|bytes| slot.lookup(&bytes)),
+        _ => None,
+    };
+    // The extraction reads the record, so what it writes is no cleaner
+    // than the record: an untrusted one arms the conversation before
+    // the dispatch stamps the fields it sets (IMAGE-DESIGN.md §5.3
+    // step 2; review of #595: a re-wording would launder it).
+    if record
+        .as_ref()
+        .is_some_and(|r| r.origin() == mecha_core::scene::Origin::Untrusted)
+    {
+        conversation.taint.untrusted = true;
+    }
+    let persona = names
+        .character
+        .as_deref()
+        .map(|c| mecha_core::picture::shown(&mecha_core::scene::Who::Library(c.into())));
+    // Read once: the styles offered here, and who is known below.
+    let lib = mecha_core::imagelib::Library::load(&names.library).0;
+    let styles = mecha_core::imagelib::style_names(&lib);
+    let owner = lib
+        .owner()
+        .map(|k| mecha_core::picture::shown(&mecha_core::scene::Who::Library(k)));
+    let request = edit::extraction_request(
+        model,
+        record.as_ref(),
+        words,
+        persona.as_deref(),
+        &styles,
+        provider.structured_output(),
+    );
+    let response = match provider.complete(&request, None).await {
+        Ok(r) => r,
+        Err(e) => return Err(format!("the reader could not be reached ({e:#})")),
+    };
+    if response.stop_reason == mecha_core::message::StopReason::Refusal {
+        return Err("the reader refused".into());
+    }
+    let text = response.message.text();
+    if text.trim().is_empty() {
+        return Err("the reader's answer was empty".into());
+    }
+    let known = |who: &str| {
+        let key = who.trim().to_lowercase();
+        lib.get(mecha_core::imagelib::Kind::Character, &key)
+            .is_some_and(|e| e.status == mecha_core::imagelib::Status::Approved)
+            || names.character.as_deref() == Some(key.as_str())
+            || names
+                .persona
+                .as_deref()
+                .is_some_and(|p| p.to_lowercase() == key)
+            || record.as_ref().is_some_and(|r| {
+                r.people
+                    .iter()
+                    .any(|p| mecha_core::picture::shown(&p.who).to_lowercase() == key)
+            })
+    };
+    // The record's one person, when it holds exactly one.
+    let sole = record
+        .as_ref()
+        .filter(|r| r.people.len() == 1)
+        .map(|r| mecha_core::picture::shown(&r.people[0].who));
+    let looks = edit::Looks {
+        styles: &styles,
+        record: record.as_ref(),
+        library: Some(&lib),
+        persona: persona.as_deref(),
+        owner: owner.as_deref(),
+    };
+    match edit::read_extraction_for(&text, &known, sole.as_deref(), &looks) {
+        // A change the reader reads as none is the render a
+        // Regenerate makes (IMAGE-DESIGN.md §5.2), so it is
+        // spelled the same and its card is a version too
+        // (review of #616, pass 3).
+        Ok(extracted) => {
+            // The only person taken out by words that count two
+            // of them is a copy the record never held: another
+            // try (`Extracted::removes_a_copy`).
+            let call = if extracted.removes_a_copy(words, record.as_ref()) {
+                edit::redraw_call(picture)
+            } else {
+                extracted.call(picture)
+            };
+            let change = if call == edit::redraw_call(picture) {
+                edit::REDRAWN.to_string()
+            } else {
+                extracted.summary()
+            };
+            Ok((call, change))
+        }
+        Err(why) => Err(why),
+    }
 }
 
 /// Which turn a panel edit rides, for how its drawing may be stopped
@@ -653,97 +768,18 @@ async fn draw_panel_edit(
                     Ok(p) => p,
                     Err(why) => return fail(why.clone()),
                 };
-                // The picture's record, found by its bytes as the tool finds it.
-                let record = match (&cx.tools.scene, cx.tools.resolve(&edit.picture)) {
-                    (Some(slot), Ok(path)) => tokio::fs::read(&path)
-                        .await
-                        .ok()
-                        .and_then(|bytes| slot.lookup(&bytes)),
-                    _ => None,
-                };
-                // The extraction reads the record, so what it writes is no cleaner
-                // than the record: an untrusted one arms the conversation before
-                // the dispatch stamps the fields it sets (IMAGE-DESIGN.md §5.3
-                // step 2; review of #595: a re-wording would launder it).
-                if record
-                    .as_ref()
-                    .is_some_and(|r| r.origin() == mecha_core::scene::Origin::Untrusted)
-                {
-                    conversation.taint.untrusted = true;
-                }
-                let persona = names.character.as_deref().map(|c| {
-                    mecha_core::picture::shown(&mecha_core::scene::Who::Library(c.into()))
-                });
-                // Read once: the styles offered here, and who is known below.
-                let lib = mecha_core::imagelib::Library::load(&names.library).0;
-                let styles = mecha_core::imagelib::style_names(&lib);
-                let owner = lib
-                    .owner()
-                    .map(|k| mecha_core::picture::shown(&mecha_core::scene::Who::Library(k)));
-                let request = edit::extraction_request(
-                    model,
-                    record.as_ref(),
+                match words_change(
+                    cx,
+                    conversation,
+                    &edit.picture,
                     &edit.words,
-                    persona.as_deref(),
-                    &styles,
-                    provider.structured_output(),
-                );
-                let response = match provider.complete(&request, None).await {
-                    Ok(r) => r,
-                    Err(e) => return fail(format!("the reader could not be reached ({e:#})")),
-                };
-                if response.stop_reason == mecha_core::message::StopReason::Refusal {
-                    return fail("the reader refused".into());
-                }
-                let text = response.message.text();
-                if text.trim().is_empty() {
-                    return fail("the reader's answer was empty".into());
-                }
-                let known = |who: &str| {
-                    let key = who.trim().to_lowercase();
-                    lib.get(mecha_core::imagelib::Kind::Character, &key)
-                        .is_some_and(|e| e.status == mecha_core::imagelib::Status::Approved)
-                        || names.character.as_deref() == Some(key.as_str())
-                        || names.persona.to_lowercase() == key
-                        || record.as_ref().is_some_and(|r| {
-                            r.people
-                                .iter()
-                                .any(|p| mecha_core::picture::shown(&p.who).to_lowercase() == key)
-                        })
-                };
-                // The record's one person, when it holds exactly one.
-                let sole = record
-                    .as_ref()
-                    .filter(|r| r.people.len() == 1)
-                    .map(|r| mecha_core::picture::shown(&r.people[0].who));
-                let looks = edit::Looks {
-                    styles: &styles,
-                    record: record.as_ref(),
-                    library: Some(&lib),
-                    persona: persona.as_deref(),
-                    owner: owner.as_deref(),
-                };
-                match edit::read_extraction_for(&text, &known, sole.as_deref(), &looks) {
-                    // A change the reader reads as none is the render a
-                    // Regenerate makes (IMAGE-DESIGN.md §5.2), so it is
-                    // spelled the same and its card is a version too
-                    // (review of #616, pass 3).
-                    Ok(extracted) => {
-                        // The only person taken out by words that count two
-                        // of them is a copy the record never held: another
-                        // try (`Extracted::removes_a_copy`).
-                        let call = if extracted.removes_a_copy(&edit.words, record.as_ref()) {
-                            edit::redraw_call(&edit.picture)
-                        } else {
-                            extracted.call(&edit.picture)
-                        };
-                        let change = if call == edit::redraw_call(&edit.picture) {
-                            edit::REDRAWN.to_string()
-                        } else {
-                            extracted.summary()
-                        };
-                        (call, change)
-                    }
+                    provider.as_ref(),
+                    model,
+                    names,
+                )
+                .await
+                {
+                    Ok(drawn) => drawn,
                     Err(why) => return fail(why),
                 }
             }
@@ -798,7 +834,10 @@ async fn draw_panel_edit(
 /// stream as a refused call is: its fact reaches the transcript, but no
 /// `ToolCall` reaches the page, which would show the persona saying it
 /// wasn't drawn with no card saying why until a reload (review of #642).
-fn undrawn_card(events: &Option<tokio::sync::mpsc::UnboundedSender<AgentEvent>>, result: &str) {
+pub(super) fn undrawn_card(
+    events: &Option<tokio::sync::mpsc::UnboundedSender<AgentEvent>>,
+    result: &str,
+) {
     let Some(tx) = events else { return };
     let id = format!(
         "{}{}",
@@ -5309,7 +5348,7 @@ impl PersonaChats {
         let names = PanelNames {
             library: library.dir.clone(),
             character: pinned.settings.character.clone(),
-            persona: name.clone(),
+            persona: Some(name.clone()),
         };
         if anchored {
             ps.turns_since_anchor = 0;
@@ -5394,7 +5433,7 @@ impl PersonaChats {
                 panel: panel.is_some(),
                 spoken: spoken_turn,
                 notes,
-                persona: names.persona.clone(),
+                persona: name.clone(),
                 character: names.character.clone(),
                 library: names.library.clone(),
                 model: bound.model.clone(),
