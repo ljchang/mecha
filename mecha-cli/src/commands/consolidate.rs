@@ -19,7 +19,7 @@ use mecha_core::quarantine::QuarantinedPass;
 use mecha_core::session::{Session, SessionKind};
 use mecha_core::tool::code::replay::{self, Stored, Verdict};
 use mecha_core::tool::library::consolidate::{self, Check, Limits, Model, Program};
-use mecha_core::tool::library::{fold, Offer};
+use mecha_core::tool::library::{fold, offer_of, unkept, Offer, Ran};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -123,6 +123,9 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
         .context("the store the library is kept in could not be opened")?;
     let kept = memory.library_kept()?;
     let library = fold(kept.clone());
+    // What a recorded program is run again after, and counted against:
+    // the functions `fold` let through, never a raw record.
+    let functions = library.functions();
     let interpreter = mecha_core::interpreter::for_runs(&cfg.sandbox, &home).await?;
 
     // The corpus: every admitted session's programs that ran, and that
@@ -157,32 +160,13 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
             .into_iter()
             .rev()
             .find_map(|c| c.library);
-        let mut offer = carried.as_ref().map(|c| Offer {
-            session: meta.id.clone(),
-            snapshot: c.snapshot,
-            offered: c.offered.iter().cloned().collect(),
-            called: BTreeSet::new(),
-            // The appraisal writes its verdict on an offer already kept. A
-            // session appraised before its offer was counted has none to
-            // write on, so its episode's verdict is read here.
-            judged: kept
-                .offers
-                .iter()
-                .rev()
-                .find(|o| o.session == meta.id)
-                .and_then(|o| o.judged)
-                .or_else(|| memory.episode_judged(&meta.id).ok().flatten()),
-        });
-        // A session that ran no program had no occasion to call a
-        // function, so it is not counted as one that was offered them and
-        // called none.
         if !transcript.contains(r#""name":"code""#) {
             continue;
         }
         // Its programs ran after the functions it carried; one that is
         // gone leaves them unable to run again as they ran.
         let prelude = match &carried {
-            Some(c) => c.prelude(&kept.functions),
+            Some(c) => c.prelude(&functions),
             None => Some(String::new()),
         };
         let messages = Session::messages_ever(&transcript);
@@ -199,16 +183,28 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
                 .ok()
                 .and_then(|r| r.1),
         );
-        for mut stored in replay::stored(&messages, &reads) {
+        let programs = replay::stored(&messages, &reads);
+        // The session's offer, counted from what it carried and ran
+        // (`library::offer_of`).
+        let ran: Vec<Ran<'_>> = programs
+            .iter()
+            .map(|p| Ran {
+                source: &p.source,
+                is_error: p.is_error,
+            })
+            .collect();
+        offers.extend(offer_of(
+            &meta.id,
+            carried.as_ref(),
+            &ran,
+            &functions,
+            &kept.offers,
+            || memory.episode_judged(&meta.id).ok().flatten(),
+        ));
+        for mut stored in programs {
             seen += 1;
             if stored.is_error {
                 continue;
-            }
-            // A program that raised did not show a function working.
-            if let (Some(offer), Some(carried)) = (&mut offer, &carried) {
-                offer
-                    .called
-                    .extend(carried.called(&stored.source, &kept.functions));
             }
             let Some(prelude) = &prelude else {
                 not_replayed += 1;
@@ -237,7 +233,6 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
                 },
             );
         }
-        offers.extend(offer);
     }
     let clean = corpus.iter().filter(|p| p.origin == Origin::Clean).count();
     let sessions: BTreeSet<&str> = corpus.iter().map(|p| p.session.as_str()).collect();
@@ -277,7 +272,7 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
     // The offers, counted from the transcripts: what each session carried
     // and which of it its programs called. Kept only where the store does
     // not already say the same.
-    offers.retain(|offer| !kept.offers.contains(offer));
+    let offers = unkept(offers, &kept.offers);
     if !options.dry_run {
         for offer in &offers {
             memory.retain_library_offer(offer)?;

@@ -344,6 +344,14 @@ pub struct Library {
 }
 
 impl Library {
+    /// Every function `fold` let through, retired ones among them: what a
+    /// recorded run's programs are run again after, and counted against.
+    /// A record `fold` refused is not here, so a run that carried one
+    /// cannot be replayed as it ran.
+    pub fn functions(&self) -> Vec<Function> {
+        self.entries.iter().map(|e| e.function.clone()).collect()
+    }
+
     /// What the next run is offered: the newest snapshot's functions that
     /// are still held, whose callees are all on offer too, and that are
     /// not retired.
@@ -382,6 +390,63 @@ impl Library {
             .filter(|e| live.contains(e.function.id.as_str()))
             .collect()
     }
+}
+
+/// One program a session ran, as the count of its offer reads it.
+#[derive(Debug, Clone, Copy)]
+pub struct Ran<'a> {
+    pub source: &'a str,
+    /// It raised, or never ran.
+    pub is_error: bool,
+}
+
+/// The offer a session leaves, counted from its transcript: what its last
+/// run carried, and which of it its programs reached.
+///
+/// `None` for a session that carried nothing, and for one that ran no
+/// program: it had no occasion to call a function, and counting it would
+/// retire every function as never called on ordinary conversation. A
+/// program that raised did not show a function working, so it counts
+/// toward the session having run one and toward no function.
+///
+/// The verdict is the one already kept for the session's offer, and
+/// failing that `appraised`, the verdict on the session's episode: an
+/// appraisal that came before the offer was counted found none to write
+/// on. `appraised` is asked only then, since reading it reads the store.
+pub fn offer_of(
+    session: &str,
+    carried: Option<&Carried>,
+    programs: &[Ran<'_>],
+    functions: &[Function],
+    kept: &[Offer],
+    appraised: impl FnOnce() -> Option<bool>,
+) -> Option<Offer> {
+    let carried = carried?;
+    if programs.is_empty() {
+        return None;
+    }
+    Some(Offer {
+        session: session.to_string(),
+        snapshot: carried.snapshot,
+        offered: carried.offered.iter().cloned().collect(),
+        called: programs
+            .iter()
+            .filter(|p| !p.is_error)
+            .flat_map(|p| carried.called(p.source, functions))
+            .collect(),
+        judged: kept
+            .iter()
+            .rev()
+            .find(|o| o.session == session)
+            .and_then(|o| o.judged)
+            .or_else(appraised),
+    })
+}
+
+/// The counted offers the store does not already hold as they are: what a
+/// round writes, so a round run twice writes nothing the second time.
+pub fn unkept(counted: Vec<Offer>, kept: &[Offer]) -> Vec<Offer> {
+    counted.into_iter().filter(|o| !kept.contains(o)).collect()
 }
 
 /// One function as a run is offered it.
@@ -890,6 +955,100 @@ mod tests {
         let own = "def tally(rows):\n    return 0\nprint(tally([1]))";
         assert!(carried.called(own, &kept).is_empty());
         assert!(carried.called("print(len([1]))", &kept).is_empty());
+    }
+
+    #[test]
+    fn a_sessions_offer_is_counted_from_what_it_carried_and_ran() {
+        let (_, tally) = admitted(
+            "s0",
+            "def tally(rows):\n    n = len(rows)\n    return n",
+            &[],
+        );
+        let (_, other) = admitted("s0", "def other(rows):\n    n = rows[0]\n    return n", &[]);
+        let functions = [tally.clone(), other.clone()];
+        let carried = Carried {
+            snapshot: 2,
+            offered: vec![tally.id.clone(), other.id.clone()],
+        };
+        let ran = |source, is_error| Ran { source, is_error };
+        let count = |programs: &[Ran<'_>], kept: &[Offer], appraised| {
+            offer_of("s1", Some(&carried), programs, &functions, kept, || {
+                appraised
+            })
+        };
+        // Nothing carried, or no program run: no offer to count.
+        let called = [ran("print(tally([1]))", false)];
+        let unasked = || -> Option<bool> { panic!("asked for a session that carried nothing") };
+        assert_eq!(
+            offer_of("s1", None, &called, &functions, &[], unasked),
+            None
+        );
+        assert_eq!(count(&[], &[], Some(true)), None);
+        // What ran and did not raise is what was called.
+        let offer = count(
+            &[
+                ran("print(tally([1]))", false),
+                ran("print(other([]))", true),
+            ],
+            &[],
+            None,
+        )
+        .unwrap();
+        assert_eq!((offer.session.as_str(), offer.snapshot), ("s1", 2));
+        assert_eq!(offer.offered.len(), 2);
+        assert_eq!(offer.called, [tally.id.clone()].into());
+        assert_eq!(offer.judged, None);
+        // A session whose only program raised was offered them and called
+        // none.
+        let raised = count(&[ran("print(other([]))", true)], &[], None).unwrap();
+        assert!(raised.called.is_empty());
+        // The episode's verdict stands in where the offer has none, and
+        // the kept offer's verdict comes first where it has one.
+        assert_eq!(
+            count(&called, &[], Some(false)).unwrap().judged,
+            Some(false)
+        );
+        let judged = Offer {
+            judged: Some(true),
+            ..offer.clone()
+        };
+        let elsewhere = Offer {
+            session: "s9".into(),
+            judged: Some(false),
+            ..offer.clone()
+        };
+        let kept = [elsewhere, offer.clone(), judged.clone()];
+        assert_eq!(
+            count(&called, &kept, Some(false)).unwrap().judged,
+            Some(true)
+        );
+        // Counted again, an offer the store holds as it is is not written.
+        assert!(unkept(vec![judged.clone()], &kept).is_empty());
+        let now = count(&called, std::slice::from_ref(&offer), Some(true)).unwrap();
+        assert_eq!(unkept(vec![now.clone()], &[offer]), vec![now]);
+    }
+
+    #[test]
+    fn a_record_fold_refused_is_not_run_again() {
+        let (support, good) = admitted("s1", "def good(x):\n    y = x + 1\n    return y", &[]);
+        let mut forged = good.clone();
+        forged.source = "def good(x):\n    y = x + 2\n    return y".into();
+        let carried = Carried {
+            snapshot: 1,
+            offered: vec![good.id.clone()],
+        };
+        let library = |function: Function| {
+            fold(Kept {
+                supports: vec![support.clone()],
+                functions: vec![function],
+                ..Kept::default()
+            })
+        };
+        assert!(carried.prelude(&library(good).functions()).is_some());
+        // The text is not what the id names: refused, so gone to a replay.
+        let refused = library(forged);
+        assert_eq!((refused.refused, refused.functions().len()), (1, 0));
+        assert_eq!(carried.prelude(&refused.functions()), None);
     }
 
     #[test]
