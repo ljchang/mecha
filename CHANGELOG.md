@@ -73,6 +73,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Mail attachments can be fetched and downloaded, from Gmail and Outlook.**
+  Reading a thread now lists each message's files, numbered across the
+  thread. The new `mail_attachment_get` tool fetches one into the chat's
+  folder, under `attachments/`, and the web chat shows a **Download** link
+  on that call's row. The model can then read a PDF with `document_read`.
+  mecha writes the file, never the mail server, and never overwrites one.
+  It counts as a read, so it works in a read-only chat. Files over 25 MB,
+  logos shown inside a message, and OneDrive or SharePoint links are not
+  fetched. No account needs to sign in again.
 - **A code library is kept in the memory store, and `mecha sessions
   consolidate` builds it** (builds with memory only). A model reads the
   programs your sessions recorded and proposes helper functions; a helper

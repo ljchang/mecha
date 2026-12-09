@@ -127,7 +127,8 @@ account `campus`: run `mecha-mail auth campus --provider outlook`
 
 ## Resolution: the rule that shapes the surface
 
-Thirteen tools — `mail_search`, `mail_recent`, `mail_get_thread`, `mail_send`,
+Fourteen tools — `mail_search`, `mail_recent`, `mail_get_thread`,
+`mail_attachment_get`, `mail_send`,
 `mail_reply`, `mail_triage`, `calendar_list`, `calendar_list_events`, `calendar_freebusy`,
 `calendar_create_event`, `calendar_hold`, `calendar_update_event`,
 `calendar_delete_event` — and three resolution modes.
@@ -315,6 +316,44 @@ staging a draft that no release path knows how to execute.
 The point is not ceremony. It is that one queue holds everything outbound
 regardless of who wrote it, so there is a single place to look before
 anything leaves.
+
+## Attachments
+
+A thread read lists each message's files, numbered across the whole thread:
+
+```text
+Attachments (fetch one by its number with mail_attachment_get):
+  [4] Quotation_2025-07-11.pdf · application/pdf · 86 KB
+```
+
+`mail_attachment_get` with the thread and that number fetches the file. It
+lands as a new file in the chat's own folder, under `attachments/`. In the web
+chat, a **Download** link appears on the call's row. The model gets the path,
+size and type, never the bytes. To read what a PDF says, it opens the file
+with `document_read`, which marks the text as outside content.
+
+- **mecha writes the file, not the mail server.** The server hands the file
+  back over MCP, and mecha saves it inside the chat's folder. It never
+  overwrites anything: a second file with the same name gets a numbered
+  sibling. Only mecha's own mail server can have a file saved this way. Any
+  other server's files are still left out.
+- **The name is the sender's, tamed.** Characters outside letters, digits,
+  `.`, `_` and `-` become `_`, and a leading dot is dropped, so an attachment
+  named `../../.bashrc` lands as `attachments/bashrc`.
+- **25 MB at most**, Gmail's own limit on what a message carries. A larger
+  file is marked *too large to fetch here* in the listing.
+- **Not everything attached is a file.** Logos and pictures the message body
+  shows inline are left out. An attached email is fetched as a `.eml` file.
+  A OneDrive or SharePoint link is listed but cannot be fetched, because there
+  is no file in the message.
+- **It counts as a read.** Like a generated picture, it changes nothing in
+  your mailbox and only adds a new file to the chat's folder. So it works in a
+  read-only chat, and it never goes through the outbox. Its capabilities are
+  the same as reading the thread.
+
+On an Outlook account, the attachment list costs one more request per message
+that has attachments, and a failed list is noted beside the thread. Gmail's
+come with the thread itself.
 
 ## Capability labeling: reads are untrusted sources, not send sinks
 

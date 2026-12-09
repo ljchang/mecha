@@ -7,7 +7,9 @@ use base64::{engine::general_purpose::URL_SAFE, Engine};
 use serde_json::Value;
 
 use crate::http::send_with_retry;
-use crate::types::{authentication_results, first_header, Email, MailError};
+use crate::types::{
+    authentication_results, first_header, Attachment, AttachmentKind, Email, MailError,
+};
 
 #[derive(Clone)]
 pub struct GmailProvider {
@@ -69,6 +71,38 @@ impl GmailProvider {
             "https://gmail.googleapis.com/gmail/v1/users/me/messages/{message_id}?format=full"
         ))
         .await
+    }
+
+    /// One attachment's bytes, by the handle `attachments_of` gave it in a
+    /// read of the same message: an `attachmentId` through
+    /// `messages.attachments.get`, or `part:<partId>` for a part small
+    /// enough that Gmail sent its data inline with the message.
+    pub async fn attachment_bytes(
+        &self,
+        message_id: &str,
+        handle: &str,
+    ) -> Result<Vec<u8>, MailError> {
+        let data = if let Some(part_id) = handle.strip_prefix("part:") {
+            let message = self.get_message(&urlencode(message_id)).await?;
+            find_part(&message["payload"], part_id)
+                .and_then(|part| part["body"]["data"].as_str().map(str::to_string))
+                .ok_or_else(|| {
+                    MailError::ParseError(format!("message has no part {part_id} with data"))
+                })?
+        } else {
+            let json = self
+                .get_json(&format!(
+                    "https://gmail.googleapis.com/gmail/v1/users/me/messages/{}/attachments/{}",
+                    urlencode(message_id),
+                    urlencode(handle)
+                ))
+                .await?;
+            json["data"]
+                .as_str()
+                .ok_or_else(|| MailError::ParseError("attachment has no data".into()))?
+                .to_string()
+        };
+        decode_base64url(&data)
     }
 
     /// Fetch full messages for the given ids concurrently (bounded),
@@ -773,6 +807,7 @@ pub(crate) fn parse_gmail_message(header_read: HeaderRead, msg: &Value) -> Email
         is_read,
         is_starred,
         has_attachments,
+        attachments: attachments_of(&msg["payload"]),
         list_unsubscribe,
         auto_submitted: first_header(headers.map(Vec::as_slice), "auto-submitted"),
         precedence: first_header(headers.map(Vec::as_slice), "precedence"),
@@ -987,6 +1022,80 @@ fn attachment_presence(payload: &Value) -> Option<bool> {
         return None;
     }
     Some(false)
+}
+
+/// The files a message carries, in MIME-tree order: every part with a
+/// filename, except an image the HTML body embeds by `Content-ID` and does
+/// not also offer as an attachment — a signature logo, which Outlook calls
+/// `isInline` and leaves out the same way. Deterministic, so the same
+/// message read twice numbers its attachments the same.
+fn attachments_of(payload: &Value) -> Vec<Attachment> {
+    fn walk(part: &Value, out: &mut Vec<Attachment>) {
+        let name = part["filename"].as_str().unwrap_or_default();
+        if !name.is_empty() {
+            let mime = part["mimeType"]
+                .as_str()
+                .unwrap_or("application/octet-stream")
+                .to_ascii_lowercase();
+            let header = |wanted: &str| {
+                part["headers"].as_array().and_then(|hs| {
+                    hs.iter().find_map(|h| {
+                        h["name"]
+                            .as_str()
+                            .filter(|n| n.eq_ignore_ascii_case(wanted))
+                            .and(h["value"].as_str())
+                    })
+                })
+            };
+            let offered = header("content-disposition").is_some_and(|d| {
+                d.trim_start()
+                    .to_ascii_lowercase()
+                    .starts_with("attachment")
+            });
+            let embedded = mime.starts_with("image/") && header("content-id").is_some() && !offered;
+            if !embedded {
+                let handle = match part["body"]["attachmentId"].as_str() {
+                    Some(id) => id.to_string(),
+                    None => format!("part:{}", part["partId"].as_str().unwrap_or_default()),
+                };
+                out.push(Attachment {
+                    name: name.to_string(),
+                    kind: if mime == "message/rfc822" {
+                        AttachmentKind::Message
+                    } else {
+                        AttachmentKind::File
+                    },
+                    mime_type: mime,
+                    size: part["body"]["size"].as_u64(),
+                    handle,
+                });
+            }
+        }
+        for child in part["parts"].as_array().into_iter().flatten() {
+            walk(child, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(payload, &mut out);
+    out
+}
+
+/// The part with this `partId`, anywhere in the tree.
+fn find_part<'a>(part: &'a Value, part_id: &str) -> Option<&'a Value> {
+    if part["partId"].as_str() == Some(part_id) {
+        return Some(part);
+    }
+    part["parts"]
+        .as_array()?
+        .iter()
+        .find_map(|child| find_part(child, part_id))
+}
+
+/// Gmail's base64url, padded or not.
+fn decode_base64url(data: &str) -> Result<Vec<u8>, MailError> {
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(data.trim().trim_end_matches('='))
+        .map_err(|e| MailError::ParseError(format!("attachment data did not decode: {e}")))
 }
 
 fn check_has_attachments(payload: &Value) -> bool {
@@ -1719,5 +1828,83 @@ mod tests {
         );
         assert_eq!(request.headers()["Content-Length"], "0");
         assert!(request.body().is_none());
+    }
+}
+
+#[cfg(test)]
+mod attachment_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// A payload as Gmail's `format=full` returns one: a body, a PDF by
+    /// `attachmentId`, a signature logo the body embeds, a picture that is
+    /// both embedded and offered, a small file whose data rode inline, and
+    /// a forwarded message.
+    fn payload() -> Value {
+        json!({"partId": "", "mimeType": "multipart/mixed", "filename": "", "parts": [
+            {"partId": "0", "mimeType": "multipart/related", "filename": "", "parts": [
+                {"partId": "0.0", "mimeType": "text/html", "filename": "", "body": {"size": 10, "data": "PGI-"}},
+                {"partId": "0.1", "mimeType": "image/png", "filename": "logo.png",
+                 "headers": [{"name": "Content-ID", "value": "<logo>"},
+                             {"name": "Content-Disposition", "value": "inline; filename=logo.png"}],
+                 "body": {"size": 900, "attachmentId": "logo-id"}}]},
+            {"partId": "1", "mimeType": "application/PDF", "filename": "Quote (final).pdf",
+             "body": {"size": 188416, "attachmentId": "pdf-id"}},
+            {"partId": "2", "mimeType": "image/jpeg", "filename": "site.jpg",
+             "headers": [{"name": "content-id", "value": "<site>"},
+                         {"name": "content-disposition", "value": "attachment; filename=site.jpg"}],
+             "body": {"size": 4000, "attachmentId": "jpg-id"}},
+            {"partId": "3", "mimeType": "text/csv", "filename": "rows.csv",
+             "body": {"size": 5, "data": "YSxiLGM"}},
+            {"partId": "4", "mimeType": "message/rfc822", "filename": "Fwd.eml",
+             "body": {"size": 300, "attachmentId": "eml-id"}}]})
+    }
+
+    #[test]
+    fn a_message_lists_its_files_in_tree_order_and_leaves_out_an_embedded_logo() {
+        let listed = attachments_of(&payload());
+        let names: Vec<&str> = listed.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["Quote (final).pdf", "site.jpg", "rows.csv", "Fwd.eml"]
+        );
+        assert_eq!(listed[0].mime_type, "application/pdf");
+        assert_eq!(listed[0].size, Some(188416));
+        assert_eq!(listed[0].handle, "pdf-id");
+        assert_eq!(listed[2].handle, "part:3", "data inline in the message");
+        assert_eq!(listed[3].kind, AttachmentKind::Message);
+        assert_eq!(
+            attachments_of(&payload()),
+            listed,
+            "the same read numbers the same"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_attachment_is_fetched_by_id_or_from_its_part() {
+        let mut provider = GmailProvider::new("fixture-token".into());
+        provider.scripted_reads = Some(std::sync::Arc::new(std::sync::Mutex::new(
+            [
+                // Padded, as attachments.get returns it.
+                json!({"size": 4, "data": "JVBERg=="}),
+                json!({"id": "m1", "payload": payload()}),
+            ]
+            .into(),
+        )));
+        assert_eq!(
+            provider.attachment_bytes("m1", "pdf-id").await.unwrap(),
+            b"%PDF"
+        );
+        assert_eq!(
+            provider.attachment_bytes("m1", "part:3").await.unwrap(),
+            b"a,b,c"
+        );
+        let urls = provider.read_urls.lock().unwrap().clone();
+        assert!(
+            urls[0].ends_with("/messages/m1/attachments/pdf-id"),
+            "{}",
+            urls[0]
+        );
+        assert!(urls[1].contains("/messages/m1?format=full"), "{}", urls[1]);
     }
 }
