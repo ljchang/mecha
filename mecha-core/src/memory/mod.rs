@@ -11,11 +11,15 @@ pub mod evaluation;
 pub mod experience;
 pub mod fixture;
 mod forget;
+mod kept;
+pub use kept::{Kept, HIDDEN_FROM_RECALL};
 pub mod guard_coverage;
 pub mod host_capture;
 pub mod hybrid;
 pub mod interpretation;
 pub(crate) mod interpretation_reader;
+#[cfg(test)]
+mod kept_tests;
 mod model;
 pub(crate) mod ordinary_observation;
 pub use ordinary_observation::{

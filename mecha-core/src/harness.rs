@@ -232,6 +232,14 @@ pub enum Lever {
     /// a scorecard must not read files the fixture never held. An empty
     /// `[[grant]]` list leaves it on — a list's emptiness is not a switch.
     Grants,
+    /// `--no-code-library`, or no `code` tool, or a build without memory:
+    /// `code` is not offered the library's functions
+    /// (`tool::library`). A lever so `mecha eval` forces it off: which
+    /// functions this machine's sessions have left is not the model's, and
+    /// a scorecard must not grade programs that call them unless it says
+    /// so. A store with no library leaves it on — a store's emptiness is
+    /// not a switch.
+    CodeLibrary,
     /// `--no-code-tool`, or `[features] code` not on: the `code` tool is not
     /// registered (`CODE-MODE-DESIGN.md` §7). A lever so `mecha eval` forces
     /// it off: a scorecard must not grade a model with programs on unless
@@ -253,7 +261,7 @@ impl Lever {
     /// on review). The test `all_names_every_variant_serde_knows` closes
     /// it from the derive: serde's unknown-variant error lists every
     /// variant, and the test asserts this array covers that list.
-    pub const ALL: [Lever; 23] = [
+    pub const ALL: [Lever; 24] = [
         Lever::Mcp,
         Lever::LearnedRules,
         Lever::Hooks,
@@ -277,6 +285,7 @@ impl Lever {
         Lever::SystemRead,
         Lever::Grants,
         Lever::CodeTool,
+        Lever::CodeLibrary,
     ];
 
     pub fn parse(name: &str) -> Option<Lever> {
@@ -308,6 +317,7 @@ impl Lever {
             Lever::SystemRead => "system_read",
             Lever::Grants => "grants",
             Lever::CodeTool => "code_tool",
+            Lever::CodeLibrary => "code_library",
         }
     }
 
@@ -1747,7 +1757,8 @@ mod tests {
                 | Lever::SuccessExamples
                 | Lever::SystemRead
                 | Lever::Grants
-                | Lever::CodeTool => {}
+                | Lever::CodeTool
+                | Lever::CodeLibrary => {}
             }
         }
         let mut seen = std::collections::BTreeSet::new();

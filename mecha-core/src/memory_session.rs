@@ -4,6 +4,7 @@ mod authority;
 pub mod chat;
 mod inline_notes;
 pub mod learning;
+mod library;
 pub(crate) mod native_writer;
 mod recall;
 pub use recall::{
@@ -397,6 +398,7 @@ impl SessionMemory {
             offer.judged = Some(passed);
             self.retain_offer(&offer)?;
         }
+        self.appraise_library_offer(session, passed)?;
         let Some(mut outcome) = self
             .episode_records()?
             .0
@@ -408,6 +410,18 @@ impl SessionMemory {
         outcome.judged = Some(passed);
         self.retain_episodes(std::slice::from_ref(&outcome))?;
         Ok(true)
+    }
+    /// How the task run in `session` was judged, if its episode has been.
+    /// An offer counted after the appraisal reads its verdict here: the
+    /// appraisal found no offer to write it on.
+    pub fn episode_judged(&self, session: &str) -> Result<Option<bool>> {
+        Ok(self
+            .episode_records()?
+            .0
+            .into_iter()
+            .rev()
+            .find(|e| e.outcome() && e.session == session)
+            .and_then(|e| e.judged))
     }
     pub fn begin(
         &self,

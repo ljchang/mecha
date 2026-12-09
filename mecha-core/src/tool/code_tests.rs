@@ -4174,3 +4174,188 @@ async fn an_analyst_childs_reads_come_up_under_its_call_and_stop_at_its_shape() 
         started[0]
     );
 }
+
+fn offering_of(sources: &[(&str, &[&str])]) -> crate::tool::library::Offering {
+    use crate::learning::Origin;
+    use crate::tool::library::{fold, Function, Kept, Name, Snapshot, Support};
+    use std::collections::BTreeSet;
+    let mut kept = Kept::default();
+    for (source, tools) in sources {
+        let id = crate::tool::library::function_id(source, &BTreeSet::new());
+        let support = Support {
+            session: "s1".into(),
+            call: "c1".into(),
+            function: id.clone(),
+            origin: Origin::Clean,
+        };
+        kept.functions.push(
+            Function::new(*source, BTreeSet::new(), &support, "m")
+                .reading(tools.iter().map(|t| t.to_string()).collect()),
+        );
+        kept.names.push(Name {
+            function: id,
+            name: String::new(),
+            gloss: "What it is for.".into(),
+        });
+        kept.supports.push(support);
+    }
+    kept.snapshots.push(Snapshot {
+        n: 3,
+        functions: kept.functions.iter().map(|f| f.id.clone()).collect(),
+        previous: None,
+        cause: "a test".into(),
+    });
+    fold(kept).offering().unwrap()
+}
+
+const TWICE: &str = "def twice(text):\n    doubled = text + text\n    return doubled";
+const LOADED: &str = "def loaded(path):\n    text = fs_read(path=path)\n    return text.strip()";
+const MAILED: &str = "def mailed(q):\n    hits = mail_search(query=q)\n    return hits";
+const GREP: &str = "def grep(text):\n    found = text.upper()\n    return found";
+const SUM: &str = "def sum(rows, key):\n    total = len(rows) + len(key)\n    return total";
+const WALKED: &str = "def walked(d):\n    names = [n for n in fs_list(path=d)]\n    return names";
+
+/// A run is offered the functions its tools can serve, named in the
+/// description and recorded on the run; one that reads through a tool the
+/// run lacks, or is named like a host function or one of Python's own, is
+/// left out.
+#[test]
+fn code_is_offered_the_library_functions_its_tools_can_serve() {
+    let library = offering_of(&[
+        (TWICE, &[]),
+        (LOADED, &["fs_read"]),
+        (MAILED, &["mail_search"]),
+        (GREP, &[]),
+        (SUM, &[]),
+        (WALKED, &["fs_list"]),
+    ]);
+    let mut agent = agent_over(
+        registry_of(vec![Arc::new(crate::tool::builtin::FsRead)]),
+        Vec::new(),
+    );
+    agent.enable_code(Arc::new(NoInterpreter));
+    let before = agent
+        .registry()
+        .get(NAME)
+        .unwrap()
+        .description()
+        .to_string();
+    assert!(agent.library_carried().is_none());
+    agent.offer_library(library.clone());
+    let described = agent
+        .registry()
+        .get(NAME)
+        .unwrap()
+        .description()
+        .to_string();
+    assert!(described.starts_with(&before), "the description only grows");
+    let added = &described[before.len()..];
+    assert!(
+        added.starts_with("\n\nThese functions"),
+        "the listing starts its own paragraph: {added:?}"
+    );
+    assert!(
+        added.contains("  loaded(path): What it is for.\n"),
+        "{added}"
+    );
+    assert!(
+        added.contains("  twice(text): What it is for.\n"),
+        "{added}"
+    );
+    assert!(
+        !added.contains("mailed") && !added.contains("grep") && !added.contains("sum("),
+        "{added}"
+    );
+    let carried = agent.library_carried().unwrap().clone();
+    assert_eq!((carried.snapshot, carried.offered.len()), (3, 2));
+    // A read registered later widens what is offered, as it widens `code`.
+    agent
+        .registry_mut()
+        .insert(Arc::new(Fake::read("mail_search", "hits")));
+    assert_eq!(agent.library_carried().unwrap().offered.len(), 3);
+    // A tool that has `fs_list`'s name and answers with one string is not
+    // the tool a function walks names through.
+    agent
+        .registry_mut()
+        .insert(Arc::new(Fake::read("fs_list", "a\nb")));
+    assert_eq!(agent.library_carried().unwrap().offered.len(), 3);
+    // The run record says what was carried, and it defines them again.
+    let functions: Vec<crate::tool::library::Function> = Vec::new();
+    assert_eq!(carried.prelude(&functions), None);
+}
+
+#[test]
+fn a_traceback_counts_lines_from_the_models_own_program() {
+    let traceback = "Traceback (most recent call last):\n  File \"main.py\", line 9, in <module>\n    x = twice(1)\n  File \"main.py\", line 2, in twice\n    doubled = text + text\nTypeError: line 9 is not a frame";
+    assert_eq!(
+        relined(traceback, 4),
+        "Traceback (most recent call last):\n  File \"main.py\", line 5, in <module>\n    x = twice(1)\n  File \"main.py\", line 2 of the library's functions, in twice\n    doubled = text + text\nTypeError: line 9 is not a frame"
+    );
+}
+
+/// The functions are defined ahead of the program, in the same program: a
+/// reading one reads through the run's own tool, and an error in the
+/// model's lines is numbered as the model wrote them.
+#[cfg(feature = "monty")]
+#[tokio::test]
+async fn a_program_calls_the_library_functions_it_is_offered() {
+    let Some(interp) = monty().await else {
+        return;
+    };
+    let mut agent = agent_over(
+        registry_of(vec![Arc::new(crate::tool::builtin::FsRead)]),
+        Vec::new(),
+    );
+    agent.enable_code(interp);
+    agent.offer_library(offering_of(&[(TWICE, &[]), (LOADED, &["fs_read"])]));
+    let jail = agent.context().tools.workspace.clone();
+    std::fs::write(jail.join("note.md"), "  ab \n").unwrap();
+    let (d, _) = run(&agent, "print(twice(loaded('note.md')))").await;
+    assert!(!d.is_error, "{}", d.content);
+    assert!(unwrapped(&d.content).starts_with("abab"), "{}", d.content);
+    let (d, _) = run(&agent, "x = 1\nprint(twice(x) + 'a')").await;
+    assert!(d.is_error);
+    assert!(d.content.contains("line 2"), "{}", d.content);
+}
+
+/// A replay runs a recorded program after the definitions its run carried,
+/// and counts a traceback's lines as the run did: a program that raised
+/// under a library reproduces.
+#[cfg(feature = "monty")]
+#[tokio::test]
+async fn a_program_that_raised_under_a_library_replays_as_it_ran() {
+    use super::replay::{replay, Stored, Verdict};
+    let Some(interp) = monty().await else {
+        return;
+    };
+    let library = offering_of(&[(TWICE, &[]), (LOADED, &["fs_read"])]);
+    let mut agent = agent_over(
+        registry_of(vec![Arc::new(crate::tool::builtin::FsRead)]),
+        Vec::new(),
+    );
+    agent.enable_code(interp.clone());
+    agent.offer_library(library.clone());
+    let source = "x = 1\nprint(twice(x) + 'a')";
+    let (d, _) = run(&agent, source).await;
+    assert!(d.is_error && d.content.contains("line 2"), "{}", d.content);
+    let recorded = Stored {
+        call: "c1".into(),
+        source: source.into(),
+        prelude: library.prelude(),
+        printed: d.content.clone(),
+        is_error: true,
+        reads: Vec::new(),
+    };
+    let reach = ["fs_read".to_string()].into();
+    let again = replay(&recorded, &reach, interp.clone()).await;
+    assert_eq!(again.verdict, Verdict::Reproduced, "{}", again.printed);
+    // The definitions folded into the source number the lines from the
+    // library's first, which is not what the run recorded.
+    let folded = Stored {
+        source: format!("{}{source}", library.prelude()),
+        prelude: String::new(),
+        ..recorded
+    };
+    let again = replay(&folded, &reach, interp).await;
+    assert_eq!(again.verdict, Verdict::Diverged, "{}", again.printed);
+}

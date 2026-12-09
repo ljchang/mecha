@@ -2206,6 +2206,12 @@ impl Arm {
                 lever != Lever::CodeTool,
                 "`code_tool` cannot be forced on in an experiment: `[features] code` is the operator's switch, and a trial's home has no monty worker (CODE-MODE-DESIGN.md §7)"
             );
+            // The library is the operator's home store's, and a trial's
+            // home has none.
+            anyhow::ensure!(
+                lever != Lever::CodeLibrary,
+                "`code_library` cannot be forced on in an experiment: the library is kept in the operator's memory store, and a trial's home has none"
+            );
             on.push(lever);
         }
         Ok(Lever::ALL
@@ -2310,6 +2316,7 @@ fn config_switch(lever: Lever) -> Option<fn(&mut crate::config::Config, bool)> {
         | Lever::SystemRead
         | Lever::Grants
         | Lever::CodeTool
+        | Lever::CodeLibrary
         | Lever::ApprovalRules => None,
     }
 }
@@ -3749,6 +3756,7 @@ pub fn child_invocation(
             Lever::SystemRead => flags.push("--no-system-read".into()),
             Lever::Grants => flags.push("--no-grants".into()),
             Lever::CodeTool => flags.push("--no-code-tool".into()),
+            Lever::CodeLibrary => flags.push("--no-code-library".into()),
             Lever::ApprovalRules => unreachable!("refused at load"),
         }
     }

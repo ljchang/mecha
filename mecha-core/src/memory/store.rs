@@ -361,13 +361,16 @@ impl Memory {
             "invalid or foreign snapshot"
         );
         let mut statement = tx.prepare(
-            "WITH ranked AS (
+            &String::from(
+                "WITH ranked AS (
             SELECT r.*, row_number() OVER(PARTITION BY object_id ORDER BY seq DESC) n
             FROM revision r WHERE seq<=?1
-          ) SELECT id,object_id,seq,payload FROM ranked
-          WHERE n=1 AND lifecycle='active'
+          ) SELECT id,object_id,seq,payload FROM ranked r
+          WHERE n=1 AND lifecycle='active' AND {visible}
           AND (?2='' OR id IN (SELECT revision FROM memory_fts WHERE memory_fts MATCH ?2))
           ORDER BY seq DESC,id",
+            )
+            .replace("{visible}", super::kept::VISIBLE_TO_RECALL),
         )?;
         let rows = statement.query_map(params![query.known_at.sequence, expression], |r| {
             Ok((
@@ -431,10 +434,15 @@ impl Memory {
     }
 }
 
-pub(super) fn capture_in(
+pub(super) fn capture_in(conn: &Connection, instance: &str, input: Capture) -> Result<RevisionRef> {
+    capture_in_with(conn, instance, input, &[])
+}
+/// [`capture_in`], with the records this one was made from.
+pub(super) fn capture_in_with(
     conn: &Connection,
     instance: &str,
     mut input: Capture,
+    inputs: &[RevisionRef],
 ) -> Result<RevisionRef> {
     validate_text(&input.text)?;
     for value in [
@@ -478,7 +486,7 @@ pub(super) fn capture_in(
         }
         previous = Some(reference);
     }
-    let reference = append(conn, previous.as_ref(), &record, &scopes, &[], "active")?;
+    let reference = append(conn, previous.as_ref(), &record, &scopes, inputs, "active")?;
     conn.execute(
         "INSERT OR IGNORE INTO source_item VALUES (?1,?2)",
         params![digest, reference.object],

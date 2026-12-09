@@ -14153,6 +14153,50 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   the transcript, never an empty answer; a build without memory cannot
   open the store and names it in the residue. Before 2026-12-07 the walk
   did not ask the store at all and did not say so.
+- **The code library is kept in the home store and read by no one else**
+  (`tool::library`, `SessionMemory::library_kept`). Six kinds of evidence
+  record under connectors that begin `memory::HIDDEN_FROM_RECALL`, which
+  search and recall leave out in their SQL: a function reaches a run through
+  the library's reader and its replay check, never as recalled evidence,
+  which would hand code over as untrusted text and arm the interlock on
+  every run that carried it. A function's text is taken only from a support
+  whose session was clean (`retain_function` refuses otherwise, and
+  `library::fold` drops one that got in some other way). A function and a
+  name are keyed by the session that supplied them and carry the content
+  hash inside: a forget suppresses a source key for good, so a function
+  keyed by its hash alone could never be kept again from another session.
+  A function also depends on every program its proposer was shown
+  (`library::Shown`): a model that read a program may have carried any of
+  it into what it wrote.
+- **A run's `code` is offered the library, read once at the start**
+  (`memory_home::library`, `Agent::offer_library`, `CodeTool::offering`).
+  The newest snapshot's functions are named in `code`'s description and
+  defined ahead of every program, in the same program, so one reaches what
+  the program reaches and no more. A function is left out where the run
+  lacks a tool it reads through (`Function::tools`) or already gives its
+  name a meaning. The description is in the cached prefix: it changes when
+  a snapshot or the run's tools do, never per turn. The run record carries
+  what was offered (`RunConfig::library`), which is what defines the
+  functions again for a replay; the offer is counted from the transcript at
+  the next consolidation, and no run writes to the store for it. A store
+  that cannot be read is said on stderr and the run goes without: the
+  library is not a guard. `Lever::CodeLibrary` (`--no-code-library`) is the
+  off position, forced by `mecha eval`; a subagent's `code` is offered none.
+- **Consolidation asks a model and believes replay**
+  (`tool::library::consolidate::round`, `mecha sessions consolidate`). The
+  model proposes helpers from clean sessions' programs and rewrites each
+  stored program to call them; a rewrite counts only when `code::replay`
+  reproduces the original's result from the original's record, with no call
+  the record did not hold and the same calls left over. In the prototype
+  five of forty-nine rewrites changed the answer. A helper may read through the
+  tools a program reads through, since a program's reach is read effects
+  only and replay answers the helper's calls from the same record; what it
+  reads through is kept on it (`Function::tools`) so that a run without the
+  tool is not offered it. One that prints, asks a model (replay cannot
+  answer `llm_query`) or names any other tool is refused before anything
+  runs. The round reads Python as
+  text, with no parser; what it misreads does not reproduce and is not
+  admitted.
 - **Recall's taint is derived from what the store recorded, never asserted.**
   Everything recalled is private. A record is trusted only when a live
   capture says its bytes did not come from outside the harness

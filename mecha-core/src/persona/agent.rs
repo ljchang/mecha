@@ -417,6 +417,8 @@ pub fn levers_off(
             // Not personas (`CODE-MODE-DESIGN.md` §9): a persona keeps its own
             // boundary, and its registry admits no `code`.
             Lever::CodeTool => true,
+            // No `code`, so nothing to offer a library to.
+            Lever::CodeLibrary => true,
             Lever::StepEscalation => !cfg.step_escalation,
             Lever::StepChecks => !cfg.step_checks,
             Lever::GoalGuidance => !cfg.goal_guidance,

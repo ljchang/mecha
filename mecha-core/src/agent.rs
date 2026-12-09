@@ -2838,6 +2838,10 @@ pub struct Agent {
     /// ([`Agent::enable_code`]): kept so `code` can be built again over the
     /// registry each time it changes, and so stay built last.
     code: Option<Arc<dyn crate::interpreter::Interpreter>>,
+    /// The library `code` is offered, kept so each rebuild offers it again
+    /// ([`Agent::offer_library`]).
+    code_library: Option<crate::tool::library::Offering>,
+    library_carried: Option<crate::tool::library::Carried>,
     /// The `--tool-profile` a run's surface was narrowed by, with the outbox's
     /// routed names, asked of `code` again after every rebuild
     /// ([`Agent::narrow_code_by`]): a rebuild widens `code`'s union to what
@@ -2920,6 +2924,8 @@ impl Agent {
             prior_tails: PriorTails::Keep,
             prior_nudges: PriorNudges::Keep,
             code: None,
+            code_library: None,
+            library_carried: None,
             code_profile: None,
             goal_charter: None,
             dynamic_goals: false,
@@ -3344,13 +3350,35 @@ impl Agent {
             return;
         }
         let outbox = self.cx.outbox.clone();
-        let code = crate::tool::code::CodeTool::over(
+        let mut code = crate::tool::code::CodeTool::over(
             &self.registry,
             |n| outbox.as_ref().is_some_and(|o| o.routes(n)),
             interpreter,
         );
+        self.library_carried = None;
+        if let Some(library) = &self.code_library {
+            code = code.offering(library);
+            self.library_carried = code.offered().map(|o| o.carried());
+        }
         self.registry.insert(Arc::new(code));
         self.judge_code();
+    }
+
+    /// Offer the code library's functions to this agent's programs, now
+    /// and after every rebuild of `code`. What a run is in fact offered is
+    /// narrowed by its tools ([`Agent::library_carried`]). Nothing where
+    /// the agent serves no code mode.
+    pub fn offer_library(&mut self, library: crate::tool::library::Offering) {
+        self.code_library = Some(library);
+        self.build_code(false);
+    }
+
+    /// The library functions `code` carries as it stands, for the run
+    /// record. `None` where it carries none, or `code` is off the surface.
+    pub fn library_carried(&self) -> Option<&crate::tool::library::Carried> {
+        self.registry
+            .get(crate::tool::code::NAME)
+            .and(self.library_carried.as_ref())
     }
 
     /// The connection this agent talks over, for a caller that needs a

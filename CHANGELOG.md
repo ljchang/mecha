@@ -73,6 +73,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A code library is kept in the memory store, and `mecha sessions
+  consolidate` builds it** (builds with memory only). A model reads the
+  programs your sessions recorded and proposes helper functions; a helper
+  is kept only when programs rewritten to call it print, replayed from
+  their own records, what they printed before, for two programs in two
+  sessions. A helper may read files or
+  call the other read-only tools a program can, and the library records
+  which it needs. Text is taken only from sessions that held no outside content,
+  and forgetting a session removes every function it supplied or its
+  proposer read. `mecha memory-session library` shows the library and
+  `library-revert` goes back one step.
+- **`code` is offered the library's functions.** A run with memory and
+  code mode on reads the library at its start: the functions are named in
+  `code`'s description and already defined when a program runs. A function
+  that reads through a tool the run does not have is left out.
+  `--no-code-library` runs without them, and `mecha eval` always does. The
+  next `mecha sessions consolidate` counts which sessions were offered
+  functions and which they called, which is what retires one nobody uses.
 - **`mecha sessions programs` lists the `code` programs your sessions
   recorded (a row each for one session or a short list, counts beyond
   that, every row with `--json`), and `--replay` runs each again from its record.** A replayed

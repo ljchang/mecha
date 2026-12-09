@@ -200,6 +200,13 @@ pub struct GlobalOpts {
     #[arg(long, global = true)]
     pub no_code_tool: bool,
 
+    /// Don't offer `code` the library's functions: the ones earlier
+    /// sessions' programs left in the memory store. `mecha eval` forces it:
+    /// a scorecard does not grade a model with this machine's library unless
+    /// it says so.
+    #[arg(long, global = true)]
+    pub no_code_library: bool,
+
     /// Don't run configured [[hook]] commands.
     #[arg(long, global = true)]
     pub no_hooks: bool,

@@ -1091,9 +1091,30 @@ fn build(
     // From here the agent keeps `code` built last, over whatever the front
     // end inserts after `prepare` returns (`recall`, `ask_user`, the TUI's).
     // A profile that narrowed it away keeps it away.
+    #[cfg_attr(not(feature = "memory-prototype"), allow(unused_mut))]
+    let mut library_unread = false;
     if let Some(interpreter) = code {
         if agent.registry().get(mecha_core::tool::code::NAME).is_some() {
             agent.enable_code(interpreter);
+            // The library's functions, read once from the home store. A
+            // store that cannot be read is said and the run goes without:
+            // the library adds reach to nothing, so its absence loosens
+            // nothing.
+            #[cfg(feature = "memory-prototype")]
+            if !opts.no_code_library {
+                match mecha_core::work::mecha_home()
+                    .and_then(|home| mecha_core::memory_home::library(&home))
+                {
+                    Ok(Some(library)) => agent.offer_library(library),
+                    Ok(None) => {}
+                    Err(e) => {
+                        library_unread = true;
+                        eprintln!(
+                            "mecha: the code library could not be read, so `code` is offered none of its functions: {e:#}"
+                        );
+                    }
+                }
+            }
             // And held to the profile after each rebuild, not only this once.
             if let Some(profile) = opts.tool_profile {
                 agent.narrow_code_by(profile, cfg.outbox.tools.clone());
@@ -1142,7 +1163,14 @@ fn build(
         }
     }
 
-    let levers_off = levers_off(opts, &cfg);
+    // A library that could not be read was not on for this run, whatever
+    // the switches say: the record must not count the run with those that
+    // carried one.
+    let thrown = levers_off(opts, &cfg);
+    let levers_off: Vec<Lever> = Lever::ALL
+        .into_iter()
+        .filter(|l| thrown.contains(l) || (library_unread && *l == Lever::CodeLibrary))
+        .collect();
     Ok(Prepared {
         agent,
         provider_name,
@@ -1221,13 +1249,21 @@ pub fn levers_off(opts: &GlobalOpts, cfg: &Config) -> Vec<Lever> {
             // record must not say programs were on in a build that cannot run
             // them (review of #774). `[tools]` and `--tool` are `tools`' to
             // say, as `Lever::CodeTool`'s doc has it.
-            Lever::CodeTool => {
-                opts.no_code_tool
-                    || mecha_core::feature::unbuilt(mecha_core::feature::Feature::Code).is_some()
-                    || !mecha_core::feature::switched_on(cfg, mecha_core::feature::Feature::Code)
+            Lever::CodeTool => code_off(opts, cfg),
+            // The library is offered to `code` and read from the memory
+            // store, so it is off wherever either is.
+            Lever::CodeLibrary => {
+                opts.no_code_library || code_off(opts, cfg) || !cfg!(feature = "memory-prototype")
             }
         })
         .collect()
+}
+
+/// Whether `code` is off for the switch's sake ([`Lever::CodeTool`]).
+fn code_off(opts: &GlobalOpts, cfg: &mecha_core::config::Config) -> bool {
+    opts.no_code_tool
+        || mecha_core::feature::unbuilt(mecha_core::feature::Feature::Code).is_some()
+        || !mecha_core::feature::switched_on(cfg, mecha_core::feature::Feature::Code)
 }
 
 /// Throw one lever's switch on `opts`. The only place a [`Lever`] is mapped
@@ -1249,6 +1285,7 @@ pub fn switch_off(opts: &mut GlobalOpts, lever: Lever) {
         Lever::SystemRead => opts.no_system_read = true,
         Lever::Grants => opts.no_grants = true,
         Lever::CodeTool => opts.no_code_tool = true,
+        Lever::CodeLibrary => opts.no_code_library = true,
         Lever::StepEscalation => opts.no_step_escalation = true,
         Lever::StepChecks => opts.no_step_checks = true,
         Lever::GoalGuidance => opts.no_goal_guidance = true,

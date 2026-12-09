@@ -46,6 +46,7 @@ every trial runs with (see [`exp`](#exp)).
 | `--no-messages` | No inter-agent messaging: no `message_send` tool, and nothing from the mailbox is delivered into this run. |
 | `--no-fallback` | Never fall back to another provider. A transient failure that survives its retries fails the run. |
 | `--no-compact-tool` | Withhold the model's `compact` tool; automatic compaction remains available. |
+| `--no-code-library` | Don't offer `code` the functions earlier sessions' programs left in the memory store. `mecha eval` forces it. |
 | `--no-code-tool` | Withhold `code`, code mode's program tool, even with `[features] code` on. `mecha eval` forces it. |
 | `--no-step-escalation` | Disable quarantined checks of ambiguous completed plan steps. |
 | `--no-step-checks` | Do not execute declared plan checks. |
@@ -141,6 +142,8 @@ mecha memory-session init
 mecha memory-session retry RUN_ID
 mecha memory-session forget RUN_ID
 mecha memory-session forget-session SESSION_ID
+mecha memory-session library
+mecha memory-session library-revert
 mecha memory-session --request FILE init
 mecha memory-session --request FILE retry RUN_ID
 mecha memory-session --request FILE forget RUN_ID
@@ -154,7 +157,9 @@ read, and `mecha features` reads `memory` from those three files. Keep a copy
 of the key somewhere else: a store whose key is lost cannot be opened. `retry`
 admits an already sealed capture after current source checks, and `forget`
 withdraws an episode and purges dependent memory in
-the selected store. These commands print JSON and execute no provider or tool.
+the selected store. `library` shows the functions kept from earlier programs, with what each was
+checked against and how often it was offered and called; `library-revert`
+goes back to the set offered before the last change. A run with code mode on is offered the newest set at its start (`--no-code-library` runs without it). These commands print JSON and execute no provider or tool.
 They do not require the original task directory and do not discover other stores.
 See [the home store](/docs/features/memory#the-home-store-and-the-memory-switch)
 for the `memory` switch, and
@@ -632,6 +637,21 @@ answered from its own record and from nothing live, and is reported as
 reproduced, reproduced to the cut (the transcript kept only the head of a long
 result), diverged, or not replayable with the reason. `--show` prints the
 recorded and the replayed result of each program that diverged. No model is
+called.
+
+`sessions consolidate` runs one round of the code library's consolidation, in a
+build with memory. A model reads programs from sessions that held no outside
+content and proposes helper functions; each stored program is then rewritten to
+call them, and a rewrite counts only if, replayed from the program's own
+record, it prints what the original printed. A helper is kept when that holds
+for two programs in two sessions. A helper may read files or call the other
+read-only tools a program can, and the library records which tools it needs; one
+that prints, asks a model or names any other tool is not tried. `--dry-run` reports the round and keeps
+nothing; `--rewrites N` bounds how many programs the model is asked to rewrite
+(60); `--include-driven` and `--include-tests` widen the sessions read, as for
+`programs`. What is kept goes to the memory store, where
+`mecha memory-session library` shows it. A round also counts, from the
+transcripts, which sessions were offered library functions and which they
 called.
 
 ## `replay`
