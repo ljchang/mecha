@@ -5,10 +5,17 @@
 // every outside result wears (`picture.js` ENVELOPE), and held to the line
 // mecha-core writes there (`mcp::saved_files`): `saved: ` and a path under
 // `attachments/` whose name was tamed to `[A-Za-z0-9._-]`, never dot-led.
-// The harness puts that line above anything the server said, so a server
-// line imitating it is never the first. Only on this tool's row, and never
-// on a failed, blocked or running one. The file route jails the path again
-// and serves it as inert bytes with an attachment disposition.
+// Only on a row whose tool is named `mail_attachment_get`, and never on a
+// failed, blocked or running one.
+//
+// What the match proves, and what it does not: on mecha's own mail server
+// the harness writes that line above anything the server said, so a server
+// line imitating it is never the first. The name alone does not say which
+// server a row came from, so a third-party server's tool of the same name
+// could put its own `saved:` line first. What that buys it is a link to a
+// file already in this chat's folder: the file route jails the path again
+// and serves it as inert bytes with an attachment disposition — the trust
+// `clipOf` already gives a deferred row.
 import { ENVELOPE } from './picture.js';
 
 const SAVED = /^saved: (attachments\/[A-Za-z0-9_-][A-Za-z0-9._-]*)$/;

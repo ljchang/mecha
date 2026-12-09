@@ -4798,14 +4798,20 @@ sibling on a collision, never an overwrite). The rules that hold it up:
   declares `Workspace` has its files saved; for every other server a `blob`
   is still `[resource content omitted]`. An operator's `[[mcp]] effects` cannot
   say `workspace`, and annotations are never an input, so no third-party
-  server can make the harness write a file for it. Background calls never
-  save; they have no `ToolCtx`. `mecha_core_saves_the_file_this_server_hands_back`
+  server can make the harness write a file for it. **A saving tool is never a
+  background job**, whatever its `_meta` asks: the save is on the inline call
+  (`McpTool::call` checks `background` first), so a job taking it would return
+  the server's success with the file dropped. `list_tools` clears the opt-in
+  for a `Workspace` tool, the same shape as "a sender is never deferred". `mecha_core_saves_the_file_this_server_hands_back`
   reads `effect.rs` from this crate's tests, because a tool returning a file
   that core does not declare reads as a success with the file dropped.
 - **The harness's line is first.** Saved lines go above every part the
-  server sent, so the line the web chat reads for its download link
-  (`web/src/lib/attachment.js`, only on this tool's row) is never a server's
-  text placed above it.
+  server sent, so on mecha's own server the line the web chat reads for its
+  download link (`web/src/lib/attachment.js`) is never a server's text placed
+  above it. The page matches by tool name, which does not say which server a
+  row came from, so a third-party tool of the same name can produce a link.
+  That link only reaches a file already in the chat's folder, re-jailed and
+  served as inert bytes: the trust a deferred clip row already has.
 - **Fail closed, and say what landed.** A result marked an error saves
   nothing; bytes that do not decode, a file over 25 MB (Gmail's own limit, on
   both sides) or a folder that will not open make the result an error that
@@ -4827,7 +4833,10 @@ sibling on a collision, never an overwrite). The rules that hold it up:
   `Content-ID` (Graph's `isInline`), a signature logo, is left out. An attached
   email (`itemAttachment`, Gmail's `message/rfc822`) is fetched as `.eml`.
   A OneDrive or SharePoint link (`referenceAttachment`) is listed and refused
-  by name, since it has no bytes.
+  by name, since it has no bytes. A Graph type this build does not know, or a
+  listing with no `@odata.type` at all (which `$select` is not documented to
+  keep), is listed as a kind mecha cannot fetch rather than dropped. A message
+  with `hasAttachments` must not read as having none.
 - **Read-only, in the approval gate's sense.** It is `readOnlyHint` on the
   footing of a generated picture (the owner's ruling of 2026-09-25): it changes
   nothing in the mailbox and makes only a new file in the chat's own folder.

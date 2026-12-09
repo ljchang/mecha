@@ -1260,6 +1260,9 @@ fn attachment_line(a: &Attachment) -> String {
         AttachmentKind::Link => {
             format!("{name} — a link to a file in OneDrive or SharePoint, not a file; cannot be fetched")
         }
+        AttachmentKind::Unknown => {
+            format!("{name} — an attachment of a kind mecha cannot fetch")
+        }
         AttachmentKind::Message => match size {
             Some(size) => format!("{name} (an attached email) · {size}"),
             None => format!("{name} (an attached email)"),
@@ -1863,12 +1866,22 @@ impl MailTools {
                         listed.len()
                     ));
                 };
-                if attachment.kind == AttachmentKind::Link {
-                    return refuse(format!(
-                        "attachment {number}, `{}`, is a link to a file kept in OneDrive or \
-                         SharePoint, not a file in the message, so there is nothing to fetch",
-                        display_name(&attachment.name)
-                    ));
+                match attachment.kind {
+                    AttachmentKind::Link => {
+                        return refuse(format!(
+                            "attachment {number}, `{}`, is a link to a file kept in OneDrive or \
+                             SharePoint, not a file in the message, so there is nothing to fetch",
+                            display_name(&attachment.name)
+                        ))
+                    }
+                    AttachmentKind::Unknown => {
+                        return refuse(format!(
+                            "attachment {number}, `{}`, is of a kind mecha cannot fetch; it can \
+                             be opened in the mailbox itself",
+                            display_name(&attachment.name)
+                        ))
+                    }
+                    AttachmentKind::File | AttachmentKind::Message => {}
                 }
                 if attachment.size.is_some_and(|n| n > MAX_ATTACHMENT as u64) {
                     return refuse(too_large(number, attachment));

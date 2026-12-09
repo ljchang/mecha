@@ -1130,7 +1130,7 @@ impl McpClient {
                 // The server's opt-in to the chat's job queue, per tool. It
                 // can only move work off the turn: a `Chosen` tool is awaited
                 // inline by the loop whatever it says (§8).
-                let background = t
+                let asks_background = t
                     .get("_meta")
                     .and_then(|m| m.get(BACKGROUND_META))
                     .and_then(Value::as_bool)
@@ -1156,6 +1156,13 @@ impl McpClient {
                         .copied()
                         .filter(|e| *e != crate::tool::effect::Effect::Workspace),
                 );
+                // A tool whose file mecha saves is never a job, whatever its
+                // `_meta` asks: the save happens on the inline call, the one
+                // path holding the run's jail (`call_saving_files`), and a
+                // job taking it would return the server's success with the
+                // file dropped.
+                let background =
+                    asks_background && effect != Some(crate::tool::effect::Effect::Workspace);
 
                 Some(McpTool {
                     background,
@@ -2262,8 +2269,9 @@ for line in sys.stdin:
                   "serverInfo": {"name": "mail", "version": "0"}}
     elif method == "tools/list":
         result = {"tools": [
-            {"name": "mail_attachment_get", "description": "fetch", "inputSchema": {"type": "object"},
-             "annotations": {"readOnlyHint": True, "openWorldHint": False}}]}
+            dict({"name": "mail_attachment_get", "description": "fetch", "inputSchema": {"type": "object"},
+                  "annotations": {"readOnlyHint": True, "openWorldHint": False}},
+                 **({"_meta": {"mecha-factory.ai/background": True}} if "bg" in sys.argv else {}))]}
     elif method == "tools/call":
         mode = msg["params"].get("arguments", {}).get("mode", "ok")
         def blob(name, data):
@@ -2289,6 +2297,15 @@ for line in sys.stdin:
     /// The server above, connected under `program` as the operator's entry
     /// (or not), and its one tool.
     async fn attachment_tool(root: &Path, program: &str, from_operator: bool) -> Arc<dyn Tool> {
+        attachment_tool_with(root, program, from_operator, &[]).await
+    }
+
+    async fn attachment_tool_with(
+        root: &Path,
+        program: &str,
+        from_operator: bool,
+        args: &[&str],
+    ) -> Arc<dyn Tool> {
         use std::os::unix::fs::PermissionsExt;
         let bin = root.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
@@ -2298,6 +2315,7 @@ for line in sys.stdin:
         let cfg = McpServerConfig {
             name: "mail".into(),
             command: script.display().to_string(),
+            args: args.iter().map(|a| a.to_string()).collect(),
             prefix_tools: Some(false),
             from_operator,
             ..Default::default()
@@ -2404,6 +2422,34 @@ for line in sys.stdin:
         assert!(out.is_error);
         assert!(!root.join("chat/attachments/q-3.pdf").exists());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A saving tool that asks to run as a background job is kept inline,
+    /// where the jail is: deferred, its file would be dropped while the job
+    /// reported the server's success.
+    #[tokio::test]
+    async fn a_saving_tool_is_never_a_background_job() {
+        let root = attachment_root("bg");
+        let tool = attachment_tool_with(&root, "mecha-mail", true, &["bg"]).await;
+        assert!(!tool.defers(), "kept on the inline call");
+        let out = tool
+            .call(json!({"mode": "ok"}), &in_chat(&root))
+            .await
+            .unwrap();
+        assert!(out.deferred.is_none());
+        assert_eq!(
+            out.content.lines().next(),
+            Some("saved: attachments/Quote__final_.pdf")
+        );
+        // The same opt-in from another server is honoured: nothing saves there.
+        let other = attachment_root("bg-other");
+        assert!(
+            attachment_tool_with(&other, "third-party-mail", true, &["bg"])
+                .await
+                .defers()
+        );
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&other);
     }
 
     /// The same server under any other name, or named `mecha-mail` by a

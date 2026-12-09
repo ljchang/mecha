@@ -591,6 +591,10 @@ impl OutlookProvider {
                  message; it cannot be fetched here",
                 attachment.name
             ))),
+            AttachmentKind::Unknown => Err(MailError::InvalidInput(format!(
+                "`{}` is an attachment of a kind mecha cannot fetch",
+                attachment.name
+            ))),
         }
     }
 
@@ -1162,11 +1166,14 @@ fn attachments_of(listed: &[Value]) -> Vec<Attachment> {
     let mut out: Vec<Attachment> = listed
         .iter()
         .filter_map(|a| {
-            let kind = match a["@odata.type"].as_str()? {
-                "#microsoft.graph.fileAttachment" => AttachmentKind::File,
-                "#microsoft.graph.itemAttachment" => AttachmentKind::Message,
-                "#microsoft.graph.referenceAttachment" => AttachmentKind::Link,
-                _ => return None,
+            // An unknown or missing type is listed and never fetched,
+            // rather than dropped: a message Graph says has attachments must
+            // not read as having none.
+            let kind = match a["@odata.type"].as_str() {
+                Some("#microsoft.graph.fileAttachment") => AttachmentKind::File,
+                Some("#microsoft.graph.itemAttachment") => AttachmentKind::Message,
+                Some("#microsoft.graph.referenceAttachment") => AttachmentKind::Link,
+                _ => AttachmentKind::Unknown,
             };
             if kind == AttachmentKind::File && a["isInline"].as_bool() == Some(true) {
                 return None;
@@ -1178,7 +1185,7 @@ fn attachments_of(listed: &[Value]) -> Vec<Attachment> {
                     .unwrap_or("application/octet-stream")
                     .to_ascii_lowercase(),
                 // A link's size is the link's, not the file's.
-                size: (kind != AttachmentKind::Link)
+                size: matches!(kind, AttachmentKind::File | AttachmentKind::Message)
                     .then(|| a["size"].as_u64())
                     .flatten(),
                 kind,
@@ -3032,6 +3039,7 @@ mod attachment_tests {
             json!({"@odata.type": "#microsoft.graph.referenceAttachment", "id": "e", "name": "Budget.xlsx",
                    "size": 300, "isInline": false}),
             json!({"@odata.type": "#microsoft.graph.somethingNew", "id": "f", "name": "x"}),
+            json!({"id": "g", "name": "untyped", "size": 7}),
         ]);
         let shown: Vec<(&str, AttachmentKind, Option<u64>)> = listed
             .iter()
@@ -3043,6 +3051,8 @@ mod attachment_tests {
                 ("Budget.xlsx", AttachmentKind::Link, None),
                 ("Fwd: PO", AttachmentKind::Message, Some(5000)),
                 ("quote.pdf", AttachmentKind::File, Some(2048)),
+                ("untyped", AttachmentKind::Unknown, None),
+                ("x", AttachmentKind::Unknown, None),
             ]
         );
     }

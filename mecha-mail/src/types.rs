@@ -139,6 +139,10 @@ pub enum AttachmentKind {
     /// A link to a file kept elsewhere (Outlook's `referenceAttachment`, a
     /// OneDrive or SharePoint file): there are no bytes to fetch.
     Link,
+    /// A kind the provider named and this build does not know, or did not
+    /// name at all: listed, so the thread does not read as having none, and
+    /// never fetched.
+    Unknown,
 }
 
 impl Email {
