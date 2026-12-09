@@ -715,6 +715,9 @@ pub struct CodeTool {
     /// The library functions defined ahead of every program
     /// ([`CodeTool::offering`]).
     offering: Option<super::library::Offering>,
+    /// The definitions a recorded run carried, as text, for a replay: they
+    /// run ahead of the program in place of an offering's.
+    carried: Option<String>,
 }
 
 impl CodeTool {
@@ -745,6 +748,7 @@ impl CodeTool {
             pool: BytePool::process(),
             description,
             offering: None,
+            carried: None,
         }
     }
 
@@ -838,7 +842,10 @@ impl CodeTool {
             .listing(self.admission.listings().map(str::to_string));
         // The library's definitions run first, in the same program: a
         // function of theirs reaches what the program reaches and no more.
-        let prelude = self.offering.as_ref().map(|o| o.prelude());
+        let prelude = self
+            .carried
+            .clone()
+            .or_else(|| self.offering.as_ref().map(|o| o.prelude()));
         let ahead = prelude.as_ref().map_or(0, |p| p.lines().count());
         let whole = match &prelude {
             Some(prelude) => format!("{prelude}{program}"),

@@ -173,8 +173,10 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
                 .and_then(|o| o.judged)
                 .or_else(|| memory.episode_judged(&meta.id).ok().flatten()),
         });
+        // A session that ran no program had no occasion to call a
+        // function, so it is not counted as one that was offered them and
+        // called none.
         if !transcript.contains(r#""name":"code""#) {
-            offers.extend(offer);
             continue;
         }
         // Its programs ran after the functions it carried; one that is
@@ -197,7 +199,7 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
                 .ok()
                 .and_then(|r| r.1),
         );
-        for stored in replay::stored(&messages, &reads) {
+        for mut stored in replay::stored(&messages, &reads) {
             seen += 1;
             if stored.is_error {
                 continue;
@@ -212,11 +214,10 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
                 not_replayed += 1;
                 continue;
             };
-            let ran = Stored {
-                source: format!("{prelude}{}", stored.source),
-                ..stored.clone()
-            };
-            let own = replay::replay(&ran, &reach, interpreter.clone()).await;
+            // Carried on the record, so a rewrite of it is checked after
+            // the same definitions.
+            stored.prelude = prelude.clone();
+            let own = replay::replay(&stored, &reach, interpreter.clone()).await;
             if own.verdict != Verdict::Reproduced || own.unrecorded != 0 {
                 not_replayed += 1;
                 continue;

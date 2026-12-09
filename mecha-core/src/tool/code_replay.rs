@@ -52,6 +52,11 @@ pub struct Stored {
     pub call: String,
     /// The program's source, as the model wrote it.
     pub source: String,
+    /// The library definitions the run carried, which ran ahead of the
+    /// source ([`Carried::prelude`](super::library::Carried::prelude)).
+    /// Empty when it carried none. Kept apart from the source so a replay
+    /// counts a traceback's lines as the run did.
+    pub prelude: String,
     /// The call's result as the transcript holds it: what the model was
     /// shown, which the loop may have cut or wrapped.
     pub printed: String,
@@ -86,6 +91,7 @@ pub fn stored(messages: &[Message], reads: &[ProgramCall]) -> Vec<Stored> {
                     rows.push(Stored {
                         call: tool_use_id.clone(),
                         source: source.to_string(),
+                        prelude: String::new(),
                         printed: content.clone(),
                         is_error: *is_error,
                         reads: reads
@@ -299,6 +305,7 @@ pub async fn replay(
         limits: HostLimits::default(),
         pool: BytePool::process(),
         offering: None,
+        carried: (!program.prelude.is_empty()).then(|| program.prelude.clone()),
     };
 
     let (tx, mut rx) = mpsc::unbounded_channel();
@@ -556,6 +563,7 @@ mod tests {
         let program = Stored {
             call: "c1".into(),
             source: "print(1)".into(),
+            prelude: String::new(),
             printed: "Blocked by policy: not in this run".into(),
             is_error: true,
             reads: Vec::new(),
@@ -573,6 +581,7 @@ mod tests {
         let program = Stored {
             call: "c1".into(),
             source: "print(open('a').read())".into(),
+            prelude: String::new(),
             printed: "A".into(),
             is_error: false,
             reads: vec![gone],

@@ -4317,3 +4317,45 @@ async fn a_program_calls_the_library_functions_it_is_offered() {
     assert!(d.is_error);
     assert!(d.content.contains("line 2"), "{}", d.content);
 }
+
+/// A replay runs a recorded program after the definitions its run carried,
+/// and counts a traceback's lines as the run did: a program that raised
+/// under a library reproduces.
+#[cfg(feature = "monty")]
+#[tokio::test]
+async fn a_program_that_raised_under_a_library_replays_as_it_ran() {
+    use super::replay::{replay, Stored, Verdict};
+    let Some(interp) = monty().await else {
+        return;
+    };
+    let library = offering_of(&[(TWICE, &[]), (LOADED, &["fs_read"])]);
+    let mut agent = agent_over(
+        registry_of(vec![Arc::new(crate::tool::builtin::FsRead)]),
+        Vec::new(),
+    );
+    agent.enable_code(interp.clone());
+    agent.offer_library(library.clone());
+    let source = "x = 1\nprint(twice(x) + 'a')";
+    let (d, _) = run(&agent, source).await;
+    assert!(d.is_error && d.content.contains("line 2"), "{}", d.content);
+    let recorded = Stored {
+        call: "c1".into(),
+        source: source.into(),
+        prelude: library.prelude(),
+        printed: d.content.clone(),
+        is_error: true,
+        reads: Vec::new(),
+    };
+    let reach = ["fs_read".to_string()].into();
+    let again = replay(&recorded, &reach, interp.clone()).await;
+    assert_eq!(again.verdict, Verdict::Reproduced, "{}", again.printed);
+    // The definitions folded into the source number the lines from the
+    // library's first, which is not what the run recorded.
+    let folded = Stored {
+        source: format!("{}{source}", library.prelude()),
+        prelude: String::new(),
+        ..recorded
+    };
+    let again = replay(&folded, &reach, interp).await;
+    assert_eq!(again.verdict, Verdict::Diverged, "{}", again.printed);
+}

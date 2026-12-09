@@ -215,7 +215,7 @@ pub async fn execute(
                 let r = match &prelude {
                     Some(prelude) => {
                         let ran = replay::Stored {
-                            source: format!("{prelude}{}", program.source),
+                            prelude: prelude.clone(),
                             ..program.clone()
                         };
                         replay::replay(&ran, &reach, interpreter.clone()).await
