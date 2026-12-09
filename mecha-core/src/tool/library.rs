@@ -111,8 +111,9 @@ pub struct Function {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub shown: BTreeSet<String>,
     /// The host tools it reads through, its callees' among them: a run is
-    /// offered it only where it has every one. Read from the text, which
-    /// the id already covers.
+    /// offered it only where it has every one. Read from the text when it
+    /// was admitted and not part of the id: a set that understates leaves
+    /// a function offered where a call of its raises, and adds no reach.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub tools: BTreeSet<String>,
 }
@@ -475,9 +476,12 @@ impl Offering {
 }
 
 impl Carried {
-    /// The offered functions `program` calls by name, read as text.
+    /// The offered functions `program` reaches: those it calls by name,
+    /// read as text, and those they call in turn. A function used only
+    /// through another is used all the same, as a round counts it.
     pub fn called(&self, program: &str, kept: &[Function]) -> BTreeSet<String> {
-        kept.iter()
+        let mut called: BTreeSet<String> = kept
+            .iter()
             .filter(|f| self.offered.contains(&f.id))
             .filter(|f| {
                 // A program that gives the name its own meaning ran its own
@@ -487,7 +491,19 @@ impl Carried {
                 })
             })
             .map(|f| f.id.clone())
-            .collect()
+            .collect();
+        loop {
+            let reached: BTreeSet<String> = kept
+                .iter()
+                .filter(|f| called.contains(&f.id))
+                .flat_map(|f| f.calls.iter().cloned())
+                .filter(|id| self.offered.contains(id) && !called.contains(id))
+                .collect();
+            if reached.is_empty() {
+                return called;
+            }
+            called.extend(reached);
+        }
     }
 
     /// The definitions a run carried, from the functions still kept, in
@@ -874,6 +890,35 @@ mod tests {
         let own = "def tally(rows):\n    return 0\nprint(tally([1]))";
         assert!(carried.called(own, &kept).is_empty());
         assert!(carried.called("print(len([1]))", &kept).is_empty());
+    }
+
+    #[test]
+    fn a_function_reached_through_another_is_called_too() {
+        let (_, inner) = admitted("s1", "def inner(x):\n    y = x + 1\n    return y", &[]);
+        let (_, middle) = admitted(
+            "s1",
+            "def middle(x):\n    y = inner(x)\n    return y",
+            &[&inner.id],
+        );
+        let (_, outer) = admitted(
+            "s1",
+            "def outer(x):\n    y = middle(x)\n    return y",
+            &[&middle.id],
+        );
+        let kept = [inner.clone(), middle.clone(), outer.clone()];
+        let carried = Carried {
+            snapshot: 1,
+            offered: kept.iter().map(|f| f.id.clone()).collect(),
+        };
+        assert_eq!(
+            carried.called("print(outer(1))", &kept),
+            kept.iter().map(|f| f.id.clone()).collect()
+        );
+        assert_eq!(
+            carried.called("print(middle(1))", &kept),
+            [inner.id.clone(), middle.id.clone()].into()
+        );
+        assert_eq!(carried.called("print(inner(1))", &kept), [inner.id].into());
     }
 
     #[test]
