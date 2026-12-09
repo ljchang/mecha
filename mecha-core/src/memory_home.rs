@@ -175,8 +175,8 @@ mod open {
 
     /// Every library function the home store keeps and `library::fold`
     /// lets through, for running a recorded program again after the
-    /// functions its run carried. A home with no
-    /// store keeps none; a store that cannot be opened is an error.
+    /// functions its run carried. A home with no store keeps none; a
+    /// store that cannot be opened is an error.
     pub fn library_functions(home: &Path) -> Result<Vec<crate::tool::library::Function>> {
         match super::store(home) {
             Store::Absent => Ok(Vec::new()),

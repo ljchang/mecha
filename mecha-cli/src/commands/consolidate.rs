@@ -199,7 +199,7 @@ pub async fn execute(global: &crate::GlobalOpts, dir: &Path, options: Options) -
             &ran,
             &functions,
             &kept.offers,
-            memory.episode_judged(&meta.id).ok().flatten(),
+            || memory.episode_judged(&meta.id).ok().flatten(),
         ));
         for mut stored in programs {
             seen += 1;

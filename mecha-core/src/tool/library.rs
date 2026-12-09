@@ -412,14 +412,14 @@ pub struct Ran<'a> {
 /// The verdict is the one already kept for the session's offer, and
 /// failing that `appraised`, the verdict on the session's episode: an
 /// appraisal that came before the offer was counted found none to write
-/// on.
+/// on. `appraised` is asked only then, since reading it reads the store.
 pub fn offer_of(
     session: &str,
     carried: Option<&Carried>,
     programs: &[Ran<'_>],
     functions: &[Function],
     kept: &[Offer],
-    appraised: Option<bool>,
+    appraised: impl FnOnce() -> Option<bool>,
 ) -> Option<Offer> {
     let carried = carried?;
     if programs.is_empty() {
@@ -439,7 +439,7 @@ pub fn offer_of(
             .rev()
             .find(|o| o.session == session)
             .and_then(|o| o.judged)
-            .or(appraised),
+            .or_else(appraised),
     })
 }
 
@@ -972,11 +972,17 @@ mod tests {
         };
         let ran = |source, is_error| Ran { source, is_error };
         let count = |programs: &[Ran<'_>], kept: &[Offer], appraised| {
-            offer_of("s1", Some(&carried), programs, &functions, kept, appraised)
+            offer_of("s1", Some(&carried), programs, &functions, kept, || {
+                appraised
+            })
         };
         // Nothing carried, or no program run: no offer to count.
         let called = [ran("print(tally([1]))", false)];
-        assert_eq!(offer_of("s1", None, &called, &functions, &[], None), None);
+        let unasked = || -> Option<bool> { panic!("asked for a session that carried nothing") };
+        assert_eq!(
+            offer_of("s1", None, &called, &functions, &[], unasked),
+            None
+        );
         assert_eq!(count(&[], &[], Some(true)), None);
         // What ran and did not raise is what was called.
         let offer = count(
