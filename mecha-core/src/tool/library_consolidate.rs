@@ -79,6 +79,15 @@ pub trait Check: Send + Sync {
     /// `program`'s own record, prints what `program` printed and uses the
     /// record as `program` did.
     async fn reproduces(&self, program: &Program, source: &str) -> bool;
+
+    /// Whether `definitions` can stand ahead of a program at all: with
+    /// them defined first and nothing else changed, `program` still
+    /// reproduces. Text that does not parse fails here, once, and not in
+    /// every rewrite of the round.
+    async fn starts(&self, program: &Program, definitions: &str) -> bool {
+        self.reproduces(program, &format!("{definitions}\n\n{}", program.source))
+            .await
+    }
 }
 
 /// How much one round does.
@@ -130,6 +139,9 @@ pub enum Refused {
     NameTaken,
     /// It and another helper call each other.
     Circular,
+    /// A program that reproduces alone does not with this defined ahead of
+    /// it: the text is not a function that can be defined.
+    DoesNotStart,
 }
 
 /// The last fenced block of a reply.
@@ -432,6 +444,14 @@ pub async fn round(
     for helper in proposed {
         match refuse(&helper, host, &taken) {
             Some(why) => out.report.refused.push((helper.name, why)),
+            // The helpers are defined together ahead of every rewrite, so
+            // one that cannot be defined would fail them all, and read as
+            // every rewrite changing its answer. This module reads Python
+            // as text and can cut a `def` short; the interpreter says.
+            None if !check.starts(shown[0], &helper.source).await => out
+                .report
+                .refused
+                .push((helper.name, Refused::DoesNotStart)),
             None => {
                 taken.insert(helper.name.clone());
                 tried.push(helper);

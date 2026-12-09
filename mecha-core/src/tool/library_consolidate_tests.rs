@@ -67,6 +67,9 @@ impl Check for Replayed {
         assert!(source.contains("def spans(") && source.contains(&program.source));
         !program.source.contains("# changes")
     }
+    async fn starts(&self, _: &Program, definitions: &str) -> bool {
+        !definitions.contains("def totals(")
+    }
 }
 
 fn program(session: &str, call: &str, origin: Origin, says: &str) -> Program {
@@ -237,6 +240,37 @@ fn a_call_and_a_definition_are_told_apart() {
 /// programs in two sessions, takes its text from the first clean one, and
 /// stands on every program the proposer read. What reproduced nothing, was
 /// used once, or was never tried is not admitted.
+/// A helper whose text cannot be defined is refused by name before the
+/// rewrites, which then stand or fall on the helpers that can be.
+#[tokio::test]
+async fn a_helper_that_cannot_be_defined_is_refused_and_fails_no_rewrite() {
+    let corpus = vec![
+        program("s1", "c1", Origin::Clean, "# spans"),
+        program("s2", "c1", Origin::Clean, "# spans"),
+        program("s2", "c2", Origin::Clean, "# spans"),
+    ];
+    // Read as text, the `def` ends at the bracket in the first column.
+    let cut = "def totals(rows):\n    width = len(rows[0])\n    return [\n        sum(r[i] for r in rows) for i in range(width)\n]";
+    let model = Scripted::proposing(&[SPANS, cut]);
+    let round = round(
+        &corpus,
+        &Library::default(),
+        &model,
+        &Replayed,
+        &host(),
+        &Limits::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        round.report.refused,
+        vec![("totals".to_string(), Refused::DoesNotStart)]
+    );
+    let r = &round.report;
+    assert_eq!((r.stood, r.changed), (3, 0));
+    assert_eq!(round.report.admitted, ["spans"]);
+}
+
 #[tokio::test]
 async fn a_round_admits_what_replay_and_two_sessions_bear_out() {
     let corpus = vec![
