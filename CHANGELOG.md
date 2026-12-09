@@ -55,6 +55,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Forgetting a session reaches agent memory.** `mecha sessions forget` and
+  the web's permanent delete removed a conversation from every store except
+  the memory store, and did not say it was left. They now purge the session's
+  records there with everything derived from them, remove the sealed copies
+  the store's authority kept, and drop the session's lines from the episode
+  file. A memory store that is there and cannot be opened stops the forget
+  with the transcript kept, as any other failed store does; a build without
+  memory names the store as left. `mecha memory-session forget-session
+  SESSION_ID` does the same for a session whose transcript is already gone.
 - **An auto-accepted job's mark is written to a run's transcript before its
   prompt, and the ceiling counts every acceptance that writes one.** The
   mark used to follow the prompt by one record, so a run stopped between the

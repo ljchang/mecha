@@ -327,6 +327,34 @@ pub fn forget(roots: &Roots, id: &str, graph: &dyn GraphRedactor) -> Result<Repo
         crate::tool::code::record::Store::at(crate::tool::code::record::root_under(&roots.home))
             .forget(id),
     );
+    // Agent memory: the records the session left in the encrypted store,
+    // whatever was derived from them, and the authority's sealed copies.
+    // A binary built without memory cannot open the store, and says so
+    // rather than reading a store it cannot see as an empty one.
+    #[cfg(feature = "memory-prototype")]
+    report.attempt(
+        "memory",
+        crate::memory_home::forget_session(&roots.home, id),
+    );
+    #[cfg(not(feature = "memory-prototype"))]
+    if crate::memory_home::store(&roots.home) != crate::memory_home::Store::Absent {
+        report.residue.push(format!(
+            "agent memory: this build cannot open the memory store, so anything it \
+                 holds of this conversation is still there; a build with memory forgets it \
+                 (`mecha memory-session forget-session {id}`)"
+        ));
+    }
+    // The episode file a home without the store keeps instead.
+    report.attempt(
+        "episodes",
+        filter_lines(
+            &crate::tool::episodes::file_in(&roots.home),
+            |line| match serde_json::from_str::<serde_json::Value>(line) {
+                Ok(v) => v.get("session").and_then(|s| s.as_str()) == Some(id),
+                Err(_) => line.contains(id),
+            },
+        ),
+    );
     // The chat's picture records (IMAGE-DESIGN.md §6): its copy, and each
     // index entry it last advanced. One that cannot be read cannot be shown
     // to be this chat's, so it is kept and said.

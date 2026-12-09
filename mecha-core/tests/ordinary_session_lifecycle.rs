@@ -174,6 +174,108 @@ fn episodes_are_kept_in_the_store_and_a_grade_revises_the_outcome() {
     assert_eq!(held[1].judged, Some(true));
     assert_eq!(held[1].concluded.as_deref(), Some("the key is red7"));
 }
+/// Forgetting a session takes its records out of the store, with what the
+/// authority sealed for it, and leaves another session's whole. The source
+/// is suppressed, so the same episode cannot be kept again.
+#[test]
+fn forgetting_a_session_purges_its_records_and_its_sealed_files_and_no_others() {
+    use mecha_core::tool::episodes::Episode;
+    use sha2::{Digest, Sha256};
+    use std::os::unix::fs::OpenOptionsExt;
+    let f = Fixture::new();
+    SessionMemory::initialize(&f.request).unwrap();
+    let mem = SessionMemory::open(&f.request, &f.workspace).unwrap();
+    let episode = |session: &str, call: &str| Episode {
+        session: session.into(),
+        call: call.into(),
+        tool: format!("gate_{session}_{call}"),
+        failed_input: "{}".into(),
+        errors: vec!["E9".into()],
+        read_between: vec![],
+        fixed_input: None,
+        external: false,
+        asked: None,
+        concluded: None,
+        relied_on: vec![],
+        judged: None,
+        did: vec![],
+        seen: 1,
+    };
+    // `gone-1` begins with `gone`: a prefix of an id is not the id.
+    let kept = [
+        episode("gone", "a"),
+        episode("gone", "b"),
+        episode("gone-1", "a"),
+        episode("stays", "a"),
+    ];
+    mem.retain_episodes(&kept).unwrap();
+    // What the authority keeps for a session: a pointer named by the
+    // digest of its id, and files named by the run id the pointer holds.
+    let hex = |b: &[u8]| -> String {
+        Sha256::digest(b)
+            .iter()
+            .map(|x| format!("{x:02x}"))
+            .collect()
+    };
+    let private = |name: String, body: &[u8]| {
+        use std::io::Write;
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(f.request.authority.join(name))
+            .unwrap()
+            .write_all(body)
+            .unwrap();
+    };
+    let (run, other) = (hex(b"run of gone"), hex(b"run of stays"));
+    private(format!("{}.session", hex(b"gone")), run.as_bytes());
+    private(format!("{run}.begin"), b"{}");
+    private(format!("{run}.seal"), b"the sealed passages");
+    private(format!("{}.session", hex(b"stays")), other.as_bytes());
+    private(format!("{other}.seal"), b"another session's");
+    let listed = || {
+        let mut names: Vec<String> = fs::read_dir(&f.request.authority)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    };
+    let before = listed();
+
+    let recovery = SessionMemory::open_for_recovery(&f.request).unwrap();
+    let done = recovery.forget_session("gone").unwrap();
+    assert_eq!((done.records, done.files), (2, 3));
+    assert_eq!(recovery.episodes().unwrap().0, kept[2..]);
+    let after = listed();
+    assert_eq!(after.len(), before.len() - 3);
+    assert!(after.contains(&format!("{other}.seal")) && after.contains(&"identity".to_string()));
+    assert!(!after
+        .iter()
+        .any(|n| n.starts_with(&run) || n.starts_with(&hex(b"gone"))));
+    // Suppressed: the forgotten source is refused, and nothing comes back.
+    assert!(recovery.retain_episodes(&kept[..1]).is_err());
+    assert_eq!(recovery.episodes().unwrap().0, kept[2..]);
+    // A pointer that does not name a run stops the forget and removes
+    // nothing: the files it would have led to could not be found again.
+    private(format!("{}.session", hex(b"bent")), b"not a run id");
+    let bent = listed();
+    assert!(recovery.forget_session("bent").is_err());
+    assert_eq!(listed(), bent);
+    fs::remove_file(
+        f.request
+            .authority
+            .join(format!("{}.session", hex(b"bent"))),
+    )
+    .unwrap();
+    // A second forget, and a session the store never held, find nothing.
+    let again = recovery.forget_session("gone").unwrap();
+    assert_eq!((again.records, again.files), (0, 0));
+    let never = recovery.forget_session("never").unwrap();
+    assert_eq!((never.records, never.files), (0, 0));
+    assert_eq!(listed(), after);
+}
 #[test]
 fn patterns_and_offers_are_kept_apart_and_a_grade_revises_both() {
     use mecha_core::tool::concepts::{fold, Kind, Offer, Pattern, ToolShape};
