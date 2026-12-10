@@ -141,6 +141,12 @@ enum Edited {
 /// its own, so a broken project file never blocks a global edit; a project
 /// file is checked with project trust, so what it may not set is warned
 /// about as every load would.
+///
+/// **A write to the file while the editor is open is lost**: the draft was
+/// copied before it, and the rename replaces the file whole. `features
+/// enable`, `setup` and the other in-place writers edit with `toml_edit` to
+/// keep what they did not touch; this cannot, for the length of an editor
+/// session. `crontab -e` has the same window.
 fn edit_with(
     path: &Path,
     project: bool,
@@ -152,7 +158,7 @@ fn edit_with(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
     };
-    let before = existing.clone().unwrap_or_else(|| {
+    let before = existing.unwrap_or_else(|| {
         if project {
             STARTER.to_string()
         } else {
@@ -232,9 +238,18 @@ fn write_private(path: &Path, text: &str) -> Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    options
+    let mut file = options
         .open(path)
-        .and_then(|mut f| f.write_all(text.as_bytes()))
+        .with_context(|| format!("writing {}", path.display()))?;
+    // `mode` holds only when the file is made: a draft left from an
+    // abandoned edit is narrowed too.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))
+            .with_context(|| format!("narrowing {}", path.display()))?;
+    }
+    file.write_all(text.as_bytes())
         .with_context(|| format!("writing {}", path.display()))
 }
 
@@ -597,6 +612,55 @@ mod tests {
             |_| Ok(false),
         );
         assert!(failed.is_err());
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// A project file is checked with project trust: a table only the
+    /// global file may set is stripped with a warning, never refused, and a
+    /// new one starts from the project starter, which has no `[features]`.
+    /// The table here tells the two trusts apart: a `[video]` server off
+    /// this machine is refused by the global file's validation and stripped
+    /// from a project's, so a project edit checked as global would refuse it.
+    #[test]
+    fn a_project_edit_is_checked_as_a_project_file() {
+        let d = scratch("project");
+        let path = d.join("mecha.toml");
+        let mut first = String::new();
+        let off_machine = "[video]\nurl = \"http://192.0.2.1:8188\"\n";
+        let out = edit_with(
+            &path,
+            true,
+            |p: &Path| {
+                first = std::fs::read_to_string(p).unwrap();
+                std::fs::write(p, off_machine).unwrap();
+                Ok(())
+            },
+            |e| panic!("a project layer strips [video] rather than refusing it: {e}"),
+        )
+        .unwrap();
+        assert_eq!(first, STARTER);
+        let Edited::Saved { changed } = out else {
+            panic!("{out:?}")
+        };
+        assert!(changed.contains(&"[video]".to_string()), "{changed:?}");
+        // The same text in the global file is refused.
+        let global = d.join("config.toml");
+        let refused = edit_with(&global, false, typing(vec![off_machine]), |_| Ok(false)).unwrap();
+        assert!(matches!(refused, Edited::Abandoned { .. }), "{refused:?}");
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_left_draft_is_narrowed_when_reused() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = scratch("narrow");
+        let draft = d.join(".config.edit.toml");
+        std::fs::write(&draft, "old").unwrap();
+        std::fs::set_permissions(&draft, std::fs::Permissions::from_mode(0o644)).unwrap();
+        write_private(&draft, "new").unwrap();
+        let mode = std::fs::metadata(&draft).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
         std::fs::remove_dir_all(&d).ok();
     }
 
