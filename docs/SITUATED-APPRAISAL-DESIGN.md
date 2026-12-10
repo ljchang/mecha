@@ -1,7 +1,7 @@
 # Situated appraisal — design
 
-**Status: proposed 2026-12-10. Nothing here is built.** One measurement round
-has run (§3); the decisions the owner has not made are in §8.
+**Status: designed, and §8 ruled, 2026-12-10. Nothing here is built.** One
+measurement round has run (§3); the pull requests it becomes are in §9.
 
 It designs one thing: **an appraisal the harness makes during a run, in
 language, of what the run's events mean for the goals in force, stored so
@@ -52,6 +52,11 @@ nothing else:
 
 Both parse the reply through `interpretation::parse_reply`.
 
+A third module carries the word and is neither: `memory_outcome_reappraisal`
+is a read-only paired comparison over one recalled record, reached from
+`mecha memory`, with no write API. The reappraisal of §4 is a store
+operation and does not replace or extend it.
+
 What the run itself has today: `planning::Decision::assess` runs on every
 plan write and its result is recorded on the message; it reaches the model
 only under `goal_guidance`, which is off. `past_appraisals` is off. Nothing
@@ -85,7 +90,8 @@ what the transcript did next.
 | names an unchecked assumption | 86% | over half |
 | swapping a goal changes what to do next | 61%, against 34% between two same-goal extractions | at least half |
 | events cited, original against swapped | 0.33, against 0.35 between same-goal extractions | within 0.1 |
-| expectation held / undetermined | 47% / 42% | 55–75% / under 15% |
+| expectation held / undetermined / failed | 36 / 32 / 8 of 76 (47% / 42% / 11%) | 55–75% / under 15% |
+| held, among the 44 that could be checked | 82% | |
 | swapped goal ever marked as worked against | 0 of 76 | |
 
 With thinking on, on 18 of the points: agreement with a thinking-off record
@@ -154,11 +160,19 @@ and were 41% of turns:
 - the end of the run.
 
 The appraisal is a quarantined one-shot with no tools and no history
-(`QuarantinedPass`), on the second slot, given the compact event record and
-the goal list and never the transcript: it does not share the run's cached
+(`QuarantinedPass`), given the compact event record and the goal list and
+never the transcript: it does not share the run's cached
 prefix, so its prompt must be small to be cheap. Thinking off during a run;
 thinking on is for the nightly pass, where time is free and the measured
 effect is more caution.
+
+**It needs a second slot, and says so when there is none.** Two slots is
+one geometry (`QWEN4_GEOMETRY`, the 128 GB tier); every other row in the
+catalog serves one, where the same short request waited 16.7 s behind the
+reply. On a provider whose router serves one slot the in-run appraiser does
+not arm: the lever reports that at start, by name, and the run goes on
+without it. It never queues ahead of the run's own next request. The
+end-of-run point is the exception, since nothing is waiting behind it.
 
 **It inherits the conversation's taint.** A record made from a run that has
 read outside content is stored as untrusted, as `TextAppraisal` already is,
@@ -178,10 +192,19 @@ to be measured:
    stores the verdict. This is the verification half: an appraisal that
    keeps being wrong about a situation is itself evidence.
 3. **Delivered.** The implication and the unchecked assumptions reach the
-   main model, at the moment of use, as the harness's line and never as a
-   quoted appraisal. A tainted record delivers a closed word and a pointer,
-   never its prose: a paraphrase of an injection is the injection
-   rearranged.
+   main model as the harness's line and never as a quoted appraisal. Three
+   constraints, each already held by the mechanism that exists:
+   - *Only into the conversation it was made in.* That conversation already
+     carries the taint the record was made under. A record reaching a
+     different run goes through the store's clean read (`AppraisalStore::
+     clean`, the only door a reader other than the owner has), which never
+     returns an untrusted one; this design opens no third door.
+   - *Never in the prefix.* It rides in a tool result or beside one, as
+     past appraisals do through `goal_context`, so the cached prefix is
+     unchanged and nothing outlives the turn it was delivered in.
+   - *A record made after outside content delivers a closed word and a
+     pointer, never its prose*: a paraphrase of an injection is the
+     injection rearranged.
 4. **Gating.** An implication of `verify` before a write holds the write.
    Not proposed here; it would be a security-class change and the owner's
    ruling.
@@ -202,21 +225,20 @@ to be measured:
   (wiring G4).
 - **Removing dead appraisal code.** After this is in use.
 
-## 8. Decisions for the owner
+## 8. Rulings
 
-1. **Where the one record lives.** Proposed: the memory store is the home
-   (`Record::Interpretation`, widened), and the nightly appraiser writes
-   there as well as to `appraisals.jsonl`, which its readers keep until each
-   is moved. The alternative is to move the readers first.
-2. **The memory feature.** The store is behind `memory-prototype`. A record
-   that lives there means the in-run appraiser exists only in builds with
-   it. Proposed: accept that until the feature is the default.
-3. **Per-turn cost.** At 41% of turns and about 10 s each, on the second
-   slot. Proposed: start at step 1 behind a lever that is off by default,
-   on for the owner's machine, and read the cost from real use.
-4. **Which goals are supplied.** Proposed: the run's goal chain
-   (`SituationBrief`) and every charter line, as the nightly appraiser lists
-   them today.
+The owner's, 2026-12-10, each as proposed:
+
+1. **The memory store is the record's home** (`Record::Interpretation`,
+   widened). The nightly appraiser writes there as well as to
+   `appraisals.jsonl`, whose readers keep it until each is moved.
+2. **The in-run appraiser exists only in builds with `memory-prototype`**,
+   until that feature is the default.
+3. **Step 1 starts behind a lever that is off by default** and on for the
+   owner's machine, at every decision point of §5, and the cost is read
+   from real use.
+4. **The goals supplied are the run's goal chain (`SituationBrief`) and
+   every charter line**, as the nightly appraiser lists them today.
 
 ## 9. As pull requests
 
@@ -238,7 +260,7 @@ Steps 3 and 4 of §6 are not scheduled.
 ## 10. How it is measured
 
 §3's table is the baseline and each row is recomputed from stored records
-once step 1 runs. The two that decide whether this is worth delivering to
+once step 1 runs (82% held among the checkable is the row for the first). The two that decide whether this is worth delivering to
 the model: the share of expectations that hold among those that could be
 checked, and whether the assumptions it names are ones a later result
 refutes.
