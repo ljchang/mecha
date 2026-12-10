@@ -1156,16 +1156,23 @@ struct Appraiser {
 }
 
 /// The home's memory store, for the appraisals' copy: `None` when the home
-/// has none, or when it cannot be opened, which is said.
+/// has none; one that is there and cannot be opened is said.
 #[cfg(feature = "memory-prototype")]
 fn appraisal_memory() -> Option<mecha_core::memory_session::SessionMemory> {
+    use mecha_core::memory_home::Store;
     use mecha_core::memory_session::SessionMemory;
     let home = mecha_core::work::mecha_home().ok()?;
-    if !mecha_core::memory_home::initialized(&home) {
-        return None;
-    }
-    let opened = mecha_core::memory_home::request(&home)
-        .and_then(|request| SessionMemory::open_for_recovery(&request));
+    let opened = match mecha_core::memory_home::store(&home) {
+        Store::Absent => return None,
+        Store::Whole => mecha_core::memory_home::request(&home)
+            .and_then(|request| SessionMemory::open_for_recovery(&request)),
+        // A store that is there and cannot be opened is said, never read
+        // as a home with none.
+        Store::Partial | Store::Unreadable => Err(anyhow::anyhow!(
+            "it is incomplete or unreadable: {}",
+            mecha_core::memory_home::REPAIR
+        )),
+    };
     match opened {
         Ok(memory) => Some(memory),
         Err(e) => {
@@ -1341,23 +1348,24 @@ impl Appraiser {
             Ok(Recorded::Written {
                 clean,
                 grounding,
-                id: _written,
+                row: _row,
+                ..
             }) => {
                 if clean {
                     tally.written_clean += 1;
                 } else {
                     tally.written_not_clean += 1;
                 }
-                // The record just sealed, read back through the owner's
-                // door and written across whole.
+                // The record just sealed, written across whole. Not for a
+                // session the owner has withdrawn: its row stays in the
+                // file, marked, and no copy of it is made.
                 #[cfg(feature = "memory-prototype")]
                 if let Some(memory) = &self.memory {
-                    let copied = store.for_owner().and_then(|(rows, _)| {
-                        match rows.iter().find(|r| r.id == _written) {
-                            Some(row) => memory.retain_appraisal(row),
-                            None => anyhow::bail!("the record is not in the file"),
-                        }
-                    });
+                    let copied = match store.is_withdrawn(&_row.session_id) {
+                        Ok(true) => Ok(()),
+                        Ok(false) => memory.retain_appraisal(&_row),
+                        Err(e) => Err(e),
+                    };
                     if let Err(e) = copied {
                         eprintln!(
                             "· {id} — appraised, but the memory store's copy was not written \

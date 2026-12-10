@@ -195,9 +195,20 @@ pub async fn execute(args: Args) -> Result<()> {
             serde_json::json!({"protocol":SESSION_MEMORY_PROTOCOL,"snapshot":library.snapshot,"functions":functions,"refused":library.refused,"unreadable":unreadable})
         }
         Cmd::AppraisalsBackfill => {
+            // The rows are this home's, so they go to this home's store and
+            // to no store a manifest names.
+            ensure!(
+                request_path.is_none(),
+                "appraisals-backfill writes the home's appraisals into the home's store; it takes \
+                 no --request"
+            );
             let memory = SessionMemory::open_for_recovery(&request)?;
+            // A read: a home that never appraised anything gains no directory.
             let (rows, skipped) =
-                mecha_core::appraisal_store::AppraisalStore::open_default()?.for_owner()?;
+                match mecha_core::appraisal_store::AppraisalStore::open_existing_default() {
+                    Some(store) => store.for_owner()?,
+                    None => (Vec::new(), 0),
+                };
             let before = memory.appraisals_kept()?.appraisals.len();
             let mut refused = Vec::new();
             for row in &rows {
@@ -284,6 +295,9 @@ pub async fn execute(args: Args) -> Result<()> {
         }
     };
     println!("{}", serde_json::to_string_pretty(&report)?);
-    ensure!(!failed, "ordinary learning failed; JSON report preserved");
+    ensure!(
+        !failed,
+        "the command reported a failure; the JSON report above says what"
+    );
     Ok(())
 }

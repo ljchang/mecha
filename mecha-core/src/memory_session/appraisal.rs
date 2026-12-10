@@ -74,3 +74,14 @@ impl SessionMemory {
         Ok(kept)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// Recall leaves a connector out by its prefix, so the connector this
+    /// module writes under must carry it: without this, a rename here
+    /// would serve appraisal prose to any run that searched for its words.
+    #[test]
+    fn the_connector_is_one_recall_never_serves() {
+        assert!(super::connector().starts_with(crate::memory::HIDDEN_APPRAISALS));
+    }
+}
