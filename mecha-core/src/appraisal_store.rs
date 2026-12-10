@@ -263,9 +263,9 @@ fn de_expected_act<'de, D: serde::Deserializer<'de>>(
     })
 }
 
-/// Which way an outcome bore on a goal. Good or bad, nothing finer: a
-/// magnitude is a number, and a number is what R17 took out of the
-/// appraisal.
+/// Which way an outcome bore on a goal: for it, against it, or not at all.
+/// Nothing finer: a magnitude is a number, and a number is what R17 took
+/// out of the appraisal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Bearing {
@@ -873,13 +873,17 @@ impl TextAppraisal {
             clipped = true;
         }
         let mut goals_unresolved = draft.unreadable_goals;
-        // The goals the harness asked about, as the stores hold them.
+        // The goals the harness asked about, as the stores hold them — cut
+        // at what a record keeps, whatever a producer passed, so the cap
+        // below can never turn an answer the appraiser wrote into a goal
+        // it did not judge.
         let mut asked: Vec<GoalRef> = Vec::new();
         for g in draft.goals_asked.iter().filter_map(|g| known.resolve(g)) {
             if !asked.contains(&g) {
                 asked.push(g);
             }
         }
+        asked.truncate(MAX_JUDGMENTS);
         // The first judgment of each asked goal ahead of every other, each
         // group in the order written: the cap below then cuts a repeat or a
         // goal nobody asked about before it cuts an answer, so an asked
@@ -935,9 +939,16 @@ impl TextAppraisal {
             .collect::<Vec<Judgment>>();
         // Asked and not answered, counted and never filled in: a judgment
         // the appraiser did not write is not `unknown`, it is absent.
+        // Judged is a direction said: a judgment that names the goal and
+        // no way it was borne on answers nothing, so a reply of sixteen
+        // unknowns is sixteen goals unjudged (review of #977).
         let goals_unjudged = asked
             .iter()
-            .filter(|g| !judgments.iter().any(|j| j.goal.as_ref() == Some(*g)))
+            .filter(|g| {
+                !judgments
+                    .iter()
+                    .any(|j| j.goal.as_ref() == Some(*g) && j.bearing != Bearing::Unknown)
+            })
             .count();
         let assumed: Vec<Assumption> = draft
             .assumed
@@ -971,6 +982,14 @@ impl TextAppraisal {
         );
         let lessons = bound_list(&draft.lessons, MAX_LESSONS, LESSON_MAX_CHARS, &mut clipped);
 
+        // The structural half is kept even when the prose prediction is
+        // empty: an expected act is a prediction on its own.
+        // A backfilled row predicts nothing, whatever a producer passed:
+        // the store enforces it, not only the producer.
+        let expected_act = draft
+            .expected_act
+            .filter(|a| *a != ExpectedAct::Unknown && !draft.backfilled);
+
         Some(TextAppraisal {
             id: format!("apr-{}", uuid::Uuid::new_v4()),
             at: Utc::now(),
@@ -984,14 +1003,16 @@ impl TextAppraisal {
             judgments,
             claims,
             grounding: admission.grounding,
+            // Nothing to settle is nothing to say how: with both halves of
+            // the prediction absent, the kind goes too. An owner act the
+            // harness did not ask about settles nothing either.
+            expectation_kind: draft.expectation_kind.filter(|k| {
+                *k != ExpectationKind::Unknown
+                    && (prediction.is_some() || expected_act.is_some())
+                    && !(draft.expected_act_withheld && *k == ExpectationKind::OwnerAct)
+            }),
             prediction,
-            // The structural half is kept even when the prose prediction is
-            // empty: an expected act is a prediction on its own.
-            // A backfilled row predicts nothing, whatever a producer passed:
-            // the store enforces it, not only the producer.
-            expected_act: draft
-                .expected_act
-                .filter(|a| *a != ExpectedAct::Unknown && !draft.backfilled),
+            expected_act,
             backfilled: draft.backfilled,
             expected_act_withheld: draft.expected_act_withheld,
             goal_hypotheses,
@@ -1002,14 +1023,6 @@ impl TextAppraisal {
             implication: draft
                 .implication
                 .filter(|i| *i != Implication::Unknown && !draft.backfilled),
-            // The kind of a prediction that is not kept is not kept either,
-            // and an owner act the harness did not ask about settles
-            // nothing.
-            expectation_kind: draft.expectation_kind.filter(|k| {
-                *k != ExpectationKind::Unknown
-                    && !draft.backfilled
-                    && !(draft.expected_act_withheld && *k == ExpectationKind::OwnerAct)
-            }),
             goals_asked: asked.len(),
             goals_unjudged,
             goals_unresolved,
@@ -3216,6 +3229,37 @@ mod tests {
             (MAX_JUDGMENTS, 0)
         );
         assert!(rows[0].clipped, "the repeat was cut, and the cut is said");
+
+        // More asked than a record keeps, every one judged — and three
+        // answered with no direction: the door's own cut is not the
+        // appraiser's miss, and an unknown is no answer.
+        let path = session(&root.join("sessions"), clean_taint());
+        let evidence = SessionEvidence::read(&path).unwrap();
+        let more: Vec<String> = (0..MAX_JUDGMENTS + 3).map(|n| format!("m-{n}")).collect();
+        let known = crate::distill::KnownPointers::from_board(&json!({
+            "items": more.iter().map(|id| json!({"id": id})).collect::<Vec<_>>()
+        }));
+        let mut judgments: Vec<Judgment> = more.iter().map(|id| judged(id)).collect();
+        for j in judgments.iter_mut().take(3) {
+            j.bearing = Bearing::Unknown;
+        }
+        let d = Draft {
+            judgments,
+            goals_asked: more.iter().map(|id| GoalRef::Task(id.clone())).collect(),
+            // No prediction in either half: no word for what settles one.
+            prediction: None,
+            expected_act: None,
+            expectation_kind: Some(ExpectationKind::NextResult),
+            ..draft()
+        };
+        store.record(&evidence, d, "m", &known).unwrap();
+        let (rows, _) = store.for_owner().unwrap();
+        let got = rows
+            .iter()
+            .find(|r| r.judgments[0].goal == Some(GoalRef::Task("m-0".into())))
+            .unwrap();
+        assert_eq!((got.goals_asked, got.goals_unjudged), (MAX_JUDGMENTS, 3));
+        assert_eq!(got.expectation_kind, None);
         let _ = std::fs::remove_dir_all(&root);
     }
 

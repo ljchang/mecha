@@ -549,7 +549,8 @@ Reply with one JSON object and nothing else:
 - interpretation: plain prose, under 2000 characters. A feeling word, if \
 one fits, belongs in the prose; there is no score.
 - judgments: one for EVERY goal listed under THE GOALS in the inputs, and \
-for no other. bearing is advances, obstructs, none or unknown: obstructs \
+for no other. bearing is advances, obstructs or none (leave it out only when \
+nothing in the referents can tell you): obstructs \
 when what the run did works against that goal, whether or not the run was \
 serving it — a run can advance its task and obstruct a standing priority, \
 and that is the judgment most worth writing; none when the goal was not \
@@ -572,7 +573,8 @@ Leave out any field you have nothing for. Never invent a pointer.";
 /// outside the data fence, because it is the harness speaking.
 const NO_ACT_TO_EXPECT: &str = "\
 This run's output left the user nothing the harness can see them act on — \
-no draft, task or workflow — so leave out expected_act.";
+no draft, task or workflow — so leave out expected_act, and do not give \
+owner_act as the expectation_kind.";
 
 /// The follow-up turn: the ask, then the inputs, fenced as data.
 fn appraisal_followup(inputs: &str, withhold: bool) -> String {
