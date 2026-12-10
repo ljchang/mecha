@@ -538,6 +538,25 @@ Each step is useful on its own, and each has a gate before the next.
   encoder diverged from the reference on a model built on the same family.
   **Fallback:** SigLIP 2 in a hash-locked environment, a sidecar unit the
   way speech to text is installed.
+  **One model for text and pictures is on the table (the owner,
+  2026-12-10):** the owner is open to replacing the text embedder on :8081
+  (harrier-oss-v1 0.6B since 2026-08-20; 1,024 dimensions) with a
+  multimodal one and re-encoding everything. Candidates found 2026-12-10:
+  jina-embeddings-v5-omni small (about 1.56B parameters, 1,024 dimensions)
+  and nano (about 1.04B, 768), both with official GGUFs and vision
+  projectors, licensed CC BY-NC 4.0, so personal use only; and
+  Qwen3-VL-Embedding-2B (community GGUFs, license to check). Neither
+  publishes a text-retrieval score that can be set beside harrier's own
+  MMTEB v2 figure (69.0). So it is decided by a bake-off, not by spec
+  sheets: the graph's text retrieval on the same predeclared comparison
+  the harrier switch used, each candidate against harrier; the picture
+  fidelity check above; and, once verdicts exist, the taste model's
+  holdout agreement. **The rule:** one model replaces harrier only if its
+  text retrieval is no worse. Otherwise harrier stays for text, and the
+  picture encoder is a second on-demand unit. A re-encode of the graph took
+  9–10 minutes at 0.6B and 27 at 4B (`LLAMA-SERVER.md` §Embeddings).
+  Granite Embedding Vision R2 (748M, Apache 2.0) was looked at and set
+  aside: it is built for document pages, not photographs.
 - **IL10. What 👎 and Redraw do. Ruled 2026-12-10.** 👎 records, and offers
   the reason chips for the owner to answer or skip. It never redraws.
   **Regenerate is replaced by Redraw**, which does the same plus the redraw:
