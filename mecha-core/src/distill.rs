@@ -3171,6 +3171,29 @@ mod tests {
         ] {
             assert!(!g.iter().any(|g| lines.contains(g)), "{g:?}");
         }
+        // Cut at what a record keeps, and from the bottom: the run's own
+        // chain and the highest-ranked lines are what stay.
+        let many: Vec<String> = (0..crate::appraisal_store::MAX_JUDGMENTS + 3)
+            .map(|n| format!("line-{n:02}"))
+            .collect();
+        let long = crate::charter::Charter::parse(
+            &many
+                .iter()
+                .map(|id| format!("[[line]]\nid = \"{id}\"\ntext = \"A priority.\"\n\n"))
+                .collect::<String>(),
+        )
+        .unwrap();
+        let known_long =
+            KnownPointers::from_board(&json!({"items": []})).with_charter_lines(many.clone());
+        let mut i = inputs(false, &known_long);
+        i.charter = Some(&long);
+        let cut = appraisal_goals(&i);
+        assert_eq!(cut.len(), crate::appraisal_store::MAX_JUDGMENTS);
+        assert!(cut.contains(&GoalRef::Charter("line-00".into())), "{cut:?}");
+        assert!(
+            !cut.contains(&GoalRef::Charter(many.last().unwrap().clone())),
+            "{cut:?}"
+        );
         // The ask names the words the parser reads.
         for word in ["obstructs", "assumed", "implication", "expectation_kind"] {
             assert!(APPRAISAL_ASK.contains(word), "{word}");

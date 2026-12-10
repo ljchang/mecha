@@ -778,8 +778,12 @@ pub struct TextAppraisal {
         deserialize_with = "de_word"
     )]
     pub expectation_kind: Option<ExpectationKind>,
-    /// Goals the harness asked a bearing for that no kept judgment names.
-    /// Zero on a row from before the field, where none was asked for.
+    /// How many goals the harness asked a bearing for: the denominator of
+    /// `goals_unjudged`. Zero on a row from before the field, where none
+    /// was asked for — so a rate is formed only over rows where it is not.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub goals_asked: usize,
+    /// Of those, the ones no kept judgment names.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub goals_unjudged: usize,
     /// Judgments whose goal did not resolve against the stores that mint
@@ -788,8 +792,9 @@ pub struct TextAppraisal {
     #[serde(default, skip_serializing_if = "is_zero")]
     pub goals_unresolved: usize,
     /// A bound cut something: the interpretation, the prediction, a
-    /// hypothesis or lesson, the number of either, or a judgment's support
-    /// list (a repeated index). Claims are never cut — one over a bound is
+    /// hypothesis or lesson, the number of either, an assumption (either
+    /// half, their number, or a blank one), or a judgment's support list (a
+    /// repeated index). Claims are never cut — one over a bound is
     /// dropped and counted in `grounding`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub clipped: bool,
@@ -868,9 +873,32 @@ impl TextAppraisal {
             clipped = true;
         }
         let mut goals_unresolved = draft.unreadable_goals;
-        let judgments = draft
-            .judgments
+        // The goals the harness asked about, as the stores hold them.
+        let mut asked: Vec<GoalRef> = Vec::new();
+        for g in draft.goals_asked.iter().filter_map(|g| known.resolve(g)) {
+            if !asked.contains(&g) {
+                asked.push(g);
+            }
+        }
+        // The first judgment of each asked goal ahead of every other, each
+        // group in the order written: the cap below then cuts a repeat or a
+        // goal nobody asked about before it cuts an answer, so an asked
+        // goal counted as unjudged is one the appraiser did not judge, and
+        // never one this door dropped (review of #977).
+        let mut answered: Vec<GoalRef> = Vec::new();
+        let (first, rest): (Vec<Judgment>, Vec<Judgment>) =
+            draft.judgments.into_iter().partition(|j| {
+                match j.goal.as_ref().and_then(|g| known.resolve(g)) {
+                    Some(g) if asked.contains(&g) && !answered.contains(&g) => {
+                        answered.push(g);
+                        true
+                    }
+                    _ => false,
+                }
+            });
+        let judgments = first
             .into_iter()
+            .chain(rest)
             .take(MAX_JUDGMENTS)
             .map(|j| {
                 // A goal crosses into the record only if a store that mints
@@ -907,20 +935,11 @@ impl TextAppraisal {
             .collect::<Vec<Judgment>>();
         // Asked and not answered, counted and never filled in: a judgment
         // the appraiser did not write is not `unknown`, it is absent.
-        let mut asked: Vec<GoalRef> = Vec::new();
-        for g in draft.goals_asked.iter().filter_map(|g| known.resolve(g)) {
-            if !asked.contains(&g) {
-                asked.push(g);
-            }
-        }
         let goals_unjudged = asked
             .iter()
             .filter(|g| !judgments.iter().any(|j| j.goal.as_ref() == Some(*g)))
             .count();
-        if draft.assumed.len() > MAX_ASSUMED {
-            clipped = true;
-        }
-        let assumed = draft
+        let assumed: Vec<Assumption> = draft
             .assumed
             .iter()
             .filter_map(|a| {
@@ -931,6 +950,11 @@ impl TextAppraisal {
             })
             .take(MAX_ASSUMED)
             .collect();
+        // Over the count, or blank: either is a loss, and every loss is
+        // flagged, as `bound_list` does for the lists beside it.
+        if assumed.len() < draft.assumed.len() {
+            clipped = true;
+        }
 
         // A backfilled row predicts nothing, in prose as in the act word:
         // both would be postdiction (review of #388).
@@ -973,11 +997,20 @@ impl TextAppraisal {
             goal_hypotheses,
             lessons,
             assumed,
-            implication: draft.implication.filter(|i| *i != Implication::Unknown),
-            // The kind of a prediction that is not kept is not kept either.
-            expectation_kind: draft
-                .expectation_kind
-                .filter(|k| *k != ExpectationKind::Unknown && !draft.backfilled),
+            // What to do next, said after the outcome was known, is a
+            // postdiction like the prediction a backfilled row may not keep.
+            implication: draft
+                .implication
+                .filter(|i| *i != Implication::Unknown && !draft.backfilled),
+            // The kind of a prediction that is not kept is not kept either,
+            // and an owner act the harness did not ask about settles
+            // nothing.
+            expectation_kind: draft.expectation_kind.filter(|k| {
+                *k != ExpectationKind::Unknown
+                    && !draft.backfilled
+                    && !(draft.expected_act_withheld && *k == ExpectationKind::OwnerAct)
+            }),
+            goals_asked: asked.len(),
             goals_unjudged,
             goals_unresolved,
             clipped,
@@ -3117,7 +3150,72 @@ mod tests {
         assert!(got.clipped, "more assumptions than are kept is a cut");
         assert_eq!(got.implication, Some(Implication::Verify));
         assert_eq!(got.expectation_kind, Some(ExpectationKind::OwnerAct));
-        assert_eq!(got.goals_unjudged, 0);
+        assert_eq!((got.goals_asked, got.goals_unjudged), (1, 0));
+
+        // A blank assumption alone is a loss and is flagged, with nothing
+        // over the count to flag it instead.
+        let path = session(&root.join("sessions"), clean_taint());
+        let evidence = SessionEvidence::read(&path).unwrap();
+        let d = Draft {
+            assumed: vec![
+                Assumption {
+                    state: "  ".into(),
+                    check: "read the calendar entry".into(),
+                },
+                Assumption {
+                    state: "the review is on Tuesday".into(),
+                    check: String::new(),
+                },
+            ],
+            // Withheld: the harness asked for no owner act, so one cannot
+            // be what settles the prediction.
+            expected_act_withheld: true,
+            expectation_kind: Some(ExpectationKind::OwnerAct),
+            ..draft()
+        };
+        store.record(&evidence, d, "m", &known()).unwrap();
+        let (rows, _) = store.for_owner().unwrap();
+        let got = rows.iter().find(|r| r.assumed.len() == 1).unwrap();
+        assert!(got.clipped, "a blank assumption dropped is a loss");
+        assert_eq!(got.expectation_kind, None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The cap cuts a repeat or an unasked goal before it cuts an answer:
+    /// with more judgments than a record keeps, every asked goal the
+    /// appraiser judged is kept, so none is counted as unjudged. Fails on a
+    /// cut in written order, which drops the last asked goal.
+    #[test]
+    fn a_stray_judgment_never_costs_an_asked_goal_its_answer() {
+        let root = temp_root("stray");
+        let path = session(&root.join("sessions"), clean_taint());
+        let evidence = SessionEvidence::read(&path).unwrap();
+        let store = AppraisalStore::open(root.join("appraisals")).unwrap();
+        let ids: Vec<String> = (0..MAX_JUDGMENTS).map(|n| format!("t-{n}")).collect();
+        let known = crate::distill::KnownPointers::from_board(&json!({
+            "items": ids.iter().map(|id| json!({"id": id})).collect::<Vec<_>>()
+        }));
+        let judged = |id: &str| Judgment {
+            goal: Some(GoalRef::Task(id.into())),
+            bearing: Bearing::Neutral,
+            because: vec![],
+        };
+        // A repeat of the first goal, written second, then every asked one.
+        let mut judgments = vec![judged("t-0"), judged("t-0")];
+        judgments.extend(ids[1..].iter().map(|id| judged(id)));
+        let d = Draft {
+            judgments,
+            goals_asked: ids.iter().map(|id| GoalRef::Task(id.clone())).collect(),
+            ..draft()
+        };
+        store.record(&evidence, d, "m", &known).unwrap();
+        let (rows, _) = store.for_owner().unwrap();
+        assert_eq!(rows[0].judgments.len(), MAX_JUDGMENTS);
+        assert_eq!(
+            (rows[0].goals_asked, rows[0].goals_unjudged),
+            (MAX_JUDGMENTS, 0)
+        );
+        assert!(rows[0].clipped, "the repeat was cut, and the cut is said");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -3139,14 +3237,19 @@ mod tests {
                 GoalRef::Task("t-other".into()),
             ],
             expectation_kind: Some(ExpectationKind::NextResult),
+            implication: Some(Implication::Replan),
             backfilled: true,
             ..draft()
         };
         store.record(&evidence, d, "m", &known).unwrap();
         let (rows, _) = store.for_owner().unwrap();
-        assert_eq!(rows[0].goals_unjudged, 1);
+        assert_eq!((rows[0].goals_asked, rows[0].goals_unjudged), (2, 1));
         assert_eq!(rows[0].judgments.len(), 1, "nothing is written for it");
-        assert_eq!(rows[0].expectation_kind, None);
+        assert_eq!(
+            (rows[0].expectation_kind, rows[0].implication),
+            (None, None),
+            "said after the outcome was known"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -3163,10 +3266,8 @@ mod tests {
         };
         let old = row("");
         assert!(old.assumed.is_empty());
-        assert_eq!(
-            (old.implication, old.expectation_kind, old.goals_unjudged),
-            (None, None, 0)
-        );
+        assert_eq!((old.implication, old.expectation_kind), (None, None));
+        assert_eq!((old.goals_asked, old.goals_unjudged), (0, 0));
         let later = row(
             r#","implication":"escalate","expectation_kind":"by_weather","assumed":[{"state":"s"}],"judgments":[{"bearing":"neutral"}]"#,
         );
