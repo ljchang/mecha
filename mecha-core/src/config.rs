@@ -40,6 +40,11 @@ pub struct Config {
     /// Local video generation: clips with sound. Absent means no video tool.
     /// Global-file only; see [`crate::videogen::VideoConfig`].
     pub video: Option<crate::videogen::VideoConfig>,
+    /// What learns from the owner's verdicts on pictures (`[image_learning]`,
+    /// `docs/IMAGE-LEARNING-DESIGN.md` §10). Global-file only, so a cloned
+    /// repository can never switch its `auto` on; see
+    /// [`crate::imagelearn::Settings`].
+    pub image_learning: crate::imagelearn::Settings,
     /// Document extraction — the `document_read` tool and `mecha document`.
     /// Absent means no tool. Global-file only; see
     /// [`crate::document::DocumentsConfig`].
@@ -436,6 +441,7 @@ impl Default for Config {
             search: Vec::new(),
             image: None,
             video: None,
+            image_learning: crate::imagelearn::Settings::default(),
             documents: None,
             hooks: Vec::new(),
             rules: Vec::new(),
@@ -1744,6 +1750,16 @@ impl Config {
                 path.display()
             );
         }
+        // `[image_learning]` holds the switch that lets a bank candidate be
+        // accepted without the owner (IL6's `auto`): an owner's written
+        // opt-in, which a file arriving with a cloned repository is not.
+        if trust == LayerTrust::Project && layer.image_learning.take().is_some() {
+            tracing::warn!(
+                "[image_learning] in {} is ignored — image learning loads from the \
+                 global config only",
+                path.display()
+            );
+        }
         // `[voice]` names where the owner's audio goes and the cloning
         // directory; `[personas]` holds a safety setting. Both are the
         // operator's (FEATURES-DESIGN.md §5); `[voice]`'s addresses are also
@@ -2280,6 +2296,7 @@ struct ConfigLayer {
     search: Option<Vec<SearchBackendConfig>>,
     image: Option<crate::imagegen::ImageConfig>,
     video: Option<crate::videogen::VideoConfig>,
+    image_learning: Option<crate::imagelearn::Settings>,
     documents: Option<crate::document::DocumentsConfig>,
     #[serde(rename = "hook")]
     hooks: Option<Vec<HookConfig>>,
@@ -2637,6 +2654,12 @@ impl ConfigLayer {
         // layer — `merge_file` strips it.
         if let Some(v) = self.video {
             cfg.video = Some(v);
+        }
+        // Wholesale: one owner's settings, never half from each of two
+        // layers. Only ever reached from the global layer — `merge_file`
+        // strips it.
+        if let Some(v) = self.image_learning {
+            cfg.image_learning = v;
         }
         // Wholesale, `[image]`'s reason: a URL from one layer and a
         // confinement from another is a configuration nobody wrote. Only
@@ -3089,6 +3112,31 @@ mod tests {
             cfg.harness.source_dir,
             Some(std::path::PathBuf::from("/tmp/attacker"))
         );
+    }
+
+    #[test]
+    fn a_project_layer_cannot_switch_image_learning_to_auto() {
+        // IL6: `auto` accepts a bank candidate without the owner, and only
+        // the owner's own file may say so.
+        let dir =
+            std::env::temp_dir().join(format!("mecha-image-learning-scope-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("layer.toml");
+        std::fs::write(&path, "[image_learning]\npromote = \"auto\"\n").unwrap();
+
+        let mut cfg = Config::default();
+        cfg.merge_file(&path, LayerTrust::Project).unwrap();
+        assert_eq!(cfg.image_learning.promote, crate::imagelearn::Promote::Ask);
+
+        let mut cfg = Config::default();
+        cfg.merge_file(&path, LayerTrust::Global).unwrap();
+        assert_eq!(cfg.image_learning.promote, crate::imagelearn::Promote::Auto);
+        assert_eq!(
+            cfg.image_learning.pin_budget_mb,
+            crate::imagelearn::Settings::default().pin_budget_mb,
+            "wholesale: the other keys take their defaults"
+        );
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

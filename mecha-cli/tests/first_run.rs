@@ -1308,6 +1308,7 @@ fn the_closing_note_names_each_way_back() {
         "recall",
         "followups",
         "github",
+        "image_learning",
     ]
     .iter()
     .map(|id| format!("{id} = false\n"))

@@ -92,6 +92,10 @@ pub enum Feature {
     Followups,
     /// A conversation proposes a scheduled job (`propose_job`).
     ProposedJobs,
+    /// What the owner made of the pictures, kept to learn from
+    /// (`IMAGE-LEARNING-DESIGN.md`, [`crate::imagelearn`]): a verdict per act
+    /// and the pinned bytes of every verdicted picture, under the mecha home.
+    ImageLearning,
     /// The GitHub board's collector: CI on the default branch, new issues and
     /// outside pull requests, and per-day counts, into a store under the
     /// mecha home (`GITHUB-DASHBOARD-DESIGN.md`), through `gh`'s own login.
@@ -132,6 +136,8 @@ impl Feature {
         Feature::Followups,
         Feature::ProposedJobs,
         Feature::Github,
+        // After `Image`, which it requires.
+        Feature::ImageLearning,
     ];
 
     /// The name on the command line and on the wire.
@@ -169,6 +175,7 @@ impl Feature {
             Feature::Followups => "followups",
             Feature::ProposedJobs => "proposed_jobs",
             Feature::Github => "github",
+            Feature::ImageLearning => "image_learning",
         }
     }
 
@@ -215,6 +222,9 @@ impl Feature {
                 "Proposed jobs (a conversation proposes a scheduled job; you accept each one)"
             }
             Feature::Github => "GitHub board (CI, new issues and use, collected through `gh`)",
+            Feature::ImageLearning => {
+                "Image learning (your verdicts on pictures, kept to make later ones better)"
+            }
         }
     }
 
@@ -261,6 +271,8 @@ impl Feature {
             // Its parts that live in `mecha serve` — the browser's dictation,
             // voice calls, cloning — are (found on review of #428).
             Feature::Dictate | Feature::Calls | Feature::Cloning => &[Feature::Web],
+            // Verdicts are on pictures, and nothing draws one without it.
+            Feature::ImageLearning => &[Feature::Image],
             _ => &[],
         }
     }
@@ -321,6 +333,9 @@ impl Feature {
             // explicit `--episodic-memory`. Answers `true` in the change
             // that makes an ordinary session attach the home store.
             Feature::Memory => false,
+            // Its guards come with its first writer, the web cards' routes
+            // (step 1b): until then nothing records, on or off.
+            Feature::ImageLearning => false,
             Feature::Incognito
             | Feature::Tasks
             | Feature::Ocr
@@ -391,6 +406,9 @@ impl Feature {
             // The operator's `gh` login and the owner's own repositories: a
             // trial would spend the owner's quota.
             | Feature::Github
+            // The owner's verdicts on the owner's pictures: a trial has
+            // neither, and its settings table is global-file only.
+            | Feature::ImageLearning
             // A manifest's `live_servers` can carry the operator's graph in,
             // and the row cannot tell that entry from a declared one;
             // `config_at` defaults this bool instead (FEATURES-DESIGN §5.1).
@@ -1138,7 +1156,8 @@ fn evidence(facts: &Facts, f: Feature) -> bool {
         | Feature::Memory
         | Feature::Corrections
         | Feature::Recall
-        | Feature::Followups => false,
+        | Feature::Followups
+        | Feature::ImageLearning => false,
         // An owner-written selection is the owner's setup act: with it on
         // disk and the switch unanswered, the upgrade notice says so rather
         // than leave nothing collecting in silence (review of #898).
@@ -2276,6 +2295,13 @@ fn own_state(facts: &Facts, f: Feature) -> State {
                 },
             }
         }
+        // Nothing to set up past the switch and `[image_learning]`: the store
+        // is made by the first verdict. Settings that cannot hold are the
+        // row's fix, never a store written under them.
+        Feature::ImageLearning => match cfg.image_learning.problem() {
+            Some(why) => off(&why, "fix the [image_learning] table in ~/.mecha/config.toml"),
+            None => on("verdicts and their pictures, in the mecha home's imagelearn/"),
+        },
     }
 }
 
@@ -2931,12 +2957,13 @@ mod tests {
                 | Feature::Recall
                 | Feature::Followups
                 | Feature::ProposedJobs
-                | Feature::Github => {}
+                | Feature::Github
+                | Feature::ImageLearning => {}
             }
         }
-        // The match above lists 32 — raise this with it, and a variant
+        // The match above lists 33 — raise this with it, and a variant
         // added to the match but not to `ALL` fails here.
-        assert_eq!(Feature::ALL.len(), 32);
+        assert_eq!(Feature::ALL.len(), 33);
     }
 
     #[test]

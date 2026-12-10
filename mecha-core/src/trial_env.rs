@@ -62,7 +62,7 @@ pub const MACHINE_TABLES: [&str; 7] = [
     "search",
 ];
 
-/// Tables a checked-out file may never set: the ten a project layer is
+/// Tables a checked-out file may never set: the eleven a project layer is
 /// stripped of (`Config::merge_file`), for the reason given there — a file
 /// that arrives with a cloned repository must not name the Slack surface,
 /// the web surface, the mailbox, the image or video server model-written
@@ -76,13 +76,16 @@ pub const MACHINE_TABLES: [&str; 7] = [
 /// narrow, and a safety setting is the operator's — FEATURES-DESIGN.md §9
 /// step 5), or the memory floor (`[system]`: a reserve of zero would switch
 /// off the check standing between a picture and an out-of-memory —
-/// SYSTEM-STATE-DESIGN.md §3.7). An environment directory is resolved against a checkout,
+/// SYSTEM-STATE-DESIGN.md §3.7), or the owner's opt-in to accepting a
+/// reference picture unasked (`[image_learning] promote = "auto"`,
+/// IMAGE-LEARNING-DESIGN.md IL6). An environment directory is resolved against a checkout,
 /// so it is refused them outright rather than stripped with a warning
 /// (found on review).
-pub const OPERATOR_ONLY_TABLES: [&str; 10] = [
+pub const OPERATOR_ONLY_TABLES: [&str; 11] = [
     "documents",
     "harness",
     "image",
+    "image_learning",
     "messages",
     "personas",
     "slack",

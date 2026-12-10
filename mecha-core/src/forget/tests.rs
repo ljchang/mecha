@@ -96,8 +96,42 @@ fn seeded(home: &Path) -> Roots {
     let roots = Roots::under(home);
     let gone_ws = home.join("work/web/chat-gone");
     let kept_ws = home.join("work/web/chat-kept");
-    session(&roots, GONE, &gone_ws, CANARY);
-    session(&roots, KEPT, &kept_ws, "an ordinary afternoon");
+    let gone = session(&roots, GONE, &gone_ws, CANARY);
+    let kept = session(&roots, KEPT, &kept_ws, "an ordinary afternoon");
+    // The owner's verdicts on each chat's pictures, each pinned by its
+    // bytes; one picture verdicted in both chats stays for the kept one.
+    let verdicts = crate::imagelearn::Store::in_home(home);
+    let pictures = home.join("pictures");
+    let gone_only = pictures.join("gone.png");
+    let both = pictures.join("both.png");
+    let kept_only = pictures.join("kept.png");
+    write(&gone_only, CANARY);
+    write(&both, "a picture both chats were shown");
+    write(&kept_only, "an ordinary picture");
+    for (chat, picture) in [
+        (&gone, &gone_only),
+        (&gone, &both),
+        (&kept, &both),
+        (&kept, &kept_only),
+    ] {
+        verdicts
+            .record(
+                &crate::imagelearn::Kept::assistant(chat),
+                &crate::imagelearn::Act {
+                    kind: crate::imagelearn::Kind::Up,
+                    reason: None,
+                    picture,
+                    losers: &[],
+                    share: None,
+                },
+                u64::MAX,
+                chrono::Utc::now(),
+            )
+            .unwrap();
+    }
+    // The pictures the chat showed are its workspace's, gone with it; these
+    // stand-ins are outside every store, and go before the forget.
+    std::fs::remove_dir_all(&pictures).unwrap();
     // Both marked as experiments by the owner (ruling 4D).
     for id in [GONE, KEPT] {
         crate::session::Marks::append(
@@ -393,6 +427,16 @@ fn forgetting_leaves_no_trace_in_any_store_and_touches_nothing_else() {
     // session's blob directory is untouched.
     assert!(!home.0.join("programs").join(GONE).exists());
     assert!(home.0.join("programs").join(KEPT).is_dir());
+    // The pictures only it verdicted went (the CANARY one, checked above);
+    // the one the kept chat verdicted too is still pinned.
+    let pins = std::fs::read_dir(home.0.join("imagelearn/blobs"))
+        .unwrap()
+        .count();
+    assert_eq!(pins, 2, "the kept chat's two pictures");
+    assert!(report
+        .removed
+        .iter()
+        .any(|(s, n)| s == "image verdicts" && *n == 2));
 
     // And everything that was not the session's is still there.
     assert_eq!(
@@ -416,6 +460,7 @@ fn forgetting_leaves_no_trace_in_any_store_and_touches_nothing_else() {
         ("learning/validations.jsonl", "refl-kept"),
         ("learning/validation-attempts.jsonl", "refl-kept"),
         ("attempts/attempts.jsonl", "an ordinary ask"),
+        ("imagelearn/events.jsonl", KEPT),
         ("learning/reflector_replies.jsonl", "refl-kept"),
         ("learning/artifact-probes/a-kept.json", "refl-kept"),
         (

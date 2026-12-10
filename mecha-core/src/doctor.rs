@@ -129,6 +129,82 @@ pub fn check_corrections(home: &Path) -> Vec<Finding> {
     }
 }
 
+/// The image-learning store (`IMAGE-LEARNING-DESIGN.md` §5): whether it
+/// reads whole, and what of it cannot be scored — a pin the budget refused,
+/// and a pinned picture gone since. Neither is ever a neutral, so each is
+/// said. Looked at only once the store exists: no store is no verdicts yet.
+pub fn check_image_learning(home: &Path) -> Vec<Finding> {
+    let store = crate::imagelearn::Store::in_home(home);
+    if !store.dir().is_dir() {
+        return Vec::new();
+    }
+    let s = match store.standing() {
+        Ok(s) => s,
+        Err(e) => {
+            return vec![Finding::unreadable(
+                "image_learning",
+                "the image-learning store",
+                format!("{e:#}"),
+            )]
+        }
+    };
+    let plural = |n: usize| if n == 1 { "" } else { "s" };
+    let mut out = Vec::new();
+    if s.unreadable > 0 {
+        out.push(Finding {
+            component: "image_learning".to_string(),
+            severity: Severity::Attention,
+            summary: format!(
+                "{} line{} of the image verdicts could not be read",
+                s.unreadable,
+                plural(s.unreadable)
+            ),
+            detail: format!(
+                "{}: each is a verdict nothing will learn from. A line written by a newer \
+                 build reads this way too.",
+                store.events_path().display()
+            ),
+            remedy: None,
+        });
+    }
+    if s.refused > 0 {
+        out.push(Finding {
+            component: "image_learning".to_string(),
+            severity: Severity::Attention,
+            summary: format!(
+                "{} verdicted picture{} not kept: the pin budget was full",
+                s.refused,
+                plural(s.refused)
+            ),
+            detail: format!(
+                "The pinned pictures hold {} MB. A verdict whose picture was not kept cannot \
+                 be scored; nothing already kept is ever evicted to make room. Raise \
+                 pin_budget_mb in [image_learning] of ~/.mecha/config.toml to keep more.",
+                s.bytes / (1024 * 1024)
+            ),
+            remedy: None,
+        });
+    }
+    if s.missing > 0 {
+        out.push(Finding {
+            component: "image_learning".to_string(),
+            severity: Severity::Attention,
+            summary: format!(
+                "{} pinned picture{} gone from the image-learning store",
+                s.missing,
+                plural(s.missing)
+            ),
+            detail: format!(
+                "{}: a verdict whose picture is gone cannot be scored. Nothing in mecha \
+                 removes a pin a verdict still names.",
+                store.dir().join(crate::imagelearn::BLOBS).display()
+            ),
+            remedy: None,
+        });
+    }
+    out
+}
+
 /// A pending draft older than this with no error has most likely been
 /// forgotten rather than deliberately parked — unless the owner's charter
 /// says otherwise; see [`Patience`].
@@ -592,6 +668,7 @@ pub fn examine_with(home: &Path, mail: &MailStores, now: DateTime<Utc>) -> Vec<F
     ));
     findings.extend(check_charter(&home.join("charter.toml")));
     findings.extend(check_corrections(home));
+    findings.extend(check_image_learning(home));
     findings.extend(check_runs(&home.join("sessions"), charter));
     findings.extend(check_unfinished_forgets(&home.join("sessions")));
     findings.extend(check_harness(&home.join("learning").join("harness"), now));
