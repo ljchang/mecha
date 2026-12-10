@@ -1535,6 +1535,20 @@ impl KnownPointers {
         self
     }
 
+    /// Task and project ids a store has already vouched for, for a caller
+    /// that holds the board's own answer about one row and not the board
+    /// (the in-run appraiser, from the run's situation brief).
+    #[cfg(feature = "memory-prototype")]
+    pub(crate) fn with_board_rows(
+        mut self,
+        tasks: impl IntoIterator<Item = String>,
+        projects: impl IntoIterator<Item = String>,
+    ) -> KnownPointers {
+        self.tasks.extend(tasks);
+        self.projects.extend(projects);
+        self
+    }
+
     /// The trigger store's names — every trigger file that loads, since a
     /// run could only have been anchored to one of those.
     pub fn with_triggers(mut self, names: impl IntoIterator<Item = String>) -> KnownPointers {

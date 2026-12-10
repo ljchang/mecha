@@ -359,7 +359,9 @@ The owner's, 2026-12-10, each as proposed and the first revised:
    record there as well as to the file; and a command that writes the
    file's existing rows across, safe to run twice.
 3. **Step 1 in the run.** The decision points of §5, the quarantined call,
-   the stored record, a lever. Measured against §3's table on live runs.
+   the stored record (#982), and a lever with its arming test, installed
+   in `mecha run` and the web chat's typed turns. Measured against §3's
+   table on live runs.
 4. **Step 2.** Expectations judged when their evidence arrives.
 5. **Reappraisal** as a store operation, run nightly on a changed goal.
 

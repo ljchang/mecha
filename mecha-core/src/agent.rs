@@ -2819,7 +2819,7 @@ pub struct RunOutcome {
 }
 
 pub struct Agent {
-    provider: Box<dyn Provider>,
+    provider: Arc<dyn Provider>,
     registry: Registry,
     /// What a run gets unless the caller supplies its own.
     cx: Arc<RunContext>,
@@ -2931,7 +2931,7 @@ impl Agent {
         let model = model.unwrap_or_else(|| provider.default_model().to_string());
         let system = cfg.resolve_system_prompt()?;
         Ok(Agent {
-            provider,
+            provider: Arc::from(provider),
             registry,
             cx: Arc::new(RunContext::new(ctx, approver)),
             cfg,
@@ -3410,6 +3410,12 @@ impl Agent {
     /// caller that wants the loop wants `run_in`.
     pub fn provider(&self) -> &dyn Provider {
         self.provider.as_ref()
+    }
+
+    /// The same connection, shared: for a pass that outlives the call that
+    /// starts it (the in-run appraiser's, which runs beside the loop).
+    pub fn provider_shared(&self) -> Arc<dyn Provider> {
+        Arc::clone(&self.provider)
     }
 
     /// The provider's own id (`anthropic`, `local`, …), for display.
@@ -9030,7 +9036,7 @@ mod tests {
             vec![assistant(vec![Block::text("done")], StopReason::EndTurn); 3],
             PermissionMode::Allow,
         );
-        agent.provider = Box::new(OverlappingProvider {
+        agent.provider = Arc::new(OverlappingProvider {
             inner: Arc::clone(&provider),
             paired: tokio::sync::Barrier::new(2),
             entered: AtomicUsize::new(0),
@@ -9158,7 +9164,7 @@ mod tests {
             PermissionMode::Allow,
         );
         if change_charter {
-            agent.provider = Box::new(ChangeDuringPause {
+            agent.provider = Arc::new(ChangeDuringPause {
                 inner: Arc::clone(&provider),
                 charter: path.clone(),
             });
@@ -25479,6 +25485,8 @@ justification = "this box never sends from an armed conversation"
         let written: usize = counts.written.values().sum();
         assert_eq!(written + counts.busy, 3, "{counts:?}");
         assert!(written >= 1 && counts.failed == 0 && counts.malformed.is_empty());
+        // The end of the run is never passed over behind one in flight.
+        assert_eq!(counts.written.get(&PointKind::EndOfRun), Some(&1));
         let (rows, skipped) = AppraisalStore::open(root.join("appraisals"))
             .unwrap()
             .in_run_for_owner()

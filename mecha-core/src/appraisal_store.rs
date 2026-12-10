@@ -374,7 +374,10 @@ pub enum PointKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DecisionPoint {
     pub kind: PointKind,
-    /// The run's turn count when it was made, from 0.
+    /// How many model turns this run had finished when it was made, from
+    /// 0. The run's count, not the conversation's: a later run of the same
+    /// session starts again at 0, and `messages` is what places a record
+    /// in the conversation.
     #[serde(default)]
     pub turn: usize,
     /// How many messages the conversation held. A `turn:<n>` pointer on

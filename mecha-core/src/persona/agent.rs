@@ -429,6 +429,7 @@ pub fn levers_off(
             Lever::SituationBrief => !cfg.situation_brief,
             Lever::PastAppraisals => !cfg.past_appraisals,
             Lever::SuccessExamples => !cfg.success_examples,
+            Lever::InRunAppraisal => !cfg.in_run_appraisal,
             Lever::Mcp | Lever::CompactTool => install_off.contains(lever),
         })
         .collect()
@@ -470,6 +471,7 @@ pub fn agent_config(base: &AgentConfig, system: String) -> AgentConfig {
         situation_brief: _,
         past_appraisals: _,
         success_examples: _,
+        in_run_appraisal: _,
         contrast_evidence: _,
     } = base.clone();
     AgentConfig {
@@ -509,6 +511,9 @@ pub fn agent_config(base: &AgentConfig, system: String) -> AgentConfig {
         situation_brief: false,
         past_appraisals: false,
         success_examples: false,
+        // An appraisal quotes what the run read, into the assistant's
+        // ledger: never a persona chat's words.
+        in_run_appraisal: false,
         contrast_evidence: false,
     }
 }
@@ -1354,6 +1359,7 @@ mod tests {
             situation_brief: true,
             past_appraisals: true,
             success_examples: true,
+            in_run_appraisal: true,
             boredom: true,
             step_checks: true,
             step_escalation: true,
@@ -1369,6 +1375,7 @@ mod tests {
             Lever::SituationBrief,
             Lever::PastAppraisals,
             Lever::SuccessExamples,
+            Lever::InRunAppraisal,
             Lever::StepChecks,
             Lever::StepEscalation,
             Lever::Charter,

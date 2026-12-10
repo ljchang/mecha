@@ -4609,6 +4609,8 @@ fn begin_turn(
     if opts.spoken {
         cx.notes = Arc::from(vec![crate::voice::voice_note(opts.tts_streams).to_string()]);
     }
+    #[cfg(feature = "memory-prototype")]
+    let spoken_turn = opts.spoken;
     cx.tools = Arc::new(ToolCtx {
         // A spoken turn's staged drafts are reviewed by ear, and the model
         // must be told so rather than told about a command line — the
@@ -4947,6 +4949,28 @@ fn begin_turn(
                 board,
                 slots,
             )));
+        }
+        // The in-run appraiser, behind `[agent] in_run_appraisal`, for a
+        // kept conversation's typed turn only. An incognito chat is never
+        // asked about: it has no transcript to hand in, and its key is not
+        // a thing to log. A spoken turn is not either: its first word is
+        // waiting on the model a second request would share. The server
+        // lives on, so nothing waits for the last appraisal.
+        #[cfg(feature = "memory-prototype")]
+        if let (Some(kept), false) = (session.kept(), spoken_turn) {
+            match crate::setup::in_run_appraiser(
+                &agent,
+                Some(kept.as_ref()),
+                conversation.goal_anchor.as_ref(),
+                cx.brief.as_deref(),
+                local_server.as_ref(),
+            ) {
+                None => {}
+                Some(Ok(appraiser)) => cx.appraiser = Some(appraiser),
+                Some(Err(why)) => {
+                    tracing::info!(chat = %kept.meta.id, "in-run appraisal is on and not armed: {why}")
+                }
+            }
         }
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let forwarder = {

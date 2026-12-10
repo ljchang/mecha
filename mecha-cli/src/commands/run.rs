@@ -979,6 +979,33 @@ pub async fn execute(
         )
         .await;
     }
+    // The in-run appraiser, behind `[agent] in_run_appraisal`: armed from
+    // the brief just assembled, and said by name when it is on and cannot
+    // be (SITUATED-APPRAISAL-DESIGN §6 step 1).
+    #[cfg(feature = "memory-prototype")]
+    let appraiser = match setup::in_run_appraiser(
+        &prepared.agent,
+        session.as_ref(),
+        convo.goal_anchor.as_ref(),
+        cx.brief.as_deref(),
+        // The server the brief's slot reading was taken from.
+        setup::local_server_for_brief(
+            &prepared.config,
+            &prepared.provider_name,
+            prepared.agent.model(),
+        )
+        .as_ref(),
+    ) {
+        None => None,
+        Some(Ok(appraiser)) => {
+            cx.appraiser = Some(appraiser.clone());
+            Some(appraiser)
+        }
+        Some(Err(why)) => {
+            eprintln!("mecha: in-run appraisal is on and not armed: {why}");
+            None
+        }
+    };
 
     let result = crate::interrupt::run_interruptible(
         &prepared.agent,
@@ -1018,6 +1045,12 @@ pub async fn execute(
             // recorder refuses the incomplete source and keeps its run identity.
             print_memory_status(&memory.finish(run));
         }
+    }
+    // A run that failed still reached its points: wait for the one in
+    // flight before the process goes, as the end of this function does.
+    #[cfg(feature = "memory-prototype")]
+    if result.is_err() {
+        settle_appraiser(appraiser.as_deref(), quiet).await;
     }
     let outcome = result?;
     if let Some(s) = &session {
@@ -1150,6 +1183,11 @@ pub async fn execute(
             .session_end(&s.meta.id, &s.path, &cx.tools.workspace)
             .await;
     }
+
+    // The appraisal in flight, and the end-of-run one queued behind it:
+    // waited for here, after the answer is out, since nothing else will.
+    #[cfg(feature = "memory-prototype")]
+    settle_appraiser(appraiser.as_deref(), quiet).await;
 
     // `process::exit` skips destructors. Finish recording and session hooks
     // first, then release the agent registry and its retained MCP clients so
@@ -1534,5 +1572,20 @@ mod criterion_recording_tests {
             );
             assert!(t.convo.messages[0].harness);
         }
+    }
+}
+
+/// Wait for a one-shot's appraisals and say what became of its points.
+#[cfg(feature = "memory-prototype")]
+async fn settle_appraiser(
+    appraiser: Option<&mecha_core::appraisal_run::InRunAppraiser>,
+    quiet: bool,
+) {
+    let Some(appraiser) = appraiser else {
+        return;
+    };
+    appraiser.settle().await;
+    if let (Some(line), false) = (appraiser.counts().line(), quiet) {
+        eprintln!("mecha: {line}");
     }
 }

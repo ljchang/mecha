@@ -88,6 +88,7 @@ impl MemoryHostProfile {
             no_situation_brief: true,
             no_past_appraisals: true,
             no_success_examples: true,
+            no_in_run_appraisal: true,
             ..GlobalOpts::default()
         };
         anyhow::ensure!(

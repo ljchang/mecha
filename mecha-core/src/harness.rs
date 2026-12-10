@@ -220,6 +220,16 @@ pub enum Lever {
     /// for the reason [`Lever::PastAppraisals`] does; nothing reaches the
     /// prefix either way.
     SuccessExamples,
+    /// `[agent] in_run_appraisal` unset or `false`, or
+    /// `--no-in-run-appraisal`, or a build without memory: no appraiser is
+    /// made for the run (`SITUATED-APPRAISAL-DESIGN.md` §6 step 1, ruling
+    /// 3). Ships off: an appraisal is a second request on the model the
+    /// run is using, so what it costs the run's own latency is measured
+    /// before it is on anywhere but the owner's machine. On is necessary
+    /// and not sufficient: the run's starter still has to find a second
+    /// slot (`appraisal_run::arming`), and says so by name when it cannot.
+    /// Nothing reaches the prefix or the run either way.
+    InRunAppraisal,
     /// `--no-system-read`, or `[features] system` not on: the `system_read`
     /// tool is not registered (`SYSTEM-STATE-DESIGN.md` §5, R3). A lever so
     /// `mecha eval` forces it off: its readings are this machine's, and a
@@ -261,7 +271,7 @@ impl Lever {
     /// on review). The test `all_names_every_variant_serde_knows` closes
     /// it from the derive: serde's unknown-variant error lists every
     /// variant, and the test asserts this array covers that list.
-    pub const ALL: [Lever; 24] = [
+    pub const ALL: [Lever; 25] = [
         Lever::Mcp,
         Lever::LearnedRules,
         Lever::Hooks,
@@ -286,6 +296,7 @@ impl Lever {
         Lever::Grants,
         Lever::CodeTool,
         Lever::CodeLibrary,
+        Lever::InRunAppraisal,
     ];
 
     pub fn parse(name: &str) -> Option<Lever> {
@@ -318,6 +329,7 @@ impl Lever {
             Lever::Grants => "grants",
             Lever::CodeTool => "code_tool",
             Lever::CodeLibrary => "code_library",
+            Lever::InRunAppraisal => "in_run_appraisal",
         }
     }
 
@@ -1758,7 +1770,8 @@ mod tests {
                 | Lever::SystemRead
                 | Lever::Grants
                 | Lever::CodeTool
-                | Lever::CodeLibrary => {}
+                | Lever::CodeLibrary
+                | Lever::InRunAppraisal => {}
             }
         }
         let mut seen = std::collections::BTreeSet::new();

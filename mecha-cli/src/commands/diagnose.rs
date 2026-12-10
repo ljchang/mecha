@@ -505,6 +505,8 @@ fn diagnostician_opts(
         no_learned_rules: true,
         no_past_appraisals: true,
         no_success_examples: true,
+        // Its run reads other sessions' records: not a run to appraise.
+        no_in_run_appraisal: true,
         global_config_only: true,
         workspace,
         ..global.clone()

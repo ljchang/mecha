@@ -17,6 +17,20 @@
 //!   the nightly appraiser still finds the session unappraised.
 //! - **Local only.** The request is marked local-only, and a handle is not
 //!   made for a provider that is not local.
+//! - **Armed by its starter, from the run's own readings**
+//!   ([`InRunAppraiser::for_run`]): the lever, then a slot reading for the
+//!   model the run is on that counts at least two. Unknown is not armed,
+//!   and [`NotArmed`] says which. A session is asked for by type, so a
+//!   conversation with no transcript has nothing to hand in.
+//! - **It holds the model as a run does, and never brings one back.** On a
+//!   router the request's model name selects, so an appraisal sent after
+//!   the owner switched would load the old model over their pick. Each
+//!   appraisal takes a hold (`hold.rs`), yields to a switch that is
+//!   waiting, and asks only while the run's model is the one resident;
+//!   otherwise the point is given up and counted.
+//! - **The end of a run waits its turn.** Every other point is skipped
+//!   behind one in flight; the last one is queued behind it, off the run's
+//!   path, since no later point will speak for the run's end.
 //! - **A run that ends in an error has no end-of-run point.** The loop
 //!   tells the end from the outcome it returns, and an error returns none.
 //! - **The trigger for "writes or sends" is the tool's own declaration**
@@ -26,6 +40,8 @@ use crate::agent::Taint;
 use crate::appraisal_store::{
     AppraisalStore, DecisionPoint, PointKind, Recorded, SessionEvidence, MAX_JUDGMENTS,
 };
+use crate::brief::{GoalChain, Lines, SituationBrief, Slots, Tier};
+use crate::charter::Charter;
 use crate::distill::KnownPointers;
 use crate::goal::GoalRef;
 use crate::message::{Block, Message, Role};
@@ -86,6 +102,9 @@ pub struct Counts {
     pub malformed: BTreeMap<String, usize>,
     /// The provider failed or timed out, or the store could not be written.
     pub failed: usize,
+    /// Points given up because the model was being switched, or was not
+    /// known to be the one still loaded.
+    pub yielded: usize,
 }
 
 impl Counts {
@@ -93,13 +112,14 @@ impl Counts {
     pub fn line(&self) -> Option<String> {
         let written: usize = self.written.values().sum();
         let malformed: usize = self.malformed.values().sum();
-        if written + malformed + self.no_seat + self.busy + self.failed == 0 {
+        if written + malformed + self.no_seat + self.busy + self.failed + self.yielded == 0 {
             return None;
         }
         Some(format!(
             "in-run appraisals: {written} written · {} skipped for want of a seat · {} skipped \
-             behind one in flight · {malformed} malformed · {} failed",
-            self.no_seat, self.busy, self.failed
+             behind one in flight · {} given up to a model switch · {malformed} malformed · {} \
+             failed",
+            self.no_seat, self.busy, self.yielded, self.failed
         ))
     }
 }
@@ -111,21 +131,122 @@ pub struct InRunAppraiser {
     provider: Arc<dyn Provider>,
     model: String,
     store: Arc<AppraisalStore>,
-    permits: Permits,
+    permits: Arc<Permits>,
     session_id: String,
     /// The goals a judgment is asked for, each with the words that say what
     /// it is, in the order they are listed. Cut to the record's bound.
     goals: Vec<(GoalRef, String)>,
     known: KnownPointers,
+    /// The server the run's model is on, when its starter named one.
+    served: Option<Arc<Served>>,
     counts: Arc<Mutex<Counts>>,
     in_flight: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
+/// The local server an appraisal is sent to, and the holds a model switch
+/// on it waits for.
+struct Served {
+    holds: crate::hold::Holds,
+    base_url: String,
+}
+
+impl Served {
+    /// A hold on the server's model, given only while `model` is the one
+    /// loaded. `None` when a switch is waiting, when the server did not
+    /// say what it is, or when it is a router with any other model (or
+    /// none, or two) resident. With the hold in place no switch starts, so
+    /// what was read stays true for the request.
+    async fn enter(&self, model: &str) -> Option<crate::hold::Held> {
+        use crate::provider::router;
+        let held = match self.holds.try_hold(&self.base_url, "in-run appraisal") {
+            Ok(Ok(held)) => held,
+            Ok(Err(_switch)) => return None,
+            Err(e) => {
+                tracing::warn!("in-run appraisal: no hold could be taken: {e:#}");
+                return None;
+            }
+        };
+        match router::is_router(&self.base_url).await? {
+            // One model behind the port: the request's name selects nothing.
+            false => Some(held),
+            true => {
+                let models = router::models(&self.base_url).await?;
+                (router::readable(&models) && router::resident(&models) == Some(model))
+                    .then_some(held)
+            }
+        }
+    }
+}
+
 impl InRunAppraiser {
+    /// The appraiser for a run on a recorded session, or why there is none.
+    /// For the run's starter, once the lever is on (`[agent]
+    /// in_run_appraisal`): `brief` is the situation brief the run was given,
+    /// whose slot reading is for the model the run is on, and `anchor` the
+    /// goal the conversation is anchored to.
+    ///
+    /// The seat pool is the owner's background pool, counted against the
+    /// slots that reading found less the run's own, so an appraisal never
+    /// takes the slot the run's next request needs.
+    pub fn for_run(
+        provider: Arc<dyn Provider>,
+        model: &str,
+        session: &crate::session::Session,
+        anchor: Option<&GoalRef>,
+        brief: Option<&SituationBrief>,
+        server: Option<&crate::brief::LocalServer>,
+    ) -> Result<InRunAppraiser, NotArmed> {
+        // The server the slot reading was taken from; without one there is
+        // nothing to hold against a model switch.
+        let server = server.ok_or(NotArmed::NotLocal)?;
+        let brief = brief.ok_or(NotArmed::NoBrief)?;
+        // A call in progress is waiting on this model for its next word.
+        if matches!(brief.voice, Some(crate::brief::Voice::InCall { .. })) {
+            return Err(NotArmed::InCall);
+        }
+        let slots = arming(brief.slots.as_ref())?;
+        let home = crate::work::mecha_home().map_err(|e| NotArmed::NoStore(format!("{e:#}")))?;
+        let store =
+            AppraisalStore::open_default().map_err(|e| NotArmed::NoStore(format!("{e:#}")))?;
+        let charter = match Charter::default_path().and_then(|p| Charter::load(&p)) {
+            Ok(charter) => Some(charter),
+            Err(e) => {
+                tracing::warn!("in-run appraisal: the charter could not be read: {e:#}");
+                None
+            }
+        };
+        let (goals, known) = goals_for(anchor, brief.goal.as_ref(), charter.as_ref());
+        let appraiser = InRunAppraiser::new(
+            provider,
+            model,
+            store,
+            Permits::new(crate::permit::dir_under(&home), (slots - 1) as usize),
+            session.meta.id.as_str(),
+            goals,
+            known,
+        )
+        .ok_or(NotArmed::NotLocal)?;
+        Ok(appraiser.on_server(
+            crate::hold::Holds::new(crate::hold::dir_under(&home)),
+            &server.base_url,
+        ))
+    }
+
+    /// Hold the model at `base_url` for each appraisal, and ask only while
+    /// this handle's model is the one loaded there.
+    pub(crate) fn on_server(mut self, holds: crate::hold::Holds, base_url: &str) -> Self {
+        self.served = Some(Arc::new(Served {
+            holds,
+            base_url: base_url.to_string(),
+        }));
+        self
+    }
+
     /// `None` for a provider that is not local or a session with no id:
     /// an appraisal reads what the run has read, and a record needs a
-    /// session to belong to.
-    pub fn new(
+    /// session to belong to. Crate-private: [`Self::for_run`] is the door,
+    /// and it takes a session, not an id.
+    pub(crate) fn new(
         provider: Arc<dyn Provider>,
         model: impl Into<String>,
         store: AppraisalStore,
@@ -143,10 +264,11 @@ impl InRunAppraiser {
             provider,
             model: model.into(),
             store: Arc::new(store),
-            permits,
+            permits: Arc::new(permits),
             session_id,
             goals,
             known,
+            served: None,
             counts: Arc::default(),
             in_flight: Mutex::new(None),
         })
@@ -178,21 +300,27 @@ impl InRunAppraiser {
         // A poisoned lock still holds the handle: a point is never lost
         // without a count.
         let mut in_flight = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
-        if in_flight.as_ref().is_some_and(|h| !h.is_finished()) {
-            self.count(|c| c.busy += 1);
-            return;
-        }
-        let seat = match self.permits.take("in-run appraisal") {
-            Ok(Ok(seat)) => seat,
-            Ok(Err(_)) => {
-                self.count(|c| c.no_seat += 1);
-                return;
+        // One in flight: any point but the last is passed over. The end of
+        // the run is queued behind it, since nothing later speaks for it.
+        let ahead = match in_flight.take() {
+            Some(handle) if !handle.is_finished() => {
+                if kind != PointKind::EndOfRun {
+                    *in_flight = Some(handle);
+                    self.count(|c| c.busy += 1);
+                    return;
+                }
+                Some(handle)
             }
-            Err(e) => {
-                tracing::warn!("in-run appraisal: the seat pool could not be read: {e:#}");
-                self.count(|c| c.failed += 1);
-                return;
-            }
+            _ => None,
+        };
+        // A point with nothing ahead of it takes its seat now, so a full
+        // pool costs no task; a queued one takes it when its turn comes.
+        let seat = match &ahead {
+            Some(_) => None,
+            None => match take_seat(&self.permits, &self.counts) {
+                Some(seat) => Some(seat),
+                None => return,
+            },
         };
         let evidence = SessionEvidence::live(&self.session_id, messages, taint, anchor.cloned());
         let request = QuarantinedPass::new(&self.model, MAX_TOKENS)
@@ -205,11 +333,13 @@ impl InRunAppraiser {
             turn,
             messages: messages.len(),
         };
-        let (provider, store, known, counts) = (
+        let (provider, store, known, counts, permits, served) = (
             self.provider.clone(),
             self.store.clone(),
             self.known.clone(),
             self.counts.clone(),
+            self.permits.clone(),
+            self.served.clone(),
         );
         let (model, asked) = (
             self.model.clone(),
@@ -219,7 +349,26 @@ impl InRunAppraiser {
                 .collect::<Vec<_>>(),
         );
         *in_flight = Some(tokio::spawn(async move {
-            let _seat = seat;
+            if let Some(ahead) = ahead {
+                let _ = ahead.await;
+            }
+            let _seat = match seat {
+                Some(seat) => seat,
+                None => match take_seat(&permits, &counts) {
+                    Some(seat) => seat,
+                    None => return,
+                },
+            };
+            let _hold = match &served {
+                None => None,
+                Some(served) => match served.enter(&model).await {
+                    Some(held) => Some(held),
+                    None => {
+                        counts.lock().unwrap_or_else(|e| e.into_inner()).yielded += 1;
+                        return;
+                    }
+                },
+            };
             let turn = tokio::time::timeout(
                 TIMEOUT,
                 crate::interpretation::complete(provider.as_ref(), &request),
@@ -281,6 +430,163 @@ impl InRunAppraiser {
     fn count(&self, f: impl FnOnce(&mut Counts)) {
         f(&mut self.counts.lock().unwrap_or_else(|e| e.into_inner()));
     }
+}
+
+/// A seat, or `None` with the reason counted.
+fn take_seat(permits: &Permits, counts: &Mutex<Counts>) -> Option<crate::permit::Held> {
+    let count = |f: fn(&mut Counts)| f(&mut counts.lock().unwrap_or_else(|e| e.into_inner()));
+    match permits.take("in-run appraisal") {
+        Ok(Ok(seat)) => Some(seat),
+        Ok(Err(_)) => {
+            count(|c| c.no_seat += 1);
+            None
+        }
+        Err(e) => {
+            tracing::warn!("in-run appraisal: the seat pool could not be read: {e:#}");
+            count(|c| c.failed += 1);
+            None
+        }
+    }
+}
+
+/// Why a run with the lever on has no appraiser. Said by name at the start
+/// of the run, never folded into "off".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotArmed {
+    /// The run keeps no transcript, so a record would have no session to
+    /// belong to.
+    NotRecorded,
+    /// No situation brief was assembled for the run, so nothing read the
+    /// model's slots.
+    NoBrief,
+    /// A voice call is in progress.
+    InCall,
+    /// The run's provider is not a local server.
+    NotLocal,
+    /// The slot count could not be read. Unknown is not two.
+    SlotsUnread(String),
+    /// The served model has one slot: an appraisal would queue the run's
+    /// own next request behind it.
+    OneSlot,
+    /// The home or the appraisal store could not be opened.
+    NoStore(String),
+}
+
+impl std::fmt::Display for NotArmed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            NotArmed::NotRecorded => f.write_str("the run keeps no transcript"),
+            NotArmed::NoBrief => f.write_str("the run has no situation brief to read slots from"),
+            NotArmed::InCall => f.write_str("a voice call is in progress"),
+            NotArmed::NotLocal => f.write_str("the run's provider is not a local server"),
+            NotArmed::SlotsUnread(why) => {
+                write!(f, "the model's slot count could not be read ({why})")
+            }
+            NotArmed::OneSlot => f.write_str("the served model has one slot"),
+            NotArmed::NoStore(why) => write!(f, "the appraisal store could not be opened ({why})"),
+        }
+    }
+}
+
+/// The arming test: the slot reading taken for the model the run is on
+/// counts at least two. Returns the count. Anything else is a reason.
+pub fn arming(slots: Option<&Slots>) -> Result<u32, NotArmed> {
+    match slots {
+        Some(Slots::Read { total, .. }) if *total >= 2 => Ok(*total),
+        Some(Slots::Read { .. }) => Err(NotArmed::OneSlot),
+        Some(Slots::NotLocal) => Err(NotArmed::NotLocal),
+        Some(Slots::Unread { why }) => Err(NotArmed::SlotsUnread(why.clone())),
+        None => Err(NotArmed::SlotsUnread("the brief carries no reading".into())),
+    }
+}
+
+/// The goals an in-run appraisal is asked about, with the words that say
+/// what each is, and the pointers a judgment may name: the run's own chain
+/// first (its anchor, the project above a task, the charter lines the chain
+/// serves), then every line of the owner's charter, highest-ranked first
+/// (ruling 4 of the design's §8). Not cut here; the handle cuts at what a
+/// record keeps, from the bottom.
+///
+/// A pointer is listed only when a store vouched for it at the start of the
+/// run: a charter line by the loaded charter; a task when the board held
+/// its row (the chain's project tier was read); its project off that row; a
+/// trigger when its file was read. A request, a setpoint, and a project the
+/// run is anchored to directly have no such reading here and are left out.
+pub fn goals_for(
+    anchor: Option<&GoalRef>,
+    chain: Option<&GoalChain>,
+    charter: Option<&Charter>,
+) -> (Vec<(GoalRef, String)>, KnownPointers) {
+    let mut candidates: Vec<(GoalRef, String)> = Vec::new();
+    let (mut tasks, mut projects, mut triggers) = (Vec::new(), Vec::new(), Vec::new());
+    let line_words = |id: &str| {
+        charter
+            .and_then(|c| c.lines().iter().find(|l| l.id == id))
+            .map(|l| l.text.trim().to_string())
+            .unwrap_or_else(|| "a standing priority of the owner's".into())
+    };
+    if let (
+        Some(anchor),
+        Some(GoalChain::Anchored {
+            project,
+            charter: served,
+            ..
+        }),
+    ) = (anchor, chain)
+    {
+        match anchor {
+            GoalRef::Task(id) if !matches!(project, Tier::Unread { .. }) => {
+                tasks.push(id.clone());
+                candidates.push((anchor.clone(), "the task this run is working on".into()));
+                if let Tier::Known { id: pid, .. } = project {
+                    projects.push(pid.clone());
+                    candidates.push((
+                        GoalRef::Project(pid.clone()),
+                        "the project that task is filed under".into(),
+                    ));
+                }
+            }
+            GoalRef::Trigger(name) if !matches!(served, Lines::Unread { .. }) => {
+                triggers.push(name.clone());
+                candidates.push((
+                    anchor.clone(),
+                    "the scheduled prompt this run was started by".into(),
+                ));
+            }
+            GoalRef::Charter(id) => candidates.push((anchor.clone(), line_words(id))),
+            _ => {}
+        }
+        if let Lines::Named { lines } = served {
+            for line in lines {
+                candidates.push((GoalRef::Charter(line.id.clone()), line_words(&line.id)));
+            }
+        }
+    }
+    for line in charter.map(Charter::lines).unwrap_or_default() {
+        candidates.push((
+            GoalRef::Charter(line.id.clone()),
+            line.text.trim().to_string(),
+        ));
+    }
+    let known = KnownPointers::none()
+        .with_charter_lines(
+            charter
+                .map(Charter::lines)
+                .unwrap_or_default()
+                .iter()
+                .map(|l| l.id.clone()),
+        )
+        .with_triggers(triggers)
+        .with_board_rows(tasks, projects);
+    let mut goals: Vec<(GoalRef, String)> = Vec::new();
+    for (goal, words) in candidates {
+        if let Some(goal) = known.resolve(&goal) {
+            if !goals.iter().any(|(g, _)| *g == goal) {
+                goals.push((goal, words));
+            }
+        }
+    }
+    (goals, known)
 }
 
 fn clip(text: &str, max: usize) -> String {
@@ -458,6 +764,254 @@ mod tests {
         assert!(make(false, "s").is_none());
         assert!(make(true, "  ").is_none());
         assert!(make(true, "s").is_some());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Armed only on a reading of two slots or more for the model the run
+    /// is on. One slot, a provider that is not local, a reading that did
+    /// not come back and no reading at all each say which they are.
+    #[test]
+    fn armed_only_on_a_reading_of_two_slots() {
+        let read = |total| Slots::Read { total, busy: 0 };
+        assert_eq!(arming(Some(&read(2))), Ok(2));
+        assert_eq!(arming(Some(&read(4))), Ok(4));
+        // A busy slot is the seat pool's to weigh, not the arming test's.
+        assert_eq!(arming(Some(&Slots::Read { total: 2, busy: 2 })), Ok(2));
+        assert_eq!(arming(Some(&read(1))), Err(NotArmed::OneSlot));
+        assert_eq!(arming(Some(&read(0))), Err(NotArmed::OneSlot));
+        assert_eq!(arming(Some(&Slots::NotLocal)), Err(NotArmed::NotLocal));
+        let unread = arming(Some(&Slots::Unread {
+            why: "/slots answered HTTP 503".into(),
+        }));
+        assert_eq!(
+            unread.unwrap_err().to_string(),
+            "the model's slot count could not be read (/slots answered HTTP 503)"
+        );
+        assert!(matches!(arming(None), Err(NotArmed::SlotsUnread(_))));
+    }
+
+    /// The goals asked about: the run's chain, then every charter line in
+    /// the owner's order, each once, with words. A pointer no store vouched
+    /// for at the start of the run is not listed and cannot be named.
+    #[test]
+    fn the_goals_are_the_chain_then_every_charter_line_each_vouched_for() {
+        let charter = Charter::parse(
+            "[[line]]\nid = \"household\"\ntext = \"Keep the household running.\"\n\n\
+             [[line]]\nid = \"mornings\"\ntext = \"Protect the mornings.\"\n",
+        )
+        .unwrap();
+        let task = GoalRef::Task("t-41".into());
+        let chain = |project: Tier| GoalChain::Anchored {
+            anchor: task.to_string(),
+            project,
+            charter: Lines::Named {
+                lines: vec![crate::brief::ServedLine {
+                    id: "mornings".into(),
+                    rank: Some(1),
+                    in_charter: Some(true),
+                }],
+            },
+        };
+        let known_project = Tier::Known {
+            id: "p-7".into(),
+            open: Some(3),
+        };
+        let (goals, known) = goals_for(Some(&task), Some(&chain(known_project)), Some(&charter));
+        let listed: Vec<String> = goals.iter().map(|(g, _)| g.to_string()).collect();
+        assert_eq!(
+            listed,
+            [
+                "task:t-41",
+                "project:p-7",
+                "charter:mornings",
+                "charter:household"
+            ]
+        );
+        assert_eq!(goals[2].1, "Protect the mornings.");
+        assert!(known.resolve(&task).is_some());
+        assert!(known.resolve(&GoalRef::Task("t-99".into())).is_none());
+
+        // The board did not answer for the task: neither it nor a project
+        // is listed, and the charter still is.
+        let unread = Tier::Unread {
+            why: "the board: timed out".into(),
+        };
+        let (goals, known) = goals_for(Some(&task), Some(&chain(unread)), Some(&charter));
+        let listed: Vec<String> = goals.iter().map(|(g, _)| g.to_string()).collect();
+        assert_eq!(listed, ["charter:mornings", "charter:household"]);
+        assert!(known.resolve(&task).is_none());
+
+        // No anchor and no charter: nothing is asked about, and nothing
+        // crosses. A charter line the chain names is not vouched for by
+        // the chain alone.
+        let (goals, known) = goals_for(None, Some(&GoalChain::NoAnchor), None);
+        assert!(goals.is_empty());
+        assert!(known
+            .resolve(&GoalRef::Charter("mornings".into()))
+            .is_none());
+        let line = GoalRef::Charter("mornings".into());
+        let (goals, _) = goals_for(Some(&line), Some(&chain(Tier::Absent)), None);
+        assert!(goals.is_empty(), "{goals:?}");
+        // A request has no store read here.
+        let request = GoalRef::Request("12".into());
+        let (goals, _) = goals_for(Some(&request), Some(&chain(Tier::Absent)), Some(&charter));
+        assert!(!goals.iter().any(|(g, _)| *g == request), "{goals:?}");
+    }
+
+    /// While one appraisal is in flight a point is passed over and counted,
+    /// except the end of the run, which is queued behind it and written.
+    #[tokio::test]
+    async fn the_end_of_a_run_is_queued_behind_the_appraisal_in_flight() {
+        struct Gated {
+            open: tokio::sync::Semaphore,
+            asked: std::sync::atomic::AtomicUsize,
+        }
+        #[async_trait::async_trait]
+        impl Provider for Gated {
+            fn local(&self) -> bool {
+                true
+            }
+            fn id(&self) -> &str {
+                "gated"
+            }
+            fn default_model(&self) -> &str {
+                "m"
+            }
+            async fn complete(
+                &self,
+                _req: &crate::message::CompletionRequest,
+                _sink: Option<&crate::provider::StreamSink>,
+            ) -> anyhow::Result<crate::message::CompletionResponse> {
+                self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                self.open.acquire().await.unwrap().forget();
+                Ok(crate::message::CompletionResponse {
+                    message: Message::assistant(vec![Block::text(
+                        json!({"interpretation": "The ledger is half sorted."}).to_string(),
+                    )]),
+                    stop_reason: crate::message::StopReason::EndTurn,
+                    usage: crate::message::Usage::default(),
+                    refusal: None,
+                    model: "m".into(),
+                    malformed_tool_args: 0,
+                })
+            }
+        }
+        let root = std::env::temp_dir().join(format!(
+            "mecha-in-run-queue-{}",
+            crate::session::Session::new_id()
+        ));
+        let provider = Arc::new(Gated {
+            open: tokio::sync::Semaphore::new(0),
+            asked: Default::default(),
+        });
+        let appraiser = InRunAppraiser::new(
+            provider.clone(),
+            "m",
+            AppraisalStore::open(root.join("appraisals")).unwrap(),
+            Permits::new(root.join("permits"), 1),
+            "s-queue",
+            Vec::new(),
+            KnownPointers::none(),
+        )
+        .unwrap();
+        let messages = vec![Message::user("sort the pantry ledger")];
+        let at = |kind| appraiser.at(kind, 0, &messages, Taint::default(), None);
+        at(PointKind::BeforeWrite);
+        at(PointKind::ResultNotOk);
+        at(PointKind::EndOfRun);
+        // The first holds the one seat; the second was passed over; the
+        // end waits and has asked nothing yet.
+        tokio::task::yield_now().await;
+        assert_eq!(appraiser.counts().busy, 1);
+        assert_eq!(provider.asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+        provider.open.add_permits(2);
+        appraiser.settle().await;
+        let counts = appraiser.counts();
+        assert_eq!(
+            (
+                counts.written.get(&PointKind::BeforeWrite),
+                counts.written.get(&PointKind::EndOfRun),
+                counts.busy,
+                counts.no_seat,
+                counts.failed,
+            ),
+            (Some(&1), Some(&1), 1, 0, 0),
+            "{counts:?}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// On a named server an appraisal yields to a model switch that is
+    /// waiting, and is not sent to a server that does not say what it has
+    /// loaded: either way nothing is asked and the point is counted.
+    #[tokio::test]
+    async fn an_appraisal_yields_to_a_model_switch_and_to_an_unknown_server() {
+        struct Never(std::sync::atomic::AtomicUsize);
+        #[async_trait::async_trait]
+        impl Provider for Never {
+            fn local(&self) -> bool {
+                true
+            }
+            fn id(&self) -> &str {
+                "never"
+            }
+            fn default_model(&self) -> &str {
+                "m"
+            }
+            async fn complete(
+                &self,
+                _req: &crate::message::CompletionRequest,
+                _sink: Option<&crate::provider::StreamSink>,
+            ) -> anyhow::Result<crate::message::CompletionResponse> {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                anyhow::bail!("asked")
+            }
+        }
+        let root = std::env::temp_dir().join(format!(
+            "mecha-in-run-yield-{}",
+            crate::session::Session::new_id()
+        ));
+        // Nothing listens here: the server cannot say what it has loaded.
+        let base = "http://127.0.0.1:9";
+        let provider = Arc::new(Never(Default::default()));
+        let make = || {
+            InRunAppraiser::new(
+                provider.clone(),
+                "m",
+                AppraisalStore::open(root.join("appraisals")).unwrap(),
+                Permits::new(root.join("permits"), 1),
+                "s-yield",
+                Vec::new(),
+                KnownPointers::none(),
+            )
+            .unwrap()
+            .on_server(crate::hold::Holds::new(root.join("holds")), base)
+        };
+        let messages = vec![Message::user("sort the pantry ledger")];
+        let unknown = make();
+        unknown.at(PointKind::EndOfRun, 0, &messages, Taint::default(), None);
+        unknown.settle().await;
+        assert_eq!(unknown.counts().yielded, 1, "{:?}", unknown.counts());
+
+        let switching = crate::hold::Holds::new(root.join("holds"))
+            .begin_switch(base, Some("m"), "another")
+            .unwrap();
+        assert!(switching.is_ok());
+        let waiting = make();
+        waiting.at(PointKind::EndOfRun, 0, &messages, Taint::default(), None);
+        waiting.settle().await;
+        assert_eq!(waiting.counts().yielded, 1, "{:?}", waiting.counts());
+        assert!(waiting
+            .counts()
+            .line()
+            .unwrap()
+            .contains("1 given up to a model switch"));
+        // Neither left a hold behind, and neither asked.
+        assert!(crate::hold::Holds::new(root.join("holds"))
+            .live(base)
+            .is_empty());
+        assert_eq!(provider.0.load(std::sync::atomic::Ordering::SeqCst), 0);
+        drop(switching);
         let _ = std::fs::remove_dir_all(&root);
     }
 }
