@@ -31,7 +31,7 @@ and the loop that reads them; the judges, stores and records are mostly here.
 | Versioned judges over a render: people, one yes/no per scene clause, identity by `face_id`, attribute bleed | `persona::replay_judge` | Automatic scoring of a render; calibrated against the owner's verdicts first (§6.1) |
 | A post-render count that redraws a picture with too many people | `imagegen.rs`, `PEOPLE_REDRAWS` (#874) | The precedent for a bounded automatic check that redraws before the owner sees anything |
 | Typed library references (kinds `Face`, `FullBody`, `Detail`, `View`), each recording who attached it | `imagelib::Reference`, `RefKind`, `Reference::origin` | The base of the reference bank (§6.2) |
-| Content-addressed picture blobs | `imagelib/blobs/` | Where a liked picture's bytes are kept |
+| Content-addressed picture blobs | `imagelib/blobs/` | Where a promoted bank candidate is copied, through the library's own path. Never where a verdicted picture is pinned: that is `imagelearn/blobs/` (§5) |
 | Verdicts read off the owner's own acts, never asked for | `attempts.rs` | The rule §4 follows |
 | Learned rules with provenance, scope, a measurement gate and retirement | `learning.rs`, `situation.rs` | Where lessons from fixes go (§6.3) |
 | A candidate change with a falsifiable prediction, and its gate | `candidate.rs`, `diagnose.rs` | Compiler and planner changes the loop proposes (§6.3) |
@@ -179,7 +179,11 @@ listed below.
   session's content and is not taught there is a leak, and
   `Report::residue` says out loud what is knowingly left. Per store:
   - **Events and pins** name their source chat; `forget::forget` gains an
-    arm for `imagelearn/` (step 1). Derived state is rebuilt without them.
+    arm for `imagelearn/` (step 1). The embedding cache and the statistics
+    are rebuilt without them.
+  - **The taste model** is weights, like a LoRA. Forgetting a chat whose
+    verdicts trained it retires the live version and queues a refit; until
+    the refit lands, the version is named in `Report::residue` (step 4).
   - **Bank entries** need a new source-chat field on `imagelib::Reference`
     (today `{kind, blob, label, origin}`, where `origin` is provenance, not
     a source) and a new arm in `forget::forget`, which reaches the scene
@@ -334,8 +338,10 @@ outfit's bank is a later extension of the same mechanism.
 ### 6.4 LoRAs (looks made permanent)
 
 When a character's bank is large and varied enough, it is compiled into a
-LoRA. The trainer is open at step 7; the one measured on this box is
-ai-toolkit (`IMAGE-COMPILER-RESEARCH.md` E6).
+LoRA. The trainer is open at step 7. The one this model's ecosystem
+documents is ai-toolkit, and the run that would measure it on this box,
+`IMAGE-COMPILER-RESEARCH.md` E6, is still open. E6 decides whether a
+retrain is a nightly job or a weekend one, so step 7 waits on it.
 
 - **Captions come free.** Every picture has a scene record that says what
   it shows. The caption is compiled from it without the reference pointer,
@@ -347,8 +353,11 @@ ai-toolkit (`IMAGE-COMPILER-RESEARCH.md` E6).
 - **The same applies to style.** A light-and-style LoRA trained on
   everything the owner liked, across characters, is the owner's taste in
   light made permanent.
-- **Registered under the existing rules.** A character LoRA is tied to its
-  library entry and off unless enabled (LORA-DESIGN L6). It is the owner's
+- **Registered under L6's rule, which is ruled but not built.** A
+  character LoRA is tied to its library entry and off unless enabled
+  (LORA-DESIGN L6). Today an entry with `character` is refused at parse
+  time, and an untied entry would put the likeness on every picture on its
+  list, the opposite of what this wants. So step 7 waits on the tie. It is the owner's
   file in `~/.mecha`, never in a repository (the owner's rule, 2026-10-23).
   A new version never replaces the old one in place.
 - **Gated.** A fixed set of probe scenes per character is rendered with the
@@ -418,8 +427,11 @@ show that, because they grade the loop by its own question.
   handshake `hold.rs` uses: it writes its intent file, then looks for
   interactive work (a render queued or running, a run in flight per
   `runmarker.rs`, or one within the quiet window, IL12), and withdraws on
-  finding any. The interactive path reads the intent file and the nightly
-  side always yields. A crashed loop's stale file is swept by
+  finding any. **The interactive path, on finding the intent file, waits
+  for it to clear before submitting**, as a router switch waits out holds
+  (`hold.rs`). The nightly side's check after its write then sees the
+  chat's run marker and withdraws, so a chat waits for a check, never for a
+  render. The nightly side always yields. A crashed loop's stale file is swept by
   `process_alive`'s pid check, as `hold.rs` and `permit.rs` do. A check
   without a write would race: a chat's picture arriving between the check
   and the submit lands behind the nightly render, the exact delay the guard
@@ -480,7 +492,9 @@ Each step is useful on its own, and each has a gate before the next.
    the learning store, compile candidates through `diagnose`, with the
    picture's sha added to `prompts.log` lines.
 7. **LoRA compiling,** once banks are big enough, with forget's
-   retire-and-retrain rule and its `Report::residue` line (§5).
+   retire-and-retrain rule and its `Report::residue` line (§5). It waits on
+   two things not yet done: LORA-DESIGN L6's tie of a LoRA to a character,
+   and the E6 measurement of training on this box.
 
 ## 10. Decisions
 
