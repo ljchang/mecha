@@ -23,19 +23,31 @@ maps which document holds what.
 ## Where the work is
 
 **Mail forwarding (2026-12-10).** `mail_forward` is merged and deployed
-(#973, main `d56a5acaf`, installed and restarted 13:13Z 2026-12-10);
-HISTORY has the entry. It forwards a message with the attachments chosen by
-thread number and name, re-checked at release. `~/.mecha/config.toml` routes
-it through the outbox (`"mail__mail_forward"` in `[outbox] tools`, added the
-same day; a fresh clone needs the line, or every start warns that a sender
-is unrouted). Open work:
+(#973, main `d56a5acaf`); HISTORY has the entry. Deployed 13:13Z 2026-12-10:
+`mecha` and `mecha-mail` installed (`mecha --version` names `d56a5acaf`, and
+`mecha tools --json` lists `mail__mail_forward`), `mecha-serve`,
+`mecha-slack`, `mecha-triggers`, `mecha-drain` and `mecha-voice-worker`
+restarted, and `web/dist` rebuilt and served on 8443. It forwards a message
+with the attachments chosen by thread number and name, re-checked at
+release. The live `~/.mecha/config.toml` routes it through the outbox:
+`"mail__mail_forward"` was added to `[outbox] tools` by hand, as any install
+whose `[outbox]` table predates #973 needs. `feature::write_mcp_entries`
+writes the list from `feature::mcp_wiring` only when there is no `[outbox]`
+table yet; otherwise it only reports the missing name
+(`FeatureWiring::outbox_missing`), and every start warns about the unrouted
+sender. Open work:
+- **A Gmail forward can be sent twice.** `send_with_retry` retries after a
+  transport error with no status, and `GmailProvider::send_raw`'s body is
+  cloneable, so a connection lost after Gmail accepted a large forward sends
+  the attachments again. That breaks "a retry must never duplicate work";
+  `mail_send` shares the shape, which widens the fix rather than excusing it.
 - **Not verified from a real chat:** a web chat staging a forward, and the
   outbox card for it. Sending was checked live on both accounts, outside the
   outbox; a routed call stages even with the interlock armed
   (`a_routed_call_stages_even_with_the_trifecta_armed`).
 - Review minors, the owner's to weigh:
-  - The outbox pane's unverified-split warning says the reply goes to the
-    newest message, which is wrong for a forward.
+  - `Outbox.svelte`'s `!readThread.verified` block says the reply goes to
+    the newest message, including for a forward.
   - Failures before anything could be sent are still recorded as outcome
     unknown. A `list_attachments` failure in the `mail_forward` arm returns
     through `fail(…)`, which leaves `not_dispatched` unset where `refuse(…)`
@@ -44,18 +56,19 @@ is unrouted). Open work:
   - `native_forward` in `commands/mail.rs` repeats `setup::find_tool`'s
     prefix rule.
   - `mail_get_thread` still labels the id "Message id (for mail_reply)".
-  - An inline `itemAttachment` on Outlook is numbered but refused if chosen.
-  - A long forwarded subject is not folded; `mail_send` has the same shape.
-  - `send_with_retry` retries a Gmail send after a transport error, so a
-    connection lost after Gmail accepted a large forward could send it twice;
-    `mail_send` has the same shape.
-  - The outbox title uses the thread's subject, not the forwarded message's.
+  - An inline `itemAttachment` on Outlook is numbered but refused if chosen:
+    `graph_mail::draft_files` drops inline files from the draft listing.
+  - `forward::forward_subject` does not fold a long subject; `mail_send` has
+    the same shape.
+  - The outbox title uses the thread's subject (`forwardSubject` over
+    `thread.subject`), not the forwarded message's.
 
 **Mail attachments (2026-12-10).** `mail_attachment_get` is merged (#969,
 main `6573f9e29`) and deployed (main `0115e4785`, 04:47Z 2026-12-10);
 HISTORY has the entry. A test-marked `mecha run` on the installed build
 fetched a Gmail PDF into the workspace's `attachments/` the same morning.
-Open work:
+That also covers `mecha serve`, because the save is `mcp::saved_files` in
+mecha-core, which every front end shares. Open work:
 - **Not clicked in a browser:** the web chat's Download link for a fetched
   attachment.
 - Two review minors, the owner's to weigh: `mail_attachment_get` is missing

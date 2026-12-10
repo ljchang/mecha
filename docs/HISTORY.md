@@ -18,25 +18,17 @@ still worth knowing about, because the next person will otherwise re-derive it.
 
 Once a chat could fetch an attachment, the owner's next need was to send one
 on. #973 (merged `d56a5acaf`, deployed 2026-12-10) adds `mail_forward` to the
-unified mail surface. The model names the files by their thread number and
-name, never a path, so nothing from the chat's folder can ride along. The
-mail server checks the pin again when the outbox releases the draft
-(`forward::target`): if the thread changed and a number now names another
-file, nothing is sent. The carrying message follows from the files, or from
-a required `message_id` when none are chosen. Gmail has no forward call, so
-the server builds the message itself (`forward::gmail_forward_message`) and
-sends it into the original thread. Outlook forwards through a draft
-(`forward_to`): the unchosen files are deleted, the recipients and the
-remaining files are read back, and the draft is deleted rather than sent if
-either differs. The tool is `Irreversible` in `effect::first_party` and on
-the mail server's outbox list in `feature::mcp_wiring`. The outbox card lists
-the files and names the message they come from. Both accounts were tested
-live to the owner's own address, and the files arrived byte for byte.
+unified mail surface. The model names the files by thread number and name,
+never by path, and the send stages in the outbox. Both accounts were tested
+live to the owner's own address before merge, and the files arrived byte for
+byte. `ARCHITECTURE.md` §mecha-mail has the rules.
 
 Traps worth keeping:
-- **An Outlook draft's attachments get new ids**, so two files with the same
-  name in one message cannot be told apart in the draft. Choosing one of them
-  is refused (`files_to_delete`); Gmail fetches by handle and can forward it.
+- **An id a provider re-mints when it copies a message cannot pin
+  anything.** An Outlook forward draft gives its attachments new ids, so two
+  files with the same name in one message cannot be told apart in the draft,
+  and choosing one is refused (`files_to_delete`). It is the same lesson as
+  Gmail's `attachmentId` in the entry below.
 - **A failure cannot claim that nothing was sent unless mecha refused
   first** (review pass 2). After the provider has the request, a timeout
   may have delivered, so `forward_failed` reserves "nothing was forwarded"
@@ -70,6 +62,11 @@ Traps worth keeping:
   which its result is saved, so a saving tool's request to go to the
   background is ignored (review pass 1). Before the fix, the call would have
   reported success with nothing written.
+- **When a feature spans two binaries, install the one that writes before
+  relying on the one that produces.** The new mail server returned the file
+  as an embedded resource, which the old `mecha` showed as
+  `[resource content omitted]` and saved nothing, so `mecha` had to be
+  installed before the restarts that put the new server in front of it.
 - **An Outlook attachment of a kind we do not know is listed, not dropped**
   (`AttachmentKind::Unknown`), so the numbering a reader sees matches the
   mailbox, and a fetch of one is refused by name.
