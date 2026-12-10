@@ -14,6 +14,29 @@ still worth knowing about, because the next person will otherwise re-derive it.
 
 ## What shipped, and when
 
+### Mail forwarding, with the attachments chosen (2026-12-10)
+
+Once a chat could fetch an attachment, the owner's next need was to send one
+on. #973 (merged `d56a5acaf`, deployed 2026-12-10) adds `mail_forward` to the
+unified mail surface. The model names the files by thread number and name,
+never by path, and the send stages in the outbox. Both accounts were tested
+live to the owner's own address before merge, and the files arrived byte for
+byte. `ARCHITECTURE.md` §mecha-mail has the rules.
+
+Traps worth keeping:
+- **An id a provider re-mints when it copies a message cannot pin
+  anything.** An Outlook forward draft gives its attachments new ids, so two
+  files with the same name in one message cannot be told apart in the draft,
+  and choosing one is refused (`files_to_delete`). It is the same lesson as
+  Gmail's `attachmentId` in the entry below.
+- **A failure cannot claim that nothing was sent unless mecha refused
+  first** (review pass 2). After the provider has the request, a timeout
+  may have delivered, so `forward_failed` reserves "nothing was forwarded"
+  for mecha's own `InvalidInput` and otherwise says to check Sent.
+- **The newest message is a reply's rule, not a forward's** (review pass 3):
+  the outbox pane had pointed a forward at the newest message, not at the one
+  carrying its files (`forwardedMessage`).
+
 ### Mail attachments, fetched into the chat (2026-12-09 to 12-10)
 
 A web chat could read a thread but could not hand over the PDF attached to
@@ -39,6 +62,11 @@ Traps worth keeping:
   which its result is saved, so a saving tool's request to go to the
   background is ignored (review pass 1). Before the fix, the call would have
   reported success with nothing written.
+- **When a feature spans two binaries, install the one that writes before
+  relying on the one that produces.** The new mail server returned the file
+  as an embedded resource, which the old `mecha` showed as
+  `[resource content omitted]` and saved nothing, so `mecha` had to be
+  installed before the restarts that put the new server in front of it.
 - **An Outlook attachment of a kind we do not know is listed, not dropped**
   (`AttachmentKind::Unknown`), so the numbering a reader sees matches the
   mailbox, and a fetch of one is refused by name.
