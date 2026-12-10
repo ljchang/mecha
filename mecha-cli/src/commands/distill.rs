@@ -1147,6 +1147,35 @@ struct Appraiser {
     store: std::result::Result<AppraisalStore, String>,
     stores: mecha_core::appraisal::Stores,
     comparisons: std::result::Result<Vec<mecha_core::comparison::Comparison>, String>,
+    /// The memory store's copy of each appraisal written (SITUATED-
+    /// APPRAISAL-DESIGN §8, ruling 1). `None` where this home has no
+    /// store; the file is the record either way, and a copy that fails is
+    /// said and never stops the write it follows.
+    #[cfg(feature = "memory-prototype")]
+    memory: Option<mecha_core::memory_session::SessionMemory>,
+}
+
+/// The home's memory store, for the appraisals' copy: `None` when the home
+/// has none, or when it cannot be opened, which is said.
+#[cfg(feature = "memory-prototype")]
+fn appraisal_memory() -> Option<mecha_core::memory_session::SessionMemory> {
+    use mecha_core::memory_session::SessionMemory;
+    let home = mecha_core::work::mecha_home().ok()?;
+    if !mecha_core::memory_home::initialized(&home) {
+        return None;
+    }
+    let opened = mecha_core::memory_home::request(&home)
+        .and_then(|request| SessionMemory::open_for_recovery(&request));
+    match opened {
+        Ok(memory) => Some(memory),
+        Err(e) => {
+            eprintln!(
+                "mecha: the memory store could not be opened ({e:#}); appraisals are written \
+                 to the file alone"
+            );
+            None
+        }
+    }
 }
 
 impl Appraiser {
@@ -1167,6 +1196,8 @@ impl Appraiser {
             store,
             stores: mecha_core::appraisal::Stores::load(),
             comparisons,
+            #[cfg(feature = "memory-prototype")]
+            memory: appraisal_memory(),
         }
     }
 
@@ -1308,12 +1339,31 @@ impl Appraiser {
         };
         match store.record(evidence, draft, distiller.model(), cx.known) {
             Ok(Recorded::Written {
-                clean, grounding, ..
+                clean,
+                grounding,
+                id: _written,
             }) => {
                 if clean {
                     tally.written_clean += 1;
                 } else {
                     tally.written_not_clean += 1;
+                }
+                // The record just sealed, read back through the owner's
+                // door and written across whole.
+                #[cfg(feature = "memory-prototype")]
+                if let Some(memory) = &self.memory {
+                    let copied = store.for_owner().and_then(|(rows, _)| {
+                        match rows.iter().find(|r| r.id == _written) {
+                            Some(row) => memory.retain_appraisal(row),
+                            None => anyhow::bail!("the record is not in the file"),
+                        }
+                    });
+                    if let Err(e) = copied {
+                        eprintln!(
+                            "· {id} — appraised, but the memory store's copy was not written \
+                             ({e:#}); `mecha memory-session appraisals-backfill` writes it"
+                        );
+                    }
                 }
                 println!(
                     "· {id} — appraised ({}; {} of {} claim(s) grounded) in {:.1}s of a seat, {} \

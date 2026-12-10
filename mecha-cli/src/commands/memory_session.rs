@@ -54,6 +54,10 @@ pub enum Cmd {
     /// Offer runs what the snapshot before the current one offered. Written
     /// as a new snapshot; run again to undo.
     LibraryRevert,
+    /// Write every session appraisal in the appraisal file into the store,
+    /// as it is. Safe to run again: a record already there is left as it
+    /// is, and a session that was forgotten is refused and counted.
+    AppraisalsBackfill,
     /// Inspect bounded authenticated originals for host source selection.
     Sources {
         #[arg(long)]
@@ -189,6 +193,32 @@ pub async fn execute(args: Args) -> Result<()> {
                 })
                 .collect();
             serde_json::json!({"protocol":SESSION_MEMORY_PROTOCOL,"snapshot":library.snapshot,"functions":functions,"refused":library.refused,"unreadable":unreadable})
+        }
+        Cmd::AppraisalsBackfill => {
+            let memory = SessionMemory::open_for_recovery(&request)?;
+            let (rows, skipped) =
+                mecha_core::appraisal_store::AppraisalStore::open_default()?.for_owner()?;
+            let before = memory.appraisals_kept()?.appraisals.len();
+            let mut refused = Vec::new();
+            for row in &rows {
+                if let Err(e) = memory.retain_appraisal(row) {
+                    refused.push(
+                        serde_json::json!({"session": row.session_id, "why": format!("{e:#}")}),
+                    );
+                }
+            }
+            let kept = memory.appraisals_kept()?;
+            failed = !refused.is_empty();
+            serde_json::json!({
+                "protocol": SESSION_MEMORY_PROTOCOL,
+                "status": "backfilled",
+                "in_file": rows.len(),
+                "unreadable_lines": skipped,
+                "kept_before": before,
+                "kept": kept.appraisals.len(),
+                "unreadable_in_store": kept.unreadable,
+                "refused": refused,
+            })
         }
         Cmd::LibraryRevert => {
             use mecha_core::tool::library::Snapshot;

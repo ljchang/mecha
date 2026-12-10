@@ -11925,6 +11925,24 @@ goals its signed errors name), and the row counts how many were asked and
 how many got no direction (`goals_asked`, `goals_unjudged`) — the store
 keeps an asked goal's answer ahead of any other judgment and never writes
 one the appraiser did not (`SITUATED-APPRAISAL-DESIGN.md` §4, §9 row 1).
+
+**In a `memory-prototype` build the row is also kept in the memory store**
+(`SessionMemory::retain_appraisal`, §8 ruling 1), as a capture under the
+`memory::HIDDEN_APPRAISALS` connector: `mecha distill` writes it across
+after the file's write, and `mecha memory-session appraisals-backfill`
+writes the file's existing rows. The file stays the record every reader
+uses. Three things hold the copy in place: its source id begins with the
+session's id, so `forget_session` takes it and it cannot be written back;
+the connector is left out of search and recall by the same filter as the
+code library's (`the_recall_filter_names_the_hidden_prefixes`), because a
+tainted appraisal is prose about content that may carry an injection; and
+the store's own label for a capture is untrusted whatever it holds, so
+whether a kept appraisal is clean is the row's own `origin` and `taint`.
+`SessionMemory::appraisals_kept` returns every row and is the owner's; a
+reader for anyone else applies `TextAppraisal::is_clean`, and none exists
+yet. A copy that fails is said on stderr and never fails the write it
+follows.
+
 Four decisions, each a bug if undone:
 
 - **The write door grounds, and a caller cannot skip it.**

@@ -94,6 +94,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A session's appraisal is also kept in the memory store**
+  (`memory-prototype` builds, and only where the home has a store):
+  `mecha distill` writes each appraisal there after the file, and
+  `mecha memory-session appraisals-backfill` writes the rows already in
+  the file, safe to run twice. Kept out of search and recall, forgotten
+  with its session, and nothing reads it yet
+  (`docs/SITUATED-APPRAISAL-DESIGN.md` §8, ruling 1).
 - **The catalog offers Qwen4-35B-A3B uncensored** (`mecha model add
   qwen4-35b-a3b-uncensored`, 128 GB only): unsloth's UD-Q4_K_XL with
   OpenUncensored's refusal edit, hosted at
