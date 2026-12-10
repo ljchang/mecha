@@ -738,6 +738,20 @@ async fn a_backfill_appraises_only_what_row_2e_1_waits_on_and_pushes_nothing() {
             &mecha(&home, &work, &["memory-session", "init"]).await,
             "memory-session init",
         );
+        // A hand-written row that names no session cannot be kept: it is
+        // counted, and it is not a failure on this run or any later one.
+        {
+            use std::io::Write;
+            let mut file = std::fs::OpenOptions::new()
+                .append(true)
+                .open(home.join("appraisals/appraisals.jsonl"))
+                .unwrap();
+            writeln!(
+                file,
+                r#"{{"id":"apr-sparse","at":"2026-12-10T00:00:00Z","interpretation":"A sparse row."}}"#
+            )
+            .unwrap();
+        }
         let mut pass = Vec::new();
         for _ in 0..2 {
             let report: Value = serde_json::from_str(&ok(
@@ -746,7 +760,12 @@ async fn a_backfill_appraises_only_what_row_2e_1_waits_on_and_pushes_nothing() {
             ))
             .unwrap();
             assert_eq!(report["refused"], json!([]), "{report:#}");
-            assert_eq!(report["kept"], report["in_file"], "{report:#}");
+            assert_eq!(report["no_session"], json!(1), "{report:#}");
+            assert_eq!(
+                report["kept"].as_u64().unwrap() + 1,
+                report["in_file"].as_u64().unwrap(),
+                "{report:#}"
+            );
             pass.push((report["kept_before"].clone(), report["kept"].clone()));
         }
         assert_eq!(pass[0].0, json!(0));

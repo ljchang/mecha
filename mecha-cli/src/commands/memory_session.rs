@@ -55,8 +55,10 @@ pub enum Cmd {
     /// as a new snapshot; run again to undo.
     LibraryRevert,
     /// Write every session appraisal in the appraisal file into the store,
-    /// as it is. Safe to run again: a record already there is left as it
-    /// is, and a session that was forgotten is refused and counted.
+    /// as this build reads it. Safe to run again: a record already there
+    /// is left as it is. A row that names no session is counted and
+    /// passed over; a session that was forgotten is refused, listed, and
+    /// the exit is non-zero.
     AppraisalsBackfill,
     /// Inspect bounded authenticated originals for host source selection.
     Sources {
@@ -211,7 +213,15 @@ pub async fn execute(args: Args) -> Result<()> {
                 };
             let before = memory.appraisals_kept()?.appraisals.len();
             let mut refused = Vec::new();
+            // A row that names no session cannot be kept (its source id is
+            // what a forget selects on) and never will be: counted, and not
+            // a failure, or one such row fails every run for good.
+            let mut no_session = 0usize;
             for row in &rows {
+                if row.session_id.trim().is_empty() {
+                    no_session += 1;
+                    continue;
+                }
                 if let Err(e) = memory.retain_appraisal(row) {
                     refused.push(
                         serde_json::json!({"session": row.session_id, "why": format!("{e:#}")}),
@@ -225,6 +235,7 @@ pub async fn execute(args: Args) -> Result<()> {
                 "status": "backfilled",
                 "in_file": rows.len(),
                 "unreadable_lines": skipped,
+                "no_session": no_session,
                 "kept_before": before,
                 "kept": kept.appraisals.len(),
                 "unreadable_in_store": kept.unreadable,

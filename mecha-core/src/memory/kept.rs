@@ -10,7 +10,8 @@
 //!   [`Memory::search_reporting`] returns the newest records of every kind
 //!   up to a limit, so a reader that wants one kind is refused once the
 //!   store as a whole outgrows the limit, by records it never wanted.
-//! - **Connectors general recall never serves** ([`HIDDEN_FROM_RECALL`]).
+//! - **Connectors general recall never serves** ([`HIDDEN_FROM_RECALL`],
+//!   [`HIDDEN_APPRAISALS`]).
 //!   What is read back from memory is handed to a run as recalled evidence;
 //!   a record that must reach a run only through its own reader and that
 //!   reader's gate is left out of search and recall by its connector.

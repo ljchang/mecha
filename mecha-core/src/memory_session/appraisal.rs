@@ -2,10 +2,14 @@
 //! connector general recall never serves (`memory::HIDDEN_APPRAISALS`), read
 //! only by [`SessionMemory::appraisals_kept`].
 //!
-//! It is the same record `appraisal_store` seals — grounded there, carrying
-//! the origin and taint that door read off the transcript — written across
-//! whole (`SITUATED-APPRAISAL-DESIGN.md` §8, ruling 1). Two things follow
-//! from where it is kept:
+//! It is the record `appraisal_store` seals — grounded there, carrying the
+//! origin and taint that door read off the transcript — as this build
+//! reads it (`SITUATED-APPRAISAL-DESIGN.md` §8, ruling 1). The copy is a
+//! re-serialization and not the file's bytes: a closed word a later build
+//! wrote and this one cannot read is kept as `unknown`, and an origin it
+//! cannot read as untrusted. The file keeps the word, and a backfill from
+//! a build that reads it writes a new revision. Two things follow from
+//! where it is kept:
 //!
 //! - **Forgetting the session forgets it.** The source id begins with the
 //!   session's id, which is what `forget_session` selects on, and a
