@@ -2530,9 +2530,8 @@ mecha config edit                 # $EDITOR on a copy; kept only if it loads
 mecha config show | grep -A4 '\[sandbox\]'
 ```
 
-A running `mecha serve` sees a feature switched on or off at once, and most
-other settings only when restarted; `mecha features` says when it lags the
-file. Every command reads the file when it starts.
+Services that are already running pick an edit up when they restart; see
+[`features`](#features) for what a switch changes before then.
 
 See the [configuration reference](/docs/reference/configuration) for every key.
 

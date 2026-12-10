@@ -96,14 +96,9 @@ pub async fn execute(_global: &GlobalOpts, args: Args) -> Result<()> {
                     if !changed.is_empty() {
                         println!("changed: {}", changed.join(", "));
                     }
-                    // `mecha serve` reads which features are on at each check
-                    // and most else when it starts; `mecha features` names a
-                    // switch it has not caught up with. A command run now
-                    // reads the file now.
-                    println!(
-                        "a running `mecha serve` sees feature switches at once and most other \
-                         settings when restarted; `mecha features` says when it lags"
-                    );
+                    // The one wording of the restart rule `features enable`
+                    // prints too, rather than a third.
+                    println!("{}", crate::commands::features::RESTART_NOTE);
                 }
                 Edited::Abandoned { draft } => {
                     eprintln!(
@@ -253,20 +248,24 @@ fn write_private(path: &Path, text: &str) -> Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
-    let written = options
+    // A refused open made nothing, and what is at the path is not ours.
+    let mut file = options
         .open(path)
-        .and_then(|mut f| f.write_all(text.as_bytes()));
-    if written.is_err() {
+        .with_context(|| format!("writing {}", path.display()))?;
+    if let Err(e) = file.write_all(text.as_bytes()) {
         // Made here, so taken back: a half-written draft under a random
         // name is one nobody would ever be shown.
+        drop(file);
         std::fs::remove_file(path).ok();
+        return Err(e).with_context(|| format!("writing {}", path.display()));
     }
-    written.with_context(|| format!("writing {}", path.display()))
+    Ok(())
 }
 
 /// Rename the draft over the file, with the file's own permissions if it
 /// had any (the draft is owner-only), so an edit never widens or narrows
-/// who can read it.
+/// who can read it. A config that is a link (a dotfiles repository) becomes
+/// a plain file here, as it does under `features enable`'s writer.
 fn replace_keeping_mode(path: &Path, draft: &Path) -> Result<()> {
     if let Ok(meta) = std::fs::metadata(path) {
         std::fs::set_permissions(draft, meta.permissions())
@@ -682,6 +681,12 @@ mod tests {
         assert!(write_private(&link, "x").is_err());
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "precious");
         assert!(write_private(&target, "x").is_err());
+        assert_eq!(
+            std::fs::read_to_string(&target).unwrap(),
+            "precious",
+            "a refusal leaves what was there"
+        );
+        assert!(link.symlink_metadata().is_ok(), "and the link too");
         std::fs::remove_dir_all(&d).ok();
     }
 
