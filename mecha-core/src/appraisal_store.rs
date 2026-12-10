@@ -103,7 +103,11 @@ pub const QUOTE_MAX_CHARS: usize = 300;
 /// as `over_cap`. Every offered claim is grounded first.
 pub const MAX_CLAIMS: usize = 12;
 /// Goals one appraisal may judge.
-pub const MAX_JUDGMENTS: usize = 8;
+pub const MAX_JUDGMENTS: usize = 16;
+/// How many unchecked assumptions a record keeps, and how long each half
+/// (the state taken as true, the check that would settle it) may be.
+pub const MAX_ASSUMED: usize = 4;
+pub const ASSUMED_MAX_CHARS: usize = 300;
 pub const PREDICTION_MAX_CHARS: usize = 400;
 pub const HYPOTHESIS_MAX_CHARS: usize = 300;
 pub const MAX_HYPOTHESES: usize = 3;
@@ -266,11 +270,145 @@ fn de_expected_act<'de, D: serde::Deserializer<'de>>(
 #[serde(rename_all = "kebab-case")]
 pub enum Bearing {
     Good,
+    /// The outcome worked against the goal.
     Bad,
+    /// The appraiser looked and found the goal untouched — said, where
+    /// `Unknown` is not said. A build from before the word reads it as
+    /// `Unknown`.
+    Neutral,
     /// A word a newer build wrote, or a field the row lacks.
     #[default]
     #[serde(other)]
     Unknown,
+}
+
+impl Bearing {
+    /// A producer's word. `advances` and `obstructs` are the words the ask
+    /// uses beside `good` and `bad` (SITUATED-APPRAISAL-DESIGN §4): a model
+    /// asked whether an outcome was "bad" for a goal it was not serving
+    /// never said so, and is asked by the direction instead.
+    pub fn parse(word: &str) -> Bearing {
+        match word.trim().to_ascii_lowercase().as_str() {
+            "good" | "advances" => Bearing::Good,
+            "bad" | "obstructs" => Bearing::Bad,
+            "none" | "neutral" => Bearing::Neutral,
+            _ => Bearing::Unknown,
+        }
+    }
+}
+
+/// What the appraisal says to do next, from a closed set. A word, so a
+/// reader can count it and a harness line can carry it without carrying
+/// the appraiser's prose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Implication {
+    /// Carry on as planned.
+    Proceed,
+    /// Check something the run is taking as true before acting on it.
+    Verify,
+    /// The owner has to say.
+    Ask,
+    /// The approach no longer fits what happened.
+    Replan,
+    /// Keep the result as it stands; nothing further is called for.
+    Keep,
+    /// A word a newer build wrote.
+    #[serde(other)]
+    Unknown,
+}
+
+impl Implication {
+    pub const ALL: [Implication; 5] = [
+        Implication::Proceed,
+        Implication::Verify,
+        Implication::Ask,
+        Implication::Replan,
+        Implication::Keep,
+    ];
+
+    pub fn wire(self) -> &'static str {
+        match self {
+            Implication::Proceed => "proceed",
+            Implication::Verify => "verify",
+            Implication::Ask => "ask",
+            Implication::Replan => "replan",
+            Implication::Keep => "keep",
+            Implication::Unknown => "unknown",
+        }
+    }
+
+    /// A producer's word: one of [`Self::ALL`], or nothing. Never stored as
+    /// `unknown`, which is for a newer build's row.
+    pub fn parse(word: &str) -> Option<Implication> {
+        let word = word.trim().to_ascii_lowercase();
+        Self::ALL.into_iter().find(|i| i.wire() == word)
+    }
+}
+
+/// What would settle the record's prediction, so a harness knows when it
+/// can be judged and from what.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExpectationKind {
+    /// The next result the run receives.
+    NextResult,
+    /// What the owner does with the output.
+    OwnerAct,
+    /// Nothing the harness records would settle it.
+    Uncheckable,
+    /// A word a newer build wrote.
+    #[serde(other)]
+    Unknown,
+}
+
+impl ExpectationKind {
+    pub const ALL: [ExpectationKind; 3] = [
+        ExpectationKind::NextResult,
+        ExpectationKind::OwnerAct,
+        ExpectationKind::Uncheckable,
+    ];
+
+    pub fn wire(self) -> &'static str {
+        match self {
+            ExpectationKind::NextResult => "next_result",
+            ExpectationKind::OwnerAct => "owner_act",
+            ExpectationKind::Uncheckable => "uncheckable",
+            ExpectationKind::Unknown => "unknown",
+        }
+    }
+
+    pub fn parse(word: &str) -> Option<ExpectationKind> {
+        let word = word.trim().to_ascii_lowercase().replace([' ', '-'], "_");
+        Self::ALL.into_iter().find(|k| k.wire() == word)
+    }
+}
+
+/// A closed word from the file, read leniently: a word this build cannot
+/// read is the type's `unknown`, and a value that is no string at all is
+/// absent — never a failed row.
+fn de_word<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(match v {
+        serde_json::Value::String(_) => serde_json::from_value(v).ok(),
+        _ => None,
+    })
+}
+
+/// Something the run treated as true without having checked, and the check
+/// that would settle it. The appraiser's reading, not a grounded claim: it
+/// names what is *missing* from the referents, so there is nothing for it
+/// to dereference into.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Assumption {
+    #[serde(default)]
+    pub state: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub check: String,
 }
 
 /// Good or bad for one goal the run bore on, and the claims that say so.
@@ -331,6 +469,16 @@ pub struct Draft {
     /// What to do differently, for the learner (row 2e) — clean records
     /// only reach it.
     pub lessons: Vec<String>,
+    /// What the run took as true without checking.
+    pub assumed: Vec<Assumption>,
+    /// What to do next, from the closed set.
+    pub implication: Option<Implication>,
+    /// What would settle `prediction`.
+    pub expectation_kind: Option<ExpectationKind>,
+    /// The goals the harness listed and asked a bearing for — set by the
+    /// producer, never by a model. The store counts the ones no judgment
+    /// names; it does not write a judgment the appraiser did not.
+    pub goals_asked: Vec<GoalRef>,
 }
 
 // ─── Provenance and the grounding packet ────────────────────────────────────
@@ -612,6 +760,28 @@ pub struct TextAppraisal {
     pub goal_hypotheses: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lessons: Vec<String>,
+    /// What the run took as true without checking, and the check that would
+    /// settle each. Absent on a row from before the field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assumed: Vec<Assumption>,
+    /// What to do next. Absent when the appraiser named none of the set.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "de_word"
+    )]
+    pub implication: Option<Implication>,
+    /// What would settle `prediction`; absent with it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "de_word"
+    )]
+    pub expectation_kind: Option<ExpectationKind>,
+    /// Goals the harness asked a bearing for that no kept judgment names.
+    /// Zero on a row from before the field, where none was asked for.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub goals_unjudged: usize,
     /// Judgments whose goal did not resolve against the stores that mint
     /// goal pointers (`distill::KnownPointers`) — or was no pointer at all —
     /// and so carry no goal. The judgment is kept; the reference is not.
@@ -734,6 +904,32 @@ impl TextAppraisal {
                     because,
                 }
             })
+            .collect::<Vec<Judgment>>();
+        // Asked and not answered, counted and never filled in: a judgment
+        // the appraiser did not write is not `unknown`, it is absent.
+        let mut asked: Vec<GoalRef> = Vec::new();
+        for g in draft.goals_asked.iter().filter_map(|g| known.resolve(g)) {
+            if !asked.contains(&g) {
+                asked.push(g);
+            }
+        }
+        let goals_unjudged = asked
+            .iter()
+            .filter(|g| !judgments.iter().any(|j| j.goal.as_ref() == Some(*g)))
+            .count();
+        if draft.assumed.len() > MAX_ASSUMED {
+            clipped = true;
+        }
+        let assumed = draft
+            .assumed
+            .iter()
+            .filter_map(|a| {
+                Some(Assumption {
+                    state: bound(&a.state, ASSUMED_MAX_CHARS, &mut clipped)?,
+                    check: bound(&a.check, ASSUMED_MAX_CHARS, &mut clipped).unwrap_or_default(),
+                })
+            })
+            .take(MAX_ASSUMED)
             .collect();
 
         // A backfilled row predicts nothing, in prose as in the act word:
@@ -776,6 +972,13 @@ impl TextAppraisal {
             expected_act_withheld: draft.expected_act_withheld,
             goal_hypotheses,
             lessons,
+            assumed,
+            implication: draft.implication.filter(|i| *i != Implication::Unknown),
+            // The kind of a prediction that is not kept is not kept either.
+            expectation_kind: draft
+                .expectation_kind
+                .filter(|k| *k != ExpectationKind::Unknown && !draft.backfilled),
+            goals_unjudged,
             goals_unresolved,
             clipped,
             session_ended_at: evidence.ended_at,
@@ -2866,6 +3069,124 @@ mod tests {
             unreadable_goals: 0,
             goal_hypotheses: vec!["The owner wants colleagues kept informed.".into()],
             lessons: vec!["Quote the date from the mail when passing it on.".into()],
+            assumed: Vec::new(),
+            implication: None,
+            expectation_kind: None,
+            goals_asked: Vec::new(),
+        }
+    }
+
+    /// The situated fields cross the write door bounded and read back: what
+    /// was assumed, the closed next-step word, what would settle the
+    /// prediction, and how many asked goals went unjudged.
+    #[test]
+    fn what_was_assumed_and_what_to_do_next_are_kept_bounded() {
+        let root = temp_root("situated");
+        let path = session(&root.join("sessions"), clean_taint());
+        let evidence = SessionEvidence::read(&path).unwrap();
+        let store = AppraisalStore::open(root.join("appraisals")).unwrap();
+        let mut assumed: Vec<Assumption> = (0..MAX_ASSUMED + 2)
+            .map(|n| Assumption {
+                state: format!("  the review is still on day {n}  "),
+                check: "read the calendar entry".into(),
+            })
+            .collect();
+        // An assumption with no state is nothing; one with no check is kept.
+        assumed[0].state = "   ".into();
+        assumed[1].check = String::new();
+        let d = Draft {
+            assumed,
+            implication: Some(Implication::Verify),
+            expectation_kind: Some(ExpectationKind::OwnerAct),
+            // Asked twice about the task it judged, and once about a goal
+            // no store holds: neither is a goal left unjudged.
+            goals_asked: vec![
+                GoalRef::Task("t-budget".into()),
+                GoalRef::Task("t-budget".into()),
+                GoalRef::Task("t-nowhere".into()),
+            ],
+            ..draft()
+        };
+        store.record(&evidence, d, "m", &known()).unwrap();
+        let (rows, _) = store.for_owner().unwrap();
+        let got = &rows[0];
+        assert_eq!(got.assumed.len(), MAX_ASSUMED);
+        assert_eq!(got.assumed[0].state, "the review is still on day 1");
+        assert_eq!(got.assumed[0].check, "");
+        assert_eq!(got.assumed[1].check, "read the calendar entry");
+        assert!(got.clipped, "more assumptions than are kept is a cut");
+        assert_eq!(got.implication, Some(Implication::Verify));
+        assert_eq!(got.expectation_kind, Some(ExpectationKind::OwnerAct));
+        assert_eq!(got.goals_unjudged, 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A goal the harness asked about and no judgment names is counted, and
+    /// no judgment is written for it; a backfilled row keeps no prediction,
+    /// so it keeps no word for what would settle one.
+    #[test]
+    fn an_asked_goal_with_no_judgment_is_counted_and_never_filled_in() {
+        let root = temp_root("unjudged");
+        let path = session(&root.join("sessions"), clean_taint());
+        let evidence = SessionEvidence::read(&path).unwrap();
+        let store = AppraisalStore::open(root.join("appraisals")).unwrap();
+        let known = crate::distill::KnownPointers::from_board(
+            &json!({"items": [{"id": "t-budget"}, {"id": "t-other"}]}),
+        );
+        let d = Draft {
+            goals_asked: vec![
+                GoalRef::Task("t-budget".into()),
+                GoalRef::Task("t-other".into()),
+            ],
+            expectation_kind: Some(ExpectationKind::NextResult),
+            backfilled: true,
+            ..draft()
+        };
+        store.record(&evidence, d, "m", &known).unwrap();
+        let (rows, _) = store.for_owner().unwrap();
+        assert_eq!(rows[0].goals_unjudged, 1);
+        assert_eq!(rows[0].judgments.len(), 1, "nothing is written for it");
+        assert_eq!(rows[0].expectation_kind, None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The new words are a wire format: a word from a later build is
+    /// `unknown`, a value that is no word is absent, a row from before the
+    /// fields loads with none of them — and no case fails the row.
+    #[test]
+    fn the_situated_words_load_leniently_from_any_build() {
+        let row = |extra: &str| -> TextAppraisal {
+            serde_json::from_str(&format!(
+                r#"{{"id":"apr-1","at":"2026-12-10T00:00:00Z","interpretation":"i"{extra}}}"#
+            ))
+            .unwrap()
+        };
+        let old = row("");
+        assert!(old.assumed.is_empty());
+        assert_eq!(
+            (old.implication, old.expectation_kind, old.goals_unjudged),
+            (None, None, 0)
+        );
+        let later = row(
+            r#","implication":"escalate","expectation_kind":"by_weather","assumed":[{"state":"s"}],"judgments":[{"bearing":"neutral"}]"#,
+        );
+        assert_eq!(later.implication, Some(Implication::Unknown));
+        assert_eq!(later.expectation_kind, Some(ExpectationKind::Unknown));
+        assert_eq!(later.assumed[0].check, "");
+        assert_eq!(later.judgments[0].bearing, Bearing::Neutral);
+        let junk = row(r#","implication":7,"expectation_kind":["x"]"#);
+        assert_eq!((junk.implication, junk.expectation_kind), (None, None));
+        // An unknown word a producer passes is never stored as `unknown`.
+        assert_eq!(Implication::parse("escalate"), None);
+        assert_eq!(
+            ExpectationKind::parse("Owner Act"),
+            Some(ExpectationKind::OwnerAct)
+        );
+        for i in Implication::ALL {
+            assert_eq!(serde_json::to_value(i).unwrap(), json!(i.wire()));
+        }
+        for k in ExpectationKind::ALL {
+            assert_eq!(serde_json::to_value(k).unwrap(), json!(k.wire()));
         }
     }
 

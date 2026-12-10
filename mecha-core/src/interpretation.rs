@@ -3,7 +3,9 @@
 //! Pointer interpretation belongs to the caller: graph-local locators and
 //! qualified memory source IDs must never be resolved in the same namespace.
 
-use crate::appraisal_store::{ExpectedAct, Grounding, Judgment};
+use crate::appraisal_store::{
+    Assumption, ExpectationKind, ExpectedAct, Grounding, Implication, Judgment,
+};
 use crate::distill::Malformed;
 use crate::message::{CompletionRequest, StopReason, Usage};
 use crate::provider::Provider;
@@ -28,6 +30,11 @@ pub(crate) struct ReplyDraft {
     pub unreadable_goals: usize,
     pub goal_hypotheses: Vec<String>,
     pub lessons: Vec<String>,
+    /// Read by the session appraiser only: the memory store's record does
+    /// not carry these yet (SITUATED-APPRAISAL-DESIGN §9).
+    pub assumed: Vec<Assumption>,
+    pub implication: Option<Implication>,
+    pub expectation_kind: Option<ExpectationKind>,
 }
 
 pub(crate) struct ReplyTurn {
@@ -189,11 +196,7 @@ pub(crate) fn parse_reply(text: &str) -> std::result::Result<ReplyDraft, Malform
         };
         let bearing = match j.get("bearing").filter(|v| !v.is_null()) {
             None => Bearing::Unknown,
-            Some(Value::String(b)) => match b.trim().to_ascii_lowercase().as_str() {
-                "good" => Bearing::Good,
-                "bad" => Bearing::Bad,
-                _ => Bearing::Unknown,
-            },
+            Some(Value::String(b)) => Bearing::parse(b),
             Some(_) => return Err(Malformed::Shape("judgments.bearing")),
         };
         let because = match j.get("because").filter(|v| !v.is_null()) {
@@ -232,7 +235,34 @@ pub(crate) fn parse_reply(text: &str) -> std::result::Result<ReplyDraft, Malform
         });
     }
 
+    let mut assumed = Vec::new();
+    for a in list("assumed")? {
+        // A bare string is the state with no check named.
+        let (state, check) = match a {
+            Value::String(s) => (s.clone(), String::new()),
+            Value::Object(o) => {
+                let field = |k: &str| -> std::result::Result<String, Malformed> {
+                    match o.get(k).filter(|v| !v.is_null()) {
+                        None => Ok(String::new()),
+                        Some(Value::String(s)) => Ok(s.clone()),
+                        Some(_) => Err(Malformed::Shape("assumed")),
+                    }
+                };
+                (field("state")?, field("check")?)
+            }
+            _ => return Err(Malformed::Shape("assumed")),
+        };
+        assumed.push(Assumption { state, check });
+    }
+
     Ok(ReplyDraft {
+        assumed,
+        implication: string("implication")?
+            .as_deref()
+            .and_then(Implication::parse),
+        expectation_kind: string("expectation_kind")?
+            .as_deref()
+            .and_then(ExpectationKind::parse),
         interpretation,
         judgments,
         claims,
@@ -255,6 +285,43 @@ mod tests {
         let draft = parse_reply(r#"{"interpretation":"A grounded hypothesis","claims":[{"statement":"One","pointer":"source:episode-a/result:shared","quote":"the first source"},{"statement":"Two","pointer":"source:episode-b/result:shared","quote":"the second source"}]}"#).unwrap();
         assert_eq!(draft.claims[0].pointer, "source:episode-a/result:shared");
         assert_eq!(draft.claims[1].pointer, "source:episode-b/result:shared");
+    }
+
+    #[test]
+    fn the_situated_fields_parse_and_a_word_outside_a_set_is_nothing() {
+        use crate::appraisal_store::Bearing;
+        let draft = parse_reply(
+            r#"{"interpretation":"i","judgments":[{"goal":"task:a","bearing":"Obstructs"},{"goal":"task:b","bearing":"advances"},{"goal":"task:c","bearing":"none"},{"goal":"task:d","bearing":"sideways"}],"assumed":[{"state":"the file is current","check":"read its date"},"the server is up"],"implication":" Verify ","expectation_kind":"next-result"}"#,
+        )
+        .unwrap();
+        let bearings: Vec<Bearing> = draft.judgments.iter().map(|j| j.bearing).collect();
+        assert_eq!(
+            bearings,
+            [
+                Bearing::Bad,
+                Bearing::Good,
+                Bearing::Neutral,
+                Bearing::Unknown
+            ]
+        );
+        assert_eq!(draft.assumed[0].check, "read its date");
+        assert_eq!(
+            (
+                draft.assumed[1].state.as_str(),
+                draft.assumed[1].check.as_str()
+            ),
+            ("the server is up", "")
+        );
+        assert_eq!(draft.implication, Some(Implication::Verify));
+        assert_eq!(draft.expectation_kind, Some(ExpectationKind::NextResult));
+
+        let none = parse_reply(r#"{"interpretation":"i","implication":"panic"}"#).unwrap();
+        assert_eq!((none.implication, none.expectation_kind), (None, None));
+        assert!(none.assumed.is_empty());
+        assert!(matches!(
+            parse_reply(r#"{"interpretation":"i","assumed":[3]}"#),
+            Err(Malformed::Shape("assumed"))
+        ));
     }
 
     #[test]

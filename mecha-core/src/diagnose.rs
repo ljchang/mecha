@@ -695,8 +695,10 @@ impl AppraisalNote {
                     Bearing::Good => "good",
                     Bearing::Bad => "bad",
                     // A word a newer build wrote says nothing this reader
-                    // can repeat; it is left out rather than guessed.
-                    Bearing::Unknown => return None,
+                    // can repeat; it is left out rather than guessed. So is
+                    // a goal the outcome did not touch: the note lists
+                    // directions.
+                    Bearing::Neutral | Bearing::Unknown => return None,
                 };
                 // Through `cut` like every other piece, so no field of a
                 // note sits outside "a note cannot emit a line of its own".

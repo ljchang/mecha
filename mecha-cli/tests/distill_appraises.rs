@@ -391,7 +391,7 @@ async fn distill_appraises_each_session_once_behind_the_right_door() {
     assert!(inputs.contains(
         "[turn:0] the owner's own words:\nPlease check the budget review date for bravo."
     ));
-    assert!(inputs.contains("Goal pointers a judgment may name: task:task-1."));
+    assert!(inputs.contains("for each of these, and for no other: task:task-1."));
     assert!(AppraisalStore::open(home.join("appraisals"))
         .unwrap()
         .on_record(&bravo)
