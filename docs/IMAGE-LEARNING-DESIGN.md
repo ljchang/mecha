@@ -152,7 +152,10 @@ Five kinds of data. Two get a new home under `~/.mecha/imagelearn/`; three go in
 | **Text lessons**: rules from fixes | Text that reaches a model | The learning store's records | `learning/` (exists) |
 
 An event record carries: the picture's sha256; the chat id and `surface`
-(`persona` or `chat`); the kind (a closed enum, so an unknown kind loads as
+(`persona` or `chat`); the chat's `SessionKind`, so every reader hides
+`Test`, `Experiment` and `Driven` by default as the run corpus does (a mark
+added later cannot label events already written, which is how 46 of 143
+appraised sessions became unrecoverable development runs); the kind (a closed enum, so an unknown kind loads as
 unknown and never fails the file); the reason chip if any; for a pick, the
 winner and the shown losers; the time; and the judges' versions where a
 judge was involved. Never the scene, never the prompt, never the persona's
@@ -181,7 +184,13 @@ listed below.
     picture trained a LoRA retires that LoRA version and queues a retrain
     without it; until the retrain lands, the version is named in
     `Report::residue` (step 7).
-- **Retention.** A 👍, a download or a pick copies the picture's bytes
+- **Retention.** **Every verdicted picture is pinned**: a 👍 or a 👎, a
+  download, a pick, and the shown losers of a pick. Learning leans on 👎
+  (§3), and the nightly redo, judge calibration and the embedding cache all
+  need the disliked picture's bytes, not only its event line. A verdict
+  whose picture is gone, or whose pin the budget refused, is marked
+  unscorable on its line and counted by `doctor`. It is never a neutral and
+  never a pass. The pin copies the picture's bytes
   into the store's own `imagelearn/blobs/` by content address, so no work
   retention setting can take a liked picture. **Not into `imagelib/blobs/`**:
   the library deletes a blob that no `.toml` under its root names
@@ -207,12 +216,16 @@ listed below.
   that records matches on the variant, so the compiler finds each site. An
   incognito chat's scene slot is its room's (`scene::room_slot`), never the
   home. `~/.mecha/imagelearn/` is a fixed path in the home, so neither
-  protection carries over by itself. The events writer and the pin
-  therefore take a handle only `Recording::Kept` can produce. A test that
-  reads the source, as `only_the_served_chats_stamp_a_scene_slot` does,
-  pins every construction site (step 1). A 👍 in an incognito room would
-  otherwise leave the picture's bytes in the home after the room is
-  removed.
+  protection carries over by itself. And `Recording` is a private enum in
+  `mecha-cli`'s web chat, which the core store cannot see. So step 1 adds a
+  witness type in core, constructible only from a kept session (the
+  `Arc<Session>` that `Recording::Kept` already carries), and the events
+  writer and the pin take it. That is the compiler's half. The other half
+  is a test that reads the source, as
+  `only_the_served_chats_stamp_a_scene_slot` does, pinning every site that
+  builds the witness, since nothing at run time says which front end built
+  the context. Without both, a 👍 in an incognito room would leave the
+  picture's bytes in the home after the room is removed.
 - **Privacy.** Everything lives under `~/.mecha`. No picture, LoRA, event
   or persona word goes in any repository. Fixtures are made up.
 
@@ -294,7 +307,11 @@ outfit's bank is a later extension of the same mechanism.
   existing provenance gate, measurement gate and retirement then apply
   unchanged.
 - **The compile.** Liked and disliked compiled prompts sit side by side in
-  `prompts.log`, which the owner kept for this purpose. A diagnostician
+  `prompts.log`, which the owner kept for this purpose. Two limits: a line
+  names its picture by path, not by sha, so step 6 adds the sha to the
+  line; and a layered render's lines name no picture and skip the final
+  prompt, which was never sent (review of #626), so the comparison covers
+  non-layered renders only. A diagnostician
   pass (`diagnose.rs`, the one place a model authors a change) proposes a
   template change as a candidate with a falsifiable prediction. It is
   measured by replay, the judges and the contact sheet. It is a harness
@@ -336,7 +353,8 @@ chat as §8's GPU guard describes:
    pictures the taste model is least sure of, bounded by a time budget.
 2. **Redo each with candidate fixes,** one change per arm: other bank
    references, a scene rewritten for the reason chip by a quarantined pass
-   (`quarantine.rs`: no tools, no history), as the scene reader already is,
+   (`quarantine.rs`: no tools, no history), as `camera.rs` reads a picture;
+   the scene reader has the same shape without the type,
    another route, a
    candidate LoRA, a candidate compile. The arms and seeds are written in a
    manifest **before** the run, as `experiment.rs` requires. **Arms render
@@ -399,7 +417,8 @@ Each step is useful on its own, and each has a gate before the next.
 1. **Signals.** Taps and reason chips on picture cards; implicit acts and
    version picks recorded; `events.jsonl`; liked bytes pinned within the
    budget; `forget::forget`'s `imagelearn/` arm; the `Recording::Kept`-only
-   handle with its source-reading test (§5, IL1); a `doctor` finding for an
+   witness with its source-reading test (§5, IL1); `SessionKind` on every
+   record with test runs hidden by default; a `doctor` finding for an
    unreadable store. The subsystem enters
    the feature registry as its own feature, off by default (`ARCHITECTURE.md`
    §Features → *Adding a feature*): it adds web cards on two surfaces, a
@@ -432,7 +451,8 @@ Each step is useful on its own, and each has a gate before the next.
 5. **Nightly loop and contact sheet,** with the GPU yield of §8. An unpicked
    contact sheet is a `Backlog` field too.
 6. **Scene-writing:** recipes measured on persona replays, lessons through
-   the learning store, compile candidates through `diagnose`.
+   the learning store, compile candidates through `diagnose`, with the
+   picture's sha added to `prompts.log` lines.
 7. **LoRA compiling,** once banks are big enough, with forget's
    retire-and-retrain rule and its `Report::residue` line (§5).
 
