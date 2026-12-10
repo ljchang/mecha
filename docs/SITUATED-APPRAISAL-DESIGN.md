@@ -260,7 +260,7 @@ Steps 3 and 4 of §6 are not scheduled.
 ## 10. How it is measured
 
 §3's table is the baseline and each row is recomputed from stored records
-once step 1 runs (82% held among the checkable is the row for the first). The two that decide whether this is worth delivering to
+once step 1 runs. The two that decide whether this is worth delivering to
 the model: the share of expectations that hold among those that could be
-checked, and whether the assumptions it names are ones a later result
-refutes.
+checked (82% in §3), and whether the assumptions it names are ones a later
+result refutes.
