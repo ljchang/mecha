@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Qwen4-35B-A3B is served on two slots of 256k** instead of one of 384k, so
+  a background run, or a second chat, no longer waits for the reply in
+  flight. Measured on the GB10: a short request arriving mid-reply finished
+  in 8-11 s against 16.7 s, the reply beside it decoded 15-30% slower while
+  both ran, and a reply alone was as fast as before. An existing install
+  must set `context_window = 262144` on its Qwen4 provider entries before the
+  router restarts: the compaction threshold derives from it.
+- **The pinned engine is llama.cpp b13129** (was b13034). On the GB10 every
+  unit was measured on both: Qwen4 decoded the same or up to 6% faster, and
+  needles, tool calls, vision, embeddings and OCR were unchanged. `mecha setup
+  engine` moves an install onto it.
 - **Qwen4-35B-A3B's MTP draft is Qwen's re-release of 2026-12-07** (unsloth
   `252c8a4e`; the main weights are unchanged, so they stay at `85a51187`). On
   the GB10 it decodes 3.4% faster than the old draft beside the same weights,

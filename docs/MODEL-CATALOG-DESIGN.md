@@ -174,7 +174,7 @@ Measured on the GB10 only, not on a Mac:
 | id | files | tiers | ctx × slots | draft |
 |---|---|---|---|---|
 | `inkling-2-mini` (2026-11-22) | unsloth's `Mainline_Support` UD-Q4_K_XL + BF16 projector, one revision | 32, 64, 128 | 73728 × 1 at 32, 98304 × 1 at 64, 245760 × 1 at 128 | none |
-| `qwen4-35b-a3b` (2026-12-05) | unsloth's UD-Q4_K_XL in two parts + BF16 projector, one revision; Q8_0 MTP draft at its own (2026-12-07) | 128 | 393216 × 1 | MTP, 2 tokens |
+| `qwen4-35b-a3b` (2026-12-05) | unsloth's UD-Q4_K_XL in two parts + BF16 projector, one revision; Q8_0 MTP draft at its own (2026-12-07) | 128 | 524288 × 2 (262144 a slot) | MTP, 2 tokens |
 
 **Inkling 2 Mini** needs engine b12611 or newer: that is the first release
 with the `inkling2_loop` fix (llama.cpp #32704; without it the output is
@@ -205,9 +205,10 @@ mmap` and `lazy-mode = on`): measured on the GB10, the server held 1.7 GB
 after the load against 11.5, at most 2.1 GB of the table was ever resident,
 and prefill and decode were the resident server's. The arithmetic charges
 that 2.1 GB in place of the table, so the fit rule would now allow 664k at
-128 GB and 72k at 64 GB. It is still offered at 128 GB only, at 384k: its
-needles were measured to 360k, and it has never run on a 64 GB machine or
-on Metal. Against
+128 GB and 72k at 64 GB. It is still offered at 128 GB only, as two slots of 256k
+(one of 384k until 2026-12-10; a second request no longer waits for the
+first): its needles were measured to 360k, and it has never run on a 64 GB
+machine or on Metal. Against
 the production model on the same build, it scored 32/32 needles at 60k and
 16/16 tool calls, and passed the vision check. Decode was 20–30% slower.
 
