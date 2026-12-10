@@ -242,14 +242,16 @@ The owner's, 2026-12-10, each as proposed:
 
 ## 9. As pull requests
 
-1. **One reply, one record.** `interpretation::parse_reply` gains `assumed`,
-   the bearing direction that can say *against*, the expectation's kind and
-   `implication`; both appraisers ask for them; `TextAppraisal` and
-   `Interpretation` carry them. Goals become a closed list in the nightly
-   prompt. No new caller and no behaviour change in a run. Measured by the
-   nightly rows: how many name an assumption, and how often two goals get
-   opposite directions.
-2. **The nightly appraiser also writes to the memory store.** Decision 1.
+1. **One reply, and the nightly record.** `interpretation::parse_reply`
+   gains `assumed`, a bearing that can say *against*, the expectation's
+   kind and `implication`; the nightly appraiser asks for them, over a
+   closed goal list, and `TextAppraisal` carries them. No new caller and no
+   behaviour change in a run. Measured by the nightly rows: how many name
+   an assumption, and how often two goals get opposite directions. (#977)
+2. **The store's record, and the nightly appraiser writing to it.**
+   `Interpretation` is `deny_unknown_fields` and digest-checked, so widening
+   it to the same fields is a store-format change and is made here, with
+   the write that needs it (ruling 1).
 3. **Step 1 in the run.** The decision points of §5, the quarantined call,
    the stored record, a lever. Measured against §3's table on live runs.
 4. **Step 2.** Expectations judged when their evidence arrives.
