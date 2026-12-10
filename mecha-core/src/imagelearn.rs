@@ -567,12 +567,8 @@ impl Store {
                 }
             }
         }
-        let mut missing = 0;
-        for sha in &verdicted {
-            if pinned(&blobs, sha)?.is_none() {
-                missing += 1;
-            }
-        }
+        let held = pinned_shas(&blobs)?;
+        let missing = verdicted.iter().filter(|sha| !held.contains(*sha)).count();
         Ok(Standing {
             lines: read.events.len() + read.unreadable,
             unreadable: read.unreadable,
@@ -617,7 +613,17 @@ impl Store {
                     lines += 1;
                     continue;
                 }
-                named.extend(shas_in(line));
+                // What a kept line still needs pinned: its verdicted pictures,
+                // less any its budget refused (those were never its bytes). A
+                // line this build cannot parse keeps every sha it mentions.
+                match serde_json::from_str::<Event>(line) {
+                    Ok(e) => named.extend(
+                        e.pictures()
+                            .filter(|sha| !e.refused.iter().any(|r| r == sha))
+                            .map(str::to_string),
+                    ),
+                    Err(_) => named.extend(shas_in(line)),
+                }
                 kept.push_str(line);
                 kept.push('\n');
             }
@@ -694,6 +700,25 @@ fn shas_in(line: &str) -> impl Iterator<Item = String> + '_ {
     line.split(|c: char| !c.is_ascii_hexdigit())
         .filter(|w| is_sha(w))
         .map(str::to_string)
+}
+
+/// Every sha the pins hold, in one listing.
+fn pinned_shas(blobs: &Path) -> Result<BTreeSet<String>> {
+    let entries = match std::fs::read_dir(blobs) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
+        Err(e) => return Err(e).with_context(|| format!("listing {}", blobs.display())),
+    };
+    let mut out = BTreeSet::new();
+    for e in entries {
+        let e = e.with_context(|| format!("listing {}", blobs.display()))?;
+        if let Some(sha) = e.file_name().to_str().and_then(|n| n.split('.').next()) {
+            if is_sha(sha) {
+                out.insert(sha.to_string());
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// The pin for `sha`, if any, whatever its extension.
@@ -976,6 +1001,29 @@ mod tests {
         std::fs::remove_dir_all(&h).ok();
     }
 
+    /// A sha refused on one chat's line is not that line's picture: when
+    /// another chat pinned it later and is forgotten, the bytes go.
+    #[test]
+    fn a_refused_mention_keeps_no_pin_through_a_forget() {
+        let h = home();
+        let store = Store::in_home(&h);
+        let b = Kept::assistant(&session("cb", None));
+        let a = Kept::assistant(&session("ca", None));
+        let p = picture(&h, "a.png", &[3u8; 10]);
+        let refused = store
+            .record(&b, &act(Kind::Up, None, &p), 0, Utc::now())
+            .unwrap();
+        assert_eq!(refused.refused.len(), 1);
+        store
+            .record(&a, &act(Kind::Up, None, &p), BIG, Utc::now())
+            .unwrap();
+        assert_eq!(
+            store.forget(Chat::Assistant("ca")).unwrap(),
+            Forgot { lines: 1, pins: 1 }
+        );
+        std::fs::remove_dir_all(&h).ok();
+    }
+
     #[test]
     fn a_pin_gone_since_is_counted_missing() {
         let h = home();
@@ -1131,16 +1179,25 @@ mod tests {
                 }
             }
         }
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let mut files = Vec::new();
-        walk(&root.join("src"), &mut files);
-        walk(&root.join("../mecha-cli/src"), &mut files);
+        walk(&workspace.join("mecha-core/src"), &mut files);
+        walk(&workspace.join("mecha-cli/src"), &mut files);
         assert!(files.len() > 50, "the walk found the sources");
         let mut builds = BTreeSet::new();
         for f in files {
+            let rel = f.strip_prefix(workspace).unwrap_or(&f);
+            // A test module in its own file (`mod tests;`) is test code by
+            // its path; one inline is cut off at its marker below. Keyed by
+            // the whole path, so no two files share a name in the answer.
+            if rel.file_name().is_some_and(|n| n == "tests.rs")
+                || rel.components().any(|c| c.as_os_str() == "tests")
+            {
+                continue;
+            }
             let src = std::fs::read_to_string(&f).unwrap();
             let code = src.split("#[cfg(test)]\nmod tests").next().unwrap_or(&src);
-            let name = f.file_name().unwrap().to_string_lossy().into_owned();
+            let name = rel.to_string_lossy().into_owned();
             for line in code.lines().map(str::trim) {
                 if line.starts_with("//") {
                     continue;

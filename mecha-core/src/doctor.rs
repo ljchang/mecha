@@ -177,7 +177,7 @@ pub fn check_image_learning(home: &Path) -> Vec<Finding> {
                 plural(s.refused)
             ),
             detail: format!(
-                "The pinned pictures hold {} MB. A verdict whose picture was not kept cannot \
+                "The pinned pictures hold {} MiB. A verdict whose picture was not kept cannot \
                  be scored; nothing already kept is ever evicted to make room. Raise \
                  pin_budget_mb in [image_learning] of ~/.mecha/config.toml to keep more.",
                 s.bytes / (1024 * 1024)
