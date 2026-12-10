@@ -1997,7 +1997,7 @@ sentences measured worse than none. What it lacks is not advice but meaning:
 it never sees what its goals are for, what state the system is in, or what
 happened last time.
 
-(The mechanism in this paragraph is replaced by
+(The situation appraisal's mechanism in the paragraph below is replaced by
 `SITUATED-APPRAISAL-DESIGN.md`: a quarantined pass the harness runs, outside
 the run's cached prefix, measured at 10.4 s cold, with the taint handed over
 by the loop. The decision points and the delivery rule carry over.)
