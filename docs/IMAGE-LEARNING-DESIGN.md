@@ -85,9 +85,10 @@ have to be learned again in every chat the character appears in.
   optional, and a reason is a second optional tap. Asked for a reason every
   time, the owner stops giving any (`attempts.rs`). **The one deliberate
   ask is the morning contact sheet (§7):** a batched page the owner opens
-  when they choose, never a prompt in the middle of a chat. It is the only
-  place this design asks, and choosing which pictures go on it is the only
-  use of "least sure" (§6.1).
+  when they choose, never a prompt in the middle of a chat. The reason
+  chips are not an ask: they appear only on the owner's own tap (👎 or
+  Redraw) and are skippable. Choosing which pictures go on the sheet is the
+  only use of "least sure" (§6.1).
 - **No verdict is no verdict.** An unrated picture is not a neutral one. A
   rate over no verdicts is `None`.
 - **The reason picks the reach.** The reason chip sends a verdict to the
@@ -161,7 +162,9 @@ An event record carries: the picture's sha256; the chat id and `surface`
 added later cannot label events already written, which is how 46 of 143
 appraised sessions became unrecoverable development runs); the kind (a closed enum, so an unknown kind loads as
 unknown and never fails the file); the reason chip if any; for a pick, the
-winner and the shown losers; the time; and the judges' versions where a
+winner and the shown losers, and which share the pair came from (`uniform`,
+with the holdout's seed; `selected`; or `owner` for the owner's own Redraw
+picks), since IL7's bar is read off the uniform share alone; the time; and the judges' versions where a
 judge was involved. Never the scene, never the prompt, never the persona's
 words. Those are joined by pointer when read.
 
@@ -398,8 +401,14 @@ chat as §8's GPU guard describes:
    fixes, admit bank candidates, gate any LoRA swap, and are the taste
    model's most valuable data.
 
-**How we know it works.** Two measures are fixed before §9's step 4: the 👍 rate on first renders in real use, and regenerations per kept
-picture, both over time and both `None` over an empty window. The loop
+**How we know it works.** Two measures are fixed before §9's step 4: the
+👍 rate on first renders in real use, and fault redraws per kept picture.
+A fault redraw is a Redraw with a fault reason, or none; not `another`, and
+not a deliberate variation (IL11). Both are measured over time, and both are
+`None` over an empty window. Redraw replaces Regenerate at step 2, and
+`another` and IL11 add redraws that mean the design is working, so the
+second measure counts only from step 2's launch and is never compared
+across it. The loop
 improves pictures only if those move. Picks on its own contact sheet cannot
 show that, because they grade the loop by its own question.
 
@@ -425,13 +434,19 @@ show that, because they grade the loop by its own question.
   a render (30–60 s), and a batch submitted at once by the whole batch. So
   the loop submits one render at a time, **writing before it reads**, the
   handshake `hold.rs` uses: it writes its intent file, then looks for
-  interactive work (a render queued or running, a run in flight per
-  `runmarker.rs`, or one within the quiet window, IL12), and withdraws on
-  finding any. **The interactive path, on finding the intent file, waits
+  interactive work, and withdraws on finding any. Interactive work is a
+  render queued or running, a router hold held by any run but the loop's
+  own, or a hold released within the quiet window (IL12). The router hold
+  is what an interactive turn writes before it runs: a web chat's
+  `begin_turn` takes `hold::Held`. `runmarker.rs` is not, because no chat
+  turn writes a run marker; only the board, triggers and question resumes
+  do. A surface that takes no hold is found and given one in step 5. **The interactive path, on finding the intent file, waits
   for it to clear before submitting**, as a router switch waits out holds
   (`hold.rs`). The nightly side's check after its write then sees the
-  chat's run marker and withdraws, so a chat waits for a check, never for a
-  render. The nightly side always yields. A crashed loop's stale file is swept by
+  chat's hold and withdraws. A chat therefore waits at most one render:
+  the one the loop had already submitted when it arrived. In the ordinary
+  interleaving it waits only for a check. Behind that, ComfyUI's own queue
+  holds up to `MAX_WAITING` pictures per conversation (`jobs.rs`). The nightly side always yields. A crashed loop's stale file is swept by
   `process_alive`'s pid check, as `hold.rs` and `permit.rs` do. A check
   without a write would race: a chat's picture arriving between the check
   and the submit lands behind the nightly render, the exact delay the guard
@@ -456,7 +471,13 @@ Each step is useful on its own, and each has a gate before the next.
    the feature registry as its own feature, off by default (`ARCHITECTURE.md`
    §Features → *Adding a feature*): it adds web cards on two surfaces, a
    store, a nightly job and, from step 4, an encoder sidecar whose cost
-   `features --probe` must report. Nothing changes behaviour.
+   `features --probe` must report. The owner settings §10 rules (the
+   `ask`/`auto` switch, the taste bar, the sheet's size and uniform share,
+   the pin budget, the quiet window, candidates in the owner's path) live
+   in one config table. That is two edits, `Config` and `ConfigLayer`, which
+   `every_field_of_config_is_reachable_from_a_file` checks. `merge_file`
+   strips the table from project layers, as it strips `[image]`, so a cloned
+   repository can never switch `auto` on. Nothing changes behaviour.
    *Gate:* a readout after about three weeks: verdicts per week, the reason
    mix, and whether picks and taps agree.
 2. **Redraw with a reason** (in-chat; replaces Regenerate, IL10). Redraw
