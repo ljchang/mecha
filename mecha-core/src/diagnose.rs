@@ -687,16 +687,24 @@ impl AppraisalNote {
             .collect();
         let more_lessons =
             a.lessons.iter().filter(|l| !l.trim().is_empty()).count() > APPRAISAL_LESSONS_SHOWN;
-        let judged: Vec<String> = a
-            .judgments
-            .iter()
+        // What worked against a goal first, each group in the order written:
+        // the appraiser is asked about the run's own goals before the
+        // charter's, and those mostly come back good, so a cut in written
+        // order would keep them and drop the line the run obstructed
+        // (review of #977). A stable sort, so nothing else moves.
+        let mut by_way: Vec<&crate::appraisal_store::Judgment> = a.judgments.iter().collect();
+        by_way.sort_by_key(|j| j.bearing != Bearing::Bad);
+        let judged: Vec<String> = by_way
+            .into_iter()
             .filter_map(|j| {
                 let way = match j.bearing {
                     Bearing::Good => "good",
                     Bearing::Bad => "bad",
                     // A word a newer build wrote says nothing this reader
-                    // can repeat; it is left out rather than guessed.
-                    Bearing::Unknown => return None,
+                    // can repeat; it is left out rather than guessed. So is
+                    // a goal the outcome did not touch: the note lists
+                    // directions.
+                    Bearing::Neutral | Bearing::Unknown => return None,
                 };
                 // Through `cut` like every other piece, so no field of a
                 // note sits outside "a note cannot emit a line of its own".
@@ -2472,6 +2480,35 @@ rationale: the threshold is too low";
         let none = Evidence::default().with_appraisals(&store.clean().unwrap(), &[]);
         assert!(none.appraisals.is_empty());
         assert!(!none.brief().contains("what the appraiser wrote"));
+    }
+
+    /// A goal the run worked against survives the note's cut, wherever the
+    /// appraiser wrote it: the run's own goals are asked about first and
+    /// mostly come back good. Fails on a cut in written order.
+    #[test]
+    fn a_judgment_against_a_goal_is_kept_ahead_of_the_ones_for() {
+        let mut r = row("s-01", true, "2026-09-10T00:00:00Z", "the run");
+        let judged = |k: usize, bearing| crate::appraisal_store::Judgment {
+            goal: Some(crate::goal::GoalRef::Task(format!("t{k}x"))),
+            bearing,
+            because: vec![],
+        };
+        r.judgments = (0..APPRAISAL_JUDGED_SHOWN + 1)
+            .map(|k| judged(k, Bearing::Good))
+            .chain([judged(9, Bearing::Neutral), judged(7, Bearing::Bad)])
+            .collect();
+        let (_dir, store) = store_of(&[r]);
+        let e = Evidence::default().with_appraisals(&store.clean().unwrap(), &["s-01".into()]);
+        let brief = e.brief();
+        assert!(
+            brief.contains("judged: bad for task:t7x; good for task:t0x; "),
+            "{brief}"
+        );
+        assert!(
+            !brief.contains("task:t9x"),
+            "untouched is no direction: {brief}"
+        );
+        assert!(!brief.contains("task:t3x"), "four at most: {brief}");
     }
 
     /// Bounded, and the cut said: at most `APPRAISALS_IN_BRIEF` notes, the

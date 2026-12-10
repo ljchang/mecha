@@ -391,7 +391,7 @@ async fn distill_appraises_each_session_once_behind_the_right_door() {
     assert!(inputs.contains(
         "[turn:0] the owner's own words:\nPlease check the budget review date for bravo."
     ));
-    assert!(inputs.contains("Goal pointers a judgment may name: task:task-1."));
+    assert!(inputs.contains("for each of these, and for no other: task:task-1."));
     assert!(AppraisalStore::open(home.join("appraisals"))
         .unwrap()
         .on_record(&bravo)
@@ -416,6 +416,18 @@ async fn distill_appraises_each_session_once_behind_the_right_door() {
         .for_owner()
         .unwrap();
     assert_eq!(owner.len(), 3, "one appraisal per session");
+    // The command hands the store the list it showed the appraiser: without
+    // it every row reads as though no goal was asked about (review of #977).
+    assert!(
+        owner
+            .iter()
+            .any(|r| (r.goals_asked, r.goals_unjudged) == (1, 0)),
+        "{:?}",
+        owner
+            .iter()
+            .map(|r| (r.goals_asked, r.goals_unjudged))
+            .collect::<Vec<_>>()
+    );
     server.abort();
 
     // A quiet night — nothing left to distill, and no model to ask — still

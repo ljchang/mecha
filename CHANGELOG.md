@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The nightly appraisal is asked about every goal, and says what was
+  taken for granted.** `mecha distill`'s appraiser is now handed a closed
+  list of goals (the run's own chain, then every line of the charter) and
+  asked for a judgment on each, with a direction that can say a run worked
+  *against* a goal it was not serving. Each record also keeps up to four
+  things the run assumed without checking, one closed word for what to do
+  next (`proceed`, `verify`, `ask`, `replan`, `keep`), and what would
+  settle its prediction. Nothing reads the new fields yet; a record keeps
+  up to 16 judgments, from 8, and the diagnostician's brief lists a
+  judgment against a goal ahead of the ones for it. `docs/SITUATED-APPRAISAL-DESIGN.md` §9, row 1.
 - **Qwen4-35B-A3B is served on two slots of 256k** instead of one of 384k, so
   a background run, or a second chat, no longer waits for the reply in
   flight. Measured on the GB10: a short request arriving mid-reply finished

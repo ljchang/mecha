@@ -11913,10 +11913,19 @@ situation and goal by construction.
 and only the owner reads a tainted one** (`APPRAISAL-WIRING-DESIGN.md` I1,
 R18, R19; row 2a-1 the store, row 2a-2 its producer). An appraisal is
 prose (R17): `appraisal_store::TextAppraisal` holds one bounded
-interpretation, good/bad per goal (`Bearing`, nothing finer — a magnitude is
-the number R17 took out), the claims it rests on, a prediction, goal
-hypotheses and lessons, in `~/.mecha/appraisals/appraisals.jsonl` (flock,
-append, `sync_data`), one per session. Four decisions, each a bug if undone:
+interpretation, a direction per goal (`Bearing`: for, against or untouched,
+nothing finer — a magnitude is the number R17 took out), the claims it
+rests on, a prediction and what would settle it (`ExpectationKind`), what
+the run took as true without checking (`assumed`), a closed word for what
+to do next (`Implication`), goal hypotheses and lessons, in
+`~/.mecha/appraisals/appraisals.jsonl` (flock, append, `sync_data`), one
+per session. The goals are a closed list the harness supplies
+(`distill::appraisal_goals`: the run's chain, every charter line, then the
+goals its signed errors name), and the row counts how many were asked and
+how many got no direction (`goals_asked`, `goals_unjudged`) — the store
+keeps an asked goal's answer ahead of any other judgment and never writes
+one the appraiser did not (`SITUATED-APPRAISAL-DESIGN.md` §4, §9 row 1).
+Four decisions, each a bug if undone:
 
 - **The write door grounds, and a caller cannot skip it.**
   `AppraisalStore::record` takes a `Draft` and a `SessionEvidence`, never a

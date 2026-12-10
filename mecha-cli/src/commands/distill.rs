@@ -1244,7 +1244,7 @@ impl Appraiser {
                 }
             })
             .unwrap_or_default();
-        let inputs = distill::render_appraisal_inputs(&distill::AppraisalInputs {
+        let appraisal_inputs = distill::AppraisalInputs {
             evidence,
             charter: cx.charter,
             charter_unreadable: cx.charter_unreadable,
@@ -1258,7 +1258,11 @@ impl Appraiser {
             past: &past,
             past_unreadable: clean.is_err(),
             known: cx.known,
-        });
+        };
+        let inputs = distill::render_appraisal_inputs(&appraisal_inputs);
+        // The list the appraiser was shown, for the store to count the
+        // goals it was asked about and did not judge.
+        let goals_asked = distill::appraisal_goals(&appraisal_inputs);
         // Ruling 1B: an output with nothing for the owner to act on, now or
         // through a task the run touched, is asked for no expected act. The
         // stores the scorer reads, read the same way, so an unreadable one
@@ -1285,6 +1289,7 @@ impl Appraiser {
         tally.cached_tokens += answered.usage.cache_read_input_tokens;
         let draft = match answered.draft {
             Ok(mut d) => {
+                d.goals_asked = goals_asked;
                 if cx.backfill {
                     d.expected_act = None;
                     d.prediction = None;
