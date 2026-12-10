@@ -14,6 +14,36 @@ still worth knowing about, because the next person will otherwise re-derive it.
 
 ## What shipped, and when
 
+### Qwen4 on two slots, and its uncensored build in the catalog (2026-12-10)
+
+A background appraisal was going to share the chat model with a reply in
+flight, so the one-slot Qwen4 preset was measured against two. #970 (merged
+`1f3e46d0e`) serves it as two slots of 262,144 from a 524,288 window and
+moves the engine pin to b13129; #972 (merged `0115e4785`, deployed
+2026-12-10) adds the uncensored build as a catalog entry whose first part is
+hosted at `mecha-factory/Qwen4-35B-A3B-Uncensored-GGUF`. Measured on the
+GB10: a short request arriving mid-reply finished in 8-11 s against 16.7 s
+queued, a reply beside a second stream decoded 13-32% slower, and a single
+stream was unchanged. The figures are on `QWEN4_GEOMETRY` in `catalog.rs`.
+
+Traps worth keeping:
+- **A KV cache quantised to q8_0 was slower, not cheaper.** At 62k of context
+  with a two-token draft it decoded about a quarter slower than f16, for a
+  saving of under 5 GiB at this window. The preset keeps f16.
+- **The draft depth that wins depends on the text.** Three drafted tokens
+  were fastest on code and slowest on prose; two is the preset because chat
+  is mostly prose.
+- **`pgrep -f <alias>` finds the shell that typed it.** A restart script took
+  a server's port from a process match on the model's alias, matched its own
+  command line, and handed curl a garbage port. Read the port from the
+  router's `/models` answer.
+- **A catalog twin needs a test tying it to the entry it copies** (review of
+  #972). The launcher renders both ids through one function and a test tied
+  only the stock entry to it, so the twin could drift silently;
+  `the_scripts_qwen4_section_is_the_catalogs` now holds both.
+- **A split model's shards must sit in one repository and revision**, so the
+  hosted graft carries the unmodified second part beside its own first.
+
 ### Mail forwarding, with the attachments chosen (2026-12-10)
 
 Once a chat could fetch an attachment, the owner's next need was to send one

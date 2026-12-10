@@ -2519,6 +2519,17 @@ binary is absent |
 
 ## Environment as left
 
+**2026-12-10 deploys:** two on the GB10. At 04:47Z `mecha` was installed
+from `0115e4785` (#969 to #972) with `memory-prototype`, the four services
+and `mecha-serve` restarted, and `web/dist` republished; at 13:13Z the same
+from `d56a5acaf` (#973), with `mecha-mail`. The router has run engine b13129
+since 00:25Z and Qwen4 on two slots of 262,144 since 03:05Z; the config's
+`context_window` for both Qwen4 providers is 262144 to match. The router
+still starts on Qwen3.6 (the owner's choice), so after a router restart
+`mecha model use qwen4-uncensored` brings Qwen4 back. Not yet run:
+`mecha model add qwen4-35b-a3b-uncensored` end to end. Being watched: the
+router's prompt-cache evictions with two slots, at the default `cache-ram`.
+
 **2026-11-10 graph checkpoint:** isolated Spark source/build and authored-data
 qualification only; current totals are at the top of this handoff. No production
 binary, service or owner graph was changed and no resident model was called.
