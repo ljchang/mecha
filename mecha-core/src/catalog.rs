@@ -623,7 +623,11 @@ pub const CATALOG: &[Entry] = &[
         // tokens: at two, decode was 6–14% faster than at three on every
         // prompt (acceptance 0.40–0.70), and with the 2026-12-07 draft three
         // was still 9% slower than two (two faster in 21 of 24 pairs) and
-        // four slower again; only code gains from a third token. The draft
+        // four slower again; only code gains from a third token. On b13129
+        // (2026-12-10, the uncensored graft, two slots, four runs a cell; code,
+        // prose, explanation and chat in tok/s): one token 78, 67, 72, 68; two
+        // 88, 63, 77, 66; three 96, 54, 76, 63. One is ahead on prose and chat
+        // and behind on code; two is the balance and stays. The draft
         // was measured on CUDA only, never on Metal, though a Mac at 128 GB is
         // offered this entry.
         //
