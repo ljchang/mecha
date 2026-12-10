@@ -196,8 +196,10 @@ listed below.
     picture trained a LoRA retires that LoRA version and queues a retrain
     without it; until the retrain lands, the version is named in
     `Report::residue` (step 7).
-- **Retention.** **Every verdicted picture is pinned**: a 👍 or a 👎, a
-  download, a pick, and the shown losers of a pick. Learning leans on 👎
+- **Retention.** **Every verdicted picture is pinned**, which is every act
+  in §4 that carries a verdict: a 👍 or a 👎; a Redraw's losing version; a
+  Continue or an Edit (the version built on); a download; a save to the
+  library; a pick and its shown losers. Learning leans on 👎
   (§3), and the nightly redo, judge calibration and the embedding cache all
   need the disliked picture's bytes, not only its event line. A pin the
   budget refused is known at write time and marked unscorable on its own
@@ -408,7 +410,11 @@ chat as §8's GPU guard describes:
    picture (a compile, a LoRA), so a fix for one picture cannot quietly
    break others.
 5. **Build the morning contact sheet:** a bounded number of pairs (IL8) on
-   a web page. "Yesterday's misses, redone. Pick the better one in each."
+   the review pane (IL8). "Yesterday's misses, redone. Pick the better one
+   in each." The pane says what a pick does: it teaches the system and
+   leaves the chat as it is. Bringing a picked version into its chat would
+   be the owner's own act, a later option that lands through the ordinary
+   path, never the loop's.
 6. **The owner's picks** are events (`kind = sheet_pick`). They confirm
    fixes, admit bank candidates, gate any LoRA swap, and are the taste
    model's most valuable data. The exception is the uniform share, which
@@ -416,8 +422,13 @@ chat as §8's GPU guard describes:
 
 **How we know it works.** Two measures are fixed before §9's step 4: the
 👍 rate on first renders in real use, and fault redraws per kept picture.
-A fault redraw is a Redraw with a fault reason, or none; not `another`, and
-not a deliberate variation (IL11). Both are measured over time, and both are
+A fault redraw is a Redraw with a fault reason or with no reason; only
+`another` is not one. IL11's variation decides what the new version
+changes, not whether the redraw that asked for it was a fault. The 👍 rate's
+denominator is first renders with a verdict: 👍 / (👍 + 👎 + fault
+redraws). Most dislikes arrive as a Redraw rather than a 👎 tap, and a rate
+over taps alone would track the owner's willingness to tap rather than the
+pictures. Both are measured over time, and both are
 `None` over an empty window. Redraw replaces Regenerate at step 2, and
 `another` and IL11 add redraws that mean the design is working, so the
 second measure counts only from step 2's launch and is never compared
@@ -599,7 +610,9 @@ Each step is useful on its own, and each has a gate before the next.
   projectors, licensed CC BY-NC 4.0, so personal use only; and
   Qwen3-VL-Embedding-2B (community GGUFs, license to check). Neither
   publishes a text-retrieval score that can be set beside harrier's own
-  MMTEB v2 figure (69.0). So it is decided by a bake-off, not by spec
+  MMTEB v2 figure (69.0, from Microsoft's model card for harrier-oss-v1,
+  April 2026; the bake-off measures harrier on this graph rather than
+  trusting that number). So it is decided by a bake-off, not by spec
   sheets: the graph's text retrieval on the same predeclared comparison
   the harrier switch used, each candidate against harrier; the picture
   fidelity check above; and, once verdicts exist, the taste model's
@@ -608,7 +621,10 @@ Each step is useful on its own, and each has a gate before the next.
   picture encoder is a second on-demand unit. A re-encode of the graph took
   9–10 minutes at 0.6B and 27 at 4B (`LLAMA-SERVER.md` §Embeddings).
   Granite Embedding Vision R2 (748M, Apache 2.0) was looked at and set
-  aside: it is built for document pages, not photographs.
+  aside: it is built for document pages, not photographs. **If a CC BY-NC
+  model wins,** that is the owner's choice for this machine. Pinning it as
+  mecha's default in `recommend.rs` and `fetch.rs`, for every install, is a
+  separate decision made before step 4.
 - **IL10. What 👎 and Redraw do. Ruled 2026-12-10.** 👎 records, and offers
   the reason chips for the owner to answer or skip. It never redraws.
   **Regenerate is replaced by Redraw**, which does the same plus the redraw:
