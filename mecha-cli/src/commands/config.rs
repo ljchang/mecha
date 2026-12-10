@@ -1,9 +1,10 @@
-//! `mecha config` — see what settings are actually in effect.
+//! `mecha config` — see what settings are actually in effect, and edit
+//! them without ever leaving a file that will not load.
 
 use crate::GlobalOpts;
 use anyhow::{Context, Result};
 use mecha_core::config::Config;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(clap::Subcommand, Debug)]
 pub enum Args {
@@ -22,6 +23,14 @@ pub enum Args {
         /// Overwrite an existing file.
         #[arg(long)]
         force: bool,
+    },
+
+    /// Edit the config in `$EDITOR`. The edit is made on a copy and kept only
+    /// if it loads; one that does not is shown with its error and reopened.
+    Edit {
+        /// Edit `./mecha.toml` instead of `~/.mecha/config.toml`.
+        #[arg(long)]
+        project: bool,
     },
 }
 
@@ -69,9 +78,175 @@ pub async fn execute(_global: &GlobalOpts, args: Args) -> Result<()> {
             std::fs::write(&path, text).with_context(|| format!("writing {}", path.display()))?;
             println!("wrote {}", path.display());
         }
+
+        Args::Edit { project } => {
+            let path: PathBuf = if project {
+                cwd.join(Config::PROJECT_FILE)
+            } else {
+                Config::global_path().context("cannot determine the home directory")?
+            };
+            let outcome = edit_with(&path, project, crate::editor::edit_file, |error| {
+                eprintln!("\n{} will NOT load:\n  {error}", path.display());
+                crate::commands::imagelib::confirm("Reopen the edit to fix it?")
+            })?;
+            match outcome {
+                Edited::Unchanged => println!("unchanged"),
+                Edited::Saved { changed } => {
+                    println!("saved {}", path.display());
+                    if !changed.is_empty() {
+                        println!("changed: {}", changed.join(", "));
+                    }
+                    // `mecha serve` and the other services read the file when
+                    // they start; a command run now reads it now.
+                    println!(
+                        "a running `mecha serve` keeps what it started with until it is restarted"
+                    );
+                }
+                Edited::Abandoned { draft } => {
+                    eprintln!(
+                        "not saved: {} is unchanged; your edit is kept at {}",
+                        path.display(),
+                        draft.display()
+                    );
+                    crate::exit_with(1);
+                }
+            }
+        }
     }
 
     Ok(())
+}
+
+/// What `mecha config edit` came to, read off the files, never the
+/// editor's exit code.
+#[derive(Debug, PartialEq, Eq)]
+enum Edited {
+    /// The draft came back as the file was.
+    Unchanged,
+    /// The draft loaded and replaced the file. `changed` names the top-level
+    /// tables and keys that differ, so the owner sees what landed.
+    Saved { changed: Vec<String> },
+    /// The draft would not load and the owner chose not to reopen it. The
+    /// live file is untouched; the draft is left where it was edited.
+    Abandoned { draft: PathBuf },
+}
+
+/// Edit `path` through a draft beside it, keeping the edit only if the
+/// layer loads the way it ships (`Config::load_layers`, which validates).
+///
+/// **The live file is never the one in the editor**: a config that does not
+/// parse is an error for every command and every service start, and
+/// `ConfigLayer` refuses an unknown key, so one typo in a table name would
+/// otherwise stop everything until fixed by hand. Each layer is checked on
+/// its own, so a broken project file never blocks a global edit; a project
+/// file is checked with project trust, so what it may not set is warned
+/// about as every load would.
+fn edit_with(
+    path: &Path,
+    project: bool,
+    mut run_editor: impl FnMut(&Path) -> Result<()>,
+    mut reopen: impl FnMut(&str) -> Result<bool>,
+) -> Result<Edited> {
+    let existing = match std::fs::read_to_string(path) {
+        Ok(t) => Some(t),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+    };
+    let before = existing.clone().unwrap_or_else(|| {
+        if project {
+            STARTER.to_string()
+        } else {
+            global_starter()
+        }
+    });
+    let dir = path
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("config");
+    // Ends in `.toml`, so the editor still highlights it.
+    let draft = dir.join(format!(".{stem}.edit.toml"));
+    write_private(&draft, &before)?;
+    loop {
+        let ran = run_editor(&draft);
+        let after = std::fs::read_to_string(&draft)
+            .with_context(|| format!("reading {}", draft.display()))?;
+        if after == before {
+            std::fs::remove_file(&draft).ok();
+            // An editor that failed and changed nothing is said as such.
+            ran?;
+            return Ok(Edited::Unchanged);
+        }
+        // A failed editor that still saved is judged by its file, as the
+        // charter's edit is: `:cq` after a write is a write.
+        let loads = if project {
+            Config::load_layers(None, Some(&draft))
+        } else {
+            Config::load_layers(Some(&draft), None)
+        };
+        match loads {
+            Ok(_) => {
+                let changed = changed_keys(&before, &after);
+                replace_keeping_mode(path, &draft)?;
+                return Ok(Edited::Saved { changed });
+            }
+            Err(e) => {
+                if !reopen(&format!("{e:#}"))? {
+                    return Ok(Edited::Abandoned { draft });
+                }
+            }
+        }
+    }
+}
+
+/// The top-level tables and keys whose values differ between two files.
+/// A side that does not parse as TOML names nothing rather than everything.
+fn changed_keys(before: &str, after: &str) -> Vec<String> {
+    let (Ok(a), Ok(b)) = (before.parse::<toml::Table>(), after.parse::<toml::Table>()) else {
+        return Vec::new();
+    };
+    let keys: std::collections::BTreeSet<&String> = a.keys().chain(b.keys()).collect();
+    keys.into_iter()
+        .filter(|k| a.get(*k) != b.get(*k))
+        .map(|k| match a.get(k).or_else(|| b.get(k)) {
+            Some(toml::Value::Table(_)) => format!("[{k}]"),
+            Some(toml::Value::Array(v)) if v.iter().all(toml::Value::is_table) => {
+                format!("[[{k}]]")
+            }
+            _ => k.clone(),
+        })
+        .collect()
+}
+
+/// Owner-only: the global file can hold provider keys.
+fn write_private(path: &Path, text: &str) -> Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).write(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options
+        .open(path)
+        .and_then(|mut f| f.write_all(text.as_bytes()))
+        .with_context(|| format!("writing {}", path.display()))
+}
+
+/// Rename the draft over the file, with the file's own permissions if it
+/// had any (the draft is owner-only), so an edit never widens or narrows
+/// who can read it.
+fn replace_keeping_mode(path: &Path, draft: &Path) -> Result<()> {
+    if let Ok(meta) = std::fs::metadata(path) {
+        std::fs::set_permissions(draft, meta.permissions())
+            .with_context(|| format!("setting permissions on {}", draft.display()))?;
+    }
+    std::fs::rename(draft, path).with_context(|| format!("replacing {}", path.display()))
 }
 
 /// What a new global config holds — `config init`'s file and what `mecha
@@ -286,6 +461,169 @@ mark_untrusted_output = true
 mod tests {
     use super::*;
     use mecha_core::feature::Feature;
+
+    fn scratch(name: &str) -> PathBuf {
+        let d =
+            std::env::temp_dir().join(format!("mecha-config-edit-{name}-{}", std::process::id()));
+        std::fs::remove_dir_all(&d).ok();
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// An editor that writes each of `texts` in turn, one per opening.
+    fn typing(texts: Vec<&'static str>) -> impl FnMut(&Path) -> Result<()> {
+        let mut texts = texts.into_iter();
+        move |p: &Path| {
+            std::fs::write(p, texts.next().expect("opened once too often")).unwrap();
+            Ok(())
+        }
+    }
+
+    const GOOD: &str = "[agent]\nmax_turns = 7\n";
+
+    #[test]
+    fn an_edit_that_loads_replaces_the_file_and_names_what_changed() {
+        let d = scratch("saved");
+        let path = d.join("config.toml");
+        std::fs::write(&path, "[agent]\nmax_turns = 5\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+        }
+        let out = edit_with(&path, false, typing(vec![GOOD]), |_| panic!("it loads")).unwrap();
+        assert_eq!(
+            out,
+            Edited::Saved {
+                changed: vec!["[agent]".into()]
+            }
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), GOOD);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o640, "the file keeps its own permissions");
+        }
+        assert_eq!(
+            std::fs::read_dir(&d).unwrap().count(),
+            1,
+            "no draft left behind"
+        );
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn an_edit_that_would_not_load_never_reaches_the_file() {
+        let d = scratch("refused");
+        let path = d.join("config.toml");
+        std::fs::write(&path, GOOD).unwrap();
+        // A typo in a table name: `ConfigLayer` refuses an unknown key, which
+        // would stop every command until fixed by hand.
+        let mut errors = Vec::new();
+        let out = edit_with(
+            &path,
+            false,
+            typing(vec!["[agnet]\nmax_turns = 9\n"]),
+            |e| {
+                errors.push(e.to_string());
+                Ok(false)
+            },
+        )
+        .unwrap();
+        let Edited::Abandoned { draft } = out else {
+            panic!("{out:?}")
+        };
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            GOOD,
+            "live file untouched"
+        );
+        assert!(
+            std::fs::read_to_string(&draft).unwrap().contains("agnet"),
+            "edit kept"
+        );
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].contains("agnet"), "{errors:?}");
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn a_refused_edit_reopens_on_the_draft_and_the_fix_lands() {
+        let d = scratch("reopened");
+        let path = d.join("config.toml");
+        std::fs::write(&path, "[agent]\nmax_turns = 5\n").unwrap();
+        let mut seen = Vec::new();
+        let mut opened = 0;
+        let editor = |p: &Path| {
+            opened += 1;
+            // The second opening starts from the first's broken text.
+            seen.push(std::fs::read_to_string(p).unwrap());
+            let text = if opened == 1 { "[agent\n" } else { GOOD };
+            std::fs::write(p, text).unwrap();
+            Ok(())
+        };
+        let out = edit_with(&path, false, editor, |_| Ok(true)).unwrap();
+        assert_eq!(
+            out,
+            Edited::Saved {
+                changed: vec!["[agent]".into()]
+            }
+        );
+        assert_eq!(seen[1], "[agent\n", "reopened on the owner's own edit");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), GOOD);
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn closing_without_a_change_writes_nothing_and_creates_nothing() {
+        let d = scratch("unchanged");
+        let path = d.join("config.toml");
+        let out = edit_with(
+            &path,
+            false,
+            |_: &Path| Ok(()),
+            |_| panic!("nothing to load"),
+        )
+        .unwrap();
+        assert_eq!(out, Edited::Unchanged);
+        assert!(!path.exists(), "an untouched starter is not written");
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 0);
+        // A failed editor that changed nothing is said as a failure.
+        let failed = edit_with(
+            &path,
+            false,
+            |_: &Path| anyhow::bail!("vi exited 1"),
+            |_| Ok(false),
+        );
+        assert!(failed.is_err());
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn a_new_file_starts_from_the_starter() {
+        let d = scratch("new");
+        let path = d.join("config.toml");
+        let mut first = String::new();
+        let out = edit_with(
+            &path,
+            false,
+            |p: &Path| {
+                first = std::fs::read_to_string(p).unwrap();
+                std::fs::write(p, format!("{first}# mine\n")).unwrap();
+                Ok(())
+            },
+            |e| panic!("{e}"),
+        )
+        .unwrap();
+        assert_eq!(first, global_starter());
+        // A comment changes no table, and says so with an empty list.
+        assert_eq!(out, Edited::Saved { changed: vec![] });
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .ends_with("# mine\n"));
+        std::fs::remove_dir_all(&d).ok();
+    }
 
     /// The starter lists every feature with a switch and answers none: each
     /// is a commented line, so `mecha setup` asks about it rather than
