@@ -151,8 +151,8 @@ One type, written by both appraisers, stored in the memory store:
   `neutral`). And the direction is asked for as `advances` or `obstructs`:
   both records already have a word for against (`bad`), and what §3
   measured is that the model never wrote it. The asked words are read as
-  the stored `good` and `bad`, which do not change, so every row already
-  written reads as it did.
+  the stored `good` and `bad`, which do not change: a change to the prompt and
+  not to the format, so every row already written reads as it did.
 - **expectation** — what should be observable next, and its kind: checkable
   by the next result, by the owner's act, or not checkable. Today's
   `prediction` and `expected_act`, with the kind made explicit so the
@@ -198,14 +198,18 @@ effect is more caution.
 
 **It needs a free seat, and says so when there is none.** The condition is
 the one background work already runs under, and never a preset's name:
-`provider::router` reads the served model's slots and offers one seat fewer
-(`seats_for`), so the owner's turn does not queue. That is three seats on
-the production preset, one on Qwen4's two slots, and none to spare on a
-one-slot model. An appraisal takes a seat (`permit`) or does not run: on a
-provider with no seat to spare the in-run appraiser does not arm, the
-lever reports that at start, by name, and the run goes on without it; when
-the seats are held by other background work, that decision point is
-skipped and counted. Nor does it arm on a provider that is not
+`provider::router` reads the served model's slots (`Seen::slots`) and
+offers one seat fewer (`seats_for`), so the owner's turn does not queue:
+three seats on the production preset, one on Qwen4's two slots. That count
+never falls below one, so that nightly work still runs on a one-slot
+model, and so it cannot be the whole test here: an appraisal taking the
+only slot is exactly the queue the 16.7 s measured. The in-run appraiser
+therefore arms only where the served model has at least two slots, read
+the same way, and where the count is not known it does not arm; the lever
+reports either at start, by name, and the run goes on without it. Armed,
+an appraisal takes a seat (`permit`) or does not run: when the seats are
+held by other background work, that decision point is skipped and
+counted. Nor does it arm on a provider that is not
 local, said the same way: the store's appraiser already refuses one, and
 an appraisal reads what the run has read. It never queues ahead of the run's own next request. The
 end-of-run point is the exception, since nothing is waiting behind it.
@@ -253,6 +257,12 @@ to be measured:
    - *A record made after outside content delivers a closed word and a
      pointer, never its prose*: a paraphrase of an injection is the
      injection rearranged.
+   - *The line is registered as the harness's voice*
+     (`agent::is_harness_voice`). A line in a user slot that is not on that
+     closed list is mined as the owner's own words, and in a clean
+     conversation could consolidate into a learned rule, which rides in
+     every later prefix. The closed-word form does not avoid this; the
+     registration does, and it lands in the same change as the line.
 4. **Gating.** An implication of `verify` before a write holds the write.
    Not proposed here; it would be a security-class change and the owner's
    ruling.
