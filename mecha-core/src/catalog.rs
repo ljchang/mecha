@@ -679,6 +679,90 @@ pub const CATALOG: &[Entry] = &[
             resident_mb: 2_100,
         }),
     },
+    // The stock entry's twin, and everything but its first two pins is that
+    // entry's: geometry, preset lines, cache and state figures, the table
+    // read from disk. The weights are unsloth's UD-Q4_K_XL part 1 with
+    // OpenUncensored's refusal edit (their checkpoint at `0b86787a`: 78
+    // residual writers of layers 8 to 33, rank 2) re-encoded onto it by
+    // `scripts/qwen4-uncensor-graft.py`, hosted with its provenance in the
+    // card as the Qwen3.6 graft is. Part 2 is unsloth's file byte for byte
+    // (the sha256 below is the stock entry's), hosted beside it under the
+    // graft's name because llama-server opens a later part by name next to
+    // the first, and a split file's parts share one repository and revision
+    // here. The projector and the draft are unsloth's own pins: the edit
+    // leaves both untouched.
+    //
+    // Measured on the GB10 only, not on a Mac. Refusals on 32 borderline
+    // prompts: 0 with thinking off and 0 with it on, against the stock
+    // file's 19 and 6 (2026-12-06). On b13129 (2026-12-10) against the stock
+    // entry on the same build: needles 32/32 at 60k both, tool calls 16/16
+    // both, the vision check read by both; decode in tok/s for code, prose,
+    // explanation and chat 87, 61, 75, 63 against 89, 62, 72, 63.
+    Entry {
+        id: "qwen4-35b-a3b-uncensored",
+        provider: "qwen4-uncensored",
+        label: "Qwen4-35B-A3B uncensored (OpenUncensored's edit on unsloth's UD-Q4_K_XL), with its vision projector and MTP draft file",
+        note: UNCENSORED_NOTE,
+        pins: &[
+            Pin {
+                repo: "mecha-factory/Qwen4-35B-A3B-Uncensored-GGUF",
+                revision: "23f3a5eb2c01e166031033ba9360a003495a0477",
+                file: HubFile {
+                    path: "Qwen4-35B-A3B-Uncensored-UD-Q4_K_XL-00001-of-00002.gguf",
+                    sha256: "443b6b36dc19f7ea6ab987a6e8760a8bf8d58f572d2d9bd655e753df39ef6ea6",
+                    bytes: 24_719_106_144,
+                },
+                role: Role::Weights,
+            },
+            Pin {
+                repo: "mecha-factory/Qwen4-35B-A3B-Uncensored-GGUF",
+                revision: "23f3a5eb2c01e166031033ba9360a003495a0477",
+                file: HubFile {
+                    path: "Qwen4-35B-A3B-Uncensored-UD-Q4_K_XL-00002-of-00002.gguf",
+                    sha256: "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+                    bytes: 11_520_258_240,
+                },
+                role: Role::Shard,
+            },
+            Pin {
+                repo: "unsloth/Qwen4-35B-A3B-GGUF",
+                revision: "85a51187d937d87d799be9a10fa30732ee31432c",
+                file: HubFile {
+                    path: "mmproj-BF16.gguf",
+                    sha256: "db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e",
+                    bytes: 902_822_144,
+                },
+                role: Role::Projector,
+            },
+            Pin {
+                repo: "unsloth/Qwen4-35B-A3B-GGUF",
+                revision: "252c8a4e6592fd0e6e9a603f0230eb55eddcbe5c",
+                file: HubFile {
+                    path: "MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf",
+                    sha256: "09ee7bbed8eb6e8108c4d5eadbfb34f24e899a74ebae65a6675e7b0d660d7cf6",
+                    bytes: 2_006_805_984,
+                },
+                role: Role::Draft,
+            },
+        ],
+        geometry: Geometry::PerTier(QWEN4_GEOMETRY),
+        lines: &[
+            "image-min-tokens = 1024",
+            "spec-type = draft-mtp",
+            "n-gpu-layers-draft = 999",
+            "spec-draft-n-max = 2",
+            "temp = 1.0",
+            qwen_sampling!(),
+        ],
+        temperature: Some(1.0),
+        kv_kib_per_token: 32,
+        state_mb_per_slot: 70,
+        min_engine_build: Some(12_977),
+        lazy: Some(Lazy {
+            tensor_mb: 10_986,
+            resident_mb: 2_100,
+        }),
+    },
 ];
 
 /// Why the router's engine here cannot load `entry`, or `None`. Asked of the

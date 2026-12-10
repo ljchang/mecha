@@ -175,6 +175,7 @@ Measured on the GB10 only, not on a Mac:
 |---|---|---|---|---|
 | `inkling-2-mini` (2026-11-22) | unsloth's `Mainline_Support` UD-Q4_K_XL + BF16 projector, one revision | 32, 64, 128 | 73728 × 1 at 32, 98304 × 1 at 64, 245760 × 1 at 128 | none |
 | `qwen4-35b-a3b` (2026-12-05) | unsloth's UD-Q4_K_XL in two parts + BF16 projector, one revision; Q8_0 MTP draft at its own (2026-12-07) | 128 | 524288 × 2 (262144 a slot) | MTP, 2 tokens |
+| `qwen4-35b-a3b-uncensored` (2026-12-10) | OpenUncensored's refusal edit re-encoded onto unsloth's UD-Q4_K_XL part 1 (`scripts/qwen4-uncensor-graft.py`), hosted with unsloth's part 2 at `mecha-factory/Qwen4-35B-A3B-Uncensored-GGUF`; unsloth's projector and Q8_0 MTP draft | 128 | 524288 × 2 (262144 a slot) | MTP, 2 tokens |
 
 **Inkling 2 Mini** needs engine b12611 or newer: that is the first release
 with the `inkling2_loop` fix (llama.cpp #32704; without it the output is

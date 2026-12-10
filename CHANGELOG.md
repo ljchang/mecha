@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The catalog offers Qwen4-35B-A3B uncensored** (`mecha model add
+  qwen4-35b-a3b-uncensored`, 128 GB only): unsloth's UD-Q4_K_XL with
+  OpenUncensored's refusal edit, hosted at
+  `mecha-factory/Qwen4-35B-A3B-Uncensored-GGUF` so an install fetches it
+  instead of building it. It refused none of 32 borderline requests where the
+  stock file refused 19, and matched it on needles, tool calls, vision and
+  speed.
+
 ### Changed
 
 - **Qwen4-35B-A3B is served on two slots of 256k** instead of one of 384k, so
