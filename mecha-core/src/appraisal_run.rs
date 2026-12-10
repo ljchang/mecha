@@ -17,6 +17,11 @@
 //!   the nightly appraiser still finds the session unappraised.
 //! - **Local only.** The request is marked local-only, and a handle is not
 //!   made for a provider that is not local.
+//! - **A run that ends in an error has no end-of-run point.** The loop
+//!   tells the end from the outcome it returns, and an error returns none.
+//! - **The trigger for "writes or sends" is the tool's own declaration**
+//!   (`agent::writes_or_sends`), not the class an operator's routing
+//!   resolves it to; it decides when to appraise and nothing else.
 use crate::agent::Taint;
 use crate::appraisal_store::{
     AppraisalStore, DecisionPoint, PointKind, Recorded, SessionEvidence, MAX_JUDGMENTS,
@@ -149,7 +154,10 @@ impl InRunAppraiser {
 
     /// What became of this run's points so far.
     pub fn counts(&self) -> Counts {
-        self.counts.lock().map(|c| c.clone()).unwrap_or_default()
+        self.counts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// A decision point was reached. Returns at once: the appraisal, if a
@@ -167,9 +175,9 @@ impl InRunAppraiser {
         taint: Taint,
         anchor: Option<&GoalRef>,
     ) {
-        let Ok(mut in_flight) = self.in_flight.lock() else {
-            return;
-        };
+        // A poisoned lock still holds the handle: a point is never lost
+        // without a count.
+        let mut in_flight = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
         if in_flight.as_ref().is_some_and(|h| !h.is_finished()) {
             self.count(|c| c.busy += 1);
             return;
@@ -222,8 +230,12 @@ impl InRunAppraiser {
                     Ok(reply) => {
                         let mut draft = crate::distill::legacy_appraisal_draft(reply);
                         draft.goals_asked = asked;
-                        // No owner act is asked for mid-run.
+                        // No owner act is asked for mid-run, and the row
+                        // says the harness withheld the question, not that
+                        // the appraiser left it out: the store then keeps
+                        // no `owner_act` kind that nothing could settle.
                         draft.expected_act = None;
+                        draft.expected_act_withheld = true;
                         store.record_in_run(&evidence, draft, &model, &known, point)
                     }
                     Err(why) => {
@@ -256,16 +268,18 @@ impl InRunAppraiser {
     /// Wait for the appraisal in flight, if any. For a process about to
     /// exit; a server that lives on has no need to.
     pub async fn settle(&self) {
-        let handle = self.in_flight.lock().ok().and_then(|mut h| h.take());
+        let handle = self
+            .in_flight
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
         if let Some(handle) = handle {
             let _ = handle.await;
         }
     }
 
     fn count(&self, f: impl FnOnce(&mut Counts)) {
-        if let Ok(mut counts) = self.counts.lock() {
-            f(&mut counts);
-        }
+        f(&mut self.counts.lock().unwrap_or_else(|e| e.into_inner()));
     }
 }
 

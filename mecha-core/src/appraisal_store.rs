@@ -15,6 +15,11 @@
 //! extended (R25, row 2a-2): a follow-up turn on the episode call's own
 //! conversation (`distill::Distiller::appraise`), run by `mecha distill`.
 //!
+//! (An appraisal made *during* a run is the one exception to the two rules
+//! below, each bounded where it is made: [`AppraisalStore::record_in_run`]
+//! keeps many a session in a ledger of its own, and
+//! [`SessionEvidence::live`] is handed the loop's live taint.)
+//!
 //! **One appraisal per session.** The write door reads the ledger under its
 //! lock and refuses a second record for a session already on it
 //! ([`Recorded::AlreadyOnRecord`]) — the distill ledger and the graph push
@@ -566,8 +571,9 @@ impl SessionEvidence {
     /// appended to are two snapshots: provenance from the first and
     /// referents from the second would stamp clean a record whose packet
     /// holds an untrusted result the first never covered (found on review
-    /// of #308). There is no constructor taking a caller's message list, for
-    /// the same reason there is none taking a caller's taint.
+    /// of #308). No constructor a command can reach takes a caller's message
+    /// list or a caller's taint; [`Self::live`] takes both from the loop,
+    /// in one call, and is private to the crate.
     pub fn read(path: &Path) -> Result<SessionEvidence> {
         Ok(SessionEvidence::read_with_transcript(path)?.1)
     }

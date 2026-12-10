@@ -417,7 +417,12 @@ pub fn forget(roots: &Roots, id: &str, graph: &dyn GraphRedactor) -> Result<Repo
         "appraisals",
         with_lock(&roots.appraisals, || {
             let mut n = 0;
-            for file in ["appraisals.jsonl", "scores.jsonl", "counterfactuals.jsonl"] {
+            for file in [
+                "appraisals.jsonl",
+                "in-run.jsonl",
+                "scores.jsonl",
+                "counterfactuals.jsonl",
+            ] {
                 n += filter_jsonl(&roots.appraisals.join(file), |v| {
                     field_is(v, "session_id", id)
                 })?;

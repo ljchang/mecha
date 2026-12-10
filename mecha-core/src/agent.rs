@@ -3721,6 +3721,8 @@ impl Agent {
                 outcome.turns as usize,
                 &convo.messages,
                 convo.taint,
+                // The anchor as the in-loop points read it, written back to
+                // the conversation just above.
                 convo.goal_anchor.as_ref(),
             );
         }
@@ -25377,9 +25379,9 @@ justification = "this box never sends from an armed conversation"
             .is_empty());
         Ok(())
     }
-    /// The in-run appraiser is told a failed result and the run's end, and
-    /// what it stores carries the taint the conversation holds at that
-    /// point: a page read two calls earlier makes the record untrusted,
+    /// The in-run appraiser is told a write about to run, a failed result
+    /// and the run's end, and what it stores carries the taint the
+    /// conversation holds at that point: a page read two calls earlier makes the record untrusted,
     /// though no checkpoint for this run has been recorded anywhere.
     #[cfg(feature = "memory-prototype")]
     #[tokio::test]
@@ -25398,6 +25400,8 @@ justification = "this box never sends from an armed conversation"
                         "implication": "replan",
                         "assumed": [{"state": "the file still has the old line", "check": "read it"}],
                         "claims": [{"statement": "The edit failed.", "pointer": pointer, "quote": quote}],
+                        "prediction": "The owner will redo it.",
+                        "expectation_kind": "owner_act",
                     })
                     .to_string(),
                 )],
@@ -25405,20 +25409,22 @@ justification = "this box never sends from an armed conversation"
             )
         };
         let appraisals = Arc::new(ScriptedProvider {
+            // One for every point of every sub-case below, so a point that
+            // finds a seat it did not find before never runs the script dry.
             turns: Mutex::new(vec![
-                reply("`old` does not appear in the file", "result:c2"),
-                reply("`old` does not appear in the file", "result:c2"),
+                reply("`old` does not appear in the file", "result:c2");
+                8
             ]),
             seen: Mutex::new(Vec::new()),
         });
-        let appraiser = |capacity: usize| {
+        let appraiser = |capacity: usize, session: &str| {
             Arc::new(
                 InRunAppraiser::new(
                     appraisals.clone(),
                     "scripted-1",
                     AppraisalStore::open(root.join("appraisals")).unwrap(),
                     crate::permit::Permits::new(root.join("permits"), capacity),
-                    "s-larder",
+                    session,
                     Vec::new(),
                     crate::distill::KnownPointers::none(),
                 )
@@ -25451,7 +25457,7 @@ justification = "this box never sends from an armed conversation"
 
         // No seat: every point is passed over and counted, nothing is asked.
         let (agent, _) = agent_with_tools(script(), tools(), PermissionMode::Allow);
-        let none = appraiser(0);
+        let none = appraiser(0, "s-larder");
         let mut cx = agent.context().as_ref().clone();
         cx.appraiser = Some(none.clone());
         let mut convo = Conversation::from(vec![Message::user("tidy the larder notes")]);
@@ -25463,7 +25469,7 @@ justification = "this box never sends from an armed conversation"
 
         // A seat: the first point reached is appraised and stored.
         let (agent, run_provider) = agent_with_tools(script(), tools(), PermissionMode::Allow);
-        let one = appraiser(1);
+        let one = appraiser(1, "s-larder");
         let mut cx = agent.context().as_ref().clone();
         cx.appraiser = Some(one.clone());
         let mut convo = Conversation::from(vec![Message::user("tidy the larder notes")]);
@@ -25483,6 +25489,9 @@ justification = "this box never sends from an armed conversation"
         assert_eq!(row.point.map(|p| p.kind), Some(PointKind::BeforeWrite));
         assert!(row.taint.is_some_and(|t| t.untrusted), "{row:?}");
         assert!(!row.is_clean());
+        // No owner act is asked mid-run, so none settles the prediction.
+        assert!(row.expected_act_withheld);
+        assert_eq!(row.expectation_kind, None);
         // The nightly ledger is untouched: the session is still unappraised.
         let nightly = AppraisalStore::open(root.join("appraisals")).unwrap();
         assert!(nightly.for_owner().unwrap().0.is_empty());
@@ -25493,6 +25502,89 @@ justification = "this box never sends from an armed conversation"
         assert!(asked[0].tools.is_empty());
         assert!(asked[0].messages[0].text().contains("call c2 fs_edit"));
         assert_eq!(run_provider.seen.lock().unwrap().len(), 3);
+        drop(asked);
+
+        // A point is skipped while the run's last appraisal is in flight,
+        // so one run stores one point here. Each of the other two, alone.
+        struct ReadFails;
+        #[async_trait]
+        impl Tool for ReadFails {
+            fn name(&self) -> &str {
+                "fs_read"
+            }
+            fn description(&self) -> &str {
+                "Read a file."
+            }
+            fn input_schema(&self) -> Value {
+                json!({"type": "object"})
+            }
+            fn read_only(&self) -> bool {
+                true
+            }
+            async fn call(&self, _input: Value, _ctx: &ToolCtx) -> Result<ToolOutput> {
+                Ok(ToolOutput::err("no such file"))
+            }
+        }
+        let rows_of = |session: &str| {
+            AppraisalStore::open(root.join("appraisals"))
+                .unwrap()
+                .in_run_for_owner()
+                .unwrap()
+                .0
+                .into_iter()
+                .filter(|r| r.session_id == session)
+                .collect::<Vec<_>>()
+        };
+        // A read that fails: no write comes first, so the failed result is
+        // the point, in a conversation nothing has tainted.
+        let (agent, _) = agent_with_tools(
+            vec![
+                assistant(
+                    vec![Block::ToolUse {
+                        id: "c2".into(),
+                        name: "fs_read".into(),
+                        input: json!({}),
+                    }],
+                    StopReason::ToolUse,
+                ),
+                assistant(vec![Block::text("done")], StopReason::EndTurn),
+            ],
+            vec![Arc::new(ReadFails)],
+            PermissionMode::Allow,
+        );
+        let failed_read = appraiser(1, "s-read");
+        let mut cx = agent.context().as_ref().clone();
+        cx.appraiser = Some(failed_read.clone());
+        let mut convo = Conversation::from(vec![Message::user("read the larder notes")]);
+        agent.run_in(&cx, &mut convo, None).await.unwrap();
+        failed_read.settle().await;
+        let rows = rows_of("s-read");
+        assert_eq!(
+            rows[0].point.map(|p| p.kind),
+            Some(PointKind::ResultNotOk),
+            "{:?}",
+            failed_read.counts()
+        );
+        assert!(rows[0].is_clean(), "{:?}", rows[0]);
+
+        // No call at all: the end of the run is the only point, and it
+        // carries the taint the conversation came in with.
+        let (agent, _) = agent_with_tools(
+            vec![assistant(vec![Block::text("done")], StopReason::EndTurn)],
+            Vec::new(),
+            PermissionMode::Allow,
+        );
+        let ended = appraiser(1, "s-end");
+        let mut cx = agent.context().as_ref().clone();
+        cx.appraiser = Some(ended.clone());
+        let mut convo = Conversation::from(vec![Message::user("say when you are done")]);
+        convo.taint.untrusted = true;
+        agent.run_in(&cx, &mut convo, None).await.unwrap();
+        ended.settle().await;
+        let rows = rows_of("s-end");
+        assert_eq!((rows.len(), ended.counts().busy), (1, 0));
+        assert_eq!(rows[0].point.map(|p| p.kind), Some(PointKind::EndOfRun));
+        assert!(!rows[0].is_clean());
         let _ = std::fs::remove_dir_all(&root);
     }
 }
