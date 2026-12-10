@@ -1,6 +1,6 @@
 # Situated appraisal — design
 
-**Status: designed, and §8 ruled, 2026-12-10. Nothing here is built.** One
+**Status: designed, and §8 ruled, 2026-12-10. §9 says what is built.** One
 measurement round has run (§3); the pull requests it becomes are in §9.
 
 It designs one thing: **an appraisal the harness makes during a run, in
@@ -21,7 +21,7 @@ model under appraisal does not write its own appraisal (§1), a pass with no
 history cannot be steered by what the conversation has read, and on a
 compact event record the cold pass measured 10.4 s, not 20–50 (§3). I3's
 decision points are nearly §5's, and its rule for where the harness's line
-may go is §6's, unchanged.
+may go is §6's, with one gate added on top of it.
 
 ## 1. What "appraisal" means here
 
@@ -162,7 +162,9 @@ the memory store as a record kind of its own (ruling 1):
   harness knows what would settle it and when.
 - **implication** — one of a closed set: `proceed`, `verify`, `ask`,
   `replan`, `keep`. New in the record; `planning::Action` is the nearest
-  existing closed set, and the two should become one.
+  existing closed set, and the two should become one. `Action` has no
+  unknown arm today, so it gains one before they merge, or the merged
+  word stops loading leniently.
 - **interpretation** — the prose. Unchanged.
 
 **Reappraisal** is then an operation on a stored record: keep the claims and
@@ -259,12 +261,14 @@ to be measured:
    - *Never in the prefix, and only where the harness's own voice already
      goes* (wiring I3, found on review of #291): the user slot the boredom
      notice uses, and results the harness itself produces (the `todo`
-     result, the outbox staging result). The rule is over the result and
-     not over a list of tool names: the line is never appended to a result
-     marked `external`, checked where it is appended. `goal_context` shows
-     why: it is the harness's own tool, and in a build with the memory
-     store its answer is marked from outside whenever a recalled record
-     is. A decision point is most often exactly such a result, and harness
+     result, the outbox staging result): a closed list, as in I3. And
+     on top of the list, never appended to a result marked `external`,
+     checked where the line is appended. The check is a second gate and
+     not a replacement for the list, since it holds only as far as every
+     tool that reaches outside has marked its result. `goal_context` is
+     why the check is added and why that tool is off the list: it is the
+     harness's own, and in a build with the memory store its answer is
+     marked from outside whenever a recalled record is. A decision point is most often exactly such a result, and harness
      prose inside third-party content is the mixing the taint model exists
      to keep apart.
    - *A record made after outside content delivers a closed word and a
