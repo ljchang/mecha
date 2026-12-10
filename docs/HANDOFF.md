@@ -22,6 +22,25 @@ maps which document holds what.
 
 ## Where the work is
 
+**Mail attachments (2026-12-10).** `mail_attachment_get` is merged (#969,
+main `6573f9e29`); HISTORY has the entry. A thread lists its attachments by
+number and the tool fetches one; mecha-core, not the mail server, writes it
+into the chat's `attachments/`. **Half deployed:** `mecha-mail` (and the
+other binaries in that crate) were installed from `6573f9e29` on 2026-12-10
+and answer `tools/list` with the tool. `mecha`, `web/dist`, and the
+`mecha-serve` and `mecha slack connect` restarts wait for the next full
+deploy. Until then, the running processes still hold the old mail server.
+Even after a restart, the old `mecha` would show the file as
+`[resource content omitted]` and save nothing, so install `mecha` before
+restarting. Open work:
+- **Not verified in a real chat:** a model fetching an attachment through
+  `mecha serve` and the web chat's Download link. It has been checked end to
+  end against both real accounts, outside the web chat.
+- Two review minors, the owner's to weigh: `mail_attachment_get` is missing
+  from `ITEM_OPS` in `item_ops_declare_the_single_account_and_never_a_configured_one`;
+  and when a provider omits an attachment's size, the 25 MB check runs only
+  after the download (core's own cap still refuses the save).
+
 **Jobs from the web (2026-12-07).** Steps 1 to 4 of
 `ASSISTANT-FOLLOW-THROUGH-DESIGN.md` §Jobs from the web are merged and
 deployed (#937, #938, #940, #944, #945, #950, #951, #952; main `660b698f9`,
