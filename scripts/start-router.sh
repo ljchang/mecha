@@ -417,7 +417,7 @@ else
 fi
 
 # Qwen4-35B-A3B, the catalog's `qwen4-35b-a3b` (catalog.rs has the
-# measurements: 384k on one slot fits the 128 GB tier, MTP at n-max 2 beat 3).
+# measurements: two slots of 256k fit the 128 GB tier, MTP at n-max 2 against 1 and 3).
 # Split in two parts: the preset names the first, and llama-server opens the
 # second beside it, so both parts must sit in one snapshot (`hub_all`). The
 # MTP draft is read from its own pinned revision instead: Qwen re-released the
@@ -457,8 +457,8 @@ qwen4() {
 model = $2
 mmproj = $3
 model-draft = $4
-ctx-size = 393216
-parallel = 1
+ctx-size = 524288
+parallel = 2
 load-mode = mmap
 lazy-mode = on
 image-min-tokens = 1024
