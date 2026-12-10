@@ -425,8 +425,11 @@ chat as §8's GPU guard describes:
 A fault redraw is a Redraw with a fault reason or with no reason; only
 `another` is not one. IL11's variation decides what the new version
 changes, not whether the redraw that asked for it was a fault. The 👍 rate's
-denominator is first renders with a verdict: 👍 / (👍 + 👎 + fault
-redraws). Most dislikes arrive as a Redraw rather than a 👎 tap, and a rate
+denominator counts pictures, not events. Each first render takes one
+verdict, from the owner's first act on it that carries one: liked for a
+👍, disliked for a 👎 or a fault redraw, and no verdict otherwise. The rate
+is liked first renders over first renders with a verdict, so a 👎 followed
+by a Redraw counts once. Most dislikes arrive as a Redraw rather than a 👎 tap, and a rate
 over taps alone would track the owner's willingness to tap rather than the
 pictures. Both are measured over time, and both are
 `None` over an empty window. Redraw replaces Regenerate at step 2, and
@@ -453,21 +456,28 @@ show that, because they grade the loop by its own question.
 - **GPU. Nothing arbitrates ComfyUI between processes today, so step 5
   builds the yield.** A hold (`hold.rs`) covers a router's model, not the
   image server. The only render rule is one picture at a time per
-  conversation (`jobs::DeferredJob::busy`), and ComfyUI runs its queue in
+  conversation (`Jobs::submit`, refusing with `jobs::Busy`), and ComfyUI
+  runs its queue in
   order. A nightly render queued ahead of a chat's picture would delay it by
   a render (30–60 s), and a batch submitted at once by the whole batch. So
   the loop submits one render at a time, **writing before it reads**, the
   handshake `hold.rs` uses: it writes its intent file, then looks for
-  interactive work, and withdraws on finding any. Interactive work is a
-  render queued or running, a router hold held by any run but the loop's
-  own, or a hold released within the quiet window (IL12). The router hold
-  is what an interactive turn writes before it runs: a web chat's
-  `begin_turn` takes `hold::Held`. `runmarker.rs` is not, because no chat
-  turn writes a run marker; only the board, triggers and question resumes
-  do. A surface that takes no hold is found and given one in step 5. **The interactive path, on finding the intent file, waits
+  interactive work, and withdraws on finding any. **The handshake is over
+  renders, not over the chat model**, because renders are what contend. An
+  interactive render writes its own render marker before it submits, in
+  `image_generate`'s path, so it is there on every install. A router hold
+  cannot do this job alone: a run takes one only when the provider is a
+  router (`begin_turn` holds `None` off one), so on an install without the
+  router both hold checks would read as no interactive work. Interactive
+  work is therefore a render marker held by any process but the loop, a
+  render queued or running, or a render marker released within the quiet
+  window (IL12). A router hold, where one exists, is read as well: it says
+  a turn is under way that may be about to draw. `runmarker.rs` is not a
+  signal, because no chat turn writes a run marker; only the board,
+  triggers and question resumes do. **The interactive path, on finding the intent file, waits
   for it to clear before submitting**, as a router switch waits out holds
   (`hold.rs`). The nightly side's check after its write then sees the
-  chat's hold and withdraws. A chat therefore waits at most one render:
+  chat's render marker and withdraws. A chat therefore waits at most one render:
   the one the loop had already submitted when it arrived. In the ordinary
   interleaving it waits only for a check. Separately, mecha's own job
   queue lets up to `MAX_WAITING` pictures wait per conversation
