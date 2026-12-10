@@ -796,7 +796,9 @@ pub struct TextAppraisal {
     /// was asked for — so a rate is formed only over rows where it is not.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub goals_asked: usize,
-    /// Of those, the ones no kept judgment names.
+    /// Of those, the ones no kept judgment gives a direction for: a
+    /// judgment that names the goal with no bearing this build reads
+    /// answers nothing.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub goals_unjudged: usize,
     /// Judgments whose goal did not resolve against the stores that mint
@@ -885,7 +887,15 @@ impl TextAppraisal {
         if draft.judgments.len() > MAX_JUDGMENTS {
             clipped = true;
         }
-        let mut goals_unresolved = draft.unreadable_goals;
+        // Counted over every judgment written, before any is moved or cut:
+        // the reorder below puts an unresolved goal last, where the cap
+        // would otherwise take it uncounted (review of #977).
+        let goals_unresolved = draft.unreadable_goals
+            + draft
+                .judgments
+                .iter()
+                .filter(|j| j.goal.as_ref().is_some_and(|g| known.resolve(g).is_none()))
+                .count();
         // The goals the harness asked about, as the stores hold them — cut
         // at what a record keeps, whatever a producer passed, so the cap
         // below can never turn an answer the appraiser wrote into a goal
@@ -929,13 +939,7 @@ impl TextAppraisal {
                 // applies before a pointer rides on an episode. The model
                 // writes the reference; a token is not a pointer until a
                 // store says so.
-                let goal = j.goal.and_then(|g| {
-                    let resolved = known.resolve(&g);
-                    if resolved.is_none() {
-                        goals_unresolved += 1;
-                    }
-                    resolved
-                });
+                let goal = j.goal.and_then(|g| known.resolve(&g));
                 // Support, deduplicated in the order written and capped at
                 // what can be kept: a repeated index is one claim, not
                 // several, and the cut is flagged like every other bound
@@ -3264,6 +3268,9 @@ mod tests {
         for j in judgments.iter_mut().take(3) {
             j.bearing = Bearing::Unknown;
         }
+        // And a goal no store holds, written last: past the cap, and still
+        // counted as unresolved.
+        judgments.push(judged("m-invented"));
         let d = Draft {
             judgments,
             goals_asked: more.iter().map(|id| GoalRef::Task(id.clone())).collect(),
@@ -3280,6 +3287,7 @@ mod tests {
             .find(|r| r.judgments[0].goal == Some(GoalRef::Task("m-3".into())))
             .unwrap();
         assert_eq!((got.goals_asked, got.goals_unjudged), (MAX_JUDGMENTS, 3));
+        assert_eq!(got.goals_unresolved, 1);
         assert_eq!(got.expectation_kind, None);
         let _ = std::fs::remove_dir_all(&root);
     }
