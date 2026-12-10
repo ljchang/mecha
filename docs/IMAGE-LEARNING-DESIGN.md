@@ -1,8 +1,8 @@
 # Pictures that learn from the owner
 
-**Status: proposal, 2026-12-10. Nothing is built.** Two rulings so far, from
-2026-12-10 (§10: IL1, IL2), and the owner chose to start with pictures (IL3).
-Every other decision in §10 is open.
+**Status: proposal, 2026-12-10. Nothing is built.** The owner ruled IL1–IL8,
+IL10 and IL11 on 2026-12-10, and IL9 in part (on demand; the model is
+recommended, not yet chosen). IL12–IL14 are open (§10).
 
 This document designs how mecha's pictures get better from use. Today they
 get better only when the owner notices a failure, a session studies it,
@@ -123,8 +123,12 @@ have to be learned again in every chat the character appears in.
   | `body`: anatomy, hands, artifacts | image model |
   | `clothes`: wrong clothes | scene, library outfit |
   | `look`: light, style, framing | taste |
+  | `another`: nothing wrong, show me another | none: not a 👎 |
 
-  The set is closed so that a verdict is the owner's act and nothing else.
+  `another` exists because a redraw is not always a complaint (IL10): a
+  Redraw with no fault in it records that, not a verdict against the
+  picture. The set is closed so that a verdict is the owner's act and
+  nothing else.
   A free-text reason would be the owner's words, which is clean but makes
   every consumer parse prose; it is left out of v1.
 
@@ -132,7 +136,7 @@ have to be learned again in every chat the character appears in.
 
 | Act | Reads as | Notes |
 |---|---|---|
-| Regenerate | The version showing lost to the next | Only against the versions the owner was shown, never a render the harness redrew before the owner saw it (`PEOPLE_REDRAWS`) |
+| Redraw (replaces Regenerate, IL10) | The version showing lost to the next, unless the reason was `another` | Only against the versions the owner was shown, never a render the harness redrew before the owner saw it (`PEOPLE_REDRAWS`) |
 | Continue or Edit built on a version | That version was good enough to build on | Edit also says something in it was wrong, and its words say what |
 | Download | Strong positive | |
 | Save to library | Strong positive, and a bank candidate (§6.2) | |
@@ -443,7 +447,9 @@ Each step is useful on its own, and each has a gate before the next.
    `features --probe` must report. Nothing changes behaviour.
    *Gate:* a readout after about three weeks: verdicts per week, the reason
    mix, and whether picks and taps agree.
-2. **Reason-aware Regenerate** (in-chat). Regenerate acts on the reason:
+2. **Redraw with a reason** (in-chat; replaces Regenerate, IL10). Redraw
+   offers the reason chips, skippable, then acts on the reason; with no
+   reason or `another`, it varies one thing deliberately (IL11). Per reason:
    `not_them` draws again without building on the picture shown; `not_asked`
    re-reads the owner's ask through the scene reader; `extra_person` uses the
    doubling study's fixes. **Which action helps is untested.** Since the
@@ -485,36 +491,66 @@ Each step is useful on its own, and each has a gate before the next.
   scope.
 - **IL3. Pictures first. Chosen 2026-12-10.** Persona text turns come later,
   on the same events store.
-- **IL4. Taste scope.** One profile for the owner across all personas and
-  chat, with per-character and per-surface offsets learned only when the
-  data supports them? Or a separate taste per persona? *Proposed:* one
-  profile with offsets.
-- **IL5. Settings tuning.** Measured in §1 as not varying. *Proposed:* not a
-  target until a reason to vary settings per picture exists.
-- **IL6. Who promotes what.** *Proposed:* bank candidates from a clean
-  conversation that pass the identity anchor self-accept behind a
-  measurement gate, with revert; lessons follow the learning store's rules
-  unchanged; a compile or planner change and any LoRA swap always wait for
-  the owner. **The first part asks for a third exception** to "a lane must
-  not promote itself". CLAUDE.md names two, config rumination and learned
-  rules, and calls them the owner's written rulings, not precedents. So this
-  is a new ruling on its own merits, not a consistency argument. The
-  alternative is that every candidate waits for the owner's pick on the
-  contact sheet.
-- **IL7. The bar before the taste model is used,** as held-out agreement
-  with the owner's picks, set before it is measured.
-- **IL8. The contact sheet.** How many pairs a morning, where it appears
-  (a web page; or the morning brief, linked), and whether skipping a day
-  costs anything: an unpicked sheet is a backlog item, and what a given-up
-  one counts as is the question `backlog::Depth::given_up` already answers
-  for the other owner-facing stores.
-- **IL9. The image encoder** behind the taste model: which local model,
-  served where, and what it costs the box. A short research pass first.
-- **IL10. Does 👎 do anything at once?** *Proposed:* it offers a
-  reason-aware Regenerate (step 2) and records; it never redraws unasked.
-- **IL11. May Regenerate vary something deliberately**, one reference or
-  the route, so that a pick becomes a measurement? It sometimes shows a
-  worse version on purpose.
+- **IL4. Taste scope. Ruled 2026-12-10: one profile** for the owner
+  across all personas and chat, with per-character and per-surface offsets
+  learned only when the data supports them.
+- **IL5. Settings. Ruled 2026-12-10: record, don't tune.** Settings are
+  recorded with every verdict (the manifest already holds them, joined by
+  the picture), and they are an input to the taste model, so a later
+  change in settings shows up in what it learns. Nothing tunes them.
+- **IL6. Who promotes what. Ruled 2026-12-10: the owner approves for now,
+  with a switch to make it automatic.** A setting with two values, `ask`
+  (the default) and `auto`, the shape other owner-set modes take (`[slack]
+  default_mode`, the outbox's review policy). In `ask`, every bank candidate
+  waits for the owner on the review pane. In `auto`, a bank candidate from a
+  clean conversation that passes the identity anchor and the measurement
+  gate is accepted, with revert. `auto` is the owner's written opt-in, and
+  that is what the rule "a lane must not promote itself" allows. Lessons
+  follow the learning store's rules unchanged. A compile or planner change
+  and any LoRA swap wait for the owner in either mode.
+- **IL7. The taste model's bar. Ruled 2026-12-10: an owner setting.**
+  Default: agreement of at least 0.70 with the owner's picks, on at least
+  50 pairs from the uniform holdout (§6.1); both numbers configurable.
+  Chance is 0.50, and a person's own repeated pairwise judgements of
+  pictures agree with themselves well short of 1.0, so a bar near 0.70 asks
+  for clearly better than chance without asking for more consistency than
+  the owner has. The first measurements may move the default.
+- **IL8. The contact sheet. Ruled 2026-12-10: a pane in the Review area** of
+  the Tasks tab (`Review.svelte`), beside the other proposal stores, with
+  its `Backlog` field. How many pairs is an owner setting. Default: 8 a
+  morning, 2 of them from the uniform holdout. A personal preference model
+  over a picture embedding typically needs a few hundred comparisons. At 8
+  a day plus the owner's own Redraw picks, that is roughly one to two
+  months; the readout measures it rather than assuming it. An unpicked
+  sheet is a backlog item, and what a given-up one counts as is the
+  question `backlog::Depth::given_up` already answers for the other
+  owner-facing stores.
+- **IL9. The image encoder. Ruled 2026-12-10: on demand,** like the
+  embeddings (:8081) and OCR (:8085) servers: a socket holds the port, the
+  first request starts the model, and it stops when idle. The existing
+  encoder on :8081 embeds text only. **Recommended model, not yet chosen:**
+  a multimodal embedding model llama-server can serve (community GGUFs of
+  Qwen3-VL-Embedding-2B with their vision projector exist). It would run as
+  a third on-demand unit through `llama_units.rs`, and it puts pictures and
+  text in one space, so an ask can be compared with a picture. **Gate before
+  use:** its picture embeddings are compared against the reference
+  implementation's on a fixed set. Jina reported that llama.cpp's vision
+  encoder diverged from the reference on a model built on the same family.
+  **Fallback:** SigLIP 2 in a hash-locked environment, a sidecar unit the
+  way speech to text is installed.
+- **IL10. What 👎 and Redraw do. Ruled 2026-12-10.** 👎 records, and offers
+  the reason chips for the owner to answer or skip. It never redraws.
+  **Regenerate is replaced by Redraw**, which does the same plus the redraw:
+  it records that the version showing lost (unless the reason is
+  `another`), offers the chips, and redraws acting on the reason. One
+  button tells apart "I don't like it", "I want another" and why. A spoken
+  regenerate on a call (`persona::edit::regenerate_line`) records the same
+  verdict without chips.
+- **IL11. Deliberate variation. Ruled 2026-12-10: yes.** A Redraw with no
+  reason, or `another`, varies one thing chosen at random from a small set
+  (a bank reference, the route), and records which. The owner's pick
+  between the versions is then a measurement of that one change. It
+  sometimes shows a worse version on purpose, and the owner accepted that.
 - **IL12. The GPU quiet window:** how long after a chat's last run the
   nightly loop may submit a render (§8).
 - **IL13. The pin budget:** how many bytes of liked pictures
@@ -531,6 +567,6 @@ Each step is useful on its own, and each has a gate before the next.
 - Clips. The same events could cover them later; nothing here is built for
   them.
 - Persona text turns (IL3).
-- Settings tuning (IL5).
+- Tuning settings (IL5): they are recorded, never tuned.
 - Sharing taste or banks between machines.
 - Any picture, LoRA, event, persona word or real verdict in a repository.
