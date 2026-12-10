@@ -27,7 +27,9 @@
 //!   leaving any picture another chat's line still names.
 //! - **Development runs are hidden by default** ([`Event::owner_use`]): the
 //!   line carries its chat's [`SessionKind`] from the moment it is written,
-//!   because a mark added later cannot label lines already on file.
+//!   because a mark added later cannot label lines already on file. Their
+//!   lines pin nothing ([`Event::pins`]): a smoke test against the real
+//!   store must not spend the owner's budget, which nothing evicts.
 
 use crate::session::{Session, SessionKind};
 use anyhow::{bail, Context, Result};
@@ -210,7 +212,17 @@ pub enum Reason {
 }
 
 impl Reason {
-    /// Every chip, in the order a card shows them.
+    /// The chips a 👎 offers: the faults, never `another`.
+    pub const FAULTS: [Reason; 6] = [
+        Reason::NotAsked,
+        Reason::NotThem,
+        Reason::ExtraPerson,
+        Reason::Body,
+        Reason::Clothes,
+        Reason::Look,
+    ];
+
+    /// The chips a Redraw offers: the faults, then `another`.
     pub const ALL: [Reason; 7] = [
         Reason::NotAsked,
         Reason::NotThem,
@@ -281,6 +293,14 @@ impl Event {
             Kind::Redraw => self.reason != Some(Reason::Another),
             _ => true,
         }
+    }
+
+    /// Whether the line pinned its pictures when written: a verdict, in the
+    /// owner's own use. A development run's verdicts are kept as lines and
+    /// never as bytes, so a smoke test against the real store
+    /// (`MECHA_SESSION_KIND=test`) cannot spend the owner's pin budget.
+    pub fn pins(&self) -> bool {
+        self.carries_verdict() && self.owner_use()
     }
 
     /// Every picture the line names: the verdicted one, then the losers.
@@ -522,7 +542,10 @@ impl Store {
             bail!("not recorded: {why}");
         }
         self.locked(|| {
-            if event.carries_verdict() {
+            // A development run's verdict is recorded and pins nothing: its
+            // bytes would spend the owner's budget, which nothing evicts, and
+            // every reader hides its line by default anyway.
+            if event.pins() {
                 let blobs = self.blobs();
                 create_private_dir(&self.dir)?;
                 create_private_dir(&blobs)?;
@@ -595,7 +618,7 @@ impl Store {
         let blobs = self.blobs();
         let mut refused = BTreeSet::new();
         let mut verdicted = BTreeSet::new();
-        for e in read.events.iter().filter(|e| e.carries_verdict()) {
+        for e in read.events.iter().filter(|e| e.pins()) {
             for sha in e.pictures() {
                 if e.refused.iter().any(|r| r == sha) {
                     refused.insert(sha.to_string());
@@ -642,9 +665,10 @@ impl Store {
             let mut named = BTreeSet::new();
             let mut lines = 0;
             for line in text.lines().filter(|l| !l.trim().is_empty()) {
-                let about = match serde_json::from_str::<Event>(line) {
-                    Ok(e) => is_about(&e, chat),
-                    Err(_) => line.contains(id),
+                let parsed = serde_json::from_str::<Event>(line).ok();
+                let about = match &parsed {
+                    Some(e) => is_about(e, chat),
+                    None => line.contains(id),
                 };
                 if about {
                     lines += 1;
@@ -652,19 +676,19 @@ impl Store {
                 }
                 // What a kept line still needs pinned: its verdicted pictures,
                 // less any its budget refused (those were never its bytes). A
-                // known kind that is no verdict (a Redraw for `another`)
-                // pinned nothing, so it keeps nothing. A line this build
+                // known kind that pinned nothing (a Redraw for `another`, a
+                // development run's line) keeps nothing. A line this build
                 // cannot read, or a kind it does not know, keeps every sha it
                 // mentions: a newer build's line may have pinned them.
-                match serde_json::from_str::<Event>(line) {
-                    Ok(e) if e.kind == Kind::Unknown => named.extend(shas_in(line)),
-                    Ok(e) if !e.carries_verdict() => {}
-                    Ok(e) => named.extend(
+                match &parsed {
+                    Some(e) if e.kind == Kind::Unknown => named.extend(shas_in(line)),
+                    Some(e) if !e.pins() => {}
+                    Some(e) => named.extend(
                         e.pictures()
                             .filter(|sha| !e.refused.iter().any(|r| r == sha))
                             .map(str::to_string),
                     ),
-                    Err(_) => named.extend(shas_in(line)),
+                    None => named.extend(shas_in(line)),
                 }
                 kept.push_str(line);
                 kept.push('\n');
@@ -1110,6 +1134,30 @@ mod tests {
         assert!(pinned(&store.blobs(), &sha_of(b"liked by a too"))
             .unwrap()
             .is_some());
+        std::fs::remove_dir_all(&h).ok();
+    }
+
+    /// A smoke test against the real store records its line and pins
+    /// nothing, so the owner's next verdict still fits the budget, and the
+    /// doctor never counts a test's picture as the owner's trouble.
+    #[test]
+    fn a_development_run_spends_none_of_the_owners_budget() {
+        let h = home();
+        let store = Store::in_home(&h);
+        let test = Kept::assistant(&session("ct", Some(SessionKind::Test)));
+        let owner = Kept::assistant(&session("co", Some(SessionKind::Web)));
+        let t = picture(&h, "t.png", &[4u8; 10]);
+        let o = picture(&h, "o.png", &[5u8; 10]);
+        let e = store
+            .record_within(&test, &act(Kind::Down, None, &t), 15, Utc::now())
+            .unwrap();
+        assert!(e.refused.is_empty() && pinned(&store.blobs(), &e.sha).unwrap().is_none());
+        let e = store
+            .record_within(&owner, &act(Kind::Up, None, &o), 15, Utc::now())
+            .unwrap();
+        assert!(e.refused.is_empty(), "the test spent nothing");
+        let s = store.standing().unwrap();
+        assert_eq!((s.lines, s.refused, s.missing), (2, 0, 0));
         std::fs::remove_dir_all(&h).ok();
     }
 
