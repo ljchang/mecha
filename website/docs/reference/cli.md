@@ -2530,8 +2530,9 @@ mecha config edit                 # $EDITOR on a copy; kept only if it loads
 mecha config show | grep -A4 '\[sandbox\]'
 ```
 
-A running `mecha serve` keeps the configuration it started with, so restart it
-for an edit to apply there; every command reads the file when it starts.
+A running `mecha serve` sees a feature switched on or off at once, and most
+other settings only when restarted; `mecha features` says when it lags the
+file. Every command reads the file when it starts.
 
 See the [configuration reference](/docs/reference/configuration) for every key.
 

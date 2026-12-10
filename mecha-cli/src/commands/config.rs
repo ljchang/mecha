@@ -96,10 +96,13 @@ pub async fn execute(_global: &GlobalOpts, args: Args) -> Result<()> {
                     if !changed.is_empty() {
                         println!("changed: {}", changed.join(", "));
                     }
-                    // `mecha serve` and the other services read the file when
-                    // they start; a command run now reads it now.
+                    // `mecha serve` reads which features are on at each check
+                    // and most else when it starts; `mecha features` names a
+                    // switch it has not caught up with. A command run now
+                    // reads the file now.
                     println!(
-                        "a running `mecha serve` keeps what it started with until it is restarted"
+                        "a running `mecha serve` sees feature switches at once and most other \
+                         settings when restarted; `mecha features` says when it lags"
                     );
                 }
                 Edited::Abandoned { draft } => {
@@ -250,10 +253,15 @@ fn write_private(path: &Path, text: &str) -> Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
-    options
+    let written = options
         .open(path)
-        .and_then(|mut f| f.write_all(text.as_bytes()))
-        .with_context(|| format!("writing {}", path.display()))
+        .and_then(|mut f| f.write_all(text.as_bytes()));
+    if written.is_err() {
+        // Made here, so taken back: a half-written draft under a random
+        // name is one nobody would ever be shown.
+        std::fs::remove_file(path).ok();
+    }
+    written.with_context(|| format!("writing {}", path.display()))
 }
 
 /// Rename the draft over the file, with the file's own permissions if it
@@ -264,7 +272,15 @@ fn replace_keeping_mode(path: &Path, draft: &Path) -> Result<()> {
         std::fs::set_permissions(draft, meta.permissions())
             .with_context(|| format!("setting permissions on {}", draft.display()))?;
     }
-    std::fs::rename(draft, path).with_context(|| format!("replacing {}", path.display()))
+    // A failure names the draft: it holds the owner's edit, under a name
+    // they were never shown.
+    std::fs::rename(draft, path).with_context(|| {
+        format!(
+            "replacing {} — your edit is kept at {}",
+            path.display(),
+            draft.display()
+        )
+    })
 }
 
 /// What a new global config holds — `config init`'s file and what `mecha
@@ -714,6 +730,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(first, global_starter());
+        // A new file takes the draft's mode: the global config can hold keys.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
         // A comment changes no table, and says so with an empty list.
         assert_eq!(out, Edited::Saved { changed: vec![] });
         assert!(std::fs::read_to_string(&path)
