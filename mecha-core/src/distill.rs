@@ -650,7 +650,7 @@ pub fn parse_appraisal_reply(
     crate::interpretation::parse_reply(text).map(legacy_appraisal_draft)
 }
 
-fn legacy_appraisal_draft(
+pub(crate) fn legacy_appraisal_draft(
     reply: crate::interpretation::ReplyDraft,
 ) -> crate::appraisal_store::Draft {
     use crate::appraisal_store::{Claim, Draft, Pointer};

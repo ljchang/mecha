@@ -473,6 +473,12 @@ pub struct RunContext {
     /// keyed by what the call returned ([`ResultRecall`]). `None` everywhere
     /// but a run that asked for it.
     pub recall_on_result: Option<ResultRecall>,
+    /// The appraiser that runs during this run, when its starter made one
+    /// (`appraisal_run`): the loop tells it each decision point and never
+    /// waits on it. `None` everywhere but a run that asked for it, and
+    /// never inherited by a subagent, whose points are its parent's turn.
+    #[cfg(feature = "memory-prototype")]
+    pub appraiser: Option<Arc<crate::appraisal_run::InRunAppraiser>>,
     /// After a turn in which a call worked, fold the lines the run's hosts
     /// hold for that moment into the message carrying the results, one
     /// block a host ([`SuccessCue`]). Empty everywhere but a run that asked
@@ -1120,6 +1126,8 @@ impl RunContext {
             close_with: None,
             recall_on_error: None,
             recall_on_result: None,
+            #[cfg(feature = "memory-prototype")]
+            appraiser: None,
             cue_on_success: Vec::new(),
         }
     }
@@ -1334,6 +1342,20 @@ impl RunContext {
             Err(poisoned) => poisoned.into_inner(),
         };
         queue.drain(..).filter(|s| !s.trim().is_empty()).collect()
+    }
+}
+
+/// Whether a call to this tool writes or sends, for the appraiser's
+/// decision point: its declared effect is more than a read, or, where it
+/// declares none, it does not say it is read-only. A fetch reaches outside
+/// and is still a read here; the interlock's send axis is a different
+/// question and this answers nothing for it.
+#[cfg(feature = "memory-prototype")]
+fn writes_or_sends(tool: &dyn crate::tool::Tool) -> bool {
+    use crate::tool::effect::Effect;
+    match tool.effect() {
+        Some(effect) => !matches!(effect, Effect::Read | Effect::ReadThatRecords),
+        None => !tool.read_only(),
     }
 }
 
@@ -3690,6 +3712,20 @@ impl Agent {
             convo.grants = cx.tools.grants.live();
         }
         let mut outcome = ran?;
+        // The end of the run: the last decision point, under the taint the
+        // run left on the conversation.
+        #[cfg(feature = "memory-prototype")]
+        if let Some(appraiser) = &cx.appraiser {
+            appraiser.at(
+                crate::appraisal_store::PointKind::EndOfRun,
+                outcome.turns as usize,
+                &convo.messages,
+                convo.taint,
+                // The anchor as the in-loop points read it, written back to
+                // the conversation just above.
+                convo.goal_anchor.as_ref(),
+            );
+        }
         outcome.duration_secs = Some(started.elapsed().as_secs_f64());
         outcome.context_overflows = context_overflows;
         outcome.resume_cache = convo
@@ -3771,6 +3807,8 @@ impl Agent {
 
         let mut usage = Usage::default();
         let mut turns = 0;
+        #[cfg(feature = "memory-prototype")]
+        let mut owner_spoke = false;
         // Run-local, not inferred from history: compaction may remove the block.
         let mut budget_notice_sent = false;
         let mut completion_report = CompletionReport::default();
@@ -3928,6 +3966,36 @@ impl Agent {
                     reader.said_more(&queued);
                 }
                 fold_steer(messages, queued);
+                #[cfg(feature = "memory-prototype")]
+                {
+                    owner_spoke = true;
+                }
+            }
+            // An owner turn after the conversation's first is a decision
+            // point (SITUATED-APPRAISAL-DESIGN §5): a steer just folded, or
+            // a run that opens on a conversation the owner has spoken in
+            // before.
+            #[cfg(feature = "memory-prototype")]
+            if let Some(appraiser) = &cx.appraiser {
+                let opened_on_a_later_turn = turns == 0
+                    && messages
+                        .iter()
+                        .filter(|m| m.role == Role::User && !owner_text(m).trim().is_empty())
+                        .nth(1)
+                        .is_some();
+                if std::mem::take(&mut owner_spoke) || opened_on_a_later_turn {
+                    appraiser.at(
+                        crate::appraisal_store::PointKind::OwnerTurn,
+                        turns as usize,
+                        messages,
+                        taint,
+                        cx.tools
+                            .goal_track
+                            .as_ref()
+                            .and_then(|t| t.anchor())
+                            .as_ref(),
+                    );
+                }
             }
 
             // Is this iteration going to stop before it does any more work?
@@ -4777,6 +4845,29 @@ impl Agent {
                     // twice in one expression pays that twice on every
                     // tool-calling turn.
                     let transcript_bytes = self.wire_bytes(messages, &self.request_notes(cx));
+                    // Before a call that writes or sends: a decision point.
+                    // Told, never waited on; the calls go ahead.
+                    #[cfg(feature = "memory-prototype")]
+                    if let Some(appraiser) = &cx.appraiser {
+                        let writes = response.message.tool_uses().iter().any(|(_, name, _)| {
+                            self.registry
+                                .get(name)
+                                .is_some_and(|tool| writes_or_sends(tool.as_ref()))
+                        });
+                        if writes {
+                            appraiser.at(
+                                crate::appraisal_store::PointKind::BeforeWrite,
+                                turns as usize,
+                                messages,
+                                taint,
+                                cx.tools
+                                    .goal_track
+                                    .as_ref()
+                                    .and_then(|t| t.anchor())
+                                    .as_ref(),
+                            );
+                        }
+                    }
                     // Where this turn's traces begin: the guard's refusal
                     // streak skips the calls the harness refused.
                     let traced = trace.len();
@@ -5234,6 +5325,30 @@ impl Agent {
                     crate::planning::validate_plan_results(
                         messages.last().expect("just appended result"),
                     )?;
+                    // A result that is an error or empty: a decision point,
+                    // under the taint the result itself just left.
+                    #[cfg(feature = "memory-prototype")]
+                    if let Some(appraiser) = &cx.appraiser {
+                        let not_ok = messages.last().is_some_and(|m| {
+                            m.content.iter().any(|b| {
+                                matches!(b, Block::ToolResult { content, is_error, .. }
+                                    if *is_error || content.trim().is_empty())
+                            })
+                        });
+                        if not_ok {
+                            appraiser.at(
+                                crate::appraisal_store::PointKind::ResultNotOk,
+                                turns as usize,
+                                messages,
+                                taint,
+                                cx.tools
+                                    .goal_track
+                                    .as_ref()
+                                    .and_then(|t| t.anchor())
+                                    .as_ref(),
+                            );
+                        }
+                    }
                     // The next request closes the run (§5.5): on a repeat
                     // call in every chat, or right after the picture is
                     // queued where the run is set to end then.
@@ -25263,5 +25378,214 @@ justification = "this box never sends from an armed conversation"
             .items_in(&crate::tool::todo::PlanKey::of(&f.ctx))
             .is_empty());
         Ok(())
+    }
+    /// The in-run appraiser is told a write about to run, a failed result
+    /// and the run's end, and what it stores carries the taint the
+    /// conversation holds at that point: a page read two calls earlier makes the record untrusted,
+    /// though no checkpoint for this run has been recorded anywhere.
+    #[cfg(feature = "memory-prototype")]
+    #[tokio::test]
+    async fn the_loop_tells_the_appraiser_each_point_under_the_live_taint() {
+        use crate::appraisal_run::InRunAppraiser;
+        use crate::appraisal_store::{AppraisalStore, PointKind};
+        let root = std::env::temp_dir().join(format!(
+            "mecha-in-run-appraisal-{}",
+            crate::session::Session::new_id()
+        ));
+        let reply = |quote: &str, pointer: &str| {
+            assistant(
+                vec![Block::text(
+                    json!({
+                        "interpretation": "The edit did not land.",
+                        "implication": "replan",
+                        "assumed": [{"state": "the file still has the old line", "check": "read it"}],
+                        "claims": [{"statement": "The edit failed.", "pointer": pointer, "quote": quote}],
+                        "prediction": "The owner will redo it.",
+                        "expectation_kind": "owner_act",
+                    })
+                    .to_string(),
+                )],
+                StopReason::EndTurn,
+            )
+        };
+        let appraisals = Arc::new(ScriptedProvider {
+            // One for every point of every sub-case below, so a point that
+            // finds a seat it did not find before never runs the script dry.
+            turns: Mutex::new(vec![
+                reply("`old` does not appear in the file", "result:c2");
+                8
+            ]),
+            seen: Mutex::new(Vec::new()),
+        });
+        let appraiser = |capacity: usize, session: &str| {
+            Arc::new(
+                InRunAppraiser::new(
+                    appraisals.clone(),
+                    "scripted-1",
+                    AppraisalStore::open(root.join("appraisals")).unwrap(),
+                    crate::permit::Permits::new(root.join("permits"), capacity),
+                    session,
+                    Vec::new(),
+                    crate::distill::KnownPointers::none(),
+                )
+                .unwrap(),
+            )
+        };
+        let script = || {
+            vec![
+                assistant(
+                    vec![Block::ToolUse {
+                        id: "c1".into(),
+                        name: "fetch_page".into(),
+                        input: json!({}),
+                    }],
+                    StopReason::ToolUse,
+                ),
+                assistant(
+                    vec![Block::ToolUse {
+                        id: "c2".into(),
+                        name: "fs_edit".into(),
+                        input: json!({}),
+                    }],
+                    StopReason::ToolUse,
+                ),
+                assistant(vec![Block::text("done")], StopReason::EndTurn),
+            ]
+        };
+        let tools =
+            || -> Vec<Arc<dyn Tool>> { vec![Arc::new(UntrustedTool), Arc::new(FailingTool)] };
+
+        // No seat: every point is passed over and counted, nothing is asked.
+        let (agent, _) = agent_with_tools(script(), tools(), PermissionMode::Allow);
+        let none = appraiser(0, "s-larder");
+        let mut cx = agent.context().as_ref().clone();
+        cx.appraiser = Some(none.clone());
+        let mut convo = Conversation::from(vec![Message::user("tidy the larder notes")]);
+        agent.run_in(&cx, &mut convo, None).await.unwrap();
+        none.settle().await;
+        // Before the write, the failed result, the end.
+        assert_eq!(none.counts().no_seat, 3, "{:?}", none.counts());
+        assert!(appraisals.seen.lock().unwrap().is_empty());
+
+        // A seat: the first point reached is appraised and stored.
+        let (agent, run_provider) = agent_with_tools(script(), tools(), PermissionMode::Allow);
+        let one = appraiser(1, "s-larder");
+        let mut cx = agent.context().as_ref().clone();
+        cx.appraiser = Some(one.clone());
+        let mut convo = Conversation::from(vec![Message::user("tidy the larder notes")]);
+        agent.run_in(&cx, &mut convo, None).await.unwrap();
+        one.settle().await;
+        let counts = one.counts();
+        let written: usize = counts.written.values().sum();
+        assert_eq!(written + counts.busy, 3, "{counts:?}");
+        assert!(written >= 1 && counts.failed == 0 && counts.malformed.is_empty());
+        let (rows, skipped) = AppraisalStore::open(root.join("appraisals"))
+            .unwrap()
+            .in_run_for_owner()
+            .unwrap();
+        assert_eq!((rows.len(), skipped), (written, 0));
+        let row = &rows[0];
+        assert_eq!(row.session_id, "s-larder");
+        assert_eq!(row.point.map(|p| p.kind), Some(PointKind::BeforeWrite));
+        assert!(row.taint.is_some_and(|t| t.untrusted), "{row:?}");
+        assert!(!row.is_clean());
+        // No owner act is asked mid-run, so none settles the prediction.
+        assert!(row.expected_act_withheld);
+        assert_eq!(row.expectation_kind, None);
+        // The nightly ledger is untouched: the session is still unappraised.
+        let nightly = AppraisalStore::open(root.join("appraisals")).unwrap();
+        assert!(nightly.for_owner().unwrap().0.is_empty());
+        assert_eq!(nightly.on_record("s-larder").unwrap(), None);
+        // The pass saw the events and no tools, and the run's own requests
+        // were not changed by it.
+        {
+            let asked = appraisals.seen.lock().unwrap();
+            assert!(asked[0].tools.is_empty());
+            assert!(asked[0].messages[0].text().contains("call c2 fs_edit"));
+        }
+        assert_eq!(run_provider.seen.lock().unwrap().len(), 3);
+
+        // A point is skipped while the run's last appraisal is in flight,
+        // so one run stores one point here. Each of the other two, alone.
+        struct ReadFails;
+        #[async_trait]
+        impl Tool for ReadFails {
+            fn name(&self) -> &str {
+                "fs_read"
+            }
+            fn description(&self) -> &str {
+                "Read a file."
+            }
+            fn input_schema(&self) -> Value {
+                json!({"type": "object"})
+            }
+            fn read_only(&self) -> bool {
+                true
+            }
+            async fn call(&self, _input: Value, _ctx: &ToolCtx) -> Result<ToolOutput> {
+                Ok(ToolOutput::err("no such file"))
+            }
+        }
+        let rows_of = |session: &str| {
+            AppraisalStore::open(root.join("appraisals"))
+                .unwrap()
+                .in_run_for_owner()
+                .unwrap()
+                .0
+                .into_iter()
+                .filter(|r| r.session_id == session)
+                .collect::<Vec<_>>()
+        };
+        // A read that fails: no write comes first, so the failed result is
+        // the point, in a conversation nothing has tainted.
+        let (agent, _) = agent_with_tools(
+            vec![
+                assistant(
+                    vec![Block::ToolUse {
+                        id: "c2".into(),
+                        name: "fs_read".into(),
+                        input: json!({}),
+                    }],
+                    StopReason::ToolUse,
+                ),
+                assistant(vec![Block::text("done")], StopReason::EndTurn),
+            ],
+            vec![Arc::new(ReadFails)],
+            PermissionMode::Allow,
+        );
+        let failed_read = appraiser(1, "s-read");
+        let mut cx = agent.context().as_ref().clone();
+        cx.appraiser = Some(failed_read.clone());
+        let mut convo = Conversation::from(vec![Message::user("read the larder notes")]);
+        agent.run_in(&cx, &mut convo, None).await.unwrap();
+        failed_read.settle().await;
+        let rows = rows_of("s-read");
+        assert_eq!(
+            rows[0].point.map(|p| p.kind),
+            Some(PointKind::ResultNotOk),
+            "{:?}",
+            failed_read.counts()
+        );
+        assert!(rows[0].is_clean(), "{:?}", rows[0]);
+
+        // No call at all: the end of the run is the only point, and it
+        // carries the taint the conversation came in with.
+        let (agent, _) = agent_with_tools(
+            vec![assistant(vec![Block::text("done")], StopReason::EndTurn)],
+            Vec::new(),
+            PermissionMode::Allow,
+        );
+        let ended = appraiser(1, "s-end");
+        let mut cx = agent.context().as_ref().clone();
+        cx.appraiser = Some(ended.clone());
+        let mut convo = Conversation::from(vec![Message::user("say when you are done")]);
+        convo.taint.untrusted = true;
+        agent.run_in(&cx, &mut convo, None).await.unwrap();
+        ended.settle().await;
+        let rows = rows_of("s-end");
+        assert_eq!((rows.len(), ended.counts().busy), (1, 0));
+        assert_eq!(rows[0].point.map(|p| p.kind), Some(PointKind::EndOfRun));
+        assert!(!rows[0].is_clean());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -15,6 +15,11 @@
 //! extended (R25, row 2a-2): a follow-up turn on the episode call's own
 //! conversation (`distill::Distiller::appraise`), run by `mecha distill`.
 //!
+//! (An appraisal made *during* a run is the one exception to the two rules
+//! below, each bounded where it is made: [`AppraisalStore::record_in_run`]
+//! keeps many a session in a ledger of its own, and
+//! [`SessionEvidence::live`] is handed the loop's live taint.)
+//!
 //! **One appraisal per session.** The write door reads the ledger under its
 //! lock and refuses a second record for a session already on it
 //! ([`Recorded::AlreadyOnRecord`]) — the distill ledger and the graph push
@@ -346,6 +351,39 @@ impl Implication {
     }
 }
 
+/// Where in a run an appraisal was made (SITUATED-APPRAISAL-DESIGN §5).
+/// Computable from the run's own trace, never chosen by a model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PointKind {
+    /// A tool result that was an error or empty.
+    ResultNotOk,
+    /// An owner turn after the conversation's first.
+    OwnerTurn,
+    /// Before a call that writes or sends.
+    BeforeWrite,
+    /// The end of the run.
+    EndOfRun,
+    /// A word a newer build wrote.
+    #[serde(other)]
+    Unknown,
+}
+
+/// The decision point a record made during a run was made at. Absent on a
+/// record made after the session ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DecisionPoint {
+    pub kind: PointKind,
+    /// The run's turn count when it was made, from 0.
+    #[serde(default)]
+    pub turn: usize,
+    /// How many messages the conversation held. A `turn:<n>` pointer on
+    /// this record indexes that list as it stood, which is the transcript's
+    /// only until a compaction rewrites it.
+    #[serde(default)]
+    pub messages: usize,
+}
+
 /// What would settle the record's prediction, so a harness knows when it
 /// can be judged and from what.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -397,6 +435,12 @@ where
         serde_json::Value::String(_) => serde_json::from_value(v).ok(),
         _ => None,
     })
+}
+
+/// A decision point this build can read as one, or nothing: a point of a
+/// shape a later build wrote costs the row its point and never the row.
+fn de_point<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<DecisionPoint>, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).ok())
 }
 
 /// Something the run treated as true without having checked, and the check
@@ -527,8 +571,9 @@ impl SessionEvidence {
     /// appended to are two snapshots: provenance from the first and
     /// referents from the second would stamp clean a record whose packet
     /// holds an untrusted result the first never covered (found on review
-    /// of #308). There is no constructor taking a caller's message list, for
-    /// the same reason there is none taking a caller's taint.
+    /// of #308). No constructor a command can reach takes a caller's message
+    /// list or a caller's taint; [`Self::live`] takes both from the loop,
+    /// in one call, and is private to the crate.
     pub fn read(path: &Path) -> Result<SessionEvidence> {
         Ok(SessionEvidence::read_with_transcript(path)?.1)
     }
@@ -598,6 +643,33 @@ impl SessionEvidence {
             packet: packet(ever, programs),
             ended_at: None,
             touched_tasks: touched_tasks(ever),
+        }
+    }
+
+    /// The evidence of a run in flight, for an appraisal made at a decision
+    /// point (SITUATED-APPRAISAL-DESIGN §5). The taint is the live
+    /// conversation's, handed in, because the recorded timeline has no
+    /// checkpoint yet for the turn in flight and would answer with the turn
+    /// before it: clean, when the result that is the decision point has
+    /// just made the conversation untrusted. Reachable only from the loop's
+    /// own appraiser, and its record goes to the in-run ledger
+    /// ([`AppraisalStore::record_in_run`]), never the nightly one.
+    #[cfg(feature = "memory-prototype")]
+    pub(crate) fn live(
+        session_id: &str,
+        messages: &[Message],
+        taint: Taint,
+        anchor: Option<GoalRef>,
+    ) -> SessionEvidence {
+        SessionEvidence {
+            session_id: session_id.to_string(),
+            taint: Some(taint),
+            origin: classify_origin(Some(taint)),
+            anchor,
+            situation: None,
+            packet: packet(messages, &[]),
+            ended_at: None,
+            touched_tasks: touched_tasks(messages),
         }
     }
 
@@ -801,6 +873,14 @@ pub struct TextAppraisal {
     /// answers nothing.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub goals_unjudged: usize,
+    /// The decision point a record made during a run was made at; absent
+    /// on the nightly record. One this build cannot read is absent.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "de_point"
+    )]
+    pub point: Option<DecisionPoint>,
     /// Judgments whose goal did not resolve against the stores that mint
     /// goal pointers (`distill::KnownPointers`) — or was no pointer at all —
     /// and so carry no goal. The judgment is kept; the reference is not.
@@ -1047,6 +1127,7 @@ impl TextAppraisal {
                 .filter(|i| *i != Implication::Unknown && !draft.backfilled),
             goals_asked: asked.len(),
             goals_unjudged,
+            point: None,
             goals_unresolved,
             clipped,
             session_ended_at: evidence.ended_at,
@@ -1488,6 +1569,61 @@ impl AppraisalStore {
         self.root.join("appraisals.jsonl")
     }
 
+    /// Records made during a run, apart from the nightly ledger: a session
+    /// has many, and a row here must not make the nightly appraiser find
+    /// its session already on record.
+    fn in_run_ledger(&self) -> PathBuf {
+        self.root.join("in-run.jsonl")
+    }
+
+    /// The write door for an appraisal made at a decision point: grounded
+    /// and sealed exactly as [`Self::record`] does, stamped with the point,
+    /// and appended to the in-run ledger. No one-a-session rule. Read by
+    /// [`Self::in_run_for_owner`] and by nothing else.
+    #[cfg(feature = "memory-prototype")]
+    pub(crate) fn record_in_run(
+        &self,
+        evidence: &SessionEvidence,
+        draft: Draft,
+        model: &str,
+        known: &crate::distill::KnownPointers,
+        point: DecisionPoint,
+    ) -> Result<Recorded> {
+        let Some(mut record) = TextAppraisal::seal(evidence, draft, model, known) else {
+            return Ok(Recorded::Empty);
+        };
+        record.point = Some(point);
+        use std::io::Write;
+        let _lock = self.lock()?;
+        let path = self.in_run_ledger();
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .with_context(|| format!("opening {}", path.display()))?;
+        let mut line = serde_json::to_string(&record)?;
+        line.push('\n');
+        file.write_all(line.as_bytes())
+            .with_context(|| format!("writing {}", path.display()))?;
+        file.sync_data()
+            .with_context(|| format!("syncing {}", path.display()))?;
+        Ok(Recorded::Written {
+            clean: record.is_clean(),
+            id: record.id.clone(),
+            grounding: record.grounding.clone(),
+            row: Box::new(record),
+        })
+    }
+
+    /// Every record made during a run, oldest first, and how many lines
+    /// were skipped: **for the owner's surfaces only**, clean or not.
+    pub fn in_run_for_owner(&self) -> Result<(Vec<TextAppraisal>, usize)> {
+        let withdrawn = self.withdrawn()?;
+        let (mut rows, skipped) = Self::rows_of(&self.in_run_ledger())?;
+        rows.retain(|r| !withdrawn.contains(&r.session_id));
+        Ok((rows, skipped))
+    }
+
     fn lock(&self) -> Result<StoreLock> {
         use std::os::unix::io::AsRawFd;
         let file = std::fs::OpenOptions::new()
@@ -1605,8 +1741,11 @@ impl AppraisalStore {
     /// already appraised?" asks, so a withdrawn session is never appraised
     /// a second time.
     fn all_rows(&self) -> Result<(Vec<TextAppraisal>, usize)> {
-        let path = self.ledger();
-        let text = match std::fs::read_to_string(&path) {
+        Self::rows_of(&self.ledger())
+    }
+
+    fn rows_of(path: &Path) -> Result<(Vec<TextAppraisal>, usize)> {
+        let text = match std::fs::read_to_string(path) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((Vec::new(), 0)),
             Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),

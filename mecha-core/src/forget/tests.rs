@@ -302,6 +302,10 @@ fn seeded(home: &Path) -> Roots {
     write(&a.join("appraisals.jsonl"), &format!(
         "{{\"session_id\":\"{GONE}\",\"interpretation\":\"{CANARY}\"}}\n{{\"session_id\":\"{KEPT}\"}}\n"
     ));
+    // Records made during the run, a session-keyed ledger of their own.
+    write(&a.join("in-run.jsonl"), &format!(
+        "{{\"session_id\":\"{GONE}\",\"interpretation\":\"{CANARY}\"}}\n{{\"session_id\":\"{KEPT}\"}}\n"
+    ));
     write(
         &a.join("scores.jsonl"),
         &format!("{{\"session_id\":\"{GONE}\"}}\n{{\"session_id\":\"{KEPT}\"}}\n"),
@@ -432,6 +436,7 @@ fn forgetting_leaves_no_trace_in_any_store_and_touches_nothing_else() {
         ("learning/logs/nightly.log", "reflect: 2 session(s)"),
         ("learning/harness/candidates/c1.json", KEPT),
         ("appraisals/appraisals.jsonl", KEPT),
+        ("appraisals/in-run.jsonl", KEPT),
         ("appraisals/scores.jsonl", KEPT),
         ("comparisons/comparisons.jsonl", "c-c"),
         ("closures/closures.jsonl", KEPT),

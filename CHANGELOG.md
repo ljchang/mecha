@@ -94,6 +94,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The loop can tell an appraiser its decision points**
+  (`memory-prototype` builds): an owner turn after the first, a call that
+  writes or sends, a failed or empty result, and the run's end. The
+  appraiser asks a quarantined pass what the moment means for the run's
+  goals and stores the answer under the conversation's taint at that
+  point, in `~/.mecha/appraisals/in-run.jsonl`. No command installs one
+  yet, so nothing changes in a run
+  (`docs/SITUATED-APPRAISAL-DESIGN.md` §9, row 3).
 - **A session's appraisal is also kept in the memory store**
   (`memory-prototype` builds, and only where the home has a store):
   `mecha distill` writes each appraisal there after the file, and
