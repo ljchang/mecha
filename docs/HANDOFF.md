@@ -2520,8 +2520,9 @@ binary is absent |
 ## Environment as left
 
 **2026-12-10 deploys:** two on the GB10. At 04:47Z `mecha` was installed
-from `0115e4785` (#969 to #972) with `memory-prototype`, the four services
-and `mecha-serve` restarted, and `web/dist` republished; at 13:13Z the same
+from `0115e4785` (#969 to #972) with `memory-prototype`, `mecha-slack`,
+`mecha-triggers`, `mecha-drain`, `mecha-voice-worker` and `mecha-serve`
+restarted, and `web/dist` republished; at 13:13Z the same
 from `d56a5acaf` (#973), with `mecha-mail`. The router has run engine b13129
 since 00:25Z and Qwen4 on two slots of 262,144 since 03:05Z; the config's
 `context_window` for both Qwen4 providers is 262144 to match. The router
