@@ -139,7 +139,11 @@ preset has always served four; Qwen4 served one until 2026-12-10.
 One type, written by both appraisers, stored in the memory store:
 
 - **claims** — what happened, each resting on a referent the harness can
-  dereference, with a quote. Goal-free. Unchanged from today's.
+  dereference, with a quote. Goal-free. Unchanged in meaning; the two
+  records name a referent differently today (`result:`/`turn:` pointers in
+  the file, a source id with its revision in the store), and which the one
+  record uses, and how a session pointer is grounded as a store source, is
+  pull request 2's to decide.
 - **assumed** — states the run is treating as true without having checked,
   each with the check that would settle it. New. This is the field the
   hand-worked episodes kept finding missing: each had an unverified
@@ -216,9 +220,17 @@ end-of-run point is the exception, since nothing is waiting behind it.
 
 **It inherits the conversation's taint.** A record made from a run that has
 read outside content is stored as untrusted, as `TextAppraisal` already is,
-and the clean read never returns it. The taint is read by the store off
-the session's recorded timeline at the appraisal point, as it is today;
-no caller hands one in, the in-run appraiser included. The memory store's record carries no
+and the clean read never returns it. Where that taint comes from differs
+by appraiser, and getting it wrong fails open. The nightly appraiser runs
+after the session's last taint checkpoint, so the store reads the recorded
+timeline and no caller hands one in. During a run there is no checkpoint
+yet for the turn in flight (one is appended after the run returns), so the
+timeline would answer with the previous turn's, which can say clean when
+the tool result that is the decision point has just made the conversation
+untrusted. The in-run appraiser therefore takes the live conversation's
+taint (`convo.taint`) at the decision point, through a constructor of its
+own that the nightly path cannot reach, and a record with no taint to
+read is untrusted. The memory store's record carries no
 origin today, and its retrieval answers untrusted for everything: safe, and
 it means no appraisal there can be told clean. So the record's origin and
 taint are stored with it in the new home (pull request 2), and until a
@@ -239,8 +251,8 @@ to be measured:
    stores the verdict. This is the verification half: an appraisal that
    keeps being wrong about a situation is itself evidence.
 3. **Delivered.** The implication and the unchecked assumptions reach the
-   main model as the harness's line and never as a quoted appraisal. Three
-   constraints, each already held by the mechanism that exists:
+   main model as the harness's line and never as a quoted appraisal. Four
+   constraints, the first three already held by the mechanism that exists:
    - *Only into the conversation it was made in.* That conversation already
      carries the taint the record was made under. A record reaching a
      different run goes through `AppraisalStore::clean`, the only door a
