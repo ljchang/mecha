@@ -170,8 +170,10 @@ listed below.
   take a liked picture.
 - **Provenance.** The owner's verdict is clean, because it is the owner's
   act. The thing verdicted carries its scene's origin. Text that came from a
-  scene (§6.3) is taken only where every field is clean, the rule
-  `retain_function` applies to code. A picture from a session with
+  scene (§6.3) is taken only where every field of the scene is clean and the
+  session's `Origin`, classified from its recorded taint, is clean. That is
+  the gate `mecha learn` already applies to reflections (`learning.rs`): there
+  is no knob, and unknown classifies untrusted. A picture from a session with
   untrusted content can still be verdicted and can train the taste model,
   but its words never become a recipe, a lesson or a caption.
 - **Incognito.** Nothing is recorded (IL1).
@@ -209,13 +211,14 @@ every comparison. It is a reward model without the RL.
 
 ### 6.2 The reference bank (looks)
 
-Today a character has one portrait and at most one reference of each
-`Face` and `FullBody` kind, up to four `Detail` and three `View`
-(`RefKind::limit`). The bank keeps **many candidates** per character, each
-tagged with what it shows: face angle, framing, lighting, outfit. The
-compiler **chooses** the ones that best fit the scene, within the same
-limits: a profile face for a profile shot, the outfit's view when that
-outfit is named.
+Today a character has one portrait, at most one `Face` and one `FullBody`
+reference, and up to four `Detail` (`RefKind::limit`). A `View` belongs to an
+outfit or a location entry, never to a character (`RefKind::allowed_on`). The
+bank keeps **many candidates** per character, each tagged with what it shows:
+face angle, framing, lighting, outfit. The compiler **chooses** the ones that
+best fit the scene, within the same limits: a profile face for a profile
+shot. When an outfit is named, the outfit entry's own views apply, and an
+outfit's bank is a later extension of the same mechanism.
 
 - **Anchored to the portrait, never to the bank.** A candidate enters only
   if `face_id` scores it as the same person as the **owner-set portrait**,
@@ -281,13 +284,15 @@ LoRA with `lora-kit`.
 
 ## 7. The nightly loop and the contact sheet
 
-While the box is idle, inside the nightlies' window and under a hold, so
-it never competes with a chat for the GPU:
+While the box is idle, inside the nightlies' window, and yielding to any
+chat as §8's GPU guard describes:
 
 1. **Choose what to redo:** yesterday's 👎 pictures, and the unrated
    pictures the taste model is least sure of, bounded by a time budget.
 2. **Redo each with candidate fixes,** one change per arm: other bank
-   references, a scene rewritten for the reason chip, another route, a
+   references, a scene rewritten for the reason chip by a quarantined pass
+   (`quarantine.rs`: no tools, no history), as the scene reader already is,
+   another route, a
    candidate LoRA, a candidate compile. The arms and seeds are written in a
    manifest **before** the run, as `experiment.rs` requires.
 3. **Score** with the calibrated judges and the taste model.
@@ -320,8 +325,18 @@ show that, because they grade the loop by its own question.
   not a success.
 - **Promotion.** No lane promotes itself (§3, IL6).
 - **Provenance and privacy.** §5.
-- **GPU.** The loop runs under a hold and yields to any chat. It never
-  starts a server the owner did not configure.
+- **GPU. Nothing arbitrates ComfyUI between processes today, so step 5
+  builds the yield.** A hold (`hold.rs`) covers a router's model, not the
+  image server. The only render rule is one picture at a time per
+  conversation (`jobs::DeferredJob::busy`), and ComfyUI runs its queue in
+  order. A nightly render queued ahead of a chat's picture would delay it by
+  a render (30–60 s), and a batch submitted at once by the whole batch. So
+  the loop submits one render at a time. Before each, it checks that no
+  interactive render is queued or running and that no run is in flight
+  (`runmarker.rs`) or was within a quiet window (IL12). When one appears, it
+  stops at the next render boundary. It holds the router's model only for
+  the passes that use it (a scene rewrite, a judge's vision question). It
+  never starts a server the owner did not configure.
 - **Unknown is never clean.** A judge that could not run is a missing
   score, not a pass. An unreadable events file is a `doctor` finding, not an
   empty history.
@@ -332,22 +347,34 @@ Each step is useful on its own, and each has a gate before the next.
 
 1. **Signals.** Taps and reason chips on picture cards; implicit acts and
    version picks recorded; `events.jsonl`; forget reaches it; liked bytes
-   pinned; a `doctor` finding for an unreadable store. Nothing changes
-   behaviour.
+   pinned; a `doctor` finding for an unreadable store. The subsystem enters
+   the feature registry as its own feature, off by default (`ARCHITECTURE.md`
+   §Features → *Adding a feature*): it adds web cards on two surfaces, a
+   store, a nightly job and, from step 4, an encoder sidecar whose cost
+   `features --probe` must report. Nothing changes behaviour.
    *Gate:* a readout after about three weeks: verdicts per week, the reason
    mix, and whether picks and taps agree.
-2. **Reason-aware Regenerate** (in-chat, immediate). Regenerate acts on the
-   reason: `not_them` starts fresh from the portrait instead of building on
-   an edit chain (the 10-05 study: identity drift came from edit chains, and
-   a face-crop anchor raised identity 0.62 → 0.81); `not_asked` re-reads the owner's ask
-   through the scene reader; `extra_person` uses the doubling study's fixes.
-   It ships with step 1, because it needs no store.
+2. **Reason-aware Regenerate** (in-chat). Regenerate acts on the reason:
+   `not_them` draws again without building on the picture shown; `not_asked`
+   re-reads the owner's ask through the scene reader; `extra_person` uses the
+   doubling study's fixes. **Which action helps is untested.** Since the
+   10-07 redesign every render already carries its cast's crops, and the
+   10-05 drift study found that a masked redraw with a face crop did not move
+   identity (`IMAGE-SCENE-DESIGN.md` §7). So each action is measured first,
+   on replays of pictures the owner marked with that reason, against a plain
+   Regenerate at the same seeds: `face_id` for `not_them`, the replay judges'
+   clauses for `not_asked`, the people count for `extra_person`. An action
+   that does not beat a plain Regenerate is not shipped. It needs no store,
+   so it ships as soon as step 1 has collected marked pictures to measure on.
 3. **Judge calibration.** The replay judges run over verdicted pictures, and
    their agreement with the owner is measured. This decides which judges can
    gate.
 4. **Taste model and reference bank,** with bank candidates waiting for the
-   owner at first.
-5. **Nightly loop and contact sheet.**
+   owner at first. Candidates waiting are a queue on the owner, so they get a
+   field on `Backlog` (`backlog.rs`), which makes them visible to `mecha
+   review` and the goal system.
+5. **Nightly loop and contact sheet,** with the GPU yield of §8. An unpicked
+   contact sheet is a `Backlog` field too.
 6. **Scene-writing:** recipes measured on persona replays, lessons through
    the learning store, compile candidates through `diagnose`.
 7. **LoRA compiling,** once banks are big enough.
@@ -368,15 +395,22 @@ Each step is useful on its own, and each has a gate before the next.
 - **IL5. Settings tuning.** Measured in §1 as not varying. *Proposed:* not a
   target until a reason to vary settings per picture exists.
 - **IL6. Who promotes what.** *Proposed:* bank candidates from a clean
-  conversation that pass the identity anchor self-accept behind the
-  measurement gate, with revert, as learned rules do; lessons follow the
-  learning store's rules unchanged; a compile or planner change and any
-  LoRA swap always wait for the owner.
+  conversation that pass the identity anchor self-accept behind a
+  measurement gate, with revert; lessons follow the learning store's rules
+  unchanged; a compile or planner change and any LoRA swap always wait for
+  the owner. **The first part asks for a third exception** to "a lane must
+  not promote itself". CLAUDE.md names two, config rumination and learned
+  rules, and calls them the owner's written rulings, not precedents. So this
+  is a new ruling on its own merits, not a consistency argument. The
+  alternative is that every candidate waits for the owner's pick on the
+  contact sheet.
 - **IL7. The bar before the taste model is used,** as held-out agreement
   with the owner's picks, set before it is measured.
 - **IL8. The contact sheet.** How many pairs a morning, where it appears
   (a web page; or the morning brief, linked), and whether skipping a day
-  costs anything.
+  costs anything: an unpicked sheet is a backlog item, and what a given-up
+  one counts as is the question `backlog::Depth::given_up` already answers
+  for the other owner-facing stores.
 - **IL9. The image encoder** behind the taste model: which local model,
   served where, and what it costs the box. A short research pass first.
 - **IL10. Does 👎 do anything at once?** *Proposed:* it offers a
@@ -384,6 +418,8 @@ Each step is useful on its own, and each has a gate before the next.
 - **IL11. May Regenerate vary something deliberately**, one reference or
   the route, so that a pick becomes a measurement? It sometimes shows a
   worse version on purpose.
+- **IL12. The GPU quiet window:** how long after a chat's last run the
+  nightly loop may submit a render (§8).
 
 ## 11. Out of scope
 
