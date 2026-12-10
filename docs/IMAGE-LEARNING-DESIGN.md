@@ -30,7 +30,7 @@ and the loop that reads them; the judges, stores and records are mostly here.
 | Regenerate's versions on one card, ‹k/n› | the persona and chat pages | Within-scene comparisons with the content held constant (§4.2) |
 | Versioned judges over a render: people, one yes/no per scene clause, identity by `face_id`, attribute bleed | `persona::replay_judge` | Automatic scoring of a render; calibrated against the owner's verdicts first (§6.1) |
 | A post-render count that redraws a picture with too many people | `imagegen.rs`, `PEOPLE_REDRAWS` (#874) | The precedent for a bounded automatic check that redraws before the owner sees anything |
-| Typed library references with an `origin` (`Face`, `FullBody`, `Detail`, `View`) | `imagelib::Reference`, `RefKind` | The base of the reference bank (§6.2) |
+| Typed library references (kinds `Face`, `FullBody`, `Detail`, `View`), each recording who attached it | `imagelib::Reference`, `RefKind`, `Reference::origin` | The base of the reference bank (§6.2) |
 | Content-addressed picture blobs | `imagelib/blobs/` | Where a liked picture's bytes are kept |
 | Verdicts read off the owner's own acts, never asked for | `attempts.rs` | The rule §4 follows |
 | Learned rules with provenance, scope, a measurement gate and retirement | `learning.rs`, `situation.rs` | Where lessons from fixes go (§6.3) |
@@ -73,8 +73,9 @@ in a different place over a different reach:
 | Light, style or framing the owner does not like | References, style entries, LoRAs | The owner's taste, with a per-persona offset if the data supports one |
 | Several drawn and the worse one shown | Which candidate is shown | Every picture |
 
-The second row decides where most of the learning lives. The 10-27 ruling
-puts looks in the library and personality in the persona. Feedback about a
+The second row decides where most of the learning lives. One home per
+attribute puts looks in the library and personality in the persona
+(`PERSONA-LIFE-DESIGN.md` §6.5). Feedback about a
 face therefore belongs to the **library character**. Kept per chat, it would
 have to be learned again in every chat the character appears in.
 
@@ -136,13 +137,14 @@ have to be learned again in every chat the character appears in.
 
 ## 5. Storage
 
-Four shapes of data, four stores. Three of them exist.
+Five kinds of data. Two get a new home under `~/.mecha/imagelearn/`; three go in stores that exist.
 
 | Data | Shape | Format | Where |
 |---|---|---|---|
-| **Events**: taps, reasons, implicit acts, version picks, contact-sheet picks | Append-only; joined later by picture sha | JSONL | New: `~/.mecha/imagelearn/events.jsonl` |
+| **Events**: taps, reasons, implicit acts, version picks, contact-sheet picks; and the pinned bytes of liked pictures | Append-only; joined later by picture sha | JSONL; pinned bytes content-addressed | New: `~/.mecha/imagelearn/events.jsonl` and `~/.mecha/imagelearn/blobs/` |
 | **Derived state**: taste model, embedding cache, per-character and per-route statistics | Rebuildable from events and pictures; never the source of truth | SQLite for caches; model files in a versioned directory behind a `current` link, as `engine.rs` keeps engines | New: `~/.mecha/imagelearn/derived/` |
-| **Curated assets**: reference banks, LoRAs | What later renders actually use; the owner can view and edit them | TOML entry plus blobs | The image library (`imagelib/characters/<name>/`), `loras.toml` |
+| **Reference banks** | What later renders actually use; the owner can view and edit them | TOML entry plus blobs | The image library, `imagelib/characters/<name>/` (exists) |
+| **LoRAs** | Owner files, registered | The registry's TOML plus the files | `~/.mecha/loras.toml` (exists; LORA-DESIGN L2) |
 | **Text lessons**: rules from fixes | Text that reaches a model | The learning store's records | `learning/` (exists) |
 
 An event record carries: the picture's sha256; the chat id and `surface`
@@ -166,8 +168,17 @@ listed below.
   `forget::forget` can find it. Derived state is rebuilt without it. A
   forgotten chat's picture leaves the bank and every training set.
 - **Retention.** A 👍, a download or a pick copies the picture's bytes
-  into `imagelib/blobs/` by content address, so no retention setting can
-  take a liked picture.
+  into the store's own `imagelearn/blobs/` by content address, so no work
+  retention setting can take a liked picture. **Not into `imagelib/blobs/`**:
+  the library deletes a blob that no `.toml` under its root names
+  (`blob_referenced`, `forget_blob`), and an events line is not one. A
+  picture both liked and attached as a reference would lose its only copy
+  when the reference was replaced. When a bank candidate is promoted, the
+  library takes its own copy through its own path. **The pin is bounded**:
+  a byte budget the owner sets (IL13); at the budget, new pins are refused
+  and `doctor` reports it, never an oldest-first eviction of what the owner
+  liked. (The review of #383 found a propose cycle depositing up to 25 MB a
+  cycle in the mecha home, from a path that needed no approval.) Forget reaches the pins by chat id, as it reaches events.
 - **Provenance.** The owner's verdict is clean, because it is the owner's
   act. The thing verdicted carries its scene's origin. Text that came from a
   scene (§6.3) is taken only where every field of the scene is clean and the
@@ -217,7 +228,10 @@ outfit or a location entry, never to a character (`RefKind::allowed_on`). The
 bank keeps **many candidates** per character, each tagged with what it shows:
 face angle, framing, lighting, outfit. The compiler **chooses** the ones that
 best fit the scene, within the same limits: a profile face for a profile
-shot. When an outfit is named, the outfit entry's own views apply, and an
+shot. The bank is its own list beside `references`, and the choice is made
+before the limit applies. Kept as more entries in `references`, it would
+not work: `Entry::sendable_references` takes the first in stored order up to
+`RefKind::limit` and keeps the rest shown, never sent. When an outfit is named, the outfit entry's own views apply, and an
 outfit's bank is a later extension of the same mechanism.
 
 - **Anchored to the portrait, never to the bank.** A candidate enters only
@@ -262,7 +276,8 @@ outfit's bank is a later extension of the same mechanism.
 ### 6.4 LoRAs (looks made permanent)
 
 When a character's bank is large and varied enough, it is compiled into a
-LoRA with `lora-kit`.
+LoRA. The trainer is open at step 7; the one measured on this box is
+ai-toolkit (`IMAGE-COMPILER-RESEARCH.md` E6).
 
 - **Captions come free.** Every picture has a scene record that says what
   it shows. The caption is compiled from it without the reference pointer,
@@ -294,7 +309,14 @@ chat as §8's GPU guard describes:
    (`quarantine.rs`: no tools, no history), as the scene reader already is,
    another route, a
    candidate LoRA, a candidate compile. The arms and seeds are written in a
-   manifest **before** the run, as `experiment.rs` requires.
+   manifest **before** the run, as `experiment.rs` requires. **Arms render
+   into a trial home, never into a live chat.** A landing render writes the
+   chat's and the persona's current scene through `SceneSlot::land`, which
+   the next restage or camera move builds on. A nightly arm landing there
+   would make the owner's next edit apply to a picture they never approved.
+   The trial home is kept apart like `~/.mecha/research/`, out of the
+   real-use readouts. A contact-sheet pick records a verdict and may admit a
+   bank candidate. It never rewrites a chat's current scene.
 3. **Score** with the calibrated judges and the taste model.
 4. **Render the probe set** under any candidate that would change every
    picture (a compile, a LoRA), so a fix for one picture cannot quietly
@@ -305,8 +327,7 @@ chat as §8's GPU guard describes:
    fixes, admit bank candidates, gate any LoRA swap, and are the taste
    model's most valuable data.
 
-**How we know it works.** Two measures are fixed before step 4 of the build
-order: the 👍 rate on first renders in real use, and regenerations per kept
+**How we know it works.** Two measures are fixed before §9's step 4: the 👍 rate on first renders in real use, and regenerations per kept
 picture, both over time and both `None` over an empty window. The loop
 improves pictures only if those move. Picks on its own contact sheet cannot
 show that, because they grade the loop by its own question.
@@ -420,6 +441,8 @@ Each step is useful on its own, and each has a gate before the next.
   worse version on purpose.
 - **IL12. The GPU quiet window:** how long after a chat's last run the
   nightly loop may submit a render (§8).
+- **IL13. The pin budget:** how many bytes of liked pictures
+  `imagelearn/blobs/` may hold (§5).
 
 ## 11. Out of scope
 
