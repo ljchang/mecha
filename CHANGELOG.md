@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Qwen4-35B-A3B is served on two slots of 256k** instead of one of 384k, so
   a background run, or a second chat, no longer waits for the reply in
   flight. Measured on the GB10: a short request arriving mid-reply finished
-  in 8-11 s against 16.7 s, the reply beside it decoded 15-30% slower while
+  in 8-11 s against 16.7 s, the reply beside it decoded 15-32% slower while
   both ran, and a reply alone was as fast as before. An existing install
   must set `context_window = 262144` on its Qwen4 provider entries before the
   router restarts: the compaction threshold derives from it.

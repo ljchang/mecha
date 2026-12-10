@@ -148,7 +148,7 @@ const INKLING_GEOMETRY: &[TierGeometry] = &[
 /// the GB10 (b13129, 2026-12-10), a private server at 98,304 a slot: a short
 /// request arriving three seconds into a 900-token reply finished in 8-11 s
 /// against 16.7 s on one slot, where it queued; the reply it ran beside
-/// decoded 15-30% slower while both generated (61-78 tok/s against 90), two
+/// decoded 15-32% slower while both generated (61-78 tok/s against 90), two
 /// streams together made about 25% more tokens a second, and a stream alone
 /// was as fast as on one slot (85 tok/s both ways). The window allocated does
 /// not move speed, so the arms ran smaller than this row; the cache cost
