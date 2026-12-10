@@ -3,7 +3,7 @@
 //! `inbox` or intermediate path cannot redirect an operation through a symlink.
 
 use crate::tool::ToolCtx;
-use std::ffi::{CString, OsStr};
+use std::ffi::{CStr, CString, OsStr};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
@@ -48,6 +48,37 @@ fn open_at(parent: &File, name: &OsStr, flags: i32) -> io::Result<File> {
     Ok(unsafe { File::from_raw_fd(fd) })
 }
 
+/// A filename from somewhere else, tamed to one path component: the final
+/// segment of whatever was said, characters outside `[A-Za-z0-9._-]`
+/// replaced, length capped, and never dot-leading (a name like `.bashrc` —
+/// or `..` — must not survive as itself). `fallback` when nothing is left.
+/// Sanitized rather than refused because the common case is a camera roll's
+/// `IMG_0231 (1).jpg` or a mail attachment's `Quote (final).pdf`, and a door
+/// that bounces the normal case teaches people to rename files for their own
+/// harness. One function for every door that names a file from outside: the
+/// web upload and an MCP server's saved file.
+pub fn tame_filename(name: &str, fallback: &str) -> String {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or("");
+    let mut tamed: String = base
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(120)
+        .collect();
+    while tamed.starts_with('.') {
+        tamed.remove(0);
+    }
+    if tamed.is_empty() {
+        tamed = fallback.into();
+    }
+    tamed
+}
+
 impl WorkspaceFiles {
     pub fn open(workspace: &Path) -> io::Result<Self> {
         let root = workspace.canonicalize()?;
@@ -61,9 +92,22 @@ impl WorkspaceFiles {
     /// Atomically reserve a free inbox filename. Existing files, including
     /// dangling symlinks, are collisions; they are never opened or overwritten.
     pub fn upload(&self, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
+        self.save_new(c"inbox", name, bytes)
+    }
+
+    /// Write `bytes` as a *new* file in the workspace's `folder` (one
+    /// component, made 0700 if absent), and return its workspace-relative
+    /// path. The name is reserved by the kernel (`O_CREAT | O_EXCL`), so an
+    /// existing file — a dangling symlink included — is a collision that
+    /// gets a numbered sibling, never an overwrite; and every step opens
+    /// relative to a held descriptor with `O_NOFOLLOW`, so a `folder`
+    /// replaced by a symlink cannot redirect the write out of the jail.
+    pub fn save_new(&self, folder: &CStr, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
         component(OsStr::new(name))?;
-        // SAFETY: live directory fd and a static NUL-terminated component.
-        if unsafe { libc::mkdirat(self.directory.as_raw_fd(), c"inbox".as_ptr(), 0o700) } < 0 {
+        let folder_name = OsStr::from_bytes(folder.to_bytes());
+        component(folder_name)?;
+        // SAFETY: live directory fd and a NUL-terminated component.
+        if unsafe { libc::mkdirat(self.directory.as_raw_fd(), folder.as_ptr(), 0o700) } < 0 {
             let e = io::Error::last_os_error();
             if e.kind() != io::ErrorKind::AlreadyExists {
                 return Err(e);
@@ -71,7 +115,7 @@ impl WorkspaceFiles {
         }
         let inbox = open_at(
             &self.directory,
-            OsStr::new("inbox"),
+            folder_name,
             libc::O_RDONLY | libc::O_DIRECTORY,
         )?;
         // A bounded collision search prevents a populated directory wedging
@@ -92,7 +136,7 @@ impl WorkspaceFiles {
             ) {
                 Ok(mut file) => {
                     file.write_all(bytes)?;
-                    return Ok(Path::new("inbox").join(candidate));
+                    return Ok(Path::new(folder_name).join(candidate));
                 }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(e) => return Err(e),
@@ -171,6 +215,40 @@ mod tests {
             assert!(files.upload(invalid, b"x").is_err());
         }
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_saved_file_is_new_in_its_folder_and_never_follows_a_planted_link() {
+        let root = std::env::temp_dir().join(format!("mecha-save-{}", uuid::Uuid::new_v4()));
+        let outside = std::env::temp_dir().join(format!("mecha-save-out-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&outside).unwrap();
+        let files = WorkspaceFiles::open(&root).unwrap();
+        let first = files.save_new(c"attachments", "quote.pdf", b"one").unwrap();
+        let second = files.save_new(c"attachments", "quote.pdf", b"two").unwrap();
+        assert_eq!(first, Path::new("attachments/quote.pdf"));
+        assert_eq!(second, Path::new("attachments/quote-2.pdf"));
+        assert_eq!(std::fs::read(root.join(&first)).unwrap(), b"one");
+        // A folder swapped for a link out of the jail is refused, not followed.
+        std::fs::remove_dir_all(root.join("attachments")).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("attachments")).unwrap();
+        assert!(files.save_new(c"attachments", "quote.pdf", b"x").is_err());
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+        for folder in [c"..", c"a/b", c""] {
+            assert!(files.save_new(folder, "f", b"x").is_err());
+        }
+        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_dir_all(outside).unwrap();
+    }
+
+    #[test]
+    fn a_name_from_outside_is_one_tame_component() {
+        assert_eq!(tame_filename("Quote (final).pdf", "x"), "Quote__final_.pdf");
+        assert_eq!(tame_filename("../../.bashrc", "x"), "bashrc");
+        assert_eq!(tame_filename("C:\\evil\\run.exe", "x"), "run.exe");
+        assert_eq!(tame_filename("..", "attachment"), "attachment");
+        assert_eq!(tame_filename("", "attachment"), "attachment");
+        assert_eq!(tame_filename(&"a".repeat(500), "x").len(), 120);
     }
 
     #[test]

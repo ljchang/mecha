@@ -55,6 +55,8 @@ pub enum Effect {
     /// Writes only inside the run's own jailed workspace. Only a built-in can
     /// honestly say this: an MCP server writes where it was spawned, not in a
     /// run's workspace, so `Config::validate` refuses it in `[[mcp]] effects`.
+    /// mecha's first-party table may say it of a tool whose file the
+    /// *harness* writes (`mcp::saved_files`) — the declaration is the switch.
     Workspace,
     /// Writes to one of mecha's own stores, or to the owner: a mailbox, a
     /// proposal queue, a question for a person.
@@ -282,6 +284,11 @@ pub fn first_party(server: FirstParty, tool: &str) -> Option<Effect> {
             | "calendar_list_events"
             | "calendar_freebusy",
         ) => Read,
+        // Fetches an attachment, which the harness saves as a new file in
+        // the run's workspace (`mcp::saved_files`): the one first-party tool
+        // whose file is written here rather than where the server runs, and
+        // the declaration is what turns that on.
+        (FirstParty::Mail, "mail_attachment_get") => Workspace,
         (
             FirstParty::Mail,
             "mail_send"
@@ -574,6 +581,9 @@ mod tests {
         for write in ["calendar_hold", "mail_triage", "mail_send"] {
             assert_eq!(mail(write), Some(Effect::Irreversible), "{write}");
         }
+        // The harness saves its file into the run's workspace; nothing else
+        // a mail server offers is declared that.
+        assert_eq!(mail("mail_attachment_get"), Some(Effect::Workspace));
         assert_eq!(
             first_party(FirstParty::Docs, "docs_read"),
             Some(Effect::Read)

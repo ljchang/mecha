@@ -18,6 +18,7 @@
     maskName,
     uploadRegionReferences,
   } from './image-edit.js';
+  import { attachmentOf, attachmentName } from './attachment.js';
   import { pictureOf, redrawable, clipOf, stillOut, waitingPictures, repeatedPictures, downloadPicture, pictureVersions, shownVersion, makingText, repeatedClips, jobStarts } from './picture.js';
   import { clockOf } from './persona.js';
   import ClipPlayer from './ClipPlayer.svelte';
@@ -2593,6 +2594,7 @@
         {@const detail = !!(entry.draft || entry.args || entry.preview)}
         {@const picture = pictureOf(entry)}
         {@const clip = clipOf(entry)}
+        {@const saved = attachmentOf(entry)}
         {@const repeat = repeats.has(i)}
         {@const fold = versions.folded.get(i)}
         <div class="tool" class:err={entry.is_error} class:blocked={entry.blocked}>
@@ -2617,6 +2619,9 @@
         {#if stillOut(entry)}<button class="qmore" onclick={() => stopPicture(entry.id)}>{entry.name === 'image_generate' ? 'Stop the picture' : 'Stop'}</button>{/if}
         <!-- A clip a deferring tool made (§8), played where its call is. -->
         {#if clip && !clipRepeats.has(i)}<ClipPlayer src={workspaceFile(clip)} />{:else if clip}<span class="tool-state">the same clip as above</span>{/if}
+        <!-- A file a mail tool saved into this chat's folder, offered where
+             its call is (attachment.js). -->
+        {#if saved}<a class="savedfile" href={workspaceFile(saved)} download={attachmentName(saved)}>Download {attachmentName(saved)}</a>{/if}
         {#if entry.open}
           <div class="toolpanel">
             {#if entry.draft}
@@ -4073,6 +4078,21 @@
     line-height: 1.5;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+  .savedfile {
+    align-self: flex-start;
+    margin: 4px 0 2px;
+    padding: 4px 10px;
+    border: 1px solid var(--accent-900);
+    border-radius: var(--radius-chip);
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--accent-400);
+    text-decoration: none;
+    overflow-wrap: anywhere;
+  }
+  .savedfile:hover {
+    border-color: var(--accent-400);
   }
   .qmore {
     align-self: flex-start;

@@ -4782,6 +4782,68 @@ reply evidence all compare instants. A corpus thread with an unknown arrival
 is excluded from reply evidence; one stderr notice names the skipped threads
 and their count while valid threads remain usable.
 
+**An attachment is saved by mecha, never by the server** (the owner,
+2026-12-09). `mail_get_thread` lists each message's files, numbered across
+the thread, and `mail_attachment_get(thread_id, attachment)` hands one back
+as a standard MCP embedded `resource` (a base64 `blob`, its name in `_meta`
+under `mecha-factory.ai/filename`). mecha-core then writes it as a *new* file
+under the calling chat's `attachments/` (`mcp::saved_files`) and gives the
+model the harness's line in place of the bytes: `saved: attachments/<name>`,
+then size and type. The server never learns where a chat lives, so this works
+for a confined server too, and the write goes through the jail's held
+descriptors (`WorkspaceFiles::save_new`: `O_NOFOLLOW`, `O_EXCL`, a numbered
+sibling on a collision, never an overwrite). The rules that hold it up:
+
+- **The switch is mecha's effect table.** Only a tool `effect::first_party`
+  declares `Workspace` has its files saved; for every other server a `blob`
+  is still `[resource content omitted]`. An operator's `[[mcp]] effects` cannot
+  say `workspace`, and annotations are never an input, so no third-party
+  server can make the harness write a file for it. **A saving tool is never a
+  background job**, whatever its `_meta` asks: the save is on the inline call
+  (`McpTool::call` checks `background` first), so a job taking it would return
+  the server's success with the file dropped. `list_tools` clears the opt-in
+  for a `Workspace` tool, the same shape as "a sender is never deferred". `mecha_core_saves_the_file_this_server_hands_back`
+  reads `effect.rs` from this crate's tests, because a tool returning a file
+  that core does not declare reads as a success with the file dropped.
+- **The harness's line is first.** Saved lines go above every part the
+  server sent, so on mecha's own server the line the web chat reads for its
+  download link (`web/src/lib/attachment.js`) is never a server's text placed
+  above it. The page matches by tool name, which does not say which server a
+  row came from, so a third-party tool of the same name can produce a link.
+  That link only reaches a file already in the chat's folder, re-jailed and
+  served as inert bytes: the trust a deferred clip row already has.
+- **Fail closed, and say what landed.** A result marked an error saves
+  nothing; bytes that do not decode, a file over 25 MB (Gmail's own limit, on
+  both sides) or a folder that will not open make the result an error that
+  names the files saved beside it. The name is someone else's text, tamed
+  (`workspace_files::tame_filename`, shared with the web upload) to one
+  `[A-Za-z0-9._-]` component, never dot-led.
+- **The model names an attachment by number, never by provider id.** Gmail
+  reissues `attachmentId` on every fetch, so the fetch re-reads the thread
+  (`locate_thread`) and takes the handle from that read. `Email::attachments`
+  is `#[serde(skip)]`, so a handle is never stored to go stale. Both readers
+  number deterministically: Gmail in MIME-tree order, Graph sorted by name
+  then id, since Graph promises no order.
+- **Outlook lists attachments in a call of its own, only for readers that
+  show or fetch them** (`OutlookProvider::list_attachments`, for messages with
+  `hasAttachments`). `get_thread` is shared with triage, rules and replies, which
+  need no listing. A failed listing is a note beside the thread, never a
+  failed read. Gmail's arrive with the `format=full` thread read at no cost.
+- **What is not a file is named, not dropped.** An image the body embeds by
+  `Content-ID` (Graph's `isInline`), a signature logo, is left out. An attached
+  email (`itemAttachment`, Gmail's `message/rfc822`) is fetched as `.eml`.
+  A OneDrive or SharePoint link (`referenceAttachment`) is listed and refused
+  by name, since it has no bytes. A Graph type this build does not know, or a
+  listing with no `@odata.type` at all (which `$select` is not documented to
+  keep), is listed as a kind mecha cannot fetch rather than dropped. A message
+  with `hasAttachments` must not read as having none.
+- **Read-only, in the approval gate's sense.** It is `readOnlyHint` on the
+  footing of a generated picture (the owner's ruling of 2026-09-25): it changes
+  nothing in the mailbox and makes only a new file in the chat's own folder.
+  Its capabilities are `mail_get_thread`'s: private, untrusted, no egress, never
+  staged. The bytes never enter the conversation. `document_read`, which marks
+  a PDF's text as outside content, is how the model reads one.
+
 **Bulk reading is an operator verb, never a tool.** `mecha-mail corpus`
 downloads a span of mail for analysis, and it is absent from the MCP surface on
 purpose: the model has no business reading a year of mail, and a corpus verb on
@@ -7004,7 +7066,10 @@ gate", and `message_send`, `image_generate`, `persona_propose`,
   `command`'s file name (`feature::server_feature`'s match), and only for an
   entry from the operator's global file (`McpServerConfig::from_operator`,
   never written by any file), so a project's `./tools/mecha-mail` buys
-  nothing. A tool the table does not list is undeclared.
+  nothing. A tool the table does not list is undeclared. One first-party
+  tool is `Workspace`, `mail_attachment_get`, because mecha rather than the
+  server writes its file (§mecha-mail, *an attachment is saved by mecha*):
+  the table's word is the switch for that write.
 - **A third-party tool is undeclared until the operator says.** `[[mcp]]
   effects` names a class per tool; it is stripped from project and
   environment layers (the `trust_result_claims` rule), and `workspace` is

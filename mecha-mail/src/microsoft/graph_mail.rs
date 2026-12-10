@@ -20,7 +20,9 @@
 use serde_json::{json, Value};
 
 use crate::http::send_with_retry;
-use crate::types::{authentication_results, first_header, Email, MailError};
+use crate::types::{
+    authentication_results, first_header, Attachment, AttachmentKind, Email, MailError,
+};
 
 const GRAPH: &str = "https://graph.microsoft.com/v1.0";
 
@@ -529,6 +531,71 @@ impl OutlookProvider {
         // Oldest first, so a thread reads top to bottom.
         emails.sort_by_key(Email::received_instant);
         Ok(emails)
+    }
+
+    /// Fill `attachments` on every message Graph says has any, one listing
+    /// per such message. Not part of `get_thread`: triage, rules and replies
+    /// read threads too and need no listing, so only the readers that show
+    /// or fetch attachments pay for it.
+    pub async fn list_attachments(&self, emails: &mut [Email]) -> Result<(), MailError> {
+        for email in emails.iter_mut().filter(|e| e.has_attachments) {
+            let url = format!(
+                "{GRAPH}/me/messages/{}/attachments?$select=id,name,contentType,size,isInline",
+                urlencode(&email.provider_id)
+            );
+            let listed = message_pages(url, |url| async move { self.get_json(&url).await }).await?;
+            email.attachments = attachments_of(&listed);
+        }
+        Ok(())
+    }
+
+    /// One attachment's bytes: a file's `contentBytes`, or an attached
+    /// email's MIME source through `$value`. A link has none.
+    pub async fn attachment_bytes(
+        &self,
+        message_id: &str,
+        attachment: &Attachment,
+    ) -> Result<Vec<u8>, MailError> {
+        use base64::Engine as _;
+        let url = format!(
+            "{GRAPH}/me/messages/{}/attachments/{}",
+            urlencode(message_id),
+            urlencode(&attachment.handle)
+        );
+        match attachment.kind {
+            AttachmentKind::File => {
+                let json = self.get_json(&url).await?;
+                let data = json["contentBytes"].as_str().ok_or_else(|| {
+                    MailError::ParseError("attachment has no contentBytes".into())
+                })?;
+                base64::engine::general_purpose::STANDARD
+                    .decode(data.trim())
+                    .map_err(|e| MailError::ParseError(format!("attachment did not decode: {e}")))
+            }
+            AttachmentKind::Message => {
+                let resp =
+                    send_with_retry(self.request(reqwest::Method::GET, &format!("{url}/$value")))
+                        .await?;
+                if !resp.status().is_success() {
+                    let status = resp.status().as_u16();
+                    let body = resp.text().await.unwrap_or_default();
+                    return Err(MailError::ApiError {
+                        status,
+                        message: super::auth::humanize_aadsts(&body),
+                    });
+                }
+                Ok(resp.bytes().await?.to_vec())
+            }
+            AttachmentKind::Link => Err(MailError::InvalidInput(format!(
+                "`{}` is a link to a file kept in OneDrive or SharePoint, not a file in the \
+                 message; it cannot be fetched here",
+                attachment.name
+            ))),
+            AttachmentKind::Unknown => Err(MailError::InvalidInput(format!(
+                "`{}` is an attachment of a kind mecha cannot fetch",
+                attachment.name
+            ))),
+        }
     }
 
     /// Send a new message. `body` is HTML.
@@ -1091,6 +1158,45 @@ ccRecipients,receivedDateTime,isRead,isDraft,parentFolderId,hasAttachments,inter
     Ok(total)
 }
 
+/// A Graph attachment listing as attachments: an inline file (a logo the
+/// body embeds) left out, as Gmail's reader leaves out the same thing, and
+/// sorted by name then id, since Graph promises no order and the same
+/// message read twice must number its attachments the same.
+fn attachments_of(listed: &[Value]) -> Vec<Attachment> {
+    let mut out: Vec<Attachment> = listed
+        .iter()
+        .filter_map(|a| {
+            // An unknown or missing type is listed and never fetched,
+            // rather than dropped: a message Graph says has attachments must
+            // not read as having none.
+            let kind = match a["@odata.type"].as_str() {
+                Some("#microsoft.graph.fileAttachment") => AttachmentKind::File,
+                Some("#microsoft.graph.itemAttachment") => AttachmentKind::Message,
+                Some("#microsoft.graph.referenceAttachment") => AttachmentKind::Link,
+                _ => AttachmentKind::Unknown,
+            };
+            if kind == AttachmentKind::File && a["isInline"].as_bool() == Some(true) {
+                return None;
+            }
+            Some(Attachment {
+                name: a["name"].as_str().unwrap_or_default().to_string(),
+                mime_type: a["contentType"]
+                    .as_str()
+                    .unwrap_or("application/octet-stream")
+                    .to_ascii_lowercase(),
+                // A link's size is the link's, not the file's.
+                size: matches!(kind, AttachmentKind::File | AttachmentKind::Message)
+                    .then(|| a["size"].as_u64())
+                    .flatten(),
+                kind,
+                handle: a["id"].as_str()?.to_string(),
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| (a.name.to_lowercase(), &a.handle).cmp(&(b.name.to_lowercase(), &b.handle)));
+    out
+}
+
 /// Follow every page before returning a thread or acting on it. A failed or
 /// malformed later page must not masquerade as a complete, owner-free thread.
 async fn message_pages<F, Fut>(mut url: String, mut fetch: F) -> Result<Vec<Value>, MailError>
@@ -1204,6 +1310,8 @@ pub(crate) fn parse_outlook_message(msg: &Value) -> Email {
         is_read: msg["isRead"].as_bool().unwrap_or(false),
         is_starred: msg["flag"]["flagStatus"].as_str() == Some("flagged"),
         has_attachments: msg["hasAttachments"].as_bool().unwrap_or(false),
+        // Listed separately (`list_attachments`), and only where wanted.
+        attachments: Vec::new(),
         list_unsubscribe: msg["internetMessageHeaders"].as_array().and_then(|hdrs| {
             hdrs.iter().find_map(|h| {
                 let name = h["name"].as_str()?;
@@ -2903,5 +3011,92 @@ mod tests {
                 failed: 1,
             }
         );
+    }
+}
+
+#[cfg(test)]
+mod attachment_tests {
+    use super::*;
+
+    fn scripted(pages: Vec<Value>) -> OutlookProvider {
+        let mut provider = OutlookProvider::new("fixture-token".into());
+        provider.scripted_reads = Some(std::sync::Arc::new(std::sync::Mutex::new(ScriptedReads {
+            urls: Vec::new(),
+            pages: pages.into_iter().map(Ok).collect(),
+        })));
+        provider
+    }
+
+    #[test]
+    fn a_listing_keeps_files_emails_and_links_sorted_and_leaves_out_inline_files() {
+        let listed = attachments_of(&[
+            json!({"@odata.type": "#microsoft.graph.fileAttachment", "id": "b", "name": "quote.pdf",
+                   "contentType": "application/pdf", "size": 2048, "isInline": false}),
+            json!({"@odata.type": "#microsoft.graph.fileAttachment", "id": "c", "name": "image001.png",
+                   "contentType": "image/png", "size": 900, "isInline": true}),
+            json!({"@odata.type": "#microsoft.graph.itemAttachment", "id": "d", "name": "Fwd: PO",
+                   "contentType": null, "size": 5000, "isInline": false}),
+            json!({"@odata.type": "#microsoft.graph.referenceAttachment", "id": "e", "name": "Budget.xlsx",
+                   "size": 300, "isInline": false}),
+            json!({"@odata.type": "#microsoft.graph.somethingNew", "id": "f", "name": "x"}),
+            json!({"id": "g", "name": "untyped", "size": 7}),
+        ]);
+        let shown: Vec<(&str, AttachmentKind, Option<u64>)> = listed
+            .iter()
+            .map(|a| (a.name.as_str(), a.kind, a.size))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("Budget.xlsx", AttachmentKind::Link, None),
+                ("Fwd: PO", AttachmentKind::Message, Some(5000)),
+                ("quote.pdf", AttachmentKind::File, Some(2048)),
+                ("untyped", AttachmentKind::Unknown, None),
+                ("x", AttachmentKind::Unknown, None),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn only_a_message_with_attachments_is_listed_and_a_file_is_fetched() {
+        let provider = scripted(vec![
+            json!({"value": [{"@odata.type": "#microsoft.graph.fileAttachment", "id": "att-1",
+                              "name": "quote.pdf", "contentType": "application/pdf", "size": 4}]}),
+            json!({"contentBytes": "JVBERg=="}),
+        ]);
+        let mut with = parse_outlook_message(&json!({"id": "m1", "hasAttachments": true}));
+        let without = parse_outlook_message(&json!({"id": "m2", "hasAttachments": false}));
+        let mut emails = vec![without, with.clone()];
+        provider.list_attachments(&mut emails).await.unwrap();
+        assert!(emails[0].attachments.is_empty());
+        assert_eq!(emails[1].attachments[0].handle, "att-1");
+        with.attachments = emails[1].attachments.clone();
+        let bytes = provider
+            .attachment_bytes("m1", &with.attachments[0])
+            .await
+            .unwrap();
+        assert_eq!(bytes, b"%PDF");
+        let script = provider.scripted_reads.as_ref().unwrap().lock().unwrap();
+        assert_eq!(
+            script.urls.len(),
+            2,
+            "one listing, for the message that has any"
+        );
+        assert!(script.urls[0].contains("/me/messages/m1/attachments?$select="));
+        assert!(script.urls[1].ends_with("/me/messages/m1/attachments/att-1"));
+    }
+
+    #[tokio::test]
+    async fn a_link_is_refused_without_a_request() {
+        let provider = scripted(vec![]);
+        let link = Attachment {
+            name: "Budget.xlsx".into(),
+            mime_type: "application/octet-stream".into(),
+            size: None,
+            kind: AttachmentKind::Link,
+            handle: "e".into(),
+        };
+        let err = provider.attachment_bytes("m1", &link).await.unwrap_err();
+        assert!(err.to_string().contains("OneDrive or SharePoint"), "{err}");
     }
 }

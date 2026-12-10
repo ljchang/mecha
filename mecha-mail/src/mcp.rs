@@ -13,6 +13,22 @@ use serde_json::{json, Value};
 /// a test on each side pins the literal.
 pub const DISPATCHED_KEY: &str = "mecha-factory.ai/dispatched";
 
+/// The `_meta` key on a `resource` part's contents naming the file: MCP's
+/// embedded resource carries a `uri` and no filename. mecha-core spells the
+/// same key (`mcp::FILENAME_META`); a test on each side pins the literal.
+pub const FILENAME_KEY: &str = "mecha-factory.ai/filename";
+
+/// A file a call hands back, sent as an MCP embedded `resource` with a
+/// base64 `blob`. mecha saves it into the calling chat's folder for a tool
+/// its own table declares so (`tool::effect::first_party`); any other
+/// client gets standard MCP content.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReplyFile {
+    pub name: String,
+    pub mime_type: String,
+    pub bytes: Vec<u8>,
+}
+
 /// One call's answer, and what the server knows about whether it reached
 /// anyone.
 #[derive(Debug, Clone, PartialEq)]
@@ -29,6 +45,8 @@ pub struct Reply {
     /// not happen from one whose outcome is unknown, which would otherwise
     /// have to wait for the owner to check the destination by hand.
     pub not_dispatched: bool,
+    /// Files, after the text. Never on an error.
+    pub files: Vec<ReplyFile>,
 }
 
 impl Reply {
@@ -39,6 +57,7 @@ impl Reply {
             is_error: true,
             structured_content: None,
             not_dispatched: true,
+            files: Vec::new(),
         }
     }
 
@@ -48,6 +67,15 @@ impl Reply {
             structured_content: Some(content),
             is_error,
             not_dispatched: false,
+            files: Vec::new(),
+        }
+    }
+
+    /// A text answer and the files it hands back.
+    pub fn with_files(text: impl Into<String>, files: Vec<ReplyFile>) -> Self {
+        Reply {
+            files,
+            ..Reply::from((text.into(), false))
         }
     }
 }
@@ -61,6 +89,7 @@ impl From<(String, bool)> for Reply {
             is_error,
             structured_content: None,
             not_dispatched: false,
+            files: Vec::new(),
         }
     }
 }
@@ -97,6 +126,20 @@ pub fn result_json(reply: &Reply) -> Value {
     }
     if let Some(content) = &reply.structured_content {
         result["structuredContent"] = content.clone();
+    }
+    if !reply.is_error {
+        use base64::Engine as _;
+        for file in &reply.files {
+            result["content"].as_array_mut().expect("built above").push(json!({
+                "type": "resource",
+                "resource": {
+                    "uri": format!("attachment:///{}", file.name.replace(['/', '\\', ' '], "_")),
+                    "mimeType": file.mime_type,
+                    "blob": base64::engine::general_purpose::STANDARD.encode(&file.bytes),
+                    "_meta": { FILENAME_KEY: file.name },
+                }
+            }));
+        }
     }
     result
 }
@@ -520,5 +563,35 @@ mod guard_tests {
             json!({"destructiveHint": true}),
         )];
         assert_tool_surface(&tools, &[], &[], &[]);
+    }
+}
+
+#[cfg(test)]
+mod file_tests {
+    use super::*;
+
+    /// A file goes on the wire as a standard embedded resource after the
+    /// text, its name in `_meta` under the key mecha-core reads; an error
+    /// carries none.
+    #[test]
+    fn a_file_rides_as_an_embedded_resource_after_the_text() {
+        assert_eq!(FILENAME_KEY, "mecha-factory.ai/filename");
+        let file = ReplyFile {
+            name: "Quote (final).pdf".into(),
+            mime_type: "application/pdf".into(),
+            bytes: b"%PDF".to_vec(),
+        };
+        let wire = result_json(&Reply::with_files("one file", vec![file.clone()]));
+        assert_eq!(wire["content"][0]["text"], "one file");
+        let resource = &wire["content"][1]["resource"];
+        assert_eq!(wire["content"][1]["type"], "resource");
+        assert_eq!(resource["blob"], "JVBERg==");
+        assert_eq!(resource["mimeType"], "application/pdf");
+        assert_eq!(resource["_meta"][FILENAME_KEY], "Quote (final).pdf");
+        assert_eq!(resource["uri"], "attachment:///Quote_(final).pdf");
+
+        let mut failed = Reply::with_files("no", vec![file]);
+        failed.is_error = true;
+        assert_eq!(result_json(&failed)["content"].as_array().unwrap().len(), 1);
     }
 }

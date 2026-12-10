@@ -33,32 +33,11 @@ use tokio::io::AsyncReadExt;
 
 type St = State<super::WebState>;
 
-/// A filename, tamed to one path component: the final segment of whatever
-/// the phone said, characters outside `[A-Za-z0-9._-]` replaced, length
-/// capped, and never dot-leading (a name like `.bashrc` — or `..` — must
-/// not survive as itself). Sanitized rather than refused because the common
-/// case is a camera roll's `IMG_0231 (1).jpg`, and a door that bounces the
-/// normal case teaches people to rename files for their own harness.
+/// A filename from the phone, tamed to one path component
+/// (`workspace_files::tame_filename`, the one rule every door that names a
+/// file from outside shares), `upload` when nothing is left.
 fn tame_filename(name: &str) -> String {
-    let base = name.rsplit(['/', '\\']).next().unwrap_or("");
-    let mut tamed: String = base
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
-                c
-            } else {
-                '_'
-            }
-        })
-        .take(120)
-        .collect();
-    while tamed.starts_with('.') {
-        tamed.remove(0);
-    }
-    if tamed.is_empty() {
-        tamed = "upload".into();
-    }
-    tamed
+    mecha_core::workspace_files::tame_filename(name, "upload")
 }
 
 #[derive(Deserialize)]

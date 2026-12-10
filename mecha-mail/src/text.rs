@@ -103,6 +103,7 @@ mod tests {
             is_read: true,
             is_starred: false,
             has_attachments: false,
+            attachments: Vec::new(),
             list_unsubscribe: None,
             auto_submitted: None,
             precedence: None,

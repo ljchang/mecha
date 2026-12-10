@@ -67,6 +67,13 @@ pub struct Email {
     pub is_read: bool,
     pub is_starred: bool,
     pub has_attachments: bool,
+    /// The files this message carries, as the provider listed them in the
+    /// read that produced this record. Never serialized: a handle is good
+    /// for the read it came from (Gmail reissues `attachmentId` on every
+    /// fetch), so a stored copy could only go stale. Empty for a provider
+    /// read that does not list them (Outlook's, until `list_attachments`).
+    #[serde(skip)]
+    pub attachments: Vec<Attachment>,
     pub list_unsubscribe: Option<String>,
     #[serde(default)]
     pub auto_submitted: Option<String>,
@@ -102,6 +109,40 @@ pub struct Email {
     /// Raw header instances for deterministic header rules; no trust decision.
     #[serde(default)]
     pub headers: std::collections::BTreeMap<String, Vec<String>>,
+}
+
+/// A file a message carries. `handle` is the provider's own reference from
+/// the same read — a Gmail `attachmentId` (or `part:<partId>` for one small
+/// enough to ride inline in the message), a Graph attachment id — and is
+/// never shown to a model: the model names an attachment by its number in
+/// the thread, and the fetch re-reads the thread for a fresh handle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Attachment {
+    /// The sender's name for it: someone else's text, shown and then tamed
+    /// before it names a file anywhere.
+    pub name: String,
+    pub mime_type: String,
+    /// Bytes, as the provider reports it; `None` when it does not.
+    pub size: Option<u64>,
+    pub kind: AttachmentKind,
+    pub handle: String,
+}
+
+/// What an attachment is. Not serialized anywhere, so not a wire format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttachmentKind {
+    /// A file: its bytes are the attachment.
+    File,
+    /// An attached email (Outlook's `itemAttachment`): fetched as its MIME
+    /// source, an `.eml` file.
+    Message,
+    /// A link to a file kept elsewhere (Outlook's `referenceAttachment`, a
+    /// OneDrive or SharePoint file): there are no bytes to fetch.
+    Link,
+    /// A kind the provider named and this build does not know, or did not
+    /// name at all: listed, so the thread does not read as having none, and
+    /// never fetched.
+    Unknown,
 }
 
 impl Email {
