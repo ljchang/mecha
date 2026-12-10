@@ -138,15 +138,25 @@ const INKLING_GEOMETRY: &[TierGeometry] = &[
     },
 ];
 
-/// Qwen4-35B-A3B's: 384k at 128 GB, on one slot, and no smaller tier.
+/// Qwen4-35B-A3B's: two slots of 256k at 128 GB, and no smaller tier.
 /// With its per-layer embeddings read from disk (`Entry::lazy`) the fit rule
-/// would allow 664k at 128 GB and 72k at 64 GB, but 384k is the window its
-/// needles were measured to (8/8 at 360k, the table on disk, 2026-12-05),
-/// and it has never run on a 64 GB machine. Trained to 1M.
+/// would allow 664k at 128 GB and 72k at 64 GB; its needles were measured to
+/// 360k on one slot (8/8, the table on disk, 2026-12-05), and it has never
+/// run on a 64 GB machine. Trained to 1M.
+///
+/// Two slots, so a second request does not wait for the first. Measured on
+/// the GB10 (b13129, 2026-12-10), a private server at 98,304 a slot: a short
+/// request arriving three seconds into a 900-token reply finished in 8-11 s
+/// against 16.7 s on one slot, where it queued; the reply it ran beside
+/// decoded 15-30% slower while both generated (61-78 tok/s against 90), two
+/// streams together made about 25% more tokens a second, and a stream alone
+/// was as fast as on one slot (85 tok/s both ways). The window allocated does
+/// not move speed, so the arms ran smaller than this row; the cache cost
+/// 2.9 GiB for each 98,304 tokens there, which is `kv_kib_per_token`.
 const QWEN4_GEOMETRY: &[TierGeometry] = &[TierGeometry {
     tier_gb: 128,
-    ctx: 393_216,
-    slots: 1,
+    ctx: 524_288,
+    slots: 2,
 }];
 
 /// One catalog entry.
@@ -1665,7 +1675,7 @@ mod tests {
         );
         assert_eq!(
             memory_mb(q, 128),
-            Some(37_335 - 10_986 + 2_100 + 384 * 32 + 70)
+            Some(37_335 - 10_986 + 2_100 + 512 * 32 + 2 * 70)
         );
     }
 
