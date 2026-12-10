@@ -25498,11 +25498,12 @@ justification = "this box never sends from an armed conversation"
         assert_eq!(nightly.on_record("s-larder").unwrap(), None);
         // The pass saw the events and no tools, and the run's own requests
         // were not changed by it.
-        let asked = appraisals.seen.lock().unwrap();
-        assert!(asked[0].tools.is_empty());
-        assert!(asked[0].messages[0].text().contains("call c2 fs_edit"));
+        {
+            let asked = appraisals.seen.lock().unwrap();
+            assert!(asked[0].tools.is_empty());
+            assert!(asked[0].messages[0].text().contains("call c2 fs_edit"));
+        }
         assert_eq!(run_provider.seen.lock().unwrap().len(), 3);
-        drop(asked);
 
         // A point is skipped while the run's last appraisal is in flight,
         // so one run stores one point here. Each of the other two, alone.
