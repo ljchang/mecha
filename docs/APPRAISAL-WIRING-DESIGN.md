@@ -1997,6 +1997,11 @@ sentences measured worse than none. What it lacks is not advice but meaning:
 it never sees what its goals are for, what state the system is in, or what
 happened last time.
 
+(The mechanism in this paragraph is replaced by
+`SITUATED-APPRAISAL-DESIGN.md`: a quarantined pass the harness runs, outside
+the run's cached prefix, measured at 10.4 s cold, with the taint handed over
+by the loop. The decision points and the delivery rule carry over.)
+
 **Build.** Two parts, on long or anchored runs, never the prefix (§4.3):
 the **situation brief** (B1) at the start — assembly, no model call — and the
 agent's own **situation appraisal** at a few boundaries, as a turn in the

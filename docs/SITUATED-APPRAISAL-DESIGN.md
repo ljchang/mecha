@@ -176,8 +176,8 @@ Every closed word above is a wire format: a word this build cannot read
 loads as unknown and never fails the record. That is how `appraisals.jsonl`
 reads today, and it is why the record does not become the memory store's
 existing `Interpretation` (§8): that type refuses an unknown field and an
-unknown word alike, and the store re-reads and re-hashes every one when it
-opens, so a row one build cannot read makes the whole store fail to open.
+unknown word alike, and the store checks every such record when it opens,
+so a row one build cannot read makes the whole store fail to open.
 A capture is stored as text the store never parses, and its reader is
 lenient in the same way the file's is.
 
@@ -226,12 +226,24 @@ yet for the turn in flight (one is appended after the run returns), so the
 timeline would answer with the previous turn's, which can say clean when
 the tool result that is the decision point has just made the conversation
 untrusted. The in-run appraiser's record therefore carries the live
-conversation's taint at the decision point. The store's rule that no
-caller may claim a taint still holds: the loop is the one caller, it
-hands over the taint it is itself enforcing the interlock with, and both
-the constructor and the appraiser's entry point are private to the crate,
-so no command and nothing outside the loop can say clean. A stored record
-whose taint cannot be read is untrusted, as before. In the memory store the record carries its
+conversation's taint at the decision point. That narrows the store's rule
+that provenance is read and never supplied (R18): here it is supplied, by
+the loop, which hands over the taint it is itself enforcing the interlock
+with. The bound has two parts. The constructor and the appraiser's entry
+point are private to the crate, which keeps every command out and does not
+by itself keep out the rest of the crate; and a loop test stores a record
+at a point reached after outside content and fails if the row reads clean.
+A stored record whose taint cannot be read is untrusted, as before.
+
+**It is grounded against the same snapshot.** The nightly record's claims
+are checked against the session's transcript, read once from its file, and
+the store has no constructor that takes a caller's message list, for the
+same reason it has none that takes a taint. A run in flight has the same
+problem as its taint: the file is still being written. So the in-run
+constructor takes the conversation's messages and its taint in one call,
+the claims are grounded against exactly those messages by the same sealing
+code, and the record goes to a ledger of its own through a door of its
+own, since the nightly door keeps one record a session. In the memory store the record carries its
 origin and taint inside it, because the store's own answer for a capture
 is untrusted whatever it holds; and the capture is kept out of general
 recall, which would otherwise serve a tainted appraisal to any run that
