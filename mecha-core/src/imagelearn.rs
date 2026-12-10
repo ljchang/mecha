@@ -833,7 +833,21 @@ fn tree_bytes(dir: &Path) -> Result<u64> {
     let mut total = 0;
     for e in entries {
         let e = e.with_context(|| format!("listing {}", dir.display()))?;
-        total += e.metadata().map(|m| m.len()).unwrap_or(0);
+        // Pins only: a crash's leftover temp (a dotted name) is no pin, and
+        // counted it would shrink a budget nothing evicts, for good.
+        let name = e.file_name();
+        if !name
+            .to_str()
+            .and_then(|n| n.split('.').next())
+            .is_some_and(is_sha)
+        {
+            continue;
+        }
+        // Unknown is never zero: the budget is what this feeds.
+        total += e
+            .metadata()
+            .with_context(|| format!("reading {}", e.path().display()))?
+            .len();
     }
     Ok(total)
 }
@@ -1335,8 +1349,10 @@ mod tests {
             {
                 continue;
             }
-            let src = std::fs::read_to_string(&f).unwrap();
-            let code = src.split("#[cfg(test)]\nmod tests").next().unwrap_or(&src);
+            // The whole file: a cut at the first `mod tests` would hide any
+            // production code after it, as it did in eight files (review of
+            // #979, pass 5). This module's own tests are named below instead.
+            let code = std::fs::read_to_string(&f).unwrap();
             let name = rel.to_string_lossy().into_owned();
             for line in code.lines().map(str::trim) {
                 if line.starts_with("//") {
@@ -1348,7 +1364,12 @@ mod tests {
             }
         }
         // The fields are private, so no struct literal outside this module
-        // compiles; the two constructors are the only way in.
-        assert_eq!(builds.into_iter().collect::<Vec<_>>(), Vec::<String>::new());
+        // compiles; the two constructors are the only way in. A test module
+        // in its own file is skipped by its path above.
+        assert_eq!(
+            builds.into_iter().collect::<Vec<_>>(),
+            ["mecha-core/src/imagelearn.rs"],
+            "this module's own tests; 1b adds the two chats"
+        );
     }
 }

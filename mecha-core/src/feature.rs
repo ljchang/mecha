@@ -92,14 +92,14 @@ pub enum Feature {
     Followups,
     /// A conversation proposes a scheduled job (`propose_job`).
     ProposedJobs,
-    /// What the owner made of the pictures, kept to learn from
-    /// (`IMAGE-LEARNING-DESIGN.md`, [`crate::imagelearn`]): a verdict per act
-    /// and the pinned bytes of every verdicted picture, under the mecha home.
-    ImageLearning,
     /// The GitHub board's collector: CI on the default branch, new issues and
     /// outside pull requests, and per-day counts, into a store under the
     /// mecha home (`GITHUB-DASHBOARD-DESIGN.md`), through `gh`'s own login.
     Github,
+    /// What the owner made of the pictures, kept to learn from
+    /// (`IMAGE-LEARNING-DESIGN.md`, [`crate::imagelearn`]): a verdict per act
+    /// and the pinned bytes of every verdicted picture, under the mecha home.
+    ImageLearning,
 }
 
 impl Feature {
@@ -136,7 +136,7 @@ impl Feature {
         Feature::Followups,
         Feature::ProposedJobs,
         Feature::Github,
-        // After `Image`, which it requires.
+        // Last: after `Image`, which it requires, and in declaration order.
         Feature::ImageLearning,
     ];
 
