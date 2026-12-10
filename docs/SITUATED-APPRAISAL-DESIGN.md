@@ -13,6 +13,16 @@ interpretive appraiser that runs after a session (its I1). This file starts
 from that appraiser and moves it into the run. It restates neither that file
 nor `GOAL-SYSTEM-DESIGN.md`; a bare *wiring §N* is the first.
 
+**It replaces the mechanism of wiring I3 (phase 3b), and keeps its
+delivery rule.** I3 designed an appraisal while working as a turn in the
+run's own slot, so it would reuse the cached prefix, and costed a separate
+cold pass at 20–50 s. Here it is a separate quarantined pass (§5): the
+model under appraisal does not write its own appraisal (§1), a pass with no
+history cannot be steered by what the conversation has read, and on a
+compact event record the cold pass measured 10.4 s, not 20–50 (§3). I3's
+decision points are nearly §5's, and its rule for where the harness's line
+may go is §6's, unchanged.
+
 ## 1. What "appraisal" means here
 
 The owner's definition, 2026-12-09: an appraisal is the interpretation and
@@ -61,7 +71,11 @@ What the run itself has today: `planning::Decision::assess` runs on every
 plan write and its result is recorded on the message; it reaches the model
 only under `goal_guidance`, which is off. `past_appraisals` is off. Nothing
 appraises between a run's start and its end, and nothing the nightly
-appraiser writes is read by the next run unless a lever is turned on.
+appraiser writes is read by the next assistant run unless a lever is
+turned on. Its one reader by default is the diagnostician: `harness
+ruminate` hands it the clean appraisals (`Evidence::with_appraisals`, under
+`appraisals_in_brief`, which is on), so that is where the record's new
+fields would first be read.
 
 So the gap is not a missing appraiser. It is that the one which works runs
 once, afterwards, and that its record and the memory store's are two types.
@@ -112,10 +126,11 @@ What that says:
 - **The model does not say an action works against a goal.** The record
   needs that direction asked for by name.
 
-Two slots on the chat model (since 2026-12-10) are what make a per-turn
-appraisal affordable: a short request arriving during a long reply finished
-in 8–11 s where it had queued for 16.7 (`catalog.rs`, the comment on
-`QWEN4_GEOMETRY`).
+A second slot is what makes a per-turn appraisal affordable: a short
+request arriving during a long reply finished in 8–11 s on two slots,
+where on a one-slot server set up for the comparison it had queued for
+16.7 (`catalog.rs`, the comment on `QWEN4_GEOMETRY`). The production chat
+preset has always served four; Qwen4 served one until 2026-12-10.
 
 ## 4. The record
 
@@ -174,12 +189,13 @@ prefix, so its prompt must be small to be cheap. Thinking off during a run;
 thinking on is for the nightly pass, where time is free and the measured
 effect is more caution.
 
-**It needs a second slot, and says so when there is none.** Two slots is
-one geometry (`QWEN4_GEOMETRY`, the 128 GB tier); every other row in the
-catalog serves one, where the same short request waited 16.7 s behind the
-reply. On a provider whose router serves one slot the in-run appraiser does
-not arm: the lever reports that at start, by name, and the run goes on
-without it. It never queues ahead of the run's own next request. The
+**It needs a second slot, and says so when there is none.** The condition
+is what the router serves, asked of it and never read off a preset's name
+(`served_props`): the production preset serves four slots, Qwen4 two, and
+the other catalog entries and the smaller tiers one, where a short request
+waits behind the reply. On a provider whose served model has one slot the
+in-run appraiser does not arm: the lever reports that at start, by name,
+and the run goes on without it. It never queues ahead of the run's own next request. The
 end-of-run point is the exception, since nothing is waiting behind it.
 
 **It inherits the conversation's taint.** A record made from a run that has
@@ -213,9 +229,13 @@ to be measured:
      reader other than the owner has, which never returns an untrusted
      one. This design opens no third door, and adds none over the memory
      store until that store keeps an origin to filter on (§5).
-   - *Never in the prefix.* It rides in a tool result or beside one, as
-     past appraisals do through `goal_context`, so the cached prefix is
-     unchanged and nothing outlives the turn it was delivered in.
+   - *Never in the prefix, and only where the harness's own voice already
+     goes* (wiring I3, found on review of #291): the user slot the boredom
+     notice uses, and results the harness itself produces (the `todo`
+     result, the outbox staging result, `goal_context`). Never appended to
+     an external tool result. A decision point is most often exactly such
+     a result, and harness prose inside third-party content is the mixing
+     the taint model exists to keep apart.
    - *A record made after outside content delivers a closed word and a
      pointer, never its prose*: a paraphrase of an injection is the
      injection rearranged.
@@ -252,7 +272,8 @@ The owner's, 2026-12-10, each as proposed:
    owner's machine, at every decision point of §5, and the cost is read
    from real use. A `harness::Lever`, so `mecha eval` forces it off with
    the rest and a scorecard is not moved by a model call per decision
-   point.
+   point; and a field on both `Config` and `ConfigLayer`, as every new
+   setting is.
 4. **The goals supplied are the run's goal chain (`SituationBrief`) and
    every charter line**, as the nightly appraiser lists them today.
 
