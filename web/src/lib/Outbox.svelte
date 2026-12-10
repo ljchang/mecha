@@ -5,7 +5,7 @@
   import {
     kindOf, KINDS, editsAsEvent, eventFields, eventArgs, inclusiveEnd, whenLabel, eventZone,
     attendeesOf, MAIL_HEADERS, ago, localZone, EVENT_CARD_KEYS, unreadableAccounts, unreadableNote,
-    threadOf, ROUTING_KEYS, toolSuffix, forwardedFiles, forwardSubject, threadMessages, answeredMessage, msgWhen,
+    threadOf, ROUTING_KEYS, toolSuffix, forwardedFiles, forwardSubject, forwardedMessage, threadMessages, answeredMessage, msgWhen,
     rowSummary, docEdit, DOC_EDIT_KEYS, REJECT_REASONS, tooSoon,
     replySubject, liveThread, sinceDrafted, readOf, shouldReread,
     demotionLine, withNotes, editedLabel,
@@ -124,7 +124,10 @@
   // The thread the run read, as messages: the one a reply answers is shown
   // as mail — who, when, what they said — and the rest one click away.
   const readThread = $derived(readOf(detail));
-  const answered = $derived(readThread ? answeredMessage(readThread, args) : null);
+  // A forward sends the message its files come from, not the newest one.
+  const answered = $derived(
+    !readThread ? null : forwarded ? forwardedMessage(readThread, args) : answeredMessage(readThread, args),
+  );
   const otherSources = $derived((detail?.sources ?? []).filter((x) => x !== readThread?.source));
   // A reply's sender is the thread's account, looked up at send time; say so
   // when the draft does not name one itself.
@@ -930,7 +933,7 @@
               <!-- Only a verified split may say who a reply goes back to: a
                    body can forge a header, and a staged reply names no one
                    else. Unverified, it is what the run read, newest last. -->
-              <div class="kicker">{toolSuffix(detail.tool) !== 'mail_reply' ? 'Written from' : readThread.verified || since?.grew ? 'Replying to' : 'The thread it read'}</div>
+              <div class="kicker">{forwarded ? (answered ? 'Forwarding' : 'The thread it read') : toolSuffix(detail.tool) !== 'mail_reply' ? 'Written from' : readThread.verified || since?.grew ? 'Replying to' : 'The thread it read'}</div>
               {#if toolSuffix(detail.tool) === 'mail_reply' && !args.message_id}
                 <!-- The draft answers the newest message *the run read*; the
                      reply goes to the newest one when it is sent, and a draft
@@ -976,6 +979,8 @@
                 {#each readThread.messages as m}{@render message(m, m === answered)}{/each}
               {:else if readThread.verified && answered}
                 {@render message(answered, false)}
+              {:else if readThread.verified && forwarded}
+                <div class="muted">mecha can't tell from this read which message the forward sends — show the thread to see what it did read. The send itself takes the message its files come from.</div>
               {:else if readThread.verified}
                 <div class="muted">The message this replies to is not in the thread the run read — show the thread to see what it did read.</div>
               {/if}

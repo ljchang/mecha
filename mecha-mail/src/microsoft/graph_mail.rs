@@ -211,7 +211,7 @@ async fn reply_to_only(
 /// owner approved.
 trait DraftForward: DraftReply {
     async fn create_forward(&self, message_id: &str) -> Result<String, MailError>;
-    /// The draft's non-paged attachment listing: `id`, `name`, `isInline`.
+    /// The draft's attachment listing, every page: `id`, `name`, `isInline`.
     async fn draft_attachments(&self, draft: &str) -> Result<Vec<Value>, MailError>;
     async fn delete_attachment(&self, draft: &str, attachment: &str) -> Result<(), MailError>;
     /// The draft's HTML body, which `createForward` filled.

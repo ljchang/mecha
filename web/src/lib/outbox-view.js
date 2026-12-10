@@ -401,6 +401,33 @@ export function answeredMessage(thread, args) {
   return msgs[msgs.length - 1];
 }
 
+/**
+ * The message a forward sends: the one `message_id` names, else the one whose
+ * attachment listing carries every file the forward names. That listing is
+ * the last block the mail server appends to a message, after its body, so a
+ * body cannot change it; a body that types a fake one into a message with no
+ * files of its own can only make a second match, and two matches name
+ * nothing. Null unless exactly one message matches in a verified split: the
+ * page then says it cannot tell, never guesses the newest (`mail_reply`'s
+ * rule, which a forward does not follow; review of #973, pass 3).
+ */
+export function forwardedMessage(thread, args) {
+  const msgs = thread?.messages ?? [];
+  if (!msgs.length) return null;
+  if (args?.message_id) return msgs.find((m) => m.replyId === args.message_id) ?? null;
+  const files = Array.isArray(args?.attachments) ? args.attachments : [];
+  if (!files.length || !thread.verified) return null;
+  const carries = (m) => {
+    const lines = (m.body ?? '').split('\n');
+    const at = lines.findLastIndex((l) => l.startsWith('Attachments (fetch one by its number'));
+    if (at < 0) return false;
+    const listed = lines.slice(at + 1);
+    return files.every((f) => listed.some((l) => l.trimStart().startsWith(`[${f?.number}] ${f?.name} `) || l.trim() === `[${f?.number}] ${f?.name}`));
+  };
+  const hits = msgs.filter(carries);
+  return hits.length === 1 ? hits[0] : null;
+}
+
 /** "Tue, Sep 15, 12:56 PM", in the viewer's zone. */
 export function msgWhen(iso) {
   const ms = Date.parse(iso ?? '');
@@ -486,13 +513,18 @@ export function forwardSubject(subject) {
 /**
  * A staged `mail_forward`'s files, as the reviewer reads them: each number and
  * the name it is pinned to, which the send checks again. Null for any other
- * tool, `[]` for a forward that carries none. An entry the tool would refuse
+ * tool and for an `attachments` that is not a list; `[]` for a forward that
+ * carries none. An entry the tool would refuse
  * (no name, no number) is still listed as written: the review shows the
  * arguments, it does not repair them.
  */
 export function forwardedFiles(tool, args) {
   if (toolSuffix(tool) !== 'mail_forward') return null;
-  const list = Array.isArray(args?.attachments) ? args.attachments : [];
+  // Not a list: the tool refuses it, and the page shows the value as staged
+  // in the arguments grid rather than a card claiming "without its files"
+  // (review of #973, pass 3).
+  if (!Array.isArray(args?.attachments)) return null;
+  const list = args.attachments;
   return list.map((a) => ({ number: a?.number ?? '?', name: typeof a?.name === 'string' ? a.name : String(a?.name ?? '') }));
 }
 

@@ -377,7 +377,8 @@ name, such as `{"number": 4, "name": "Quotation_2025-07-11.pdf"}`.
 - **Outlook forwards natively.** Graph makes a forward draft that holds the
   original's files. The ones you did not choose are deleted, and the draft's
   recipients and files are read back before it is sent. A draft that does not
-  match is deleted, not sent.
+  match is deleted, not sent. Pictures the original's body shows inline travel with
+  the body, as they do in Outlook's own forward.
 - **Gmail has no forward,** so mecha builds the message: your note, the usual
   *Forwarded message* header, the original's text, and the files, fetched by
   number. They may total 25 MB at most. The sent copy is filed in your thread.
