@@ -128,7 +128,8 @@ have to be learned again in every chat the character appears in.
 
   `another` exists because a redraw is not always a complaint (IL10): a
   Redraw with no fault in it records that, not a verdict against the
-  picture. The set is closed so that a verdict is the owner's act and
+  picture. It is offered on Redraw only. After a 👎, which is already a
+  verdict, the chips are the six fault reasons. The set is closed so that a verdict is the owner's act and
   nothing else.
   A free-text reason would be the owner's words, which is clean but makes
   every consumer parse prose; it is left out of v1.
@@ -198,9 +199,11 @@ listed below.
 - **Retention.** **Every verdicted picture is pinned**: a 👍 or a 👎, a
   download, a pick, and the shown losers of a pick. Learning leans on 👎
   (§3), and the nightly redo, judge calibration and the embedding cache all
-  need the disliked picture's bytes, not only its event line. A verdict
-  whose picture is gone, or whose pin the budget refused, is marked
-  unscorable on its line and counted by `doctor`. It is never a neutral and
+  need the disliked picture's bytes, not only its event line. A pin the
+  budget refused is known at write time and marked unscorable on its own
+  line. A picture found gone later is never written back into the
+  append-only file. Readers treat a verdict whose bytes are missing as
+  unscorable when they read it, and `doctor` counts both kinds. It is never a neutral and
   never a pass. The pin copies the picture's bytes
   into the store's own `imagelearn/blobs/` by content address, so no work
   retention setting can take a liked picture. **Not into `imagelib/blobs/`**:
@@ -279,7 +282,10 @@ every comparison. It is a reward model without the RL.
   and agreement on the hardest cases the model could find is a different
   number every night. Each contact sheet carries a share of uniformly drawn
   pairs beside the least-sure ones. IL7's bar and step 3's judge
-  calibration are read off the uniform share only.
+  calibration are read off the uniform share only. **The uniform share is
+  never fitted.** Its picks are kept out of the taste model's training, or
+  the bar would be measured in-sample on a model that then gates bank
+  candidates and nightly arms.
 
 ### 6.2 The reference bank (looks)
 
@@ -314,7 +320,13 @@ outfit's bank is a later extension of the same mechanism.
 - **Recipes.** Each liked (owner's ask → scene → picture) is a recipe. When
   a new ask resembles an old one, the closest recipes reach the scene
   writer in the turn, through the channel `attempt_recall` uses, never in
-  the system prompt, which would break the cached prefix. **Risk:** a
+  the system prompt, which would break the cached prefix. **This widens
+  that channel's content rule**, and says so: `attempts.rs` hands back only
+  the owner's own words and closed tool names, while a recipe carries a
+  scene a model wrote. It is admitted only under §5's provenance gate
+  (every field clean, the session's `Origin` clean). It is delivered as a
+  record of what worked before, never as an instruction, as
+  `attempts::DELIVERY_STEM` frames its own. **Risk:** a
   persona already copies its own earlier calls into bare lists (§Image
   library, `SceneReader`). Recipes could make that worse, so they are
   measured on persona replays before they go on.
@@ -399,7 +411,8 @@ chat as §8's GPU guard describes:
    a web page. "Yesterday's misses, redone. Pick the better one in each."
 6. **The owner's picks** are events (`kind = sheet_pick`). They confirm
    fixes, admit bank candidates, gate any LoRA swap, and are the taste
-   model's most valuable data.
+   model's most valuable data. The exception is the uniform share, which
+   measures the model and never trains it (§6.1).
 
 **How we know it works.** Two measures are fixed before §9's step 4: the
 👍 rate on first renders in real use, and fault redraws per kept picture.
@@ -445,8 +458,9 @@ show that, because they grade the loop by its own question.
   (`hold.rs`). The nightly side's check after its write then sees the
   chat's hold and withdraws. A chat therefore waits at most one render:
   the one the loop had already submitted when it arrived. In the ordinary
-  interleaving it waits only for a check. Behind that, ComfyUI's own queue
-  holds up to `MAX_WAITING` pictures per conversation (`jobs.rs`). The nightly side always yields. A crashed loop's stale file is swept by
+  interleaving it waits only for a check. Separately, mecha's own job
+  queue lets up to `MAX_WAITING` pictures wait per conversation
+  (`jobs.rs`); that is mecha's queue, not ComfyUI's. The nightly side always yields. A crashed loop's stale file is swept by
   `process_alive`'s pid check, as `hold.rs` and `permit.rs` do. A check
   without a write would race: a chat's picture arriving between the check
   and the submit lands behind the nightly render, the exact delay the guard
@@ -480,7 +494,10 @@ Each step is useful on its own, and each has a gate before the next.
    repository can never switch `auto` on. Nothing changes behaviour.
    *Gate:* a readout after about three weeks: verdicts per week, the reason
    mix, and whether picks and taps agree.
-2. **Redraw with a reason** (in-chat; replaces Regenerate, IL10). Redraw
+2. **Redraw with a reason** (in-chat; replaces Regenerate, IL10). It sits
+   behind the same feature as step 1. With the feature off, Regenerate
+   stays exactly as it is, so no owner gets chips that record nothing.
+   Redraw
    offers the reason chips, skippable, then acts on the reason; with no
    reason or `another`, it varies one thing deliberately (IL11). Per reason:
    `not_them` draws again without building on the picture shown; `not_asked`
