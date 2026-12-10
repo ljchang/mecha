@@ -148,7 +148,7 @@ const INKLING_GEOMETRY: &[TierGeometry] = &[
 /// the GB10 (b13129, 2026-12-10), a private server at 98,304 a slot: a short
 /// request arriving three seconds into a 900-token reply finished in 8-11 s
 /// against 16.7 s on one slot, where it queued; the reply it ran beside
-/// decoded 15-32% slower while both generated (61-78 tok/s against 90), two
+/// decoded 13-32% slower while both generated (61-78 tok/s against 90), two
 /// streams together made about 25% more tokens a second, and a stream alone
 /// was as fast as on one slot (85 tok/s both ways). The window allocated does
 /// not move speed, so the arms ran smaller than this row; the cache cost
@@ -690,7 +690,9 @@ pub const CATALOG: &[Entry] = &[
     // graft's name because llama-server opens a later part by name next to
     // the first, and a split file's parts share one repository and revision
     // here. The projector and the draft are unsloth's own pins: the edit
-    // leaves both untouched.
+    // leaves both untouched. `min_engine_build` is the stock entry's by the
+    // same reasoning (one architecture, the same tensor types), and inherited
+    // rather than measured: the graft has run on b13034 and b13129 only.
     //
     // Measured on the GB10 only, not on a Mac. Refusals on 32 borderline
     // prompts: 0 with thinking off and 0 with it on, against the stock
@@ -1583,6 +1585,31 @@ mod tests {
         assert!(
             settings(section).contains_key("ctx-size") && settings(section).contains_key("top-k"),
             "the comparison is not vacuous"
+        );
+        // The script renders the uncensored twin through the same function,
+        // so the twin's entry must be served exactly as this one (review of
+        // #972): a change to one that leaves the other behind fails here.
+        let u = entry("qwen4-35b-a3b-uncensored").unwrap();
+        assert_eq!(
+            (
+                u.geometry,
+                u.lines,
+                u.temperature,
+                u.kv_kib_per_token,
+                u.state_mb_per_slot,
+                u.min_engine_build,
+                u.lazy
+            ),
+            (
+                e.geometry,
+                e.lines,
+                e.temperature,
+                e.kv_kib_per_token,
+                e.state_mb_per_slot,
+                e.min_engine_build,
+                e.lazy
+            ),
+            "the twin is served exactly as the stock entry, through the script's shared lines",
         );
         // The files: the script names the pinned weights, every shard and
         // the draft, and its projector is `mmproj_in`'s first choice, which

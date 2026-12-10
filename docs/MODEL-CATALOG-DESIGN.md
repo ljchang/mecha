@@ -97,7 +97,8 @@ entry, the uncensored Qwen3.6-35B-A3B, ships upstream without its MTP head;
 the GB10 serves it with the production model's head grafted on
 (`scripts/mtp-graft.py`, #516). Both inputs are pinned, so the output is
 deterministic: built on the owner's Mac on 2026-10-19 it was byte-identical
-to the GB10's (`8290c5ba…`). All three sources — Qwen's original, HauhauCS's
+to the GB10's (`8290c5ba…`). (The Qwen4 graft of §4 is hosted without
+that second build; its pin is the only record of its bytes.) All three sources — Qwen's original, HauhauCS's
 uncensored weights, unsloth's MTP conversion — are Apache 2.0, which permits
 redistributing a modified file with the license and a statement of what
 changed. So the graft is hosted at
