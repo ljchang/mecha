@@ -136,14 +136,13 @@ preset has always served four; Qwen4 served one until 2026-12-10.
 
 ## 4. The record
 
-One type, written by both appraisers, stored in the memory store:
+One type, written by the nightly appraiser and the in-run one, stored in
+the memory store as a record kind of its own (ruling 1):
 
 - **claims** — what happened, each resting on a referent the harness can
-  dereference, with a quote. Goal-free. Unchanged in meaning; the two
-  records name a referent differently today (`result:`/`turn:` pointers in
-  the file, a source id with its revision in the store), and which the one
-  record uses, and how a session pointer is grounded as a store source, is
-  pull request 2's to decide.
+  dereference, with a quote. Goal-free. Unchanged from the nightly
+  record's: a `result:` or `turn:` pointer into the session, grounded by
+  `appraisal_store`'s write door before the record is kept.
 - **assumed** — states the run is treating as true without having checked,
   each with the check that would settle it. New. This is the field the
   hand-worked episodes kept finding missing: each had an unverified
@@ -173,15 +172,12 @@ run nightly over memory and at the moment a goal changes.
 
 Every closed word above is a wire format: a word this build cannot read
 loads as unknown and never fails the record. That is how `appraisals.jsonl`
-reads today and not how the memory store does, where a record refuses an
-unknown field and an unknown word alike. The lenient rule is the one that
-holds in both homes, and in the store it takes more than an unknown arm.
-That store verifies a record by round trip, re-serializing what it read
-and comparing digests, so an arm that forgets the word it could not read
-makes a newer build's record read back as noncanonical: failed one stage
-later and more quietly. Pull request 2 either keeps the unread word so the
-round trip is exact, or takes the digest over the stored bytes; it also
-bounds `assumed` against the store's payload cap.
+reads today, and it is why the record does not become the memory store's
+existing `Interpretation` (§8): that type refuses an unknown field and an
+unknown word alike, and the store re-reads and re-hashes every one when it
+opens, so a row one build cannot read makes the whole store fail to open.
+A capture is stored as text the store never parses, and its reader is
+lenient in the same way the file's is.
 
 ## 5. When the harness appraises
 
@@ -230,12 +226,13 @@ the tool result that is the decision point has just made the conversation
 untrusted. The in-run appraiser therefore takes the live conversation's
 taint (`convo.taint`) at the decision point, through a constructor of its
 own that the nightly path cannot reach, and a record with no taint to
-read is untrusted. The memory store's record carries no
-origin today, and its retrieval answers untrusted for everything: safe, and
-it means no appraisal there can be told clean. So the record's origin and
-taint are stored with it in the new home (pull request 2), and until a
-clean read exists over that store, appraisals cross from one run to another
-only through `appraisals.jsonl`, as now. An appraisal is model prose about
+read is untrusted. In the memory store the record carries its
+origin and taint inside it, because the store's own answer for a capture
+is untrusted whatever it holds; and the capture is kept out of general
+recall, which would otherwise serve a tainted appraisal to any run that
+searched for its words. Its one reader applies the same clean rule as
+`AppraisalStore::clean`. Until that reader exists, appraisals cross from
+one run to another only through `appraisals.jsonl`, as now. An appraisal is model prose about
 content that may carry an injection, so §6 is where that matters.
 
 ## 6. What the appraisal may do
@@ -257,15 +254,19 @@ to be measured:
      carries the taint the record was made under. A record reaching a
      different run goes through `AppraisalStore::clean`, the only door a
      reader other than the owner has, which never returns an untrusted
-     one. This design opens no third door, and adds none over the memory
-     store until that store keeps an origin to filter on (§5).
+     one. This design opens no third door; a reader over the memory
+     store's copy applies the same rule to the origin stored in it (§5).
    - *Never in the prefix, and only where the harness's own voice already
      goes* (wiring I3, found on review of #291): the user slot the boredom
      notice uses, and results the harness itself produces (the `todo`
-     result, the outbox staging result, `goal_context`). Never appended to
-     an external tool result. A decision point is most often exactly such
-     a result, and harness prose inside third-party content is the mixing
-     the taint model exists to keep apart.
+     result, the outbox staging result). The rule is over the result and
+     not over a list of tool names: the line is never appended to a result
+     marked `external`, checked where it is appended. `goal_context` shows
+     why: it is the harness's own tool, and in a build with the memory
+     store its answer is marked from outside whenever a recalled record
+     is. A decision point is most often exactly such a result, and harness
+     prose inside third-party content is the mixing the taint model exists
+     to keep apart.
    - *A record made after outside content delivers a closed word and a
      pointer, never its prose*: a paraphrase of an injection is the
      injection rearranged.
@@ -297,13 +298,24 @@ to be measured:
 
 ## 8. Rulings
 
-The owner's, 2026-12-10, each as proposed:
+The owner's, 2026-12-10, each as proposed and the first revised:
 
-1. **The memory store is the record's home** (`Record::Interpretation`,
-   widened). The nightly appraiser writes there as well as to
-   `appraisals.jsonl`, whose readers keep it until each is moved. The
-   store exists only in builds with `memory-prototype`, so on a default
-   build the nightly appraiser writes the file alone.
+1. **The memory store is the record's home, as a capture kind of its
+   own.** Ruled first as the store's `Interpretation`, widened; revised the
+   same day when the write path was read. That type's claims must cite
+   sealed session-memory evidence a nightly session does not have, its
+   plain write is closed to the home store's schema version, and a widened
+   row an older build cannot read stops the store opening at all. So the
+   appraisal is stored the way episodes and the code library are: a
+   capture with its own connector, keyed by its session so that forgetting
+   the session forgets it, hidden from general recall, read leniently by
+   one reader. The nightly appraiser writes there as well as to
+   `appraisals.jsonl`, whose readers keep it until each is moved, and the
+   rows already in the file are written across once, as they are: a row
+   from before a field has none of it, and none is invented. The store's
+   `Interpretation` is left as it is. The store exists only in builds with
+   `memory-prototype`, so on a default build the nightly appraiser writes
+   the file alone.
 2. **The in-run appraiser exists only in builds with `memory-prototype`**,
    until that feature is the default.
 3. **Step 1 starts behind a lever that is off by default** and on for the
@@ -323,11 +335,10 @@ The owner's, 2026-12-10, each as proposed:
    closed goal list, and `TextAppraisal` carries them. No new caller and no
    behaviour change in a run. Measured by the nightly rows: how many name
    an assumption, and how often two goals get opposite directions. (#977)
-2. **The store's record, and the nightly appraiser writing to it.**
-   `Interpretation` is `deny_unknown_fields` and digest-checked, so widening
-   it to the same fields is a store-format change and is made here, with
-   the write that needs it (ruling 1): the fields, an unknown arm on each
-   closed word, and the record's origin and taint (§4, §5).
+2. **The store's copy.** The appraisal as a capture kind in the memory
+   store (ruling 1), hidden from recall; the nightly appraiser writing each
+   record there as well as to the file; and a command that writes the
+   file's existing rows across, safe to run twice.
 3. **Step 1 in the run.** The decision points of §5, the quarantined call,
    the stored record, a lever. Measured against §3's table on live runs.
 4. **Step 2.** Expectations judged when their evidence arrives.
