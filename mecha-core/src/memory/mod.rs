@@ -12,7 +12,7 @@ pub mod experience;
 pub mod fixture;
 mod forget;
 mod kept;
-pub use kept::{Kept, HIDDEN_FROM_RECALL};
+pub use kept::{Kept, HIDDEN_APPRAISALS, HIDDEN_FROM_RECALL};
 pub mod guard_coverage;
 pub mod host_capture;
 pub mod hybrid;

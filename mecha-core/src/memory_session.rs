@@ -1,10 +1,12 @@
 //! Explicit encrypted episodic retention for a single fresh ordinary run.
 //! This host API never executes an action or a provider; retry only admits a seal.
+mod appraisal;
 mod authority;
 pub mod chat;
 mod inline_notes;
 pub mod learning;
 mod library;
+pub use appraisal::KeptAppraisals;
 pub(crate) mod native_writer;
 mod recall;
 pub use recall::{

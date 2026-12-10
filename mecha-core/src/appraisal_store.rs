@@ -1387,7 +1387,7 @@ pub(crate) fn test_row(
 // ─── The store ──────────────────────────────────────────────────────────────
 
 /// What [`AppraisalStore::record`] did.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Recorded {
     /// Appended. `clean` says which door will serve it; `grounding` what
     /// the write door dropped.
@@ -1395,6 +1395,10 @@ pub enum Recorded {
         id: String,
         clean: bool,
         grounding: Grounding,
+        /// The record as it was written, for a caller that keeps a copy:
+        /// read back through a door, a withdrawn session's would be
+        /// missing and the whole ledger re-read to find one row.
+        row: Box<TextAppraisal>,
     },
     /// The draft carried no interpretation. Nothing was written.
     Empty,
@@ -1457,6 +1461,12 @@ impl AppraisalStore {
             None => Ok(Default::default()),
             Some(dir) => Ok(crate::session::Marks::load(dir)?.withdrawn_ids()),
         }
+    }
+
+    /// Whether the owner has withdrawn `session_id`: its row stays in the
+    /// file and no owner's door returns it, so no copy of it is made.
+    pub fn is_withdrawn(&self, session_id: &str) -> Result<bool> {
+        Ok(self.withdrawn()?.contains(session_id))
     }
 
     /// Open at the default location only if it already exists — a read path
@@ -1529,8 +1539,9 @@ impl AppraisalStore {
             .with_context(|| format!("syncing {}", path.display()))?;
         Ok(Recorded::Written {
             clean: record.is_clean(),
-            id: record.id,
-            grounding: record.grounding,
+            id: record.id.clone(),
+            grounding: record.grounding.clone(),
+            row: Box::new(record),
         })
     }
 
@@ -3385,6 +3396,7 @@ mod tests {
             id,
             clean,
             grounding,
+            ..
         } = store
             .record(&evidence, draft(), "local-model", &known())
             .unwrap()
