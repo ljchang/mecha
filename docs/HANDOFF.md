@@ -22,6 +22,17 @@ maps which document holds what.
 
 ## Where the work is
 
+**Qwen4 on two slots (2026-12-10).** Merged and deployed (#970, #972);
+HISTORY has the entry, and the machine's state is under "Environment as
+left". Two things are open:
+- **Not yet run:** `mecha model add qwen4-35b-a3b-uncensored` end to end.
+  The fetch, verify and install path is the shared one; this entry has
+  never been through it.
+- **Being watched:** the router's prompt-cache evictions with two slots.
+  The Qwen4 presets set no `cache-ram`, so they run at llama.cpp's own
+  default of 8 GiB, where the production presets set 16,384. Whether that
+  is enough for two 262,144 slots is not measured.
+
 **Mail forwarding (2026-12-10).** `mail_forward` is merged and deployed
 (#973, main `d56a5acaf`); HISTORY has the entry. Deployed 13:13Z 2026-12-10:
 `mecha` and `mecha-mail` installed (`mecha --version` names `d56a5acaf`, and
@@ -2518,6 +2529,17 @@ binary is absent |
 `cargo clippy --all-targets` is clean and should stay that way.
 
 ## Environment as left
+
+**2026-12-10 deploys:** two on the GB10. At 04:47Z `mecha` was installed
+from `0115e4785` (#969 to #972), built with the `memory-prototype`
+feature; `mecha-slack`, `mecha-triggers`, `mecha-drain`,
+`mecha-voice-worker` and `mecha-serve` were restarted, and `web/dist` republished; at 13:13Z the same
+from `d56a5acaf` (#973), with `mecha-mail`. The router has run engine b13129
+since 00:25Z and Qwen4 on two slots of 262,144 since 03:05Z; the config's
+`context_window` for both Qwen4 providers is 262144 to match. The router
+still starts on Qwen3.6 (the owner's choice), so after a router restart
+`mecha model use qwen4-uncensored` brings Qwen4 back. The two open items
+are under "Where the work is".
 
 **2026-11-10 graph checkpoint:** isolated Spark source/build and authored-data
 qualification only; current totals are at the top of this handoff. No production
