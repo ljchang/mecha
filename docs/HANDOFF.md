@@ -36,9 +36,11 @@ is unrouted). Open work:
 - Review minors, the owner's to weigh:
   - The outbox pane's unverified-split warning says the reply goes to the
     newest message, which is wrong for a forward.
-  - A `list_attachments` failure in the `mail_forward` arm reports "may or may
-    not have gone out", and so does `forward_failed` for an auth failure or a
-    failed `createForward`, when nothing could have been sent.
+  - Failures before anything could be sent are still recorded as outcome
+    unknown. A `list_attachments` failure in the `mail_forward` arm returns
+    through `fail(…)`, which leaves `not_dispatched` unset where `refuse(…)`
+    would set it. `forward_failed` says "check Sent" for an auth failure or a
+    failed `createForward`, too.
   - `native_forward` in `commands/mail.rs` repeats `setup::find_tool`'s
     prefix rule.
   - `mail_get_thread` still labels the id "Message id (for mail_reply)".
