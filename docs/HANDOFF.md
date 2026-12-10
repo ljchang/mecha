@@ -22,20 +22,40 @@ maps which document holds what.
 
 ## Where the work is
 
+**Mail forwarding (2026-12-10).** `mail_forward` is merged and deployed
+(#973, main `d56a5acaf`, installed and restarted 13:13Z 2026-12-10);
+HISTORY has the entry. It forwards a message with the attachments chosen by
+thread number and name, re-checked at release. `~/.mecha/config.toml` routes
+it through the outbox (`"mail__mail_forward"` in `[outbox] tools`, added the
+same day; a fresh clone needs the line, or every start warns that a sender
+is unrouted). Open work:
+- **Not verified from a real chat:** a web chat staging a forward, and the
+  outbox card for it. Sending was checked live on both accounts, outside the
+  outbox; a routed call stages even with the interlock armed
+  (`a_routed_call_stages_even_with_the_trifecta_armed`).
+- Review minors, the owner's to weigh:
+  - The outbox pane's unverified-split warning says the reply goes to the
+    newest message, which is wrong for a forward.
+  - A `list_attachments` failure in the `mail_forward` arm reports "may or may
+    not have gone out", and so does `forward_failed` for an auth failure or a
+    failed `createForward`, when nothing could have been sent.
+  - `native_forward` in `commands/mail.rs` repeats `setup::find_tool`'s
+    prefix rule.
+  - `mail_get_thread` still labels the id "Message id (for mail_reply)".
+  - An inline `itemAttachment` on Outlook is numbered but refused if chosen.
+  - A long forwarded subject is not folded; `mail_send` has the same shape.
+  - `send_with_retry` retries a Gmail send after a transport error, so a
+    connection lost after Gmail accepted a large forward could send it twice;
+    `mail_send` has the same shape.
+  - The outbox title uses the thread's subject, not the forwarded message's.
+
 **Mail attachments (2026-12-10).** `mail_attachment_get` is merged (#969,
-main `6573f9e29`); HISTORY has the entry. A thread lists its attachments by
-number and the tool fetches one; mecha-core, not the mail server, writes it
-into the chat's `attachments/`. **Half deployed:** `mecha-mail` (and the
-other binaries in that crate) were installed from `6573f9e29` on 2026-12-10
-and answer `tools/list` with the tool. `mecha`, `web/dist`, and the
-`mecha-serve` and `mecha slack connect` restarts wait for the next full
-deploy. Until then, the running processes still hold the old mail server.
-Even after a restart, the old `mecha` would show the file as
-`[resource content omitted]` and save nothing, so install `mecha` before
-restarting. Open work:
-- **Not verified in a real chat:** a model fetching an attachment through
-  `mecha serve` and the web chat's Download link. It has been checked end to
-  end against both real accounts, outside the web chat.
+main `6573f9e29`) and deployed (main `0115e4785`, 04:47Z 2026-12-10);
+HISTORY has the entry. A test-marked `mecha run` on the installed build
+fetched a Gmail PDF into the workspace's `attachments/` the same morning.
+Open work:
+- **Not clicked in a browser:** the web chat's Download link for a fetched
+  attachment.
 - Two review minors, the owner's to weigh: `mail_attachment_get` is missing
   from `ITEM_OPS` in `item_ops_declare_the_single_account_and_never_a_configured_one`;
   and when a provider omits an attachment's size, the 25 MB check runs only
