@@ -137,7 +137,12 @@
       ? ''
       : asEvent
         ? (args.title ?? detail.headline)
-        : detail.headline || (forwarded ? forwardSubject(thread?.subject) : replySubject(thread?.subject)),
+        : // A forward's own headline is its recipients (`to` is its only
+          // header), so the forwarded subject, when the run read the thread,
+          // goes first (review of #973).
+          (forwarded && thread?.subject ? forwardSubject(thread.subject) : null) ||
+          detail.headline ||
+          replySubject(thread?.subject),
   );
   const invited = $derived(attendeesOf(args));
   const doc = $derived(detail ? docEdit(detail.tool, detail.args) : null);

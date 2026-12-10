@@ -4875,8 +4875,10 @@ review alone:
   base64 under a boundary that base64 cannot produce. A sender's content type
   is kept only if it is a plain `type/subtype` token pair, and never
   `message/*`, which may not be base64. A sender's filename goes in as RFC
-  2231 plus an ASCII fallback, never raw. The subject, the one header value
-  the original supplies, is refused if it holds a control character. Files
+  2231 plus an ASCII fallback, never raw. Of the header values the original
+  supplies, the subject is refused if it holds any control character, and the
+  Message-ID that `In-Reply-To` carries keeps the reply guard (no CR, LF or
+  NUL, `valid_reply_message_id`). Files
   total at most 25 MB, checked against listed sizes first and fetched bytes
   after.
 - **`mecha mail forward` uses it only where the outbox routes it**

@@ -1342,7 +1342,8 @@ fn attachment_file_name(a: &Attachment) -> String {
 
 fn forward_too_large() -> String {
     format!(
-        "those attachments come to more than {} MB, more than one message can carry, so          nothing was forwarded; forward fewer of them",
+        "those attachments come to more than {} MB, more than one message can carry, so \
+         nothing was forwarded; forward fewer of them",
         forward::MAX_FORWARD_BYTES >> 20
     )
 }
@@ -2868,6 +2869,15 @@ mod tests {
 
     fn names(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// Review of #973: a broken line continuation put a run of spaces into
+    /// the refusal the model reads.
+    #[test]
+    fn the_forward_size_refusal_reads_as_one_sentence() {
+        let why = forward_too_large();
+        assert!(!why.contains("  "), "{why}");
+        assert!(why.contains("25 MB"), "{why}");
     }
 
     #[test]
