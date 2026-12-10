@@ -132,12 +132,11 @@ pub fn check_corrections(home: &Path) -> Vec<Finding> {
 /// The image-learning store (`IMAGE-LEARNING-DESIGN.md` §5): whether it
 /// reads whole, and what of it cannot be scored — a pin the budget refused,
 /// and a pinned picture gone since. Neither is ever a neutral, so each is
-/// said. Looked at only once the store exists: no store is no verdicts yet.
+/// said. No store is no verdicts yet, and no finding.
 pub fn check_image_learning(home: &Path) -> Vec<Finding> {
     let store = crate::imagelearn::Store::in_home(home);
-    if !store.dir().is_dir() {
-        return Vec::new();
-    }
+    // No guard on the directory: `standing` answers an absent store with
+    // zeros, and one that cannot be read is a finding, never silence.
     let s = match store.standing() {
         Ok(s) => s,
         Err(e) => {
@@ -179,7 +178,9 @@ pub fn check_image_learning(home: &Path) -> Vec<Finding> {
             detail: format!(
                 "The pinned pictures hold {} MiB. A verdict whose picture was not kept cannot \
                  be scored; nothing already kept is ever evicted to make room. Raise \
-                 pin_budget_mb in [image_learning] of ~/.mecha/config.toml to keep more.",
+                 pin_budget_mb in [image_learning] of ~/.mecha/config.toml to keep the \
+                 pictures verdicted from now on; nothing re-pins one already refused, so \
+                 these stay unscorable.",
                 s.bytes / (1024 * 1024)
             ),
             remedy: None,

@@ -298,6 +298,9 @@ impl Event {
         if self.losers.contains(&self.sha) {
             return Some("a pick cannot lose to itself".into());
         }
+        if self.losers.iter().collect::<BTreeSet<_>>().len() != self.losers.len() {
+            return Some("a version shown once is one loser, not two".into());
+        }
         if self.kind == Kind::Unknown || self.surface == Surface::Unknown {
             return Some("this build does not write an unknown kind or surface".into());
         }
@@ -615,8 +618,13 @@ impl Store {
                 }
                 // What a kept line still needs pinned: its verdicted pictures,
                 // less any its budget refused (those were never its bytes). A
-                // line this build cannot parse keeps every sha it mentions.
+                // known kind that is no verdict (a Redraw for `another`)
+                // pinned nothing, so it keeps nothing. A line this build
+                // cannot read, or a kind it does not know, keeps every sha it
+                // mentions: a newer build's line may have pinned them.
                 match serde_json::from_str::<Event>(line) {
+                    Ok(e) if e.kind == Kind::Unknown => named.extend(shas_in(line)),
+                    Ok(e) if !e.carries_verdict() => {}
                     Ok(e) => named.extend(
                         e.pictures()
                             .filter(|sha| !e.refused.iter().any(|r| r == sha))
@@ -1024,6 +1032,51 @@ mod tests {
         std::fs::remove_dir_all(&h).ok();
     }
 
+    /// A line that is no verdict pinned nothing, so it keeps nothing
+    /// through another chat's forget; a kind this build does not know keeps
+    /// what it names, since a newer build's line may have pinned it.
+    #[test]
+    fn only_a_verdict_or_an_unknown_kind_keeps_a_pin() {
+        let h = home();
+        let store = Store::in_home(&h);
+        let a = Kept::assistant(&session("ca", None));
+        let b = Kept::assistant(&session("cb", None));
+        let p = picture(&h, "p.png", b"liked by a");
+        let q = picture(&h, "q.png", b"liked by a too");
+        store
+            .record(&a, &act(Kind::Up, None, &p), BIG, Utc::now())
+            .unwrap();
+        store
+            .record(&a, &act(Kind::Up, None, &q), BIG, Utc::now())
+            .unwrap();
+        store
+            .record(
+                &b,
+                &act(Kind::Redraw, Some(Reason::Another), &p),
+                BIG,
+                Utc::now(),
+            )
+            .unwrap();
+        let mut text = std::fs::read_to_string(store.events_path()).unwrap();
+        text.push_str(&format!(
+            "{{\"sha\":\"{}\",\"surface\":\"chat\",\"chat\":\"cc\",\"kind\":\"wink\",\
+             \"at\":\"2026-12-10T00:00:00Z\"}}\n",
+            sha_of(b"liked by a too")
+        ));
+        std::fs::write(store.events_path(), text).unwrap();
+        assert_eq!(
+            store.forget(Chat::Assistant("ca")).unwrap(),
+            Forgot { lines: 2, pins: 1 }
+        );
+        assert!(pinned(&store.blobs(), &sha_of(b"liked by a"))
+            .unwrap()
+            .is_none());
+        assert!(pinned(&store.blobs(), &sha_of(b"liked by a too"))
+            .unwrap()
+            .is_some());
+        std::fs::remove_dir_all(&h).ok();
+    }
+
     #[test]
     fn a_pin_gone_since_is_counted_missing() {
         let h = home();
@@ -1183,6 +1236,7 @@ mod tests {
         let mut files = Vec::new();
         walk(&workspace.join("mecha-core/src"), &mut files);
         walk(&workspace.join("mecha-cli/src"), &mut files);
+        walk(&workspace.join("mecha-mail/src"), &mut files);
         assert!(files.len() > 50, "the walk found the sources");
         let mut builds = BTreeSet::new();
         for f in files {
