@@ -5,7 +5,7 @@
   import {
     kindOf, KINDS, editsAsEvent, eventFields, eventArgs, inclusiveEnd, whenLabel, eventZone,
     attendeesOf, MAIL_HEADERS, ago, localZone, EVENT_CARD_KEYS, unreadableAccounts, unreadableNote,
-    threadOf, ROUTING_KEYS, toolSuffix, threadMessages, answeredMessage, msgWhen,
+    threadOf, ROUTING_KEYS, toolSuffix, forwardedFiles, forwardSubject, forwardedMessage, threadMessages, answeredMessage, msgWhen,
     rowSummary, docEdit, DOC_EDIT_KEYS, REJECT_REASONS, tooSoon,
     replySubject, liveThread, sinceDrafted, readOf, shouldReread,
     demotionLine, withNotes, editedLabel,
@@ -124,20 +124,38 @@
   // The thread the run read, as messages: the one a reply answers is shown
   // as mail — who, when, what they said — and the rest one click away.
   const readThread = $derived(readOf(detail));
-  const answered = $derived(readThread ? answeredMessage(readThread, args) : null);
+  // A forward sends the message its files come from, not the newest one.
+  const answered = $derived(
+    !readThread ? null : forwarded ? forwardedMessage(readThread, args) : answeredMessage(readThread, args),
+  );
   const otherSources = $derived((detail?.sources ?? []).filter((x) => x !== readThread?.source));
   // A reply's sender is the thread's account, looked up at send time; say so
   // when the draft does not name one itself.
   const fromThread = $derived(thread && !mailHeaders.some(([k]) => k === 'account') ? thread.account : null);
+  // A forward's files, shown as their own card rather than as JSON in the
+  // arguments grid; null for every other draft.
+  const forwarded = $derived(detail ? forwardedFiles(detail.tool, detail.args) : null);
   const title = $derived(
-    !detail ? '' : asEvent ? (args.title ?? detail.headline) : detail.headline || replySubject(thread?.subject),
+    !detail
+      ? ''
+      : asEvent
+        ? (args.title ?? detail.headline)
+        : // A forward's own headline is its recipients (`to` is its only
+          // header), so the forwarded subject, when the run read the thread,
+          // goes first (review of #973).
+          (forwarded && thread?.subject ? forwardSubject(thread.subject) : null) ||
+          detail.headline ||
+          replySubject(thread?.subject),
   );
   const invited = $derived(attendeesOf(args));
   const doc = $derived(detail ? docEdit(detail.tool, detail.args) : null);
   const unshown = $derived(
     asEvent
       ? [...(detail?.headers ?? []), ...(detail?.other ?? [])].filter(([k]) => !EVENT_CARD_KEYS.includes(k))
-      : (detail?.other ?? []).filter(shown).filter(([k]) => !(doc && DOC_EDIT_KEYS.includes(k))),
+      : (detail?.other ?? [])
+          .filter(shown)
+          .filter(([k]) => !(doc && DOC_EDIT_KEYS.includes(k)))
+          .filter(([k]) => !(forwarded && k === 'attachments')),
   );
 
   async function loadList() {
@@ -915,7 +933,7 @@
               <!-- Only a verified split may say who a reply goes back to: a
                    body can forge a header, and a staged reply names no one
                    else. Unverified, it is what the run read, newest last. -->
-              <div class="kicker">{toolSuffix(detail.tool) !== 'mail_reply' ? 'Written from' : readThread.verified || since?.grew ? 'Replying to' : 'The thread it read'}</div>
+              <div class="kicker">{forwarded ? (answered ? 'Forwarding' : 'The thread it read') : toolSuffix(detail.tool) !== 'mail_reply' ? 'Written from' : readThread.verified || since?.grew ? 'Replying to' : 'The thread it read'}</div>
               {#if toolSuffix(detail.tool) === 'mail_reply' && !args.message_id}
                 <!-- The draft answers the newest message *the run read*; the
                      reply goes to the newest one when it is sent, and a draft
@@ -961,6 +979,8 @@
                 {#each readThread.messages as m}{@render message(m, m === answered)}{/each}
               {:else if readThread.verified && answered}
                 {@render message(answered, false)}
+              {:else if readThread.verified && forwarded}
+                <div class="muted">mecha can't tell from this read which message the forward sends — show the thread to see what it did read. The send itself takes the message its files come from.</div>
               {:else if readThread.verified}
                 <div class="muted">The message this replies to is not in the thread the run read — show the thread to see what it did read.</div>
               {/if}
@@ -997,6 +1017,15 @@
               <div class="lbody"><MailBody text={detail.body} revealLinks /></div>
             {/if}
           </div>
+          {#if forwarded}
+            <!-- What a forward carries: each file by the number and name the
+                 send checks again, so a thread that changed since cannot swap
+                 one. Only files the forwarded message itself holds can go. -->
+            <div class="card pad col">
+              <div class="kicker">{forwarded.length ? 'forwarded with these files from the message, each checked by name when it is sent' : 'forwarded without its files'}</div>
+              {#each forwarded as f}<div class="hrow"><span class="hkey">[{f.number}]</span><span class="hval">{f.name}</span></div>{/each}
+            </div>
+          {/if}
           {#if restHeaders.length}
             <div class="card pad hgrid">
               {#each restHeaders as [key, value]}<div class="hrow"><span class="hkey">{key}</span><span class="hval">{value}</span></div>{/each}

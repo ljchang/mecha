@@ -14,6 +14,7 @@
 pub mod accounts;
 pub mod bookings;
 pub mod builtin;
+pub mod forward;
 pub mod freebusy;
 pub mod google;
 pub mod http;

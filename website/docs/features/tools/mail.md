@@ -50,6 +50,7 @@ untrusted_input = true
 tools = [
   "mail__mail_send",
   "mail__mail_reply",
+  "mail__mail_forward",
   "mail__calendar_create_event",
   "mail__calendar_update_event",
   "mail__calendar_delete_event",
@@ -127,9 +128,9 @@ account `campus`: run `mecha-mail auth campus --provider outlook`
 
 ## Resolution: the rule that shapes the surface
 
-Fourteen tools — `mail_search`, `mail_recent`, `mail_get_thread`,
+Fifteen tools — `mail_search`, `mail_recent`, `mail_get_thread`,
 `mail_attachment_get`, `mail_send`,
-`mail_reply`, `mail_triage`, `calendar_list`, `calendar_list_events`, `calendar_freebusy`,
+`mail_reply`, `mail_forward`, `mail_triage`, `calendar_list`, `calendar_list_events`, `calendar_freebusy`,
 `calendar_create_event`, `calendar_hold`, `calendar_update_event`,
 `calendar_delete_event` — and three resolution modes.
 
@@ -322,7 +323,7 @@ anything leaves.
 A thread read lists each message's files, numbered across the whole thread:
 
 ```text
-Attachments (fetch one by its number with mail_attachment_get):
+Attachments (fetch one by its number with mail_attachment_get, or forward it with mail_forward):
   [4] Quotation_2025-07-11.pdf · application/pdf · 86 KB
 ```
 
@@ -354,6 +355,41 @@ with `document_read`, which marks the text as outside content.
 On an Outlook account, the attachment list costs one more request per message
 that has attachments, and a failed list is noted beside the thread. Gmail's
 come with the thread itself.
+
+## Forwarding
+
+`mail_forward` sends one message on, as it came, with the files it carries,
+and a covering note of yours on top. It is a send, so it is in `[outbox]
+tools`, and every forward waits in the outbox for you: who it goes to, the
+note, the message it forwards and each file by name.
+
+The model names the files the way the thread listing shows them: number and
+name, such as `{"number": 4, "name": "Quotation_2025-07-11.pdf"}`.
+
+- **Only what the mail already held can go.** A forward carries files from the
+  message it forwards and nothing else. There is no path argument, so nothing
+  from the chat's folder or the rest of the machine can be attached.
+- **The files must come from one message, and that message is forwarded.** A
+  forward with no files names its message with `message_id` instead.
+- **A name that no longer matches its number stops the send.** Each number is
+  checked against the name you approved when the outbox releases the forward,
+  so a thread that grew in between cannot swap the file.
+- **Outlook forwards natively.** Graph makes a forward draft that holds the
+  original's files. The ones you did not choose are deleted, and the draft's
+  recipients and files are read back before it is sent. A draft that does not
+  match is deleted, not sent. Pictures the original's body shows inline travel with
+  the body, as they do in Outlook's own forward.
+- **Gmail has no forward,** so mecha builds the message: your note, the usual
+  *Forwarded message* header, the original's text, and the files, fetched by
+  number. They may total 25 MB at most. The sent copy is filed in your thread.
+  Pictures the original's body shows inline are not carried.
+- **A link is not a file.** A OneDrive or SharePoint link cannot be forwarded
+  as an attachment.
+
+`mecha mail forward` and the web mail page's forward use it when it is routed
+through the outbox. Without that route they retell the thread through
+`mail_send`, without its files, and mecha warns on every start that
+`mail_forward` can send and is not routed.
 
 ## Capability labeling: reads are untrusted sources, not send sinks
 

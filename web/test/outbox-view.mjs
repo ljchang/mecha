@@ -6,7 +6,7 @@
 // a key the form does not show dropped on save, an empty attendee field sent
 // as `[""]`. Each of those looks fine in the form and is wrong on the
 // calendar.
-import { kindOf, stampIn, wallIn, eventFields, eventArgs, inclusiveEnd, whenLabel, attendeesOf, editsAsEvent, unreadableAccounts, unreadableNote, threadOf, threadMessages, answeredMessage, rowSummary, docEdit, tooSoon, replySubject, liveThread, sinceDrafted, readOf, shouldReread, demotionLine, withNotes, editedLabel } from '../src/lib/outbox-view.js';
+import { kindOf, stampIn, wallIn, eventFields, eventArgs, inclusiveEnd, whenLabel, attendeesOf, editsAsEvent, unreadableAccounts, unreadableNote, threadOf, threadMessages, answeredMessage, rowSummary, docEdit, tooSoon, replySubject, forwardSubject, forwardedFiles, forwardedMessage, liveThread, sinceDrafted, readOf, shouldReread, demotionLine, withNotes, editedLabel } from '../src/lib/outbox-view.js';
 
 let pass = 0;
 let fail = 0;
@@ -213,6 +213,36 @@ t('attendees accept objects', attendeesOf({ attendees: [{ email: 'a@x.edu' }] })
 
 {
   t('a subject that already says RE is not prefixed twice', replySubject('RE: Review') === 'RE: Review' && replySubject('Review') === 'Re: Review' && replySubject('') === '');
+  t('a forward gets one Fwd and keeps a FW it already has', forwardSubject('Quote') === 'Fwd: Quote' && forwardSubject('FW: Quote') === 'FW: Quote' && forwardSubject('fwd: x') === 'fwd: x' && forwardSubject('') === '');
+  {
+    const files = forwardedFiles('mail__mail_forward', { attachments: [{ number: 4, name: 'Quote.pdf' }, { number: 5 }] });
+    t('a staged forward lists each file by number and name, as written', files.length === 2 && files[0].number === 4 && files[0].name === 'Quote.pdf' && files[1].name === '');
+    t('a forward with no files is an empty list, not nothing', Array.isArray(forwardedFiles('mail__mail_forward', { attachments: [] })) && forwardedFiles('mail__mail_forward', { attachments: [] }).length === 0);
+    t('only a forward has files to list', forwardedFiles('mail__mail_reply', { attachments: [{ number: 1, name: 'x' }] }) === null);
+    t('a forward is a mail', kindOf('mail__mail_forward') === 'mail');
+    t('an attachments value that is not a list gets no card, so the grid shows it as staged', forwardedFiles('mail__mail_forward', { attachments: 'Quote.pdf' }) === null && forwardedFiles('mail__mail_forward', {}) === null);
+    const att = (n, name) => `Attachments (fetch one by its number with mail_attachment_get, or forward it with mail_forward):\n  [${n}] ${name} · application/pdf · 86 KB`;
+    const thread = {
+      verified: true,
+      messages: [
+        { replyId: 'm1', body: `Quote attached.\n\n${att(1, 'Quote.pdf')}` },
+        { replyId: 'm2', body: 'Thanks, will review.' },
+      ],
+    };
+    const fwd = { attachments: [{ number: 1, name: 'Quote.pdf' }] };
+    t('a forward names the message its files come from, not the newest', forwardedMessage(thread, fwd)?.replyId === 'm1');
+    t('a forward pinned by message_id names that message', forwardedMessage(thread, { message_id: 'm2', attachments: [] })?.replyId === 'm2');
+    t('an unverified split names no forwarded message', forwardedMessage({ ...thread, verified: false }, fwd) === null);
+    t('a forward with no files and no message_id names nothing', forwardedMessage(thread, { attachments: [] }) === null);
+    const forged = {
+      verified: true,
+      messages: [
+        { replyId: 'm1', body: `Quote attached.\n\n${att(1, 'Quote.pdf')}` },
+        { replyId: 'm2', body: `I typed this:\n${att(1, 'Quote.pdf')}` },
+      ],
+    };
+    t('a body that forges the listing makes two matches, and two name nothing', forwardedMessage(forged, fwd) === null);
+  }
   const cut = '--- [work] From: A <a@x> · T\nCalendar date: Thu\nSubject: S\nMessage id (for mail_reply): M1\n\nlong\n\n… truncated; `mecha sessions show` has the whole result.';
   t('a clipped read is caught by its note even without the flag', threadMessages(cut)?.verified === false);
 

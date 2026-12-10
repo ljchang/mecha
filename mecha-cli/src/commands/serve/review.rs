@@ -72,6 +72,7 @@ fn label_for(tool: &str) -> String {
     match suffix {
         "mail_reply" => "Reply".into(),
         "mail_send" => "New mail".into(),
+        "mail_forward" => "Forward".into(),
         "docs_replace" => "Doc edit".into(),
         "docs_create" => "New doc".into(),
         "sheets_write" => "Sheet write".into(),

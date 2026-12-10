@@ -484,7 +484,7 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
                 global,
                 &thread_id,
                 account.as_deref(),
-                Draft::Forward(to),
+                Draft::Forward { to, native: false },
                 note.as_deref(),
             )
             .await
@@ -3683,10 +3683,32 @@ fn one_of<T: Copy>(name: &str, given: &str, table: &[(&str, T)]) -> Result<T> {
         })
 }
 
+/// Whether this run can forward natively: a `mail_forward` the outbox
+/// routes. One it does not route is left alone, because a forward drafted
+/// through it would be sent rather than staged; the run retells the thread
+/// with `mail_send` instead, as it did before the tool existed, and the start
+/// warning names the unrouted sender.
+fn native_forward(agent: &mecha_core::agent::Agent) -> bool {
+    let Some(route) = agent.context().outbox.as_ref() else {
+        return false;
+    };
+    agent.registry().iter().any(|tool| {
+        let name = tool.name();
+        (name == "mail_forward" || name.ends_with("__mail_forward")) && route.routes(name)
+    })
+}
+
 /// Which kind of draft a run is producing.
 pub enum Draft {
     Reply,
-    Forward(String),
+    /// `native`: forward with `mail_forward`, the message as it came and the
+    /// files it carries, rather than a new `mail_send` that retells it. Set
+    /// once the run's tools are known ([`native_forward`]); a caller passes
+    /// `false`.
+    Forward {
+        to: String,
+        native: bool,
+    },
     Schedule,
 }
 
@@ -3694,7 +3716,7 @@ impl Draft {
     fn verb(&self) -> &'static str {
         match self {
             Draft::Reply => "reply",
-            Draft::Forward(_) => "forward",
+            Draft::Forward { .. } => "forward",
             Draft::Schedule => "schedule",
         }
     }
@@ -3745,6 +3767,13 @@ async fn draft(
              so drafts are staged instead of delivered"
         );
     }
+    let kind = match kind {
+        Draft::Forward { to, .. } => Draft::Forward {
+            native: native_forward(&prepared.agent),
+            to,
+        },
+        other => other,
+    };
 
     let session_dir = mecha_core::session::Session::default_dir()?;
     let session = mecha_core::session::Session::create(
@@ -3992,7 +4021,17 @@ fn draft_prompt(
              cannot answer it without information you do not have, draft \
              nothing and say which is the case.\n",
         ),
-        Draft::Forward(to) => p.push_str(&format!(
+        Draft::Forward { to, native: true } => p.push_str(&format!(
+            "Forward this to {to} with `mail_forward`, which sends the message \
+             as it came, with its files. Take the message ids and attachment \
+             numbers from `mail_get_thread`: forward the newest message that \
+             carries attachments, listing every one of its attachments by \
+             number and name; if no message carries any, forward the newest \
+             message, with its `message_id` and `attachments: []`. Put a short \
+             covering line in `body_markdown` saying why it is being sent on. \
+             Do not editorialise beyond that.\n"
+        )),
+        Draft::Forward { to, native: false } => p.push_str(&format!(
             "Forward this to {to} with `mail_send`: a short covering line \
              saying why it is being sent on, then the thread. Do not \
              editorialise beyond that.\n"
@@ -4491,6 +4530,25 @@ mod draft_prompt_tests {
             p.contains("The owner adds: invite priya@example.edu"),
             "{p}"
         );
+    }
+
+    /// A forward goes out as the message it is, files and all, when the run
+    /// has a routed `mail_forward`; without one it retells the thread through
+    /// `mail_send`, which carries no files, as before the tool existed.
+    #[test]
+    fn a_forward_is_the_message_itself_when_the_tool_is_routed() {
+        let forward = |native| Draft::Forward {
+            to: "finance@example.edu".into(),
+            native,
+        };
+        let p = draft_prompt(&rec(), "t1", "campus", &forward(true), None);
+        assert!(p.contains("with `mail_forward`"), "{p}");
+        assert!(p.contains("every one of its attachments"), "{p}");
+        assert!(p.contains("`attachments: []`"), "{p}");
+        assert!(!p.contains("mail_send"), "{p}");
+        let p = draft_prompt(&rec(), "t1", "campus", &forward(false), None);
+        assert!(p.contains("with `mail_send`"), "{p}");
+        assert!(!p.contains("mail_forward"), "{p}");
     }
 }
 

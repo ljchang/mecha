@@ -4844,6 +4844,48 @@ sibling on a collision, never an overwrite). The rules that hold it up:
   staged. The bytes never enter the conversation. `document_read`, which marks
   a PDF's text as outside content, is how the model reads one.
 
+**A forward carries what the mail already held, and nothing else**
+(`mail_forward`, `mecha-mail/src/forward.rs`). It is a send like `mail_send`:
+`openWorldHint`, `Irreversible` in the effect table, and in `feature::mcp_wiring`'s
+outbox, so it stages. What it may carry is bounded by its schema, not by
+review alone:
+
+- **No path argument.** Files are named by their number in the thread, so a
+  forward can attach a file from that message and never one from the chat's
+  folder or the machine. Sending a private file the model chose to an
+  address the model chose is what an injection wants. Here the file set is
+  the mail's own, and the recipient is reviewed in the outbox.
+- **Each number is pinned to the name it was shown under**
+  (`forward::target`), and checked when the outbox releases the call, not
+  when it was staged. A thread that grew between staging and release cannot
+  swap the file the owner approved. `attachments` is required, `[]` included,
+  so a staged forward always says which files it carries. All of them come
+  from one message, which is the one forwarded. With no files, `message_id`
+  is required: "the newest message" is not something a reviewer can check.
+- **Outlook forwards natively, and what leaves is read back**
+  (`graph_mail::forward_to`, the `DraftForward` seam beside `DraftReply`).
+  `createForward` makes a draft holding the original's files. The unchosen
+  ones are deleted by name, the note is put inside the body, and the
+  recipients (as a set, no Cc or Bcc) and the remaining non-inline files are
+  read back before `send`. Any mismatch deletes the draft. The files never
+  pass through mecha.
+- **Gmail has no forward**, so the message is built here
+  (`forward::gmail_forward_message`) and sent through the upload endpoint
+  (`GmailProvider::send_raw`), filed in the owner's thread. Each part is
+  base64 under a boundary that base64 cannot produce. A sender's content type
+  is kept only if it is a plain `type/subtype` token pair, and never
+  `message/*`, which may not be base64. A sender's filename goes in as RFC
+  2231 plus an ASCII fallback, never raw. Of the header values the original
+  supplies, the subject is refused if it holds any control character, and the
+  Message-ID that `In-Reply-To` carries keeps the reply guard (no CR, LF or
+  NUL, `valid_reply_message_id`). Files
+  total at most 25 MB, checked against listed sizes first and fetched bytes
+  after.
+- **`mecha mail forward` uses it only where the outbox routes it**
+  (`native_forward`). Otherwise the draft would be sent instead of staged, so
+  the run falls back to retelling the thread through `mail_send`, and the
+  start warning names `mail_forward` as an unrouted sender.
+
 **Bulk reading is an operator verb, never a tool.** `mecha-mail corpus`
 downloads a span of mail for analysis, and it is absent from the MCP surface on
 purpose: the model has no business reading a year of mail, and a corpus verb on

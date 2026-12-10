@@ -202,6 +202,245 @@ async fn reply_to_only(
     outcome
 }
 
+/// The further Graph calls a forward is made of, on the same draft seam.
+///
+/// `createForward` makes a draft that already holds the original's body and
+/// every one of its attachments, so the files never pass through mecha: the
+/// ones not chosen are deleted from the draft, and what is left is read back
+/// before it is sent, recipients and files both, so what leaves is what the
+/// owner approved.
+trait DraftForward: DraftReply {
+    async fn create_forward(&self, message_id: &str) -> Result<String, MailError>;
+    /// The draft's attachment listing, every page: `id`, `name`, `isInline`.
+    async fn draft_attachments(&self, draft: &str) -> Result<Vec<Value>, MailError>;
+    async fn delete_attachment(&self, draft: &str, attachment: &str) -> Result<(), MailError>;
+    /// The draft's HTML body, which `createForward` filled.
+    async fn draft_body(&self, draft: &str) -> Result<String, MailError>;
+}
+
+/// The draft's own files, which a reader sees as attachments: inline ones
+/// belong to the body (a signature's logo) and stay with it.
+fn draft_files(listed: &[Value]) -> Vec<(&str, &str)> {
+    listed
+        .iter()
+        .filter(|a| a["isInline"].as_bool() != Some(true))
+        .map(|a| {
+            (
+                a["id"].as_str().unwrap_or_default(),
+                a["name"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect()
+}
+
+/// Which of the draft's files to delete so that exactly `keep` remain, by
+/// name. `Err` when the draft lacks a file it should carry, or when a kept
+/// name is shared by files that are not all kept: the draft's ids are not the
+/// original's, so a name is all that matches them, and two files of one name
+/// cannot be told apart. Keeping one of them could send the other.
+fn files_to_delete(listed: &[Value], keep: &[String]) -> Result<Vec<String>, String> {
+    let files = draft_files(listed);
+    for name in keep {
+        let kept = keep.iter().filter(|k| *k == name).count();
+        let held = files.iter().filter(|(_, n)| n == name).count();
+        if held < kept {
+            return Err(format!(
+                "the forward draft does not carry `{name}`, so it was not sent"
+            ));
+        }
+        if held > kept {
+            return Err(format!(
+                "the message has {held} files named `{name}`, which cannot be told apart, so \
+                 forward all of them or none"
+            ));
+        }
+    }
+    Ok(files
+        .iter()
+        .filter(|(_, name)| !keep.iter().any(|k| k == name))
+        .map(|(id, _)| id.to_string())
+        .collect())
+}
+
+/// Why a forward draft, read back, does not carry exactly `keep`.
+fn files_refusal(listed: &[Value], keep: &[String]) -> Option<String> {
+    let mut have: Vec<&str> = draft_files(listed).into_iter().map(|(_, n)| n).collect();
+    let mut want: Vec<&str> = keep.iter().map(String::as_str).collect();
+    have.sort_unstable();
+    want.sort_unstable();
+    (have != want)
+        .then(|| format!("the forward draft carries {have:?}, not {want:?}, so it was not sent"))
+}
+
+/// Why a forward draft, read back, is not addressed to exactly `to`: those
+/// addresses in To, in any order, and no Cc or Bcc. Unknown refuses.
+fn forward_recipients_refusal(read: &Value, to: &[String]) -> Option<String> {
+    let addresses = |field: &str| -> Option<Vec<String>> {
+        read[field]
+            .as_array()?
+            .iter()
+            .map(|r| {
+                r["emailAddress"]["address"]
+                    .as_str()
+                    .map(|a| a.trim().to_ascii_lowercase())
+            })
+            .collect()
+    };
+    let mut want: Vec<String> = to.iter().map(|a| a.trim().to_ascii_lowercase()).collect();
+    want.sort_unstable();
+    match (
+        addresses("toRecipients"),
+        addresses("ccRecipients"),
+        addresses("bccRecipients"),
+    ) {
+        (Some(mut have), Some(cc), Some(bcc)) => {
+            have.sort_unstable();
+            (have != want || !cc.is_empty() || !bcc.is_empty()).then(|| {
+                format!(
+                    "the forward draft is not addressed to {want:?} alone (to: {have:?}, cc: \
+                     {cc:?}, bcc: {bcc:?}), so it was not sent"
+                )
+            })
+        }
+        _ => {
+            Some("the forward draft's recipients could not be read back, so it was not sent".into())
+        }
+    }
+}
+
+/// The owner's note at the top of a forward draft's body, inside `<body>`
+/// when there is one.
+fn with_note(body: &str, note_html: &str) -> String {
+    if note_html.trim().is_empty() {
+        return body.to_string();
+    }
+    let note = format!("<div>{note_html}</div><br>");
+    // ASCII lowercasing keeps every byte offset where it was.
+    let lower = body.to_ascii_lowercase();
+    match lower
+        .find("<body")
+        .and_then(|at| lower[at..].find('>').map(|end| at + end + 1))
+    {
+        Some(after) => format!("{}{note}{}", &body[..after], &body[after..]),
+        None => format!("{note}{body}"),
+    }
+}
+
+/// Forward `message_id` to `to` with `note_html` on top, carrying exactly the
+/// attachments named in `keep`. Any failure after the draft exists deletes it
+/// (best effort: a draft left behind is clutter, never a send).
+async fn forward_to(
+    ops: &impl DraftForward,
+    message_id: &str,
+    to: &[String],
+    note_html: &str,
+    keep: &[String],
+) -> Result<(), MailError> {
+    let draft = ops.create_forward(message_id).await?;
+    let outcome = async {
+        let listed = ops.draft_attachments(&draft).await?;
+        let delete = files_to_delete(&listed, keep).map_err(MailError::InvalidInput)?;
+        for id in &delete {
+            ops.delete_attachment(&draft, id).await?;
+        }
+        let body = ops.draft_body(&draft).await?;
+        let patch = json!({
+            "toRecipients": to
+                .iter()
+                .map(|a| json!({"emailAddress": {"address": a}}))
+                .collect::<Vec<_>>(),
+            "ccRecipients": [],
+            "bccRecipients": [],
+            "body": {"contentType": "HTML", "content": with_note(&body, note_html)},
+        });
+        ops.patch_draft(&draft, &patch).await?;
+        let read = ops.draft_recipients(&draft).await?;
+        if let Some(why) = forward_recipients_refusal(&read, to) {
+            return Err(MailError::InvalidInput(why));
+        }
+        let listed = ops.draft_attachments(&draft).await?;
+        if let Some(why) = files_refusal(&listed, keep) {
+            return Err(MailError::InvalidInput(why));
+        }
+        ops.send_draft(&draft).await
+    }
+    .await;
+    if outcome.is_err() {
+        let _ = ops.delete_draft(&draft).await;
+    }
+    outcome
+}
+
+impl DraftForward for OutlookProvider {
+    async fn create_forward(&self, message_id: &str) -> Result<String, MailError> {
+        let resp = send_with_retry(
+            self.request(
+                reqwest::Method::POST,
+                &format!(
+                    "{GRAPH}/me/messages/{}/createForward",
+                    urlencode(message_id)
+                ),
+            )
+            .json(&json!({})),
+        )
+        .await?;
+        if !resp.status().is_success() {
+            return Err(self.ok_or_err(resp).await.unwrap_err());
+        }
+        let draft = resp.json::<Value>().await.map_err(MailError::from)?;
+        draft["id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| MailError::ParseError("createForward returned no draft id".into()))
+    }
+
+    async fn draft_attachments(&self, draft: &str) -> Result<Vec<Value>, MailError> {
+        let url = format!(
+            "{GRAPH}/me/messages/{}/attachments?$select=id,name,isInline",
+            urlencode(draft)
+        );
+        message_pages(url, |url| async move { self.get_json(&url).await }).await
+    }
+
+    async fn delete_attachment(&self, draft: &str, attachment: &str) -> Result<(), MailError> {
+        let resp = send_with_retry(self.request(
+            reqwest::Method::DELETE,
+            &format!(
+                "{GRAPH}/me/messages/{}/attachments/{}",
+                urlencode(draft),
+                urlencode(attachment)
+            ),
+        ))
+        .await?;
+        self.ok_or_err(resp).await
+    }
+
+    async fn draft_body(&self, draft: &str) -> Result<String, MailError> {
+        let read = self
+            .get_json(&format!(
+                "{GRAPH}/me/messages/{}?$select=body",
+                urlencode(draft)
+            ))
+            .await?;
+        match (
+            read["body"]["contentType"].as_str(),
+            read["body"]["content"].as_str(),
+        ) {
+            (Some(kind), Some(content)) if kind.eq_ignore_ascii_case("html") => {
+                Ok(content.to_string())
+            }
+            (Some(_), Some(content)) => Ok(format!(
+                "<div style=\"white-space:pre-wrap\">{}</div>",
+                crate::forward::escape_html(content)
+            )),
+            _ => Err(MailError::ParseError(
+                "the forward draft has no body".into(),
+            )),
+        }
+    }
+}
+
 impl DraftReply for OutlookProvider {
     async fn create_reply(&self, message_id: &str) -> Result<String, MailError> {
         let resp = send_with_retry(
@@ -658,6 +897,19 @@ impl OutlookProvider {
         )
         .await?;
         self.ok_or_err(resp).await
+    }
+
+    /// Forward a message natively, its attachments carried by Graph rather
+    /// than through mecha, to exactly `to`, with exactly the attachments
+    /// named in `keep` ([`forward_to`]).
+    pub async fn forward(
+        &self,
+        message_id: &str,
+        to: &[String],
+        note_html: &str,
+        keep: &[String],
+    ) -> Result<(), MailError> {
+        forward_to(self, message_id, to, note_html, keep).await
     }
 
     /// The signed-in account's address.
@@ -3098,5 +3350,213 @@ mod attachment_tests {
         };
         let err = provider.attachment_bytes("m1", &link).await.unwrap_err();
         assert!(err.to_string().contains("OneDrive or SharePoint"), "{err}");
+    }
+}
+
+#[cfg(test)]
+mod forward_tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    /// A tenant at the forward seam: the draft `createForward` makes holds
+    /// `files`, and the reads give back what the patches and deletes left.
+    #[derive(Default)]
+    struct Forwards {
+        calls: Mutex<Vec<String>>,
+        files: Mutex<Vec<Value>>,
+        recipients: Mutex<Value>,
+        /// Graph keeps a Cc of its own deriving, whatever the patch says.
+        keeps_cc: bool,
+        /// A delete Graph acknowledges and does not do.
+        ignores_deletes: bool,
+    }
+
+    impl Forwards {
+        fn with_files(files: &[(&str, &str, bool)]) -> Self {
+            let f = Forwards::default();
+            *f.files.lock().unwrap() = files
+                .iter()
+                .map(|(id, name, inline)| json!({"id": id, "name": name, "isInline": inline}))
+                .collect();
+            f
+        }
+        fn calls(&self) -> Vec<String> {
+            self.calls.lock().unwrap().clone()
+        }
+        fn log(&self, s: String) {
+            self.calls.lock().unwrap().push(s);
+        }
+    }
+
+    impl DraftReply for Forwards {
+        async fn create_reply(&self, _: &str) -> Result<String, MailError> {
+            unreachable!("a forward makes no reply draft")
+        }
+        async fn patch_draft(&self, draft: &str, patch: &Value) -> Result<(), MailError> {
+            self.log(format!("patch {draft}"));
+            let mut read = patch.clone();
+            if self.keeps_cc {
+                read["ccRecipients"] = json!([{"emailAddress": {"address": "cc@example.net"}}]);
+            }
+            *self.recipients.lock().unwrap() = read;
+            Ok(())
+        }
+        async fn draft_recipients(&self, draft: &str) -> Result<Value, MailError> {
+            self.log(format!("read {draft}"));
+            Ok(self.recipients.lock().unwrap().clone())
+        }
+        async fn send_draft(&self, draft: &str) -> Result<(), MailError> {
+            self.log(format!("send {draft}"));
+            Ok(())
+        }
+        async fn delete_draft(&self, draft: &str) -> Result<(), MailError> {
+            self.log(format!("delete {draft}"));
+            Ok(())
+        }
+    }
+
+    impl DraftForward for Forwards {
+        async fn create_forward(&self, message_id: &str) -> Result<String, MailError> {
+            self.log(format!("forward {message_id}"));
+            Ok("draft-1".into())
+        }
+        async fn draft_attachments(&self, draft: &str) -> Result<Vec<Value>, MailError> {
+            self.log(format!("files {draft}"));
+            Ok(self.files.lock().unwrap().clone())
+        }
+        async fn delete_attachment(&self, _: &str, attachment: &str) -> Result<(), MailError> {
+            self.log(format!("drop {attachment}"));
+            if !self.ignores_deletes {
+                self.files.lock().unwrap().retain(|f| f["id"] != attachment);
+            }
+            Ok(())
+        }
+        async fn draft_body(&self, draft: &str) -> Result<String, MailError> {
+            self.log(format!("body {draft}"));
+            Ok("<html><body class=\"x\"><p>original</p></body></html>".into())
+        }
+    }
+
+    fn to() -> Vec<String> {
+        vec!["finance@example.edu".to_string()]
+    }
+
+    #[tokio::test]
+    async fn a_forward_carries_exactly_the_chosen_files_and_its_inline_ones() {
+        let f = Forwards::with_files(&[
+            ("a1", "Quote.pdf", false),
+            ("a2", "PO-1.pdf", false),
+            ("a3", "logo.png", true),
+        ]);
+        forward_to(&f, "m-1", &to(), "<p>FYI</p>", &["PO-1.pdf".to_string()])
+            .await
+            .unwrap();
+        assert_eq!(
+            f.calls(),
+            vec![
+                "forward m-1",
+                "files draft-1",
+                "drop a1",
+                "body draft-1",
+                "patch draft-1",
+                "read draft-1",
+                "files draft-1",
+                "send draft-1"
+            ]
+        );
+        let sent = f.recipients.lock().unwrap().clone();
+        assert_eq!(
+            sent["body"]["content"],
+            "<html><body class=\"x\"><div><p>FYI</p></div><br><p>original</p></body></html>"
+        );
+        assert_eq!(
+            sent["toRecipients"][0]["emailAddress"]["address"],
+            "finance@example.edu"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_delete_graph_did_not_do_is_never_sent() {
+        let f = Forwards {
+            ignores_deletes: true,
+            ..Forwards::with_files(&[("a1", "Quote.pdf", false), ("a2", "PO-1.pdf", false)])
+        };
+        let err = forward_to(&f, "m-1", &to(), "", &["PO-1.pdf".to_string()])
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("not sent"), "{err}");
+        assert!(!f.calls().iter().any(|c| c.starts_with("send")));
+        assert_eq!(f.calls().last().unwrap(), "delete draft-1");
+    }
+
+    #[tokio::test]
+    async fn a_recipient_graph_added_is_never_sent() {
+        let f = Forwards {
+            keeps_cc: true,
+            ..Forwards::with_files(&[])
+        };
+        assert!(forward_to(&f, "m-1", &to(), "", &[]).await.is_err());
+        assert!(!f.calls().iter().any(|c| c.starts_with("send")));
+        assert_eq!(f.calls().last().unwrap(), "delete draft-1");
+    }
+
+    #[tokio::test]
+    async fn a_file_the_draft_lacks_stops_the_forward_before_any_change() {
+        let f = Forwards::with_files(&[("a1", "Quote.pdf", false)]);
+        assert!(forward_to(&f, "m-1", &to(), "", &["PO-1.pdf".to_string()])
+            .await
+            .is_err());
+        assert_eq!(
+            f.calls(),
+            vec!["forward m-1", "files draft-1", "delete draft-1"]
+        );
+    }
+
+    /// Two files of one name cannot be told apart on the draft, whose ids
+    /// are not the original's: one of them is refused, never guessed at.
+    #[test]
+    fn two_files_of_one_name_go_together_or_not_at_all() {
+        let listed = vec![
+            json!({"id": "a1", "name": "scan.pdf", "isInline": false}),
+            json!({"id": "a2", "name": "scan.pdf", "isInline": false}),
+            json!({"id": "a3", "name": "terms.pdf", "isInline": false}),
+        ];
+        let one = ["scan.pdf".to_string()];
+        let both = ["scan.pdf".to_string(), "scan.pdf".to_string()];
+        assert!(files_to_delete(&listed, &one)
+            .unwrap_err()
+            .contains("cannot be told apart"));
+        assert_eq!(files_to_delete(&listed, &both).unwrap(), vec!["a3"]);
+        assert_eq!(
+            files_to_delete(&listed, &[]).unwrap(),
+            vec!["a1", "a2", "a3"]
+        );
+        assert!(files_refusal(&listed[..2], &one).is_some());
+        assert!(files_refusal(&listed[..2], &both).is_none());
+    }
+
+    #[test]
+    fn recipients_are_compared_as_a_set_and_unknown_refuses() {
+        let read = json!({
+            "toRecipients": [
+                {"emailAddress": {"address": "B@example.com"}},
+                {"emailAddress": {"address": "a@example.com"}}
+            ],
+            "ccRecipients": [], "bccRecipients": []
+        });
+        let to = vec!["a@example.com".to_string(), "b@example.com".to_string()];
+        assert_eq!(forward_recipients_refusal(&read, &to), None);
+        assert!(forward_recipients_refusal(&read, &to[..1]).is_some());
+        assert!(forward_recipients_refusal(&json!({}), &to).is_some());
+    }
+
+    #[test]
+    fn the_note_goes_inside_the_body() {
+        assert_eq!(
+            with_note("<p>x</p>", "<p>n</p>"),
+            "<div><p>n</p></div><br><p>x</p>"
+        );
+        assert_eq!(with_note("<BODY>x", "n"), "<BODY><div>n</div><br>x");
+        assert_eq!(with_note("<p>x</p>", "  "), "<p>x</p>");
     }
 }
