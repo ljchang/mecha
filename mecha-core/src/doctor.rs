@@ -3638,6 +3638,55 @@ mod tests {
         );
         std::fs::remove_dir_all(home).unwrap();
     }
+
+    /// No image-learning store is no verdicts and no finding; a line that
+    /// cannot be read, a pin the budget refused and a pin gone since are
+    /// each a finding, counted apart; a store that cannot be read is one.
+    #[test]
+    fn the_image_learning_store_says_what_cannot_be_scored_and_no_store_is_none() {
+        let home = std::env::temp_dir().join(format!("mecha-doctor-{}", uuid::Uuid::new_v4()));
+        assert!(check_image_learning(&home).is_empty(), "no store yet");
+        let store = crate::imagelearn::Store::in_home(&home);
+        std::fs::create_dir_all(store.dir()).unwrap();
+        let (kept, refused) = ("a".repeat(64), "b".repeat(64));
+        std::fs::write(
+            store.events_path(),
+            format!(
+                "not json\n\
+                 {{\"sha\":\"{kept}\",\"surface\":\"chat\",\"chat\":\"c1\",\"kind\":\"up\",\
+                 \"at\":\"2026-12-10T00:00:00Z\"}}\n\
+                 {{\"sha\":\"{refused}\",\"surface\":\"chat\",\"chat\":\"c1\",\"kind\":\"down\",\
+                 \"refused\":[\"{refused}\"],\"at\":\"2026-12-10T00:00:00Z\"}}\n"
+            ),
+        )
+        .unwrap();
+        let found = check_image_learning(&home);
+        let summaries: Vec<&str> = found.iter().map(|f| f.summary.as_str()).collect();
+        assert_eq!(summaries.len(), 3, "{summaries:?}");
+        assert!(
+            summaries[0].starts_with("1 line of the image verdicts"),
+            "{summaries:?}"
+        );
+        assert!(
+            summaries[1].starts_with("1 verdicted picture not kept"),
+            "{summaries:?}"
+        );
+        assert!(
+            summaries[2].starts_with("1 pinned picture gone"),
+            "{summaries:?}"
+        );
+        // A directory where the record should be cannot be read at all.
+        std::fs::remove_file(store.events_path()).unwrap();
+        std::fs::create_dir_all(store.events_path()).unwrap();
+        let found = check_image_learning(&home);
+        assert_eq!(found.len(), 1);
+        assert!(
+            found[0].summary.starts_with("store unreadable"),
+            "{}",
+            found[0].summary
+        );
+        std::fs::remove_dir_all(home).unwrap();
+    }
     use crate::agent::Taint;
 
     /// Every test's temporary home holds the mail crate's stores too, at the

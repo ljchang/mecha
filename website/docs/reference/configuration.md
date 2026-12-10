@@ -530,7 +530,7 @@ setup` asks about it. `mecha features enable <id>` writes `true` in place; a
 # recall = false     # what your earlier chats and runs said, found when it bears on a chat
 # followups = false  # a conversation offers to check back later, or proposes a scheduled job; each waits in Review for you
 # github = false     # the GitHub board's collector: CI, new issues, use (`mecha github collect`)
-# image_learning = false  # your verdicts on pictures, kept to make later ones better (requires image)
+# image_learning = false # your verdicts on pictures, kept to make later ones better (requires image)
 ```
 
 `image_learning` requires `image` and defaults off. It keeps your verdicts on

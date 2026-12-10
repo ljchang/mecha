@@ -124,7 +124,7 @@ fn seeded(home: &Path) -> Roots {
                     losers: &[],
                     share: None,
                 },
-                u64::MAX,
+                &crate::imagelearn::Settings::default(),
                 chrono::Utc::now(),
             )
             .unwrap();

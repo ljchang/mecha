@@ -108,6 +108,18 @@ impl Settings {
                 "[image_learning] taste_pairs = 0 would judge the model on nothing".into(),
             );
         }
+        if self.sheet_pairs == 0 {
+            return Some(
+                "[image_learning] sheet_pairs = 0 would show an empty contact sheet".into(),
+            );
+        }
+        if self.pin_budget_mb == 0 {
+            return Some(
+                "[image_learning] pin_budget_mb = 0 would keep no picture, so no verdict could \
+                 be scored"
+                    .into(),
+            );
+        }
         if self.sheet_uniform > self.sheet_pairs {
             return Some(format!(
                 "[image_learning] sheet_uniform = {} is more than sheet_pairs = {}",
@@ -292,6 +304,10 @@ impl Event {
         if !is_sha(&self.sha) {
             return Some(format!("{:?} is not a picture's sha256", self.sha));
         }
+        // What `Store::forget` takes, so every line written can be forgotten.
+        if !crate::scene::is_chat_id(&self.chat) {
+            return Some(format!("{:?} is not a chat id", self.chat));
+        }
         if let Some(bad) = self.losers.iter().find(|l| !is_sha(l)) {
             return Some(format!("{bad:?} is not a picture's sha256"));
         }
@@ -461,10 +477,28 @@ impl Store {
         self.dir.join(BLOBS)
     }
 
-    /// Record one act: pin its pictures within `budget` bytes, then append
-    /// its line. Returns the line written. The pictures are read whole
-    /// first, so an act on a picture that cannot be read records nothing.
-    pub fn record(&self, kept: &Kept, act: &Act, budget: u64, now: DateTime<Utc>) -> Result<Event> {
+    /// Record one act: pin its pictures within the owner's budget
+    /// ([`Settings::pin_budget_mb`]), then append its line. Returns the line
+    /// written. The pictures are read whole first, so an act on a picture
+    /// that cannot be read records nothing. Takes the settings, never a
+    /// number, so the owner's budget is the only one a surface can pass.
+    pub fn record(
+        &self,
+        kept: &Kept,
+        act: &Act,
+        settings: &Settings,
+        now: DateTime<Utc>,
+    ) -> Result<Event> {
+        self.record_within(kept, act, settings.pin_budget_bytes(), now)
+    }
+
+    fn record_within(
+        &self,
+        kept: &Kept,
+        act: &Act,
+        budget: u64,
+        now: DateTime<Utc>,
+    ) -> Result<Event> {
         let winner = read_picture(act.picture)?;
         let losers = act
             .losers
@@ -873,7 +907,7 @@ mod tests {
         let kept = Kept::assistant(&session("c1", Some(SessionKind::Web)));
         let p = picture(&h, "a.png", b"one picture");
         let e = store
-            .record(
+            .record_within(
                 &kept,
                 &act(Kind::Down, Some(Reason::NotThem), &p),
                 BIG,
@@ -896,7 +930,7 @@ mod tests {
         let kept = Kept::assistant(&session("c1", Some(SessionKind::Web)));
         let p = picture(&h, "a.png", b"fine");
         let e = store
-            .record(
+            .record_within(
                 &kept,
                 &act(Kind::Redraw, Some(Reason::Another), &p),
                 BIG,
@@ -907,7 +941,7 @@ mod tests {
         assert!(pinned(&store.blobs(), &e.sha).unwrap().is_none());
         // A Redraw with its reason skipped is still the version losing.
         let e = store
-            .record(&kept, &act(Kind::Redraw, None, &p), BIG, Utc::now())
+            .record_within(&kept, &act(Kind::Redraw, None, &p), BIG, Utc::now())
             .unwrap();
         assert!(e.carries_verdict());
         assert!(pinned(&store.blobs(), &e.sha).unwrap().is_some());
@@ -929,7 +963,7 @@ mod tests {
         ] {
             assert!(
                 store
-                    .record(&kept, &act(kind, reason, &p), BIG, Utc::now())
+                    .record_within(&kept, &act(kind, reason, &p), BIG, Utc::now())
                     .is_err(),
                 "{kind:?} {reason:?}"
             );
@@ -943,7 +977,7 @@ mod tests {
             share: Some(Share::Owner),
         };
         assert!(
-            store.record(&kept, &same, BIG, Utc::now()).is_err(),
+            store.record_within(&kept, &same, BIG, Utc::now()).is_err(),
             "a pick lost to itself"
         );
         let losers = [q.clone()];
@@ -956,7 +990,9 @@ mod tests {
             ..unshared
         };
         assert!(
-            store.record(&kept, &unshared, BIG, Utc::now()).is_err(),
+            store
+                .record_within(&kept, &unshared, BIG, Utc::now())
+                .is_err(),
             "no share"
         );
         assert!(
@@ -970,7 +1006,7 @@ mod tests {
             losers: &losers,
             share: Some(Share::Uniform { seed: 7 }),
         };
-        let e = store.record(&kept, &pick, BIG, Utc::now()).unwrap();
+        let e = store.record_within(&kept, &pick, BIG, Utc::now()).unwrap();
         assert_eq!(e.losers, vec![sha_of(b"y")]);
         assert!(
             pinned(&store.blobs(), &sha_of(b"y")).unwrap().is_some(),
@@ -987,10 +1023,10 @@ mod tests {
         let a = picture(&h, "a.png", &[1u8; 10]);
         let b = picture(&h, "b.png", &[2u8; 10]);
         store
-            .record(&kept, &act(Kind::Up, None, &a), 15, Utc::now())
+            .record_within(&kept, &act(Kind::Up, None, &a), 15, Utc::now())
             .unwrap();
         let e = store
-            .record(&kept, &act(Kind::Up, None, &b), 15, Utc::now())
+            .record_within(&kept, &act(Kind::Up, None, &b), 15, Utc::now())
             .unwrap();
         assert_eq!(e.refused, vec![sha_of(&[2u8; 10])]);
         assert!(
@@ -1001,7 +1037,7 @@ mod tests {
         );
         // The same picture again costs nothing new.
         let again = store
-            .record(&kept, &act(Kind::Download, None, &a), 15, Utc::now())
+            .record_within(&kept, &act(Kind::Download, None, &a), 15, Utc::now())
             .unwrap();
         assert!(again.refused.is_empty());
         let s = store.standing().unwrap();
@@ -1019,11 +1055,11 @@ mod tests {
         let a = Kept::assistant(&session("ca", None));
         let p = picture(&h, "a.png", &[3u8; 10]);
         let refused = store
-            .record(&b, &act(Kind::Up, None, &p), 0, Utc::now())
+            .record_within(&b, &act(Kind::Up, None, &p), 0, Utc::now())
             .unwrap();
         assert_eq!(refused.refused.len(), 1);
         store
-            .record(&a, &act(Kind::Up, None, &p), BIG, Utc::now())
+            .record_within(&a, &act(Kind::Up, None, &p), BIG, Utc::now())
             .unwrap();
         assert_eq!(
             store.forget(Chat::Assistant("ca")).unwrap(),
@@ -1044,13 +1080,13 @@ mod tests {
         let p = picture(&h, "p.png", b"liked by a");
         let q = picture(&h, "q.png", b"liked by a too");
         store
-            .record(&a, &act(Kind::Up, None, &p), BIG, Utc::now())
+            .record_within(&a, &act(Kind::Up, None, &p), BIG, Utc::now())
             .unwrap();
         store
-            .record(&a, &act(Kind::Up, None, &q), BIG, Utc::now())
+            .record_within(&a, &act(Kind::Up, None, &q), BIG, Utc::now())
             .unwrap();
         store
-            .record(
+            .record_within(
                 &b,
                 &act(Kind::Redraw, Some(Reason::Another), &p),
                 BIG,
@@ -1084,7 +1120,7 @@ mod tests {
         let kept = Kept::assistant(&session("c1", None));
         let a = picture(&h, "a.png", b"liked");
         let e = store
-            .record(&kept, &act(Kind::Up, None, &a), BIG, Utc::now())
+            .record_within(&kept, &act(Kind::Up, None, &a), BIG, Utc::now())
             .unwrap();
         std::fs::remove_file(pinned(&store.blobs(), &e.sha).unwrap().unwrap()).unwrap();
         assert_eq!(store.standing().unwrap().missing, 1);
@@ -1103,16 +1139,16 @@ mod tests {
         let own = picture(&h, "o.png", b"own");
         let hers = picture(&h, "h.png", b"hers");
         store
-            .record(&one, &act(Kind::Up, None, &shared), BIG, Utc::now())
+            .record_within(&one, &act(Kind::Up, None, &shared), BIG, Utc::now())
             .unwrap();
         store
-            .record(&one, &act(Kind::Down, None, &own), BIG, Utc::now())
+            .record_within(&one, &act(Kind::Down, None, &own), BIG, Utc::now())
             .unwrap();
         store
-            .record(&two, &act(Kind::Save, None, &shared), BIG, Utc::now())
+            .record_within(&two, &act(Kind::Save, None, &shared), BIG, Utc::now())
             .unwrap();
         store
-            .record(&mara, &act(Kind::Up, None, &hers), BIG, Utc::now())
+            .record_within(&mara, &act(Kind::Up, None, &hers), BIG, Utc::now())
             .unwrap();
         // A line this build cannot parse, about c1, and one about nobody here.
         let mut text = std::fs::read_to_string(store.events_path()).unwrap();
@@ -1176,17 +1212,19 @@ mod tests {
         for kind in [
             Some(SessionKind::Web),
             Some(SessionKind::Test),
+            Some(SessionKind::Experiment),
             Some(SessionKind::Driven),
             None,
         ] {
             let kept = Kept::assistant(&session("c1", kind));
             store
-                .record(&kept, &act(Kind::Up, None, &p), BIG, Utc::now())
+                .record_within(&kept, &act(Kind::Up, None, &p), BIG, Utc::now())
                 .unwrap();
         }
         let read = store.load().unwrap();
         let kinds: Vec<_> = read.owner_use().map(|e| e.session_kind).collect();
         assert_eq!(kinds, [Some(SessionKind::Web), None]);
+        assert_eq!(read.events.len(), 5, "hidden, never dropped");
         std::fs::remove_dir_all(&h).ok();
     }
 
