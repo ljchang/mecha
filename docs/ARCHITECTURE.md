@@ -11988,6 +11988,32 @@ reader for anyone else applies `TextAppraisal::is_clean`, and none exists
 yet. A copy that fails is said on stderr and never fails the write it
 follows.
 
+**An appraiser that runs during a run** (`appraisal_run`, builds with
+`memory-prototype`; §5, §6 step 1). A run whose starter put an
+`InRunAppraiser` on its `RunContext` tells it four decision points: an
+owner turn after the first, a call that writes or sends (before it runs),
+a result that is an error or empty, and the run's end. No command makes
+one yet, so no run has one. What the handle holds to:
+
+- **The loop tells and never waits.** `InRunAppraiser::at` returns at
+  once. It takes a seat (`permit`) or counts the point as skipped, skips a
+  point while this run's last appraisal is in flight, and runs the call
+  beside the run's next request. It adds nothing to the conversation and
+  nothing to the run's spend.
+- **A quarantined pass over a compact record.** No tools, no history,
+  local-only, thinking off: the last few messages as labelled events, and
+  the goals. A handle is not made for a provider that is not local.
+- **The record carries the live taint.** `SessionEvidence::live` takes the
+  conversation's taint at the point, because the recorded timeline has no
+  checkpoint for the turn in flight and would say clean of a conversation
+  a result has just made untrusted
+  (`the_loop_tells_the_appraiser_each_point_under_the_live_taint`).
+- **Its own ledger.** `AppraisalStore::record_in_run` appends to
+  `in-run.jsonl` with the `DecisionPoint` on the row. A row in the nightly
+  ledger would make `mecha distill` find the session already appraised.
+  `in_run_for_owner` is its one reader.
+- **A subagent has none.** Its points are its parent's turn.
+
 The graph episode stays as it is (R25), pinned twice in `distill.rs`. The
 body pushed is the reply's `episode` verbatim, with no appraisal field in
 the body or the meta. `DISTILLER_SYSTEM`'s hash is fixed, so a change to

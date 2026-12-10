@@ -155,7 +155,11 @@ impl InRunAppraiser {
     /// A decision point was reached. Returns at once: the appraisal, if a
     /// seat is free and none is in flight, runs beside the run. `messages`
     /// is the conversation as it stands and `taint` the conversation's now.
-    pub fn at(
+    ///
+    /// Private to the crate, and the loop is its one caller: the taint is
+    /// the one the loop is enforcing the interlock with, and a command or
+    /// a front end that could call this could stamp a record clean.
+    pub(crate) fn at(
         &self,
         kind: PointKind,
         turn: usize,

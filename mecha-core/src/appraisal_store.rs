@@ -1603,8 +1603,9 @@ impl AppraisalStore {
             .with_context(|| format!("syncing {}", path.display()))?;
         Ok(Recorded::Written {
             clean: record.is_clean(),
-            id: record.id,
-            grounding: record.grounding,
+            id: record.id.clone(),
+            grounding: record.grounding.clone(),
+            row: Box::new(record),
         })
     }
 
