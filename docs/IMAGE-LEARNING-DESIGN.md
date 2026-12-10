@@ -132,7 +132,7 @@ have to be learned again in every chat the character appears in.
 
 | Act | Reads as | Notes |
 |---|---|---|
-| Regenerate | The version showing lost to the next | Only against the versions the owner was shown |
+| Regenerate | The version showing lost to the next | Only against the versions the owner was shown, never a render the harness redrew before the owner saw it (`PEOPLE_REDRAWS`) |
 | Continue or Edit built on a version | That version was good enough to build on | Edit also says something in it was wrong, and its words say what |
 | Download | Strong positive | |
 | Save to library | Strong positive, and a bank candidate (§6.2) | |
@@ -261,7 +261,14 @@ every comparison. It is a reward model without the RL.
   of, so each tap carries the most information.
 - **How much data:** decided by measurement, not assumed. The model is used
   for a purpose only once its held-out agreement with the owner's picks
-  clears a bar set in advance (IL7).
+  clears a bar set in advance (IL7). **The holdout is a seeded uniform
+  draw that the selection never touches** (`sample::take_uniform`, its seed
+  recorded on the events line). Otherwise the picks that fit the model and
+  the picks that measure it come from the same uncertainty-selected draw,
+  and agreement on the hardest cases the model could find is a different
+  number every night. Each contact sheet carries a share of uniformly drawn
+  pairs beside the least-sure ones. IL7's bar and step 3's judge
+  calibration are read off the uniform share only.
 
 ### 6.2 The reference bank (looks)
 
@@ -349,8 +356,11 @@ ai-toolkit (`IMAGE-COMPILER-RESEARCH.md` E6).
 While the box is idle, inside the nightlies' window, and yielding to any
 chat as §8's GPU guard describes:
 
-1. **Choose what to redo:** yesterday's 👎 pictures, and the unrated
-   pictures the taste model is least sure of, bounded by a time budget.
+1. **Choose what to redo:** yesterday's 👎 pictures, the unrated pictures
+   the taste model is least sure of, and a uniform share (§6.1), bounded by
+   a time budget. A 👎 whose picture was not pinned (the budget, IL13) is
+   counted as skipped, and the morning page says how many. A full pin store
+   must not let the loop run quietly on whatever survived.
 2. **Redo each with candidate fixes,** one change per arm: other bank
    references, a scene rewritten for the reason chip by a quarantined pass
    (`quarantine.rs`: no tools, no history), as `camera.rs` reads a picture;
@@ -400,10 +410,17 @@ show that, because they grade the loop by its own question.
   conversation (`jobs::DeferredJob::busy`), and ComfyUI runs its queue in
   order. A nightly render queued ahead of a chat's picture would delay it by
   a render (30–60 s), and a batch submitted at once by the whole batch. So
-  the loop submits one render at a time. Before each, it checks that no
-  interactive render is queued or running and that no run is in flight
-  (`runmarker.rs`) or was within a quiet window (IL12). When one appears, it
-  stops at the next render boundary. It holds the router's model only for
+  the loop submits one render at a time, **writing before it reads**, the
+  handshake `hold.rs` uses: it writes its intent file, then looks for
+  interactive work (a render queued or running, a run in flight per
+  `runmarker.rs`, or one within the quiet window, IL12), and withdraws on
+  finding any. The interactive path reads the intent file and the nightly
+  side always yields. A crashed loop's stale file is swept by
+  `process_alive`'s pid check, as `hold.rs` and `permit.rs` do. A check
+  without a write would race: a chat's picture arriving between the check
+  and the submit lands behind the nightly render, the exact delay the guard
+  exists to prevent. Once a render is in ComfyUI's queue, the loop stops at
+  the next render boundary. It holds the router's model only for
   the passes that use it (a scene rewrite, a judge's vision question). It
   never starts a server the owner did not configure.
 - **Unknown is never clean.** A judge that could not run is a missing
@@ -438,6 +455,8 @@ Each step is useful on its own, and each has a gate before the next.
    clauses for `not_asked`, the people count for `extra_person`. An action
    that does not beat a plain Regenerate is not shipped. It needs no store,
    so it ships as soon as step 1 has collected marked pictures to measure on.
+   **This is the one exception to step order:** it may ship before step 1's
+   three-week gate, because its own measurement is its gate.
 3. **Judge calibration.** The replay judges run over verdicted pictures, and
    their agreement with the owner is measured. This decides which judges can
    gate.
@@ -448,7 +467,8 @@ Each step is useful on its own, and each has a gate before the next.
    a queue on the owner, so they get a
    field on `Backlog` (`backlog.rs`), which makes them visible to `mecha
    review` and the goal system.
-5. **Nightly loop and contact sheet,** with the GPU yield of §8. An unpicked
+5. **Nightly loop and contact sheet,** with the write-before-read GPU yield
+   of §8 and the uniform share of §6.1. An unpicked
    contact sheet is a `Backlog` field too.
 6. **Scene-writing:** recipes measured on persona replays, lessons through
    the learning store, compile candidates through `diagnose`, with the
