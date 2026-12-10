@@ -848,7 +848,12 @@ pub fn render_appraisal_inputs(i: &AppraisalInputs<'_>) -> String {
             );
         }
     }
-    let goals: Vec<String> = appraisal_goals(i).iter().map(|g| g.to_string()).collect();
+    let all_goals = appraisal_goals_all(i);
+    let goals: Vec<String> = all_goals
+        .iter()
+        .take(crate::appraisal_store::MAX_JUDGMENTS)
+        .map(|g| g.to_string())
+        .collect();
     if goals.is_empty() {
         out.push_str(
             "No goal pointer resolves for this session: leave `goal` out of every judgment.\n",
@@ -860,7 +865,7 @@ pub fn render_appraisal_inputs(i: &AppraisalInputs<'_>) -> String {
             goals.join(", ")
         );
         // Said, like every other cut: more goals than a record keeps.
-        let unlisted = appraisal_goals_all(i).len() - goals.len();
+        let unlisted = all_goals.len() - goals.len();
         if unlisted > 0 {
             let _ = writeln!(
                 out,

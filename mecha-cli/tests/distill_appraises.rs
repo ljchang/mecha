@@ -416,6 +416,18 @@ async fn distill_appraises_each_session_once_behind_the_right_door() {
         .for_owner()
         .unwrap();
     assert_eq!(owner.len(), 3, "one appraisal per session");
+    // The command hands the store the list it showed the appraiser: without
+    // it every row reads as though no goal was asked about (review of #977).
+    assert!(
+        owner
+            .iter()
+            .any(|r| (r.goals_asked, r.goals_unjudged) == (1, 0)),
+        "{:?}",
+        owner
+            .iter()
+            .map(|r| (r.goals_asked, r.goals_unjudged))
+            .collect::<Vec<_>>()
+    );
     server.abort();
 
     // A quiet night — nothing left to distill, and no model to ask — still

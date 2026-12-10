@@ -341,7 +341,7 @@ impl Implication {
     /// A producer's word: one of [`Self::ALL`], or nothing. Never stored as
     /// `unknown`, which is for a newer build's row.
     pub fn parse(word: &str) -> Option<Implication> {
-        let word = word.trim().to_ascii_lowercase();
+        let word = word.trim().to_ascii_lowercase().replace([' ', '-'], "");
         Self::ALL.into_iter().find(|i| i.wire() == word)
     }
 }
@@ -3353,6 +3353,7 @@ mod tests {
         assert_eq!(junk.assumed[0].state, "");
         // An unknown word a producer passes is never stored as `unknown`.
         assert_eq!(Implication::parse("escalate"), None);
+        assert_eq!(Implication::parse("Re-plan"), Some(Implication::Replan));
         assert_eq!(
             ExpectationKind::parse("Owner Act"),
             Some(ExpectationKind::OwnerAct)
