@@ -58,7 +58,7 @@ nothing else:
 | goals | every goal pointer the harness lists (`GoalRef`) | one confirmed criterion |
 | claims rest on | `result:<id>` or `turn:<n>` | a store source id |
 | record | `appraisal_store::TextAppraisal`, one row a session | `Record::Interpretation` |
-| also carries | prediction, expected owner act, lessons, goal hypotheses, origin and taint | grounding report, producer version |
+| also carries | prediction, model, expected owner act, lessons, goal hypotheses, origin and taint | prediction, model, grounding report, producer version |
 
 Both parse the reply through `interpretation::parse_reply`.
 
@@ -195,12 +195,16 @@ is what the router serves, asked of it and never read off a preset's name
 the other catalog entries and the smaller tiers one, where a short request
 waits behind the reply. On a provider whose served model has one slot the
 in-run appraiser does not arm: the lever reports that at start, by name,
-and the run goes on without it. It never queues ahead of the run's own next request. The
+and the run goes on without it. Nor does it arm on a provider that is not
+local, said the same way: the store's appraiser already refuses one, and
+an appraisal reads what the run has read. It never queues ahead of the run's own next request. The
 end-of-run point is the exception, since nothing is waiting behind it.
 
 **It inherits the conversation's taint.** A record made from a run that has
 read outside content is stored as untrusted, as `TextAppraisal` already is,
-and the clean read never returns it. The memory store's record carries no
+and the clean read never returns it. The taint is read by the store off
+the session's recorded timeline at the appraisal point, as it is today;
+no caller hands one in, the in-run appraiser included. The memory store's record carries no
 origin today, and its retrieval answers untrusted for everything: safe, and
 it means no appraisal there can be told clean. So the record's origin and
 taint are stored with it in the new home (pull request 2), and until a
