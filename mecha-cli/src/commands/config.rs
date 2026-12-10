@@ -90,7 +90,15 @@ pub async fn execute(_global: &GlobalOpts, args: Args) -> Result<()> {
                 crate::commands::imagelib::confirm("Reopen the edit to fix it?")
             })?;
             match outcome {
-                Edited::Unchanged => println!("unchanged"),
+                Edited::Unchanged { loads: None } => println!("unchanged"),
+                Edited::Unchanged { loads: Some(e) } => {
+                    eprintln!(
+                        "unchanged, and {} still will NOT load: {e}\n\
+                         every command and every service start fails until it does",
+                        path.display()
+                    );
+                    crate::exit_with(1);
+                }
                 Edited::Saved { changed } => {
                     println!("saved {}", path.display());
                     if !changed.is_empty() {
@@ -119,8 +127,11 @@ pub async fn execute(_global: &GlobalOpts, args: Args) -> Result<()> {
 /// editor's exit code.
 #[derive(Debug, PartialEq, Eq)]
 enum Edited {
-    /// The draft came back as the file was.
-    Unchanged,
+    /// The draft came back as the file was. `loads` is the file's own load
+    /// error, if it has one: closing a broken file unchanged is no repair,
+    /// and saying only "unchanged" would hide that every command still fails
+    /// (`CharterEdit::SavedButInvalid`'s reason, louder here).
+    Unchanged { loads: Option<String> },
     /// The draft loaded and replaced the file. `changed` names the top-level
     /// tables and keys that differ, so the owner sees what landed.
     Saved { changed: Vec<String> },
@@ -156,6 +167,17 @@ fn edit_with(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
     };
+    let had_file = existing.is_some();
+    // Each layer alone, with the trust it really gets.
+    let check = |p: &Path| {
+        if project {
+            Config::load_layers(None, Some(p))
+        } else {
+            Config::load_layers(Some(p), None)
+        }
+        .err()
+        .map(|e| format!("{e:#}"))
+    };
     let before = existing.unwrap_or_else(|| {
         if project {
             STARTER.to_string()
@@ -189,7 +211,8 @@ fn edit_with(
             std::fs::remove_file(&draft).ok();
             // An editor that failed and changed nothing is said as such.
             ran?;
-            return Ok(Edited::Unchanged);
+            let loads = if had_file { check(path) } else { None };
+            return Ok(Edited::Unchanged { loads });
         }
         // A failed editor that still saved is judged by its file, as the
         // charter's edit is: `:cq` after a write is a write. Said, though,
@@ -197,19 +220,14 @@ fn edit_with(
         if let Err(e) = &ran {
             eprintln!("the editor exited with an error ({e:#}), but the draft changed");
         }
-        let loads = if project {
-            Config::load_layers(None, Some(&draft))
-        } else {
-            Config::load_layers(Some(&draft), None)
-        };
-        match loads {
-            Ok(_) => {
+        match check(&draft) {
+            None => {
                 let changed = changed_keys(&before, &after);
                 replace_keeping_mode(path, &draft)?;
                 return Ok(Edited::Saved { changed });
             }
-            Err(e) => {
-                if !reopen(&format!("{e:#}"))? {
+            Some(e) => {
+                if !reopen(&e)? {
                     return Ok(Edited::Abandoned { draft });
                 }
             }
@@ -228,7 +246,7 @@ fn changed_keys(before: &str, after: &str) -> Vec<String> {
         .filter(|k| a.get(*k) != b.get(*k))
         .map(|k| match a.get(k).or_else(|| b.get(k)) {
             Some(toml::Value::Table(_)) => format!("[{k}]"),
-            Some(toml::Value::Array(v)) if v.iter().all(toml::Value::is_table) => {
+            Some(toml::Value::Array(v)) if !v.is_empty() && v.iter().all(toml::Value::is_table) => {
                 format!("[[{k}]]")
             }
             _ => k.clone(),
@@ -619,7 +637,7 @@ mod tests {
             |_| panic!("nothing to load"),
         )
         .unwrap();
-        assert_eq!(out, Edited::Unchanged);
+        assert_eq!(out, Edited::Unchanged { loads: None });
         assert!(!path.exists(), "an untouched starter is not written");
         assert_eq!(std::fs::read_dir(&d).unwrap().count(), 0);
         // A failed editor that changed nothing is said as a failure.
@@ -715,6 +733,21 @@ mod tests {
             bad,
             "kept as promised"
         );
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// The repair run: a file that does not load, opened and closed
+    /// unchanged, is reported as still broken, never as fine.
+    #[test]
+    fn closing_a_broken_file_unchanged_says_it_still_will_not_load() {
+        let d = scratch("still-broken");
+        let path = d.join("config.toml");
+        std::fs::write(&path, "[agnet]\n").unwrap();
+        let out = edit_with(&path, false, |_: &Path| Ok(()), |e| panic!("{e}")).unwrap();
+        let Edited::Unchanged { loads: Some(e) } = out else {
+            panic!("{out:?}")
+        };
+        assert!(e.contains("agnet"), "{e}");
         std::fs::remove_dir_all(&d).ok();
     }
 
