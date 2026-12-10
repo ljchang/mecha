@@ -1,0 +1,244 @@
+# Situated appraisal — design
+
+**Status: proposed 2026-12-10. Nothing here is built.** One measurement round
+has run (§3); the decisions the owner has not made are in §8.
+
+It designs one thing: **an appraisal the harness makes during a run, in
+language, of what the run's events mean for the goals in force, stored so
+the same events can be read again when the goals change.**
+
+[`APPRAISAL-WIRING-DESIGN.md`](APPRAISAL-WIRING-DESIGN.md) designed how the
+signals the harness already computes reach its decisions, and built the
+interpretive appraiser that runs after a session (its I1). This file starts
+from that appraiser and moves it into the run. It restates neither that file
+nor `GOAL-SYSTEM-DESIGN.md`; a bare *wiring §N* is the first.
+
+## 1. What "appraisal" means here
+
+The owner's definition, 2026-12-09: an appraisal is the interpretation and
+specific meaning that information has with respect to memories, goals and
+homeostatic states, held in natural language. The numeric layer
+(`appraisal.rs`: signed errors, `Valence`, the `Affect` label) is one input
+to it and one readout of it, not the thing.
+
+Three properties follow, and each is a requirement below:
+
+- **Situated.** The same event means different things under different goals.
+  So the record keeps *what happened* apart from *what it means for a goal*,
+  and the second can be made again without the first (§4, reappraisal).
+- **Harness-run.** Appraisal and recall happen at points the harness chooses,
+  before or after a turn. The model under appraisal neither starts one nor
+  writes one. This is the rule the wiring design already holds for the label
+  ("derived from the record and never self-reported by a model"), extended to
+  the prose.
+- **Part of memory.** An appraisal is what gets encoded. It lives in the
+  agent's own memory store, derived from its own experience, never in the
+  knowledge graph.
+
+## 2. What exists
+
+Two appraisers, built at different times, that share one reply parser and
+nothing else:
+
+| | after a session | in the memory store |
+|---|---|---|
+| entry | `Distiller::appraise` | `memory_situated_appraisal::generate` |
+| when | nightly, from `mecha distill` | never automatically: workflow code and examples only |
+| call | a follow-up turn on the episode pass's conversation | a fresh `QuarantinedPass`, local provider only |
+| goals | every goal pointer the harness lists (`GoalRef`) | one confirmed criterion |
+| claims rest on | `result:<id>` or `turn:<n>` | a store source id |
+| record | `appraisal_store::TextAppraisal`, one row a session | `Record::Interpretation` |
+| also carries | prediction, expected owner act, lessons, goal hypotheses, origin and taint | grounding report, producer version |
+
+Both parse the reply through `interpretation::parse_reply`.
+
+What the run itself has today: `planning::Decision::assess` runs on every
+plan write and its result is recorded on the message; it reaches the model
+only under `goal_guidance`, which is off. `past_appraisals` is off. Nothing
+appraises between a run's start and its end, and nothing the nightly
+appraiser writes is read by the next run unless a lever is turned on.
+
+So the gap is not a missing appraiser. It is that the one which works runs
+once, afterwards, and that its record and the memory store's are two types.
+
+## 3. What was measured
+
+A shadow round on 2026-12-09, outside the repository, over 28 recorded
+sessions of three kinds (web chat, scheduled, driven code work), with
+predictions written before any model call. The harness picked decision
+points from the transcript by rule: a tool result that was not `ok`, an
+owner turn after the first, the turn before a write, and the end. At each of
+76 points the local model (Qwen4, thinking off) was shown the events so far
+and the charter goals and asked for a record; then asked again; then asked
+with one goal swapped; and a judge compared the record's expectation with
+what the transcript did next.
+
+| measure | result | predicted |
+|---|---|---|
+| model turns that are a decision point | 41% | 20–45% |
+| replies that parse | 228 of 228 | at least 90% |
+| seconds per appraisal, median (p90) | 10.4 (14.0) | 8–20 |
+| two extractions agree on what to do next | 66% | 60–80% |
+| agree on a goal's direction, where both name the goal | 89% | 70–85% |
+| goals both name (Jaccard) | 0.51 | |
+| causal edges both name (Jaccard) | 0.16 | under 0.5 |
+| names an unchecked assumption | 86% | over half |
+| swapping a goal changes what to do next | 61%, against 34% between two same-goal extractions | at least half |
+| events cited, original against swapped | 0.33, against 0.35 between same-goal extractions | within 0.1 |
+| expectation held / undetermined | 47% / 42% | 55–75% / under 15% |
+| swapped goal ever marked as worked against | 0 of 76 | |
+
+With thinking on, on 18 of the points: agreement with a thinking-off record
+was the same as between two thinking-off records (67% against 66%), the
+record said *verify* on 14 against 8, and it took 47 s against 10.5.
+
+What that says:
+
+- **The split in §1 holds.** A goal swap moved the reading and left the
+  cited events where they were.
+- **How a goal is affected is stable; which goals are mentioned is not.**
+  The harness should name the goals and require a bearing for each.
+- **One call does not yield a graph.** Edges are left out of the record
+  (§7).
+- **An expectation written at the end of a run cannot be checked from the
+  run.** 22 of 28 end points were undetermined. Those wait for evidence
+  that arrives later: what the owner did with the output.
+- **The model does not say an action works against a goal.** The record
+  needs that direction asked for by name.
+
+Two slots on the chat model (since 2026-12-10) are what make a per-turn
+appraisal affordable: a short request arriving during a long reply finished
+in 8–11 s where it had queued for 16.7 (`catalog.rs`, the comment on
+`QWEN4_GEOMETRY`).
+
+## 4. The record
+
+One type, written by both appraisers, stored in the memory store:
+
+- **claims** — what happened, each resting on a referent the harness can
+  dereference, with a quote. Goal-free. Unchanged from today's.
+- **assumed** — states the run is treating as true without having checked,
+  each with the check that would settle it. New. This is the field the
+  hand-worked episodes kept finding missing: each had an unverified
+  assumption the nightly appraisal did not name.
+- **bearings** — one per goal *the harness supplied*, never one the model
+  chose to mention: direction (`advances`, `obstructs`, `none`, `unknown`),
+  the claims it rests on, and whether the outcome was expected. Today's
+  `judgments`, with the goal list closed and a direction that can say
+  *against*.
+- **expectation** — what should be observable next, and its kind: checkable
+  by the next result, by the owner's act, or not checkable. Today's
+  `prediction` and `expected_act`, with the kind made explicit so the
+  harness knows what would settle it and when.
+- **implication** — one of a closed set: `proceed`, `verify`, `ask`,
+  `replan`, `keep`. New in the record; `planning::Action` is the nearest
+  existing closed set, and the two should become one.
+- **interpretation** — the prose. Unchanged.
+
+**Reappraisal** is then an operation on a stored record: keep the claims and
+what was assumed, and make the bearings, expectation and implication again
+under a different goal list. It needs no transcript, which is what lets it
+run nightly over memory and at the moment a goal changes.
+
+Every closed word above is a wire format in an append-only store: a word
+this build cannot read loads as unknown and never fails the record.
+
+## 5. When the harness appraises
+
+At the points §3 used, because they are computable from the run's own trace
+and were 41% of turns:
+
+- a tool result that is not `ok` (error, refused, empty, truncated, partial);
+- an owner turn after the first;
+- before a call that writes or sends;
+- the end of the run.
+
+The appraisal is a quarantined one-shot with no tools and no history
+(`QuarantinedPass`), on the second slot, given the compact event record and
+the goal list and never the transcript: it does not share the run's cached
+prefix, so its prompt must be small to be cheap. Thinking off during a run;
+thinking on is for the nightly pass, where time is free and the measured
+effect is more caution.
+
+**It inherits the conversation's taint.** A record made from a run that has
+read outside content is stored as untrusted, as `TextAppraisal` already is,
+and the clean read never returns it. An appraisal is model prose about
+content that may carry an injection, so §6 is where that matters.
+
+## 6. What the appraisal may do
+
+In order of how much it can change, and each step waits for the one before
+to be measured:
+
+1. **Record only.** Stored beside the run, read by nobody. This is the
+   shadow round, inside the harness. It costs a model call per decision
+   point and changes no behaviour.
+2. **Checked.** The harness judges each expectation when its evidence
+   arrives (the next result, or the owner's act joined from the outbox) and
+   stores the verdict. This is the verification half: an appraisal that
+   keeps being wrong about a situation is itself evidence.
+3. **Delivered.** The implication and the unchecked assumptions reach the
+   main model, at the moment of use, as the harness's line and never as a
+   quoted appraisal. A tainted record delivers a closed word and a pointer,
+   never its prose: a paraphrase of an injection is the injection
+   rearranged.
+4. **Gating.** An implication of `verify` before a write holds the write.
+   Not proposed here; it would be a security-class change and the owner's
+   ruling.
+
+## 7. Not in scope
+
+- **The relational graph and concepts.** The owner's direction is that
+  concepts are relational graphs of episodes, produced during appraisal
+  encoding, labelled later for search by language. §3 says a single call
+  does not produce stable edges, and the code-only pass found 3 recurring
+  three-event motifs across kinds where 5 were predicted. So the graph waits
+  for (a) records accumulating from step 1 and (b) a harness-written
+  skeleton with edges labelled pair by pair, which is its own design.
+- **Probabilistic programs.** A tool the appraiser could call when an
+  inference needs one. Later, and a causal kit in the existing interpreter
+  before any new worker.
+- **The numeric layer.** Unchanged, and still never shown to a model
+  (wiring G4).
+- **Removing dead appraisal code.** After this is in use.
+
+## 8. Decisions for the owner
+
+1. **Where the one record lives.** Proposed: the memory store is the home
+   (`Record::Interpretation`, widened), and the nightly appraiser writes
+   there as well as to `appraisals.jsonl`, which its readers keep until each
+   is moved. The alternative is to move the readers first.
+2. **The memory feature.** The store is behind `memory-prototype`. A record
+   that lives there means the in-run appraiser exists only in builds with
+   it. Proposed: accept that until the feature is the default.
+3. **Per-turn cost.** At 41% of turns and about 10 s each, on the second
+   slot. Proposed: start at step 1 behind a lever that is off by default,
+   on for the owner's machine, and read the cost from real use.
+4. **Which goals are supplied.** Proposed: the run's goal chain
+   (`SituationBrief`) and every charter line, as the nightly appraiser lists
+   them today.
+
+## 9. As pull requests
+
+1. **One reply, one record.** `interpretation::parse_reply` gains `assumed`,
+   the bearing direction that can say *against*, the expectation's kind and
+   `implication`; both appraisers ask for them; `TextAppraisal` and
+   `Interpretation` carry them. Goals become a closed list in the nightly
+   prompt. No new caller and no behaviour change in a run. Measured by the
+   nightly rows: how many name an assumption, and how often two goals get
+   opposite directions.
+2. **The nightly appraiser also writes to the memory store.** Decision 1.
+3. **Step 1 in the run.** The decision points of §5, the quarantined call,
+   the stored record, a lever. Measured against §3's table on live runs.
+4. **Step 2.** Expectations judged when their evidence arrives.
+5. **Reappraisal** as a store operation, run nightly on a changed goal.
+
+Steps 3 and 4 of §6 are not scheduled.
+
+## 10. How it is measured
+
+§3's table is the baseline and each row is recomputed from stored records
+once step 1 runs. The two that decide whether this is worth delivering to
+the model: the share of expectations that hold among those that could be
+checked, and whether the assumptions it names are ones a later result
+refutes.
