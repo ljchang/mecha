@@ -14,6 +14,35 @@ still worth knowing about, because the next person will otherwise re-derive it.
 
 ## What shipped, and when
 
+### Mail attachments, fetched into the chat (2026-12-09 to 12-10)
+
+A web chat could read a thread but could not hand over the PDF attached to
+it. #969 (merged `6573f9e29`, 2026-12-10) adds `mail_attachment_get` to the
+unified mail surface for Gmail and Outlook. `mail_get_thread` lists each
+message's attachments, numbered across the thread, and the model asks for
+one by number. The owner chose who writes the file (2026-12-09): the mail
+server returns the bytes as an MCP embedded resource, and **mecha-core**
+saves them into the chat's `attachments/` (`mcp::saved_files`, through
+`WorkspaceFiles::save_new`). Saving happens only for a first-party tool whose
+`effect::first_party` row says `Workspace`, never through `[[mcp]] effects`.
+The rejected alternative, where the server writes into the chat folder itself,
+would have broken "only a built-in writes the workspace". The web chat shows a
+Download link for the saved file. `ARCHITECTURE.md` §mecha-mail has the rules.
+
+Traps worth keeping:
+- **Gmail issues a new `attachmentId` on every fetch of a message**, so a
+  handle from one read is not one the next read accepts. The model names an
+  attachment by its number in the thread, and the tool re-reads the thread to
+  find it.
+- **A background MCP tool would have lost the file.** A tool whose
+  `tools/list` entry asks to run as a background job has no path through
+  which its result is saved, so a saving tool's request to go to the
+  background is ignored (review pass 1). Before the fix, the call would have
+  reported success with nothing written.
+- **An Outlook attachment of a kind we do not know is listed, not dropped**
+  (`AttachmentKind::Unknown`), so the numbering a reader sees matches the
+  mailbox, and a fetch of one is refused by name.
+
 ### Jobs from the web: results in Review, the Jobs tab, the hand-off buttons, the proposed job (2026-12-03 to 12-07)
 
 The owner, two weeks into the always-on machinery (2026-12-02), could not
