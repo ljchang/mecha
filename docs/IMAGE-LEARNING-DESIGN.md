@@ -83,7 +83,11 @@ have to be learned again in every chat the character appears in.
 
 - **The owner's verdict is read off what the owner does.** Taps are
   optional, and a reason is a second optional tap. Asked for a reason every
-  time, the owner stops giving any (`attempts.rs`).
+  time, the owner stops giving any (`attempts.rs`). **The one deliberate
+  ask is the morning contact sheet (§7):** a batched page the owner opens
+  when they choose, never a prompt in the middle of a chat. It is the only
+  place this design asks, and choosing which pictures go on it is the only
+  use of "least sure" (§6.1).
 - **No verdict is no verdict.** An unrated picture is not a neutral one. A
   rate over no verdicts is `None`.
 - **The reason picks the reach.** The reason chip sends a verdict to the
@@ -164,9 +168,19 @@ surfaces, and taste may condition on surface where the data shows a
 difference. Separation that protects something is structural, and is
 listed below.
 
-- **Forget.** Every event and bank entry names its source chat, so
-  `forget::forget` can find it. Derived state is rebuilt without it. A
-  forgotten chat's picture leaves the bank and every training set.
+- **Forget.** `forget.rs` sets the bar: a store that learns to hold a
+  session's content and is not taught there is a leak, and
+  `Report::residue` says out loud what is knowingly left. Per store:
+  - **Events and pins** name their source chat; `forget::forget` gains an
+    arm for `imagelearn/` (step 1). Derived state is rebuilt without them.
+  - **Bank entries** need a new source-chat field on `imagelib::Reference`
+    (today `{kind, blob, label, origin}`, where `origin` is provenance, not
+    a source) and a new arm in `forget::forget`, which reaches the scene
+    store but never `imagelib/` today (step 4).
+  - **LoRAs** are weights, which cannot be filtered. Forgetting a chat whose
+    picture trained a LoRA retires that LoRA version and queues a retrain
+    without it; until the retrain lands, the version is named in
+    `Report::residue` (step 7).
 - **Retention.** A 👍, a download or a pick copies the picture's bytes
   into the store's own `imagelearn/blobs/` by content address, so no work
   retention setting can take a liked picture. **Not into `imagelib/blobs/`**:
@@ -177,8 +191,9 @@ listed below.
   library takes its own copy through its own path. **The pin is bounded**:
   a byte budget the owner sets (IL13); at the budget, new pins are refused
   and `doctor` reports it, never an oldest-first eviction of what the owner
-  liked. (The review of #383 found a propose cycle depositing up to 25 MB a
-  cycle in the mecha home, from a path that needed no approval.) Forget reaches the pins by chat id, as it reaches events.
+  liked. The review of #383 is the precedent: a cap on the library's
+  pending queue bounded the queue but not the disk, because rejected bytes
+  stayed. The budget here is on bytes.
 - **Provenance.** The owner's verdict is clean, because it is the owner's
   act. The thing verdicted carries its scene's origin. Text that came from a
   scene (§6.3) is taken only where every field of the scene is clean and the
@@ -187,7 +202,17 @@ listed below.
   is no knob, and unknown classifies untrusted. A picture from a session with
   untrusted content can still be verdicted and can train the taste model,
   but its words never become a recipe, a lesson or a caption.
-- **Incognito.** Nothing is recorded (IL1).
+- **Incognito: nothing is recorded (IL1), enforced by type.** A web
+  session is `Recording::Kept` or `Recording::Incognito`, and every write
+  that records matches on the variant, so the compiler finds each site. An
+  incognito chat's scene slot is its room's (`scene::room_slot`), never the
+  home. `~/.mecha/imagelearn/` is a fixed path in the home, so neither
+  protection carries over by itself. The events writer and the pin
+  therefore take a handle only `Recording::Kept` can produce. A test that
+  reads the source, as `only_the_served_chats_stamp_a_scene_slot` does,
+  pins every construction site (step 1). A 👍 in an incognito room would
+  otherwise leave the picture's bytes in the home after the room is
+  removed.
 - **Privacy.** Everything lives under `~/.mecha`. No picture, LoRA, event
   or persona word goes in any repository. Fixtures are made up.
 
@@ -212,7 +237,12 @@ every comparison. It is a reward model without the RL.
   Identity by `face_id` probably needs no owner taps at all. The taps are
   worth most for taste and for "did it show what I asked", where no judge
   exists.
-- **Uses:** rank 2–4 candidates and show the best; decide what may enter a
+- **Uses:** rank candidates and show the best, **only within a budget**
+  (IL14): extra renders in the owner's own path cost 30–60 s each, on a
+  surface where one picture per conversation runs at a time. The proposal is
+  off by default, and when on, extra candidates only where a judge already
+  flagged the first render, as `PEOPLE_REDRAWS` redraws only on an over
+  count. Its latency is part of step 4's gate. Also: decide what may enter a
   bank (§6.2) or a training set (§6.4); judge the nightly candidates (§7);
   choose which pictures to ask the owner about, the ones it is least sure
   of, so each tap carries the most information.
@@ -367,8 +397,10 @@ show that, because they grade the loop by its own question.
 Each step is useful on its own, and each has a gate before the next.
 
 1. **Signals.** Taps and reason chips on picture cards; implicit acts and
-   version picks recorded; `events.jsonl`; forget reaches it; liked bytes
-   pinned; a `doctor` finding for an unreadable store. The subsystem enters
+   version picks recorded; `events.jsonl`; liked bytes pinned within the
+   budget; `forget::forget`'s `imagelearn/` arm; the `Recording::Kept`-only
+   handle with its source-reading test (§5, IL1); a `doctor` finding for an
+   unreadable store. The subsystem enters
    the feature registry as its own feature, off by default (`ARCHITECTURE.md`
    §Features → *Adding a feature*): it adds web cards on two surfaces, a
    store, a nightly job and, from step 4, an encoder sidecar whose cost
@@ -391,14 +423,18 @@ Each step is useful on its own, and each has a gate before the next.
    their agreement with the owner is measured. This decides which judges can
    gate.
 4. **Taste model and reference bank,** with bank candidates waiting for the
-   owner at first. Candidates waiting are a queue on the owner, so they get a
+   owner at first. Bank entries gain their source-chat field and
+   `forget::forget` its `imagelib/` arm (§5). If candidates are ranked in the
+   owner's path, its latency is measured here (IL14). Candidates waiting are
+   a queue on the owner, so they get a
    field on `Backlog` (`backlog.rs`), which makes them visible to `mecha
    review` and the goal system.
 5. **Nightly loop and contact sheet,** with the GPU yield of §8. An unpicked
    contact sheet is a `Backlog` field too.
 6. **Scene-writing:** recipes measured on persona replays, lessons through
    the learning store, compile candidates through `diagnose`.
-7. **LoRA compiling,** once banks are big enough.
+7. **LoRA compiling,** once banks are big enough, with forget's
+   retire-and-retrain rule and its `Report::residue` line (§5).
 
 ## 10. Decisions
 
@@ -443,6 +479,10 @@ Each step is useful on its own, and each has a gate before the next.
   nightly loop may submit a render (§8).
 - **IL13. The pin budget:** how many bytes of liked pictures
   `imagelearn/blobs/` may hold (§5).
+- **IL14. Candidates in the owner's path:** whether a first render may be
+  several renders with the best shown, how many, and when. *Proposed:* off
+  by default; when on, only where a judge flagged the first render, with
+  the count set by the owner.
 
 ## 11. Out of scope
 
