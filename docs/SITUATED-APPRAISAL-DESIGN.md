@@ -128,10 +128,14 @@ One type, written by both appraisers, stored in the memory store:
   hand-worked episodes kept finding missing: each had an unverified
   assumption the nightly appraisal did not name.
 - **bearings** — one per goal *the harness supplied*, never one the model
-  chose to mention: direction (`advances`, `obstructs`, `none`, `unknown`),
-  the claims it rests on, and whether the outcome was expected. Today's
-  `judgments`, with the goal list closed and a direction that can say
-  *against*.
+  chose to mention: direction, the claims it rests on, and whether the
+  outcome was expected. Today's `judgments`, with three changes. The goal
+  list is closed. *Untouched* is said apart from *not known* (a new word,
+  `neutral`). And the direction is asked for as `advances` or `obstructs`:
+  both records already have a word for against (`bad`), and what §3
+  measured is that the model never wrote it. The asked words are read as
+  the stored `good` and `bad`, which do not change, so every row already
+  written reads as it did.
 - **expectation** — what should be observable next, and its kind: checkable
   by the next result, by the owner's act, or not checkable. Today's
   `prediction` and `expected_act`, with the kind made explicit so the
@@ -146,8 +150,12 @@ what was assumed, and make the bearings, expectation and implication again
 under a different goal list. It needs no transcript, which is what lets it
 run nightly over memory and at the moment a goal changes.
 
-Every closed word above is a wire format in an append-only store: a word
-this build cannot read loads as unknown and never fails the record.
+Every closed word above is a wire format: a word this build cannot read
+loads as unknown and never fails the record. That is how `appraisals.jsonl`
+reads today and not how the memory store does, where a record refuses an
+unknown field and an unknown word alike. The lenient rule is the one that
+holds in both homes: pull request 2 gives each closed word in the store's
+record an unknown arm before it writes one.
 
 ## 5. When the harness appraises
 
@@ -176,7 +184,12 @@ end-of-run point is the exception, since nothing is waiting behind it.
 
 **It inherits the conversation's taint.** A record made from a run that has
 read outside content is stored as untrusted, as `TextAppraisal` already is,
-and the clean read never returns it. An appraisal is model prose about
+and the clean read never returns it. The memory store's record carries no
+origin today, and its retrieval answers untrusted for everything: safe, and
+it means no appraisal there can be told clean. So the record's origin and
+taint are stored with it in the new home (pull request 2), and until a
+clean read exists over that store, appraisals cross from one run to another
+only through `appraisals.jsonl`, as now. An appraisal is model prose about
 content that may carry an injection, so §6 is where that matters.
 
 ## 6. What the appraisal may do
@@ -196,9 +209,10 @@ to be measured:
    constraints, each already held by the mechanism that exists:
    - *Only into the conversation it was made in.* That conversation already
      carries the taint the record was made under. A record reaching a
-     different run goes through the store's clean read (`AppraisalStore::
-     clean`, the only door a reader other than the owner has), which never
-     returns an untrusted one; this design opens no third door.
+     different run goes through `AppraisalStore::clean`, the only door a
+     reader other than the owner has, which never returns an untrusted
+     one. This design opens no third door, and adds none over the memory
+     store until that store keeps an origin to filter on (§5).
    - *Never in the prefix.* It rides in a tool result or beside one, as
      past appraisals do through `goal_context`, so the cached prefix is
      unchanged and nothing outlives the turn it was delivered in.
@@ -236,7 +250,9 @@ The owner's, 2026-12-10, each as proposed:
    until that feature is the default.
 3. **Step 1 starts behind a lever that is off by default** and on for the
    owner's machine, at every decision point of §5, and the cost is read
-   from real use.
+   from real use. A `harness::Lever`, so `mecha eval` forces it off with
+   the rest and a scorecard is not moved by a model call per decision
+   point.
 4. **The goals supplied are the run's goal chain (`SituationBrief`) and
    every charter line**, as the nightly appraiser lists them today.
 
@@ -251,7 +267,8 @@ The owner's, 2026-12-10, each as proposed:
 2. **The store's record, and the nightly appraiser writing to it.**
    `Interpretation` is `deny_unknown_fields` and digest-checked, so widening
    it to the same fields is a store-format change and is made here, with
-   the write that needs it (ruling 1).
+   the write that needs it (ruling 1): the fields, an unknown arm on each
+   closed word, and the record's origin and taint (§4, §5).
 3. **Step 1 in the run.** The decision points of §5, the quarantined call,
    the stored record, a lever. Measured against §3's table on live runs.
 4. **Step 2.** Expectations judged when their evidence arrives.
