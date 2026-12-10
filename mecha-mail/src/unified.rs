@@ -1340,6 +1340,26 @@ fn attachment_file_name(a: &Attachment) -> String {
     name
 }
 
+/// What a forward that did not complete tells the model. A refusal of
+/// mecha's own (a draft that did not match what was approved, a value it
+/// would not write into a header) came before anything was sent, and says
+/// so. Any other failure may have come after the provider took the message,
+/// a 5xx or a dropped connection on the send itself, so it claims nothing:
+/// "nothing was forwarded" there invites a second forward of the same files
+/// (review of #973, pass 2).
+fn forward_failed(e: MailError) -> Reply {
+    match e {
+        MailError::InvalidInput(why) => Reply::refused(format!("nothing was forwarded: {why}")),
+        other => Reply::from((
+            format!(
+                "the forward may or may not have gone out ({other}); check the account's Sent \
+                 folder before forwarding it again"
+            ),
+            true,
+        )),
+    }
+}
+
 fn forward_too_large() -> String {
     format!(
         "those attachments come to more than {} MB, more than one message can carry, so \
@@ -2310,7 +2330,7 @@ impl MailTools {
                         ),
                         false,
                     ))),
-                    Err(e) => fail(format!("nothing was forwarded: {e}")),
+                    Err(e) => Some(forward_failed(e)),
                 }
             }
             "calendar_list" => {
@@ -2869,6 +2889,32 @@ mod tests {
 
     fn names(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// Review of #973, pass 2: only mecha's own refusal may say nothing was
+    /// sent. A provider failure on the send itself may have delivered, so it
+    /// is unclaimed and says to look before forwarding again.
+    #[test]
+    fn a_failed_forward_claims_nothing_it_cannot_know() {
+        let own = forward_failed(MailError::InvalidInput("the draft differs".into()));
+        assert!(own.is_error && own.not_dispatched, "{own:?}");
+        assert!(
+            own.text.starts_with("nothing was forwarded"),
+            "{}",
+            own.text
+        );
+        let sent = forward_failed(MailError::ApiError {
+            status: 504,
+            message: "gateway timeout".into(),
+        });
+        assert!(sent.is_error && !sent.not_dispatched, "{sent:?}");
+        assert!(
+            !sent.text.contains("nothing was forwarded"),
+            "{}",
+            sent.text
+        );
+        assert!(sent.text.contains("may or may not"), "{}", sent.text);
+        assert!(!sent.text.contains("  "), "{}", sent.text);
     }
 
     /// Review of #973: a broken line continuation put a run of spaces into
