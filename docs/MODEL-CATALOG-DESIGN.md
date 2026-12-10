@@ -227,9 +227,10 @@ and vision were unchanged. Unsloth's published 1.34× to 1.63× was measured
 greedy, where a draft's top guess is the token far more often, and three
 drafted tokens still lost to two here.
 
-No uncensored Qwen4 is in the catalog. As of 2026-12-06, neither HauhauCS
-nor huihui-ai, the two authors the catalog takes uncensored builds from, has
-published one. The GB10 serves one the way it serves Inkling's, from a graft:
+The uncensored Qwen4 is a graft, in the catalog since 2026-12-10. As of
+2026-12-06 neither HauhauCS nor huihui-ai, the two authors the catalog takes
+uncensored builds from, had published one, so the GB10 built one the way it
+builds Inkling's:
 OpenUncensored's checkpoint (pinned at `0b86787a`) changes 78 tensors, the
 residual writers of layers 8–33, by a rank-2 edit it also publishes on its
 own. Unlike Inkling's, some of those tensors are K-quants (the routed
@@ -243,5 +244,15 @@ weighted error. `start-router.sh` serves the result as
 checkpoint leaves alone. On 32 borderline requests (adult and violent
 fiction, crude humour, drug safety, opening one's own locks, one-sided
 opinion), matched for refusal phrases, the stock model refused 19 with
-thinking off and 6 with it on; the graft refused none. It becomes a catalog
-entry only if it is published, as Inkling's twin would.
+thinking off and 6 with it on; the graft refused none.
+
+It is hosted under C7 at `mecha-factory/Qwen4-35B-A3B-Uncensored-GGUF`
+(Apache 2.0, the card naming its inputs by revision and sha256), and
+`qwen4-35b-a3b-uncensored` pins it: a K-quant re-encode that fetches 14 GB
+is not something to run on each machine. Unlike the Qwen3.6 graft it was
+built on one machine only, through the ggml library beside that machine's
+engine, so no second build has shown the bytes reproduce: the pinned sha256
+is the record of them. unsloth's part 2 is hosted beside it unchanged, since
+a split file's parts share one repository and revision here, so installing
+both Qwen4 entries downloads those 11.5 GB twice. Inkling's twin is still
+served from a local graft only.

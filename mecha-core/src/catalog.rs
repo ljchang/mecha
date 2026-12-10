@@ -702,7 +702,7 @@ pub const CATALOG: &[Entry] = &[
         id: "qwen4-35b-a3b-uncensored",
         provider: "qwen4-uncensored",
         label: "Qwen4-35B-A3B uncensored (OpenUncensored's edit on unsloth's UD-Q4_K_XL), with its vision projector and MTP draft file",
-        note: UNCENSORED_NOTE,
+        note: "an uncensored build: its refusals were edited out, so it answers what the base model would decline; as fast as the stock Qwen4, so 20–30% slower than the production model here, and offered only at 128 GB; 11 GB of its 37 GB download is read from disk as it is needed",
         pins: &[
             Pin {
                 repo: "mecha-factory/Qwen4-35B-A3B-Uncensored-GGUF",
