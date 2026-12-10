@@ -1,6 +1,6 @@
 # Situated appraisal — design
 
-**Status: designed, and §8 ruled, 2026-12-10. §9 says what is built.** One
+**Status: designed, and §8 ruled, 2026-12-10.** One
 measurement round has run (§3); the pull requests it becomes are in §9.
 
 It designs one thing: **an appraisal the harness makes during a run, in
@@ -225,10 +225,13 @@ timeline and no caller hands one in. During a run there is no checkpoint
 yet for the turn in flight (one is appended after the run returns), so the
 timeline would answer with the previous turn's, which can say clean when
 the tool result that is the decision point has just made the conversation
-untrusted. The in-run appraiser therefore takes the live conversation's
-taint (`convo.taint`) at the decision point, through a constructor of its
-own that the nightly path cannot reach, and a record with no taint to
-read is untrusted. In the memory store the record carries its
+untrusted. The in-run appraiser's record therefore carries the live
+conversation's taint at the decision point. The store's rule that no
+caller may claim a taint still holds: the loop is the one caller, it
+hands over the taint it is itself enforcing the interlock with, and both
+the constructor and the appraiser's entry point are private to the crate,
+so no command and nothing outside the loop can say clean. A stored record
+whose taint cannot be read is untrusted, as before. In the memory store the record carries its
 origin and taint inside it, because the store's own answer for a capture
 is untrusted whatever it holds; and the capture is kept out of general
 recall, which would otherwise serve a tainted appraisal to any run that
@@ -356,4 +359,6 @@ Steps 3 and 4 of §6 are not scheduled.
 once step 1 runs. The two that decide whether this is worth delivering to
 the model: the share of expectations that hold among those that could be
 checked (82% in §3), and whether the assumptions it names are ones a later
-result refutes.
+result refutes. The first is read beside the share that could be checked
+at all (44 of 76 in §3), and the pair has to hold together: an appraiser
+that writes vaguer expectations raises the one by lowering the other.

@@ -252,7 +252,7 @@ about 8 s. What that allows:
 | work | cost | affordable as |
 |---|---|---|
 | I1, one interpretation per session | 20–75 s of one background seat | at session end or nightly for every session (about 5–10 min a day); the nightly window has about 10× headroom |
-| I3, a situation appraisal at a boundary | 5–15 s in the run's own slot; 20–50 s as a separate cold pass | in-slot only, 2–3 boundaries on long delegated or trigger runs; none on short web or voice turns |
+| I3, a situation appraisal at a boundary | 5–15 s in the run's own slot; 20–50 s as a separate cold pass (estimates; `SITUATED-APPRAISAL-DESIGN.md` §3 measured the cold pass at 10.4 s and replaces this mechanism) | in-slot only, 2–3 boundaries on long delegated or trigger runs; none on short web or voice turns |
 | the run-start situation brief | no model call — assembly | every anchored or long run |
 | online comparison of K policies | 1.5–3 min per decision point at K = 2–3, holding every background seat | delegated or unattended runs only, 1–2 decision points, dry branches; never interactive or voice |
 | offline point-wise comparison | a short continuation per arm per point | nightly, within the existing headroom |
@@ -411,7 +411,7 @@ R32 and R33):**
 | # | work | proposal |
 |---|---|---|
 | 3a | The situation brief delivered at run start, folded into the seed or first user turn — including a re-delegated task's previous attempts and why they were rejected. *Built as 3a behind `situation_brief` (ships off); the previous attempts built as 3a-2 under R42* | B1, I3, M5 |
-| 3b | The agent's situation appraisal, in the run's own slot, after a surprise and before a consequential act | I3 |
+| 3b | The agent's situation appraisal, in the run's own slot, after a surprise and before a consequential act (mechanism replaced by `SITUATED-APPRAISAL-DESIGN.md`: a quarantined pass the harness runs) | I3 |
 | 3c | Planning as joint optimization in the agent's reasoning, over every live goal and the described state; charter rank resolves conflicts | P1 |
 | 3d | **Plan-time comparison**: on anchored delegated and trigger runs, two candidate plans as text, validated deterministically — tracing to the goal, coverage of declared criteria, budget fit, charter conflicts, what won at similar points before; the loser kept as the fallback | N1 |
 | 3e | Honest completion: checks the harness writes, criteria the agent declares (one-sided), the goal validator, the certificate appended by the harness, drafts from uncertified runs held, the review showing appraisal and plan beside the draft | C2, L4, S6, V1, C1, G2, U2 |
