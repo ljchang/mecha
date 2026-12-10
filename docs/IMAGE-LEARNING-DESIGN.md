@@ -1,0 +1,669 @@
+# Pictures that learn from the owner
+
+**Status: proposal, 2026-12-10. Nothing is built.** The owner ruled IL1–IL8,
+IL10 and IL11 on 2026-12-10, and IL9 in part (on demand; the model is
+recommended, not yet chosen). IL12–IL14 are open (§10).
+
+This document designs how mecha's pictures get better from use. Today they
+get better only when the owner notices a failure, a session studies it,
+proposes a change and measures it, and the owner rules. That loop works: the
+doubling study, the identity-drift study and the scene measurements all came
+out of it. But it runs only when someone starts it, and what it learns lands
+in code and notes, never in the system. The aim is for the system to run the
+middle of that loop itself, every night, and leave the owner the step that
+was always theirs: choosing. The owner then chooses in two seconds, between
+two pictures, instead of in a study session.
+
+It covers pictures only. Persona text turns, clips and settings tuning are
+left for later (§11).
+
+## 1. What already exists
+
+More of this is built than it looks. The new parts are the owner's verdicts
+and the loop that reads them; the judges, stores and records are mostly here.
+
+| Exists | Where | What this design uses it for |
+|---|---|---|
+| A scene record per picture, keyed by the picture's sha256 | `scene.rs`, `scene/index/` (global and per persona) | The thing a verdict is joined to: what the picture was meant to show, with origin per field |
+| A manifest per render: route, seed, sampling, steps, LoRAs, `people_check`, `roles`, `reader` | `imagegen.rs`, beside each PNG | How the picture was made |
+| The compiled prompt per render, for the owner | `ToolCtx::prompt_log`, `<chat>.prompts.log` (the owner's ruling, 2026-10-08: "save them for now so we can learn to improve prompts") | Comparing liked and disliked compiled prompts (§6.3) |
+| Regenerate's versions on one card, ‹k/n› | the persona and chat pages | Within-scene comparisons with the content held constant (§4.2) |
+| Versioned judges over a render: people, one yes/no per scene clause, identity by `face_id`, attribute bleed | `persona::replay_judge` | Automatic scoring of a render; calibrated against the owner's verdicts first (§6.1) |
+| A post-render count that redraws a picture with too many people | `imagegen.rs`, `PEOPLE_REDRAWS` (#874) | The precedent for a bounded automatic check that redraws before the owner sees anything |
+| Typed library references (kinds `Face`, `FullBody`, `Detail`, `View`), each recording who attached it | `imagelib::Reference`, `RefKind`, `Reference::origin` | The base of the reference bank (§6.2) |
+| Content-addressed picture blobs | `imagelib/blobs/` | Where a promoted bank candidate is copied, through the library's own path. Never where a verdicted picture is pinned: that is `imagelearn/blobs/` (§5) |
+| Verdicts read off the owner's own acts, never asked for | `attempts.rs` | The rule §4 follows |
+| Learned rules with provenance, scope, a measurement gate and retirement | `learning.rs`, `situation.rs` | Where lessons from fixes go (§6.3) |
+| A candidate change with a falsifiable prediction, and its gate | `candidate.rs`, `diagnose.rs` | Compiler and planner changes the loop proposes (§6.3) |
+| Designed comparisons: a manifest written before the run, arms, seeds | `experiment.rs` | The discipline of the nightly loop (§7) |
+| Forgetting a chat reaches every store that names it | `forget::forget` | Verdicts and bank entries must be reachable from it (§5) |
+
+**Settings barely vary, so tuning them is not a first target.** Over the 546
+real-use manifests from 2026-10-14 to 2026-12-09, every picture used one
+model, steps were 30 or 40, LoRAs numbered 6 or 7, and there were four
+sampling combinations, each switched in config rather than chosen per
+picture. A link between settings and quality in that record would be a link
+with whatever else changed at the same time. What does vary per picture is
+the scene (what the model asked for), the route (new 176, restaged 221,
+edited 45, retouched 45, redrawn 30, placed 18, reshot 11) and the
+references. Those are where learning can act.
+
+**The real-use record is small, and nothing is deleting it.** The scene
+indexes hold 751 real-use pictures: 716 under personas and 35 in chats. 549
+PNGs and 546 manifests sit in the real-use work directories. A further
+7,133 index entries are research renders under `~/.mecha/research/`. Work
+retention keeps conversations forever by default (`[work]
+retain_conversations`). §5 still pins a liked picture's bytes, because
+retention is a setting the owner can change.
+
+## 2. What a bad picture comes from
+
+A picture is compiled, not prompted. The scene record is the source, and the
+image model's prompt is compiled from it every time (`scene.rs`). The model
+names who is in the picture, what they wear and what they are doing;
+`imagelib` writes how they look, from the portrait plus the description
+pasted beside it. So a bad picture has one of five causes, and each is fixed
+in a different place over a different reach:
+
+| Failure | Layer | Reach of a fix |
+|---|---|---|
+| Not what the owner asked; wrong act or continuity | The scene the model wrote, and the route the planner chose | This chat now; scene-writing in general later |
+| Does not look like the character; drift | The library entry: portrait, description, references; edit chains | **The character, in every chat and persona it appears in** |
+| An extra person, a body that is wrong, artifacts | The image model and the compile | Every picture |
+| Light, style or framing the owner does not like | References, style entries, LoRAs | The owner's taste, with a per-persona offset if the data supports one |
+| Several drawn and the worse one shown | Which candidate is shown | Every picture |
+
+The second row decides where most of the learning lives. One home per
+attribute puts looks in the library and personality in the persona
+(`PERSONA-LIFE-DESIGN.md` §6.5). Feedback about a
+face therefore belongs to the **library character**. Kept per chat, it would
+have to be learned again in every chat the character appears in.
+
+## 3. Principles
+
+- **The owner's verdict is read off what the owner does.** Taps are
+  optional, and a reason is a second optional tap. Asked for a reason every
+  time, the owner stops giving any (`attempts.rs`). **The one deliberate
+  ask is the morning contact sheet (§7):** a batched page the owner opens
+  when they choose, never a prompt in the middle of a chat. The reason
+  chips are not an ask: they appear only on the owner's own tap (👎 or
+  Redraw) and are skippable. Choosing which pictures go on the sheet is the
+  only use of "least sure" (§6.1).
+- **No verdict is no verdict.** An unrated picture is not a neutral one. A
+  rate over no verdicts is `None`.
+- **The reason picks the reach.** The reason chip sends a verdict to the
+  layer in §2 that caused it.
+- **Learn per chat fast, and per character or globally only when the
+  pattern repeats.** A fix is promoted from chat to character to global
+  when it holds across contexts. Statistically this is partial pooling: a
+  character with three verdicts borrows from the global estimate until it
+  has its own.
+- **Comparisons beat ratings.** Two versions of one scene, with one picked,
+  hold content constant. A thumbs-up on its own does not.
+- **No lane promotes itself.** The system proposes; the owner, or a
+  measurement gate the owner ruled for, accepts. Every acceptance can be
+  reverted.
+- **Diversity is protected.** Optimizing toward 👍 converges on the few
+  things that reliably got one. Persona repetition has happened before
+  (#517–#567). Learning leans on 👎 (what to avoid) more than 👍 (what to
+  copy), and every consumer keeps exploring (§8).
+
+## 4. Signals
+
+### 4.1 Explicit
+
+- **👍 / 👎 on a picture card**, in the web app first (the owner uses web
+  first), on persona and chat pictures.
+- **A reason after 👎**, one tap from a closed set, skippable:
+
+  | Chip | Layer (§2) |
+  |---|---|
+  | `not_asked`: not what I asked | scene, route |
+  | `not_them`: doesn't look like them | library character |
+  | `extra_person`: someone doubled or extra | compile, image model |
+  | `body`: anatomy, hands, artifacts | image model |
+  | `clothes`: wrong clothes | scene, library outfit |
+  | `look`: light, style, framing | taste |
+  | `another`: nothing wrong, show me another | none: not a 👎 |
+
+  `another` exists because a redraw is not always a complaint (IL10): a
+  Redraw with no fault in it records that, not a verdict against the
+  picture. It is offered on Redraw only. After a 👎, which is already a
+  verdict, the chips are the six fault reasons. The set is closed so that a verdict is the owner's act and
+  nothing else.
+  A free-text reason would be the owner's words, which is clean but makes
+  every consumer parse prose; it is left out of v1.
+
+### 4.2 Implicit
+
+| Act | Reads as | Notes |
+|---|---|---|
+| Redraw (replaces Regenerate, IL10) | The version showing lost to the next, unless the reason was `another` | Only against the versions the owner was shown, never a render the harness redrew before the owner saw it (`PEOPLE_REDRAWS`) |
+| Continue or Edit built on a version | That version was good enough to build on | Edit also says something in it was wrong, and its words say what |
+| Download | Strong positive | |
+| Save to library | Strong positive, and a bank candidate (§6.2) | |
+| Version picked on a ‹k/n› card | That version over the siblings the owner saw | The page records which versions were shown; one never shown is not a loser |
+| Nothing | No verdict | Never counted |
+
+## 5. Storage
+
+Five kinds of data. Two get a new home under `~/.mecha/imagelearn/`; three go in stores that exist.
+
+| Data | Shape | Format | Where |
+|---|---|---|---|
+| **Events**: taps, reasons, implicit acts, version picks, contact-sheet picks; and the pinned bytes of liked pictures | Append-only; joined later by picture sha | JSONL; pinned bytes content-addressed | New: `~/.mecha/imagelearn/events.jsonl` and `~/.mecha/imagelearn/blobs/` |
+| **Derived state**: taste model, embedding cache, per-character and per-route statistics | Rebuildable from events and pictures; never the source of truth | SQLite for caches; model files in a versioned directory behind a `current` link, as `engine.rs` keeps engines | New: `~/.mecha/imagelearn/derived/` |
+| **Reference banks** | What later renders actually use; the owner can view and edit them | TOML entry plus blobs | The image library, `imagelib/characters/<name>/` (exists) |
+| **LoRAs** | Owner files, registered | The registry's TOML plus the files | `~/.mecha/loras.toml` (exists; LORA-DESIGN L2) |
+| **Text lessons**: rules from fixes | Text that reaches a model | The learning store's records | `learning/` (exists) |
+
+An event record carries: the picture's sha256; the chat id and `surface`
+(`persona` or `chat`); the chat's `SessionKind`, so every reader hides
+`Test`, `Experiment` and `Driven` by default as the run corpus does (a mark
+added later cannot label events already written, which is how 46 of 143
+appraised sessions became unrecoverable development runs); the kind (a closed enum, so an unknown kind loads as
+unknown and never fails the file); the reason chip if any; for a pick, the
+winner and the shown losers, and which share the pair came from (`uniform`,
+with the holdout's seed; `selected`; or `owner` for the owner's own Redraw
+picks), since IL7's bar is read off the uniform share alone; the time; and the judges' versions where a
+judge was involved. Never the scene, never the prompt, never the persona's
+words. Those are joined by pointer when read.
+
+**Not the agent memory store.** That store is for recall, handing past
+evidence to a model as text. It is default-off, and `Feature::Memory` gates
+nothing yet. A verdict is read by code, never recalled as prose.
+
+**Persona and chat stay apart through a field, not separate stores.** The
+separation exists for modelling only. Technical failures pool across
+surfaces, and taste may condition on surface where the data shows a
+difference. Separation that protects something is structural, and is
+listed below.
+
+- **Forget.** `forget.rs` sets the bar: a store that learns to hold a
+  session's content and is not taught there is a leak, and
+  `Report::residue` says out loud what is knowingly left. Per store:
+  - **Events and pins** name their source chat; `forget::forget` gains an
+    arm for `imagelearn/` (step 1). The embedding cache and the statistics
+    are rebuilt without them.
+  - **The taste model** is weights, like a LoRA. Forgetting a chat whose
+    verdicts trained it retires the live version and queues a refit; until
+    the refit lands, the version is named in `Report::residue` (step 4).
+  - **Bank entries** need a new source-chat field on `imagelib::Reference`
+    (today `{kind, blob, label, origin}`, where `origin` is provenance, not
+    a source) and a new arm in `forget::forget`, which reaches the scene
+    store but never `imagelib/` today (step 4).
+  - **LoRAs** are weights, which cannot be filtered. Forgetting a chat whose
+    picture trained a LoRA retires that LoRA version and queues a retrain
+    without it; until the retrain lands, the version is named in
+    `Report::residue` (step 7).
+- **Retention.** **Every verdicted picture is pinned**, which is every act
+  in §4 that carries a verdict: a 👍 or a 👎; a Redraw's losing version; a
+  Continue or an Edit (the version built on); a download; a save to the
+  library; a pick and its shown losers. Learning leans on 👎
+  (§3), and the nightly redo, judge calibration and the embedding cache all
+  need the disliked picture's bytes, not only its event line. A pin the
+  budget refused is known at write time and marked unscorable on its own
+  line. A picture found gone later is never written back into the
+  append-only file. Readers treat a verdict whose bytes are missing as
+  unscorable when they read it, and `doctor` counts both kinds. It is never a neutral and
+  never a pass. The pin copies the picture's bytes
+  into the store's own `imagelearn/blobs/` by content address, so no work
+  retention setting can take a liked picture. **Not into `imagelib/blobs/`**:
+  the library deletes a blob that no `.toml` under its root names
+  (`blob_referenced`, `forget_blob`), and an events line is not one. A
+  picture both liked and attached as a reference would lose its only copy
+  when the reference was replaced. When a bank candidate is promoted, the
+  library takes its own copy through its own path. **The pin is bounded**:
+  a byte budget the owner sets (IL13); at the budget, new pins are refused
+  and `doctor` reports it, never an oldest-first eviction of what the owner
+  liked. The review of #383 is the precedent: a cap on the library's
+  pending queue bounded the queue but not the disk, because rejected bytes
+  stayed. The budget here is on bytes.
+- **Provenance.** The owner's verdict is clean, because it is the owner's
+  act. The thing verdicted carries its scene's origin. Text that came from a
+  scene (§6.3) is taken only where every field of the scene is clean and the
+  session's `Origin`, classified from its recorded taint, is clean. That is
+  the gate `mecha learn` already applies to reflections (`learning.rs`): there
+  is no knob, and unknown classifies untrusted. A picture from a session with
+  untrusted content can still be verdicted and can train the taste model,
+  but its words never become a recipe, a lesson or a caption.
+- **Incognito: nothing is recorded (IL1), enforced by type.** A web
+  session is `Recording::Kept` or `Recording::Incognito`, and every write
+  that records matches on the variant, so the compiler finds each site. An
+  incognito chat's scene slot is its room's (`scene::room_slot`), never the
+  home. `~/.mecha/imagelearn/` is a fixed path in the home, so neither
+  protection carries over by itself. And `Recording` is a private enum in
+  `mecha-cli`'s web chat, which the core store cannot see. So step 1 adds a
+  witness type in core, constructible only from a kept session (the
+  `Arc<Session>` that `Recording::Kept` already carries), and the events
+  writer and the pin take it. That is the compiler's half. The other half
+  is a test that reads the source, as
+  `only_the_served_chats_stamp_a_scene_slot` does, pinning every site that
+  builds the witness, since nothing at run time says which front end built
+  the context. Without both, a 👍 in an incognito room would leave the
+  picture's bytes in the home after the room is removed.
+- **Privacy.** Everything lives under `~/.mecha`. No picture, LoRA, event
+  or persona word goes in any repository. Fixtures are made up.
+
+## 6. What is learned
+
+### 6.1 The judges and the taste model
+
+The taste model turns a few hundred verdicts into a judge that can score
+thousands of renders overnight. Without it the loop needs the owner for
+every comparison. It is a reward model without the RL.
+
+- **Input:** an embedding of the picture from a local image encoder (IL9),
+  the scene's closed fields (route, framing, people count), the character,
+  and the surface.
+- **Fit:** pairwise picks as a Bradley–Terry model, taps as a logistic
+  model, with a global term and per-character and per-surface offsets that
+  shrink toward it.
+- **First, calibrate the judges that already exist.** Run the
+  `persona::replay_judge` battery over every verdicted picture and measure
+  each judge's agreement with the owner. A judge that agrees can stand in
+  for the owner on its axis; one that does not is shown but never gates.
+  Identity by `face_id` probably needs no owner taps at all. The taps are
+  worth most for taste and for "did it show what I asked", where no judge
+  exists.
+- **Uses:** rank candidates and show the best, **only within a budget**
+  (IL14): extra renders in the owner's own path cost 30–60 s each, on a
+  surface where one picture per conversation runs at a time. The proposal is
+  off by default, and when on, extra candidates only where a judge already
+  flagged the first render, as `PEOPLE_REDRAWS` redraws only on an over
+  count. Its latency is part of step 4's gate. Also: decide what may enter a
+  bank (§6.2) or a training set (§6.4); judge the nightly candidates (§7);
+  choose which pictures to ask the owner about, the ones it is least sure
+  of, so each tap carries the most information.
+- **How much data:** decided by measurement, not assumed. The model is used
+  for a purpose only once its held-out agreement with the owner's picks
+  clears a bar set in advance (IL7). **The holdout is a seeded uniform
+  draw that the selection never touches** (`sample::take_uniform`, its seed
+  recorded on the events line). Otherwise the picks that fit the model and
+  the picks that measure it come from the same uncertainty-selected draw,
+  and agreement on the hardest cases the model could find is a different
+  number every night. Each contact sheet carries a share of uniformly drawn
+  pairs beside the least-sure ones. IL7's bar and step 3's judge
+  calibration are read off the uniform share only. **The uniform share is
+  never fitted.** Its picks are kept out of the taste model's training, or
+  the bar would be measured in-sample on a model that then gates bank
+  candidates and nightly arms.
+
+### 6.2 The reference bank (looks)
+
+Today a character has one portrait, at most one `Face` and one `FullBody`
+reference, and up to four `Detail` (`RefKind::limit`). A `View` belongs to an
+outfit or a location entry, never to a character (`RefKind::allowed_on`). The
+bank keeps **many candidates** per character, each tagged with what it shows:
+face angle, framing, lighting, outfit. The compiler **chooses** the ones that
+best fit the scene, within the same limits: a profile face for a profile
+shot. The bank is its own list beside `references`, and the choice is made
+before the limit applies. Kept as more entries in `references`, it would
+not work: `Entry::sendable_references` takes the first in stored order up to
+`RefKind::limit` and keeps the rest shown, never sent. When an outfit is named, the outfit entry's own views apply, and an
+outfit's bank is a later extension of the same mechanism.
+
+- **Anchored to the portrait, never to the bank.** A candidate enters only
+  if `face_id` scores it as the same person as the **owner-set portrait**,
+  not as the latest addition. Otherwise each addition is a little off from
+  the last, and the character slowly turns into someone else. The threshold
+  comes from the identity bands already measured (E1 in
+  `IMAGE-COMPILER-RESEARCH.md`) and is re-measured on the bank's own
+  candidates.
+- **Origin follows the existing rule.** `Reference::origin` already records
+  who attached a reference, and a clean conversation writes directly (the
+  owner's ruling, 2026-10-14). A candidate from a non-clean conversation
+  waits for the owner.
+- **Who promotes a candidate into use** is IL6.
+- This needs no training, which makes it the fastest visible gain.
+
+### 6.3 Scene-writing (from the ask to the scene)
+
+- **Recipes.** Each liked (owner's ask → scene → picture) is a recipe. When
+  a new ask resembles an old one, the closest recipes reach the scene
+  writer in the turn, through the channel `attempt_recall` uses, never in
+  the system prompt, which would break the cached prefix. **This widens
+  that channel's content rule**, and says so: `attempts.rs` hands back only
+  the owner's own words and closed tool names, while a recipe carries a
+  scene a model wrote. It is admitted only under §5's provenance gate
+  (every field clean, the session's `Origin` clean). It is delivered as a
+  record of what worked before, never as an instruction, as
+  `attempts::DELIVERY_STEM` frames its own. **Risk:** a
+  persona already copies its own earlier calls into bare lists (§Image
+  library, `SceneReader`). Recipes could make that worse, so they are
+  measured on persona replays before they go on.
+- **Lessons from fixes.** A 👎 followed by a version the owner kept is a
+  pair whose scene diff says what was missing: "asked for X, the scene
+  never said Y". The nightly pass writes each as a reflection with an
+  `Origin`, scoped through `situation.rs` to picture scene-writing. The
+  existing provenance gate, measurement gate and retirement then apply
+  unchanged.
+- **The compile.** Liked and disliked compiled prompts sit side by side in
+  `prompts.log`, which the owner kept for this purpose. Two limits: a line
+  names its picture by path, not by sha, so step 6 adds the sha to the
+  line; and a layered render's lines name no picture and skip the final
+  prompt, which was never sent (review of #626), so the comparison covers
+  non-layered renders only. A diagnostician
+  pass (`diagnose.rs`, the one place a model authors a change) proposes a
+  template change as a candidate with a falsifiable prediction. It is
+  measured by replay, the judges and the contact sheet. It is a harness
+  change, so it never self-accepts.
+- **The route.** The route is the most varied per-picture decision. Its
+  outcomes per kind of change ("change her top" as retouch or restage) are
+  read out first. A planner change is code, proposed as a candidate.
+
+### 6.4 LoRAs (looks made permanent)
+
+When a character's bank is large and varied enough, it is compiled into a
+LoRA. The trainer is open at step 7. The one this model's ecosystem
+documents is ai-toolkit, and the run that would measure it on this box,
+`IMAGE-COMPILER-RESEARCH.md` E6, is still open. E6 decides whether a
+retrain is a nightly job or a weekend one, so step 7 waits on it.
+
+- **Captions come free.** Every picture has a scene record that says what
+  it shows. The caption is compiled from it without the reference pointer,
+  which is better than auto-captioning, and only from scenes whose fields
+  are all clean.
+- **Liked renders answer the pose problem.** In the 10-20 datasets the
+  portrait pinned the head pose in every route. Liked renders come in many
+  poses.
+- **The same applies to style.** A light-and-style LoRA trained on
+  everything the owner liked, across characters, is the owner's taste in
+  light made permanent.
+- **Registered under L6's rule, which is ruled but not built.** A
+  character LoRA is tied to its library entry and off unless enabled
+  (LORA-DESIGN L6). Today an entry with `character` is refused at parse
+  time, and an untied entry would put the likeness on every picture on its
+  list, the opposite of what this wants. So step 7 waits on the tie. It is the owner's
+  file in `~/.mecha`, never in a repository (the owner's rule, 2026-10-23).
+  A new version never replaces the old one in place.
+- **Gated.** A fixed set of probe scenes per character is rendered with the
+  old and the new LoRA, scored by the judges, and shown on the contact
+  sheet. A LoRA swap always waits for the owner's pick (IL6).
+
+## 7. The nightly loop and the contact sheet
+
+While the box is idle, inside the nightlies' window, and yielding to any
+chat as §8's GPU guard describes:
+
+1. **Choose what to redo:** yesterday's 👎 pictures, the unrated pictures
+   the taste model is least sure of, and a uniform share (§6.1), bounded by
+   a time budget. A 👎 whose picture was not pinned (the budget, IL13) is
+   counted as skipped, and the morning page says how many. A full pin store
+   must not let the loop run quietly on whatever survived.
+2. **Redo each with candidate fixes,** one change per arm: other bank
+   references, a scene rewritten for the reason chip by a quarantined pass
+   (`quarantine.rs`: no tools, no history), as `camera.rs` reads a picture;
+   the scene reader has the same shape without the type,
+   another route, a
+   candidate LoRA, a candidate compile. The arms and seeds are written in a
+   manifest **before** the run, as `experiment.rs` requires. **Arms render
+   into a trial home, never into a live chat.** A landing render writes the
+   chat's and the persona's current scene through `SceneSlot::land`, which
+   the next restage or camera move builds on. A nightly arm landing there
+   would make the owner's next edit apply to a picture they never approved.
+   The trial home is kept apart like `~/.mecha/research/`, out of the
+   real-use readouts. A contact-sheet pick records a verdict and may admit a
+   bank candidate. It never rewrites a chat's current scene.
+3. **Score** with the calibrated judges and the taste model.
+4. **Render the probe set** under any candidate that would change every
+   picture (a compile, a LoRA), so a fix for one picture cannot quietly
+   break others.
+5. **Build the morning contact sheet:** a bounded number of pairs (IL8) on
+   the review pane (IL8). "Yesterday's misses, redone. Pick the better one
+   in each." The pane says what a pick does: it teaches the system and
+   leaves the chat as it is. Bringing a picked version into its chat would
+   be the owner's own act, a later option that lands through the ordinary
+   path, never the loop's.
+6. **The owner's picks** are events (`kind = sheet_pick`). They confirm
+   fixes, admit bank candidates, gate any LoRA swap, and are the taste
+   model's most valuable data. The exception is the uniform share, which
+   measures the model and never trains it (§6.1).
+
+**How we know it works.** Two measures are fixed before §9's step 4: the
+👍 rate on first renders in real use, and fault redraws per kept picture.
+A fault redraw is a Redraw with a fault reason or with no reason; only
+`another` is not one. IL11's variation decides what the new version
+changes, not whether the redraw that asked for it was a fault. The 👍 rate's
+denominator counts pictures, not events. Each first render takes one
+verdict, from the owner's first act on it that carries one: liked for a
+👍, disliked for a 👎 or a fault redraw, and no verdict otherwise. The rate
+is liked first renders over first renders with a verdict, so a 👎 followed
+by a Redraw counts once. Most dislikes arrive as a Redraw rather than a 👎 tap, and a rate
+over taps alone would track the owner's willingness to tap rather than the
+pictures. Both are measured over time, and both are
+`None` over an empty window. Redraw replaces Regenerate at step 2, and
+`another` and IL11 add redraws that mean the design is working, so the
+second measure counts only from step 2's launch and is never compared
+across it. The loop
+improves pictures only if those move. Picks on its own contact sheet cannot
+show that, because they grade the loop by its own question.
+
+## 8. Guards
+
+- **Self-training drift.** The portrait is the anchor and is set by the
+  owner only. Every bank and LoRA version is kept, with a revert, as
+  `harness revert` does. The probe set guards against a fix that harms
+  other pictures.
+- **Collapse toward the liked.** Every consumer keeps an exploration share:
+  the taste model ranks, but a share of renders show a non-top candidate;
+  recipes are a minority of what reaches the scene writer; banks keep
+  variety in angle and lighting. The variety of liked pictures is read out
+  beside the 👍 rate. A rising 👍 rate with collapsing variety is a finding,
+  not a success.
+- **Promotion.** No lane promotes itself (§3, IL6).
+- **Provenance and privacy.** §5.
+- **GPU. Nothing arbitrates ComfyUI between processes today, so step 5
+  builds the yield.** A hold (`hold.rs`) covers a router's model, not the
+  image server. The only render rule is one picture at a time per
+  conversation (`Jobs::submit`, refusing with `jobs::Busy`), and ComfyUI
+  runs its queue in
+  order. A nightly render queued ahead of a chat's picture would delay it by
+  a render (30–60 s), and a batch submitted at once by the whole batch. So
+  the loop submits one render at a time, **writing before it reads**, the
+  handshake `hold.rs` uses: it writes its intent file, then looks for
+  interactive work, and withdraws on finding any. **The handshake is over
+  renders, not over the chat model**, because renders are what contend. An
+  interactive render writes its own render marker before it submits, in
+  `image_generate`'s path, so it is there on every install. A router hold
+  cannot do this job alone: a run takes one only when the provider is a
+  router (`begin_turn` holds `None` off one), so on an install without the
+  router both hold checks would read as no interactive work. Interactive
+  work is therefore a render marker held by any process but the loop, a
+  render queued or running, or a render marker released within the quiet
+  window (IL12). A router hold, where one exists, is read as well: it says
+  a turn is under way that may be about to draw. `runmarker.rs` is not a
+  signal, because no chat turn writes a run marker; only the board,
+  triggers and question resumes do. **The interactive path, on finding the intent file, waits
+  for it to clear before submitting**, as a router switch waits out holds
+  (`hold.rs`). The nightly side's check after its write then sees the
+  chat's render marker and withdraws. A chat therefore waits at most one render:
+  the one the loop had already submitted when it arrived. In the ordinary
+  interleaving it waits only for a check. Separately, mecha's own job
+  queue lets up to `MAX_WAITING` pictures wait per conversation
+  (`jobs.rs`); that is mecha's queue, not ComfyUI's. The nightly side always yields. A crashed loop's stale file is swept by
+  `process_alive`'s pid check, as `hold.rs` and `permit.rs` do. A check
+  without a write would race: a chat's picture arriving between the check
+  and the submit lands behind the nightly render, the exact delay the guard
+  exists to prevent. Once a render is in ComfyUI's queue, the loop stops at
+  the next render boundary. It holds the router's model only for
+  the passes that use it (a scene rewrite, a judge's vision question). It
+  never starts a server the owner did not configure.
+- **Unknown is never clean.** A judge that could not run is a missing
+  score, not a pass. An unreadable events file is a `doctor` finding, not an
+  empty history.
+
+## 9. Build order
+
+Each step is useful on its own, and each has a gate before the next.
+
+1. **Signals.** Taps and reason chips on picture cards; implicit acts and
+   version picks recorded; `events.jsonl`; liked bytes pinned within the
+   budget; `forget::forget`'s `imagelearn/` arm; the `Recording::Kept`-only
+   witness with its source-reading test (§5, IL1); `SessionKind` on every
+   record with test runs hidden by default; a `doctor` finding for an
+   unreadable store. The subsystem enters
+   the feature registry as its own feature, off by default (`ARCHITECTURE.md`
+   §Features → *Adding a feature*): it adds web cards on two surfaces, a
+   store, a nightly job and, from step 4, an encoder sidecar whose cost
+   `features --probe` must report. The owner settings §10 rules (the
+   `ask`/`auto` switch, the taste bar, the sheet's size and uniform share,
+   the pin budget, the quiet window, candidates in the owner's path) live
+   in one config table. That is two edits, `Config` and `ConfigLayer`, which
+   `every_field_of_config_is_reachable_from_a_file` checks. `merge_file`
+   strips the table from project layers, as it strips `[image]`, so a cloned
+   repository can never switch `auto` on. Nothing changes behaviour.
+   *Gate:* a readout after about three weeks: verdicts per week, the reason
+   mix, and whether picks and taps agree.
+2. **Redraw with a reason** (in-chat; replaces Regenerate, IL10). It sits
+   behind the same feature as step 1. With the feature off, Regenerate
+   stays exactly as it is, so no owner gets chips that record nothing.
+   Redraw
+   offers the reason chips, skippable, then acts on the reason; with no
+   reason or `another`, it varies one thing deliberately (IL11). Per reason:
+   `not_them` draws again without building on the picture shown; `not_asked`
+   re-reads the owner's ask through the scene reader; `extra_person` uses the
+   doubling study's fixes. **Which action helps is untested.** Since the
+   10-07 redesign every render already carries its cast's crops, and the
+   10-05 drift study found that a masked redraw with a face crop did not move
+   identity (`IMAGE-SCENE-DESIGN.md` §7). So each action is measured first,
+   on replays of pictures the owner marked with that reason, against a plain
+   Regenerate at the same seeds: `face_id` for `not_them`, the replay judges'
+   clauses for `not_asked`, the people count for `extra_person`. An action
+   that does not beat a plain Regenerate is not shipped. It needs no store,
+   so it ships as soon as step 1 has collected marked pictures to measure on.
+   **This is the one exception to step order:** it may ship before step 1's
+   three-week gate, because its own measurement is its gate.
+3. **Judge calibration.** The replay judges run over verdicted pictures, and
+   their agreement with the owner is measured. This decides which judges can
+   gate.
+4. **Taste model and reference bank,** with bank candidates waiting for the
+   owner at first. Bank entries gain their source-chat field and
+   `forget::forget` its `imagelib/` arm (§5). If candidates are ranked in the
+   owner's path, its latency is measured here (IL14). Candidates waiting are
+   a queue on the owner, so they get a
+   field on `Backlog` (`backlog.rs`), which makes them visible to `mecha
+   review` and the goal system.
+5. **Nightly loop and contact sheet,** with the write-before-read GPU yield
+   of §8 and the uniform share of §6.1. An unpicked
+   contact sheet is a `Backlog` field too.
+6. **Scene-writing:** recipes measured on persona replays, lessons through
+   the learning store, compile candidates through `diagnose`, with the
+   picture's sha added to `prompts.log` lines.
+7. **LoRA compiling,** once banks are big enough, with forget's
+   retire-and-retrain rule and its `Report::residue` line (§5). It waits on
+   two things not yet done: LORA-DESIGN L6's tie of a LoRA to a character,
+   and the E6 measurement of training on this box.
+
+## 10. Decisions
+
+- **IL1. Incognito. Ruled 2026-12-10: left out for now.** No events, no
+  learning, no bank candidates from incognito chats.
+- **IL2. What is trained. Ruled 2026-12-10: no full-model RLHF.** LoRAs
+  trained from liked pictures, and liked pictures as references, are in
+  scope.
+- **IL3. Pictures first. Chosen 2026-12-10.** Persona text turns come later,
+  on the same events store.
+- **IL4. Taste scope. Ruled 2026-12-10: one profile** for the owner
+  across all personas and chat, with per-character and per-surface offsets
+  learned only when the data supports them.
+- **IL5. Settings. Ruled 2026-12-10: record, don't tune.** Settings are
+  recorded with every verdict (the manifest already holds them, joined by
+  the picture), and they are an input to the taste model, so a later
+  change in settings shows up in what it learns. Nothing tunes them.
+- **IL6. Who promotes what. Ruled 2026-12-10: the owner approves for now,
+  with a switch to make it automatic.** A setting with two values, `ask`
+  (the default) and `auto`, the shape other owner-set modes take (`[slack]
+  default_mode`, the outbox's review policy). In `ask`, every bank candidate
+  waits for the owner on the review pane. In `auto`, a bank candidate from a
+  clean conversation that passes the identity anchor and the measurement
+  gate is accepted, with revert. `auto` is the owner's written opt-in, and
+  that is what the rule "a lane must not promote itself" allows. Lessons
+  follow the learning store's rules unchanged. A compile or planner change
+  and any LoRA swap wait for the owner in either mode.
+- **IL7. The taste model's bar. Ruled 2026-12-10: an owner setting.**
+  Default: agreement of at least 0.70 with the owner's picks, on at least
+  50 pairs from the uniform holdout (§6.1); both numbers configurable.
+  Chance is 0.50, and a person's own repeated pairwise judgements of
+  pictures agree with themselves well short of 1.0, so a bar near 0.70 asks
+  for clearly better than chance without asking for more consistency than
+  the owner has. The first measurements may move the default.
+- **IL8. The contact sheet. Ruled 2026-12-10: a pane in the Review area** of
+  the Tasks tab (`Review.svelte`), beside the other proposal stores, with
+  its `Backlog` field. How many pairs is an owner setting. Default: 8 a
+  morning, 2 of them from the uniform holdout. A personal preference model
+  over a picture embedding typically needs a few hundred comparisons. At 8
+  a day plus the owner's own Redraw picks, that is roughly one to two
+  months; the readout measures it rather than assuming it. An unpicked
+  sheet is a backlog item, and what a given-up one counts as is the
+  question `backlog::Depth::given_up` already answers for the other
+  owner-facing stores.
+- **IL9. The image encoder. Ruled 2026-12-10: on demand,** like the
+  embeddings (:8081) and OCR (:8085) servers: a socket holds the port, the
+  first request starts the model, and it stops when idle. The existing
+  encoder on :8081 embeds text only. **Recommended model, not yet chosen:**
+  a multimodal embedding model llama-server can serve (community GGUFs of
+  Qwen3-VL-Embedding-2B with their vision projector exist). It would run as
+  a third on-demand unit through `llama_units.rs`, and it puts pictures and
+  text in one space, so an ask can be compared with a picture. **Gate before
+  use:** its picture embeddings are compared against the reference
+  implementation's on a fixed set. Jina reported that llama.cpp's vision
+  encoder diverged from the reference on a model built on the same family.
+  **Fallback:** SigLIP 2 in a hash-locked environment, a sidecar unit the
+  way speech to text is installed.
+  **One model for text and pictures is on the table (the owner,
+  2026-12-10):** the owner is open to replacing the text embedder on :8081
+  (harrier-oss-v1 0.6B since 2026-08-20; 1,024 dimensions) with a
+  multimodal one and re-encoding everything. Candidates found 2026-12-10:
+  jina-embeddings-v5-omni small (about 1.56B parameters, 1,024 dimensions)
+  and nano (about 1.04B, 768), both with official GGUFs and vision
+  projectors, licensed CC BY-NC 4.0, so personal use only; and
+  Qwen3-VL-Embedding-2B (community GGUFs, license to check). Neither
+  publishes a text-retrieval score that can be set beside harrier's own
+  MMTEB v2 figure (69.0, from Microsoft's model card for harrier-oss-v1,
+  April 2026; the bake-off measures harrier on this graph rather than
+  trusting that number). So it is decided by a bake-off, not by spec
+  sheets: the graph's text retrieval on the same predeclared comparison
+  the harrier switch used, each candidate against harrier; the picture
+  fidelity check above; and, once verdicts exist, the taste model's
+  holdout agreement. **The rule:** one model replaces harrier only if its
+  text retrieval is no worse. Otherwise harrier stays for text, and the
+  picture encoder is a second on-demand unit. A re-encode of the graph took
+  9–10 minutes at 0.6B and 27 at 4B (`LLAMA-SERVER.md` §Embeddings).
+  Granite Embedding Vision R2 (748M, Apache 2.0) was looked at and set
+  aside: it is built for document pages, not photographs. **If a CC BY-NC
+  model wins,** that is the owner's choice for this machine. Pinning it as
+  mecha's default in `recommend.rs` and `fetch.rs`, for every install, is a
+  separate decision made before step 4.
+- **IL10. What 👎 and Redraw do. Ruled 2026-12-10.** 👎 records, and offers
+  the reason chips for the owner to answer or skip. It never redraws.
+  **Regenerate is replaced by Redraw**, which does the same plus the redraw:
+  it records that the version showing lost (unless the reason is
+  `another`), offers the chips, and redraws acting on the reason. One
+  button tells apart "I don't like it", "I want another" and why. A spoken
+  regenerate on a call (`persona::edit::regenerate_line`) records the same
+  verdict without chips.
+- **IL11. Deliberate variation. Ruled 2026-12-10: yes.** A Redraw with no
+  reason, or `another`, varies one thing chosen at random from a small set
+  (a bank reference, the route), and records which. The owner's pick
+  between the versions is then a measurement of that one change. It
+  sometimes shows a worse version on purpose, and the owner accepted that.
+- **IL12. The GPU quiet window:** how long after a chat's last run the
+  nightly loop may submit a render (§8).
+- **IL13. The pin budget:** how many bytes of liked pictures
+  `imagelearn/blobs/` may hold (§5).
+- **IL14. Candidates in the owner's path:** whether a first render may be
+  several renders with the best shown, how many, and when. *Proposed:* off
+  by default; when on, only where a judge flagged the first render, with
+  the count set by the owner.
+
+## 11. Out of scope
+
+- Incognito (IL1).
+- Training the image model or the chat model as a whole (IL2).
+- Clips. The same events could cover them later; nothing here is built for
+  them.
+- Persona text turns (IL3).
+- Tuning settings (IL5): they are recorded, never tuned.
+- Sharing taste or banks between machines.
+- Any picture, LoRA, event, persona word or real verdict in a repository.
