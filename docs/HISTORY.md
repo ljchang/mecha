@@ -43,7 +43,7 @@ A background appraisal was going to share the chat model with a reply in
 flight, so the one-slot Qwen4 preset was measured against two. #970 (merged
 `1f3e46d0e`) serves it as two slots of 262,144 from a 524,288 window and
 moves the engine pin to b13129; #972 (merged `0115e4785`, deployed
-2026-12-10) adds the uncensored build as a catalog entry whose first part is
+2026-12-10) adds the uncensored build as a catalog entry whose files are
 hosted at `mecha-factory/Qwen4-35B-A3B-Uncensored-GGUF`. Measured on the
 GB10: a short request arriving mid-reply finished in 8–11 s against 16.7 s
 queued, a reply beside a second stream decoded 13–32% slower, and a single
