@@ -114,8 +114,10 @@ record said *verify* on 14 against 8, and it took 47 s against 10.5.
 
 What that says:
 
-- **The split in §1 holds.** A goal swap moved the reading and left the
-  cited events where they were.
+- **The split in §1 holds.** A goal swap moved the reading and moved the
+  cited events no more than a second extraction under the same goals did.
+  That second figure is itself low (0.35): which events get cited varies
+  call to call, with or without a swap.
 - **How a goal is affected is stable; which goals are mentioned is not.**
   The harness should name the goals and require a bearing for each.
 - **One call does not yield a graph.** Edges are left out of the record
@@ -169,8 +171,13 @@ Every closed word above is a wire format: a word this build cannot read
 loads as unknown and never fails the record. That is how `appraisals.jsonl`
 reads today and not how the memory store does, where a record refuses an
 unknown field and an unknown word alike. The lenient rule is the one that
-holds in both homes: pull request 2 gives each closed word in the store's
-record an unknown arm before it writes one.
+holds in both homes, and in the store it takes more than an unknown arm.
+That store verifies a record by round trip, re-serializing what it read
+and comparing digests, so an arm that forgets the word it could not read
+makes a newer build's record read back as noncanonical: failed one stage
+later and more quietly. Pull request 2 either keeps the unread word so the
+round trip is exact, or takes the digest over the stored bytes; it also
+bounds `assumed` against the store's payload cap.
 
 ## 5. When the harness appraises
 
@@ -189,13 +196,16 @@ prefix, so its prompt must be small to be cheap. Thinking off during a run;
 thinking on is for the nightly pass, where time is free and the measured
 effect is more caution.
 
-**It needs a second slot, and says so when there is none.** The condition
-is what the router serves, asked of it and never read off a preset's name
-(`served_props`): the production preset serves four slots, Qwen4 two, and
-the other catalog entries and the smaller tiers one, where a short request
-waits behind the reply. On a provider whose served model has one slot the
-in-run appraiser does not arm: the lever reports that at start, by name,
-and the run goes on without it. Nor does it arm on a provider that is not
+**It needs a free seat, and says so when there is none.** The condition is
+the one background work already runs under, and never a preset's name:
+`provider::router` reads the served model's slots and offers one seat fewer
+(`seats_for`), so the owner's turn does not queue. That is three seats on
+the production preset, one on Qwen4's two slots, and none to spare on a
+one-slot model. An appraisal takes a seat (`permit`) or does not run: on a
+provider with no seat to spare the in-run appraiser does not arm, the
+lever reports that at start, by name, and the run goes on without it; when
+the seats are held by other background work, that decision point is
+skipped and counted. Nor does it arm on a provider that is not
 local, said the same way: the store's appraiser already refuses one, and
 an appraisal reads what the run has read. It never queues ahead of the run's own next request. The
 end-of-run point is the exception, since nothing is waiting behind it.
@@ -269,7 +279,9 @@ The owner's, 2026-12-10, each as proposed:
 
 1. **The memory store is the record's home** (`Record::Interpretation`,
    widened). The nightly appraiser writes there as well as to
-   `appraisals.jsonl`, whose readers keep it until each is moved.
+   `appraisals.jsonl`, whose readers keep it until each is moved. The
+   store exists only in builds with `memory-prototype`, so on a default
+   build the nightly appraiser writes the file alone.
 2. **The in-run appraiser exists only in builds with `memory-prototype`**,
    until that feature is the default.
 3. **Step 1 starts behind a lever that is off by default** and on for the
