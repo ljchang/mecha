@@ -174,8 +174,14 @@ fn edit_with(
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("config");
+    // A new name each time, made new: an abandoned draft the last edit kept
+    // is never written over, and a link planted at a name (a cloned
+    // repository can commit one beside `mecha.toml`) is never followed.
     // Ends in `.toml`, so the editor still highlights it.
-    let draft = dir.join(format!(".{stem}.edit.toml"));
+    let draft = dir.join(format!(
+        ".{stem}.edit-{}.toml",
+        &uuid::Uuid::new_v4().simple().to_string()[..8]
+    ));
     write_private(&draft, &before)?;
     loop {
         let ran = run_editor(&draft);
@@ -188,7 +194,11 @@ fn edit_with(
             return Ok(Edited::Unchanged);
         }
         // A failed editor that still saved is judged by its file, as the
-        // charter's edit is: `:cq` after a write is a write.
+        // charter's edit is: `:cq` after a write is a write. Said, though,
+        // as the charter's `EditorFailedButChanged` is.
+        if let Err(e) = &ran {
+            eprintln!("the editor exited with an error ({e:#}), but the draft changed");
+        }
         let loads = if project {
             Config::load_layers(None, Some(&draft))
         } else {
@@ -228,28 +238,21 @@ fn changed_keys(before: &str, after: &str) -> Vec<String> {
         .collect()
 }
 
-/// Owner-only: the global file can hold provider keys.
+/// A new owner-only file (the global config can hold provider keys): made
+/// new, so its mode holds, and never through a link (`imagelib`'s
+/// `write_atomic_mode` rule). Anything already at the path is a refusal.
 fn write_private(path: &Path, text: &str) -> Result<()> {
     use std::io::Write;
     let mut options = std::fs::OpenOptions::new();
-    options.create(true).write(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
-    let mut file = options
+    options
         .open(path)
-        .with_context(|| format!("writing {}", path.display()))?;
-    // `mode` holds only when the file is made: a draft left from an
-    // abandoned edit is narrowed too.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(std::fs::Permissions::from_mode(0o600))
-            .with_context(|| format!("narrowing {}", path.display()))?;
-    }
-    file.write_all(text.as_bytes())
+        .and_then(|mut f| f.write_all(text.as_bytes()))
         .with_context(|| format!("writing {}", path.display()))
 }
 
@@ -650,17 +653,47 @@ mod tests {
         std::fs::remove_dir_all(&d).ok();
     }
 
+    /// A draft is made new: a link at its path is never followed, and
+    /// nothing already there is written over.
     #[cfg(unix)]
     #[test]
-    fn a_left_draft_is_narrowed_when_reused() {
-        use std::os::unix::fs::PermissionsExt;
-        let d = scratch("narrow");
-        let draft = d.join(".config.edit.toml");
-        std::fs::write(&draft, "old").unwrap();
-        std::fs::set_permissions(&draft, std::fs::Permissions::from_mode(0o644)).unwrap();
-        write_private(&draft, "new").unwrap();
-        let mode = std::fs::metadata(&draft).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o600);
+    fn a_draft_never_follows_a_link_or_overwrites() {
+        let d = scratch("nofollow");
+        let target = d.join("target");
+        std::fs::write(&target, "precious").unwrap();
+        let link = d.join(".mecha.edit-planted.toml");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(write_private(&link, "x").is_err());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "precious");
+        assert!(write_private(&target, "x").is_err());
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// An abandoned draft is advertised as kept, so the next edit must not
+    /// take it: each edit has a draft of its own.
+    #[test]
+    fn an_abandoned_draft_survives_the_next_edit() {
+        let d = scratch("survives");
+        let path = d.join("config.toml");
+        std::fs::write(&path, GOOD).unwrap();
+        let bad = "[agnet]\n";
+        let first = edit_with(&path, false, typing(vec![bad]), |_| Ok(false)).unwrap();
+        let Edited::Abandoned { draft } = first else {
+            panic!("{first:?}")
+        };
+        let second = edit_with(
+            &path,
+            false,
+            typing(vec!["[agent]\nmax_turns = 3\n"]),
+            |_| Ok(false),
+        )
+        .unwrap();
+        assert!(matches!(second, Edited::Saved { .. }), "{second:?}");
+        assert_eq!(
+            std::fs::read_to_string(&draft).unwrap(),
+            bad,
+            "kept as promised"
+        );
         std::fs::remove_dir_all(&d).ok();
     }
 

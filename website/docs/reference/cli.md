@@ -2519,7 +2519,7 @@ mecha config <show|path|init|edit> [OPTIONS]
 | `path` | | Print the files that are being read, and whether they exist. |
 | `init` | `--project` | Write `./mecha.toml` instead of `~/.mecha/config.toml`. |
 | `init` | `--force` | Overwrite an existing file. |
-| `edit` | | Edit `~/.mecha/config.toml` in `$VISUAL` or `$EDITOR` (`vi` if neither is set). You edit a copy, and it replaces the file only if it loads. If it doesn't, you see the error and are asked whether to reopen your edit; if you say no, the file is left unchanged and your edit is kept beside it. A new file starts from the `init` starter. |
+| `edit` | | Edit `~/.mecha/config.toml` in `$VISUAL` or `$EDITOR` (`vi` if neither is set). You edit a copy, and it replaces the file only if it loads. If it doesn't, you see the error and are asked whether to reopen your edit; if you say no, the file is left unchanged and your edit is kept beside it. A new file starts from the `init` starter, and is not written if you close it unchanged. |
 | `edit` | `--project` | Edit `./mecha.toml` instead. It is checked with a project file's trust, so a table only the global file may set is reported as ignored. |
 
 ```bash

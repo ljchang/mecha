@@ -7,7 +7,7 @@
 /mecha.toml
 # `mecha config edit --project`'s draft, a copy of the file above, left
 # behind on purpose when an edit is abandoned.
-/.mecha.edit.toml
+/.mecha.edit-*.toml
 /.mecha/
 *.jsonl
 !eval/*.jsonl
