@@ -82,6 +82,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   It counts as a read, so it works in a read-only chat. Files over 25 MB,
   logos shown inside a message, and OneDrive or SharePoint links are not
   fetched. No account needs to sign in again.
+- **Mail can be forwarded with its attachments, from Gmail and Outlook.**
+  The new `mail_forward` tool sends one message on as it came, with the
+  files you choose from it and a covering note, and every forward waits in
+  the outbox: who it goes to, the note, the message, and each file by name.
+  It can carry only files the message already held, never one from the
+  chat's folder. `mecha mail forward` and the web mail page's forward now use
+  it too, so a forward is the message itself rather than a retelling.
+  **Add `"mail__mail_forward"` to `[outbox] tools`** (`mecha features enable
+  mail` writes it for a new setup). Until then mecha warns on every start
+  that it can send unrouted, and `mecha mail forward` keeps its old behaviour.
 - **A code library is kept in the memory store, and `mecha sessions
   consolidate` builds it** (builds with memory only). A model reads the
   programs your sessions recorded and proposes helper functions; a helper

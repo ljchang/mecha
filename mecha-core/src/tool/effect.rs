@@ -293,6 +293,7 @@ pub fn first_party(server: FirstParty, tool: &str) -> Option<Effect> {
             FirstParty::Mail,
             "mail_send"
             | "mail_reply"
+            | "mail_forward"
             | "mail_triage"
             | "calendar_create_event"
             | "calendar_hold"
@@ -578,7 +579,7 @@ mod tests {
         for read in ["mail_search", "mail_get_thread", "calendar_list_events"] {
             assert_eq!(mail(read), Some(Effect::Read), "{read}");
         }
-        for write in ["calendar_hold", "mail_triage", "mail_send"] {
+        for write in ["calendar_hold", "mail_triage", "mail_send", "mail_forward"] {
             assert_eq!(mail(write), Some(Effect::Irreversible), "{write}");
         }
         // The harness saves its file into the run's workspace; nothing else

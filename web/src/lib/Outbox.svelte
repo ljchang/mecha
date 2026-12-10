@@ -5,7 +5,7 @@
   import {
     kindOf, KINDS, editsAsEvent, eventFields, eventArgs, inclusiveEnd, whenLabel, eventZone,
     attendeesOf, MAIL_HEADERS, ago, localZone, EVENT_CARD_KEYS, unreadableAccounts, unreadableNote,
-    threadOf, ROUTING_KEYS, toolSuffix, threadMessages, answeredMessage, msgWhen,
+    threadOf, ROUTING_KEYS, toolSuffix, forwardedFiles, forwardSubject, threadMessages, answeredMessage, msgWhen,
     rowSummary, docEdit, DOC_EDIT_KEYS, REJECT_REASONS, tooSoon,
     replySubject, liveThread, sinceDrafted, readOf, shouldReread,
     demotionLine, withNotes, editedLabel,
@@ -129,15 +129,25 @@
   // A reply's sender is the thread's account, looked up at send time; say so
   // when the draft does not name one itself.
   const fromThread = $derived(thread && !mailHeaders.some(([k]) => k === 'account') ? thread.account : null);
+  // A forward's files, shown as their own card rather than as JSON in the
+  // arguments grid; null for every other draft.
+  const forwarded = $derived(detail ? forwardedFiles(detail.tool, detail.args) : null);
   const title = $derived(
-    !detail ? '' : asEvent ? (args.title ?? detail.headline) : detail.headline || replySubject(thread?.subject),
+    !detail
+      ? ''
+      : asEvent
+        ? (args.title ?? detail.headline)
+        : detail.headline || (forwarded ? forwardSubject(thread?.subject) : replySubject(thread?.subject)),
   );
   const invited = $derived(attendeesOf(args));
   const doc = $derived(detail ? docEdit(detail.tool, detail.args) : null);
   const unshown = $derived(
     asEvent
       ? [...(detail?.headers ?? []), ...(detail?.other ?? [])].filter(([k]) => !EVENT_CARD_KEYS.includes(k))
-      : (detail?.other ?? []).filter(shown).filter(([k]) => !(doc && DOC_EDIT_KEYS.includes(k))),
+      : (detail?.other ?? [])
+          .filter(shown)
+          .filter(([k]) => !(doc && DOC_EDIT_KEYS.includes(k)))
+          .filter(([k]) => !(forwarded && k === 'attachments')),
   );
 
   async function loadList() {
@@ -997,6 +1007,15 @@
               <div class="lbody"><MailBody text={detail.body} revealLinks /></div>
             {/if}
           </div>
+          {#if forwarded}
+            <!-- What a forward carries: each file by the number and name the
+                 send checks again, so a thread that changed since cannot swap
+                 one. Only files the forwarded message itself holds can go. -->
+            <div class="card pad col">
+              <div class="kicker">{forwarded.length ? 'forwarded with these files from the message, each checked by name when it is sent' : 'forwarded without its files'}</div>
+              {#each forwarded as f}<div class="hrow"><span class="hkey">[{f.number}]</span><span class="hval">{f.name}</span></div>{/each}
+            </div>
+          {/if}
           {#if restHeaders.length}
             <div class="card pad hgrid">
               {#each restHeaders as [key, value]}<div class="hrow"><span class="hkey">{key}</span><span class="hval">{value}</span></div>{/each}

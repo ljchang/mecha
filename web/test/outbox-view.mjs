@@ -6,7 +6,7 @@
 // a key the form does not show dropped on save, an empty attendee field sent
 // as `[""]`. Each of those looks fine in the form and is wrong on the
 // calendar.
-import { kindOf, stampIn, wallIn, eventFields, eventArgs, inclusiveEnd, whenLabel, attendeesOf, editsAsEvent, unreadableAccounts, unreadableNote, threadOf, threadMessages, answeredMessage, rowSummary, docEdit, tooSoon, replySubject, liveThread, sinceDrafted, readOf, shouldReread, demotionLine, withNotes, editedLabel } from '../src/lib/outbox-view.js';
+import { kindOf, stampIn, wallIn, eventFields, eventArgs, inclusiveEnd, whenLabel, attendeesOf, editsAsEvent, unreadableAccounts, unreadableNote, threadOf, threadMessages, answeredMessage, rowSummary, docEdit, tooSoon, replySubject, forwardSubject, forwardedFiles, liveThread, sinceDrafted, readOf, shouldReread, demotionLine, withNotes, editedLabel } from '../src/lib/outbox-view.js';
 
 let pass = 0;
 let fail = 0;
@@ -213,6 +213,14 @@ t('attendees accept objects', attendeesOf({ attendees: [{ email: 'a@x.edu' }] })
 
 {
   t('a subject that already says RE is not prefixed twice', replySubject('RE: Review') === 'RE: Review' && replySubject('Review') === 'Re: Review' && replySubject('') === '');
+  t('a forward gets one Fwd and keeps a FW it already has', forwardSubject('Quote') === 'Fwd: Quote' && forwardSubject('FW: Quote') === 'FW: Quote' && forwardSubject('fwd: x') === 'fwd: x' && forwardSubject('') === '');
+  {
+    const files = forwardedFiles('mail__mail_forward', { attachments: [{ number: 4, name: 'Quote.pdf' }, { number: 5 }] });
+    t('a staged forward lists each file by number and name, as written', files.length === 2 && files[0].number === 4 && files[0].name === 'Quote.pdf' && files[1].name === '');
+    t('a forward with no files is an empty list, not nothing', Array.isArray(forwardedFiles('mail__mail_forward', { attachments: [] })) && forwardedFiles('mail__mail_forward', { attachments: [] }).length === 0);
+    t('only a forward has files to list', forwardedFiles('mail__mail_reply', { attachments: [{ number: 1, name: 'x' }] }) === null);
+    t('a forward is a mail', kindOf('mail__mail_forward') === 'mail');
+  }
   const cut = '--- [work] From: A <a@x> · T\nCalendar date: Thu\nSubject: S\nMessage id (for mail_reply): M1\n\nlong\n\n… truncated; `mecha sessions show` has the whole result.';
   t('a clipped read is caught by its note even without the flag', threadMessages(cut)?.verified === false);
 

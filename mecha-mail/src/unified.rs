@@ -23,6 +23,7 @@
 use serde_json::{json, Value};
 
 use crate::accounts::{self, Provider};
+use crate::forward;
 use crate::google::calendar as gcal;
 use crate::google::gmail::GmailProvider;
 use crate::google::server::markdown_to_html;
@@ -377,6 +378,34 @@ pub fn tool_definitions(names: &[String], file: &crate::accounts::AccountsFile) 
                     "expect_from": {"type": "string", "description": "Refuse the reply unless the message being answered is from this address."}
                 },
                 "required": ["thread_id", "body_markdown"]
+            },
+            "annotations": {"openWorldHint": true}
+        },
+        {
+            "name": "mail_forward",
+            "description": "Forward one message from a conversation, with the files it carries, to new recipients. Read the thread with mail_get_thread first: it numbers the thread's attachments. List each file to include in `attachments` as its number and the name shown beside it; the files must all be from one message, and that message is the one forwarded. Pass `attachments: []` with `message_id` to forward a message without its files. body_markdown is your covering note above the forwarded message. It goes out from the account the thread lives in.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "thread_id": {"type": "string"},
+                    "to": {"type": "string", "description": "Comma-separated email addresses."},
+                    "body_markdown": {"type": "string", "description": "The covering note, above the forwarded message. May be empty."},
+                    "attachments": {
+                        "type": "array",
+                        "description": "The files to forward, each as mail_get_thread lists it. [] forwards none.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "number": {"type": "integer", "minimum": 1},
+                                "name": {"type": "string"}
+                            },
+                            "required": ["number", "name"]
+                        }
+                    },
+                    "message_id": {"type": "string", "description": "The message to forward, as mail_get_thread shows its id. Required when attachments is empty."},
+                    "account": item_account("The account the thread lives in. Omit it and the account holding this thread_id is looked up.")
+                },
+                "required": ["thread_id", "to", "attachments"]
             },
             "annotations": {"openWorldHint": true}
         },
@@ -1209,7 +1238,7 @@ fn render_thread(provider: Provider, account: &str, emails: &[Email]) -> String 
                 })
                 .collect();
             format!(
-                "{message}\n\nAttachments (fetch one by its number with mail_attachment_get):\n{}",
+                "{message}\n\nAttachments (fetch one by its number with mail_attachment_get, or forward it with mail_forward):\n{}",
                 lines.join("\n")
             )
         })
@@ -1281,7 +1310,7 @@ fn attachment_line(a: &Attachment) -> String {
 }
 
 /// A name from the mail, held to one line and a bounded length.
-fn display_name(name: &str) -> String {
+pub(crate) fn display_name(name: &str) -> String {
     let one_line: String = name
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
@@ -1299,6 +1328,23 @@ fn human_size(n: u64) -> String {
         n if n < 1024 * 1024 => format!("{} KB", n.div_ceil(1024)),
         n => format!("{:.1} MB", n as f64 / (1024.0 * 1024.0)),
     }
+}
+
+/// An attachment's name as a file: an attached email gains `.eml`, so the
+/// file opens as one.
+fn attachment_file_name(a: &Attachment) -> String {
+    let mut name = a.name.clone();
+    if a.kind == AttachmentKind::Message && !name.to_ascii_lowercase().ends_with(".eml") {
+        name.push_str(".eml");
+    }
+    name
+}
+
+fn forward_too_large() -> String {
+    format!(
+        "those attachments come to more than {} MB, more than one message can carry, so          nothing was forwarded; forward fewer of them",
+        forward::MAX_FORWARD_BYTES >> 20
+    )
 }
 
 fn too_large(number: u64, a: &Attachment) -> String {
@@ -1911,12 +1957,7 @@ impl MailTools {
                     Ok(bytes) => bytes,
                     Err(e) => return fail(format!("attachment {number} was not fetched: {e}")),
                 };
-                let mut name = attachment.name.clone();
-                if attachment.kind == AttachmentKind::Message
-                    && !name.to_ascii_lowercase().ends_with(".eml")
-                {
-                    name.push_str(".eml");
-                }
+                let name = attachment_file_name(attachment);
                 let text = format!(
                     "Attachment {number} of thread {thread_id} (account `{}`): {} · {}, from \
                      {} <{}> · {}",
@@ -2124,6 +2165,151 @@ impl MailTools {
                         false,
                     ))),
                     Err(e) => fail(format!("{e}")),
+                }
+            }
+            "mail_forward" => {
+                let (Some(thread_id), Some(to_arg)) = (str_arg("thread_id"), str_arg("to")) else {
+                    return missing("thread_id and to");
+                };
+                // Everything the call names is checked before the mailbox is
+                // read: a forward that cannot be made refuses having changed
+                // nothing.
+                let to = match forward::recipients(&to_arg) {
+                    Ok(to) => to,
+                    Err(e) => return refuse(e),
+                };
+                let wanted = match forward::wanted_of(args.get("attachments")) {
+                    Ok(wanted) => wanted,
+                    Err(e) => return refuse(e),
+                };
+                let (account, mut emails) =
+                    match self.locate_thread(account_arg.as_deref(), &thread_id).await {
+                        Ok(found) => found,
+                        Err(e) => return refuse(e),
+                    };
+                if let Err(e) = list_attachments(account, &mut emails).await {
+                    return fail(format!("the thread's attachments could not be listed: {e}"));
+                }
+                let listed = numbered(&emails);
+                let message_id = str_arg("message_id");
+                let target = match forward::target(&emails, &listed, message_id.as_deref(), &wanted)
+                {
+                    Ok(target) => target,
+                    Err(e) => return refuse(e),
+                };
+                let known: u64 = target.files.iter().filter_map(|(_, a)| a.size).sum();
+                if known > forward::MAX_FORWARD_BYTES as u64 {
+                    return refuse(forward_too_large());
+                }
+                let note_html = str_arg("body_markdown")
+                    .filter(|n| !n.trim().is_empty())
+                    .map(|n| markdown_to_html(&n))
+                    .unwrap_or_default();
+                let message = target.message;
+                let result = match account.provider {
+                    // Graph forwards natively: the draft carries the files,
+                    // and the ones not chosen are taken off it.
+                    Provider::Outlook => {
+                        let keep: Vec<String> =
+                            target.files.iter().map(|(_, a)| a.name.clone()).collect();
+                        let id = message.provider_id.clone();
+                        with_token(&account.manager, |t| {
+                            let (id, to, note, keep) =
+                                (id.clone(), to.clone(), note_html.clone(), keep.clone());
+                            async move {
+                                OutlookProvider::new(t)
+                                    .forward(&id, &to, &note, &keep)
+                                    .await
+                            }
+                        })
+                        .await
+                    }
+                    // Gmail has no forward: the message is built here from
+                    // the original and its files, fetched by number.
+                    Provider::Google => {
+                        let mut files = Vec::with_capacity(target.files.len());
+                        let mut total = 0usize;
+                        for (number, attachment) in &target.files {
+                            let (id, handle) =
+                                (message.provider_id.clone(), attachment.handle.clone());
+                            let bytes =
+                                with_token(&account.manager, |t| {
+                                    let (id, handle) = (id.clone(), handle.clone());
+                                    async move {
+                                        GmailProvider::new(t).attachment_bytes(&id, &handle).await
+                                    }
+                                })
+                                .await;
+                            let bytes = match bytes {
+                                Ok(bytes) => bytes,
+                                Err(e) => {
+                                    return refuse(format!(
+                                        "attachment {number} could not be fetched, so nothing \
+                                         was forwarded: {e}"
+                                    ))
+                                }
+                            };
+                            total += bytes.len();
+                            if total > forward::MAX_FORWARD_BYTES {
+                                return refuse(forward_too_large());
+                            }
+                            files.push(forward::OutFile {
+                                name: attachment_file_name(attachment),
+                                mime_type: attachment.mime_type.clone(),
+                                bytes,
+                            });
+                        }
+                        let html = forward::forwarded_html(&note_html, message);
+                        let subject = forward::forward_subject(&message.subject);
+                        let raw = match forward::gmail_forward_message(
+                            &to,
+                            &subject,
+                            &html,
+                            message.message_id.as_deref(),
+                            &files,
+                        ) {
+                            Ok(raw) => raw,
+                            Err(e) => return refuse(e.to_string()),
+                        };
+                        with_token(&account.manager, |t| {
+                            let (raw, thread_id) = (raw.clone(), thread_id.clone());
+                            async move {
+                                GmailProvider::new(t)
+                                    .send_raw(&raw, Some(&thread_id))
+                                    .await
+                                    .map(|_| ())
+                            }
+                        })
+                        .await
+                    }
+                };
+                let carried = match target.files.as_slice() {
+                    [] => "without its attachments".to_string(),
+                    files => format!(
+                        "with {}",
+                        files
+                            .iter()
+                            .map(|(n, a)| format!(
+                                "[{n}] {}",
+                                display_name(&attachment_file_name(a))
+                            ))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                };
+                match result {
+                    Ok(()) => Some(Reply::from((
+                        format!(
+                            "forwarded \"{}\" from {} <{}> to {} {carried}, from `{}`",
+                            display_name(&message.subject),
+                            display_name(&message.from_name),
+                            message.from_address,
+                            to.join(", "),
+                            account.name
+                        ),
+                        false,
+                    ))),
+                    Err(e) => fail(format!("nothing was forwarded: {e}")),
                 }
             }
             "calendar_list" => {
@@ -2703,6 +2889,7 @@ mod tests {
             &[
                 "mail_send",
                 "mail_reply",
+                "mail_forward",
                 "calendar_create_event",
                 "calendar_update_event",
                 "calendar_delete_event",
@@ -3370,10 +3557,12 @@ mod tests {
             defs.iter().find(|d| d["name"] == tool).unwrap()["inputSchema"]["properties"]["account"]
                 .clone()
         };
-        const ITEM_OPS: [&str; 5] = [
+        const ITEM_OPS: [&str; 7] = [
             "mail_reply",
+            "mail_forward",
             "mail_triage",
             "mail_get_thread",
+            "mail_attachment_get",
             "calendar_update_event",
             "calendar_delete_event",
         ];

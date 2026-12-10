@@ -1383,6 +1383,7 @@ pub fn mcp_wiring(f: Feature) -> Option<McpWiring> {
             outbox: &[
                 "mail__mail_send",
                 "mail__mail_reply",
+                "mail__mail_forward",
                 "mail__calendar_create_event",
                 "mail__calendar_update_event",
                 "mail__calendar_delete_event",
@@ -2499,6 +2500,7 @@ mod tests {
             bare.outbox_missing,
             [
                 "mail_reply",
+                "mail_forward",
                 "calendar_create_event",
                 "calendar_update_event",
                 "calendar_delete_event"

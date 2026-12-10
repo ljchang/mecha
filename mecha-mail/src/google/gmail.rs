@@ -363,6 +363,44 @@ impl GmailProvider {
         Ok(json["id"].as_str().unwrap_or_default().to_string())
     }
 
+    /// Send a message built whole elsewhere ([`crate::forward::gmail_forward_message`]),
+    /// returning its id. Through the upload endpoint rather than `raw` in a
+    /// JSON body, because a forward carries its files and the upload path
+    /// is the one Gmail sizes for a full message (35 MB). `thread_id` files
+    /// the sent copy in the owner's thread, as Gmail's own forward does.
+    pub async fn send_raw(&self, raw: &[u8], thread_id: Option<&str>) -> Result<String, MailError> {
+        const PART: &str = "mecha_upload_3b9d";
+        let metadata = match thread_id {
+            Some(tid) => serde_json::json!({ "threadId": tid }),
+            None => serde_json::json!({}),
+        };
+        let mut body = format!(
+            "--{PART}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{metadata}\r\n\
+             --{PART}\r\nContent-Type: message/rfc822\r\n\r\n"
+        )
+        .into_bytes();
+        body.extend_from_slice(raw);
+        body.extend_from_slice(format!("\r\n--{PART}--\r\n").as_bytes());
+        let resp = send_with_retry(
+            self.client
+                .post("https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=multipart")
+                .header("Authorization", self.auth_header())
+                .header(
+                    reqwest::header::CONTENT_TYPE,
+                    format!("multipart/related; boundary={PART}"),
+                )
+                .body(body),
+        )
+        .await?;
+        if !resp.status().is_success() {
+            let status = resp.status().as_u16();
+            let body = resp.text().await.unwrap_or_default();
+            return Err(MailError::gmail_api_error(status, body));
+        }
+        let json: Value = resp.json().await?;
+        Ok(json["id"].as_str().unwrap_or_default().to_string())
+    }
+
     // ── triage ────────────────────────────────────────────────────────────
     //
     // All of these operate on a **thread**, not a message, because that is

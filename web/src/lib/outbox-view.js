@@ -476,6 +476,26 @@ export function replySubject(subject) {
   return /^re:/i.test(s) ? s : `Re: ${s}`;
 }
 
+/** A forward's subject, as Gmail and Outlook each give it one `Fwd:`/`FW:`. */
+export function forwardSubject(subject) {
+  const s = (subject ?? '').trim();
+  if (!s) return '';
+  return /^(fwd?|fw):/i.test(s) ? s : `Fwd: ${s}`;
+}
+
+/**
+ * A staged `mail_forward`'s files, as the reviewer reads them: each number and
+ * the name it is pinned to, which the send checks again. Null for any other
+ * tool, `[]` for a forward that carries none. An entry the tool would refuse
+ * (no name, no number) is still listed as written: the review shows the
+ * arguments, it does not repair them.
+ */
+export function forwardedFiles(tool, args) {
+  if (toolSuffix(tool) !== 'mail_forward') return null;
+  const list = Array.isArray(args?.attachments) ? args.attachments : [];
+  return list.map((a) => ({ number: a?.number ?? '?', name: typeof a?.name === 'string' ? a.name : String(a?.name ?? '') }));
+}
+
 /**
  * The thread as it is **now**, from `/api/mail/read` — `mecha mail show`,
  * whose text is an optional block of the triage record's `key: value` lines
