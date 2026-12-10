@@ -405,10 +405,23 @@ where
 /// to dereference into.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Assumption {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_text")]
     pub state: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "String::is_empty",
+        deserialize_with = "de_text"
+    )]
     pub check: String,
+}
+
+/// Text from the file, or nothing: a value that is no string is empty,
+/// never a failed row.
+fn de_text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(match serde_json::Value::deserialize(d)? {
+        serde_json::Value::String(s) => s,
+        _ => String::new(),
+    })
 }
 
 /// Good or bad for one goal the run bore on, and the claims that say so.
@@ -884,7 +897,8 @@ impl TextAppraisal {
             }
         }
         asked.truncate(MAX_JUDGMENTS);
-        // The first judgment of each asked goal ahead of every other, each
+        // The first judgment of each asked goal that says a direction ahead
+        // of every other — the same judgment `goals_unjudged` counts — each
         // group in the order written: the cap below then cuts a repeat or a
         // goal nobody asked about before it cuts an answer, so an asked
         // goal counted as unjudged is one the appraiser did not judge, and
@@ -893,7 +907,11 @@ impl TextAppraisal {
         let (first, rest): (Vec<Judgment>, Vec<Judgment>) =
             draft.judgments.into_iter().partition(|j| {
                 match j.goal.as_ref().and_then(|g| known.resolve(g)) {
-                    Some(g) if asked.contains(&g) && !answered.contains(&g) => {
+                    Some(g)
+                        if j.bearing != Bearing::Unknown
+                            && asked.contains(&g)
+                            && !answered.contains(&g) =>
+                    {
                         answered.push(g);
                         true
                     }
@@ -3213,8 +3231,11 @@ mod tests {
             bearing: Bearing::Neutral,
             because: vec![],
         };
-        // A repeat of the first goal, written second, then every asked one.
+        // The first goal judged twice — with no direction, then with one —
+        // then every other asked goal: the one that says a direction is
+        // the one kept.
         let mut judgments = vec![judged("t-0"), judged("t-0")];
+        judgments[0].bearing = Bearing::Unknown;
         judgments.extend(ids[1..].iter().map(|id| judged(id)));
         let d = Draft {
             judgments,
@@ -3256,7 +3277,7 @@ mod tests {
         let (rows, _) = store.for_owner().unwrap();
         let got = rows
             .iter()
-            .find(|r| r.judgments[0].goal == Some(GoalRef::Task("m-0".into())))
+            .find(|r| r.judgments[0].goal == Some(GoalRef::Task("m-3".into())))
             .unwrap();
         assert_eq!((got.goals_asked, got.goals_unjudged), (MAX_JUDGMENTS, 3));
         assert_eq!(got.expectation_kind, None);
@@ -3319,8 +3340,9 @@ mod tests {
         assert_eq!(later.expectation_kind, Some(ExpectationKind::Unknown));
         assert_eq!(later.assumed[0].check, "");
         assert_eq!(later.judgments[0].bearing, Bearing::Neutral);
-        let junk = row(r#","implication":7,"expectation_kind":["x"]"#);
+        let junk = row(r#","implication":7,"expectation_kind":["x"],"assumed":[{"state":7}]"#);
         assert_eq!((junk.implication, junk.expectation_kind), (None, None));
+        assert_eq!(junk.assumed[0].state, "");
         // An unknown word a producer passes is never stored as `unknown`.
         assert_eq!(Implication::parse("escalate"), None);
         assert_eq!(

@@ -752,14 +752,16 @@ impl AppraisalInputs<'_> {
 }
 
 /// The goals the appraiser is asked a bearing for, in the order it is shown
-/// them: the run's own chain first (its anchor, the project and charter
-/// lines above it at the start, and the goals its signed errors name), then
-/// every line of the owner's charter, highest-ranked first — a run can
+/// them: the run's own chain first (its anchor, and the project and charter
+/// lines above it at the start), then every line of the owner's charter,
+/// highest-ranked first, then the goals its signed errors name. The errors'
+/// goals come last because a session can touch any number of tasks, and
+/// the cut below must take those before it takes a charter line — a run can
 /// serve its task and work against a standing priority, and an appraiser
 /// left to choose which goals to mention did not say so (SITUATED-APPRAISAL-
 /// DESIGN §3, and ruling 4 of its §8). Resolved against the stores that
 /// mint goal pointers, deduplicated, and cut at what a record keeps.
-pub fn appraisal_goals(i: &AppraisalInputs<'_>) -> Vec<crate::goal::GoalRef> {
+fn appraisal_goals_all(i: &AppraisalInputs<'_>) -> Vec<crate::goal::GoalRef> {
     use crate::goal::GoalRef;
     let mut candidates: Vec<GoalRef> = i.evidence.anchor().into_iter().cloned().collect();
     if let Some(crate::brief::GoalChain::Anchored {
@@ -773,6 +775,9 @@ pub fn appraisal_goals(i: &AppraisalInputs<'_>) -> Vec<crate::goal::GoalRef> {
             candidates.extend(lines.iter().map(|l| GoalRef::Charter(l.id.clone())));
         }
     }
+    if let Some(c) = i.charter.filter(|_| !i.charter_unreadable) {
+        candidates.extend(c.lines().iter().map(|l| GoalRef::Charter(l.id.clone())));
+    }
     if let Some(a) = i.signed {
         candidates.extend(a.goals.iter().cloned());
         candidates.extend(a.attributed.iter().cloned());
@@ -781,15 +786,19 @@ pub fn appraisal_goals(i: &AppraisalInputs<'_>) -> Vec<crate::goal::GoalRef> {
             candidates.extend(e.related.iter().cloned());
         }
     }
-    if let Some(c) = i.charter.filter(|_| !i.charter_unreadable) {
-        candidates.extend(c.lines().iter().map(|l| GoalRef::Charter(l.id.clone())));
-    }
     let mut goals: Vec<GoalRef> = Vec::new();
     for g in candidates.iter().filter_map(|g| i.known.resolve(g)) {
         if !goals.contains(&g) {
             goals.push(g);
         }
     }
+    goals
+}
+
+/// [`appraisal_goals_all`] cut at what a record keeps: the list the
+/// appraiser is asked about.
+pub fn appraisal_goals(i: &AppraisalInputs<'_>) -> Vec<crate::goal::GoalRef> {
+    let mut goals = appraisal_goals_all(i);
     goals.truncate(crate::appraisal_store::MAX_JUDGMENTS);
     goals
 }
@@ -850,6 +859,15 @@ pub fn render_appraisal_inputs(i: &AppraisalInputs<'_>) -> String {
             "THE GOALS — write one judgment for each of these, and for no other: {}.",
             goals.join(", ")
         );
+        // Said, like every other cut: more goals than a record keeps.
+        let unlisted = appraisal_goals_all(i).len() - goals.len();
+        if unlisted > 0 {
+            let _ = writeln!(
+                out,
+                "{unlisted} further goal(s) the run touched are not listed: a record keeps {}.",
+                crate::appraisal_store::MAX_JUDGMENTS
+            );
+        }
     }
     if i.charter_unreadable {
         out.push_str("The owner's charter could not be read.\n");
@@ -3191,6 +3209,11 @@ mod tests {
         i.charter = Some(&long);
         let cut = appraisal_goals(&i);
         assert_eq!(cut.len(), crate::appraisal_store::MAX_JUDGMENTS);
+        assert!(
+            render_appraisal_inputs(&i)
+                .contains("3 further goal(s) the run touched are not listed"),
+            "the cut is said"
+        );
         assert!(cut.contains(&GoalRef::Charter("line-00".into())), "{cut:?}");
         assert!(
             !cut.contains(&GoalRef::Charter(many.last().unwrap().clone())),
