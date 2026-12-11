@@ -1,16 +1,16 @@
 ---
 title: Embedding models
 sidebar_position: 2.7
-description: Which embedder serves the knowledge graph, document search, persona search and recall — the three mecha keeps, what each costs, and the measurements behind the choice.
+description: Which embedder serves the knowledge graph, persona file search and recall — the three mecha keeps, what each costs, how to switch, and the measurements behind the choice.
 ---
 
 # Embedding models
 
 The embedder turns a passage into a vector so the passage can be found by
-meaning rather than by its exact words. One embedder serves four features:
-the [knowledge graph](/docs/features/memory/graph), document search, persona
-file search, and recall of earlier sessions. Image learning will add
-pictures. It runs as its own llama-server on `127.0.0.1:8081`, on demand: it
+meaning rather than by its exact words. One embedder serves three indexes:
+the [knowledge graph](/docs/features/memory/graph), persona file search
+(which the `documents` feature switches on), and recall of earlier sessions.
+Image learning will add pictures. It runs as its own llama-server on `127.0.0.1:8081`, on demand: it
 loads on the first request and stops after ten idle minutes. The chat
 model's port never answers embedding requests.
 
@@ -18,24 +18,35 @@ mecha keeps three embedders, each best at something different:
 
 | Model | Best for | Text MRR | Pictures | Episodes/s | GPU memory (GiB) | Download (GB) | Licence |
 |---|---|---|---|---|---|---|---|
-| **EmbeddingGemma 2** | the chosen default, not yet shipped: text and pictures, fast and small | 0.529 | yes | **108** | 2.7 (1.6 text only) | 1.5 | Apache-2.0 |
+| **EmbeddingGemma 2** | the default on a new install: text and pictures, fast and small | 0.529 | yes | **108** | 2.7 (1.6 text only) | 1.5 | Apache-2.0 |
 | WeMM-Embedding-Omni-5B | the best text retrieval, if you can wait for it | **0.579** | yes | 14 | 8.3 | 7.0 | Apache-2.0 |
 | harrier-oss-v1-0.6b | text only; the embedder since August 2026 | 0.501 | no | 70 | 5.6 | 1.2 | MIT |
 
 :::note
-On 2026-12-11 EmbeddingGemma 2 was chosen to replace harrier: level with it
-on text, best on pictures, and seven times faster than WeMM-5B. Until that
-switch ships, `:8081` serves harrier, and this page records the measurements
-the choice was made on. There is no setting yet that picks among the three:
-the embedder is the one mecha's launcher pins. Running another means more
-than the [files](#files) table. The model file and its flags come from the
-launcher mecha ships and rewrites on every install, so changing them means
-rebuilding mecha, or running your own server on `:8081`, which mecha leaves
-alone. The name and vector length the graph is told are separate: mecha
-writes them into the graph's `[[mcp]]` entry when it first creates it, and
-never edits it again, so they are config and have to be changed there to
-match. Change only the model and the graph refuses every search.
+EmbeddingGemma 2 was chosen on 2026-12-11: level with harrier on text, best
+on pictures, and seven times faster than WeMM-5B. A new install serves it.
+**An install from before then keeps serving harrier** until you switch:
+nothing changes the embedder behind your back, because a switch re-embeds
+every store.
 :::
+
+## Switching
+
+`mecha embedder list` shows the three and which one this machine serves.
+`mecha embedder use <id>` switches (`embeddinggemma-2`, `wemm-omni-5b` or
+`harrier`; `--pictures` also loads a picture model's projector). It fetches
+the pinned files, records the choice in `~/.mecha/embedder.choice`, stops the
+running server so the next request starts the new model, points the graph's
+settings at it (its `[[mcp]]` entry and `~/.mecha-graph/config.toml`, a copy
+of the old one kept beside it), and runs `mecha-graph embed` to re-embed the
+graph. The other indexes re-embed as described below.
+
+The launcher on `:8081` reads that record and nothing else, so the model and
+its flags are always one of the three. To serve something else, run your own
+server and point the clients at it: `[documents] embed_url` for persona file
+search and recall, and `MECHA_GRAPH_EMBED_URL` in the graph's `[[mcp]]`
+entry. mecha's socket unit then stays out of the way, and you take on
+telling the graph the model's name and vector length yourself.
 
 ## Choosing between them
 
@@ -59,9 +70,11 @@ match. Change only the model and the graph refuses every search.
 
 **Changing the embedder means re-embedding everything.** Vectors from
 different models live in different spaces, so an old vector compared with a
-new query gives a number that means nothing. Document search and persona
-file search drop their stored vectors when the vector length changes, and
-embed passages again as files are next read. Recall of earlier sessions
+new query gives a number that means nothing. Persona file search drops its
+stored vectors when the vector length changes, and embeds passages again as
+files are next read. Persona memory drops them the same way when a recall or
+the nightly memory writer first meets the new length, and the writer embeds
+them again. Recall of earlier sessions
 keeps its own index and drops it the same way, but re-embeds all of it in
 one pass, which the first recall after a switch starts. In the web chat that
 pass runs in the background and no turn waits for it, so recall finds
@@ -79,9 +92,20 @@ search instead of mixing vectors. The three models return different lengths
 
 **Similarity thresholds belong to one model.** A cut-off such as "0.97 is a
 duplicate" describes one model's spread of scores. Each model spreads
-similar and unrelated text differently. The graph's duplicate and similarity
-thresholds and the recall cut-off were set on harrier, and are measured again
-as part of any change.
+similar and unrelated text differently. Each of the three carries its own,
+and a switch takes them with it. harrier's were set on harrier. The other two
+were matched to harrier's on a real personal store: each cut-off passes the
+same share of pairs that harrier's does, so a switch keeps the volume of
+recalls, duplicate flags and links, though not always the same ones.
+
+| Cut-off | harrier | EmbeddingGemma 2 | WeMM-5B |
+|---|---|---|---|
+| recall of earlier sessions | 0.55 | 0.720 | 0.642 |
+| persona memory | 0.50 | 0.645 | 0.592 |
+| graph: duplicate | 0.97 | 0.975 | 0.976 |
+| graph: restatement, cross-class group | 0.90 | 0.921 | 0.921 |
+| graph: similar | 0.83 | 0.875 | 0.858 |
+| graph: kNN link (centred) | 0.15 | 0.146 | 0.123 |
 
 ## How the models were measured
 
@@ -157,8 +181,8 @@ Qwen3-VL-2B 5.3 s.
 | Model | Repository | Files | llama-server flags |
 |---|---|---|---|
 | EmbeddingGemma 2 | `ggml-org/embeddinggemma-2-GGUF` | `embeddinggemma-2-BF16.gguf`, plus `mmproj-embeddinggemma-2-BF16.gguf` for pictures | `--embd-normalize 2 -c 8192 -ub 8192 -b 8192` |
-| WeMM-Embedding-Omni-5B | `tencent/WeMM-Embedding-Omni-5B-GGUF` | `language-Q8_0.gguf`, `mmproj.gguf` | `--pooling last --embd-normalize 2 -c 16384 -ub 4096` |
-| harrier-oss-v1-0.6b | `mradermacher/harrier-oss-v1-0.6b-GGUF` | `harrier-oss-v1-0.6b.f16.gguf` | `--pooling last --embd-normalize 2 -c 32768` (the bench added `-ub 8192 -b 8192`) |
+| WeMM-Embedding-Omni-5B | `tencent/WeMM-Embedding-Omni-5B-GGUF` | `language-Q8_0.gguf`, `mmproj.gguf` | `--embd-normalize 2 --pooling last -c 16384 -ub 4096 -b 4096` |
+| harrier-oss-v1-0.6b | `mradermacher/harrier-oss-v1-0.6b-GGUF` | `harrier-oss-v1-0.6b.f16.gguf` | `--embd-normalize 2 --pooling last -c 32768` (the bench added `-ub 8192 -b 8192`) |
 
 Every model also gets `--embeddings`. The WeMM repository ships a Python
 front end (`frontend.safetensors`) for Tencent's own runtime. Stock

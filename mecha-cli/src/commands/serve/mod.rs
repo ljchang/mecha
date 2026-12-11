@@ -6085,7 +6085,7 @@ mod boundary_tests {
                 let Ok((mut sock, _)) = listener.accept().await else {
                     return;
                 };
-                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let counted = Arc::clone(&counted);
                 tokio::spawn(async move {
                     let mut buf = Vec::new();
                     let mut chunk = [0u8; 8192];
@@ -6110,6 +6110,17 @@ mod boundary_tests {
                             return;
                         }
                     };
+                    // Which model is served, asked first: a stranger's
+                    // name, so the inputs are worded the Qwen3/harrier way.
+                    if buf.starts_with(b"GET ") {
+                        let reply = r#"{"data":[{"id":"word-embeddings"}]}"#;
+                        let _ = sock
+                            .write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}", reply.len()).as_bytes())
+                            .await;
+                        return;
+                    }
+                    // Only embedding requests are counted as asked.
+                    counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
                     let data: Vec<serde_json::Value> = v["input"]
                         .as_array()

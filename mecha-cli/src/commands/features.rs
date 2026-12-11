@@ -793,7 +793,18 @@ pub(super) fn mcp_entries(features: &[Feature]) -> Result<()> {
     let cfg = Config::load_global()?;
     let rules: Vec<&mecha_core::policy::RuleConfig> =
         cfg.rules.iter().filter(|r| !r.from_project).collect();
-    let done = feature::write_mcp_entries(&path, &refs, &|t| rules.iter().any(|r| r.tool == t))?;
+    // The graph is told the embedder this machine serves, as the install
+    // beside it decides (review of #987).
+    let home = path
+        .parent()
+        .context("no mecha home to find config.toml in")?;
+    let embedder = mecha_core::embedder::graph_env(home)?;
+    let done = feature::write_mcp_entries(
+        &path,
+        &refs,
+        &|t| rules.iter().any(|r| r.tool == t),
+        &embedder,
+    )?;
     // One `[outbox]` covers every server of the call, so a rule on one
     // feature's send leaves the others' unstaged too: said for each, never
     // left to a silent absence (review of #669, pass 5).
@@ -887,6 +898,21 @@ pub(super) fn mcp_entries(features: &[Feature]) -> Result<()> {
                  another embedder, add under [mcp.env]: {}",
                 wiring.name,
                 lines.join(", ")
+            );
+        }
+        if !done.env_differs.is_empty() {
+            let lines: Vec<String> = done
+                .env_differs
+                .iter()
+                .map(|(k, set, served)| format!("{k} is \"{set}\", mecha serves \"{served}\""))
+                .collect();
+            println!(
+                "  the [[mcp]] entry for {} tells the graph another embedder than this machine \
+                 serves ({}), so its searches are refused; `mecha embedder list` names both, and \
+                 `mecha embedder use <id>` points the server, the entry and the graph's store at \
+                 one model",
+                wiring.name,
+                lines.join("; ")
             );
         }
         if done.untrusted_missing && done.runs_other.is_none() {

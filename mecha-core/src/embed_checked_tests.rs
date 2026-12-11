@@ -64,6 +64,7 @@ fn spec() -> EncodingProfileSpec {
         normalization: "server-l2".into(),
         query_instruction: "find passages".into(),
         query_template: "Instruct: {instruction}\nQuery: {text}".into(),
+        passage_template: "{text}".into(),
         preprocessing_version: "identity-v1".into(),
         representation_version: "original-fields-v1".into(),
     }
@@ -83,10 +84,31 @@ fn reply(data: serde_json::Value) -> String {
     serde_json::json!({"model":"synthetic-model", "data":data}).to_string()
 }
 
+/// A passage at the cap is accepted with its profile's wording on, and a
+/// wording past the bound is refused at construction (review of #987).
+#[test]
+fn a_passage_at_the_cap_is_not_refused_for_its_wording() {
+    let mut s = spec();
+    s.passage_template = "title: none | text: {text}".into();
+    let p = EncodingProfile::new(s.clone()).unwrap();
+    let at_cap = EmbeddingInput {
+        text: "x".repeat(MAX_CHARS),
+        task: Task::Passage,
+    };
+    assert!(p.format(&at_cap).is_ok());
+    let past = EmbeddingInput {
+        text: "x".repeat(MAX_CHARS + 1),
+        task: Task::Passage,
+    };
+    assert!(p.format(&past).is_err());
+    s.passage_template = format!("{}{{text}}", "w".repeat(PASSAGE_WRAP_CHARS + 1));
+    assert!(EncodingProfile::new(s).is_err());
+}
+
 #[test]
 fn profile_identity_covers_every_component() {
     let baseline = profile().id().to_string();
-    for field in 0..9 {
+    for field in 0..10 {
         let mut s = spec();
         match field {
             0 => s.expected_alias.push('x'),
@@ -98,6 +120,8 @@ fn profile_identity_covers_every_component() {
             6 => s.query_template.push('x'),
             7 => s.preprocessing_version.push('x'),
             8 => s.representation_version.push('x'),
+            // A worded passage is another vector than a bare one.
+            9 => s.passage_template = "title: none | text: {text}".into(),
             _ => unreachable!(),
         }
         assert_ne!(EncodingProfile::new(s).unwrap().id(), baseline);
@@ -233,7 +257,10 @@ async fn environment_proxy_is_ignored() {
             .unwrap();
         return;
     }
-    let body = r#"{"data":[{"embedding":[1,2]}]}"#.to_string();
+    // One body answers both requests `query` makes: which model is served
+    // (`data[0].id`, a stranger's, so the Qwen3/harrier wording) and the
+    // embedding itself.
+    let body = r#"{"data":[{"id":"synthetic-embedder","embedding":[1,2]}]}"#.to_string();
     let (url, direct, task) = server(200, String::new(), body.clone()).await;
     let (proxy, proxied, spy) = server(200, String::new(), body).await;
     let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
@@ -265,7 +292,11 @@ async fn environment_proxy_is_ignored() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(proxied.load(Ordering::SeqCst), 0);
-    assert_eq!(direct.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        direct.load(Ordering::SeqCst),
+        2,
+        "the model asked for, then the embedding"
+    );
 }
 
 async fn read_request(socket: &mut tokio::net::TcpStream) -> serde_json::Value {

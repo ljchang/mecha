@@ -47,7 +47,12 @@ pub const RECALL_INSTRUCTION: &str =
 
 /// Characters kept per input — far under the server's window, and a passage
 /// here is a chunk, not a document.
-const MAX_CHARS: usize = 8_000;
+pub const MAX_CHARS: usize = 8_000;
+
+/// The most a passage template's own wording may add to a passage: the
+/// catalog's are 20 and 38 characters. Bounded so a passage at `MAX_CHARS`
+/// still fits the server's physical batch with its wording on.
+pub const PASSAGE_WRAP_CHARS: usize = 128;
 
 /// Host-declared encoding identity. These labels describe the configured artifact;
 /// an echoed alias is not proof of the server's weights or preprocessing.
@@ -61,6 +66,9 @@ pub struct EncodingProfileSpec {
     pub query_instruction: String,
     /// Exactly one `{instruction}` and one `{text}` placeholder.
     pub query_template: String,
+    /// Exactly one `{text}` placeholder: `{text}` for a model that embeds a
+    /// passage bare (`embedder::Prompt::passage_template`).
+    pub passage_template: String,
     pub preprocessing_version: String,
     pub representation_version: String,
 }
@@ -96,20 +104,34 @@ impl EncodingProfile {
         {
             bail!("query template requires exactly one instruction and text placeholder");
         }
+        if spec.passage_template.matches("{text}").count() != 1
+            || spec.passage_template.contains("{instruction}")
+        {
+            bail!("passage template requires exactly one text placeholder");
+        }
+        if spec.passage_template.chars().count() - "{text}".len() > PASSAGE_WRAP_CHARS {
+            bail!("passage template's wording is at most {PASSAGE_WRAP_CHARS} characters");
+        }
         use sha2::{Digest, Sha256};
         // A versioned JSON tuple is unambiguous even when labels contain delimiters.
-        let identity = serde_json::to_vec(&serde_json::json!([
-            "mecha-encoding-v1",
-            spec.expected_alias,
-            spec.artifact_revision,
-            spec.dimensions,
-            spec.pooling,
-            spec.normalization,
-            spec.query_instruction,
-            spec.query_template,
-            spec.preprocessing_version,
-            spec.representation_version
-        ]))?;
+        // A bare passage keeps the identity every profile had before passages
+        // were worded, so no retained profile changes id by this field.
+        let mut tuple = vec![
+            serde_json::json!("mecha-encoding-v1"),
+            serde_json::json!(spec.expected_alias),
+            serde_json::json!(spec.artifact_revision),
+            serde_json::json!(spec.dimensions),
+            serde_json::json!(spec.pooling),
+            serde_json::json!(spec.normalization),
+            serde_json::json!(spec.query_instruction),
+            serde_json::json!(spec.query_template),
+            serde_json::json!(spec.preprocessing_version),
+            serde_json::json!(spec.representation_version),
+        ];
+        if spec.passage_template != "{text}" {
+            tuple.push(serde_json::json!(["passage", spec.passage_template]));
+        }
+        let identity = serde_json::to_vec(&tuple)?;
         let id = Sha256::digest(identity)
             .iter()
             .map(|b| format!("{b:02x}"))
@@ -141,6 +163,9 @@ impl EncodingProfile {
     pub fn query_template(&self) -> &str {
         &self.spec.query_template
     }
+    pub fn passage_template(&self) -> &str {
+        &self.spec.passage_template
+    }
     pub fn preprocessing_version(&self) -> &str {
         &self.spec.preprocessing_version
     }
@@ -149,12 +174,25 @@ impl EncodingProfile {
     }
 
     fn format(&self, input: &EmbeddingInput) -> Result<String> {
+        // The caller's text is held to `MAX_CHARS`; a passage's wording rides
+        // on top of it, bounded at construction, so a passage at the cap is
+        // never refused for the profile's own words (review of #987).
+        let limit = match input.task {
+            Task::Passage => MAX_CHARS + PASSAGE_WRAP_CHARS,
+            _ => MAX_CHARS,
+        };
         // Check before allocation, including the otherwise unbounded caller text.
         if input.text.chars().take(MAX_CHARS + 1).count() > MAX_CHARS {
             bail!("checked embedding input exceeds scalar limit");
         }
         let formatted = match input.task {
-            Task::Passage => input.text.clone(),
+            Task::Passage => {
+                let (head, tail) = self
+                    .passage_template()
+                    .split_once("{text}")
+                    .expect("validated at construction");
+                format!("{head}{}{tail}", input.text)
+            }
             Task::Recall => bail!("checked embeddings accept query and passage tasks only"),
             Task::Query => {
                 // Substitute only tokens in the template, never placeholder-looking
@@ -184,7 +222,7 @@ impl EncodingProfile {
                 text
             }
         };
-        if formatted.chars().take(MAX_CHARS + 1).count() > MAX_CHARS {
+        if formatted.chars().take(limit + 1).count() > limit {
             bail!("formatted checked embedding input exceeds scalar limit");
         }
         Ok(formatted)
@@ -275,11 +313,26 @@ fn checked_vectors(body: &[u8], count: usize, profile: &EncodingProfile) -> Resu
         .collect()
 }
 
+#[derive(Debug, Clone, Copy)]
+struct Served {
+    prompt: crate::embedder::Prompt,
+    /// The catalog entry the server named; `None` for a model outside it.
+    entry: Option<&'static crate::embedder::Entry>,
+    width: Option<usize>,
+}
+
 /// A client for one embeddings server.
 #[derive(Debug, Clone)]
 pub struct Embedder {
     url: String,
     http: reqwest::Client,
+    /// How the served model wants its inputs worded, asked of the server
+    /// (`served_prompt`), and the width its vectors came back at. Kept
+    /// until a reply comes back at another width: every catalog model has
+    /// its own, so that is a switch (`mecha embedder use`), and a resident
+    /// `mecha serve` asks again rather than word the new model's inputs the
+    /// old one's way (review of #987).
+    served: std::sync::Arc<std::sync::Mutex<Option<Served>>>,
 }
 
 impl Embedder {
@@ -306,7 +359,99 @@ impl Embedder {
                 .timeout(Duration::from_secs(120))
                 .build()
                 .context("building the embeddings client")?,
+            served: Default::default(),
         })
+    }
+
+    /// The wording the served model wants, from the alias it answers as
+    /// (`GET /v1/models`; CLAUDE.md: ask what is served, don't assert it).
+    /// A catalog model gets its own; a server mecha did not choose gets the
+    /// Qwen3/harrier form every client used before the catalog. A server that
+    /// cannot be asked is an error, never a guess: a guess embeds every input
+    /// of the wrong model's wording and nothing reports it. Kept only once
+    /// known, so a server that was down is asked again.
+    pub async fn served_prompt(&self) -> Result<crate::embedder::Prompt> {
+        if let Some(known) = *self.served.lock().unwrap() {
+            return Ok(known.prompt);
+        }
+        let prompt = async {
+            let resp = self
+                .http
+                .get(format!("{}/v1/models", self.url))
+                .send()
+                .await
+                .with_context(|| format!("the embeddings server at {} did not answer", self.url))?;
+            if !resp.status().is_success() {
+                bail!(
+                    "the embeddings server at {} would not say what it serves ({})",
+                    self.url,
+                    resp.status()
+                );
+            }
+            let body: serde_json::Value = resp
+                .json()
+                .await
+                .context("the embeddings server's model list")?;
+            let alias = body["data"][0]["id"]
+                .as_str()
+                .or_else(|| body["models"][0]["name"].as_str())
+                .ok_or_else(|| anyhow!("the embeddings server at {} named no model", self.url))?;
+            Ok(match crate::embedder::by_alias(alias) {
+                Some(e) => (e.prompt, Some(e)),
+                None => {
+                    tracing::warn!(
+                        alias,
+                        "the embeddings server serves a model outside mecha's catalog; \
+                             wording its inputs the Qwen3/harrier way"
+                    );
+                    (crate::embedder::Prompt::Instruct, None)
+                }
+            })
+        }
+        .await?;
+        let (prompt, entry) = prompt;
+        let mut slot = self.served.lock().unwrap();
+        Ok(slot
+            .get_or_insert(Served {
+                prompt,
+                entry,
+                width: None,
+            })
+            .prompt)
+    }
+
+    /// The cut-offs for a vector this client made: the model's the server
+    /// named, harrier's for one outside the catalog, and by width only if
+    /// the server has not yet been asked (review of #987).
+    pub fn thresholds(&self, width: usize) -> crate::embedder::Thresholds {
+        match *self.served.lock().unwrap() {
+            Some(s) => crate::embedder::thresholds_of(s.entry),
+            None => crate::embedder::thresholds_for_width(width),
+        }
+    }
+
+    /// Note the width a reply came back at. `false` when it differs from
+    /// the last one: the server has been switched, so what it serves is
+    /// forgotten and asked again, and the reply is not used (its inputs
+    /// were worded for the old model).
+    fn same_model(&self, width: usize) -> bool {
+        let mut slot = self.served.lock().unwrap();
+        match slot.as_mut() {
+            Some(s) if s.width.is_some_and(|w| w != width) => {
+                tracing::info!(
+                    was = s.width,
+                    now = width,
+                    "the embeddings server answers at another width; asking what it serves"
+                );
+                *slot = None;
+                false
+            }
+            Some(s) => {
+                s.width = Some(width);
+                true
+            }
+            None => true,
+        }
     }
 
     /// Strict, mixed query/passage embeddings for invocation-local retrieval.
@@ -420,14 +565,27 @@ impl Embedder {
         if texts.is_empty() {
             return Ok(Vec::new());
         }
+        let v = self.worded(texts, task).await?;
+        let width = v.first().map_or(0, Vec::len);
+        if self.same_model(width) {
+            return Ok(v);
+        }
+        // Switched under us: once more, in the wording the new model wants.
+        let v = self.worded(texts, task).await?;
+        self.same_model(v.first().map_or(0, Vec::len));
+        Ok(v)
+    }
+
+    async fn worded(&self, texts: &[String], task: Task) -> Result<Vec<Vec<f32>>> {
+        let prompt = self.served_prompt().await?;
         let input: Vec<String> = texts
             .iter()
             .map(|t| {
                 let t: String = t.chars().take(MAX_CHARS).collect();
                 match task {
-                    Task::Passage => t,
-                    Task::Query => format!("Instruct: {QUERY_INSTRUCTION}\nQuery: {t}"),
-                    Task::Recall => format!("Instruct: {RECALL_INSTRUCTION}\nQuery: {t}"),
+                    Task::Passage => prompt.passage(&t),
+                    Task::Query => prompt.query(QUERY_INSTRUCTION, &t),
+                    Task::Recall => prompt.query(RECALL_INSTRUCTION, &t),
                 }
             })
             .collect();
@@ -480,6 +638,9 @@ fn overflowed(e: &anyhow::Error) -> bool {
     s.contains("context")
         && (s.contains("exceed") || s.contains("too large") || s.contains("too long"))
         || s.contains("input is too large")
+        // An encoder's refusal of one input longer than its physical batch:
+        // `input (N tokens) is too large to process` (review of #987).
+        || (s.contains("input (") && s.contains("too large to process"))
 }
 
 /// Cosine similarity; `0.0` for vectors of different lengths or a zero one,
@@ -541,9 +702,29 @@ mod tests {
     /// A server that answers the shape llama-server does: the query side
     /// carries the instruction, a passage does not, and an overflowing
     /// batch is split until each part fits.
-    #[tokio::test]
-    async fn queries_carry_the_instruction_and_an_overflow_splits() {
+    /// An embeddings server on a free port that answers `GET /v1/models` as
+    /// `alias`, refuses a batch of more than two as a context overflow, and
+    /// logs every batch it is sent.
+    async fn mock_server(
+        alias: &'static str,
+    ) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>>) {
+        let (port, seen, _) = switchable_server(alias).await;
+        (port, seen)
+    }
+
+    /// A mock whose served model can be switched mid-life; a catalog
+    /// model answers at its own width, anything else at two.
+    #[allow(clippy::type_complexity)]
+    async fn switchable_server(
+        alias: &'static str,
+    ) -> (
+        u16,
+        std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>>,
+        std::sync::Arc<std::sync::Mutex<&'static str>>,
+    ) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let serving = std::sync::Arc::new(std::sync::Mutex::new(alias));
+        let now = std::sync::Arc::clone(&serving);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Vec<String>>::new()));
@@ -554,6 +735,7 @@ mod tests {
                     return;
                 };
                 let log = std::sync::Arc::clone(&log);
+                let alias = *now.lock().unwrap();
                 tokio::spawn(async move {
                     let mut buf = Vec::new();
                     let mut chunk = [0u8; 8192];
@@ -575,6 +757,13 @@ mod tests {
                             }
                         }
                     };
+                    if buf.starts_with(b"GET ") {
+                        let reply = serde_json::json!({"data": [{"id": alias}]}).to_string();
+                        let _ = sock
+                            .write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}", reply.len()).as_bytes())
+                            .await;
+                        return;
+                    }
                     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
                     let input: Vec<String> = v["input"]
                         .as_array()
@@ -589,10 +778,14 @@ mod tests {
                             serde_json::json!({"error": {"message": "input (9292 tokens) exceeds the context size"}}),
                         )
                     } else {
-                        (
-                            "200 OK",
-                            serde_json::json!({"data": input.iter().enumerate().map(|(i, _)| serde_json::json!({"embedding": [i as f32 + 1.0, 0.5]})).collect::<Vec<_>>()}),
-                        )
+                        ("200 OK", {
+                            let width = crate::embedder::by_alias(alias).map_or(2, |e| e.dims);
+                            serde_json::json!({"data": input.iter().enumerate().map(|(i, _)| {
+                                    let mut v = vec![0.5f32; width];
+                                    v[0] = i as f32 + 1.0;
+                                    serde_json::json!({"embedding": v})
+                                }).collect::<Vec<_>>()})
+                        })
                     };
                     let reply = reply.to_string();
                     let _ = sock
@@ -601,6 +794,55 @@ mod tests {
                 });
             }
         });
+        (port, seen, serving)
+    }
+
+    /// A switch under a resident client: the reply at the new width is
+    /// not used, the client asks what is served, and the input goes again
+    /// in the new model's wording (review of #987).
+    #[tokio::test]
+    async fn a_switch_under_a_resident_client_is_noticed() {
+        let (port, seen, serving) = switchable_server("harrier-oss-v1-0.6b").await;
+        let e = Embedder::new(&format!("http://127.0.0.1:{port}")).unwrap();
+        let v = e.query("q").await.unwrap();
+        assert_eq!(v.len(), 1024);
+        *serving.lock().unwrap() = "embeddinggemma-2";
+        let v = e.query("q").await.unwrap();
+        assert_eq!(v.len(), 768);
+        let seen = seen.lock().unwrap().clone();
+        assert!(
+            seen[1][0].starts_with("Instruct: "),
+            "the stale wording, refused"
+        );
+        assert_eq!(seen[2], ["task: search result | query: q"], "{seen:?}");
+        // And it stays known: the next request is one request.
+        e.query("r").await.unwrap();
+    }
+
+    /// The cut-offs follow the name the server gave, not the width: a
+    /// model outside the catalog at an entry's width gets harrier's, not
+    /// that entry's (review of #987).
+    #[tokio::test]
+    async fn a_stranger_at_a_catalog_width_gets_harrier_s_cut_offs() {
+        use crate::embedder::{EMBEDDINGGEMMA_2, HARRIER};
+        let (port, _, _) = switchable_server("some-768-wide-model").await;
+        let e = Embedder::new(&format!("http://127.0.0.1:{port}")).unwrap();
+        assert_eq!(
+            e.thresholds(768),
+            EMBEDDINGGEMMA_2.thresholds.unwrap(),
+            "not yet asked: by width"
+        );
+        e.served_prompt().await.unwrap();
+        assert_eq!(e.thresholds(768), HARRIER.thresholds.unwrap());
+        let (port, _, _) = switchable_server("embeddinggemma-2").await;
+        let g = Embedder::new(&format!("http://127.0.0.1:{port}")).unwrap();
+        g.served_prompt().await.unwrap();
+        assert_eq!(g.thresholds(768), EMBEDDINGGEMMA_2.thresholds.unwrap());
+    }
+
+    #[tokio::test]
+    async fn queries_carry_the_instruction_and_an_overflow_splits() {
+        let (port, seen) = mock_server("harrier-oss-v1-0.6b").await;
         let e = Embedder::new(&format!("http://127.0.0.1:{port}")).unwrap();
         e.query("what do urchins eat").await.unwrap();
         let passages: Vec<String> = (0..5).map(|i| format!("passage {i}")).collect();
@@ -626,6 +868,60 @@ mod tests {
             .flatten()
             .collect();
         assert_eq!(taken, passages.iter().collect::<Vec<_>>(), "{seen:?}");
+    }
+
+    #[tokio::test]
+    async fn the_served_model_words_its_own_inputs() {
+        let (port, seen) = mock_server("embeddinggemma-2").await;
+        let e = Embedder::new(&format!("http://127.0.0.1:{port}")).unwrap();
+        e.query("what do urchins eat").await.unwrap();
+        e.recall_query("the tide came in").await.unwrap();
+        e.embed(&["a passage".to_string()], Task::Passage)
+            .await
+            .unwrap();
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(
+            seen[0],
+            ["task: search result | query: what do urchins eat"]
+        );
+        assert_eq!(seen[1], ["task: search result | query: the tide came in"]);
+        assert_eq!(seen[2], ["title: none | text: a passage"]);
+
+        // A model outside the catalog keeps the wording every client had.
+        let (port, seen) = mock_server("someone-elses-embedder").await;
+        let e = Embedder::new(&format!("http://127.0.0.1:{port}")).unwrap();
+        e.embed(&["a passage".to_string()], Task::Passage)
+            .await
+            .unwrap();
+        e.query("q").await.unwrap();
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(seen[0], ["a passage"]);
+        assert!(seen[1][0].starts_with("Instruct: "));
+    }
+
+    /// The refusals that mean "too long", each of which halves a batch:
+    /// a decoder's context overflow and an encoder's physical-batch
+    /// refusal; anything else is not (review of #987).
+    #[test]
+    fn too_long_is_known_in_each_server_s_words() {
+        let is = |m: &str| overflowed(&anyhow!(m.to_string()));
+        assert!(is("input (9292 tokens) exceeds the context size"));
+        assert!(is(
+            "input (1354 tokens) is too large to process. increase the physical batch size"
+        ));
+        assert!(!is("the embeddings server answered 500: model not loaded"));
+    }
+
+    #[tokio::test]
+    async fn a_server_that_cannot_say_what_it_serves_is_not_guessed_at() {
+        // Nothing listens: no wording is assumed and nothing is embedded.
+        let port = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().port()
+        };
+        let e = Embedder::new(&format!("http://127.0.0.1:{port}")).unwrap();
+        assert!(e.embed(&["x".to_string()], Task::Passage).await.is_err());
+        assert!(e.served.lock().unwrap().is_none(), "a failure is not kept");
     }
 }
 

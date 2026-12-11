@@ -92,11 +92,14 @@ pub const FAILED_STEM: &str = "The harness went to look through your earlier ses
 /// found.
 pub const NOTHING: &str = "nothing close in earlier sessions.";
 
-/// The least likeness by meaning a passage must have to be handed over. On
-/// the development texts a passage about the same thing scored 0.55 to 0.64
-/// against what was asked with, one from the same service about something
-/// else 0.45 to 0.55, and an unrelated one under 0.42.
-const FLOOR: f32 = 0.55;
+// The least likeness by meaning a passage must have to be handed over is the
+// served model's (`embedder::Thresholds::recall_floor`), by the name the
+// server gave (`Embedder::thresholds`): a cosine cut-off describes one
+// model's spread of scores.
+// harrier's 0.55 came from the development texts, where a passage about the
+// same thing scored 0.55 to 0.64 against what was asked with, one from the
+// same service about something else 0.45 to 0.55, and an unrelated one under
+// 0.42.
 /// Passages handed over per search.
 const HITS: usize = 2;
 /// The most of one passage kept, and of what is asked with.
@@ -988,6 +991,7 @@ fn choose_for(
     spans: &[(i64, Span, Vec<f32>)],
     query: &str,
     qvec: &[f32],
+    floor: f32,
     handed: &BTreeSet<i64>,
     conversation: Option<&str>,
     clean: bool,
@@ -1029,7 +1033,7 @@ fn choose_for(
                 && !restates(&span.text)
         })
         .map(|(at, (_, _, vec))| (at, embed::cosine(qvec, vec)))
-        .filter(|(_, likeness)| *likeness >= FLOOR)
+        .filter(|(_, likeness)| *likeness >= floor)
         // One record read in two sessions is two rows and one passage: the
         // earliest stands for it, and none of them once any was handed
         // over. Otherwise the same words take both places, or come back
@@ -1347,6 +1351,7 @@ impl Tool for Spans {
                 )))
             }
         };
+        let floor = self.embedder.thresholds(qvec.len()).recall_floor;
         // The record a call just returned, whole, when the harness asks
         // with one (`result_input`). Not in the schema, and nothing more
         // than that keeps it the harness's: a caller that names the field
@@ -1412,6 +1417,7 @@ impl Tool for Spans {
                 &embedded(&index, web)?,
                 &query,
                 &qvec,
+                floor,
                 &handed,
                 asking.as_deref(),
                 clean,
@@ -1522,6 +1528,16 @@ mod tests {
                             }
                         }
                     };
+                    // Which model is served, asked first: a stranger's name
+                    // (and a width no catalog entry has), so the wording and
+                    // the floor are harrier's.
+                    if buf.starts_with(b"GET ") {
+                        let reply = r#"{"data":[{"id":"word-embeddings"}]}"#;
+                        let _ = sock
+                            .write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}", reply.len()).as_bytes())
+                            .await;
+                        return;
+                    }
                     let v: Value = serde_json::from_str(&body).unwrap();
                     let data: Vec<Value> = v["input"]
                         .as_array()

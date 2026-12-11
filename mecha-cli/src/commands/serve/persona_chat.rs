@@ -3508,7 +3508,12 @@ impl PersonaChats {
             Some(embedder) => {
                 match tokio::time::timeout(RECALL_EMBED_WAIT, embedder.recall_query(message)).await
                 {
-                    Ok(Ok(v)) => Some(v),
+                    // With the cut-offs of the model that made it, by the
+                    // name its server gave (review of #987).
+                    Ok(Ok(v)) => {
+                        let t = embedder.thresholds(v.len());
+                        Some((v, t))
+                    }
                     Ok(Err(e)) => {
                         tracing::info!("recall by words only: {e:#}");
                         None
@@ -3529,7 +3534,11 @@ impl PersonaChats {
                 &dir,
                 &persona,
                 &message,
-                qvec.as_deref(),
+                qvec.as_ref()
+                    .map(|(vec, thresholds)| mecha_core::embedder::QueryVector {
+                        vec,
+                        thresholds: *thresholds,
+                    }),
                 &already,
                 tz,
                 chrono::Utc::now(),

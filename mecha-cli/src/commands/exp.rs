@@ -859,6 +859,7 @@ async fn run(name: &str, limit: Option<usize>, dry_run: bool, jobs: u32) -> Resu
                     &world.dir,
                     &world.config,
                     &store.stores_cache(&world.digest),
+                    &mecha_core::work::mecha_home()?,
                 )
                 .await
                 .context("building the experiment environment's server stores")?;

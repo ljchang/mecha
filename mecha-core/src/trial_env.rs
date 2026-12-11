@@ -890,27 +890,45 @@ pub fn bind_stores(cfg: &mut Config, home: &Path) {
 /// exits non-zero, fails the build: a world that seeded partly is not the
 /// world the design names. A finished build is marked and never redone; a
 /// crashed one is cleared and rebuilt.
-pub async fn build_stores(env_dir: &Path, cfg: &Config, cache: &Path) -> Result<()> {
+///
+/// The graph's copied config is told the embedder `operator_home` serves
+/// (`embedder::serving`) before anything is replayed: a store must be built
+/// at the width of the server on :8081, which is the machine's, never the
+/// environment's (review of #987).
+pub async fn build_stores(
+    env_dir: &Path,
+    cfg: &Config,
+    cache: &Path,
+    operator_home: &Path,
+) -> Result<()> {
+    // The marker names the embedder a store was built for: the cache is
+    // keyed by the environment, which says nothing of the machine's
+    // embedder, so a store built before `mecha embedder use` is built again
+    // rather than left at the old width (review of #987). A marker from
+    // before this names none, and is built again once.
+    let (embedder, _) = crate::embedder::serving(operator_home)?;
+    let marker = format!("built by mecha exp\nembedder={}\n", embedder.id);
     for server in stored_servers(cfg) {
         let done = cache.join(&server.name);
-        if done.join(BUILT).exists() {
+        if std::fs::read_to_string(done.join(BUILT)).is_ok_and(|m| m == marker) {
             continue;
         }
         if done.exists() {
-            std::fs::remove_dir_all(&done)
-                .with_context(|| format!("clearing a half-built store {}", done.display()))?;
+            std::fs::remove_dir_all(&done).with_context(|| {
+                format!("clearing a half-built or stale store {}", done.display())
+            })?;
         }
         let staging = cache.join(format!(
             ".{}.building-{}",
             server.name,
             uuid::Uuid::new_v4()
         ));
-        let built = build_one(env_dir, server, &cfg.sandbox, &staging).await;
+        let built = build_one(env_dir, server, &cfg.sandbox, &staging, operator_home).await;
         if let Err(e) = built {
             let _ = std::fs::remove_dir_all(&staging);
             return Err(e.context(format!("building the `{}` store", server.name)));
         }
-        std::fs::write(staging.join(BUILT), b"built by mecha exp\n")?;
+        std::fs::write(staging.join(BUILT), &marker)?;
         std::fs::rename(&staging, &done).with_context(|| format!("placing {}", done.display()))?;
     }
     Ok(())
@@ -921,11 +939,20 @@ async fn build_one(
     server: &McpServerConfig,
     sandbox: &crate::sandbox::SandboxConfig,
     staging: &Path,
+    operator_home: &Path,
 ) -> Result<()> {
     std::fs::create_dir_all(staging)?;
     let seed = env_dir.join("stores").join(&server.name);
     if seed.is_dir() {
         crate::experiment::copy_tree(&seed, staging)?;
+    }
+    let graph = Path::new(&server.command)
+        .file_name()
+        .is_some_and(|n| n == "mecha-graph-mcp");
+    let graph_config = staging.join("config.toml");
+    if graph && graph_config.is_file() {
+        let (e, _) = crate::embedder::serving(operator_home)?;
+        crate::embedder::point_graph_config(&graph_config, &e, false)?;
     }
     let calls = env_dir
         .join("stores")
@@ -1999,6 +2026,52 @@ env = { MECHA_GRAPH_DB = "${STORE}/graph.db" }
         ] {
             assert!(serde_json::from_str::<SeedStep>(bad).is_err(), "{bad}");
         }
+    }
+
+    /// A built store names the embedder it was built for, and a switch of
+    /// the machine's embedder builds it again at the new width; the same
+    /// embedder reuses it (review of #987).
+    #[tokio::test]
+    async fn a_store_built_for_another_embedder_is_built_again() {
+        let tmp = Scratch::new();
+        let env = env_at(
+            tmp.path(),
+            "[[mcp]]\nname = \"graph\"\ncommand = \"/x/mecha-graph-mcp\"\nenv = { DB = \"${STORE}/g.db\" }\n",
+        );
+        let seed = tmp.path().join("env/stores/graph");
+        std::fs::create_dir_all(&seed).unwrap();
+        std::fs::write(
+            seed.join("config.toml"),
+            "[llm]\nembed_model = \"harrier-oss-v1-0.6b\"\nembed_dims = 1024\n",
+        )
+        .unwrap();
+        let cfg = env.base_config(&operator(), tmp.path()).unwrap();
+        let (cache, home) = (tmp.path().join("cache"), tmp.path().join("home"));
+        std::fs::create_dir_all(&home).unwrap();
+        let env_dir = tmp.path().join("env");
+        let dims = || {
+            let t = std::fs::read_to_string(cache.join("graph/config.toml")).unwrap();
+            t.lines()
+                .find(|l| l.starts_with("embed_dims"))
+                .unwrap()
+                .to_string()
+        };
+        build_stores(&env_dir, &cfg, &cache, &home).await.unwrap();
+        assert_eq!(
+            dims(),
+            "embed_dims = 768",
+            "a fresh home serves the default"
+        );
+        std::fs::write(cache.join("graph/kept"), "").unwrap();
+        build_stores(&env_dir, &cfg, &cache, &home).await.unwrap();
+        assert!(
+            cache.join("graph/kept").exists(),
+            "the same embedder reuses the build"
+        );
+        crate::embedder::write_choice(&home, &crate::embedder::HARRIER, false).unwrap();
+        build_stores(&env_dir, &cfg, &cache, &home).await.unwrap();
+        assert_eq!(dims(), "embed_dims = 1024", "built again for the switch");
+        assert!(!cache.join("graph/kept").exists());
     }
 
     /// A store is copied from the built cache into a home: every time for a
