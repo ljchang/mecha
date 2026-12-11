@@ -1014,7 +1014,11 @@ impl Kind {
 /// doctor cannot call a pin lost that a take-back released.
 ///
 /// A line needs its verdicted pictures; one its budget refused was never
-/// its bytes, and is counted apart. A known kind that pinned nothing (a
+/// its bytes, and is counted apart. That holds across chats: when another
+/// chat's line kept the picture later, the bytes are that line's, and they
+/// go when it is forgotten or taken back, the refused verdict staying as
+/// unscorable as it was written
+/// (`a_refused_mention_keeps_no_pin_through_a_forget`). A known kind that pinned nothing (a
 /// Redraw for `another`, a development run's line) needs nothing. A tap
 /// needs its picture only while it stands: the last of 👍, 👎 and a
 /// take-back on a picture in a chat is the one that counts, as in
@@ -1778,6 +1782,28 @@ mod tests {
         tap(Kind::Clear);
         let stands = store.standing().unwrap();
         assert_eq!((stands.refused, stands.missing), (0, 0));
+
+        // A picture refused on one chat's line is not that line's picture,
+        // for a take-back as for a forget: kept later by another chat's
+        // tap, the bytes go with that tap, and the refused verdict is as
+        // unscorable as it was written, never a pin gone missing.
+        tap(Kind::Up);
+        store
+            .record_within(&c2, &act(Kind::Up, None, &big), BIG, Utc::now())
+            .unwrap();
+        assert!(pinned(&store.blobs(), &big.sha()).unwrap().is_some());
+        let stands = store.standing().unwrap();
+        assert_eq!(
+            (stands.refused, stands.missing),
+            (0, 0),
+            "scorable while kept"
+        );
+        store
+            .record_within(&c2, &act(Kind::Clear, None, &big), BIG, Utc::now())
+            .unwrap();
+        assert!(pinned(&store.blobs(), &big.sha()).unwrap().is_none());
+        let stands = store.standing().unwrap();
+        assert_eq!((stands.refused, stands.missing), (1, 0));
     }
 
     #[test]

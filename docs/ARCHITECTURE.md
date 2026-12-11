@@ -1479,7 +1479,9 @@ owner's own, never the holdout's. The page reports the act and no model can:
 there is no tool behind these routes. A tap can be taken back
 (`Kind::Clear`), and the tap that stands is the last one in file order
 (`Read::taps`), which is the one reading every surface shares. A take-back
-gives the picture's bytes back too, when no other line needs them: the pins
+gives the picture's bytes back too, when no other line that kept them
+needs them (a line the budget refused never held them, for a take-back as
+for a forget): the pins
 are never evicted to make room, so a thumb pressed by mistake would
 otherwise spend the budget for good. `needs` is the one reading of "which
 pictures do these lines need": the take-back and `Store::forget` remove
