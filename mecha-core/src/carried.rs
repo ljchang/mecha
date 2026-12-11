@@ -112,10 +112,7 @@ pub fn pin(args: &mut Value, key: &str, ctx: &ToolCtx, outbox_root: &Path) -> Re
             list.len()
         ));
     }
-    let dir = store_dir(outbox_root);
-    let mut pinned = Vec::new();
-    let mut names: Vec<String> = Vec::new();
-    let mut total = 0u64;
+    let mut files = Vec::new();
     for entry in list {
         let Some(raw) = entry.as_str() else {
             return Err(format!(
@@ -126,7 +123,59 @@ pub fn pin(args: &mut Value, key: &str, ctx: &ToolCtx, outbox_root: &Path) -> Re
         let path = ctx
             .resolve_for(raw, crate::grant::Access::Read)
             .map_err(|e| format!("cannot attach `{raw}`: {e:#}"))?;
-        let meta = std::fs::metadata(&path).map_err(|e| format!("cannot attach `{raw}`: {e}"))?;
+        files.push((raw.to_string(), path));
+    }
+    args[key] = pin_files(&files, outbox_root)?;
+    Ok(())
+}
+
+/// Pin files the **owner** named, by a command they typed or a form they
+/// filled in: no jail, because the paths are the owner's own choice and not
+/// a model's. Never reachable from a tool call. `args[key]` becomes the
+/// pins; no files leaves `args` alone.
+///
+/// Each file is `(path, shown)`: `shown` is what the review says it came
+/// from, the path itself unless the caller has a truer word (a browser
+/// upload sits in a scratch directory nobody would recognise).
+pub fn pin_owned(
+    args: &mut Value,
+    key: &str,
+    paths: &[(PathBuf, Option<String>)],
+    outbox_root: &Path,
+) -> Result<(), String> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    if paths.len() > MAX_FILES {
+        return Err(format!(
+            "{} files is more than the {MAX_FILES} one message carries",
+            paths.len()
+        ));
+    }
+    let files: Vec<(String, PathBuf)> = paths
+        .iter()
+        .map(|(p, shown)| {
+            (
+                shown.clone().unwrap_or_else(|| p.display().to_string()),
+                p.clone(),
+            )
+        })
+        .collect();
+    args[key] = pin_files(&files, outbox_root)?;
+    Ok(())
+}
+
+/// Read, hash and keep each `(as written, resolved)` file; the pins.
+fn pin_files(files: &[(String, PathBuf)], outbox_root: &Path) -> Result<Value, String> {
+    // Every file is read and checked before any is kept. A refusal part-way
+    // (a second file with the same name, the size cap) must leave no copy
+    // behind: nothing would name it, so nothing could ever remove it
+    // (review of #993).
+    let mut read: Vec<(Value, Vec<u8>)> = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+    let mut total = 0u64;
+    for (raw, path) in files {
+        let meta = std::fs::metadata(path).map_err(|e| format!("cannot attach `{raw}`: {e}"))?;
         if !meta.is_file() {
             return Err(format!("cannot attach `{raw}`: it is not a file"));
         }
@@ -136,7 +185,7 @@ pub fn pin(args: &mut Value, key: &str, ctx: &ToolCtx, outbox_root: &Path) -> Re
                 MAX_BYTES >> 20
             ));
         }
-        let bytes = std::fs::read(&path).map_err(|e| format!("cannot attach `{raw}`: {e}"))?;
+        let bytes = std::fs::read(path).map_err(|e| format!("cannot attach `{raw}`: {e}"))?;
         // The file can grow between the look and the read; what was read is
         // what counts.
         total = total.saturating_add(bytes.len() as u64);
@@ -151,19 +200,25 @@ pub fn pin(args: &mut Value, key: &str, ctx: &ToolCtx, outbox_root: &Path) -> Re
                 "two of the files would be named `{name}`: rename one before attaching both"
             ));
         }
-        let sha = hex(&bytes);
-        keep(&dir, &sha, &bytes).map_err(|e| format!("cannot keep `{raw}` for review: {e}"))?;
-        pinned.push(json!({
+        let pin = json!({
             "path": raw,
             "name": name,
             "size": bytes.len(),
-            "sha256": sha,
+            "sha256": hex(&bytes),
             "mime_type": mime_of(&name),
-        }));
+        });
         names.push(name);
+        read.push((pin, bytes));
     }
-    args[key] = Value::Array(pinned);
-    Ok(())
+    let dir = store_dir(outbox_root);
+    let mut pinned = Vec::new();
+    for (pin, bytes) in read {
+        let sha = pin["sha256"].as_str().unwrap_or_default();
+        keep(&dir, sha, &bytes)
+            .map_err(|e| format!("cannot keep `{}` for review: {e}", pin["name"]))?;
+        pinned.push(pin);
+    }
+    Ok(Value::Array(pinned))
 }
 
 /// The hashes a draft's arguments pin, for a caller that must find its
@@ -209,16 +264,40 @@ pub fn forget(outbox_root: &Path, hashes: &[String]) -> anyhow::Result<usize> {
     Ok(gone)
 }
 
-/// Pin one file by its real path, for another crate's test of the release
-/// path. Not a way a run reaches a file: nothing but tests calls it.
-#[doc(hidden)]
-pub fn pin_files_for_test(args: &mut Value, file: &Path, outbox_root: &Path) {
-    let bytes = std::fs::read(file).expect("the test's file");
-    let sha = hex(&bytes);
-    keep(&store_dir(outbox_root), &sha, &bytes).expect("the test's store");
-    let name = file.file_name().unwrap().to_string_lossy().to_string();
-    args[ARG] = json!([{"path": name, "name": name, "size": bytes.len(), "sha256": sha,
-                        "mime_type": mime_of(&name)}]);
+/// Remove the kept copies named by `hashes` now that the draft holding
+/// them is sent or rejected, except any a draft **still pending** pins. An
+/// item that does not parse counts as pending: unknown is never permission
+/// to delete. This is what bounds the store: a file is kept from staging
+/// until its last draft is settled (or its conversation deleted, [`forget`]).
+pub fn settled(outbox_root: &Path, hashes: &[String]) -> anyhow::Result<usize> {
+    let dir = store_dir(outbox_root);
+    if hashes.is_empty() || !dir.is_dir() {
+        return Ok(0);
+    }
+    let mut waiting = Vec::new();
+    for entry in std::fs::read_dir(outbox_root)? {
+        let path = entry?.path();
+        if path.is_file() && path.extension().is_some_and(|e| e == "json") {
+            let raw = std::fs::read_to_string(&path)?;
+            let pending = serde_json::from_str::<Value>(&raw)
+                .map_or(true, |v| v["status"].as_str() == Some("pending"));
+            if pending {
+                waiting.push(raw);
+            }
+        }
+    }
+    let mut gone = 0;
+    for sha in hashes.iter().filter(|s| is_sha256(s)) {
+        if waiting.iter().any(|raw| raw.contains(sha.as_str())) {
+            continue;
+        }
+        match std::fs::remove_file(dir.join(sha)) {
+            Ok(()) => gone += 1,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(gone)
 }
 
 /// Write `bytes` at `dir/<sha>` unless they are already there. Through a
@@ -421,6 +500,55 @@ mod tests {
         assert!(describe(&json!([])).is_none());
     }
 
+    /// The owner's own files are pinned from wherever they are, and leave
+    /// the same way a chat's do.
+    #[test]
+    fn the_owners_files_are_pinned_without_a_jail() {
+        let dir = scratch("owned");
+        std::fs::write(dir.join("budget.csv"), b"a,b").unwrap();
+        let outbox = dir.join("outbox");
+        let mut args = json!({"to": "ines@example.edu"});
+        pin_owned(&mut args, ARG, &[], &outbox).unwrap();
+        assert!(args.get(ARG).is_none(), "no files leaves the draft alone");
+        pin_owned(&mut args, ARG, &[(dir.join("budget.csv"), None)], &outbox).unwrap();
+        assert_eq!(args[ARG][0]["name"], "budget.csv");
+        assert_eq!(args[ARG][0]["mime_type"], "text/csv");
+        attach(&mut args, ARG, Some(&store_dir(&outbox))).unwrap();
+        assert_eq!(args[ARG][0]["data"], "YSxi");
+        assert!(pin_owned(&mut args, ARG, &[(dir.join("missing"), None)], &outbox).is_err());
+        // An upload is shown under its own name, not the scratch path.
+        let up = [(dir.join("budget.csv"), Some("budget.csv".to_string()))];
+        pin_owned(&mut args, ARG, &up, &outbox).unwrap();
+        assert_eq!(args[ARG][0]["path"], "budget.csv");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A draft that is sent or rejected gives up its kept files, unless a
+    /// draft still waiting pins the same one.
+    #[test]
+    fn a_settled_drafts_files_go_unless_a_pending_draft_pins_them() {
+        let dir = scratch("settled");
+        let outbox = dir.join("outbox");
+        let files = store_dir(&outbox);
+        std::fs::create_dir_all(&files).unwrap();
+        let (mine, shared) = ("a".repeat(64), "b".repeat(64));
+        std::fs::write(files.join(&mine), b"1").unwrap();
+        std::fs::write(files.join(&shared), b"2").unwrap();
+        let item = |status: &str, sha: &str| {
+            json!({"status": status, "args": {"attachments": [{"sha256": sha}]}}).to_string()
+        };
+        std::fs::write(outbox.join("done.json"), item("sent", &mine)).unwrap();
+        std::fs::write(outbox.join("waiting.json"), item("pending", &shared)).unwrap();
+        let gone = settled(&outbox, &[mine.clone(), shared.clone()]).unwrap();
+        assert_eq!(gone, 1);
+        assert!(!files.join(&mine).exists());
+        assert!(
+            files.join(&shared).exists(),
+            "a pending draft lost its file"
+        );
+        std::fs::remove_dir_all(dir).ok();
+    }
+
     /// Outside a release there is no store, and a call with files stops
     /// before the server: an unrouted send cannot carry one.
     #[test]
@@ -468,7 +596,16 @@ mod tests {
             let why = pin(&mut args, "attachments", &ctx(&dir), &outbox).unwrap_err();
             assert!(why.contains(says), "{why}");
         }
-        assert!(!store_dir(&outbox).join("x").exists());
+        // And nothing was kept on the way to any refusal: the first file of
+        // the same-name pair was read, and must not be left in the store.
+        assert!(
+            !store_dir(&outbox).exists()
+                || std::fs::read_dir(store_dir(&outbox))
+                    .unwrap()
+                    .next()
+                    .is_none(),
+            "a refused draft left a kept copy nothing names"
+        );
         std::fs::remove_dir_all(dir).ok();
     }
 

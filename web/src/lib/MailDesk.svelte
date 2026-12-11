@@ -1,4 +1,6 @@
 <script>
+  import { pickRefusal, read as readFile, forRequest } from './compose-files.js';
+  import { sizeLabel } from './outbox-view.js';
   import { onDestroy, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { apiFetch as fetch } from './api.js';
@@ -332,19 +334,36 @@
     }
   }
 
+  let cFiles = $state([]);
+  let cFileNote = $state('');
+  let cFilePicker = $state(null);
+  async function pickFiles(e) {
+    const picked = [...(e.target.files ?? [])];
+    e.target.value = '';
+    cFileNote = pickRefusal(cFiles, picked) ?? '';
+    if (cFileNote) return;
+    try {
+      cFiles = [...cFiles, ...(await Promise.all(picked.map(readFile)))];
+    } catch (err) {
+      cFileNote = `Could not read it: ${String(err?.message ?? err)}`;
+    }
+  }
+
   async function stageCompose() {
     if (!cTo.trim() || !cSubject.trim() || !cBody.trim()) return;
     try {
       const res = await fetch('/api/mail/compose', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ to: addressList(cTo), subject: cSubject.trim(), body: cBody, account: null }),
+        body: JSON.stringify({ to: addressList(cTo), subject: cSubject.trim(), body: cBody, account: null, files: forRequest(cFiles) }),
       });
       const text = await res.text();
       if (!res.ok) throw new Error(text.trim());
       composing = false;
       cTo = cSubject = cBody = cPrompt = writeNote = '';
       cNames = new Map();
+      cFiles = [];
+      cFileNote = '';
       say('Staged — review it in the Outbox before it sends');
     } catch (e) {
       q.error = String(e?.message ?? e);
@@ -937,6 +956,14 @@
       {#if writeNote}<p class="writenote">{writeNote}</p>{/if}
       <label>Subject<input bind:value={cSubject} disabled={writing} /></label>
       <label>Body<textarea bind:value={cBody} rows="10" disabled={writing}></textarea></label>
+      <div class="cfiles">
+        <button class="ghost filepick" type="button" onclick={() => cFilePicker?.click()}>Attach files</button>
+        <input type="file" multiple hidden bind:this={cFilePicker} onchange={pickFiles} />
+        {#each cFiles as f, i}
+          <span class="cfile">{f.name} · {sizeLabel(f.size)}<button type="button" aria-label={`Remove ${f.name}`} onclick={() => (cFiles = cFiles.filter((_, j) => j !== i))}>×</button></span>
+        {/each}
+      </div>
+      {#if cFileNote}<p class="writenote">{cFileNote}</p>{/if}
       <div class="composebar">
         <span class="grow">Staged in the outbox for review — nothing sends from here.</span>
         <button class="ghost" type="button" onclick={() => (composing = false)}>Cancel</button>
@@ -1109,5 +1136,9 @@
   .writerow { display: flex; gap: 8px; }
   .writerow input { flex: 1; min-width: 0; border-style: dashed; }
   .writenote { margin: -8px 0 0; font-size: 12px; color: var(--text-muted); }
+  .cfiles { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
+  .filepick { cursor: pointer; }
+  .cfile { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border: 1px solid var(--border); border-radius: 6px; color: var(--text-muted); }
+  .cfile button { border: 0; background: none; color: inherit; cursor: pointer; padding: 0 2px; font-size: 14px; line-height: 1; }
   .composebar { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--text-muted); }
 </style>
