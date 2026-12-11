@@ -49,7 +49,7 @@ fn the_full_suite_check_waits_on_every_job_the_label_gates() {
         .map(|(id, _)| id.as_str())
         .collect();
     assert!(
-        gated.contains("test") && gated.len() >= 5,
+        gated.contains("test") && gated.len() >= 4,
         "the gated jobs were not found, so the comparison below would be vacuous: {gated:?}"
     );
 

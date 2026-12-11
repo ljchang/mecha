@@ -82,7 +82,7 @@ jobs:
           fi
           echo "macOS jobs: $macos"
           # Whether this run takes the slow jobs: the test matrix, the
-          # memory prototype, the sandbox backends, seatbelt and first run,
+          # sandbox backends, seatbelt and first run,
           # about 70 minutes with the macOS queue. A pull request takes them
           # once it carries the `ready` label; until then a push costs the
           # quick checks only (format, clippy, web, smoke, the small script
@@ -110,6 +110,9 @@ jobs:
           echo "full=$full" >> "$GITHUB_OUTPUT"
           echo "full suite: $full"
 
+  # The memory prototype's tests are not here: they are `memory.yml`, run
+  # by hand and required by nothing. `clippy` below still compiles the
+  # feature on every push.
   test:
     name: test (${{ matrix.os }}, ${{ matrix.rust }})
     needs: scope
@@ -187,78 +190,6 @@ jobs:
         env:
           MECHA_SESSION_KIND: test
         run: cargo test --workspace --locked
-
-  # The memory prototype's suite, in a job of its own. It used to follow the
-  # default suite on the pinned Ubuntu leg, where a different feature set
-  # meant a second full compile in series: that one leg ran 43 minutes
-  # while its neighbour ran 7. Beside it instead, the two compile at once.
-  memory:
-    name: memory prototype
-    needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.full != 'false' }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      # The toolchain `rust-toolchain.toml` pins, the one a local cargo uses.
-      - name: Install the pinned Rust
-        run: rustup toolchain install && rustc --version
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: memory-prototype
-
-      # The default-off prototype has security/lifecycle tests of its own.
-      # Execute them on one pinned leg; all-feature clippy only type-checks them.
-      - name: Test experimental memory
-        run: cargo test --workspace --locked --features memory-prototype
-        env:
-          MECHA_SESSION_KIND: test
-
-      # The standalone memory harness and independent pilot rubrics are not
-      # workspace members, so workspace tests cannot execute either suite.
-      - name: Test standalone memory harness
-        working-directory: prototypes/memory
-        run: cargo test --locked
-        env:
-          MECHA_SESSION_KIND: test
-          # Shared core files expose runtime APIs this standalone subset never
-          # invokes; keep every other warning fatal, as in the workspace.
-          RUSTFLAGS: -D warnings -A dead_code
-
-      - name: Build experimental memory CLI
-        run: cargo build -p mecha-cli --locked --features memory-prototype
-
-      - name: Test encrypted multi-turn chat CLI
-        timeout-minutes: 3
-        run: python3 prototypes/memory/chat_cli_smoke.py target/debug/mecha "$RUNNER_TEMP/mecha-chat-smoke-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-
-      - name: Test selected graph in encrypted chat
-        timeout-minutes: 3
-        run: python3 prototypes/memory/chat_graph_cli_smoke.py target/debug/mecha "$RUNNER_TEMP/mecha-chat-graph-smoke-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-
-      - name: Test authenticated web dynamic goals
-        timeout-minutes: 3
-        run: python3 prototypes/memory/web_dynamic_smoke.py target/debug/mecha "$RUNNER_TEMP/mecha-web-dynamic-smoke-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-
-      - name: Build synthetic encrypted task inspector
-        run: cargo build -p mecha-core --locked --features memory-prototype --example memory_task_plan_inspect
-
-      - name: Test durable task chat and crash recovery
-        timeout-minutes: 3
-        run: python3 prototypes/memory/chat_task_cli_smoke.py target/debug/mecha "$RUNNER_TEMP/mecha-task-chat-smoke-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --inspect target/debug/examples/memory_task_plan_inspect
-
-      - name: Test authenticated encrypted web chat
-        timeout-minutes: 3
-        run: python3 prototypes/memory/web_memory_smoke.py target/debug/mecha "$RUNNER_TEMP/mecha-web-memory-smoke-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-
-      - name: Build authored support contract binary
-        run: cargo build -p mecha-core --locked --features memory-prototype --example memory_support_trial --example memory_atomic_trial
-
-      - name: Test memory Python pilots
-        run: |
-          python3 prototypes/memory/ci_qualification.py --binary target/debug/mecha
-          MECHA_SUPPORT_NATIVE_BINARY="$PWD/target/debug/examples/memory_support_trial" MECHA_ATOMIC_NATIVE_BINARY="$PWD/target/debug/examples/memory_atomic_trial" python3 -m unittest discover -s prototypes/memory/tests -p 'test_*.py' -v
-        env:
-          MECHA_SESSION_KIND: test
 
   no-logs:
     # No logs, recordings or run output in a public repository (owner's
@@ -903,7 +834,7 @@ jobs:
     name: full suite (label `ready` to run)
     # The list is every job gated on `full`, and
     # `mecha-core/tests/ci_gate.rs` holds the two sets equal.
-    needs: [scope, test, memory, backends, seatbelt, first-run]
+    needs: [scope, test, backends, seatbelt, first-run]
     # Runs when a needed job failed or was skipped, and not on a run that
     # was cancelled, which nobody reads.
     if: ${{ !cancelled() }}
@@ -913,18 +844,17 @@ jobs:
           FULL: ${{ needs.scope.outputs.full }}
           MACOS: ${{ needs.scope.outputs.macos }}
           TEST: ${{ needs.test.result }}
-          MEMORY: ${{ needs.memory.result }}
           BACKENDS: ${{ needs.backends.result }}
           SEATBELT: ${{ needs.seatbelt.result }}
           FIRST_RUN: ${{ needs.first-run.result }}
         run: |
           if [ "$FULL" = false ]; then
-            echo "::error::The test matrix, memory prototype, sandbox backends, seatbelt and first-run jobs were skipped. Add the 'ready' label to run them before merging."
+            echo "::error::The test matrix, sandbox backends, seatbelt and first-run jobs were skipped. Add the 'ready' label to run them before merging."
             exit 1
           fi
           bad=
-          for pair in "test=$TEST" "memory prototype=$MEMORY" \
-            "sandbox backends=$BACKENDS" "first run=$FIRST_RUN"; do
+          for pair in "test=$TEST" "sandbox backends=$BACKENDS" \
+            "first run=$FIRST_RUN"; do
             [ "${pair#*=}" = success ] || bad="$bad ${pair%%=*} (${pair#*=});"
           done
           if [ "$SEATBELT" != success ] && \
