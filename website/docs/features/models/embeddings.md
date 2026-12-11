@@ -18,7 +18,7 @@ mecha keeps three embedders, each best at something different:
 
 | Model | Best for | Text MRR | Pictures | Episodes/s | GPU memory (GiB) | Download (GB) | Licence |
 |---|---|---|---|---|---|---|---|
-| **EmbeddingGemma 2** | the default: text and pictures, fast and small | 0.529 | yes | **108** | 2.7 (1.6 text only) | 1.5 | Apache-2.0 |
+| **EmbeddingGemma 2** | the chosen default, not yet shipped: text and pictures, fast and small | 0.529 | yes | **108** | 2.7 (1.6 text only) | 1.5 | Apache-2.0 |
 | WeMM-Embedding-Omni-5B | the best text retrieval, if you can wait for it | **0.579** | yes | 14 | 8.3 | 7.0 | Apache-2.0 |
 | harrier-oss-v1-0.6b | text only; the embedder since August 2026 | 0.501 | no | 70 | 5.6 | 1.2 | MIT |
 
@@ -146,9 +146,9 @@ Qwen3-VL-2B 5.3 s.
 
 | Model | Repository | Files | llama-server flags |
 |---|---|---|---|
-| EmbeddingGemma 2 | `ggml-org/embeddinggemma-2-GGUF` | `embeddinggemma-2-BF16.gguf`, plus `mmproj-embeddinggemma-2-BF16.gguf` for pictures | `--embd-normalize 2 -c 8192` |
+| EmbeddingGemma 2 | `ggml-org/embeddinggemma-2-GGUF` | `embeddinggemma-2-BF16.gguf`, plus `mmproj-embeddinggemma-2-BF16.gguf` for pictures | `--embd-normalize 2 -c 8192 -ub 8192 -b 8192` |
 | WeMM-Embedding-Omni-5B | `tencent/WeMM-Embedding-Omni-5B-GGUF` | `language-Q8_0.gguf`, `mmproj.gguf` | `--pooling last --embd-normalize 2 -c 16384 -ub 4096` |
-| harrier-oss-v1-0.6b | `mradermacher/harrier-oss-v1-0.6b-GGUF` | `harrier-oss-v1-0.6b.f16.gguf` | `--pooling last --embd-normalize 2 -c 32768` |
+| harrier-oss-v1-0.6b | `mradermacher/harrier-oss-v1-0.6b-GGUF` | `harrier-oss-v1-0.6b.f16.gguf` | `--pooling last --embd-normalize 2 -c 32768` (the bench added `-ub 8192 -b 8192`) |
 
 Every model also gets `--embeddings`. The WeMM repository ships a Python
 front end (`frontend.safetensors`) for Tencent's own runtime. Stock
