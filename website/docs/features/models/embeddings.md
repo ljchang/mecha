@@ -16,11 +16,11 @@ model's port never answers embedding requests.
 
 mecha keeps three embedders, each best at something different:
 
-| Model | Best for | Text MRR | Pictures | Episodes/s | GPU memory | Download | Licence |
+| Model | Best for | Text MRR | Pictures | Episodes/s | GPU memory (GiB) | Download (GB) | Licence |
 |---|---|---|---|---|---|---|---|
-| **EmbeddingGemma 2** | the default: text and pictures, fast and small | 0.529 | yes | **108** | 2.7 GB (1.6 GB text only) | 1.5 GB | Apache-2.0 |
-| WeMM-Embedding-Omni-5B | the best text retrieval, if you can wait for it | **0.579** | yes | 14 | 8.5 GB | 7.0 GB | Apache-2.0 |
-| harrier-oss-v1-0.6b | text only; the embedder since August 2026 | 0.501 | no | 70 | 5.8 GB | 1.2 GB | MIT |
+| **EmbeddingGemma 2** | the default: text and pictures, fast and small | 0.529 | yes | **108** | 2.7 (1.6 text only) | 1.5 | Apache-2.0 |
+| WeMM-Embedding-Omni-5B | the best text retrieval, if you can wait for it | **0.579** | yes | 14 | 8.3 | 7.0 | Apache-2.0 |
+| harrier-oss-v1-0.6b | text only; the embedder since August 2026 | 0.501 | no | 70 | 5.6 | 1.2 | MIT |
 
 :::note
 On 2026-12-11 EmbeddingGemma 2 was chosen to replace harrier. Until that
@@ -32,16 +32,16 @@ the choice was made on.
 
 - **EmbeddingGemma 2** is no worse than harrier on text (its lead is inside
   the noise), finds pictures best of anything tested, is the fastest, and
-  loads in 2.7 GB where harrier as served takes 5.8 GB (part of that gap is
+  loads in 2.7 GiB where harrier as served takes 5.6 GiB (part of that gap is
   harrier's longer context; see the system note below). It is modular:
   a 270M text model plus vision and audio encoders in a separate projector
   file. Text alone needs no projector. Leaving it out gives identical
-  vectors and the same speed in 1.6 GB instead of 2.7 GB, and the model
+  vectors and the same speed in 1.6 GiB instead of 2.7 GiB, and the model
   starts in 2.0 s instead of 3.1 s.
 - **WeMM-Embedding-Omni-5B** is the only model that clearly beat harrier on
-  text (see the confidence intervals below). It is seven times slower, needs
-  three times the GPU memory, and its pictures come second to EmbeddingGemma
-  2. It is worth it where retrieval quality matters more than the time a
+  text (see the confidence intervals below). Against EmbeddingGemma 2 it is
+  seven times slower, needs three times the GPU memory, and comes second on
+  pictures. It is worth it where retrieval quality matters more than the time a
   rebuild takes: at the rates below, embedding a 22,000-episode graph takes
   about 27 minutes on it against about 3.5 on EmbeddingGemma 2, before the
   graph's own chunking and writes.
@@ -79,7 +79,8 @@ their answer, so a match had to come from meaning. Each model searched the
 same 5,000-episode pool using vectors only. Every model used its own
 query wording. The decision rule was written down before the deciding run: a
 candidate counts as "no worse than harrier" when the 95% interval of its MRR
-difference starts above −0.03 and its recall@10 is within 0.03 of harrier's.
+difference starts above −0.03 and its recall@10 is no more than 0.03 below
+harrier's.
 
 | Model | MRR | Recall@10 | Against harrier (95% interval) | Rule |
 |---|---|---|---|---|
@@ -89,8 +90,8 @@ difference starts above −0.03 and its recall@10 is within 0.03 of harrier's.
 | Qwen3-VL-Embedding-2B | 0.448 | 0.592 | −0.052 (−0.100 to −0.004) | fails |
 | WeMM-Embedding-Omni-0.9B | 0.437 | 0.620 | −0.064 (−0.118 to −0.009) | fails |
 
-WeMM-5B against EmbeddingGemma 2 is +0.050 (+0.000 to +0.100): a real but
-modest lead.
+WeMM-5B against EmbeddingGemma 2 is +0.050 (+0.000 to +0.100): a modest
+lead at the edge of the noise.
 
 **Pictures.** 543 generated pictures, each with a record of who is in it,
 what they are doing and wearing, and where. The query is built from that
@@ -120,10 +121,16 @@ quantization.
 pool over HTTP, each episode cut at 8,000 characters, with no chunking and
 no database writes. A real re-embed of the graph runs slower: harrier's full
 rebuilds measured about 45–50 vectors a second. GPU memory is the server
-process's, read from `nvidia-smi` once the model had loaded, at the context
+process's GPU memory alone, read from `nvidia-smi` once the model had
+loaded, at the context
 each server was started with (`-c` in the files table): harrier at 32k,
 WeMM-5B at 16k, EmbeddingGemma 2 at 8k. A longer context reserves more
-memory, so the column compares the servers as run, not the models alone. Cold
+memory, so the column compares the servers as run, not the models alone.
+Every bench server also ran with an 8,192-token batch (`-ub`, 4,096 for
+WeMM), larger than mecha's own launcher uses. That is why harrier's 5.6 GiB
+here is above the 5.1 GiB of GPU memory measured for the production server
+in October (5.8 GiB with its process memory, as
+[Hardware](/docs/getting-started/hardware) lists it). Cold
 start is from launch until the server answers its health check: harrier
 3.1 s, EmbeddingGemma 2 3.1 s (2.0 s text only), WeMM-5B 8.4 s,
 Qwen3-VL-2B 5.3 s.
@@ -150,8 +157,9 @@ and nothing reports it.
 - **WeMM's 35B-A3B mixture of experts** is too large for a machine that also
   holds the chat model: 39 GB at Q8. Embedding a passage touches every
   expert, so loading experts from disk as they are needed saves no memory.
-- **jina-embeddings-v5-omni** was not run: its published image retrieval
-  scores were well behind the others.
+- **jina-embeddings-v5-omni** was not run. It is licensed CC BY-NC 4.0,
+  personal use only, and its published image retrieval scores were well
+  behind the others.
 - **WeMM-Embedding-Omni-3B** was not tested. Tencent's own text score puts it
   between the 0.9B and the 5B.
 
