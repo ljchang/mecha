@@ -1668,6 +1668,9 @@ mod tests {
             // And success examples: the owner's verified sessions, which a
             // machine's config.toml could turn on.
             ("success examples", opts.no_success_examples),
+            // And the in-run appraiser: a second request on the model under
+            // test, which a machine's config.toml could turn on.
+            ("in-run appraisal", opts.no_in_run_appraisal),
         ] {
             assert!(
                 on,
@@ -2000,11 +2003,12 @@ mod tests {
                 Lever::SuccessExamples,
                 Lever::SystemRead,
                 Lever::CodeTool,
-                Lever::CodeLibrary
+                Lever::CodeLibrary,
+                Lever::InRunAppraisal
             ],
             "messaging, step escalation, goal guidance, the brief's delivery, past \
              appraisals, success examples, system_read and code (their feature switches) \
-             ship off, and the code library with code"
+             ship off, the code library with code, and the in-run appraiser"
         );
     }
 

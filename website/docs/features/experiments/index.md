@@ -189,6 +189,7 @@ value.
 | `situation_brief` | The situation brief is recorded but not put into the run's first message. Ships off, so an arm measuring it names it in `levers_on`. |
 | `past_appraisals` | `goal_context` returns no past appraisal. Ships off, so an arm measuring it names it in `levers_on`; put the appraisals it should find in the environment directory's `appraisals/`. |
 | `success_examples` | `goal_context` returns no planning example drawn from a success you verified. Ships off, so an arm measuring it names it in `levers_on`. The successes come from the trial home's own outbox, task closures, workflows and questions, so a lifetime experiment grows them as its tasks close. |
+| `in_run_appraisal` | No appraiser is made for the run. Ships off, so an arm measuring it names it in `levers_on`; it then still needs a local model serving two or more slots. It changes nothing the model sees, so what an arm can measure is its cost in time. |
 | `approval_rules` | *Refused in a manifest.* Your `forbid` list stands. |
 
 Every lever except `approval_rules` corresponds to a `--no-…` flag on

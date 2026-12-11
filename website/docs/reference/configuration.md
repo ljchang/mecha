@@ -250,6 +250,7 @@ change the server's `-c` or `-np`, change `context_window` to match. See
 | `situation_brief` | bool | `false` | Put the recorded situation brief into the run's first message, as words. The brief is recorded either way. See [the situation brief](/docs/features/appraisal/reference#the-situation-brief). |
 | `past_appraisals` | bool | `false` | Let `goal_context` return up to three past appraisals of runs in the same situation toward the same goal, from runs that read no third-party content. Only when the model asks; nothing is added to the prompt. |
 | `success_examples` | bool | `false` | Let `goal_context` return, as a planning example, the order of tools a session called when you later verified its work (closed its task `done` and did not reopen it, closed its workflow, or answered its question and it finished). Only from sessions that read no third-party content, only in the same situation toward the same goal, and only when the model asks. Nothing is added to the prompt. See [what went right](/docs/features/appraisal/reference#planning-examples-from-what-went-right). |
+| `in_run_appraisal` | bool | `false` | Appraise a run while it runs (builds with memory only). At a few points of a `mecha run` or a typed web-chat turn — you say something more, a call is about to write or send, a result fails or comes back empty, the run ends — a separate pass with no tools is asked what the moment means for the run's goals and your charter, and the answer is stored in `~/.mecha/appraisals/in-run.jsonl`. Nothing is read back into the run. It runs only on a local model serving two or more slots, and never during a voice call; when it is on and cannot run, the run says why. Each appraisal is a second request on your model, so replies decode more slowly while one is in flight. |
 | `contrast_evidence` | bool | `false` | When `mecha reflect` turns a correction into a lesson, also show it the order of tools from a session you verified in the same situation (a task you closed `done` and did not reopen, a workflow you closed, a draft you sent unchanged, a question you answered). Only sessions that read no third-party content count. This changes only what the reflector sees, never a run's prompt. Ships off until it has been measured. See [what went right](/docs/features/appraisal/reference#corrections-beside-what-went-right). |
 
 `max_turns` bounds how many round trips a run makes, not how large they are.
@@ -530,7 +531,12 @@ setup` asks about it. `mecha features enable <id>` writes `true` in place; a
 # recall = false     # what your earlier chats and runs said, found when it bears on a chat
 # followups = false  # a conversation offers to check back later, or proposes a scheduled job; each waits in Review for you
 # github = false     # the GitHub board's collector: CI, new issues, use (`mecha github collect`)
+# image_learning = false # your verdicts on pictures, kept to make later ones better (requires image)
 ```
+
+`image_learning` requires `image` and defaults off. It keeps your verdicts on
+pictures, and the pictures themselves, in `~/.mecha/imagelearn/`; never from
+an incognito chat. Its settings are [`[image_learning]`](#image_learning).
 
 `github` defaults off. Its repository list is `~/.mecha/github/repos.toml`,
 never this file or a project's, so a cloned repository cannot add itself to
@@ -989,6 +995,23 @@ Global file only — a project layer's `[image]` is ignored with a warning.
 `image_generate` declares no capabilities at all: what comes back is a file name
 and a seed, and the prompt goes only to a server on this machine. That is why
 the address must be loopback — the declaration is only true while it is.
+
+## `[image_learning]`
+
+The owner's settings for what learns from verdicts on pictures. Global file
+only — a project layer's `[image_learning]` is ignored with a warning, so a
+cloned repository can never switch `promote` to `auto`. Settings that cannot
+hold (an agreement at or below chance, more uniform pairs than pairs) turn
+the feature's row off with the fix.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `promote` | `ask` or `auto` | `ask` | Whether a new reference picture for a character waits for you in Review (`ask`), or is accepted when it passes its checks (`auto`), with revert. A LoRA swap or a change to how prompts are compiled always waits for you. |
+| `taste_agreement` | number | `0.70` | How often the taste model must agree with your picks, on pairs drawn at random, before it may rank anything. Above 0.5 and at most 1.0. |
+| `taste_pairs` | integer | `50` | How many of those random pairs the agreement is read over, at least. |
+| `sheet_pairs` | integer | `8` | How many pairs a morning's contact sheet shows. |
+| `sheet_uniform` | integer | `2` | How many of those are drawn at random, to measure the taste model. At most `sheet_pairs`. |
+| `pin_budget_mb` | integer | `2048` | The disk the kept pictures may use, in MiB. At the budget a new picture is not kept, its verdict cannot be scored, and `mecha doctor` says so; nothing already kept is removed to make room. |
 
 ## `[video]`
 

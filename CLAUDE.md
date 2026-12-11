@@ -148,6 +148,8 @@ comfy.rs     the wire image and video generation speak to ComfyUI: loopback only
              uploads, a job taken back off; never starts a server
 camera.rs    where a picture's camera stood, read from the picture as three closed
              names by a quarantined pass, and where a said move takes it
+imagelearn.rs the owner's verdicts on pictures and the pictures' pinned bytes: only a
+             kept chat writes (`Kept`), the pins bounded and never evicted, forgotten by chat
 imagelib.rs  the character and style library, and the compiler a scene runs
              through: names in, portraits and verbatim descriptions out
 scene.rs     what a persona's picture shows now: the record a render lands, per chat and
@@ -197,6 +199,8 @@ attempts.rs  what the assistant tried in real use and what the owner made of
 appraisal.rs how a run went against what it was for: a signed error per
              channel, a valence summed from them, and a label derived from
              them and never self-reported by a model
+appraisal_run.rs the appraiser a run's starter may give it: told each decision
+             point, never waited on; a quarantined pass, the live taint, its own ledger
 clock.rs     what time it is, asked per turn: a trait object, so nothing can
              freeze a reading into a process that outlives the day
 cron.rs      five-field cron, resolved in an IANA zone (both DST directions)

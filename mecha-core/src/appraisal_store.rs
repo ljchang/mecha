@@ -15,6 +15,11 @@
 //! extended (R25, row 2a-2): a follow-up turn on the episode call's own
 //! conversation (`distill::Distiller::appraise`), run by `mecha distill`.
 //!
+//! (An appraisal made *during* a run is the one exception to the two rules
+//! below, each bounded where it is made: [`AppraisalStore::record_in_run`]
+//! keeps many a session in a ledger of its own, and
+//! [`SessionEvidence::live`] is handed the loop's live taint.)
+//!
 //! **One appraisal per session.** The write door reads the ledger under its
 //! lock and refuses a second record for a session already on it
 //! ([`Recorded::AlreadyOnRecord`]) — the distill ledger and the graph push
@@ -103,7 +108,11 @@ pub const QUOTE_MAX_CHARS: usize = 300;
 /// as `over_cap`. Every offered claim is grounded first.
 pub const MAX_CLAIMS: usize = 12;
 /// Goals one appraisal may judge.
-pub const MAX_JUDGMENTS: usize = 8;
+pub const MAX_JUDGMENTS: usize = 16;
+/// How many unchecked assumptions a record keeps, and how long each half
+/// (the state taken as true, the check that would settle it) may be.
+pub const MAX_ASSUMED: usize = 4;
+pub const ASSUMED_MAX_CHARS: usize = 300;
 pub const PREDICTION_MAX_CHARS: usize = 400;
 pub const HYPOTHESIS_MAX_CHARS: usize = 300;
 pub const MAX_HYPOTHESES: usize = 3;
@@ -259,18 +268,207 @@ fn de_expected_act<'de, D: serde::Deserializer<'de>>(
     })
 }
 
-/// Which way an outcome bore on a goal. Good or bad, nothing finer: a
-/// magnitude is a number, and a number is what R17 took out of the
-/// appraisal.
+/// Which way an outcome bore on a goal: for it, against it, or not at all.
+/// Nothing finer: a magnitude is a number, and a number is what R17 took
+/// out of the appraisal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Bearing {
     Good,
+    /// The outcome worked against the goal.
     Bad,
+    /// The appraiser looked and found the goal untouched — said, where
+    /// `Unknown` is not said. A build from before the word reads it as
+    /// `Unknown`.
+    Neutral,
     /// A word a newer build wrote, or a field the row lacks.
     #[default]
     #[serde(other)]
     Unknown,
+}
+
+impl Bearing {
+    /// A producer's word. `advances` and `obstructs` are the words the ask
+    /// uses beside `good` and `bad` (SITUATED-APPRAISAL-DESIGN §4): a model
+    /// asked whether an outcome was "bad" for a goal it was not serving
+    /// never said so, and is asked by the direction instead.
+    pub fn parse(word: &str) -> Bearing {
+        match word.trim().to_ascii_lowercase().as_str() {
+            "good" | "advances" => Bearing::Good,
+            "bad" | "obstructs" => Bearing::Bad,
+            "none" | "neutral" => Bearing::Neutral,
+            _ => Bearing::Unknown,
+        }
+    }
+}
+
+/// What the appraisal says to do next, from a closed set. A word, so a
+/// reader can count it and a harness line can carry it without carrying
+/// the appraiser's prose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Implication {
+    /// Carry on as planned.
+    Proceed,
+    /// Check something the run is taking as true before acting on it.
+    Verify,
+    /// The owner has to say.
+    Ask,
+    /// The approach no longer fits what happened.
+    Replan,
+    /// Keep the result as it stands; nothing further is called for.
+    Keep,
+    /// A word a newer build wrote.
+    #[serde(other)]
+    Unknown,
+}
+
+impl Implication {
+    pub const ALL: [Implication; 5] = [
+        Implication::Proceed,
+        Implication::Verify,
+        Implication::Ask,
+        Implication::Replan,
+        Implication::Keep,
+    ];
+
+    pub fn wire(self) -> &'static str {
+        match self {
+            Implication::Proceed => "proceed",
+            Implication::Verify => "verify",
+            Implication::Ask => "ask",
+            Implication::Replan => "replan",
+            Implication::Keep => "keep",
+            Implication::Unknown => "unknown",
+        }
+    }
+
+    /// A producer's word: one of [`Self::ALL`], or nothing. Never stored as
+    /// `unknown`, which is for a newer build's row.
+    pub fn parse(word: &str) -> Option<Implication> {
+        let word = word.trim().to_ascii_lowercase().replace([' ', '-'], "");
+        Self::ALL.into_iter().find(|i| i.wire() == word)
+    }
+}
+
+/// Where in a run an appraisal was made (SITUATED-APPRAISAL-DESIGN §5).
+/// Computable from the run's own trace, never chosen by a model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PointKind {
+    /// A tool result that was an error or empty.
+    ResultNotOk,
+    /// An owner turn after the conversation's first.
+    OwnerTurn,
+    /// Before a call that writes or sends.
+    BeforeWrite,
+    /// The end of the run.
+    EndOfRun,
+    /// A word a newer build wrote.
+    #[serde(other)]
+    Unknown,
+}
+
+/// The decision point a record made during a run was made at. Absent on a
+/// record made after the session ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DecisionPoint {
+    pub kind: PointKind,
+    /// How many model turns this run had finished when it was made, from
+    /// 0. The run's count, not the conversation's: a later run of the same
+    /// session starts again at 0, and `messages` is what places a record
+    /// in the conversation.
+    #[serde(default)]
+    pub turn: usize,
+    /// How many messages the conversation held. A `turn:<n>` pointer on
+    /// this record indexes that list as it stood, which is the transcript's
+    /// only until a compaction rewrites it.
+    #[serde(default)]
+    pub messages: usize,
+}
+
+/// What would settle the record's prediction, so a harness knows when it
+/// can be judged and from what.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExpectationKind {
+    /// The next result the run receives.
+    NextResult,
+    /// What the owner does with the output.
+    OwnerAct,
+    /// Nothing the harness records would settle it.
+    Uncheckable,
+    /// A word a newer build wrote.
+    #[serde(other)]
+    Unknown,
+}
+
+impl ExpectationKind {
+    pub const ALL: [ExpectationKind; 3] = [
+        ExpectationKind::NextResult,
+        ExpectationKind::OwnerAct,
+        ExpectationKind::Uncheckable,
+    ];
+
+    pub fn wire(self) -> &'static str {
+        match self {
+            ExpectationKind::NextResult => "next_result",
+            ExpectationKind::OwnerAct => "owner_act",
+            ExpectationKind::Uncheckable => "uncheckable",
+            ExpectationKind::Unknown => "unknown",
+        }
+    }
+
+    pub fn parse(word: &str) -> Option<ExpectationKind> {
+        let word = word.trim().to_ascii_lowercase().replace([' ', '-'], "_");
+        Self::ALL.into_iter().find(|k| k.wire() == word)
+    }
+}
+
+/// A closed word from the file, read leniently: a word this build cannot
+/// read is the type's `unknown`, and a value that is no string at all is
+/// absent — never a failed row.
+fn de_word<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(match v {
+        serde_json::Value::String(_) => serde_json::from_value(v).ok(),
+        _ => None,
+    })
+}
+
+/// A decision point this build can read as one, or nothing: a point of a
+/// shape a later build wrote costs the row its point and never the row.
+fn de_point<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<DecisionPoint>, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).ok())
+}
+
+/// Something the run treated as true without having checked, and the check
+/// that would settle it. The appraiser's reading, not a grounded claim: it
+/// names what is *missing* from the referents, so there is nothing for it
+/// to dereference into.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Assumption {
+    #[serde(default, deserialize_with = "de_text")]
+    pub state: String,
+    #[serde(
+        default,
+        skip_serializing_if = "String::is_empty",
+        deserialize_with = "de_text"
+    )]
+    pub check: String,
+}
+
+/// Text from the file, or nothing: a value that is no string is empty,
+/// never a failed row.
+fn de_text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(match serde_json::Value::deserialize(d)? {
+        serde_json::Value::String(s) => s,
+        _ => String::new(),
+    })
 }
 
 /// Good or bad for one goal the run bore on, and the claims that say so.
@@ -331,6 +529,16 @@ pub struct Draft {
     /// What to do differently, for the learner (row 2e) — clean records
     /// only reach it.
     pub lessons: Vec<String>,
+    /// What the run took as true without checking.
+    pub assumed: Vec<Assumption>,
+    /// What to do next, from the closed set.
+    pub implication: Option<Implication>,
+    /// What would settle `prediction`.
+    pub expectation_kind: Option<ExpectationKind>,
+    /// The goals the harness listed and asked a bearing for — set by the
+    /// producer, never by a model. The store counts the ones no judgment
+    /// names; it does not write a judgment the appraiser did not.
+    pub goals_asked: Vec<GoalRef>,
 }
 
 // ─── Provenance and the grounding packet ────────────────────────────────────
@@ -366,8 +574,9 @@ impl SessionEvidence {
     /// appended to are two snapshots: provenance from the first and
     /// referents from the second would stamp clean a record whose packet
     /// holds an untrusted result the first never covered (found on review
-    /// of #308). There is no constructor taking a caller's message list, for
-    /// the same reason there is none taking a caller's taint.
+    /// of #308). No constructor a command can reach takes a caller's message
+    /// list or a caller's taint; [`Self::live`] takes both from the loop,
+    /// in one call, and is private to the crate.
     pub fn read(path: &Path) -> Result<SessionEvidence> {
         Ok(SessionEvidence::read_with_transcript(path)?.1)
     }
@@ -437,6 +646,33 @@ impl SessionEvidence {
             packet: packet(ever, programs),
             ended_at: None,
             touched_tasks: touched_tasks(ever),
+        }
+    }
+
+    /// The evidence of a run in flight, for an appraisal made at a decision
+    /// point (SITUATED-APPRAISAL-DESIGN §5). The taint is the live
+    /// conversation's, handed in, because the recorded timeline has no
+    /// checkpoint yet for the turn in flight and would answer with the turn
+    /// before it: clean, when the result that is the decision point has
+    /// just made the conversation untrusted. Reachable only from the loop's
+    /// own appraiser, and its record goes to the in-run ledger
+    /// ([`AppraisalStore::record_in_run`]), never the nightly one.
+    #[cfg(feature = "memory-prototype")]
+    pub(crate) fn live(
+        session_id: &str,
+        messages: &[Message],
+        taint: Taint,
+        anchor: Option<GoalRef>,
+    ) -> SessionEvidence {
+        SessionEvidence {
+            session_id: session_id.to_string(),
+            taint: Some(taint),
+            origin: classify_origin(Some(taint)),
+            anchor,
+            situation: None,
+            packet: packet(messages, &[]),
+            ended_at: None,
+            touched_tasks: touched_tasks(messages),
         }
     }
 
@@ -612,14 +848,51 @@ pub struct TextAppraisal {
     pub goal_hypotheses: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lessons: Vec<String>,
+    /// What the run took as true without checking, and the check that would
+    /// settle each. Absent on a row from before the field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assumed: Vec<Assumption>,
+    /// What to do next. Absent when the appraiser named none of the set.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "de_word"
+    )]
+    pub implication: Option<Implication>,
+    /// What would settle `prediction`; absent with it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "de_word"
+    )]
+    pub expectation_kind: Option<ExpectationKind>,
+    /// How many goals the harness asked a bearing for: the denominator of
+    /// `goals_unjudged`. Zero on a row from before the field, where none
+    /// was asked for — so a rate is formed only over rows where it is not.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub goals_asked: usize,
+    /// Of those, the ones no kept judgment gives a direction for: a
+    /// judgment that names the goal with no bearing this build reads
+    /// answers nothing.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub goals_unjudged: usize,
+    /// The decision point a record made during a run was made at; absent
+    /// on the nightly record. One this build cannot read is absent.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "de_point"
+    )]
+    pub point: Option<DecisionPoint>,
     /// Judgments whose goal did not resolve against the stores that mint
     /// goal pointers (`distill::KnownPointers`) — or was no pointer at all —
     /// and so carry no goal. The judgment is kept; the reference is not.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub goals_unresolved: usize,
     /// A bound cut something: the interpretation, the prediction, a
-    /// hypothesis or lesson, the number of either, or a judgment's support
-    /// list (a repeated index). Claims are never cut — one over a bound is
+    /// hypothesis or lesson, the number of either, an assumption (either
+    /// half, their number, or a blank one), or a judgment's support list (a
+    /// repeated index). Claims are never cut — one over a bound is
     /// dropped and counted in `grounding`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub clipped: bool,
@@ -697,10 +970,50 @@ impl TextAppraisal {
         if draft.judgments.len() > MAX_JUDGMENTS {
             clipped = true;
         }
-        let mut goals_unresolved = draft.unreadable_goals;
-        let judgments = draft
-            .judgments
+        // Counted over every judgment written, before any is moved or cut:
+        // the reorder below puts an unresolved goal last, where the cap
+        // would otherwise take it uncounted (review of #977).
+        let goals_unresolved = draft.unreadable_goals
+            + draft
+                .judgments
+                .iter()
+                .filter(|j| j.goal.as_ref().is_some_and(|g| known.resolve(g).is_none()))
+                .count();
+        // The goals the harness asked about, as the stores hold them — cut
+        // at what a record keeps, whatever a producer passed, so the cap
+        // below can never turn an answer the appraiser wrote into a goal
+        // it did not judge.
+        let mut asked: Vec<GoalRef> = Vec::new();
+        for g in draft.goals_asked.iter().filter_map(|g| known.resolve(g)) {
+            if !asked.contains(&g) {
+                asked.push(g);
+            }
+        }
+        asked.truncate(MAX_JUDGMENTS);
+        // The first judgment of each asked goal that says a direction ahead
+        // of every other — the same judgment `goals_unjudged` counts — each
+        // group in the order written: the cap below then cuts a repeat or a
+        // goal nobody asked about before it cuts an answer, so an asked
+        // goal counted as unjudged is one the appraiser did not judge, and
+        // never one this door dropped (review of #977).
+        let mut answered: Vec<GoalRef> = Vec::new();
+        let (first, rest): (Vec<Judgment>, Vec<Judgment>) =
+            draft.judgments.into_iter().partition(|j| {
+                match j.goal.as_ref().and_then(|g| known.resolve(g)) {
+                    Some(g)
+                        if j.bearing != Bearing::Unknown
+                            && asked.contains(&g)
+                            && !answered.contains(&g) =>
+                    {
+                        answered.push(g);
+                        true
+                    }
+                    _ => false,
+                }
+            });
+        let judgments = first
             .into_iter()
+            .chain(rest)
             .take(MAX_JUDGMENTS)
             .map(|j| {
                 // A goal crosses into the record only if a store that mints
@@ -709,13 +1022,7 @@ impl TextAppraisal {
                 // applies before a pointer rides on an episode. The model
                 // writes the reference; a token is not a pointer until a
                 // store says so.
-                let goal = j.goal.and_then(|g| {
-                    let resolved = known.resolve(&g);
-                    if resolved.is_none() {
-                        goals_unresolved += 1;
-                    }
-                    resolved
-                });
+                let goal = j.goal.and_then(|g| known.resolve(&g));
                 // Support, deduplicated in the order written and capped at
                 // what can be kept: a repeated index is one claim, not
                 // several, and the cut is flagged like every other bound
@@ -734,7 +1041,36 @@ impl TextAppraisal {
                     because,
                 }
             })
+            .collect::<Vec<Judgment>>();
+        // Asked and not answered, counted and never filled in: a judgment
+        // the appraiser did not write is not `unknown`, it is absent.
+        // Judged is a direction said: a judgment that names the goal and
+        // no way it was borne on answers nothing, so a reply of sixteen
+        // unknowns is sixteen goals unjudged (review of #977).
+        let goals_unjudged = asked
+            .iter()
+            .filter(|g| {
+                !judgments
+                    .iter()
+                    .any(|j| j.goal.as_ref() == Some(*g) && j.bearing != Bearing::Unknown)
+            })
+            .count();
+        let assumed: Vec<Assumption> = draft
+            .assumed
+            .iter()
+            .filter_map(|a| {
+                Some(Assumption {
+                    state: bound(&a.state, ASSUMED_MAX_CHARS, &mut clipped)?,
+                    check: bound(&a.check, ASSUMED_MAX_CHARS, &mut clipped).unwrap_or_default(),
+                })
+            })
+            .take(MAX_ASSUMED)
             .collect();
+        // Over the count, or blank: either is a loss, and every loss is
+        // flagged, as `bound_list` does for the lists beside it.
+        if assumed.len() < draft.assumed.len() {
+            clipped = true;
+        }
 
         // A backfilled row predicts nothing, in prose as in the act word:
         // both would be postdiction (review of #388).
@@ -751,6 +1087,14 @@ impl TextAppraisal {
         );
         let lessons = bound_list(&draft.lessons, MAX_LESSONS, LESSON_MAX_CHARS, &mut clipped);
 
+        // The structural half is kept even when the prose prediction is
+        // empty: an expected act is a prediction on its own.
+        // A backfilled row predicts nothing, whatever a producer passed:
+        // the store enforces it, not only the producer.
+        let expected_act = draft
+            .expected_act
+            .filter(|a| *a != ExpectedAct::Unknown && !draft.backfilled);
+
         Some(TextAppraisal {
             id: format!("apr-{}", uuid::Uuid::new_v4()),
             at: Utc::now(),
@@ -764,18 +1108,29 @@ impl TextAppraisal {
             judgments,
             claims,
             grounding: admission.grounding,
+            // Nothing to settle is nothing to say how: with both halves of
+            // the prediction absent, the kind goes too. An owner act the
+            // harness did not ask about settles nothing either.
+            expectation_kind: draft.expectation_kind.filter(|k| {
+                *k != ExpectationKind::Unknown
+                    && (prediction.is_some() || expected_act.is_some())
+                    && !(draft.expected_act_withheld && *k == ExpectationKind::OwnerAct)
+            }),
             prediction,
-            // The structural half is kept even when the prose prediction is
-            // empty: an expected act is a prediction on its own.
-            // A backfilled row predicts nothing, whatever a producer passed:
-            // the store enforces it, not only the producer.
-            expected_act: draft
-                .expected_act
-                .filter(|a| *a != ExpectedAct::Unknown && !draft.backfilled),
+            expected_act,
             backfilled: draft.backfilled,
             expected_act_withheld: draft.expected_act_withheld,
             goal_hypotheses,
             lessons,
+            assumed,
+            // What to do next, said after the outcome was known, is a
+            // postdiction like the prediction a backfilled row may not keep.
+            implication: draft
+                .implication
+                .filter(|i| *i != Implication::Unknown && !draft.backfilled),
+            goals_asked: asked.len(),
+            goals_unjudged,
+            point: None,
             goals_unresolved,
             clipped,
             session_ended_at: evidence.ended_at,
@@ -1116,7 +1471,7 @@ pub(crate) fn test_row(
 // ─── The store ──────────────────────────────────────────────────────────────
 
 /// What [`AppraisalStore::record`] did.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Recorded {
     /// Appended. `clean` says which door will serve it; `grounding` what
     /// the write door dropped.
@@ -1124,6 +1479,10 @@ pub enum Recorded {
         id: String,
         clean: bool,
         grounding: Grounding,
+        /// The record as it was written, for a caller that keeps a copy:
+        /// read back through a door, a withdrawn session's would be
+        /// missing and the whole ledger re-read to find one row.
+        row: Box<TextAppraisal>,
     },
     /// The draft carried no interpretation. Nothing was written.
     Empty,
@@ -1188,6 +1547,12 @@ impl AppraisalStore {
         }
     }
 
+    /// Whether the owner has withdrawn `session_id`: its row stays in the
+    /// file and no owner's door returns it, so no copy of it is made.
+    pub fn is_withdrawn(&self, session_id: &str) -> Result<bool> {
+        Ok(self.withdrawn()?.contains(session_id))
+    }
+
     /// Open at the default location only if it already exists — a read path
     /// must not create the store it is about to report on.
     pub fn open_existing_default() -> Option<Self> {
@@ -1205,6 +1570,61 @@ impl AppraisalStore {
 
     fn ledger(&self) -> PathBuf {
         self.root.join("appraisals.jsonl")
+    }
+
+    /// Records made during a run, apart from the nightly ledger: a session
+    /// has many, and a row here must not make the nightly appraiser find
+    /// its session already on record.
+    fn in_run_ledger(&self) -> PathBuf {
+        self.root.join("in-run.jsonl")
+    }
+
+    /// The write door for an appraisal made at a decision point: grounded
+    /// and sealed exactly as [`Self::record`] does, stamped with the point,
+    /// and appended to the in-run ledger. No one-a-session rule. Read by
+    /// [`Self::in_run_for_owner`] and by nothing else.
+    #[cfg(feature = "memory-prototype")]
+    pub(crate) fn record_in_run(
+        &self,
+        evidence: &SessionEvidence,
+        draft: Draft,
+        model: &str,
+        known: &crate::distill::KnownPointers,
+        point: DecisionPoint,
+    ) -> Result<Recorded> {
+        let Some(mut record) = TextAppraisal::seal(evidence, draft, model, known) else {
+            return Ok(Recorded::Empty);
+        };
+        record.point = Some(point);
+        use std::io::Write;
+        let _lock = self.lock()?;
+        let path = self.in_run_ledger();
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .with_context(|| format!("opening {}", path.display()))?;
+        let mut line = serde_json::to_string(&record)?;
+        line.push('\n');
+        file.write_all(line.as_bytes())
+            .with_context(|| format!("writing {}", path.display()))?;
+        file.sync_data()
+            .with_context(|| format!("syncing {}", path.display()))?;
+        Ok(Recorded::Written {
+            clean: record.is_clean(),
+            id: record.id.clone(),
+            grounding: record.grounding.clone(),
+            row: Box::new(record),
+        })
+    }
+
+    /// Every record made during a run, oldest first, and how many lines
+    /// were skipped: **for the owner's surfaces only**, clean or not.
+    pub fn in_run_for_owner(&self) -> Result<(Vec<TextAppraisal>, usize)> {
+        let withdrawn = self.withdrawn()?;
+        let (mut rows, skipped) = Self::rows_of(&self.in_run_ledger())?;
+        rows.retain(|r| !withdrawn.contains(&r.session_id));
+        Ok((rows, skipped))
     }
 
     fn lock(&self) -> Result<StoreLock> {
@@ -1258,8 +1678,9 @@ impl AppraisalStore {
             .with_context(|| format!("syncing {}", path.display()))?;
         Ok(Recorded::Written {
             clean: record.is_clean(),
-            id: record.id,
-            grounding: record.grounding,
+            id: record.id.clone(),
+            grounding: record.grounding.clone(),
+            row: Box::new(record),
         })
     }
 
@@ -1323,8 +1744,11 @@ impl AppraisalStore {
     /// already appraised?" asks, so a withdrawn session is never appraised
     /// a second time.
     fn all_rows(&self) -> Result<(Vec<TextAppraisal>, usize)> {
-        let path = self.ledger();
-        let text = match std::fs::read_to_string(&path) {
+        Self::rows_of(&self.ledger())
+    }
+
+    fn rows_of(path: &Path) -> Result<(Vec<TextAppraisal>, usize)> {
+        let text = match std::fs::read_to_string(path) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((Vec::new(), 0)),
             Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
@@ -2866,6 +3290,232 @@ mod tests {
             unreadable_goals: 0,
             goal_hypotheses: vec!["The owner wants colleagues kept informed.".into()],
             lessons: vec!["Quote the date from the mail when passing it on.".into()],
+            assumed: Vec::new(),
+            implication: None,
+            expectation_kind: None,
+            goals_asked: Vec::new(),
+        }
+    }
+
+    /// The situated fields cross the write door bounded and read back: what
+    /// was assumed, the closed next-step word, what would settle the
+    /// prediction, and how many asked goals went unjudged.
+    #[test]
+    fn what_was_assumed_and_what_to_do_next_are_kept_bounded() {
+        let root = temp_root("situated");
+        let path = session(&root.join("sessions"), clean_taint());
+        let evidence = SessionEvidence::read(&path).unwrap();
+        let store = AppraisalStore::open(root.join("appraisals")).unwrap();
+        let mut assumed: Vec<Assumption> = (0..MAX_ASSUMED + 2)
+            .map(|n| Assumption {
+                state: format!("  the review is still on day {n}  "),
+                check: "read the calendar entry".into(),
+            })
+            .collect();
+        // An assumption with no state is nothing; one with no check is kept.
+        assumed[0].state = "   ".into();
+        assumed[1].check = String::new();
+        let d = Draft {
+            assumed,
+            implication: Some(Implication::Verify),
+            expectation_kind: Some(ExpectationKind::OwnerAct),
+            // Asked twice about the task it judged, and once about a goal
+            // no store holds: neither is a goal left unjudged.
+            goals_asked: vec![
+                GoalRef::Task("t-budget".into()),
+                GoalRef::Task("t-budget".into()),
+                GoalRef::Task("t-nowhere".into()),
+            ],
+            ..draft()
+        };
+        store.record(&evidence, d, "m", &known()).unwrap();
+        let (rows, _) = store.for_owner().unwrap();
+        let got = &rows[0];
+        assert_eq!(got.assumed.len(), MAX_ASSUMED);
+        assert_eq!(got.assumed[0].state, "the review is still on day 1");
+        assert_eq!(got.assumed[0].check, "");
+        assert_eq!(got.assumed[1].check, "read the calendar entry");
+        assert!(got.clipped, "more assumptions than are kept is a cut");
+        assert_eq!(got.implication, Some(Implication::Verify));
+        assert_eq!(got.expectation_kind, Some(ExpectationKind::OwnerAct));
+        assert_eq!((got.goals_asked, got.goals_unjudged), (1, 0));
+
+        // A blank assumption alone is a loss and is flagged, with nothing
+        // over the count to flag it instead.
+        let path = session(&root.join("sessions"), clean_taint());
+        let evidence = SessionEvidence::read(&path).unwrap();
+        let d = Draft {
+            assumed: vec![
+                Assumption {
+                    state: "  ".into(),
+                    check: "read the calendar entry".into(),
+                },
+                Assumption {
+                    state: "the review is on Tuesday".into(),
+                    check: String::new(),
+                },
+            ],
+            // Withheld: the harness asked for no owner act, so one cannot
+            // be what settles the prediction.
+            expected_act_withheld: true,
+            expectation_kind: Some(ExpectationKind::OwnerAct),
+            ..draft()
+        };
+        store.record(&evidence, d, "m", &known()).unwrap();
+        let (rows, _) = store.for_owner().unwrap();
+        let got = rows.iter().find(|r| r.assumed.len() == 1).unwrap();
+        assert!(got.clipped, "a blank assumption dropped is a loss");
+        assert_eq!(got.expectation_kind, None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The cap cuts a repeat or an unasked goal before it cuts an answer:
+    /// with more judgments than a record keeps, every asked goal the
+    /// appraiser judged is kept, so none is counted as unjudged. Fails on a
+    /// cut in written order, which drops the last asked goal.
+    #[test]
+    fn a_stray_judgment_never_costs_an_asked_goal_its_answer() {
+        let root = temp_root("stray");
+        let path = session(&root.join("sessions"), clean_taint());
+        let evidence = SessionEvidence::read(&path).unwrap();
+        let store = AppraisalStore::open(root.join("appraisals")).unwrap();
+        let ids: Vec<String> = (0..MAX_JUDGMENTS).map(|n| format!("t-{n}")).collect();
+        let known = crate::distill::KnownPointers::from_board(&json!({
+            "items": ids.iter().map(|id| json!({"id": id})).collect::<Vec<_>>()
+        }));
+        let judged = |id: &str| Judgment {
+            goal: Some(GoalRef::Task(id.into())),
+            bearing: Bearing::Neutral,
+            because: vec![],
+        };
+        // The first goal judged twice — with no direction, then with one —
+        // then every other asked goal: the one that says a direction is
+        // the one kept.
+        let mut judgments = vec![judged("t-0"), judged("t-0")];
+        judgments[0].bearing = Bearing::Unknown;
+        judgments.extend(ids[1..].iter().map(|id| judged(id)));
+        let d = Draft {
+            judgments,
+            goals_asked: ids.iter().map(|id| GoalRef::Task(id.clone())).collect(),
+            ..draft()
+        };
+        store.record(&evidence, d, "m", &known).unwrap();
+        let (rows, _) = store.for_owner().unwrap();
+        assert_eq!(rows[0].judgments.len(), MAX_JUDGMENTS);
+        assert_eq!(
+            (rows[0].goals_asked, rows[0].goals_unjudged),
+            (MAX_JUDGMENTS, 0)
+        );
+        assert!(rows[0].clipped, "the repeat was cut, and the cut is said");
+
+        // More asked than a record keeps, every one judged — and three
+        // answered with no direction: the door's own cut is not the
+        // appraiser's miss, and an unknown is no answer.
+        let path = session(&root.join("sessions"), clean_taint());
+        let evidence = SessionEvidence::read(&path).unwrap();
+        let more: Vec<String> = (0..MAX_JUDGMENTS + 3).map(|n| format!("m-{n}")).collect();
+        let known = crate::distill::KnownPointers::from_board(&json!({
+            "items": more.iter().map(|id| json!({"id": id})).collect::<Vec<_>>()
+        }));
+        let mut judgments: Vec<Judgment> = more.iter().map(|id| judged(id)).collect();
+        for j in judgments.iter_mut().take(3) {
+            j.bearing = Bearing::Unknown;
+        }
+        // And a goal no store holds, written last: past the cap, and still
+        // counted as unresolved.
+        judgments.push(judged("m-invented"));
+        let d = Draft {
+            judgments,
+            goals_asked: more.iter().map(|id| GoalRef::Task(id.clone())).collect(),
+            // No prediction in either half: no word for what settles one.
+            prediction: None,
+            expected_act: None,
+            expectation_kind: Some(ExpectationKind::NextResult),
+            ..draft()
+        };
+        store.record(&evidence, d, "m", &known).unwrap();
+        let (rows, _) = store.for_owner().unwrap();
+        let got = rows
+            .iter()
+            .find(|r| r.judgments[0].goal == Some(GoalRef::Task("m-3".into())))
+            .unwrap();
+        assert_eq!((got.goals_asked, got.goals_unjudged), (MAX_JUDGMENTS, 3));
+        assert_eq!(got.goals_unresolved, 1);
+        assert_eq!(got.expectation_kind, None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A goal the harness asked about and no judgment names is counted, and
+    /// no judgment is written for it; a backfilled row keeps no prediction,
+    /// so it keeps no word for what would settle one.
+    #[test]
+    fn an_asked_goal_with_no_judgment_is_counted_and_never_filled_in() {
+        let root = temp_root("unjudged");
+        let path = session(&root.join("sessions"), clean_taint());
+        let evidence = SessionEvidence::read(&path).unwrap();
+        let store = AppraisalStore::open(root.join("appraisals")).unwrap();
+        let known = crate::distill::KnownPointers::from_board(
+            &json!({"items": [{"id": "t-budget"}, {"id": "t-other"}]}),
+        );
+        let d = Draft {
+            goals_asked: vec![
+                GoalRef::Task("t-budget".into()),
+                GoalRef::Task("t-other".into()),
+            ],
+            expectation_kind: Some(ExpectationKind::NextResult),
+            implication: Some(Implication::Replan),
+            backfilled: true,
+            ..draft()
+        };
+        store.record(&evidence, d, "m", &known).unwrap();
+        let (rows, _) = store.for_owner().unwrap();
+        assert_eq!((rows[0].goals_asked, rows[0].goals_unjudged), (2, 1));
+        assert_eq!(rows[0].judgments.len(), 1, "nothing is written for it");
+        assert_eq!(
+            (rows[0].expectation_kind, rows[0].implication),
+            (None, None),
+            "said after the outcome was known"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The new words are a wire format: a word from a later build is
+    /// `unknown`, a value that is no word is absent, a row from before the
+    /// fields loads with none of them — and no case fails the row.
+    #[test]
+    fn the_situated_words_load_leniently_from_any_build() {
+        let row = |extra: &str| -> TextAppraisal {
+            serde_json::from_str(&format!(
+                r#"{{"id":"apr-1","at":"2026-12-10T00:00:00Z","interpretation":"i"{extra}}}"#
+            ))
+            .unwrap()
+        };
+        let old = row("");
+        assert!(old.assumed.is_empty());
+        assert_eq!((old.implication, old.expectation_kind), (None, None));
+        assert_eq!((old.goals_asked, old.goals_unjudged), (0, 0));
+        let later = row(
+            r#","implication":"escalate","expectation_kind":"by_weather","assumed":[{"state":"s"}],"judgments":[{"bearing":"neutral"}]"#,
+        );
+        assert_eq!(later.implication, Some(Implication::Unknown));
+        assert_eq!(later.expectation_kind, Some(ExpectationKind::Unknown));
+        assert_eq!(later.assumed[0].check, "");
+        assert_eq!(later.judgments[0].bearing, Bearing::Neutral);
+        let junk = row(r#","implication":7,"expectation_kind":["x"],"assumed":[{"state":7}]"#);
+        assert_eq!((junk.implication, junk.expectation_kind), (None, None));
+        assert_eq!(junk.assumed[0].state, "");
+        // An unknown word a producer passes is never stored as `unknown`.
+        assert_eq!(Implication::parse("escalate"), None);
+        assert_eq!(Implication::parse("Re-plan"), Some(Implication::Replan));
+        assert_eq!(
+            ExpectationKind::parse("Owner Act"),
+            Some(ExpectationKind::OwnerAct)
+        );
+        for i in Implication::ALL {
+            assert_eq!(serde_json::to_value(i).unwrap(), json!(i.wire()));
+        }
+        for k in ExpectationKind::ALL {
+            assert_eq!(serde_json::to_value(k).unwrap(), json!(k.wire()));
         }
     }
 
@@ -2888,6 +3538,7 @@ mod tests {
             id,
             clean,
             grounding,
+            ..
         } = store
             .record(&evidence, draft(), "local-model", &known())
             .unwrap()

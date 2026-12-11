@@ -368,6 +368,18 @@ pub fn forget(roots: &Roots, id: &str, graph: &dyn GraphRedactor) -> Result<Repo
         }
     }
     report.attempt("scene", scene.map(|f| f.removed).map_err(Into::into));
+    // The owner's verdicts on the chat's pictures (IMAGE-LEARNING-DESIGN.md
+    // §5), and every pinned picture no other chat's verdict still names.
+    // Under the store's own writer lock, which every verdict takes.
+    match crate::imagelearn::Store::in_home(&roots.home)
+        .forget(crate::imagelearn::Chat::Assistant(id))
+    {
+        Ok(f) => {
+            report.count("image verdicts", f.lines);
+            report.count("image verdict pictures", f.pins);
+        }
+        Err(e) => report.errors.push(format!("image verdicts: {e:#}")),
+    }
     // The graph before the learning store: whether the session was distilled
     // is read from the ledger the learning purge is about to empty, and a
     // graph that failed this time must still be owed the episode next time.
@@ -417,7 +429,12 @@ pub fn forget(roots: &Roots, id: &str, graph: &dyn GraphRedactor) -> Result<Repo
         "appraisals",
         with_lock(&roots.appraisals, || {
             let mut n = 0;
-            for file in ["appraisals.jsonl", "scores.jsonl", "counterfactuals.jsonl"] {
+            for file in [
+                "appraisals.jsonl",
+                "in-run.jsonl",
+                "scores.jsonl",
+                "counterfactuals.jsonl",
+            ] {
                 n += filter_jsonl(&roots.appraisals.join(file), |v| {
                     field_is(v, "session_id", id)
                 })?;
@@ -1225,6 +1242,8 @@ fn still_naming(roots: &Roots, id: &str) -> (Vec<PathBuf>, Vec<PathBuf>) {
     .chain([
         roots.home.join("slack").join("threads"),
         roots.regression_pins.clone(),
+        // The record only: its pins are pictures, named by their bytes.
+        crate::imagelearn::dir_in(&roots.home).join(crate::imagelearn::EVENTS),
         // Named, not purged: a Slack remote attach record keeps the session
         // and its workspace past detach, and a crashed task run leaves its
         // marker (`runmarker`).

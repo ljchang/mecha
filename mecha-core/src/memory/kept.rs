@@ -10,7 +10,8 @@
 //!   [`Memory::search_reporting`] returns the newest records of every kind
 //!   up to a limit, so a reader that wants one kind is refused once the
 //!   store as a whole outgrows the limit, by records it never wanted.
-//! - **Connectors general recall never serves** ([`HIDDEN_FROM_RECALL`]).
+//! - **Connectors general recall never serves** ([`HIDDEN_FROM_RECALL`],
+//!   [`HIDDEN_APPRAISALS`]).
 //!   What is read back from memory is handed to a run as recalled evidence;
 //!   a record that must reach a run only through its own reader and that
 //!   reader's gate is left out of search and recall by its connector.
@@ -22,10 +23,18 @@ use rusqlite::{params, TransactionBehavior};
 /// and of recall, and read only by [`Memory::kept`].
 pub const HIDDEN_FROM_RECALL: &str = "host-library-";
 
+/// The second such prefix, for session appraisals: a tainted appraisal is
+/// prose about content that may carry an injection, and recall would hand
+/// it to any run that searched for its words.
+pub const HIDDEN_APPRAISALS: &str = "host-appraisal-";
+
 /// The SQL test for a revision row `r` whose payload recall may see: true
-/// for every record that is not evidence, which has no connector.
+/// for every record that is not evidence, which has no connector. The two
+/// literals are [`HIDDEN_FROM_RECALL`] and [`HIDDEN_APPRAISALS`], with
+/// their lengths (`the_recall_filter_names_the_hidden_prefixes`).
 pub(super) const VISIBLE_TO_RECALL: &str =
-    "coalesce(substr(json_extract(r.payload,'$.data.source.connector'),1,13),'')<>'host-library-'";
+    "(coalesce(substr(json_extract(r.payload,'$.data.source.connector'),1,13),'')<>'host-library-' \
+     AND coalesce(substr(json_extract(r.payload,'$.data.source.connector'),1,15),'')<>'host-appraisal-')";
 
 /// One connector's records, oldest first.
 #[derive(Debug, Clone)]

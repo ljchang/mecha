@@ -292,7 +292,9 @@ fn ground_reply(
             bearing: match judgment.bearing {
                 Bearing::Good => InterpretationBearing::Good,
                 Bearing::Bad => InterpretationBearing::Bad,
-                Bearing::Unknown => InterpretationBearing::Unknown,
+                // The store's record has no word for "looked, untouched"
+                // yet; it is kept as not known, never as a direction.
+                Bearing::Neutral | Bearing::Unknown => InterpretationBearing::Unknown,
             },
             because,
         });

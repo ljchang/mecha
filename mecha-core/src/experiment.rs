@@ -2304,6 +2304,7 @@ fn config_switch(lever: Lever) -> Option<fn(&mut crate::config::Config, bool)> {
         Lever::SituationBrief => Some(|c, on| c.agent.situation_brief = on),
         Lever::PastAppraisals => Some(|c, on| c.agent.past_appraisals = on),
         Lever::SuccessExamples => Some(|c, on| c.agent.success_examples = on),
+        Lever::InRunAppraisal => Some(|c, on| c.agent.in_run_appraisal = on),
         Lever::Messages => Some(|c, on| c.messages.enabled = Some(on)),
         Lever::Mcp
         | Lever::LearnedRules
@@ -3741,6 +3742,7 @@ pub fn child_invocation(
             Lever::SituationBrief => config.agent.situation_brief = false,
             Lever::PastAppraisals => config.agent.past_appraisals = false,
             Lever::SuccessExamples => config.agent.success_examples = false,
+            Lever::InRunAppraisal => config.agent.in_run_appraisal = false,
             Lever::Messages => {
                 config.messages.enabled = Some(false);
                 flags.push("--no-messages".into());
@@ -5030,6 +5032,7 @@ rationale = "no notice, fewer turns"
         real.agent.situation_brief = false;
         real.agent.past_appraisals = false;
         real.agent.success_examples = false;
+        real.agent.in_run_appraisal = false;
         real.messages.enabled = Some(false);
         let names = [
             "step_escalation",
@@ -5042,6 +5045,7 @@ rationale = "no notice, fewer turns"
             "situation_brief",
             "past_appraisals",
             "success_examples",
+            "in_run_appraisal",
             "messages",
         ];
         let arm = Arm {
@@ -5060,6 +5064,7 @@ rationale = "no notice, fewer turns"
         assert!(c.agent.situation_brief);
         assert!(c.agent.past_appraisals);
         assert!(c.agent.success_examples);
+        assert!(c.agent.in_run_appraisal);
         assert_eq!(c.messages.enabled, Some(true));
 
         // Unnamed switches still inherit the operator's value.
