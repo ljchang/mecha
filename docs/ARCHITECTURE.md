@@ -12045,10 +12045,16 @@ typed turn of the web chat make one, behind `Lever::InRunAppraisal`
   its decision point) and the backfill.
 - **And a copy in the memory store, one a record.** Where the home has a
   store the appraiser keeps each record there too
-  (`SessionMemory::retain_appraisal`), under `<session>:appraisal:<id>`,
-  so two points are two records, neither replaces the session's
-  `<session>:appraisal`, and forgetting the session takes them all. A
-  withdrawn session's is not copied. A copy that fails is counted
+  (`SessionMemory::retain_in_run_appraisal`), under
+  `<session>:appraisal:<id>`, so two points are two records, neither
+  replaces the session's `<session>:appraisal`, and forgetting the session
+  takes them all. A forget suppresses only the sources it found, and a
+  later record has a key it never saw, so a session's in-run records stand
+  behind one marker with a fixed key, written first: a forgotten marker
+  cannot be written back, and refuses every record after it. Which kind a
+  record is, is said by the ledger it came from, never read off its
+  `point`. A withdrawn session's is not copied. A store that is there and
+  cannot be opened counts every record as not copied. A copy that fails is counted
   (`Counts::not_copied`) and never fails the ledger's write;
   `appraisals-backfill` writes both ledgers across.
 - **A subagent has none.** Its points are its parent's turn.

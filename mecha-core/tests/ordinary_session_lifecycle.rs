@@ -1886,15 +1886,23 @@ fn an_appraisal_is_kept_in_the_store_and_follows_its_sessions_forget() {
         during("apr-w", "before_write"),
         during("apr-e", "end_of_run"),
     );
-    mem.retain_appraisal(&write).unwrap();
-    mem.retain_appraisal(&end).unwrap();
-    mem.retain_appraisal(&end).unwrap();
+    mem.retain_in_run_appraisal(&write).unwrap();
+    mem.retain_in_run_appraisal(&end).unwrap();
+    mem.retain_in_run_appraisal(&end).unwrap();
+    // A point this build could not read is still an in-run record: the
+    // caller says which ledger it came from.
+    let mut unread_point = during("apr-u", "end_of_run");
+    unread_point.point = None;
+    mem.retain_in_run_appraisal(&unread_point).unwrap();
     assert!(
-        mem.retain_appraisal(&during(" ", "end_of_run")).is_err(),
+        mem.retain_in_run_appraisal(&during(" ", "end_of_run"))
+            .is_err(),
         "an in-run record with no id has no key"
     );
     let kept = mem.appraisals_kept().unwrap();
-    assert_eq!(kept.appraisals.len(), 4);
+    // The session's own, the other session's, and three made during;
+    // the marker the three stand behind is not one of them.
+    assert_eq!((kept.appraisals.len(), kept.unreadable), (5, 0));
     assert_eq!(
         kept.appraisals.iter().filter(|a| a.point.is_some()).count(),
         2
@@ -1905,12 +1913,23 @@ fn an_appraisal_is_kept_in_the_store_and_follows_its_sessions_forget() {
     drop(mem);
     // Forgetting the session takes its in-run records with it.
     let recovery = SessionMemory::open_for_recovery(&f.request).unwrap();
-    assert_eq!(recovery.forget_session("first").unwrap().records, 3);
+    assert_eq!(recovery.forget_session("first").unwrap().records, 5);
     let kept = recovery.appraisals_kept().unwrap();
-    assert_eq!(kept.appraisals, vec![tainted]);
+    assert_eq!(kept.appraisals, vec![tainted.clone()]);
     assert!(
-        recovery.retain_appraisal(&write).is_err(),
+        recovery.retain_in_run_appraisal(&write).is_err(),
         "a forgotten session's in-run record stays gone"
+    );
+    // And one the forget never saw: a new id for the forgotten session.
+    assert!(
+        recovery
+            .retain_in_run_appraisal(&during("apr-later", "end_of_run"))
+            .is_err(),
+        "a new in-run record of a forgotten session is not kept"
+    );
+    assert_eq!(
+        recovery.appraisals_kept().unwrap().appraisals,
+        vec![tainted]
     );
     assert!(
         recovery.retain_appraisal(&revised).is_err(),

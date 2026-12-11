@@ -165,6 +165,9 @@ pub struct InRunAppraiser {
     served: Option<Arc<Served>>,
     /// The home's memory store, where each record is also kept (ruling 1).
     memory: Option<Arc<crate::memory_session::SessionMemory>>,
+    /// The home has a store and it could not be opened: every record then
+    /// counts as not copied, so "no copy" is never read as "nothing owed".
+    no_store: bool,
     counts: Arc<Mutex<Counts>>,
     in_flight: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
@@ -267,6 +270,8 @@ impl InRunAppraiser {
                     "in-run appraisal: the memory store could not be opened ({e:#}); \
                      records go to the ledger alone"
                 );
+                let mut appraiser = appraiser;
+                appraiser.no_store = true;
                 appraiser
             }
         })
@@ -316,6 +321,7 @@ impl InRunAppraiser {
             known,
             served: None,
             memory: None,
+            no_store: false,
             counts: Arc::default(),
             in_flight: Mutex::new(None),
         })
@@ -389,6 +395,7 @@ impl InRunAppraiser {
             self.served.clone(),
             self.memory.clone(),
         );
+        let no_store = self.no_store;
         let (model, asked) = (
             self.model.clone(),
             self.goals
@@ -449,10 +456,13 @@ impl InRunAppraiser {
             // locked: the loop takes that lock at every point, and a store
             // write can wait on the disk or on another writer.
             let copied = match (&outcome, &memory) {
+                (Ok(Recorded::Written { .. }), _) if no_store => {
+                    Err(anyhow::anyhow!("the memory store could not be opened"))
+                }
                 (Ok(Recorded::Written { row, .. }), Some(memory)) => {
                     match store.is_withdrawn(&row.session_id) {
                         Ok(true) => Ok(()),
-                        Ok(false) => memory.retain_appraisal(row),
+                        Ok(false) => memory.retain_in_run_appraisal(row),
                         Err(e) => Err(e),
                     }
                 }

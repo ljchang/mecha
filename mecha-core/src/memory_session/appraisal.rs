@@ -25,6 +25,10 @@ use crate::appraisal_store::TextAppraisal;
 use crate::memory::{Capture, SourceKey, HIDDEN_APPRAISALS};
 use anyhow::{ensure, Result};
 
+/// The last part of the source id of a session's in-run marker
+/// ([`SessionMemory::retain_in_run_appraisal`]). A wire format.
+const IN_RUN_MARKER: &str = "in-run";
+
 /// The connector, a wire format: a store written under it is read under it.
 fn connector() -> String {
     format!("{HIDDEN_APPRAISALS}v1")
@@ -57,33 +61,63 @@ pub struct KeptAppraisals {
 }
 
 impl SessionMemory {
-    /// Keep a sealed appraisal: one a session for the record made after it
-    /// ended, and one for each made while it ran (a record that carries its
-    /// decision point), keyed by that record's own id. Kept again unchanged,
-    /// it is the same record; kept changed, it gains a revision. Refused for
-    /// a record with no session, and for a session that was forgotten:
-    /// every source id begins with the session's, which is what a forget
-    /// selects on.
+    /// Keep the appraisal made after a session ended, one a session. Kept
+    /// again unchanged, it is the same record; kept changed, it gains a
+    /// revision. Refused for a record with no session, and for a session
+    /// that was forgotten: the source id begins with the session's, which
+    /// is what a forget selects on, and a forgotten source is not written
+    /// back.
     pub fn retain_appraisal(&self, appraisal: &TextAppraisal) -> Result<()> {
         let session = appraisal.session_id.trim();
         ensure!(
             !session.is_empty(),
             "an appraisal with no session is not kept"
         );
+        self.keep(
+            format!("{session}:appraisal"),
+            serde_json::to_string(appraisal)?,
+        )
+    }
+
+    /// Keep an appraisal made while a session ran: one a record, under the
+    /// record's own id, beside the session's. Which kind a record is, is
+    /// the caller's to say from the ledger it came from, never read off the
+    /// record (a `point` this build cannot read loads as none).
+    ///
+    /// **A forgotten session's stay gone, new ids included.** A forget
+    /// suppresses the sources it found, and a record made later has a key
+    /// it never saw. So each session's in-run records stand behind one
+    /// marker with a fixed key, written first: forgetting the session takes
+    /// the marker with the rest, and a marker that cannot be written back
+    /// refuses every record after it.
+    pub fn retain_in_run_appraisal(&self, appraisal: &TextAppraisal) -> Result<()> {
+        let (session, id) = (appraisal.session_id.trim(), appraisal.id.trim());
         ensure!(
-            appraisal.point.is_none() || !appraisal.id.trim().is_empty(),
+            !session.is_empty(),
+            "an appraisal with no session is not kept"
+        );
+        ensure!(
+            !id.is_empty() && id != IN_RUN_MARKER,
             "an appraisal made during a run is kept under its id, and this one has none"
         );
+        self.keep(
+            format!("{session}:appraisal:{IN_RUN_MARKER}"),
+            serde_json::json!({ "in_run_records_of": session }).to_string(),
+        )?;
+        self.keep(
+            format!("{session}:appraisal:{id}"),
+            serde_json::to_string(appraisal)?,
+        )
+    }
+
+    fn keep(&self, id: String, text: String) -> Result<()> {
         self.memory()?.capture(Capture {
             source: SourceKey {
                 connector: connector(),
                 account: self.request.account.clone(),
-                id: match appraisal.point {
-                    None => format!("{session}:appraisal"),
-                    Some(_) => format!("{session}:appraisal:{}", appraisal.id.trim()),
-                },
+                id,
             },
-            text: serde_json::to_string(appraisal)?,
+            text,
             occurred_at: None,
             scopes: self.request.scopes.clone(),
             transcript: None,
@@ -100,6 +134,14 @@ impl SessionMemory {
             ..KeptAppraisals::default()
         };
         for (_, capture) in records.records {
+            // A session's in-run marker is not an appraisal.
+            if capture
+                .source
+                .id
+                .ends_with(&format!(":appraisal:{IN_RUN_MARKER}"))
+            {
+                continue;
+            }
             match serde_json::from_str(&capture.text) {
                 Ok(appraisal) => kept.appraisals.push(appraisal),
                 Err(_) => kept.unreadable += 1,

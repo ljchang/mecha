@@ -208,33 +208,40 @@ pub async fn execute(args: Args) -> Result<()> {
             // A read: a home that never appraised anything gains no directory.
             // Both ledgers: the record made after each session, and the
             // ones made while it ran.
-            let (mut rows, mut skipped, mut in_run_in_file) = (Vec::new(), 0, 0);
+            let (mut rows, mut skipped, mut in_run) = (Vec::new(), 0, Vec::new());
             if let Some(store) =
                 mecha_core::appraisal_store::AppraisalStore::open_existing_default()
             {
                 (rows, skipped) = store.for_owner()?;
-                let (in_run, unread) = store.in_run_for_owner()?;
-                in_run_in_file = in_run.len();
+                let unread;
+                (in_run, unread) = store.in_run_for_owner()?;
                 skipped += unread;
-                rows.extend(in_run);
             }
-            let in_file = rows.len() - in_run_in_file;
+            let (in_file, in_run_in_file) = (rows.len(), in_run.len());
             let before = memory.appraisals_kept()?.appraisals.len();
             let mut refused = Vec::new();
             // A row that names no session cannot be kept (its source id is
             // what a forget selects on) and never will be: counted, and not
             // a failure, or one such row fails every run for good.
             let mut no_session = 0usize;
-            for row in &rows {
+            // Which ledger a row came from decides how it is kept.
+            for (row, during) in rows
+                .iter()
+                .map(|r| (r, false))
+                .chain(in_run.iter().map(|r| (r, true)))
+            {
                 // An in-run row is kept under its own id; one without has
                 // no key, for good, and is counted the same way.
-                if row.session_id.trim().is_empty()
-                    || (row.point.is_some() && row.id.trim().is_empty())
-                {
+                if row.session_id.trim().is_empty() || (during && row.id.trim().is_empty()) {
                     no_session += 1;
                     continue;
                 }
-                if let Err(e) = memory.retain_appraisal(row) {
+                let kept = if during {
+                    memory.retain_in_run_appraisal(row)
+                } else {
+                    memory.retain_appraisal(row)
+                };
+                if let Err(e) = kept {
                     refused.push(
                         serde_json::json!({"session": row.session_id, "why": format!("{e:#}")}),
                     );
