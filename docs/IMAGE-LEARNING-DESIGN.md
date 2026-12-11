@@ -1,8 +1,9 @@
 # Pictures that learn from the owner
 
-**Status: proposal, 2026-12-10. Nothing is built.** The owner ruled IL1–IL8,
-IL10 and IL11 on 2026-12-10, and IL9 in part (on demand; the model is
-recommended, not yet chosen). IL12–IL14 are open (§10).
+**Status: proposal, 2026-12-10; rulings through 2026-12-11. Nothing is
+built.** The owner ruled IL1–IL8,
+IL10 and IL11 on 2026-12-10, and IL9 in two parts (on demand, 2026-12-10;
+the model, EmbeddingGemma 2, 2026-12-11). IL12–IL14 are open (§10).
 
 This document designs how mecha's pictures get better from use. Today they
 get better only when the owner notices a failure, a session studies it,
@@ -508,10 +509,13 @@ Each step is useful on its own, and each has a gate before the next.
    unreadable store. The subsystem enters
    the feature registry as its own feature, off by default (`ARCHITECTURE.md`
    §Features → *Adding a feature*): it adds web cards on two surfaces, a
-   store, a nightly job and, from step 4, an encoder sidecar whose cost
-   `features --probe` must report. The owner settings §10 rules (the
-   `ask`/`auto` switch, the taste bar, the sheet's size and uniform share,
-   the pin budget, the quiet window, candidates in the owner's path) live
+   store, a nightly job and, from step 4, the :8081 embedder with its
+   vision projector loaded (IL9). The probe has no per-feature increment
+   on a shared model (`recommend.rs` is one slot per model), so the
+   feature joins the embeddings slot's `needed_by` and that slot's row is
+   re-measured with the projector loaded. The owner settings §10 rules
+   (the `ask`/`auto` switch, the taste bar, the sheet's size and uniform
+   share, the pin budget, the quiet window, candidates in the owner's path) live
    in one config table. That is two edits, `Config` and `ConfigLayer`, which
    `every_field_of_config_is_reachable_from_a_file` checks. `merge_file`
    strips the table from project layers, as it strips `[image]`, so a cloned
@@ -603,41 +607,60 @@ Each step is useful on its own, and each has a gate before the next.
   owner-facing stores.
 - **IL9. The image encoder. Ruled 2026-12-10: on demand,** like the
   embeddings (:8081) and OCR (:8085) servers: a socket holds the port, the
-  first request starts the model, and it stops when idle. The existing
-  encoder on :8081 embeds text only. **Recommended model, not yet chosen:**
-  a multimodal embedding model llama-server can serve (community GGUFs of
-  Qwen3-VL-Embedding-2B with their vision projector exist). It would run as
-  a third on-demand unit through `llama_units.rs`, and it puts pictures and
-  text in one space, so an ask can be compared with a picture. **Gate before
-  use:** its picture embeddings are compared against the reference
-  implementation's on a fixed set. Jina reported that llama.cpp's vision
-  encoder diverged from the reference on a model built on the same family.
-  **Fallback:** SigLIP 2 in a hash-locked environment, a sidecar unit the
-  way speech to text is installed.
-  **One model for text and pictures is on the table (the owner,
-  2026-12-10):** the owner is open to replacing the text embedder on :8081
-  (harrier-oss-v1 0.6B since 2026-08-20; 1,024 dimensions) with a
-  multimodal one and re-encoding everything. Candidates found 2026-12-10:
-  jina-embeddings-v5-omni small (about 1.56B parameters, 1,024 dimensions)
-  and nano (about 1.04B, 768), both with official GGUFs and vision
-  projectors, licensed CC BY-NC 4.0, so personal use only; and
-  Qwen3-VL-Embedding-2B (community GGUFs, license to check). Neither
-  publishes a text-retrieval score that can be set beside harrier's own
-  MMTEB v2 figure (69.0, from Microsoft's model card for harrier-oss-v1,
-  April 2026; the bake-off measures harrier on this graph rather than
-  trusting that number). So it is decided by a bake-off, not by spec
-  sheets: the graph's text retrieval on the same predeclared comparison
-  the harrier switch used, each candidate against harrier; the picture
-  fidelity check above; and, once verdicts exist, the taste model's
-  holdout agreement. **The rule:** one model replaces harrier only if its
-  text retrieval is no worse. Otherwise harrier stays for text, and the
-  picture encoder is a second on-demand unit. A re-encode of the graph took
-  9–10 minutes at 0.6B and 27 at 4B (`LLAMA-SERVER.md` §Embeddings).
-  Granite Embedding Vision R2 (748M, Apache 2.0) was looked at and set
-  aside: it is built for document pages, not photographs. **If a CC BY-NC
-  model wins,** that is the owner's choice for this machine. Pinning it as
-  mecha's default in `recommend.rs` and `fetch.rs`, for every install, is a
-  separate decision made before step 4.
+  first request starts the model, and it stops when idle. **Ruled
+  2026-12-11: one model for text and pictures, EmbeddingGemma 2,** replacing
+  harrier-oss-v1 0.6B on :8081, so an ask can be compared with a picture in
+  one space. WeMM-Embedding-Omni-5B and harrier stay documented as the
+  other two options. The figures are the user docs' (Models and context →
+  Embedding models) and live only there, so this section keeps none.
+  - **How it was chosen:** a bake-off rather than spec sheets, each
+    candidate against harrier on the graph's own text retrieval (250
+    questions over 5,000 episodes, a paired bootstrap, the rule written
+    before the deciding run: no worse than harrier), 543 generated pictures
+    with their scene records, and a fidelity gate comparing the served GGUF
+    with the reference implementation. EmbeddingGemma 2 passed: level with
+    harrier on text, the best of the field on pictures, and the lightest
+    to serve. WeMM-Omni-5B was clearly better on text and much slower and
+    heavier. Qwen3-VL-Embedding-2B and WeMM-Omni-0.9B failed the text rule;
+    jina-embeddings-v5-omni was not run (the user docs give why). Granite
+    Embedding Vision R2 was set aside before the bake-off: it is built for
+    document pages, not photographs. The reference-fidelity gate is the
+    one this section asked for, because Jina had reported llama.cpp's
+    vision encoder drifting from the reference on a related model.
+  - **Not done yet:** the switch is its own PR. It owes:
+    - the query wording in `embed.rs`;
+    - the GGUF pin (`recommend::EMBED_SOURCES`; `fetch.rs` only resolves
+      it), and the embeddings slot's row in `recommend.rs` (its model line and its measured peak, which is a
+      re-measurement, not an edit);
+    - the alias and the **vector width** (`recommend::EMBED_ALIAS`,
+      `EMBED_DIMS`, which reach the graph as `MECHA_GRAPH_EMBED_DIMS`):
+      the new width is not harrier's, and a graph told the wrong one
+      refuses every search (`llama_units::graph_embedder_is_mecha_s` holds
+      the incident). Two user-docs pages print the width as config to copy
+      and explain it by harrier's (`features/memory/graph/index.md`,
+      `features/memory/index.md`); no test holds them, and the new width
+      inverts their reasoning;
+    - the **launcher**, both copies (`mecha-core/units/mecha-embed-server`,
+      `scripts/llama/mecha-embed-server`): the repo directory, file, `-c`
+      and `--alias`, and above all the **pooling**. `--pooling last` is
+      right for harrier, and carried over unchecked it fails open: plausible
+      vectors, worse retrieval, nothing reporting it. The user docs give
+      each model's flags. The socket and service units name harrier too, and
+      `memory_hybrid_workflow_tests.rs` pins the alias;
+    - recalibrated thresholds, and a re-encode of everything, which took
+      9–10 minutes at 0.6B (`LLAMA-SERVER.md` §Embeddings).
+
+    Text alone gives identical vectors without the vision and audio
+    projector, in less memory. But `--mmproj` is a launch flag on a port
+    that holds one model per process, so "only for pictures" means a
+    second unit holding the text weights twice, or a restart at the first
+    picture; the projector's memory is a property of how the unit is
+    launched, not of which features are on. Step 4 needs it loaded, and
+    loaded always means an install with image learning off pays for it
+    too.
+  - **The taste model's holdout agreement** is the check still owed: it
+    needs verdicts, so it comes with step 4, and SigLIP 2 in a hash-locked
+    sidecar remains the fallback if pictures prove too coarse in this space.
 - **IL10. What 👎 and Redraw do. Ruled 2026-12-10.** 👎 records, and offers
   the reason chips for the owner to answer or skip. It never redraws.
   **Regenerate is replaced by Redraw**, which does the same plus the redraw:
