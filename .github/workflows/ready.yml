@@ -6,8 +6,9 @@ name: ready
 # would join CI's concurrency group and cancel whatever was in flight,
 # for any label, and a bot's pull request is labelled twice as it opens.
 #
-# A pull request from a fork gets a read-only token, so this job fails
-# there and a maintainer re-runs CI by hand after labelling.
+# A pull request from a fork gets a read-only token and cannot re-run
+# anything, so the job is skipped there and a maintainer re-runs CI by
+# hand after labelling: a red check nobody can act on is worse than none.
 on:
   pull_request:
     types: [labeled]
@@ -16,10 +17,17 @@ permissions:
   actions: write
   contents: read
 
+# Two label events close together must not race each other's re-run.
+concurrency:
+  group: ready-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   rerun:
     name: start the full suite
-    if: github.event.label.name == 'ready'
+    if: >-
+      github.event.label.name == 'ready' &&
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - env:
@@ -33,9 +41,17 @@ jobs:
             echo "::error::No CI run was found for $SHA; push again or run CI by hand."
             exit 1
           fi
-          # A run still going cannot be re-run, so it is stopped first and
-          # waited for. Both are allowed to fail: a finished run refuses
-          # the cancel, and the re-run below is the step that must work.
+          # A run still going cannot be re-run, so it is stopped first
+          # (a finished run refuses the cancel, which is fine) and then
+          # asked until it says it has stopped.
           gh run cancel "$id" --repo "$REPO" || true
-          gh run watch "$id" --repo "$REPO" > /dev/null 2>&1 || true
+          for _ in $(seq 1 60); do
+            state=$(gh run view "$id" --repo "$REPO" --json status --jq .status) || state=
+            [ "$state" = completed ] && break
+            sleep 5
+          done
+          if [ "$state" != completed ]; then
+            echo "::error::CI run $id did not stop; re-run it by hand."
+            exit 1
+          fi
           gh run rerun "$id" --repo "$REPO"
