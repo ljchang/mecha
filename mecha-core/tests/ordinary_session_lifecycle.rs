@@ -1934,6 +1934,18 @@ fn an_appraisal_is_kept_in_the_store_and_follows_its_sessions_forget() {
         recovery.appraisals_kept().unwrap().appraisals,
         vec![tainted]
     );
+    // A forget that lands in the middle of a write, after the record and
+    // before the marker is confirmed: refused, and the record goes too.
+    let mut raced = during("apr-raced", "end_of_run");
+    raced.session_id = "raced".into();
+    let midway = recovery.retain_in_run_appraisal_then(&raced, || {
+        SessionMemory::open_for_recovery(&f.request)
+            .unwrap()
+            .forget_session("raced")
+            .unwrap();
+    });
+    assert!(midway.is_err(), "a forget mid-write refuses the record");
+    assert_eq!(recovery.appraisals_kept().unwrap().appraisals.len(), 1);
     // A session forgotten before any appraisal of it reached the store:
     // neither its own record nor one made during it is kept afterwards.
     assert_eq!(recovery.forget_session("never").unwrap().records, 0);

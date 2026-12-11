@@ -22,7 +22,7 @@
 //!   such reader: what it returns is the owner's.
 use super::SessionMemory;
 use crate::appraisal_store::TextAppraisal;
-use crate::memory::{Capture, SourceKey, HIDDEN_APPRAISALS};
+use crate::memory::{Capture, Memory, SourceKey, HIDDEN_APPRAISALS};
 use anyhow::{ensure, Result};
 
 /// The last part of the source id of a session's in-run marker
@@ -95,6 +95,18 @@ impl SessionMemory {
     /// ([`Self::suppress_appraisals`]): a marker that cannot be written
     /// refuses every record after it.
     pub fn retain_in_run_appraisal(&self, appraisal: &TextAppraisal) -> Result<()> {
+        self.retain_in_run_appraisal_then(appraisal, || ())
+    }
+
+    /// [`Self::retain_in_run_appraisal`], with something run after the
+    /// record is written and before the marker is written again: the seam
+    /// a test forgets the session through.
+    #[doc(hidden)]
+    pub fn retain_in_run_appraisal_then(
+        &self,
+        appraisal: &TextAppraisal,
+        between: impl FnOnce(),
+    ) -> Result<()> {
         let (session, id) = (appraisal.session_id.trim(), appraisal.id.trim());
         ensure!(
             !session.is_empty(),
@@ -104,14 +116,47 @@ impl SessionMemory {
             !id.is_empty() && id != IN_RUN_MARKER,
             "an appraisal made during a run is kept under its id, and this one has none"
         );
-        self.keep(
-            format!("{session}:appraisal:{IN_RUN_MARKER}"),
-            serde_json::json!({ "in_run_records_of": session }).to_string(),
-        )?;
-        self.keep(
-            format!("{session}:appraisal:{id}"),
+        // One handle for the three writes. The marker is written before
+        // the record and again after it: a forget that lands between the
+        // first two suppressed the marker without ever seeing the record's
+        // key, so the second marker write is refused, and the record just
+        // written is forgotten with it.
+        let mut memory = self.memory()?;
+        let source = |id: String| SourceKey {
+            connector: connector(),
+            account: self.request.account.clone(),
+            id,
+        };
+        let capture = |memory: &mut Memory, id: String, text: String| {
+            memory.capture(Capture {
+                source: source(id),
+                text,
+                occurred_at: None,
+                scopes: self.request.scopes.clone(),
+                transcript: None,
+            })
+        };
+        let marker = || {
+            (
+                format!("{session}:appraisal:{IN_RUN_MARKER}"),
+                serde_json::json!({ "in_run_records_of": session }).to_string(),
+            )
+        };
+        let (key, text) = marker();
+        capture(&mut memory, key, text)?;
+        let record = format!("{session}:appraisal:{id}");
+        capture(
+            &mut memory,
+            record.clone(),
             serde_json::to_string(appraisal)?,
-        )
+        )?;
+        between();
+        let (key, text) = marker();
+        if let Err(e) = capture(&mut memory, key, text) {
+            memory.forget(&source(record))?;
+            return Err(e);
+        }
+        Ok(())
     }
 
     /// Suppress the two fixed sources a session's appraisals are kept
