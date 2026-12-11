@@ -120,6 +120,13 @@ The description is written by whoever sent the invitation. The page shows it
 to the owner as text and never as markup. Prep is the only control that
 hands it to a model.
 
+**The description is not the same thing on both providers.** Google's is the
+whole field, which may hold HTML and so shows its tags. Graph's is
+`bodyPreview`, cut short by the service; the client never asks for
+`body.content`. Step 1's detail shows what it is given, so an Outlook
+description there may be cut short; step 2 asks Graph for the whole body.
+Prep must not be built on the preview.
+
 **A Prep run is the trifecta by construction, and must start armed.** It
 holds a stranger's prose (the event) and the owner's private side (threads,
 commitments) in one conversation. Nothing in the jobs path arms that:
@@ -215,10 +222,18 @@ same `can_edit` the outbox's picker reads.
 
 **A second reader, a verb and a route.** `MailTools::calendar_window` fans
 out over every account's calendars and reads each through `events_one`,
-handing back UTC instants for timed events where the tool hands back prose
-(all-day events are bare dates in both). `mecha-mail events --from --to` prints it, beside
+handing back UTC instants for timed events where the tool hands back prose.
+**An all-day event must be a bare date, and this reader has to make it
+one.** `events_one` does not: Graph hands an all-day event back as midnight
+UTC, and it is `finish_events` that cuts it to a date, which this reader
+skips. Placing that instant draws every Outlook all-day event a day early
+west of UTC, the bug `finish_events`' comment records. So `calendar_window`
+cuts it the same way, with a test on a Graph-shaped stamp. `mecha-mail events --from --to` prints it, beside
 `freebusy`, with no model and no MCP server; `serve` runs that binary as it
 runs `mecha-mail freebusy`, and answers `GET /api/calendar/events?month=`.
+The month is cut in `[agent] timezone`, the zone the page then places every
+instant in, and the answer names it; a month cached under another zone is a
+miss.
 The writes come in step 4. An account that could not be read is a row with
 an `error`, as in `calendar_list`, and a calendar that could not be read
 carries its own.
@@ -259,7 +274,9 @@ it is not in the first build.
 - **Other people's calendars and free time.** `calendar_freebusy` answers
   that for the model, and the booking page for strangers.
 - **A new `Feature` variant.** The tab is a view of `mail` (`VIEW_FEATURE`),
-  and each layer that has a feature asks it: account calendars ask `mail`
+  so with `mail` off the whole tab goes, the tasks and jobs layers with it:
+  a calendar with no calendars is not offered. Within the tab, each layer
+  that has a feature asks it: account calendars ask `mail`
   and due tasks ask `tasks`, while jobs and the outbox are core stores with
   none. `ARCHITECTURE.md` §Features → *Adding
   a feature* items 6 and 7 still apply.
@@ -297,3 +314,7 @@ it is not in the first build.
 - Whether the day starts at midnight or at an hour the owner sets, and which
   day starts the week.
 - Whether a declined or cancelled event is drawn faint or left out.
+- What the shared keymap's other keys do on a selected event (`↵`, `a`,
+  `⌫`, `e`). The page takes ↑, ↓ and `z` from `keymap.js`, whose contract
+  is that a key means one thing on every page (owner's ruling, 2026-12-01),
+  so each needs an answer before step 4 gives any of them an effect.
