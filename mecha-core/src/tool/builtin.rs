@@ -645,12 +645,17 @@ impl Tool for Shell {
         })
     }
 
-    /// The same two facts that narrow the capabilities below: a sandbox is
-    /// on (and `Sandbox::preflight` stops a run whose sandbox does not
-    /// work), and nothing in it reaches the network. A backend that only
-    /// narrows the network (`can_reach_network`) does not earn this.
+    /// Two facts, both the sandbox's: what a command writes stays in the
+    /// workspace (bwrap or docker with no `writable` mount — and
+    /// `Sandbox::preflight` stops a run whose sandbox does not work), and
+    /// nothing in it reaches the network. A `writable` mount lets code
+    /// delete outside the workspace, where a `forbid` on `rm` cannot see
+    /// it (review of #1001), and a backend that only narrows the network
+    /// does not close it; neither earns this. A `readable` mount does not
+    /// lose it: what is read there has no way out. The owner's own grants
+    /// are mounted per call and are theirs to have made.
     fn confines_commands(&self) -> bool {
-        self.sandbox.is_enabled() && !self.sandbox.can_reach_network()
+        self.sandbox.writes_stay_in_workspace() && !self.sandbox.can_reach_network()
     }
 
     fn capabilities(&self) -> Capabilities {
@@ -1383,6 +1388,19 @@ mod tests {
         assert!(!shell_with(Backend::Bwrap, true).confines_commands());
         assert!(!shell_with(Backend::None, false).confines_commands());
         assert!(!shell_with(Backend::Landlock, false).confines_commands());
+        let mounting = |writable: &[&str], readable: &[&str]| {
+            Shell::new(Arc::new(Sandbox::new(SandboxConfig {
+                kind: Backend::Bwrap,
+                network: false,
+                writable: writable.iter().map(std::path::PathBuf::from).collect(),
+                readable: readable.iter().map(std::path::PathBuf::from).collect(),
+                ..SandboxConfig::default()
+            })))
+        };
+        // Code that can write outside the workspace can delete there.
+        assert!(!mounting(&["/srv/projects"], &[]).confines_commands());
+        // A toolchain mounted read-only changes nothing it can do.
+        assert!(mounting(&[], &["/opt/toolchain"]).confines_commands());
     }
 
     /// The built-ins' effect classes (`tool::effect`, ROLLOUT-DESIGN.md

@@ -47,10 +47,11 @@
 //!
 //! **The floor is for a command nothing else bounds.** It exists because
 //! words cannot see inside code. A tool that says its commands run inside
-//! a working sandbox with no network ([`crate::tool::Tool::confines_commands`])
-//! is bounded by that instead, and the floor does not apply to it
-//! ([`ExecPolicy::decide_for`]): the code can reach the run's own folder and
-//! nothing else, which is what any plain command there can already do. The
+//! a working sandbox with no network and no write outside the workspace
+//! ([`crate::tool::Tool::confines_commands`]) is bounded by that instead,
+//! and the floor does not apply to it ([`ExecPolicy::decide_for`]): the code
+//! can change the run's own folder and what the owner granted, and send
+//! nothing, which is what any plain command there can already do. The
 //! word lookups are untouched, so a `forbid` still fires on what an
 //! interpreter wraps. Before this, a chat the owner had set to `allow`
 //! asked about every `python3 -c` a confined run wrote (2026-12-11).

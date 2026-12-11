@@ -522,7 +522,7 @@ pub trait Tool: Send + Sync {
     }
 
     /// Whether the commands this tool runs are confined: inside a working
-    /// sandbox, with no network. The approval rules' inline-eval floor is
+    /// sandbox, with no network and no write outside the workspace. The approval rules' inline-eval floor is
     /// for a command nothing else bounds, and is not applied to one this
     /// says is bounded ([`crate::policy::ExecPolicy::decide_for`]). `false`
     /// unless the tool can vouch for it: a wrapper that does not pass this
