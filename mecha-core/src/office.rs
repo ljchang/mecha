@@ -67,6 +67,39 @@ pub fn looks_like_zip(bytes: &[u8]) -> bool {
 }
 
 /// What `bytes` are, by what the archive holds and never by the file's name.
+/// A refusal that names a part of the archive. A part's name can be the
+/// file's own words (a sheet's path comes out of the workbook's
+/// relationships), so this is the one kind of refusal a caller must treat
+/// as outside content. Every other refusal here is this module's sentence
+/// about the file and quotes nothing from it.
+#[derive(Debug)]
+struct PartError(String);
+
+impl std::fmt::Display for PartError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for PartError {}
+
+fn part(message: String) -> anyhow::Error {
+    anyhow::Error::new(PartError(message))
+}
+
+/// Whether a path is named like a file this module reads. For a pointer in
+/// another tool's refusal only: [`read`] goes by the bytes, never the name.
+pub fn has_office_extension(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("xlsx") || e.eq_ignore_ascii_case("docx"))
+}
+
+/// Whether a refusal from [`read`] carries words out of the file.
+pub fn quotes_file(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.is::<PartError>())
+}
+
 pub fn kind_of(bytes: &[u8]) -> Result<Kind> {
     let zip = Zip::open(bytes)?;
     if zip.has("xl/workbook.xml") {
@@ -196,7 +229,7 @@ impl<'a> Zip<'a> {
             return Ok(None);
         };
         if u32_at(self.bytes, e.local)? != LOCAL {
-            bail!("the zip's entry `{name}` is damaged");
+            return Err(part(format!("the zip's entry `{name}` is damaged")));
         }
         let name_len = u16_at(self.bytes, e.local + 26)? as usize;
         let extra_len = u16_at(self.bytes, e.local + 28)? as usize;
@@ -204,7 +237,7 @@ impl<'a> Zip<'a> {
         let data = start
             .checked_add(e.compressed)
             .and_then(|end| self.bytes.get(start..end))
-            .ok_or_else(|| anyhow!("the zip's entry `{name}` is cut short"))?;
+            .ok_or_else(|| part(format!("the zip's entry `{name}` is cut short")))?;
         let limit = MAX_ENTRY_BYTES.min(self.budget.get());
         let mut out = Vec::new();
         // One byte over is how "more than the limit" is told from "exactly it".
@@ -213,19 +246,23 @@ impl<'a> Zip<'a> {
             8 => flate2::read::DeflateDecoder::new(data)
                 .take(limit + 1)
                 .read_to_end(&mut out),
-            m => bail!("the zip's entry `{name}` uses compression method {m}, which is not read"),
+            m => {
+                return Err(part(format!(
+                    "the zip's entry `{name}` uses compression method {m}, which is not read"
+                )))
+            }
         }
-        .map_err(|e| anyhow!("the zip's entry `{name}` does not inflate: {e}"))?;
+        .map_err(|e| part(format!("the zip's entry `{name}` does not inflate: {e}")))?;
         if out.len() as u64 > limit {
-            bail!(
+            return Err(part(format!(
                 "`{name}` inflates past {} MB, so the file is not read (a file this dense is \
                  either enormous or built to be)",
                 limit / (1024 * 1024)
-            );
+            )));
         }
         self.budget.set(self.budget.get() - out.len() as u64);
         let text = String::from_utf8(out)
-            .map_err(|_| anyhow!("`{name}` is not UTF-8 text, so it is not read"))?;
+            .map_err(|_| part(format!("`{name}` is not UTF-8 text, so it is not read")))?;
         Ok(Some(text))
     }
 }
@@ -892,9 +929,9 @@ fn read_xlsx(bytes: &[u8], shown: &str, spec: &str) -> Result<String> {
             Err(e) if rendered == 0 => return Err(e),
             Err(_) => {
                 out.push_str(&format!(
-                    "\n=== sheet {n} of {total} · {:?} · not read: one read inflates at most \
-                     {} MB of a workbook, and the sheets above used it. Ask for this sheet by \
-                     its number with `pages` ===\n",
+                    "\n=== sheet {n} of {total} · {:?} · could not be read in this pass (it may \
+                     be damaged, or the sheets above used the {} MB one read inflates). Ask \
+                     for this sheet alone with `pages` to see which ===\n",
                     cell_text(name),
                     MAX_TOTAL_BYTES >> 20
                 ));
