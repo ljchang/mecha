@@ -1504,6 +1504,42 @@ pub(super) async fn attachment_workspace(
     Ok(session.workspace.clone())
 }
 
+/// The chat a verdict on a picture is recorded for (`verdicts.rs`): its
+/// workspace, and the witness that it is a kept chat. **The match is the
+/// rule** (IMAGE-LEARNING-DESIGN.md §5, IL1): an incognito chat has a room
+/// and no transcript, so there is nothing to build the witness from, and
+/// nothing it shows the owner reaches a store in the home, which outlives
+/// the room. One of the two places outside the store that build one
+/// (`imagelearn::tests::only_the_named_files_build_a_kept_witness`).
+pub(super) async fn verdict_target(
+    state: &super::WebState,
+    key: &str,
+) -> Result<(PathBuf, mecha_core::imagelearn::Kept), Box<axum::response::Response>> {
+    let chat = chat_state(state).map_err(Box::new)?;
+    #[cfg(feature = "memory-prototype")]
+    if super::memory_chat::is_memory(chat, key).await {
+        return Err(Box::new(super::memory_chat::unsupported()));
+    }
+    let sessions = chat.sessions.lock().await;
+    let session = sessions
+        .get(key)
+        .and_then(ChatSlot::ordinary)
+        .ok_or_else(|| Box::new((StatusCode::NOT_FOUND, "no such session\n").into_response()))?;
+    match &session.session {
+        Recording::Kept(recorded) => Ok((
+            session.workspace.clone(),
+            mecha_core::imagelearn::Kept::assistant(recorded),
+        )),
+        Recording::Incognito(_) => Err(Box::new(
+            (
+                StatusCode::CONFLICT,
+                "an incognito chat keeps no verdict on its pictures\n",
+            )
+                .into_response(),
+        )),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // The wire: what the page receives, over SSE and in the transcript read.
 // Pure functions of core types, so they are testable without a server.
@@ -10024,6 +10060,80 @@ mod held_tests {
         }
     }
 
+    /// An incognito chat as the session map holds one: a room, and no
+    /// transcript.
+    fn incognito_slot(room: super::super::incognito::Room) -> ChatSlot {
+        let workspace = room.workspace.clone();
+        let (events, _) = broadcast::channel(4);
+        ChatSlot::Ordinary(Box::new(WebSession {
+            late: Default::default(),
+            waiting: VecDeque::new(),
+            starting: Default::default(),
+            listen: None,
+            conversation: None,
+            session: Recording::Incognito(Arc::new(room)),
+            workspace,
+            live: None,
+            events,
+            last_usage: Arc::default(),
+            withheld: Arc::from([]),
+            task: None,
+            left_behind: None,
+            mode: Arc::new(StdMutex::new(PermissionMode::ReadOnly)),
+            auto: Arc::default(),
+            questions: Default::default(),
+            titled_at: 0,
+            recorded_generation: 1,
+        }))
+    }
+
+    /// An incognito chat keeps no verdict on its pictures
+    /// (IMAGE-LEARNING-DESIGN.md IL1): there is no transcript to build the
+    /// witness from, so both routes refuse and nothing is written to the
+    /// home, which outlives the room. A real picture is in the room, so the
+    /// refusal is the chat's kind and not a missing file.
+    #[tokio::test]
+    async fn an_incognito_chats_pictures_get_no_verdict() {
+        use axum::extract::{Path as UrlPath, State};
+        let home = crate::testenv::HomeGuard::new("incognito-verdict");
+        let chat = test_chat();
+        let key = super::super::incognito::new_key();
+        let room = super::super::incognito::Room::open(&home.dir.join("rooms"), &key).unwrap();
+        std::fs::create_dir_all(room.workspace.join("images")).unwrap();
+        std::fs::write(room.workspace.join("images/a.png"), b"a picture").unwrap();
+        chat.sessions
+            .lock()
+            .await
+            .insert(key.clone(), incognito_slot(room));
+        let mut state = super::super::tests::test_state();
+        state.chat = Some(chat);
+        assert_eq!(
+            verdict_target(&state, &key).await.unwrap_err().status(),
+            StatusCode::CONFLICT
+        );
+        let pressed = super::super::verdicts::act(
+            State(state.clone()),
+            UrlPath(key.clone()),
+            Json(
+                serde_json::from_value(serde_json::json!({ "path": "images/a.png", "kind": "up" }))
+                    .unwrap(),
+            ),
+        )
+        .await;
+        assert_eq!(pressed.status(), StatusCode::CONFLICT);
+        let asked = super::super::verdicts::taps(
+            State(state),
+            UrlPath(key),
+            Json(serde_json::from_value(serde_json::json!({ "paths": ["images/a.png"] })).unwrap()),
+        )
+        .await;
+        assert_eq!(asked.status(), StatusCode::CONFLICT);
+        assert!(
+            !home.dir.join(mecha_core::imagelearn::DIR).exists(),
+            "an incognito chat's tap reached the home"
+        );
+    }
+
     /// A spoken turn enters an incognito chat only on the worker's word that
     /// it keeps no text of the call; without it the chat stays text-only, and
     /// typing never needed it. A turn the gate admits goes on to the checks
@@ -10036,31 +10146,7 @@ mod held_tests {
         let chat = test_chat();
         let key = super::super::incognito::new_key();
         let room = super::super::incognito::Room::open(&home.dir.join("rooms"), &key).unwrap();
-        let workspace = room.workspace.clone();
-        let (events, _) = broadcast::channel(4);
-        let mut sessions = HashMap::from([(
-            key.clone(),
-            ChatSlot::Ordinary(Box::new(WebSession {
-                late: Default::default(),
-                waiting: VecDeque::new(),
-                starting: Default::default(),
-                listen: None,
-                conversation: None,
-                session: Recording::Incognito(Arc::new(room)),
-                workspace,
-                live: None,
-                events,
-                last_usage: Arc::default(),
-                withheld: Arc::from([]),
-                task: None,
-                left_behind: None,
-                mode: Arc::new(StdMutex::new(PermissionMode::ReadOnly)),
-                auto: Arc::default(),
-                questions: Default::default(),
-                titled_at: 0,
-                recorded_generation: 1,
-            })),
-        )]);
+        let mut sessions = HashMap::from([(key.clone(), incognito_slot(room))]);
         let mut turn = |spoken: bool, unlogged: bool| {
             begin_turn(
                 &chat,

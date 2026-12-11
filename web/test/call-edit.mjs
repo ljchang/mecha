@@ -174,6 +174,11 @@ function rig({ live = true, refuse = null } = {}) {
        const chatUrl = (k, p) => '/api/persona-chat/' + k + p;
        const notice = () => {};
        const composeContinueMessage = (p, w) => (w.trim() ? 'Continue ' + p + ': ' + w.trim() : null);
+       // What the card tells the server the owner did with a picture
+       // (IMAGE-LEARNING-DESIGN.md §4.2).
+       const built = [];
+       const versions = { groups: new Map() };
+       const verdicts = { builtOn: (path, kind) => built.push([path, kind]) };
        const fetch = async (url, opts) => {
          bodies.push(JSON.parse(opts.body));
          return { ok: true, json: async () => ({ started: true }) };
@@ -183,21 +188,24 @@ function rig({ live = true, refuse = null } = {}) {
          input = typed;
          attachments = files;
          await send(opts);
-         return { body: bodies.at(-1), sent: bodies.length, continuing, error };
+         return { body: bodies.at(-1), sent: bodies.length, continuing, error, built: [...built] };
        };`,
     )(from);
   const run = make(null);
   const edit = { picture: 'images/a.png', words: 'add a hat' };
   const panel = await run('Edit images/a.png: add a hat', { edit });
   is(panel.body.edit, edit, "the panel's turn carries its fields");
+  is([panel.built, panel.error], [[['images/a.png', 'edit']], null], 'and the picture edited is reported as built on');
   const typed = await run('hello');
   is('edit' in typed.body, false, 'a typed turn sends no edit field');
+  is(typed.built.length, 1, 'and reports no picture of its own: still the one edit');
   // Continue (the owner, 2026-10-27): typed under a Continue, the words go
   // as the change to that picture, and the press is spent once taken.
   const cont = await make('images/a.png')('  now she walks to the window ');
   is(cont.body.edit, { picture: 'images/a.png', words: 'now she walks to the window' }, 'a Continue sends its picture and the words as fields');
   is(cont.body.text, 'Continue images/a.png: now she walks to the window', 'with the line the owner sees');
   is(cont.continuing, null, 'and the Continue is spent');
+  is([cont.built, cont.error], [[['images/a.png', 'continue']], null], 'and the picture is reported as built on, as a Continue');
   const empty = await make('images/a.png')('   ');
   is(empty.sent, 0, 'a Continue with no words sends nothing');
   const filesOnly = await make('images/a.png')('', undefined, ['inbox/a.png']);
@@ -230,6 +238,11 @@ function rig({ live = true, refuse = null } = {}) {
        const chatUrl = (k, p) => '/api/persona-chat/' + k + p;
        const notice = () => {};
        const composeRegenerateMessage = (p) => 'Regenerate ' + p;
+       // What the card tells the server the owner did with a picture
+       // (IMAGE-LEARNING-DESIGN.md §4.2).
+       const built = [];
+       const versions = { groups: new Map() };
+       const verdicts = { builtOn: (path, kind) => built.push([path, kind]) };
        const fetch = async (url, opts) => {
          bodies.push(JSON.parse(opts.body));
          return { ok: true, json: async () => ({ started: true }) };
@@ -238,7 +251,7 @@ function rig({ live = true, refuse = null } = {}) {
        ${regenSrc}
        return async () => {
          await regenerate('images/a.png', 'images/b.png');
-         return { bodies, input, attachments, chosen: [...chosenVersion.keys()] };
+         return { bodies, input, attachments, built, error, chosen: [...chosenVersion.keys()] };
        };`,
     )(running);
   const out = await make(false)();
@@ -248,6 +261,9 @@ function rig({ live = true, refuse = null } = {}) {
   is(out.bodies[0].attachments, [], 'the composer\'s files are not attached to it');
   is([out.input, out.attachments], ['half a thought', ['inbox/notes.pdf']], "the owner's draft and files stay in the composer");
   is(out.chosen, [], 'the card goes back to the newest, so the new version is what lands');
+  // Step 2's Redraw records a redraw with its reason; until then a
+  // Regenerate cannot be told from "show me another", so it says nothing.
+  is([out.built, out.error], [[], null], 'and a Regenerate reports no verdict on the picture');
   const busy = await make(true)();
   is(busy.bodies.length, 0, 'nothing is sent while a run is live');
 }

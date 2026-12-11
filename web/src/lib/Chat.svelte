@@ -10,6 +10,9 @@
   import PictureQueue from './PictureQueue.svelte';
   import { replyContext } from './speech.js';
   import EditModal from './EditModal.svelte';
+  import PictureVerdict from './PictureVerdict.svelte';
+  import { PictureVerdicts } from './verdicts.svelte.js';
+  import { verdictUrl } from './verdict.js';
   import {
     composeContinueMessage,
     composeEditMessage,
@@ -897,6 +900,7 @@
     // transcript (review of #429).
     editing = null;
     pictureNote = null; // a path in the chat being left, as the modal's is
+    verdicts.reset(); // and its pictures' taps are not the arriving chat's
     incognito = false;
     // The conversation being left is not the one arriving: its task header
     // and *let it carry on without me* must not stay up, enabled, until the
@@ -1656,6 +1660,8 @@
       const data = await res.json();
       if (from && continuing?.key === sessionKey) continuing = null;
       if (sessionKey !== key) return false;
+      // A Continue the server took: that version was good enough to build on.
+      if (from && data.started) verdicts.builtOn(from, 'continue', versions.groups);
       if (data.started || data.steered || data.waiting) {
         receiveInput({ type: data.started ? 'user' : 'queued', text, request_id, spoken: false });
       }
@@ -1743,6 +1749,28 @@
     const card = [...(transcriptEl?.querySelectorAll('[data-versions]') ?? [])].find((el) => el.dataset.versions === root);
     card?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
+  // The owner's verdicts on the pictures (IMAGE-LEARNING-DESIGN.md step 1):
+  // 👍, 👎 and why on the card, and the acts the card already has, told to
+  // the server as they happen. Shown only with image learning on, and never
+  // in an incognito chat, which records nothing (the server refuses it by
+  // type; the page does not offer it).
+  const learning = $derived(isShown(features.rows, 'image_learning') && !incognito && !memoryIntent);
+  const verdicts = new PictureVerdicts({
+    post: fetch,
+    on: () => learning && !gone,
+    chat: () => key,
+    url: (suffix) => verdictUrl(key, suffix),
+    unlock: () => null,
+  });
+  $effect(() => {
+    verdicts.saw(versions.groups, chosenVersion);
+  });
+  // Asked again only when the pictures shown change, not on every token.
+  const picturesShown = $derived([...versions.groups.values()].flat().join('\n'));
+  $effect(() => {
+    if (!learning || !key || !picturesShown) return;
+    untrack(() => verdicts.load(versions.groups));
+  });
   // Pictures waiting behind the one drawing (`waitingPictures`).
   const queuedPictures = $derived(waitingPictures(entries, queue));
   // The clock on a still-out row — "working on it… 2:14" — as a persona
@@ -1783,6 +1811,7 @@
     // succeeding (review of #494).
     if (why) pictureNote = { path, why };
     else if (pictureNote?.path === path) pictureNote = null;
+    if (!why) verdicts.did(path, 'download');
   }
 
   // Seed the input with the file to edit and leave the cursor after it.
@@ -1835,6 +1864,7 @@
         }),
       });
       if (!res.ok) throw new Error((await res.text()).trim());
+      verdicts.did(saving.path, 'save');
       const name = tameName(saving.name);
       saving = { ...saving, busy: false, msg: `Saved as ${name}. Name ${name} in a chat to draw them again.`, done: true };
     } catch (e) {
@@ -1912,6 +1942,7 @@
           text: message,
           regions: { picture: edit.path, mask: maskPath, regions: placed },
         });
+        if (started && sessionKey === key) verdicts.builtOn(edit.path, 'edit', versions.groups);
         if (editing !== edit) return;
         if (started) {
           draft = '';
@@ -1924,7 +1955,7 @@
       }
       draft = message;
       editing = null;
-      await send();
+      if ((await send()) && sessionKey === key) verdicts.builtOn(edit.path, 'edit', versions.groups);
     } catch (err) {
       if (editing === edit) {
         edit.busy = false;
@@ -2704,6 +2735,9 @@
               <span aria-live="polite">{at + 1}/{list.length}</span>
               <button class="vstep" aria-label="Next version" disabled={at === list.length - 1} onclick={() => stepVersion(picture, list, 1)}>›</button>
             </span>
+          {/if}
+          {#if learning}
+            <PictureVerdict standing={verdicts.taps.get(shown)} note={verdicts.notes.get(shown) ?? ''} onpress={(thumb) => verdicts.press(shown, thumb)} onreason={(reason) => verdicts.reason(shown, reason)} />
           {/if}
           <button class="genedit" onclick={() => editImage(shown)}>Edit</button>
           {#if !memoryIntent}<button class="genedit" class:on={continuingHere === shown} disabled={running} title={running ? 'A reply is running' : 'Build the next picture on this one'} onclick={() => (continuing = { key, path: shown })}>Continue</button>{/if}

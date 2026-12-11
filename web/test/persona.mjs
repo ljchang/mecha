@@ -86,7 +86,9 @@ assert.throws(() => chatUrl('p-0123456789ab', '/mode'));
   assert.deepEqual(Object.keys(IMAGE_PRESETS), ['default', 'guided', 'turbo']);
 }
 assert.ok(ENDPOINTS.includes('/api/persona-chat/X/events'));
-assert.equal(ENDPOINTS.length, 42);
+assert.equal(ENDPOINTS.length, 44);
+// A verdict on a picture goes through the chat's own door, behind her lock.
+for (const s of ['/picture/act', '/picture/taps']) assert.ok(ENDPOINTS.includes(`/api/persona-chat/X${s}`), s);
 // A proposal is read, approved and turned away through the persona door.
 for (const s of ['review', 'approve', 'reject']) assert.ok(ENDPOINTS.includes(`/api/personas/X/${s}`), s);
 assert.ok(ENDPOINTS.includes('/api/personas/X/frame'));

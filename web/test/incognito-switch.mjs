@@ -52,8 +52,10 @@ function page(start) {
      let vTyped = 'KUMQUAT typed';
      let hungUp = 0;
      const endVoice = () => hungUp++;
+     let tapsReset = 0;
+     const verdicts = { reset: () => tapsReset++ };
      ${switchToSrc}
-     return { switchTo, dropped, call: () => ({ hungUp, vEntries }), typed: () => vTyped, now: () => ({ key, draft, attachments, incognito, gone, todo, goneNote, partialRun, liveFrom, editing, pictureNote, queue, task, taskChat, taskEarlier, handNote, chosen: [...chosenVersion.keys()] }) };`,
+     return { switchTo, dropped, tapsReset: () => tapsReset, call: () => ({ hungUp, vEntries }), typed: () => vTyped, now: () => ({ key, draft, attachments, incognito, gone, todo, goneNote, partialRun, liveFrom, editing, pictureNote, queue, task, taskChat, taskEarlier, handNote, chosen: [...chosenVersion.keys()] }) };`,
   )(start);
 }
 
@@ -90,6 +92,7 @@ function is(actual, expected, what) {
   is(s.todo, [], "and the incognito chat's plan");
   is(s.editing, null, 'and an open edit modal, with its draft and paths');
   is(s.pictureNote, null, "and a download's note naming one of its pictures");
+  is(p.tapsReset(), 1, "and the taps standing on its pictures, which are not the next chat's");
   is([s.gone, s.goneNote], [null, null], 'and the gone screen with its note');
   is(p.dropped, ['incognito-ab'], "and the audio its call buffered, by the chat's own key");
   is(p.call(), { hungUp: 1, vEntries: [] }, 'and a call still speaking into it, with its words');

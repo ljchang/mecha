@@ -1,0 +1,288 @@
+// The picture cards' verdicts (IMAGE-LEARNING-DESIGN.md §4, step 1): the
+// rules in `verdict.js`, and the state a chat page holds over them
+// (`verdicts.svelte.js`, compiled here and run under Svelte's runtime).
+// A fake server stands in for `serve/verdicts.rs`: no browser, no network.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {
+  FAULTS, VERDICT_ENDPOINTS, verdictUrl, faultLabel, pressed, allPictures, noteSeen, besideOf,
+  recordAct, standingTaps, withTap, noteFor,
+} from '../src/lib/verdict.js';
+
+let passed = 0;
+function ok(what, fn) {
+  return Promise.resolve(fn()).then(() => {
+    passed++;
+    console.log(`  ok    ${what}`);
+  });
+}
+
+// --- the rules ------------------------------------------------------------
+
+await ok('the chips are the six faults, and never `another`, which is Redraw\'s', () => {
+  assert.deepEqual(FAULTS.map(([id]) => id), ['not_asked', 'not_them', 'extra_person', 'body', 'clothes', 'look']);
+  assert.equal(faultLabel('clothes'), 'wrong clothes');
+  assert.equal(faultLabel('another'), null);
+  assert.equal(faultLabel(undefined), null);
+});
+
+await ok('the same thumb again takes the tap back; the other replaces it', () => {
+  assert.equal(pressed(undefined, 'up'), 'up');
+  assert.equal(pressed({ tap: 'up' }, 'up'), 'clear');
+  assert.equal(pressed({ tap: 'up' }, 'down'), 'down');
+  assert.equal(pressed({ tap: 'down', reason: 'look' }, 'down'), 'clear');
+});
+
+await ok("the assistant chat's doors are a closed list the demo guard reads", () => {
+  assert.deepEqual(VERDICT_ENDPOINTS, ['/api/chat/X/picture/act', '/api/chat/X/picture/taps']);
+  assert.equal(verdictUrl('main', '/picture/act'), '/api/chat/main/picture/act');
+  assert.throws(() => verdictUrl('main', '/send'));
+});
+
+const groups = new Map([
+  ['images/a.png', ['images/a.png', 'images/a2.png', 'images/a3.png']],
+  ['images/b.png', ['images/b.png']],
+]);
+
+await ok('a pick names only the versions the owner was shown', () => {
+  assert.deepEqual(allPictures(groups), ['images/a.png', 'images/a2.png', 'images/a3.png', 'images/b.png']);
+  const seen = new Map();
+  // A page opened afresh shows the newest of each card, and nothing else.
+  noteSeen(seen, groups, new Map());
+  assert.deepEqual(besideOf(groups, seen, 'images/a3.png'), [], 'the others were never shown');
+  // Stepped back to the first: two shown, the middle one never.
+  noteSeen(seen, groups, new Map([['images/a.png', 'images/a.png']]));
+  assert.deepEqual(besideOf(groups, seen, 'images/a.png'), ['images/a3.png']);
+  assert.deepEqual(besideOf(groups, seen, 'images/a3.png'), ['images/a.png']);
+  assert.deepEqual(besideOf(groups, seen, 'images/b.png'), [], 'one version beats nothing');
+  assert.deepEqual(besideOf(groups, seen, 'images/elsewhere.png'), []);
+  // A choice no longer among the versions falls to the newest, as the card does.
+  noteSeen(seen, groups, new Map([['images/a.png', 'images/gone.png']]));
+  assert.deepEqual([...seen.get('images/a.png')].sort(), ['images/a.png', 'images/a3.png']);
+});
+
+const json = (status, data) => ({ ok: status >= 200 && status < 300, status, json: async () => data, text: async () => (typeof data === 'string' ? data : JSON.stringify(data)) });
+
+await ok('an act goes as the fields it has, and no others', async () => {
+  const asked = [];
+  const post = async (url, opts) => { asked.push([url, opts.method, JSON.parse(opts.body)]); return json(200, { recorded: true, kept: true, tap: { tap: 'up' } }); };
+  const said = await recordAct(post, '/api/chat/main/picture/act', { path: 'images/a.png', kind: 'up' });
+  assert.deepEqual(said, { ok: true, tap: { tap: 'up' }, kept: true, why: '' });
+  await recordAct(post, '/u', { path: 'images/a.png', kind: 'down', reason: 'body', unlock: 'tok' });
+  await recordAct(post, '/u', { path: 'images/a.png', kind: 'pick', beside: ['images/a2.png'] });
+  assert.deepEqual(asked, [
+    ['/api/chat/main/picture/act', 'POST', { path: 'images/a.png', kind: 'up' }],
+    ['/u', 'POST', { path: 'images/a.png', kind: 'down', reason: 'body', unlock: 'tok' }],
+    ['/u', 'POST', { path: 'images/a.png', kind: 'pick', beside: ['images/a2.png'] }],
+  ]);
+});
+
+await ok('a refusal is said in the server\'s words, and a switched-off feature names its fix', async () => {
+  const off = await recordAct(async () => json(404, { error: 'feature_off', why: 'not enabled in [features]', fix: 'mecha features enable image_learning' }), '/u', { path: 'p', kind: 'up' });
+  assert.deepEqual(off, { ok: false, why: 'image learning is off (mecha features enable image_learning)' });
+  assert.equal(noteFor(off), 'not recorded: image learning is off (mecha features enable image_learning)');
+  const refused = await recordAct(async () => json(409, 'an incognito chat keeps no verdict on its pictures'), '/u', { path: 'p', kind: 'up' });
+  assert.equal(refused.why, 'an incognito chat keeps no verdict on its pictures');
+  const down = await recordAct(async () => { throw new Error('offline'); }, '/u', { path: 'p', kind: 'up' });
+  assert.deepEqual(down, { ok: false, why: 'offline' });
+});
+
+await ok('a tap that is recorded but not kept says so, and one that is says nothing', async () => {
+  const full = await recordAct(async () => json(200, { recorded: true, kept: false, tap: { tap: 'down' } }), '/u', { path: 'p', kind: 'down' });
+  assert.equal(full.ok && !full.kept, true);
+  assert.match(noteFor(full), /not kept: the pin budget is full/);
+  assert.equal(noteFor({ ok: true, kept: true }), '');
+  // An act that is no tap leaves `tap` undefined; a take-back answers null.
+  const other = await recordAct(async () => json(200, { recorded: true, kept: true }), '/u', { path: 'p', kind: 'download' });
+  assert.equal(other.tap, undefined);
+  const cleared = await recordAct(async () => json(200, { recorded: true, kept: true, tap: null }), '/u', { path: 'p', kind: 'clear' });
+  assert.equal(cleared.tap, null);
+  const taps = new Map([['p', { tap: 'up' }]]);
+  assert.deepEqual([...withTap(taps, 'p', null)], []);
+  assert.deepEqual([...withTap(taps, 'q', { tap: 'down' }).keys()], ['p', 'q']);
+  assert.deepEqual([...taps.keys()], ['p'], 'the old map is untouched');
+});
+
+await ok('the standing taps come back by path, and "could not ask" is not "none"', async () => {
+  const asked = [];
+  const post = async (url, opts) => { asked.push(JSON.parse(opts.body)); return json(200, { taps: { 'images/a.png': { tap: 'down', reason: 'look' } } }); };
+  const said = await standingTaps(post, '/u', ['images/a.png', 'images/b.png'], 'tok');
+  assert.deepEqual(asked, [{ paths: ['images/a.png', 'images/b.png'], unlock: 'tok' }]);
+  assert.deepEqual([...said.taps], [['images/a.png', { tap: 'down', reason: 'look' }]]);
+  const failed = await standingTaps(async () => json(500, 'the verdicts could not be read'), '/u', ['p']);
+  assert.equal(failed.ok, false);
+  assert.equal(failed.taps, undefined);
+});
+
+// --- the page's state -----------------------------------------------------
+
+const { compileModule } = await import('svelte/compiler');
+const client = await import('svelte/internal/client');
+const source = fs.readFileSync(new URL('../src/lib/verdicts.svelte.js', import.meta.url), 'utf8')
+  .replace("'./verdict.js'", `'${new URL('../src/lib/verdict.js', import.meta.url)}'`);
+const compiled = compileModule(source, { filename: 'verdicts.svelte.js', generate: 'client' }).js.code
+  .replace(/from (["'])(svelte(?:\/[^"']+)?)\1/g, (_, quote, specifier) => `from ${quote}${import.meta.resolve(specifier === 'svelte' ? 'svelte/internal/client' : specifier)}${quote}`);
+const { PictureVerdicts } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`);
+
+// A server that keeps the last tap per picture, as the store's fold does.
+function server() {
+  const standing = new Map();
+  const acts = [];
+  let fail = null;
+  let hold = null;
+  const post = async (url, opts) => {
+    const body = JSON.parse(opts.body);
+    // The store is read, or written, when the request arrives; a held
+    // answer is one that was made then and lands late.
+    const held = hold;
+    const answer = () => {
+      if (fail) return json(fail[0], fail[1]);
+      if (url.endsWith('/picture/taps')) {
+        acts.push(['taps', body.paths]);
+        return json(200, { taps: Object.fromEntries([...standing].filter(([p]) => body.paths.includes(p))) });
+      }
+      acts.push([body.kind, body.path, body.reason ?? body.beside ?? null]);
+      const said = { recorded: true, kept: true };
+      if (body.kind === 'up') standing.set(body.path, (said.tap = { tap: 'up' }));
+      else if (body.kind === 'down') standing.set(body.path, (said.tap = body.reason ? { tap: 'down', reason: body.reason } : { tap: 'down' }));
+      else if (body.kind === 'clear') { standing.delete(body.path); said.tap = null; }
+      return json(200, said);
+    };
+    const made = answer();
+    if (held) await held;
+    return made;
+  };
+  return { post, acts, standing, failing: (f) => (fail = f), holding: (h) => (hold = h) };
+}
+function page(srv, state = { on: true, chat: 'main' }) {
+  const v = new PictureVerdicts({
+    post: srv.post,
+    on: () => state.on,
+    chat: () => state.chat,
+    url: (suffix) => `/api/chat/${state.chat}${suffix}`,
+    unlock: () => null,
+  });
+  return { v, state };
+}
+
+await ok('a thumb records, the same one again takes it back, and a reason follows a 👎', async () => {
+  const srv = server();
+  const { v } = page(srv);
+  await v.press('images/a.png', 'up');
+  assert.deepEqual(v.taps.get('images/a.png'), { tap: 'up' });
+  await v.press('images/a.png', 'up');
+  assert.equal(v.taps.has('images/a.png'), false);
+  await v.press('images/a.png', 'down');
+  await v.reason('images/a.png', 'not_them');
+  assert.deepEqual(v.taps.get('images/a.png'), { tap: 'down', reason: 'not_them' });
+  await v.press('images/a.png', 'up');
+  assert.deepEqual(v.taps.get('images/a.png'), { tap: 'up' });
+  assert.deepEqual(srv.acts.map(([k]) => k), ['up', 'clear', 'down', 'down', 'up']);
+  assert.deepEqual(srv.acts[3], ['down', 'images/a.png', 'not_them']);
+  assert.equal(v.notes.size, 0);
+});
+
+await ok('a tap the server refused leaves what stood, and says why on its own card', async () => {
+  const srv = server();
+  const { v } = page(srv);
+  await v.press('images/a.png', 'up');
+  srv.failing([500, 'the verdict was not recorded: disk full']);
+  await v.press('images/a.png', 'down');
+  assert.deepEqual(v.taps.get('images/a.png'), { tap: 'up' }, 'no guess at what stands');
+  assert.equal(v.notes.get('images/a.png'), 'not recorded: the verdict was not recorded: disk full');
+  srv.failing(null);
+  await v.press('images/a.png', 'down');
+  assert.equal(v.notes.has('images/a.png'), false, 'and the note goes once one lands');
+});
+
+await ok('with image learning off, or in an incognito chat, nothing is sent', async () => {
+  const srv = server();
+  const { v, state } = page(srv, { on: false, chat: 'main' });
+  await v.press('images/a.png', 'up');
+  await v.did('images/a.png', 'download');
+  await v.builtOn('images/a.png', 'continue', groups);
+  await v.load(groups);
+  assert.deepEqual(srv.acts, []);
+  state.on = true;
+  state.chat = null;
+  await v.press('images/a.png', 'up');
+  assert.deepEqual(srv.acts, [], 'nor with no chat open');
+});
+
+await ok('an answer that lands after the chat was left changes nothing in the next one', async () => {
+  const srv = server();
+  const { v, state } = page(srv);
+  let release;
+  srv.holding(new Promise((r) => (release = r)));
+  const pending = v.press('images/a.png', 'up');
+  state.chat = 'other';
+  v.reset();
+  release();
+  await pending;
+  assert.equal(v.taps.size, 0);
+  assert.equal(v.notes.size, 0);
+});
+
+await ok('a version built on is reported, and picked over the versions shown beside it', async () => {
+  const srv = server();
+  const { v } = page(srv);
+  v.saw(groups, new Map());
+  await v.builtOn('images/a3.png', 'continue', groups);
+  assert.deepEqual(srv.acts, [['continue', 'images/a3.png', null]], 'nothing else was shown: no pick');
+  v.saw(groups, new Map([['images/a.png', 'images/a2.png']]));
+  await v.builtOn('images/a2.png', 'edit', groups);
+  assert.deepEqual(srv.acts.slice(1), [
+    ['edit', 'images/a2.png', null],
+    ['pick', 'images/a2.png', ['images/a3.png']],
+  ]);
+  // The seen versions are the chat's: a chat left starts over.
+  v.reset();
+  v.saw(groups, new Map());
+  srv.acts.length = 0;
+  await v.builtOn('images/a3.png', 'continue', groups);
+  assert.deepEqual(srv.acts, [['continue', 'images/a3.png', null]]);
+  await v.did('images/b.png', 'download');
+  await v.did('images/b.png', 'save');
+  assert.deepEqual(srv.acts.slice(1).map(([k, p]) => [k, p]), [['download', 'images/b.png'], ['save', 'images/b.png']]);
+  assert.equal(v.taps.size, 0, 'none of these is a tap');
+});
+
+await ok('a page opened later is told what stands, and a failed ask keeps what it had', async () => {
+  const srv = server();
+  srv.standing.set('images/b.png', { tap: 'down', reason: 'clothes' });
+  const { v } = page(srv);
+  await v.load(groups);
+  assert.deepEqual(srv.acts, [['taps', ['images/a.png', 'images/a2.png', 'images/a3.png', 'images/b.png']]]);
+  assert.deepEqual([...v.taps], [['images/b.png', { tap: 'down', reason: 'clothes' }]]);
+  srv.failing([500, 'the verdicts could not be read']);
+  await v.load(groups);
+  assert.equal(v.taps.size, 1, '"could not ask" is not "no taps"');
+  srv.failing(null);
+  await v.load(new Map());
+  assert.equal(srv.acts.length, 1, 'no pictures, no question');
+});
+
+await ok('an ask answered across a tap is stale, and does not undo the tap', async () => {
+  const srv = server();
+  const { v } = page(srv);
+  // The ask is read before the tap exists and lands after it.
+  let release;
+  srv.holding(new Promise((r) => (release = r)));
+  const asking = v.load(groups);
+  srv.holding(null);
+  await v.press('images/a.png', 'up');
+  release();
+  await asking;
+  assert.deepEqual(v.taps.get('images/a.png'), { tap: 'up' });
+  // And of two asks, only the later one is taken.
+  srv.holding(new Promise((r) => (release = r)));
+  const first = v.load(new Map([['images/b.png', ['images/b.png']]]));
+  srv.holding(null);
+  await v.load(groups);
+  release();
+  await first;
+  assert.deepEqual(v.taps.get('images/a.png'), { tap: 'up' }, 'the earlier ask did not replace the later');
+});
+
+client.flush?.();
+console.log(`\npicture-verdict: ${passed} passed`);

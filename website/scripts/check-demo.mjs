@@ -63,6 +63,10 @@ const {LORA_ENDPOINTS: loraEndpoints} = await import(join(web, 'src/lib/loras.js
 for (const path of loraEndpoints) paths.add(path);
 const {RULES_ENDPOINTS: rulesEndpoints} = await import(join(web, 'src/lib/mail-rules.js'));
 for (const path of rulesEndpoints) paths.add(path);
+// The picture cards' verdicts in the assistant's chat, which `verdict.js`
+// builds the same way (a persona chat's are in `persona.js`'s list above).
+const {VERDICT_ENDPOINTS: verdictEndpoints} = await import(join(web, 'src/lib/verdict.js'));
+for (const path of verdictEndpoints) paths.add(path);
 
 const answered = (path) => ROUTES.some(([, pattern]) => pattern.test(path));
 const missing = [...paths].filter((p) => !answered(p)).sort();

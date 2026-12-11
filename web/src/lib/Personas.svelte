@@ -8,6 +8,8 @@
   import MdForm from './MdForm.svelte';
   import ModelChip from './ModelChip.svelte';
   import EditModal from './EditModal.svelte';
+  import PictureVerdict from './PictureVerdict.svelte';
+  import { PictureVerdicts } from './verdicts.svelte.js';
   import ChatProse from './ChatProse.svelte';
   import PictureQueue from './PictureQueue.svelte';
   import PictureLoras from './PictureLoras.svelte';
@@ -192,6 +194,27 @@
   // Each answer's citations with the check made of each (§10.4).
   const cites = $derived(citeEntries(run.entries, run.citations));
   const pictureUrl = (path) => fileUrl(key, path, chosen?.locked ? token : null);
+  // The owner's verdicts on the pictures (IMAGE-LEARNING-DESIGN.md step 1),
+  // as in the assistant's chat: 👍, 👎 and why on the card, and the acts the
+  // card already has, told to the server as they happen. Behind her lock
+  // with everything else here, so a locked persona's go with the token.
+  const learning = $derived(isShown(features.rows, 'image_learning'));
+  const verdicts = new PictureVerdicts({
+    post: fetch,
+    on: () => learning,
+    chat: () => key,
+    url: (suffix) => chatUrl(key, suffix),
+    unlock: () => (chosen?.locked ? token : null),
+  });
+  $effect(() => {
+    verdicts.saw(versions.groups, chosenVersion);
+  });
+  // Asked again only when the pictures shown change, not on every token.
+  const picturesShown = $derived([...versions.groups.values()].flat().join('\n'));
+  $effect(() => {
+    if (!learning || !key || !picturesShown) return;
+    untrack(() => verdicts.load(versions.groups));
+  });
   const callPictures = $derived(callBefore ? picturesSince(run.entries, callBefore) : []);
   const callRedrawable = $derived(redrawablePictures(run.entries));
   // The call screen shows the chat's own transcript, which the call's turns
@@ -220,6 +243,7 @@
     // succeeding (review of #494).
     if (why) pictureNote = { path, why };
     else if (pictureNote?.path === path) pictureNote = null;
+    if (!why) verdicts.did(path, 'download');
     return why;
   }
 
@@ -946,6 +970,7 @@
     // the last chat's files are paths in another jail.
     imageEdit = null;
     pictureNote = null;
+    verdicts.reset();
     attachments = [];
     chosenVersion = new Map();
     // Or the previous chat's resources show for a round trip (review of #418).
@@ -1448,6 +1473,12 @@
       if (!res.ok) throw new Error((await res.text()).trim());
       const data = await res.json();
       if (from) continuing = null;
+      // A Continue or an Edit the server took as a turn of its own: that
+      // version was good enough to build on. Never a Regenerate, which is
+      // Redraw's to record (step 2).
+      if (edit && !edit.redraw && data.started) {
+        verdicts.builtOn(edit.picture, from ? 'continue' : 'edit', versions.groups);
+      }
       // Pictures the persona was not shown, said here since the chips are
       // gone — the assistant's chat's wording, for the same three reasons.
       if (data.started && data.pictures_not_shown > 0) {
@@ -2136,6 +2167,9 @@
                   <span aria-live="polite">{at + 1}/{list.length}</span>
                   <button class="vstep" aria-label="Next version" disabled={at === list.length - 1} onclick={() => stepVersion(picture, list, 1)}>›</button>
                 </span>
+              {/if}
+              {#if learning}
+                <PictureVerdict standing={verdicts.taps.get(shown)} note={verdicts.notes.get(shown) ?? ''} onpress={(thumb) => verdicts.press(shown, thumb)} onreason={(reason) => verdicts.reason(shown, reason)} />
               {/if}
               <!-- Held back while a reply runs, as Regenerate is: a change to a
                    picture waits for it (PICTURE_CHANGE_WAITS). -->

@@ -1462,8 +1462,28 @@ whose collector deletes any blob no library entry names. The pins are bounded
 by `[image_learning] pin_budget_mb`: at the budget a new pin is refused and the
 refusal is written on the event's own line, and nothing already kept is
 evicted. `forget::forget` takes a chat's lines and every pin no other line
-still names, under the store's writer lock. Persona chats have no whole-chat
-delete today; `Store::forget` takes `Chat::Persona` for when they do.
+still names, under the store's writer lock, and `mecha persona memory forget
+--chat` does the same for a persona chat (`Chat::Persona`).
+
+**The web cards write them through `serve/verdicts.rs`, and three types
+carry the rules there.** Who may record is the chats' own answer:
+`chat::verdict_target` matches on `Recording`, so an incognito chat is
+refused where the type says it has no transcript, and
+`PersonaChats::verdict_target` answers behind the persona's lock. What may be
+recorded is an `imagelearn::Picture`, built only through
+`WorkspaceFiles::read`, so a path the page names is resolved inside the
+chat's workspace before a byte is read and a path out of it is the same 404
+as a missing file. And what the page may say is the closed `Pressed`, which
+leaves out Redraw and sets a pick's share itself: a page's pick is the
+owner's own, never the holdout's. The page reports the act and no model can:
+there is no tool behind these routes. A tap can be taken back
+(`Kind::Clear`), and the tap that stands is the last one in file order
+(`Read::taps`), which is the one reading every surface shares. The card
+learns what stands from `Store::taps_shown`, which reads no picture for a
+chat with no tap and otherwise hashes each picture once per process
+(`Picture::sha_at`); a verdict is always recorded from the bytes. The routes
+are `Feature::ImageLearning`'s, so with the switch off they answer
+`feature_off` and nothing is written.
 
 ## Video generation
 

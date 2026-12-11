@@ -327,15 +327,15 @@ impl Feature {
             | Feature::Followups
             // Off, `mecha github collect` refuses, so nothing is asked of
             // GitHub and the store is not written.
-            | Feature::Github => true,
+            | Feature::Github
+            // Off, the picture cards' routes refuse, so no verdict is
+            // written and no picture pinned.
+            | Feature::ImageLearning => true,
             // Its guards are still to come: today the switch says only that
             // the owner wants the home store, and every attachment is an
             // explicit `--episodic-memory`. Answers `true` in the change
             // that makes an ordinary session attach the home store.
             Feature::Memory => false,
-            // Its guards come with its first writer, the web cards' routes
-            // (step 1b): until then nothing records, on or off.
-            Feature::ImageLearning => false,
             Feature::Incognito
             | Feature::Tasks
             | Feature::Ocr

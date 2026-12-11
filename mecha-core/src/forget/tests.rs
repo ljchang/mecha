@@ -108,11 +108,13 @@ fn seeded(home: &Path) -> Roots {
     write(&gone_only, CANARY);
     write(&both, "a picture both chats were shown");
     write(&kept_only, "an ordinary picture");
+    // Opened as a surface opens one: through the directory as a workspace.
+    let files = crate::workspace_files::WorkspaceFiles::open(&pictures).unwrap();
     for (chat, picture) in [
-        (&gone, &gone_only),
-        (&gone, &both),
-        (&kept, &both),
-        (&kept, &kept_only),
+        (&gone, "gone.png"),
+        (&gone, "both.png"),
+        (&kept, "both.png"),
+        (&kept, "kept.png"),
     ] {
         verdicts
             .record(
@@ -120,7 +122,7 @@ fn seeded(home: &Path) -> Roots {
                 &crate::imagelearn::Act {
                     kind: crate::imagelearn::Kind::Up,
                     reason: None,
-                    picture,
+                    picture: &crate::imagelearn::Picture::open(&files, picture).unwrap(),
                     losers: &[],
                     share: None,
                 },

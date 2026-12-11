@@ -58,6 +58,11 @@ function page({ running = false, status = 200, continuingHere = null } = {}) {
      const closeIncognito = () => {};
      const receiveInput = () => {};
      const pushEntry = (e) => notes.push(e.text);
+     // What the card tells the server the owner did with a picture
+     // (IMAGE-LEARNING-DESIGN.md §4.2): a Continue is the version built on.
+     const built = [];
+     const versions = { groups: new Map() };
+     const verdicts = { builtOn: (path, kind) => built.push([path, kind]) };
      const fetch = async (url, opts) => {
        urls.push(url);
        bodies.push(JSON.parse(opts.body));
@@ -72,7 +77,7 @@ function page({ running = false, status = 200, continuingHere = null } = {}) {
      return {
        regen: () => regenerate('images/a.png', 'images/b.png'),
        typed: (t) => { draft = t; return send(); },
-       state: () => ({ bodies, notes, urls, draft, attachments, grantsOpen, continuing, chosen: [...chosenVersion.keys()] }),
+       state: () => ({ bodies, notes, urls, draft, attachments, grantsOpen, continuing, built, chosen: [...chosenVersion.keys()] }),
      };`,
   )(running, status, continuingHere, parseGrantCommand);
 }
@@ -86,6 +91,9 @@ function page({ running = false, status = 200, continuingHere = null } = {}) {
   is(body, { text: 'Regenerate images/b.png', attachments: [], regenerate: 'images/b.png' }, 'of the version showing, as `regenerate`, with no files');
   is([s.draft, s.attachments], ['half a thought', ['inbox/notes.pdf']], "the owner's draft and files stay in the composer");
   is(s.chosen, [], 'the card goes back to the newest, so the new version is what lands');
+  // Step 2's Redraw records a redraw with its reason; until then a
+  // Regenerate cannot be told from "show me another", so it says nothing.
+  is(s.built, [], 'and a Regenerate reports no verdict on the picture');
 }
 
 {
@@ -129,6 +137,8 @@ function page({ running = false, status = 200, continuingHere = null } = {}) {
     'as `continue`, with the words alone and the line the owner sees',
   );
   is(s.continuing, null, 'and the Continue is spent');
+  is(s.built, [['images/a.png', 'continue']], 'and the picture is reported as built on, once the turn started');
+  is(s.notes, [], 'with nothing said about it in the chat');
 }
 
 {
@@ -150,6 +160,7 @@ function page({ running = false, status = 200, continuingHere = null } = {}) {
     ['make it night', ['inbox/notes.pdf'], 'images/a.png'],
     'its words, its files and the Continue are given back',
   );
+  is(s.built, [], 'and nothing is reported: the picture was not built on');
 }
 
 {

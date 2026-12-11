@@ -1,7 +1,9 @@
 # Pictures that learn from the owner
 
-**Status: proposal, 2026-12-10; rulings through 2026-12-11. Nothing is
-built.** The owner ruled IL1–IL8,
+**Status: proposal, 2026-12-10; rulings through 2026-12-11. Step 1
+(signals) is built, behind `[features] image_learning`, off by default:
+the store, and the web cards that write it. Nothing reads a verdict back
+into a picture yet.** The owner ruled IL1–IL8,
 IL10 and IL11 on 2026-12-10, and IL9 in two parts (on demand, 2026-12-10;
 the model, EmbeddingGemma 2, 2026-12-11). IL12–IL14 are open (§10).
 
@@ -134,16 +136,23 @@ have to be learned again in every chat the character appears in.
   nothing else.
   A free-text reason would be the owner's words, which is clean but makes
   every consumer parse prose; it is left out of v1.
+- **A tap can be taken back.** The same thumb pressed again records a
+  take-back, and the last tap on a picture is the one that stands. The file
+  is append-only, so a 👍 pressed by mistake is answered by a later line,
+  never by editing the first; a 👎 and the reason given after it are two
+  lines, and the later one stands. A take-back is not a verdict and keeps
+  no picture. (Added while building step 1: the design had no way from a
+  mis-tap back to no verdict.)
 
 ### 4.2 Implicit
 
 | Act | Reads as | Notes |
 |---|---|---|
-| Redraw (replaces Regenerate, IL10) | The version showing lost to the next, unless the reason was `another` | Only against the versions the owner was shown, never a render the harness redrew before the owner saw it (`PEOPLE_REDRAWS`) |
+| Redraw (replaces Regenerate, IL10) | The version showing lost to the next, unless the reason was `another` | Only against the versions the owner was shown, never a render the harness redrew before the owner saw it (`PEOPLE_REDRAWS`). Until step 2 replaces it, a Regenerate records nothing: with no chips, a redraw cannot be told from "show me another" |
 | Continue or Edit built on a version | That version was good enough to build on | Edit also says something in it was wrong, and its words say what |
 | Download | Strong positive | |
 | Save to library | Strong positive, and a bank candidate (§6.2) | |
-| Version picked on a ‹k/n› card | That version over the siblings the owner saw | The page records which versions were shown; one never shown is not a loser |
+| Version picked on a ‹k/n› card | That version over the siblings the owner saw | The page records which versions were shown; one never shown is not a loser. In step 1 the pick is the version the owner builds on: a Continue or an Edit on one version of a card that showed them others. A 👍 or a download is not a pick, since each can be given to several versions |
 | Nothing | No verdict | Never counted |
 
 ## 5. Storage
@@ -501,7 +510,8 @@ show that, because they grade the loop by its own question.
 
 Each step is useful on its own, and each has a gate before the next.
 
-1. **Signals.** Taps and reason chips on picture cards; implicit acts and
+1. **Signals.** *Built: the store, its settings, forget and `doctor` in
+   #979; the cards, their routes and the feature's guard after it.* Taps and reason chips on picture cards; implicit acts and
    version picks recorded; `events.jsonl`; liked bytes pinned within the
    budget; `forget::forget`'s `imagelearn/` arm; the `Recording::Kept`-only
    witness with its source-reading test (§5, IL1); `SessionKind` on every
