@@ -65,7 +65,8 @@ embed passages again as files are next read. Recall of earlier sessions
 keeps its own index and drops it the same way, but re-embeds all of it in
 one pass, which the first recall after a switch starts. In the web chat that
 pass runs in the background and no turn waits for it, so recall finds
-nothing by meaning until it finishes; `mecha run` waits for it. In each, the
+nothing by meaning until it finishes; `mecha run --spans-deliver` waits for
+it. In each, the
 length is the only sign of which model made a vector. Persona file search
 also records mecha's query instruction, but that changes only with mecha's
 code, never with the model served, so two models of the same length would
