@@ -394,8 +394,8 @@
   .dh.today .dn, .dh.today .dd { color: var(--accent-400); }
   .allday { display: flex; border-bottom: 1px solid var(--accent-900); }
   .bars { flex: 1; position: relative; }
-  .bar { position: absolute; height: 20px; border: none; border-left: 3px solid hsl(var(--h) 55% 62%); border-radius: 4px; background: hsl(var(--h) 35% 26%); color: var(--text); font: inherit; font-size: 11px; text-align: left; padding: 0 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
-  .bar.before { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left-style: dashed; }
+  .bar { position: absolute; height: 20px; border: none; border-radius: 4px; background: hsl(var(--h) 35% 26%); color: var(--text); font: inherit; font-size: 11px; text-align: left; padding: 0 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
+  .bar.before { border-top-left-radius: 0; border-bottom-left-radius: 0; }
   .bar.after { border-top-right-radius: 0; border-bottom-right-radius: 0; }
   .scroll { flex: 1; min-height: 0; overflow-y: auto; }
   .hours { display: flex; position: relative; }
@@ -404,14 +404,15 @@
   .col.today { background: color-mix(in srgb, var(--accent-900) 35%, transparent); }
   .line { position: absolute; left: 0; right: 0; border-top: 1px solid var(--accent-900); opacity: 0.6; }
   .now { position: absolute; left: 0; right: 0; border-top: 2px solid var(--hazard); z-index: 2; pointer-events: none; }
-  .ev { position: absolute; box-sizing: border-box; border: none; border-left: 3px solid hsl(var(--h) 55% 62%); border-radius: 4px; background: hsl(var(--h) 35% 26%); color: var(--text); font: inherit; text-align: left; padding: 3px 5px; overflow: hidden; display: flex; flex-direction: column; gap: 1px; cursor: pointer; z-index: 1; }
+  .ev { position: absolute; box-sizing: border-box; border: none; border-radius: 4px; background: hsl(var(--h) 35% 26%); color: var(--text); font: inherit; text-align: left; padding: 3px 6px; overflow: hidden; display: flex; flex-direction: column; gap: 1px; cursor: pointer; z-index: 1; }
   .ev.short { flex-direction: row; gap: 6px; align-items: baseline; padding-top: 1px; padding-bottom: 1px; }
   .ev:hover, .ev.on, .bar:hover { background: hsl(var(--h) 38% 34%); }
   .et { font-size: 11px; font-weight: 500; line-height: 1.25; overflow: hidden; overflow-wrap: anywhere; }
   .ev.short .et { white-space: nowrap; text-overflow: ellipsis; }
   .ew { font-family: var(--mono); font-size: 9px; color: hsl(var(--h) 40% 80%); white-space: nowrap; }
   .faint { opacity: 0.45; text-decoration: line-through; }
-  .stale { border-left-style: dashed; }
+  /* Rows from an earlier read: outlined, so they read as not current. */
+  .stale { outline: 1px dashed hsl(var(--h) 45% 60%); outline-offset: -1px; background: hsl(var(--h) 25% 20%); }
 
   .list { flex: 1; overflow-y: auto; padding: 0 var(--gutter) 24px; display: flex; flex-direction: column; gap: 12px; }
   .fold { font-size: 13px; }
