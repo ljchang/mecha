@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.25] - 2026-12-11
+
 ### Changed
 
 - **The embeddings server's model is a choice from a catalog, and a new
@@ -6392,7 +6394,8 @@ under Added; later releases will record only what changed.
   benchmarks, the TUI survey, and a branching design recorded as a deliberate
   non-implementation.
 
-[Unreleased]: https://github.com/ljchang/mecha/compare/v0.1.24...HEAD
+[Unreleased]: https://github.com/ljchang/mecha/compare/v0.1.25...HEAD
+[0.1.25]: https://github.com/ljchang/mecha/releases/tag/v0.1.25
 [0.1.24]: https://github.com/ljchang/mecha/releases/tag/v0.1.24
 [0.1.23]: https://github.com/ljchang/mecha/releases/tag/v0.1.23
 [0.1.22]: https://github.com/ljchang/mecha/releases/tag/v0.1.22
