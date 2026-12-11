@@ -6980,7 +6980,10 @@ now makes the move one recorded event:
   found on review of #293). **A recorded web chat's mode is kept beside its
   transcript** (`<id>.mode`, `archive::mode_file`): absent is read-only,
   unknown is read-only, `archive::archive` and `forget` clear it, and an
-  incognito chat keeps none. Held only in the process, every serve restart
+  incognito chat keeps none. It is permission-granting state, and what
+  keeps a model from writing it is the jail never being rooted over the
+  mecha home (`work::ensure_outside_mecha_home`) and grants never covering
+  it. Held only in the process, every serve restart
   reset every chat to read-only with nothing said (2026-12-11, seven
   restarts in a day). **Why the registry and
   not the variable:** the command string can set the variable

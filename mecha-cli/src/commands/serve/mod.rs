@@ -7174,7 +7174,7 @@ mod boundary_tests {
             .to_string();
         // The endpoint's own write is what a restart reads back, and
         // closing the chat is what removes it.
-        let kept = mecha_core::archive::mode_file(chat.sessions_dir(), &id);
+        let kept = mecha_core::archive::mode_file(chat.sessions_dir(), &id).unwrap();
         assert_eq!(std::fs::read_to_string(&kept).unwrap(), "ask");
         let r = app
             .clone()
