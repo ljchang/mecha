@@ -52,8 +52,11 @@ triage found in a thread is in Mail.
   (`/api/outbox`), and the triage verdict's grounded deadline
   (`mail_triage.rs`). `/api/jobs` gives each job a single `next`, so a daily
   job would draw one marker in this week and none in a week already past;
-  the jobs layer needs each job's fires across the window shown, which
-  `cron.rs` can compute (`next_after`) and no route returns.
+  the jobs layer needs each job's fires across the window shown, and no
+  route returns them. `serve::jobs::next_times` already answers "the next
+  *n* fires after an instant, or why the schedule cannot be read" for
+  `/api/jobs/preview`; the new route is that, bounded by an end instead of
+  a count, and it inherits the never-runs and bad-timezone answers.
 - **`meeting-prep` is a starter template, not a job that takes an event.**
   `web/src/lib/jobs.js` offers it as a schedule to save (weekdays, "look at
   tomorrow's calendar"). Nothing today runs prep for one named event.
@@ -125,9 +128,13 @@ its first turn has delivered none. Step 5 picks one of two shapes and says
 which. Either the run is given only the event's id and reads the event
 through a tool that declares `untrusted_input` and calls `.from_outside()`,
 so the taint arrives with the text; or the event is folded into the prompt
-under a stem `Taint::arm_for_content` matches, as the situation brief is.
-The first is preferred: it adds no stem, and the run reads the event as it
-is at that moment.
+under a stem `Taint::arm_for_content` matches. That function has two kinds
+of stem, and only one will do: the situation brief's kind arms `private`
+alone, and the diagnostician's digest and the persona files arm `private`
+and `untrusted`. A stranger's prose needs the second kind; a fold under the
+first would leave the interlock open with both legs present. The tool shape
+is preferred: it adds no stem, and the run reads the event as it is at that
+moment.
 
 ### 3.4 Edits
 
@@ -135,7 +142,7 @@ The owner's own edits go directly to the provider, held for `HOLD_MS` first.
 
 | Act | Reaches | Before it goes |
 |---|---|---|
-| Create with no guests | the provider, as a hold | the undo window |
+| Create with no guests | the provider, directly, on the calendar the owner picked | the undo window |
 | Create with guests | the outbox, as today | the owner releases the card |
 | Move, resize, retitle | the provider | the undo window |
 | Delete | the provider | the undo window |
@@ -148,8 +155,15 @@ window closes**: the event cannot be made again under its id, and guests
 would get a cancellation and then a new invitation. The held notice for a
 delete says so.
 
-**A model's edit still stages.** The rule is about who acts: the owner's
-click on the owner's page is the approval an outbox card would ask for.
+**The owner's create is not a `calendar_hold`.** That tool is primary
+calendar only and private to the owner's sharees, which is what bought a
+*model* an unstaged write (`PROVENANCE-DESIGN.md` §2, R-P1). The owner's own
+event has neither restriction: it lands on the calendar they picked, with
+the provider's default visibility.
+
+**A model's edit still stages**, with `calendar_hold` the one standing
+exception, as today. The rule is about who acts: the owner's click on the
+owner's page is the approval an outbox card would ask for.
 These routes are the owner's door only. What makes that structural is that
 no tool wraps them, as none wraps `/api/outbox/{id}/approve`, which already
 releases to a provider from a route; a route being on loopback is not the
@@ -245,7 +259,9 @@ it is not in the first build.
 - **Other people's calendars and free time.** `calendar_freebusy` answers
   that for the model, and the booking page for strangers.
 - **A new `Feature` variant.** The tab is a view of `mail` (`VIEW_FEATURE`),
-  and each layer asks its own feature. `ARCHITECTURE.md` §Features → *Adding
+  and each layer that has a feature asks it: account calendars ask `mail`
+  and due tasks ask `tasks`, while jobs and the outbox are core stores with
+  none. `ARCHITECTURE.md` §Features → *Adding
   a feature* items 6 and 7 still apply.
 
 ## 6. Rulings (owner, 2026-12-11)
