@@ -174,7 +174,7 @@ Under each picture:
   by the page, so no picture address lands in your browser's history.
 - **Save to library** makes the picture a recurring character
   ([below](#recurring-characters-the-image-library)).
-- **👍 and 👎**, with `image_learning = true` in `[features]`. A 👎 offers
+- **Thumbs up and thumbs down**, with `image_learning = true` in `[features]`. A thumbs down offers
   six reasons you can tap or skip (not what I asked, doesn't look like
   them, someone doubled or extra, anatomy, wrong clothes, light and
   framing); it records, and never redraws. Tap the same thumb again to take
@@ -390,7 +390,7 @@ stay in its cache until you clear the site's data.
   is recognised by its content and keeps its scene. Deleting an assistant
   chat, or forgetting a persona chat's memories, removes the records it
   wrote.
-- **Your verdicts, when image learning is on.** Each 👍 or 👎, and each
+- **Your verdicts, when image learning is on.** Each thumbs up or down, and each
   Continue, Edit, download or save to the library, adds one line to
   `~/.mecha/imagelearn/events.jsonl`: the picture's fingerprint, which chat
   it was in, and what you did. It holds no prompt and none of the chat's

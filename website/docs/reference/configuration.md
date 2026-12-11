@@ -535,7 +535,7 @@ setup` asks about it. `mecha features enable <id>` writes `true` in place; a
 ```
 
 `image_learning` requires `image` and defaults off. On, the web chat's
-picture cards show 👍 and 👎, and your verdicts on pictures, and the pictures
+picture cards show a thumbs up and a thumbs down, and your verdicts on pictures, and the pictures
 themselves, are kept in `~/.mecha/imagelearn/`; never from an incognito chat.
 Off, the cards show neither and nothing is recorded. Its settings are
 [`[image_learning]`](#image_learning).
