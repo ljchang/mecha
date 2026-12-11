@@ -206,11 +206,19 @@ pub async fn execute(args: Args) -> Result<()> {
             );
             let memory = SessionMemory::open_for_recovery(&request)?;
             // A read: a home that never appraised anything gains no directory.
-            let (rows, skipped) =
-                match mecha_core::appraisal_store::AppraisalStore::open_existing_default() {
-                    Some(store) => store.for_owner()?,
-                    None => (Vec::new(), 0),
-                };
+            // Both ledgers: the record made after each session, and the
+            // ones made while it ran.
+            let (mut rows, mut skipped, mut in_run_in_file) = (Vec::new(), 0, 0);
+            if let Some(store) =
+                mecha_core::appraisal_store::AppraisalStore::open_existing_default()
+            {
+                (rows, skipped) = store.for_owner()?;
+                let (in_run, unread) = store.in_run_for_owner()?;
+                in_run_in_file = in_run.len();
+                skipped += unread;
+                rows.extend(in_run);
+            }
+            let in_file = rows.len() - in_run_in_file;
             let before = memory.appraisals_kept()?.appraisals.len();
             let mut refused = Vec::new();
             // A row that names no session cannot be kept (its source id is
@@ -233,11 +241,13 @@ pub async fn execute(args: Args) -> Result<()> {
             serde_json::json!({
                 "protocol": SESSION_MEMORY_PROTOCOL,
                 "status": "backfilled",
-                "in_file": rows.len(),
+                "in_file": in_file,
+                "in_run_in_file": in_run_in_file,
                 "unreadable_lines": skipped,
                 "no_session": no_session,
                 "kept_before": before,
                 "kept": kept.appraisals.len(),
+                "kept_in_run": kept.appraisals.iter().filter(|a| a.point.is_some()).count(),
                 "unreadable_in_store": kept.unreadable,
                 "refused": refused,
             })

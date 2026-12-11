@@ -12040,7 +12040,17 @@ typed turn of the web chat make one, behind `Lever::InRunAppraisal`
 - **Its own ledger.** `AppraisalStore::record_in_run` appends to
   `in-run.jsonl` with the `DecisionPoint` on the row. A row in the nightly
   ledger would make `mecha distill` find the session already appraised.
-  `in_run_for_owner` is its one reader.
+  `in_run_for_owner` is its reader, for the owner's readout
+  (`mecha sessions appraise` prints each beside the session's own, with
+  its decision point) and the backfill.
+- **And a copy in the memory store, one a record.** Where the home has a
+  store the appraiser keeps each record there too
+  (`SessionMemory::retain_appraisal`), under `<session>:appraisal:<id>`,
+  so two points are two records, neither replaces the session's
+  `<session>:appraisal`, and forgetting the session takes them all. A
+  withdrawn session's is not copied. A copy that fails is counted
+  (`Counts::not_copied`) and never fails the ledger's write;
+  `appraisals-backfill` writes both ledgers across.
 - **A subagent has none.** Its points are its parent's turn.
 
 The graph episode stays as it is (R25), pinned twice in `distill.rs`. The

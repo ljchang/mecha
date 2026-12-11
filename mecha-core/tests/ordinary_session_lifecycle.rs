@@ -1869,13 +1869,49 @@ fn an_appraisal_is_kept_in_the_store_and_follows_its_sessions_forget() {
     let kept = mem.appraisals_kept().unwrap();
     assert_eq!(kept.appraisals.len(), 2);
     assert!(kept.appraisals.contains(&revised) && !kept.appraisals.contains(&first));
+    // Records made while the session ran are kept beside the one made
+    // after it, each under its own id: two points are two records, and
+    // neither replaces the session's.
+    let during = |id: &str, kind: &str| -> TextAppraisal {
+        let mut r = row(
+            "first",
+            "clean",
+            false,
+            &format!(r#","point":{{"kind":"{kind}","turn":1,"messages":4}}"#),
+        );
+        r.id = id.into();
+        r
+    };
+    let (write, end) = (
+        during("apr-w", "before_write"),
+        during("apr-e", "end_of_run"),
+    );
+    mem.retain_appraisal(&write).unwrap();
+    mem.retain_appraisal(&end).unwrap();
+    mem.retain_appraisal(&end).unwrap();
+    assert!(
+        mem.retain_appraisal(&during(" ", "end_of_run")).is_err(),
+        "an in-run record with no id has no key"
+    );
+    let kept = mem.appraisals_kept().unwrap();
+    assert_eq!(kept.appraisals.len(), 4);
+    assert_eq!(
+        kept.appraisals.iter().filter(|a| a.point.is_some()).count(),
+        2
+    );
+    assert!(kept.appraisals.contains(&revised));
     // The readers beside it see none of it.
     assert!(mem.episodes().unwrap().0.is_empty());
     drop(mem);
+    // Forgetting the session takes its in-run records with it.
     let recovery = SessionMemory::open_for_recovery(&f.request).unwrap();
-    assert_eq!(recovery.forget_session("first").unwrap().records, 1);
+    assert_eq!(recovery.forget_session("first").unwrap().records, 3);
     let kept = recovery.appraisals_kept().unwrap();
     assert_eq!(kept.appraisals, vec![tainted]);
+    assert!(
+        recovery.retain_appraisal(&write).is_err(),
+        "a forgotten session's in-run record stays gone"
+    );
     assert!(
         recovery.retain_appraisal(&revised).is_err(),
         "forgotten stays gone"

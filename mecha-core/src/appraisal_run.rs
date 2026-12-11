@@ -105,6 +105,9 @@ pub struct Counts {
     /// Points given up because the model was being switched, or was not
     /// known to be the one still loaded.
     pub yielded: usize,
+    /// Records written to the ledger whose copy in the memory store was
+    /// not: the ledger has them, and a backfill writes them across.
+    pub not_copied: usize,
 }
 
 impl Counts {
@@ -115,12 +118,33 @@ impl Counts {
         if written + malformed + self.no_seat + self.busy + self.failed + self.yielded == 0 {
             return None;
         }
-        Some(format!(
+        let reasons: Vec<String> = self
+            .malformed
+            .iter()
+            .map(|(why, n)| format!("{why} {n}"))
+            .collect();
+        let mut line = format!(
             "in-run appraisals: {written} written · {} skipped for want of a seat · {} skipped \
-             behind one in flight · {} not sent (model switching or not confirmed loaded) · {malformed} malformed · {} \
-             failed",
-            self.no_seat, self.busy, self.yielded, self.failed
-        ))
+             behind one in flight · {} not sent (model switching or not confirmed loaded) · \
+             {malformed} malformed{} · {} failed",
+            self.no_seat,
+            self.busy,
+            self.yielded,
+            if reasons.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", reasons.join(", "))
+            },
+            self.failed
+        );
+        if self.not_copied > 0 {
+            let _ = write!(
+                line,
+                " · {} not copied to the memory store",
+                self.not_copied
+            );
+        }
+        Some(line)
     }
 }
 
@@ -139,6 +163,8 @@ pub struct InRunAppraiser {
     known: KnownPointers,
     /// The server the run's model is on, when its starter named one.
     served: Option<Arc<Served>>,
+    /// The home's memory store, where each record is also kept (ruling 1).
+    memory: Option<Arc<crate::memory_session::SessionMemory>>,
     counts: Arc<Mutex<Counts>>,
     in_flight: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
@@ -227,10 +253,29 @@ impl InRunAppraiser {
         } else {
             NotArmed::NotLocal
         })?;
-        Ok(appraiser.on_server(
+        let appraiser = appraiser.on_server(
             crate::hold::Holds::new(crate::hold::dir_under(&home)),
             &server.base_url,
-        ))
+        );
+        // The store's copy, where the home has a store. One that is there
+        // and cannot be opened is said; the ledger is written either way.
+        Ok(match crate::memory_session::store_for_appraisals(&home) {
+            Ok(Some(memory)) => appraiser.keeping(memory),
+            Ok(None) => appraiser,
+            Err(e) => {
+                tracing::warn!(
+                    "in-run appraisal: the memory store could not be opened ({e:#}); \
+                     records go to the ledger alone"
+                );
+                appraiser
+            }
+        })
+    }
+
+    /// Keep each record in this memory store as well as the ledger.
+    pub(crate) fn keeping(mut self, memory: crate::memory_session::SessionMemory) -> Self {
+        self.memory = Some(Arc::new(memory));
+        self
     }
 
     /// Hold the model at `base_url` for each appraisal, and ask only while
@@ -270,6 +315,7 @@ impl InRunAppraiser {
             goals,
             known,
             served: None,
+            memory: None,
             counts: Arc::default(),
             in_flight: Mutex::new(None),
         })
@@ -334,13 +380,14 @@ impl InRunAppraiser {
             turn,
             messages: messages.len(),
         };
-        let (provider, store, known, counts, permits, served) = (
+        let (provider, store, known, counts, permits, served, memory) = (
             self.provider.clone(),
             self.store.clone(),
             self.known.clone(),
             self.counts.clone(),
             self.permits.clone(),
             self.served.clone(),
+            self.memory.clone(),
         );
         let (model, asked) = (
             self.model.clone(),
@@ -399,7 +446,22 @@ impl InRunAppraiser {
             };
             let mut counts = counts.lock().unwrap_or_else(|e| e.into_inner());
             match outcome {
-                Ok(Recorded::Written { .. }) => *counts.written.entry(kind).or_default() += 1,
+                Ok(Recorded::Written { row, .. }) => {
+                    *counts.written.entry(kind).or_default() += 1;
+                    // The record just sealed, written across whole. Not for
+                    // a session the owner has withdrawn.
+                    if let Some(memory) = &memory {
+                        let copied = match store.is_withdrawn(&row.session_id) {
+                            Ok(true) => Ok(()),
+                            Ok(false) => memory.retain_appraisal(&row),
+                            Err(e) => Err(e),
+                        };
+                        if let Err(e) = copied {
+                            tracing::warn!("in-run appraisal: no copy in the memory store: {e:#}");
+                            counts.not_copied += 1;
+                        }
+                    }
+                }
                 Ok(Recorded::Empty) => {
                     *counts
                         .malformed

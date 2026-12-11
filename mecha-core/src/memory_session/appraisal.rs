@@ -1,4 +1,5 @@
-//! The session appraisal kept in the store: one record a session, under a
+//! The session appraisal kept in the store: one record a session, and one
+//! for each appraisal made while it ran, under a
 //! connector general recall never serves (`memory::HIDDEN_APPRAISALS`), read
 //! only by [`SessionMemory::appraisals_kept`].
 //!
@@ -29,7 +30,25 @@ fn connector() -> String {
     format!("{HIDDEN_APPRAISALS}v1")
 }
 
-/// Every appraisal the store holds, oldest first, and how many records
+/// The home's memory store, for the appraisals' copy: `Ok(None)` when the
+/// home has none. One that is there and cannot be opened is an error for
+/// the caller to say, never a home with none.
+pub fn store_for_appraisals(home: &std::path::Path) -> Result<Option<SessionMemory>> {
+    use crate::memory_home::{self, Store};
+    match memory_home::store(home) {
+        Store::Absent => Ok(None),
+        Store::Whole => memory_home::request(home)
+            .and_then(|request| SessionMemory::open_for_recovery(&request))
+            .map(Some),
+        Store::Partial | Store::Unreadable => Err(anyhow::anyhow!(
+            "it is incomplete or unreadable: {}",
+            memory_home::REPAIR
+        )),
+    }
+}
+
+/// Every appraisal the store holds, made after a session or during it (the
+/// record's `point` says which), oldest first, and how many records
 /// under the connector could not be read as one.
 #[derive(Debug, Clone, Default)]
 pub struct KeptAppraisals {
@@ -38,20 +57,31 @@ pub struct KeptAppraisals {
 }
 
 impl SessionMemory {
-    /// Keep a sealed appraisal, one a session. Kept again unchanged, it is
-    /// the same record; kept changed, it gains a revision. Refused for a
-    /// record with no session, and for a session that was forgotten.
+    /// Keep a sealed appraisal: one a session for the record made after it
+    /// ended, and one for each made while it ran (a record that carries its
+    /// decision point), keyed by that record's own id. Kept again unchanged,
+    /// it is the same record; kept changed, it gains a revision. Refused for
+    /// a record with no session, and for a session that was forgotten:
+    /// every source id begins with the session's, which is what a forget
+    /// selects on.
     pub fn retain_appraisal(&self, appraisal: &TextAppraisal) -> Result<()> {
         let session = appraisal.session_id.trim();
         ensure!(
             !session.is_empty(),
             "an appraisal with no session is not kept"
         );
+        ensure!(
+            appraisal.point.is_none() || !appraisal.id.trim().is_empty(),
+            "an appraisal made during a run is kept under its id, and this one has none"
+        );
         self.memory()?.capture(Capture {
             source: SourceKey {
                 connector: connector(),
                 account: self.request.account.clone(),
-                id: format!("{session}:appraisal"),
+                id: match appraisal.point {
+                    None => format!("{session}:appraisal"),
+                    Some(_) => format!("{session}:appraisal:{}", appraisal.id.trim()),
+                },
             },
             text: serde_json::to_string(appraisal)?,
             occurred_at: None,

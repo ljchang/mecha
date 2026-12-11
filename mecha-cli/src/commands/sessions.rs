@@ -82,7 +82,8 @@ pub enum Args {
     /// owner's readout reads every appraisal (R19). `--text` prints every
     /// text appraisal on record the same way, newest first.
     Appraise {
-        /// A session id or unique prefix: print its text appraisal.
+        /// A session id or unique prefix: print its text appraisal, and
+        /// any made while it ran.
         session: Option<String>,
 
         /// Print every text appraisal on record, newest first (`-n` caps
@@ -1519,9 +1520,16 @@ fn text_appraisal_readout(session: Option<&str>, limit: Option<usize>, json: boo
     let (rows, reflections) = match AppraisalStore::open_existing_default() {
         None => (Vec::new(), Vec::new()),
         Some(store) => {
-            let (rows, skipped) = store
+            let (mut rows, mut skipped) = store
                 .for_owner()
                 .context("the text-appraisal store could not be read")?;
+            // The records made while a run was going, beside the one made
+            // after it: each says its decision point.
+            let (in_run, unread) = store
+                .in_run_for_owner()
+                .context("the in-run appraisal ledger could not be read")?;
+            rows.extend(in_run);
+            skipped += unread;
             if skipped > 0 {
                 eprintln!("mecha: {skipped} unreadable appraisal line(s) skipped");
             }
@@ -1703,7 +1711,16 @@ fn render_text_appraisal(r: &mecha_core::appraisal_store::TextAppraisal) -> Stri
     };
     let _ = writeln!(
         out,
-        "text appraisal {} · session {} · {} · {}",
+        "{} {} · session {} · {} · {}",
+        match r.point {
+            None => "text appraisal".to_string(),
+            Some(p) => format!(
+                "in-run appraisal ({}, after {} turn(s) of its run, {} message(s) in)",
+                mecha_core::appraisal::enum_name(&p.kind),
+                p.turn,
+                p.messages
+            ),
+        },
         clean(&r.id),
         clean(&r.session_id),
         r.at.format("%Y-%m-%d %H:%M UTC"),
@@ -1761,8 +1778,38 @@ fn render_text_appraisal(r: &mecha_core::appraisal_store::TextAppraisal) -> Stri
             clean(&c.quote)
         );
     }
+    if r.goals_asked > 0 {
+        let _ = writeln!(
+            out,
+            "goals asked about: {}{}",
+            r.goals_asked,
+            if r.goals_unjudged > 0 {
+                format!(" · {} left without a judgment", r.goals_unjudged)
+            } else {
+                String::new()
+            }
+        );
+    }
+    for a in &r.assumed {
+        let _ = writeln!(
+            out,
+            "assumed without checking: {}{}",
+            clean(&a.state),
+            if a.check.trim().is_empty() {
+                String::new()
+            } else {
+                format!(" — would be settled by: {}", clean(&a.check))
+            }
+        );
+    }
+    if let Some(i) = &r.implication {
+        let _ = writeln!(out, "calls for: {}", mecha_core::appraisal::enum_name(i));
+    }
     if let Some(p) = &r.prediction {
         let _ = writeln!(out, "prediction:\n{}", para(p));
+    }
+    if let Some(k) = &r.expectation_kind {
+        let _ = writeln!(out, "settled by: {}", mecha_core::appraisal::enum_name(k));
     }
     if let Some(a) = r.expected_act {
         let _ = writeln!(out, "expected owner act: {}", a.wire());

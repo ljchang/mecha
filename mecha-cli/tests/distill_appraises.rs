@@ -516,6 +516,67 @@ async fn distill_appraises_each_session_once_behind_the_right_door() {
     assert_eq!(e["unknown"], 0, "{e:#}");
     assert_eq!(e["scored"], 0);
     assert!(e["hit_rate"].is_null(), "no rate over nothing: {e:#}");
+
+    // A record made while alpha ran, in its own ledger: the owner's readout
+    // shows it beside the session's, with its decision point and what it
+    // assumed, and the backfill writes it to the store under its own id.
+    use std::io::Write as _;
+    let mut ledger = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(home.join("appraisals").join("in-run.jsonl"))
+        .unwrap();
+    writeln!(
+        ledger,
+        "{}",
+        json!({
+            "id": "apr-during", "at": "2026-12-10T00:00:00Z", "session_id": alpha,
+            "origin": "clean", "taint": {"private": false, "untrusted": false},
+            "interpretation": "The edit is about to land.",
+            "point": {"kind": "before_write", "turn": 2, "messages": 5},
+            "assumed": [{"state": "the file is unchanged", "check": "read it again"}],
+            "implication": "verify", "expectation_kind": "next_result", "goals_asked": 3,
+            "goals_unjudged": 1
+        })
+    )
+    .unwrap();
+    drop(ledger);
+    let shown = ok(
+        &mecha(&home, &work, &["sessions", "appraise", &alpha]).await,
+        "sessions appraise <id>, with an in-run record",
+    );
+    for line in [
+        "in-run appraisal (before_write, after 2 turn(s) of its run, 5 message(s) in) apr-during",
+        "assumed without checking: the file is unchanged — would be settled by: read it again",
+        "calls for: verify",
+        "settled by: next_result",
+        "goals asked about: 3 · 1 left without a judgment",
+    ] {
+        assert!(shown.contains(line), "{line}\n{shown}");
+    }
+    assert_eq!(shown.matches("text appraisal apr-").count(), 1, "{shown}");
+    #[cfg(feature = "memory-prototype")]
+    {
+        let report: Value = serde_json::from_str(&ok(
+            &mecha(&home, &work, &["memory-session", "appraisals-backfill"]).await,
+            "appraisals-backfill, with an in-run record",
+        ))
+        .unwrap();
+        assert_eq!(
+            (
+                &report["in_run_in_file"],
+                &report["kept_in_run"],
+                &report["refused"]
+            ),
+            (&json!(1), &json!(1), &json!([])),
+            "{report:#}"
+        );
+        assert_eq!(
+            report["kept"].as_u64().unwrap(),
+            report["kept_before"].as_u64().unwrap() + 1,
+            "{report:#}"
+        );
+    }
 }
 
 /// Ruling 3D→D end to end: `mecha distill --backfill-appraisals` appraises
