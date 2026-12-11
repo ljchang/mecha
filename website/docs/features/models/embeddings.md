@@ -62,9 +62,12 @@ different models live in different spaces, so an old vector compared with a
 new query gives a number that means nothing. Document search and persona
 file search drop their stored vectors when the vector length changes, and
 embed passages again as files are next read. Recall of earlier sessions
-keeps its own index, and drops and re-embeds the same way. In both, the
-length is the only thing that tells one model's vectors from another's: two
-models of the same length would mix. The graph server is told the model's
+keeps its own index and drops it the same way, but re-embeds all of it at
+once: the first recall after a switch waits for every passage. In each, the
+length is the only sign of which model made a vector. Persona file search
+also records mecha's query instruction, but that changes only with mecha's
+code, never with the model served, so two models of the same length would
+mix. The graph server is told the model's
 name and vector length by mecha's settings rather than finding them out.
 Given a new length it rebuilds its vector tables, and the graph is then
 re-embedded by an explicit rebuild. Told the wrong length, it refuses every
