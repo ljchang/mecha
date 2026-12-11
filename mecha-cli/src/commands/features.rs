@@ -904,9 +904,7 @@ pub(super) fn mcp_entries(features: &[Feature]) -> Result<()> {
             let lines: Vec<String> = done
                 .env_differs
                 .iter()
-                .map(|(k, set, served)| {
-                    format!("{k} is \"{set}\", the server answers \"{served}\"")
-                })
+                .map(|(k, set, served)| format!("{k} is \"{set}\", mecha serves \"{served}\""))
                 .collect();
             println!(
                 "  the [[mcp]] entry for {} tells the graph another embedder than this machine \

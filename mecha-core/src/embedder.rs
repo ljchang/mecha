@@ -326,7 +326,11 @@ pub fn read_choice(mecha_home: &Path) -> Result<Option<Choice>> {
     };
     let id = field("EMBED_ID").context("the embedder record names no EMBED_ID")?;
     if entry(&id).is_none() {
-        bail!("the embedder record names `{id}`, which is not in mecha's catalog");
+        bail!(
+            "the embedder record {} names `{id}`, which is not in mecha's catalog — \
+             `mecha embedder use <id>` replaces it",
+            path.display()
+        );
     }
     Ok(Some(Choice {
         id,
@@ -715,6 +719,10 @@ mod tests {
         assert_eq!(chosen(home).unwrap().id, "harrier");
         write_choice(home, &HARRIER, false).unwrap();
         assert_eq!(chosen(home).unwrap().id, "harrier");
+        // A record naming an entry since retired: refused, with the fix.
+        std::fs::write(record_path(home), "EMBED_ID=retired-model\n").unwrap();
+        let err = format!("{:#}", chosen(home).unwrap_err());
+        assert!(err.contains("mecha embedder use"), "{err}");
         // harrier has no picture half: asking for pictures records none.
         write_choice(home, &HARRIER, true).unwrap();
         assert!(!read_choice(home).unwrap().unwrap().pictures);

@@ -46,10 +46,22 @@ pub async fn execute(args: Args) -> Result<()> {
 }
 
 fn list(home: &std::path::Path) -> Result<()> {
-    let served = embedder::chosen(home)?;
-    let recorded = embedder::read_choice(home)?.is_some();
+    // A record this mecha cannot read (an entry since retired) is said, not
+    // fatal: `list` is how the owner finds what to `use` instead (review of
+    // #987).
+    let (served, recorded) = match embedder::chosen(home) {
+        Ok(e) => (Some(e), embedder::read_choice(home)?.is_some()),
+        Err(err) => {
+            println!("{err:#}\n");
+            (None, true)
+        }
+    };
     for e in embedder::ENTRIES {
-        let mark = if e.id == served.id { "*" } else { " " };
+        let mark = if served.is_some_and(|s| s.id == e.id) {
+            "*"
+        } else {
+            " "
+        };
         let pictures = e
             .gpu_mib_pictures
             .map(|m| format!(", {:.1} GiB with pictures", m as f64 / 1024.0))
@@ -68,7 +80,7 @@ fn list(home: &std::path::Path) -> Result<()> {
             e.licence
         );
     }
-    if !recorded {
+    if let (false, Some(served)) = (recorded, served) {
         println!(
             "\nNo record: the launcher serves {}, as before the catalog. `mecha embedder use <id>` chooses.",
             served.id
@@ -98,7 +110,10 @@ async fn use_(home: &std::path::Path, id: &str, pictures: bool, no_reembed: bool
         .map(PathBuf::from)
         .or_else(|| dirs_home().map(|h| h.join(".mecha-graph").join("config.toml")))
         .context("no home directory to find the graph's config in")?;
-    let before = embedder::chosen(home)?;
+    // The width before, to know whether stores must re-embed. A record this
+    // mecha cannot read must not block the command that replaces it: its
+    // width is unknown, so everything re-embeds (review of #987).
+    let before = embedder::chosen(home).ok();
     let mut say = |s: &str| eprintln!("{s}");
     let done = embedder::switch(home, &hub, e, pictures, &config, &graph_config, &mut say).await?;
     if done.mcp_env {
@@ -115,7 +130,7 @@ async fn use_(home: &std::path::Path, id: &str, pictures: bool, no_reembed: bool
             e.alias
         );
     }
-    if before.dims == e.dims {
+    if before.is_some_and(|b| b.dims == e.dims) {
         println!("{} is served; nothing was embedded at another width.", e.id);
         return Ok(());
     }

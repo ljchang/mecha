@@ -610,6 +610,9 @@ fn overflowed(e: &anyhow::Error) -> bool {
     s.contains("context")
         && (s.contains("exceed") || s.contains("too large") || s.contains("too long"))
         || s.contains("input is too large")
+        // An encoder's refusal of one input longer than its physical batch:
+        // `input (N tokens) is too large to process` (review of #987).
+        || (s.contains("input (") && s.contains("too large to process"))
 }
 
 /// Cosine similarity; `0.0` for vectors of different lengths or a zero one,
@@ -845,6 +848,19 @@ mod tests {
         let seen = seen.lock().unwrap().clone();
         assert_eq!(seen[0], ["a passage"]);
         assert!(seen[1][0].starts_with("Instruct: "));
+    }
+
+    /// The refusals that mean "too long", each of which halves a batch:
+    /// a decoder's context overflow and an encoder's physical-batch
+    /// refusal; anything else is not (review of #987).
+    #[test]
+    fn too_long_is_known_in_each_server_s_words() {
+        let is = |m: &str| overflowed(&anyhow!(m.to_string()));
+        assert!(is("input (9292 tokens) exceeds the context size"));
+        assert!(is(
+            "input (1354 tokens) is too large to process. increase the physical batch size"
+        ));
+        assert!(!is("the embeddings server answered 500: model not loaded"));
     }
 
     #[tokio::test]
