@@ -1508,6 +1508,12 @@ impl OutboxStore {
             item.output = Some(evidence.trim().to_string());
         }
         self.write_item(&item)?;
+        // Reconciled as delivered is sent: its kept files go as any
+        // sent draft's do (review of #993; this resolve does not pass
+        // through `resolve_with_output`).
+        if outcome == DeliveryOutcome::Delivered {
+            let _ = crate::carried::settled(self.root(), &crate::carried::pins_of(&item.args));
+        }
         Ok(item)
     }
 
@@ -3711,7 +3717,17 @@ mod tests {
     fn reconciliation_can_record_a_delivered_action_without_dispatching_it_again() {
         let root = scratch("delivery-reconciled");
         let store = OutboxStore::open(&root).unwrap();
-        let item = store.stage_by_harness("send", json!({})).unwrap();
+        // The draft carries a file, kept in the store until it is settled.
+        let sha = "d".repeat(64);
+        let kept = crate::carried::store_dir(store.root()).join(&sha);
+        std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        std::fs::write(&kept, b"receipt").unwrap();
+        let item = store
+            .stage_by_harness(
+                "send",
+                json!({"attachments": [{"name": "r.pdf", "size": 7, "sha256": sha}]}),
+            )
+            .unwrap();
         let _lock = store.lock().unwrap();
         store.begin_delivery(&item.id).unwrap();
         let sent = store
@@ -3723,6 +3739,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(sent.status, "sent");
+        assert!(!kept.exists(), "a reconciled-delivered draft kept its file");
         // The one resolve outside `resolve_with_output` stamps too (review
         // of #343: it left `resolved_by` unset, which `show` then explained
         // as an item older than the stamp).

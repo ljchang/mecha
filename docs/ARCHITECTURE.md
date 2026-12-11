@@ -4880,8 +4880,9 @@ injection wants, so the review is made structural rather than expected:
   refused before the server is asked anything (`not_dispatched`).
 - **A kept copy lasts as long as a draft needs it.** `carried::settled`
   removes it when its draft is sent or rejected (`OutboxStore::resolve`),
-  and `carried::forget` when its conversation is deleted, each unless a
-  draft still pending pins the same file.
+  and `carried::forget` when its conversation is deleted. `settled` keeps a
+  file a draft still pending pins; `forget` keeps one any remaining draft
+  mentions, whatever its state.
 - **The owner's own files take the same road** (`carried::pin_owned`, from
   `mecha mail compose --attach` and the web compose form), without a jail:
   the owner named them. No tool call reaches that function.

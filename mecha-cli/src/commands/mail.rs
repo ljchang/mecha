@@ -447,6 +447,17 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
         } => {
             let name =
                 |p: &std::path::PathBuf| p.file_name().map(|n| n.to_string_lossy().into_owned());
+            // The shorter label is earned, not asserted: only a file under
+            // the temp directory, where the web form's uploads are written,
+            // may be shown by its name alone. Anything else must say where
+            // it came from, so it goes through `--attach`.
+            let scratch = std::env::temp_dir();
+            if let Some(p) = attach_upload.iter().find(|p| !p.starts_with(&scratch)) {
+                bail!(
+                    "`--attach-upload` is for the web form's uploads; attach {} with `--attach`",
+                    p.display()
+                );
+            }
             let files: Vec<(std::path::PathBuf, Option<String>)> = attach
                 .into_iter()
                 .map(|p| (p, None))
