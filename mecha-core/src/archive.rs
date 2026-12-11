@@ -41,6 +41,38 @@ fn marker(sessions: &Path, id: &str) -> Result<PathBuf> {
     Ok(dir(sessions).join(id))
 }
 
+/// Where a recorded web chat's permission mode is kept: beside its
+/// transcript, under the same id. Written by `mecha serve` when the owner
+/// changes the mode; read-only is the file's absence.
+pub fn mode_file(sessions: &Path, id: &str) -> PathBuf {
+    sessions.join(format!("{id}.mode"))
+}
+
+/// Forget the mode `id` was set to, and any half-written copy a crash left
+/// beside it. Closing a chat and deleting one both pass through here, so a
+/// chat reopened later starts read-only whichever door closed it.
+pub fn clear_mode(sessions: &Path, id: &str) -> std::io::Result<()> {
+    let gone = |path: PathBuf| match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    };
+    gone(mode_file(sessions, id))?;
+    let stray = format!("{id}.mode.");
+    let Ok(read) = std::fs::read_dir(sessions) else {
+        return Ok(());
+    };
+    for entry in read.flatten() {
+        if entry
+            .file_name()
+            .to_str()
+            .is_some_and(|n| n.starts_with(&stray))
+        {
+            gone(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
 /// Archive `id`. Idempotent: archiving an archived session keeps the first
 /// date, because that is when it left the list.
 pub fn archive(sessions: &Path, id: &str, now: DateTime<Utc>) -> Result<()> {
@@ -49,6 +81,9 @@ pub fn archive(sessions: &Path, id: &str, now: DateTime<Utc>) -> Result<()> {
         sessions.join(format!("{id}.jsonl")).is_file(),
         "no session {id}"
     );
+    // Before the mark, and after the id is known to be one: a failure
+    // leaves the chat open and still narrowable from the page.
+    clear_mode(sessions, id).context("clearing the chat's permission mode")?;
     if path.exists() {
         return Ok(());
     }

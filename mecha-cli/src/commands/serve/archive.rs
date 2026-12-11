@@ -73,20 +73,6 @@ pub async fn archive(State(state): Web, Path(id): Path<String>) -> axum::respons
     if let Err(why) = release(&state, &id).await {
         return busy(&why);
     }
-    // Closing a chat ends what the owner set it to: the setting is kept
-    // so a restart does not undo it under a chat in use, never so that a
-    // chat reopened weeks on comes back wide. Before the mark, so a
-    // failure here leaves the chat open and still narrowable.
-    if let Err(e) = super::chat::record_mode(
-        &dir.join(format!("{id}.jsonl")),
-        mecha_core::config::PermissionMode::ReadOnly,
-    ) {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("the chat's permission setting could not be cleared ({e})\n"),
-        )
-            .into_response();
-    }
     match mecha_core::archive::archive(&dir, &id, chrono::Utc::now()) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => (StatusCode::BAD_REQUEST, format!("{e:#}\n")).into_response(),

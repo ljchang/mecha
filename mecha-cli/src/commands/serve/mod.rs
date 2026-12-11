@@ -7172,6 +7172,10 @@ mod boundary_tests {
             .and_then(|r| r["id"].as_str())
             .unwrap()
             .to_string();
+        // The endpoint's own write is what a restart reads back, and
+        // closing the chat is what removes it.
+        let kept = mecha_core::archive::mode_file(chat.sessions_dir(), &id);
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), "ask");
         let r = app
             .clone()
             .oneshot(post(&format!("/api/sessions/{id}/archive"), ""))
@@ -7190,6 +7194,7 @@ mod boundary_tests {
         let key = body(r).await["key"].as_str().unwrap().to_string();
         let resumed = page(&key).await;
         assert_eq!(resumed["session"], id.as_str());
+        assert!(!kept.exists(), "closing the chat cleared its mode");
         assert_eq!(resumed["mode"], "read_only");
         assert_eq!(resumed["auto"], false, "auto is not persisted");
     }

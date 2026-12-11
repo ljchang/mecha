@@ -227,18 +227,16 @@ pub fn forget(roots: &Roots, id: &str, graph: &dyn GraphRedactor) -> Result<Repo
     } else if !parked.exists() {
         anyhow::bail!("no session {id}");
     }
-    // The web chat's permission setting, kept beside the transcript
-    // (`serve/chat.rs`, `mode_file`): it says nothing once the chat is gone.
-    match std::fs::remove_file(roots.sessions.join(format!("{id}.mode"))) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e).context("removing the chat's permission setting"),
-    }
     let meta = Session::peek_meta(&parked);
     let mut report = Report {
         id: id.to_string(),
         ..Report::default()
     };
+    // The web chat's permission mode, kept beside the transcript
+    // (`archive::mode_file`): it says nothing once the chat is gone.
+    if let Err(e) = crate::archive::clear_mode(&roots.sessions, id) {
+        report.errors.push(format!("permission mode: {e:#}"));
+    }
 
     // **A key is removed after everything keyed by it.** The outbox items'
     // ids key the learning store's mined-drafts ledger and the front door's

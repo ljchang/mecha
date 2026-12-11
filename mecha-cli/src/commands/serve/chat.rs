@@ -1662,10 +1662,7 @@ fn recorded_mode(transcript: &std::path::Path) -> PermissionMode {
 /// Keep `mode` for the next time this chat is opened. Read-only is the
 /// file's absence, so a chat nobody ever widened leaves nothing behind.
 /// Written beside and renamed over, so a reader sees a whole word or none.
-pub(super) fn record_mode(
-    transcript: &std::path::Path,
-    mode: PermissionMode,
-) -> std::io::Result<()> {
+fn record_mode(transcript: &std::path::Path, mode: PermissionMode) -> std::io::Result<()> {
     let at = mode_file(transcript);
     if mode == PermissionMode::ReadOnly {
         return match std::fs::remove_file(&at) {
@@ -1673,7 +1670,16 @@ pub(super) fn record_mode(
             _ => Ok(()),
         };
     }
-    let beside = at.with_extension("mode.tmp");
+    // Its own name per write: two changes at once must not rename each
+    // other's bytes into place.
+    let beside = at.with_extension(format!(
+        "mode.{}-{}.tmp",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
     std::fs::write(&beside, mode_wire(mode))?;
     #[cfg(unix)]
     {
@@ -6376,31 +6382,34 @@ pub async fn set_mode(
     // over a run still parking on every write, or reading `read_only` over
     // one that is not. The approver falls back to `ReadOnly` on the same
     // poisoned lock, so refusing here leaves the page and the run agreeing.
-    // Kept before it takes effect: a narrowing that was applied here and
-    // not written would come back wider at the next restart. An incognito
-    // chat keeps nothing, this included.
-    if let Recording::Kept(session) = &ws.session {
-        if let Err(e) = record_mode(&session.path, mode) {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!(
-                    "the mode could not be kept ({e}); this session is still running at \
-                     whatever it was\n"
-                ),
-            )
-                .into_response();
-        }
-    }
-    match ws.mode.lock() {
-        Ok(mut cell) => *cell = mode,
-        Err(_) => {
+    // The lock first, the file second, the change last, so neither
+    // failure leaves the two disagreeing: a lock we cannot take writes
+    // nothing (a widening told "not changed" must not be on disk for the
+    // next restart to apply — review of #1002), and a mode that could not
+    // be kept is not applied (a narrowing applied and not written would
+    // come back wider). An incognito chat keeps nothing, this included.
+    {
+        let Ok(mut cell) = ws.mode.lock() else {
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "the mode could not be changed; this session is still running at \
                  whatever it was\n",
             )
-                .into_response()
+                .into_response();
+        };
+        if let Recording::Kept(session) = &ws.session {
+            if let Err(e) = record_mode(&session.path, mode) {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!(
+                        "the mode could not be kept ({e}); this session is still running \
+                         at whatever it was\n"
+                    ),
+                )
+                    .into_response();
+            }
         }
+        *cell = mode;
     }
     // Both, and they are not redundant: the event is the state every open
     // page reconciles its chip against — the reason a change made on a
