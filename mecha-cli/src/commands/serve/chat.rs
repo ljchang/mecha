@@ -4968,7 +4968,9 @@ fn begin_turn(
                 None => {}
                 Some(Ok(appraiser)) => cx.appraiser = Some(appraiser),
                 Some(Err(why)) => {
-                    tracing::info!(chat = %kept.meta.id, "in-run appraisal is on and not armed: {why}")
+                    // A warning: the default filter shows nothing quieter, and
+                    // on-but-not-running must not be silent.
+                    tracing::warn!(chat = %kept.meta.id, "in-run appraisal is on and not armed: {why}")
                 }
             }
         }
