@@ -12,6 +12,7 @@ pub mod distill;
 pub mod doctor;
 pub mod document;
 pub mod driven;
+pub mod embedder;
 pub mod eval;
 pub mod exp;
 pub mod features;

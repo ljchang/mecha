@@ -572,12 +572,34 @@ machine from starting is one people turn off.
 
 ## Embeddings
 
+The model is the embedder catalog's (`mecha-core/src/embedder.rs`), chosen by
+`mecha embedder use` into `~/.mecha/embedder.choice`, which the launcher
+reads; each entry carries its own flags. Every entry gets
+`--embeddings --embd-normalize 2`, and then:
+
 ```
---embeddings --pooling last --embd-normalize 2 -c 32768
+embeddinggemma-2   -c 8192 -ub 8192 -b 8192
+wemm-omni-5b       --pooling last -c 16384 -ub 4096 -b 4096   (+ --mmproj)
+harrier            --pooling last -c 32768                    (no record: this)
 ```
 
-- `--pooling last` for the decoder-only families (Qwen3-Embedding, Harrier);
-  BERT-style embedders want `mean`.
+- `--pooling last` for the decoder-only families (Qwen3-Embedding, Harrier,
+  WeMM); EmbeddingGemma is an encoder whose GGUF pools by mean on its own,
+  and `--pooling last` there returns worse vectors with nothing to say so.
+- **An encoder must take a whole input in one physical batch.** A
+  non-causal model cannot be fed a long input in pieces, so llama-server
+  refuses one longer than `-ub` ("input (N tokens) is too large to process.
+  increase the physical batch size"). EmbeddingGemma's `-ub 8192` holds an
+  8,000-character passage with room; the graph is told to send no more
+  (`MECHA_GRAPH_EMBED_MAX_CHARS`). Measured on the GB10, 2026-12-11: the
+  default `-ub 512` refused a 1,354-token passage outright; 4096, 8192 and
+  16384 gave the same retrieval and throughput (about 108 passages/s), at
+  1.0, 1.6 and 3.2 GiB of GPU memory. 8192 is the smallest that holds the
+  8,000-character cap's worst case.
+- **The wording is the model's, and the client asks which model is
+  served.** Each family wants its own query and passage form; mecha reads
+  `GET /v1/models` before its first embedding and words its inputs for that
+  alias, and a server that cannot say is an error, never a guess.
 - `--embd-normalize 2` (L2) works on this build — vectors come back exactly
   unit-norm, so the "you must normalise manually" advice in older llama.cpp
   discussions does not apply here. Verify with a norm check, not by assuming.

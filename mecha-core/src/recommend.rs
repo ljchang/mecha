@@ -354,21 +354,24 @@ const fn geometry_mb(g: ChatGeometry) -> u32 {
     qwen36_with_cache_mb(g.ctx, g.slots)
 }
 
-/// The name mecha's embeddings server serves its model under (the launcher's
-/// `--alias`), and the width of the vectors it returns — measured: 1024 for
-/// harrier-oss-v1-0.6b (the owner's fresh Mac, 2026-10-15). What a reader
-/// of those vectors, the graph server, must be told (`feature::GRAPH_EMBED_ENV`).
-pub const EMBED_ALIAS: &str = "harrier-oss-v1-0.6b";
-pub const EMBED_DIMS: &str = "1024";
+/// The name a new install's embeddings server serves its model under (the
+/// launcher's `--alias`), the width of the vectors it returns, and the
+/// characters the graph sends it per passage: the embedder catalog's default
+/// (`embedder::DEFAULT`). What a reader of those vectors, the graph server,
+/// must be told when its entry is first written (`feature::GRAPH_EMBED_ENV`);
+/// a machine that switches later is told by `mecha embedder use`. Strings,
+/// because they ride in an environment, held to the entry by
+/// `the_embedder_s_width_follows_its_pin`.
+pub const EMBED_ALIAS: &str = crate::embedder::DEFAULT.alias;
+pub const EMBED_DIMS: &str = "768";
+pub const EMBED_GRAPH_MAX_CHARS: &str = "8000";
 
+/// The default's text model; its picture half is fetched only for image
+/// learning, so it is not in what every install downloads.
 const EMBED_SOURCES: &[Source] = &[Source::HuggingFace {
-    repo: "mradermacher/harrier-oss-v1-0.6b-GGUF",
-    revision: "d79decec1ab9442e969e79804515b9c31683d30e",
-    files: &[HubFile {
-        path: "harrier-oss-v1-0.6b.f16.gguf",
-        sha256: "f3af313d8f58b59f282bdf7299a6ad738efdcb0644e7a98ee6deb106336e717a",
-        bytes: 1_198_183_680,
-    }],
+    repo: crate::embedder::DEFAULT.repo,
+    revision: crate::embedder::DEFAULT.revision,
+    files: &[crate::embedder::DEFAULT.weights],
 }];
 const OCR_SOURCES: &[Source] = &[Source::HuggingFace {
     repo: "PaddlePaddle/PaddleOCR-VL-1.6-GGUF",
@@ -503,10 +506,12 @@ pub const SLOTS: &[Slot] = &[
         rows: &[Recommendation {
             tier_gb: 128,
             memory: Memory::Unified {
-                // 5,243 MiB GPU + 702 MiB process, read together.
-                peak: Peak::Measured { mb: 5_945, machine: GB10, date: "2026-10-02" },
+                // 1,652 MiB GPU + 1,419 MiB process, read together after
+                // embedding 3,000 passages at the catalog's flags (text only:
+                // the picture half is loaded for image learning alone).
+                peak: Peak::Measured { mb: 3_071, machine: GB10, date: "2026-12-11" },
             },
-            model: "harrier-oss-v1-0.6b f16, 32k context",
+            model: "embeddinggemma-2 BF16, 8k context",
             counts: "loaded: GPU and process memory",
             sources: EMBED_SOURCES,
             excludes: None,
@@ -515,10 +520,10 @@ pub const SLOTS: &[Slot] = &[
         Recommendation {
             tier_gb: 128,
             memory: Memory::Discrete {
-                gpu: Peak::Arithmetic { mb: 5_243 },
-                host: Peak::Arithmetic { mb: 702 },
+                gpu: Peak::Arithmetic { mb: 1_652 },
+                host: Peak::Arithmetic { mb: 1_419 },
             },
-            model: "harrier-oss-v1-0.6b f16, 32k context",
+            model: "embeddinggemma-2 BF16, 8k context",
             counts: "the GB10's GPU and process readings, carried to a card",
             sources: EMBED_SOURCES,
             excludes: None,
@@ -1165,23 +1170,26 @@ pub fn budget(machine: Machine, shown: &[Feature]) -> Budget {
 mod tests {
     use super::*;
 
-    /// The width the graph is told is the pinned embedder's: the alias names
-    /// the file pinned, so a change of embedder fails here until the alias —
-    /// and the width measured for it — are changed with it (review of #698).
+    /// What the graph is told is the default entry's: its alias, its
+    /// measured width and its passage cap, so a change of default fails here
+    /// until the strings are changed with it (review of #698).
     #[test]
     fn the_embedder_s_width_follows_its_pin() {
-        let Source::HuggingFace { files, .. } = &EMBED_SOURCES[0] else {
+        let d = crate::embedder::DEFAULT;
+        let Source::HuggingFace { files, repo, .. } = &EMBED_SOURCES[0] else {
             panic!("the embedder is a hub file")
         };
-        assert!(
-            files[0].path.starts_with(EMBED_ALIAS),
-            "{} is not {EMBED_ALIAS}: measure its width and change EMBED_ALIAS and EMBED_DIMS",
-            files[0].path
-        );
         assert_eq!(EMBED_SOURCES.len(), 1);
+        assert_eq!((*repo, files[0]), (d.repo, d.weights));
+        assert_eq!(EMBED_ALIAS, d.alias);
         assert_eq!(
-            EMBED_DIMS, "1024",
-            "harrier-oss-v1-0.6b, measured 2026-10-15"
+            EMBED_DIMS,
+            d.dims.to_string(),
+            "the default's measured width"
+        );
+        assert_eq!(
+            Some(EMBED_GRAPH_MAX_CHARS.parse::<usize>().unwrap()),
+            d.graph_max_chars
         );
     }
 
@@ -1442,7 +1450,7 @@ mod tests {
         } else {
             23_318
         };
-        assert_eq!(b.gpu.loaded_floor.known_mb, 5_243 + image);
+        assert_eq!(b.gpu.loaded_floor.known_mb, 1_652 + image);
         // Each line's floor is its own: nothing resident is known here, and
         // image generation (released on idle) is not charged to it.
         assert_eq!(b.gpu.resident_floor.known_mb, 0);

@@ -746,10 +746,13 @@ fn episode_of(r: &Row) -> rusqlite::Result<Episode> {
 /// Reciprocal-rank fusion's constant, as `persona::search` uses it.
 const RRF_K: f32 = 60.0;
 
-/// The least cosine a meaning-only hit needs to be recalled. A guess until
-/// measured on real persona memory: below it, the nearest record to "ok
-/// sounds good" is noise, and a fold on every turn would carry it in.
-pub const MIN_COSINE: f32 = 0.5;
+/// The least cosine a meaning-only hit needs to be recalled, on the scale of
+/// the model that made a vector this wide (`embedder::Thresholds::persona_min`).
+/// Below it, the nearest record to "ok sounds good" is noise, and a fold on
+/// every turn would carry it in. harrier's 0.5 was set by hand.
+pub fn min_cosine(width: usize) -> f32 {
+    crate::embedder::thresholds_for_width(width).persona_min
+}
 
 /// What a search may return.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1701,7 +1704,7 @@ impl Memory {
     /// recency as a third ranking — "weighted toward recent". Active records
     /// only; `skip` names records the caller already has.
     ///
-    /// A meaning hit needs `MIN_COSINE`: a vector search ranks *something*
+    /// A meaning hit needs [`min_cosine`]: a vector search ranks *something*
     /// first whatever is asked, and a fold on every turn would otherwise
     /// carry the nearest noise into the chat. Only vectors of the query's
     /// length count, and only when at least half the candidates have one —
@@ -1801,7 +1804,7 @@ impl Memory {
                 };
                 embedded += 1;
                 let c = crate::embed::cosine(q, &v);
-                if c >= MIN_COSINE {
+                if c >= min_cosine(q.len()) {
                     ranked.push((uid, c));
                 }
             }

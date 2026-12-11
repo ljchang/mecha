@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The embeddings server's model is a choice from a catalog, and a new
+  install serves EmbeddingGemma 2.** `mecha embedder list` shows the three
+  kept models (EmbeddingGemma 2, WeMM-Embedding-Omni-5B, harrier-oss-v1-0.6b)
+  and `mecha embedder use <id>` switches: it fetches the pinned files,
+  records the choice in `~/.mecha/embedder.choice` for the launcher, stops
+  the running server so the next request starts the new model, points the
+  graph's settings at it and re-embeds the graph. Document, persona and
+  recall indexes re-embed as they are next used. Each client asks the server
+  which model it serves and words its inputs that model's way; the recall
+  and persona-memory cut-offs follow the model, recalibrated per entry.
+  **An existing install keeps serving harrier** until `mecha embedder use`
+  is run: with no record, the launcher serves what it always did. The
+  trade-offs are on the site's *Embedding models* page.
+
 - **The nightly appraisal is asked about every goal, and says what was
   taken for granted.** `mecha distill`'s appraiser is now handed a closed
   list of goals (the run's own chain, then every line of the charter) and

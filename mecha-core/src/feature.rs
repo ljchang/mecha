@@ -1356,14 +1356,22 @@ pub struct McpWiring {
 }
 
 /// The graph server's embedder: mecha's on-demand embeddings server and the
-/// model it serves. Without them the pinned server falls back to 768
-/// dimensions and refuses the 1024 harrier returns — every `kg_search` on a
-/// fresh install failed so (the owner's fresh Mac, 2026-10-15).
+/// model a new install serves (`embedder::DEFAULT`). Without them the pinned
+/// server falls back to its own defaults — a 768 width once refused the 1024
+/// harrier returned, and every `kg_search` on a fresh install failed so (the
+/// owner's fresh Mac, 2026-10-15) — and the model name is what the graph keys
+/// its prompt wording and cut-offs by. The passage cap holds a passage to
+/// what EmbeddingGemma's physical batch takes whole. Written when the entry
+/// is first created; `mecha embedder use` rewrites them on a switch.
 /// `graph_embedder_is_mecha_s` holds each value to its source.
 pub const GRAPH_EMBED_ENV: &[(&str, &str)] = &[
     ("MECHA_GRAPH_EMBED_URL", "http://127.0.0.1:8081"),
     ("MECHA_GRAPH_EMBED_MODEL", crate::recommend::EMBED_ALIAS),
     ("MECHA_GRAPH_EMBED_DIMS", crate::recommend::EMBED_DIMS),
+    (
+        "MECHA_GRAPH_EMBED_MAX_CHARS",
+        crate::recommend::EMBED_GRAPH_MAX_CHARS,
+    ),
 ];
 
 impl McpWiring {

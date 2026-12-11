@@ -291,6 +291,8 @@ router_unit.rs the resident router from nothing: its unit, launcher and presets
              from the tier's chat geometry or the owner's GGUF; `mecha setup chat`
 catalog.rs   the chat models mecha can install onto its router on the owner's yes: whole
              serving decisions, pinned per file
+embedder.rs  the embedding models mecha can serve on :8081: pinned entries, the record the
+             launcher reads, each model's wording and cut-offs, and the switch
 launchd.rs   a systemd user unit's macOS twin: a plist in ~/Library/LaunchAgents,
              unloaded from both domains before it is bootstrapped into one
 stt_unit.rs  speech to text from nothing: a hash-locked environment, the model by

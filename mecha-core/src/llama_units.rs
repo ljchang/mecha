@@ -263,6 +263,26 @@ pub async fn install(
             );
         }
     }
+    // The embedder this install serves: what its record names; on a machine
+    // that served one before the catalog, the launcher's old default, never
+    // a switch by reinstall (a switch re-embeds every store, and only
+    // `mecha embedder use` makes one); on a fresh machine, the default.
+    let embedder = if which == Which::Embeddings {
+        let before = Manifest::read(home)?
+            .entries
+            .iter()
+            .any(|e| e.sidecar == id && !e.wrote.is_empty());
+        Some(match crate::embedder::read_choice(home)? {
+            Some(c) => (
+                *crate::embedder::entry(&c.id).expect("read_choice checked it"),
+                c.pictures,
+            ),
+            None if before => (crate::embedder::UNRECORDED, false),
+            None => (crate::embedder::DEFAULT, false),
+        })
+    } else {
+        None
+    };
     Manifest::begin(home, id)?;
 
     // The engine before anything is fetched: a machine with none would
@@ -277,31 +297,53 @@ pub async fn install(
         .context("no recommendation slot for this server")?;
     let (row, _) = crate::recommend::row_for(slot, machine)
         .context("no model is recommended for this server at this machine's tier")?;
-    for source in row.sources {
-        let crate::recommend::Source::HuggingFace {
-            repo,
-            revision,
-            files,
-        } = source
-        else {
-            bail!("this server's model is not a Hugging Face file");
-        };
-        for f in *files {
-            if crate::fetch::cached(hub, repo, revision, f, false)?
-                == crate::fetch::Cached::Verified
-            {
-                say(&format!("{repo}/{} is in the cache", f.path));
-            } else {
-                say(&format!(
-                    "fetching {repo}/{} ({:.0} MiB)",
-                    f.path,
-                    f.bytes as f64 / 1_048_576.0
-                ));
+    // The embeddings server fetches its chosen entry's files, the picture
+    // half only when the record wants it; the registry's row names the
+    // default's text model, for the costs it reports.
+    let mut wanted: Vec<(&'static str, &'static str, crate::recommend::HubFile)> = Vec::new();
+    match embedder {
+        Some((e, pictures)) => {
+            wanted.push((e.repo, e.revision, e.weights));
+            if let Some(p) = e.projector.filter(|_| pictures) {
+                wanted.push((e.repo, e.revision, p));
             }
-            crate::fetch::fetch_hub_file(hub, repo, revision, f, &mut |_| {}).await?;
+        }
+        None => {
+            for source in row.sources {
+                let crate::recommend::Source::HuggingFace {
+                    repo,
+                    revision,
+                    files,
+                } = source
+                else {
+                    bail!("this server's model is not a Hugging Face file");
+                };
+                wanted.extend(files.iter().map(|f| (*repo, *revision, *f)));
+            }
         }
     }
+    for (repo, revision, f) in &wanted {
+        let (repo, revision) = (*repo, *revision);
+        if crate::fetch::cached(hub, repo, revision, f, false)? == crate::fetch::Cached::Verified {
+            say(&format!("{repo}/{} is in the cache", f.path));
+        } else {
+            say(&format!(
+                "fetching {repo}/{} ({:.0} MiB)",
+                f.path,
+                f.bytes as f64 / 1_048_576.0
+            ));
+        }
+        crate::fetch::fetch_hub_file(hub, repo, revision, f, &mut |_| {}).await?;
+    }
 
+    if let Some((e, pictures)) = embedder {
+        crate::embedder::write_choice(home, &e, pictures)?;
+        say(&format!(
+            "serving {} ({})",
+            e.id,
+            crate::embedder::record_path(home).display()
+        ));
+    }
     let (socket, proxy, service, launcher, launcher_name) = which.files();
     let r = |t: &str| render(t, which, naming, &bin, proxyd);
     write_owned(home, id, &bin.join(launcher_name), &r(launcher), 0o755)?;
@@ -389,7 +431,7 @@ fn start_units(
         home,
         id,
         &dropins.join("mecha-hub.conf"),
-        &hub_text(hub),
+        &hub_text(hub, home),
         0o644,
     )?;
     // The engine the launcher runs, named in the unit (module doc).
@@ -568,15 +610,18 @@ pub fn router_engine(m: &Machinery) -> RouterEngine {
     }
 }
 
-/// The drop-in naming the hub a server's model was fetched into.
-fn hub_text(hub: &Path) -> String {
+/// The drop-in naming the hub a server's model was fetched into, and the
+/// mecha home whose `embedder.choice` the embeddings launcher reads.
+fn hub_text(hub: &Path, mecha_home: &Path) -> String {
     format!(
         "# Written by `mecha features enable`: the Hugging Face cache this server's\n\
          # model was fetched into, so the launcher reads the same one under the user\n\
-         # manager's environment.\n\
+         # manager's environment, and the mecha home whose embedder record it reads.\n\
          [Service]\n\
-         Environment=\"HF_HUB={}\"\n",
-        hub.display()
+         Environment=\"HF_HUB={}\"\n\
+         Environment=\"MECHA_HOME={}\"\n",
+        hub.display(),
+        mecha_home.display()
     )
 }
 
@@ -730,15 +775,15 @@ mod tests {
             (
                 Which::Embeddings,
                 (
-                    1,
-                    "f188554d852240691f55c876fe25d1c75c3deb76378d1077c9a1852a6aac1f2b",
+                    2,
+                    "17a7a1f0368ffdccf1bcc4a3b441e92521801fd875e9793c84b7da1392a17f8c",
                 ),
             ),
             (
                 Which::Ocr,
                 (
-                    1,
-                    "e88655ea5516a7f46a6cba0b7a0e666e574d626dbbef5059504c81cba312f862",
+                    2,
+                    "ece57d5216e629b9b647b485daf65f5ceb8f55f6bd79b566bd41a2aff910a31b",
                 ),
             ),
         ] {
@@ -767,7 +812,7 @@ mod tests {
                     &r(launcher),
                     PATH_CONF,
                     WAIT_HEALTHY,
-                    &hub_text(hub),
+                    &hub_text(hub, Path::new("/h/.mecha")),
                     &provided_engine_text(engine),
                     &crate::engine_gate::drop_in_text(engine),
                     &plist,
@@ -777,8 +822,9 @@ mod tests {
     }
 
     /// The graph server is told mecha's own embedder: the shipped port, the
-    /// alias the launcher serves, and that model's width (the owner's fresh
-    /// Mac, 2026-10-15: unset, the graph assumed 768 and refused 1024).
+    /// alias the launcher serves a new install's record under, and that
+    /// model's width (the owner's fresh Mac, 2026-10-15: unset, the graph
+    /// assumed 768 and refused 1024).
     #[test]
     fn graph_embedder_is_mecha_s() {
         let env: std::collections::BTreeMap<_, _> =
@@ -789,8 +835,17 @@ mod tests {
             format!("http://127.0.0.1:{port}")
         );
         assert!(
-            EMBED_LAUNCHER.contains(&format!("--alias {}", crate::recommend::EMBED_ALIAS)),
-            "the launcher serves another name"
+            EMBED_LAUNCHER.contains(r#"--alias "$EMBED_ALIAS""#),
+            "the launcher serves the record's name"
+        );
+        assert!(
+            crate::embedder::render_record(&crate::embedder::DEFAULT, false)
+                .contains(&format!("EMBED_ALIAS={}\n", crate::recommend::EMBED_ALIAS)),
+            "a new install's record serves another name"
+        );
+        assert_eq!(
+            env["MECHA_GRAPH_EMBED_MAX_CHARS"],
+            crate::recommend::EMBED_GRAPH_MAX_CHARS
         );
         assert_eq!(
             env["MECHA_GRAPH_EMBED_MODEL"],

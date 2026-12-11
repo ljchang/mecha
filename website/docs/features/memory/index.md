@@ -479,13 +479,14 @@ command = "mecha-graph-mcp"      # `mecha features enable graph` builds it and w
 # The kg_* tools carry their own namespace, so skip the graph__ prefix.
 prefix_tools = false
 
-# The embedder the store is built for: mecha's on-demand embeddings server.
-# Without these the server assumes a 768-wide store and refuses harrier's
-# 1024-wide vectors. The three move together.
+# The embedder the store is built for: mecha's on-demand embeddings server
+# and the model it serves. These move together, and `mecha embedder use`
+# rewrites them on a switch; a width the store was not built for is refused.
 [mcp.env]
 MECHA_GRAPH_EMBED_URL = "http://127.0.0.1:8081"
-MECHA_GRAPH_EMBED_MODEL = "harrier-oss-v1-0.6b"
-MECHA_GRAPH_EMBED_DIMS = "1024"
+MECHA_GRAPH_EMBED_MODEL = "embeddinggemma-2"
+MECHA_GRAPH_EMBED_DIMS = "768"
+MECHA_GRAPH_EMBED_MAX_CHARS = "8000"
 
 # The graph holds other people's words — mail bodies, invite titles,
 # extracted claims — so reading it must count as untrusted input. No MCP

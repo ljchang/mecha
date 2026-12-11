@@ -64,6 +64,7 @@ fn spec() -> EncodingProfileSpec {
         normalization: "server-l2".into(),
         query_instruction: "find passages".into(),
         query_template: "Instruct: {instruction}\nQuery: {text}".into(),
+        passage_template: "{text}".into(),
         preprocessing_version: "identity-v1".into(),
         representation_version: "original-fields-v1".into(),
     }
@@ -233,7 +234,10 @@ async fn environment_proxy_is_ignored() {
             .unwrap();
         return;
     }
-    let body = r#"{"data":[{"embedding":[1,2]}]}"#.to_string();
+    // One body answers both requests `query` makes: which model is served
+    // (`data[0].id`, a stranger's, so the Qwen3/harrier wording) and the
+    // embedding itself.
+    let body = r#"{"data":[{"id":"synthetic-embedder","embedding":[1,2]}]}"#.to_string();
     let (url, direct, task) = server(200, String::new(), body.clone()).await;
     let (proxy, proxied, spy) = server(200, String::new(), body).await;
     let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
@@ -265,7 +269,11 @@ async fn environment_proxy_is_ignored() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(proxied.load(Ordering::SeqCst), 0);
-    assert_eq!(direct.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        direct.load(Ordering::SeqCst),
+        2,
+        "the model asked for, then the embedding"
+    );
 }
 
 async fn read_request(socket: &mut tokio::net::TcpStream) -> serde_json::Value {

@@ -47,7 +47,7 @@ pub const RECALL_INSTRUCTION: &str =
 
 /// Characters kept per input — far under the server's window, and a passage
 /// here is a chunk, not a document.
-const MAX_CHARS: usize = 8_000;
+pub const MAX_CHARS: usize = 8_000;
 
 /// Host-declared encoding identity. These labels describe the configured artifact;
 /// an echoed alias is not proof of the server's weights or preprocessing.
@@ -61,6 +61,9 @@ pub struct EncodingProfileSpec {
     pub query_instruction: String,
     /// Exactly one `{instruction}` and one `{text}` placeholder.
     pub query_template: String,
+    /// Exactly one `{text}` placeholder: `{text}` for a model that embeds a
+    /// passage bare (`embedder::Prompt::passage_template`).
+    pub passage_template: String,
     pub preprocessing_version: String,
     pub representation_version: String,
 }
@@ -96,20 +99,32 @@ impl EncodingProfile {
         {
             bail!("query template requires exactly one instruction and text placeholder");
         }
+        if spec.passage_template.matches("{text}").count() != 1
+            || spec.passage_template.contains("{instruction}")
+            || spec.passage_template.len() > 8192
+        {
+            bail!("passage template requires exactly one text placeholder");
+        }
         use sha2::{Digest, Sha256};
         // A versioned JSON tuple is unambiguous even when labels contain delimiters.
-        let identity = serde_json::to_vec(&serde_json::json!([
-            "mecha-encoding-v1",
-            spec.expected_alias,
-            spec.artifact_revision,
-            spec.dimensions,
-            spec.pooling,
-            spec.normalization,
-            spec.query_instruction,
-            spec.query_template,
-            spec.preprocessing_version,
-            spec.representation_version
-        ]))?;
+        // A bare passage keeps the identity every profile had before passages
+        // were worded, so no retained profile changes id by this field.
+        let mut tuple = vec![
+            serde_json::json!("mecha-encoding-v1"),
+            serde_json::json!(spec.expected_alias),
+            serde_json::json!(spec.artifact_revision),
+            serde_json::json!(spec.dimensions),
+            serde_json::json!(spec.pooling),
+            serde_json::json!(spec.normalization),
+            serde_json::json!(spec.query_instruction),
+            serde_json::json!(spec.query_template),
+            serde_json::json!(spec.preprocessing_version),
+            serde_json::json!(spec.representation_version),
+        ];
+        if spec.passage_template != "{text}" {
+            tuple.push(serde_json::json!(["passage", spec.passage_template]));
+        }
+        let identity = serde_json::to_vec(&tuple)?;
         let id = Sha256::digest(identity)
             .iter()
             .map(|b| format!("{b:02x}"))
@@ -141,6 +156,9 @@ impl EncodingProfile {
     pub fn query_template(&self) -> &str {
         &self.spec.query_template
     }
+    pub fn passage_template(&self) -> &str {
+        &self.spec.passage_template
+    }
     pub fn preprocessing_version(&self) -> &str {
         &self.spec.preprocessing_version
     }
@@ -154,7 +172,13 @@ impl EncodingProfile {
             bail!("checked embedding input exceeds scalar limit");
         }
         let formatted = match input.task {
-            Task::Passage => input.text.clone(),
+            Task::Passage => {
+                let (head, tail) = self
+                    .passage_template()
+                    .split_once("{text}")
+                    .expect("validated at construction");
+                format!("{head}{}{tail}", input.text)
+            }
             Task::Recall => bail!("checked embeddings accept query and passage tasks only"),
             Task::Query => {
                 // Substitute only tokens in the template, never placeholder-looking
@@ -280,6 +304,9 @@ fn checked_vectors(body: &[u8], count: usize, profile: &EncodingProfile) -> Resu
 pub struct Embedder {
     url: String,
     http: reqwest::Client,
+    /// How the served model wants its inputs worded, asked of the server
+    /// once (`served_prompt`) and kept for this client's life.
+    served: std::sync::Arc<tokio::sync::OnceCell<crate::embedder::Prompt>>,
 }
 
 impl Embedder {
@@ -306,7 +333,59 @@ impl Embedder {
                 .timeout(Duration::from_secs(120))
                 .build()
                 .context("building the embeddings client")?,
+            served: Default::default(),
         })
+    }
+
+    /// The wording the served model wants, from the alias it answers as
+    /// (`GET /v1/models`; CLAUDE.md: ask what is served, don't assert it).
+    /// A catalog model gets its own; a server mecha did not choose gets the
+    /// Qwen3/harrier form every client used before the catalog. A server that
+    /// cannot be asked is an error, never a guess: a guess embeds every input
+    /// of the wrong model's wording and nothing reports it. Kept only once
+    /// known, so a server that was down is asked again.
+    pub async fn served_prompt(&self) -> Result<crate::embedder::Prompt> {
+        self.served
+            .get_or_try_init(|| async {
+                let resp = self
+                    .http
+                    .get(format!("{}/v1/models", self.url))
+                    .send()
+                    .await
+                    .with_context(|| {
+                        format!("the embeddings server at {} did not answer", self.url)
+                    })?;
+                if !resp.status().is_success() {
+                    bail!(
+                        "the embeddings server at {} would not say what it serves ({})",
+                        self.url,
+                        resp.status()
+                    );
+                }
+                let body: serde_json::Value = resp
+                    .json()
+                    .await
+                    .context("the embeddings server's model list")?;
+                let alias = body["data"][0]["id"]
+                    .as_str()
+                    .or_else(|| body["models"][0]["name"].as_str())
+                    .ok_or_else(|| {
+                        anyhow!("the embeddings server at {} named no model", self.url)
+                    })?;
+                Ok(match crate::embedder::by_alias(alias) {
+                    Some(e) => e.prompt,
+                    None => {
+                        tracing::warn!(
+                            alias,
+                            "the embeddings server serves a model outside mecha's catalog; \
+                             wording its inputs the Qwen3/harrier way"
+                        );
+                        crate::embedder::Prompt::Instruct
+                    }
+                })
+            })
+            .await
+            .copied()
     }
 
     /// Strict, mixed query/passage embeddings for invocation-local retrieval.
@@ -420,14 +499,15 @@ impl Embedder {
         if texts.is_empty() {
             return Ok(Vec::new());
         }
+        let prompt = self.served_prompt().await?;
         let input: Vec<String> = texts
             .iter()
             .map(|t| {
                 let t: String = t.chars().take(MAX_CHARS).collect();
                 match task {
-                    Task::Passage => t,
-                    Task::Query => format!("Instruct: {QUERY_INSTRUCTION}\nQuery: {t}"),
-                    Task::Recall => format!("Instruct: {RECALL_INSTRUCTION}\nQuery: {t}"),
+                    Task::Passage => prompt.passage(&t),
+                    Task::Query => prompt.query(QUERY_INSTRUCTION, &t),
+                    Task::Recall => prompt.query(RECALL_INSTRUCTION, &t),
                 }
             })
             .collect();
@@ -541,8 +621,12 @@ mod tests {
     /// A server that answers the shape llama-server does: the query side
     /// carries the instruction, a passage does not, and an overflowing
     /// batch is split until each part fits.
-    #[tokio::test]
-    async fn queries_carry_the_instruction_and_an_overflow_splits() {
+    /// An embeddings server on a free port that answers `GET /v1/models` as
+    /// `alias`, refuses a batch of more than two as a context overflow, and
+    /// logs every batch it is sent.
+    async fn mock_server(
+        alias: &'static str,
+    ) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -575,6 +659,13 @@ mod tests {
                             }
                         }
                     };
+                    if buf.starts_with(b"GET ") {
+                        let reply = serde_json::json!({"data": [{"id": alias}]}).to_string();
+                        let _ = sock
+                            .write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}", reply.len()).as_bytes())
+                            .await;
+                        return;
+                    }
                     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
                     let input: Vec<String> = v["input"]
                         .as_array()
@@ -601,6 +692,12 @@ mod tests {
                 });
             }
         });
+        (port, seen)
+    }
+
+    #[tokio::test]
+    async fn queries_carry_the_instruction_and_an_overflow_splits() {
+        let (port, seen) = mock_server("harrier-oss-v1-0.6b").await;
         let e = Embedder::new(&format!("http://127.0.0.1:{port}")).unwrap();
         e.query("what do urchins eat").await.unwrap();
         let passages: Vec<String> = (0..5).map(|i| format!("passage {i}")).collect();
@@ -626,6 +723,47 @@ mod tests {
             .flatten()
             .collect();
         assert_eq!(taken, passages.iter().collect::<Vec<_>>(), "{seen:?}");
+    }
+
+    #[tokio::test]
+    async fn the_served_model_words_its_own_inputs() {
+        let (port, seen) = mock_server("embeddinggemma-2").await;
+        let e = Embedder::new(&format!("http://127.0.0.1:{port}")).unwrap();
+        e.query("what do urchins eat").await.unwrap();
+        e.recall_query("the tide came in").await.unwrap();
+        e.embed(&["a passage".to_string()], Task::Passage)
+            .await
+            .unwrap();
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(
+            seen[0],
+            ["task: search result | query: what do urchins eat"]
+        );
+        assert_eq!(seen[1], ["task: search result | query: the tide came in"]);
+        assert_eq!(seen[2], ["title: none | text: a passage"]);
+
+        // A model outside the catalog keeps the wording every client had.
+        let (port, seen) = mock_server("someone-elses-embedder").await;
+        let e = Embedder::new(&format!("http://127.0.0.1:{port}")).unwrap();
+        e.embed(&["a passage".to_string()], Task::Passage)
+            .await
+            .unwrap();
+        e.query("q").await.unwrap();
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(seen[0], ["a passage"]);
+        assert!(seen[1][0].starts_with("Instruct: "));
+    }
+
+    #[tokio::test]
+    async fn a_server_that_cannot_say_what_it_serves_is_not_guessed_at() {
+        // Nothing listens: no wording is assumed and nothing is embedded.
+        let port = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().port()
+        };
+        let e = Embedder::new(&format!("http://127.0.0.1:{port}")).unwrap();
+        assert!(e.embed(&["x".to_string()], Task::Passage).await.is_err());
+        assert!(e.served.get().is_none(), "a failure is not kept");
     }
 }
 

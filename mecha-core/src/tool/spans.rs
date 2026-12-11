@@ -92,11 +92,13 @@ pub const FAILED_STEM: &str = "The harness went to look through your earlier ses
 /// found.
 pub const NOTHING: &str = "nothing close in earlier sessions.";
 
-/// The least likeness by meaning a passage must have to be handed over. On
-/// the development texts a passage about the same thing scored 0.55 to 0.64
-/// against what was asked with, one from the same service about something
-/// else 0.45 to 0.55, and an unrelated one under 0.42.
-const FLOOR: f32 = 0.55;
+// The least likeness by meaning a passage must have to be handed over is the
+// served model's (`embedder::Thresholds::recall_floor`), found by the query
+// vector's width: a cosine cut-off describes one model's spread of scores.
+// harrier's 0.55 came from the development texts, where a passage about the
+// same thing scored 0.55 to 0.64 against what was asked with, one from the
+// same service about something else 0.45 to 0.55, and an unrelated one under
+// 0.42.
 /// Passages handed over per search.
 const HITS: usize = 2;
 /// The most of one passage kept, and of what is asked with.
@@ -1018,6 +1020,7 @@ fn choose_for(
     let mut seen: BTreeSet<String> = BTreeSet::new();
     // Only vectors made the query's way: one of another length is another
     // model's, and its cosine says nothing.
+    let floor = crate::embedder::thresholds_for_width(qvec.len()).recall_floor;
     let candidates: Vec<(usize, f32)> = spans
         .iter()
         .enumerate()
@@ -1029,7 +1032,7 @@ fn choose_for(
                 && !restates(&span.text)
         })
         .map(|(at, (_, _, vec))| (at, embed::cosine(qvec, vec)))
-        .filter(|(_, likeness)| *likeness >= FLOOR)
+        .filter(|(_, likeness)| *likeness >= floor)
         // One record read in two sessions is two rows and one passage: the
         // earliest stands for it, and none of them once any was handed
         // over. Otherwise the same words take both places, or come back
@@ -1522,6 +1525,16 @@ mod tests {
                             }
                         }
                     };
+                    // Which model is served, asked first: a stranger's name
+                    // (and a width no catalog entry has), so the wording and
+                    // the floor are harrier's.
+                    if buf.starts_with(b"GET ") {
+                        let reply = r#"{"data":[{"id":"word-embeddings"}]}"#;
+                        let _ = sock
+                            .write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}", reply.len()).as_bytes())
+                            .await;
+                        return;
+                    }
                     let v: Value = serde_json::from_str(&body).unwrap();
                     let data: Vec<Value> = v["input"]
                         .as_array()
