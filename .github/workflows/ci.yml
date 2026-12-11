@@ -901,8 +901,12 @@ jobs:
   # documentation-only pull request).
   full-suite:
     name: full suite (label `ready` to run)
+    # The list is every job gated on `full`, and
+    # `mecha-core/tests/ci_gate.rs` holds the two sets equal.
     needs: [scope, test, memory, backends, seatbelt, first-run]
-    if: ${{ always() }}
+    # Runs when a needed job failed or was skipped, and not on a run that
+    # was cancelled, which nobody reads.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - env:

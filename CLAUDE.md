@@ -118,7 +118,7 @@ last pass found nothing at the bar below", never "the push succeeded".
   fix would have talked a reader out of a true finding. None was read until
   the owner asked, and a fourth arrived mid-answer.
 - **The slow jobs run when the pull request is labelled `ready`**, not on
-  every push: review rounds pay the quick checks (about four minutes), and
+  every push: review rounds pay the quick checks (a few minutes), and
   the `full suite` check is red until the slow jobs have run and passed.
   The session running the loop (or the owner) labels it when the review is
   clean; the label re-runs CI by itself, through `ready.yml`. Wait for

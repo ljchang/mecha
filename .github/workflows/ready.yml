@@ -17,9 +17,12 @@ permissions:
   actions: write
   contents: read
 
-# Two label events close together must not race each other's re-run.
+# Two `ready` events close together must not race each other's re-run.
+# The label is in the group because concurrency is settled before the
+# job's `if` is read: keyed on the pull request alone, a run for any other
+# label would cancel a re-run in flight and then skip, silently.
 concurrency:
-  group: ready-${{ github.event.pull_request.number }}
+  group: ready-${{ github.event.pull_request.number }}-${{ github.event.label.name }}
   cancel-in-progress: true
 
 jobs:
@@ -35,8 +38,15 @@ jobs:
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          id=$(gh run list --repo "$REPO" --workflow CI --event pull_request \
-            --commit "$SHA" --limit 1 --json databaseId --jq '.[0].databaseId')
+          # Asked a few times: a pull request opened with the label fires
+          # this at the moment its first CI run is being registered.
+          id=
+          for _ in $(seq 1 12); do
+            id=$(gh run list --repo "$REPO" --workflow CI --event pull_request \
+              --commit "$SHA" --limit 1 --json databaseId --jq '.[0].databaseId') || id=
+            [ -n "$id" ] && break
+            sleep 5
+          done
           if [ -z "$id" ]; then
             echo "::error::No CI run was found for $SHA; push again or run CI by hand."
             exit 1
