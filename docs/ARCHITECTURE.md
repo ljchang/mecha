@@ -12111,7 +12111,12 @@ after its run in any case. What holds:
   empty one included (a failed write is what refutes "the file will be
   written"; the claims' packet leaves errors out and this walk does not),
   and an owner turn. Never the assistant's words. The judge sees the first
-  few (`EVENTS_SHOWN`).
+  few (`EVENTS_SHOWN`). A compaction's rebuilt head is no owner turn
+  (`compacted_head`): it carries the summary, which is a model's account,
+  and it repeats the opening turn, which the union admits a second time
+  after everything the compaction cut
+  (`a_compaction_s_summary_is_never_what_came_next`, found on review of
+  #990).
 - **A verdict is closed words and pointers, and no prose.** Held or failed
   must cite one event with a quote that is in what the judge was shown of
   it; one that does not is stored as undetermined with `ungrounded` and
@@ -12121,6 +12126,10 @@ after its run in any case. What holds:
 - **Provenance is read, never supplied.** The verdict carries the
   session's recorded origin and taint from the one read its events came
   from, and `Verdict::is_clean` is the store's predicate on them.
+- **A seat for each judgment, and no longer.** The pool is the one the
+  in-run appraiser takes from and `mecha distill` also runs when a session
+  ends, so a seat held across a pass of forty calls would pass over every
+  appraisal made meanwhile.
 - **Local only, and seated only when there is something to ask.** What
   needs no model is written first (unplaced, and a session quiet for
   `NO_EVIDENCE_PATIENCE_HOURS` with nothing after the record); a seat is

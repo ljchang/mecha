@@ -98,7 +98,7 @@ async fn judge_expectations(global: &GlobalOpts, sessions_dir: Option<PathBuf>) 
         }
     };
     let now = chrono::Utc::now();
-    let first = match expectation::judge_due(&store, &dir, None, now, 0).await {
+    let first = match expectation::judge_due(&store, &dir, None, now, 0, async || ()).await {
         Ok(tally) => tally,
         Err(e) => {
             eprintln!("mecha: in-run expectations were not judged: {e:#}");
@@ -128,7 +128,9 @@ async fn judge_expectations(global: &GlobalOpts, sessions_dir: Option<PathBuf>) 
         Ok(found) => found,
         Err(e) => {
             eprintln!("mecha: no model to judge in-run expectations with: {e:#}");
-            println!("{}", first.line().unwrap_or_default());
+            if let Some(line) = first.line() {
+                println!("{line}");
+            }
             return;
         }
     };
@@ -138,15 +140,33 @@ async fn judge_expectations(global: &GlobalOpts, sessions_dir: Option<PathBuf>) 
              run read, and this provider is not local",
             first.no_judge
         );
-        println!("{}", first.line().unwrap_or_default());
+        if let Some(line) = first.line() {
+            println!("{line}");
+        }
         return;
     };
-    let _seat = take_seat("in-run expectations").await;
-    match expectation::judge_due(&store, &dir, Some(&judge), now, expectation::MAX_PER_PASS).await {
-        Ok(second) => println!("{}", second.after(&first).line().unwrap_or_default()),
+    // A seat for each judgment and no longer: the pool is the one the
+    // in-run appraiser takes from, and a pass can be forty calls.
+    let seat = async || take_seat("an in-run expectation").await;
+    let said = |tally: &expectation::Tally| {
+        if let Some(line) = tally.line() {
+            println!("{line}");
+        }
+    };
+    match expectation::judge_due(
+        &store,
+        &dir,
+        Some(&judge),
+        now,
+        expectation::MAX_PER_PASS,
+        seat,
+    )
+    .await
+    {
+        Ok(second) => said(&second.after(&first)),
         Err(e) => {
             eprintln!("mecha: in-run expectations were not judged: {e:#}");
-            println!("{}", first.line().unwrap_or_default());
+            said(&first);
         }
     }
 }

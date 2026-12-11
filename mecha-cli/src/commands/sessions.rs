@@ -1895,7 +1895,7 @@ fn render_text_appraisal(r: &mecha_core::appraisal_store::TextAppraisal, in_run:
         .collect();
     let _ = writeln!(
         out,
-        "grounding: {} claim(s) offered, {} dropped{}{}{}",
+        "grounding: {} claim(s) offered, {} dropped{}{}{}{}",
         g.offered,
         g.dropped,
         if reasons.is_empty() {
@@ -1905,6 +1905,14 @@ fn render_text_appraisal(r: &mecha_core::appraisal_store::TextAppraisal, in_run:
         },
         if r.goals_unresolved > 0 {
             format!(" · {} goal(s) did not resolve", r.goals_unresolved)
+        } else {
+            String::new()
+        },
+        if r.support_unread > 0 {
+            format!(
+                " · {} support entry(ies) named no claim and were dropped",
+                r.support_unread
+            )
         } else {
             String::new()
         },

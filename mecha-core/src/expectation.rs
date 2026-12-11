@@ -143,7 +143,7 @@ pub(crate) fn events(messages: &[Message]) -> Vec<Event> {
                 }
             }
         }
-        if message.role == Role::User {
+        if message.role == Role::User && !compacted_head(message) {
             let owner = crate::agent::owner_text(message);
             if !owner.trim().is_empty() {
                 out.push(Event::Owner { index, text: owner });
@@ -151,6 +151,35 @@ pub(crate) fn events(messages: &[Message]) -> Vec<Event> {
         }
     }
     out
+}
+
+/// A compaction's rebuilt head: the conversation's first message with the
+/// summary of what was cut appended (`compact::rebuild`). No owner turn is
+/// read from it. The summary is a model's account, so serving it would be
+/// the assistant's words as evidence; and the rest of the message is the
+/// opening turn again, which the transcript's union admits a second time,
+/// after everything the compaction cut, where it would read as what the
+/// owner said next.
+fn compacted_head(message: &Message) -> bool {
+    message.content.iter().any(|block| {
+        matches!(block, Block::Text { text }
+            if text.trim_start().starts_with(crate::compact::SUMMARY_HEADER))
+    })
+}
+
+/// Whether a transcript's list was ever rewritten. Read as the session's
+/// own readers read a line, the lenient fallback included: a rewrite
+/// holding a block this build cannot name is still applied to the list,
+/// so it must still count here.
+fn rewritten(transcript: &str) -> bool {
+    transcript.lines().any(|line| {
+        matches!(
+            serde_json::from_str::<crate::session::Record>(line)
+                .ok()
+                .or_else(|| crate::session::lenient_record(line)),
+            Some(crate::session::Record::Rewrite { .. })
+        )
+    })
 }
 
 /// Where a conversation stands among what it has received: the last result
@@ -541,7 +570,8 @@ impl Tally {
         for (why, n) in &first.unjudged {
             *self.unjudged.entry(*why).or_default() += n;
         }
-        self.failed += first.failed;
+        // Not `failed`: what the first pass could not write this pass
+        // tried again, and counts itself.
         self
     }
 
@@ -792,13 +822,22 @@ pub fn asks(row: &TextAppraisal) -> bool {
 ///
 /// Each session's transcript is read once, and the events, the kind and
 /// the provenance a verdict carries all come from that read.
-pub async fn judge_due(
+///
+/// `seat` is asked before each model call and what it returns is held for
+/// that call alone: a pass is many calls, and one seat held across them
+/// would keep every other background caller, the in-run appraiser
+/// included, waiting for the whole pass.
+pub async fn judge_due<S, G>(
     store: &AppraisalStore,
     sessions_dir: &Path,
     judge: Option<&Judge<'_>>,
     now: DateTime<Utc>,
     max: usize,
-) -> Result<Tally> {
+    mut seat: S,
+) -> Result<Tally>
+where
+    S: AsyncFnMut() -> G,
+{
     let (rows, _) = store.in_run_for_owner()?;
     let judged: BTreeSet<String> = store
         .all_verdicts()?
@@ -836,17 +875,11 @@ pub async fn judge_due(
                 SessionEvidence::from_transcript_text(path, &text, ended_at).ok()?;
             // Asked only where it decides: for a record that stood after
             // no result, and for one written before records carried a
-            // place. Parsed as the session's own reader parses a line, so
-            // no spelling of the record's name gets past it.
+            // place.
             let rewritten = rows
                 .iter()
                 .any(|r| r.placed.as_ref().is_none_or(|p| p.after.is_none()))
-                && text.lines().any(|l| {
-                    matches!(
-                        serde_json::from_str::<crate::session::Record>(l),
-                        Ok(crate::session::Record::Rewrite { .. })
-                    )
-                });
+                && rewritten(&text);
             Some((
                 crate::session::Session::messages_ever(&text),
                 transcript.convo.messages,
@@ -922,9 +955,11 @@ pub async fn judge_due(
                             .system(SYSTEM)
                             .local_only()
                             .ask(render(&row, &events));
+                    let held = seat().await;
                     let reply =
                         tokio::time::timeout(TIMEOUT, judge.provider.complete(&request, None))
                             .await;
+                    drop(held);
                     let response = match reply {
                         Ok(Ok(response)) => response,
                         Ok(Err(e)) => {
@@ -997,11 +1032,14 @@ pub async fn judge_due(
 pub struct Summary {
     /// Records made during a run.
     pub in_run: usize,
-    /// Of those, the ones with an expectation the next result would settle.
+    /// Of those, the ones with an expectation the next result would settle,
+    /// less the `marked` ones. A record's session kind is known only once
+    /// it has a verdict, so a test session's record still waiting for one
+    /// is counted here until it is judged.
     pub asked: usize,
     /// Of those, the ones with a verdict.
     pub judged: usize,
-    /// Verdicts left out of every count below: made in a test or
+    /// Verdicts left out of every other count: made in a test or
     /// experiment session.
     pub marked: usize,
     pub held: usize,
@@ -1038,11 +1076,12 @@ impl Summary {
             let Some(v) = verdicts.iter().find(|v| v.appraisal_id == row.id) else {
                 continue;
             };
-            s.judged += 1;
             if v.from_marked_session() {
                 s.marked += 1;
+                s.asked -= 1;
                 continue;
             }
+            s.judged += 1;
             match v.outcome {
                 Outcome::Held => s.held += 1,
                 Outcome::Failed => s.failed += 1,
@@ -1256,6 +1295,54 @@ mod tests {
         assert_eq!(later(&twice, &at(Some("c2"), 1), false), Some(Vec::new()));
     }
 
+    /// A compaction rewrites the head with a summary of what it cut, and
+    /// the transcript's union admits that head after everything before it.
+    /// Neither the summary (a model's account) nor the opening turn it
+    /// repeats is what the run received next.
+    #[test]
+    fn a_compaction_s_summary_is_never_what_came_next() {
+        let all = the_whole_session();
+        let rebuilt =
+            crate::compact::rebuild(&all, 5, "the run sorted the ledger and all is well", &[]);
+        assert!(compacted_head(&rebuilt[0]) && !compacted_head(&all[0]));
+        // The union, as `Session::messages_ever` builds it: what was there,
+        // then whatever the rewrite holds that was not.
+        let mut ever = all.clone();
+        for m in &rebuilt {
+            if !ever.contains(m) {
+                ever.push(m.clone());
+            }
+        }
+        assert_eq!(ever.len(), all.len() + 1, "the rebuilt head is new");
+        // A record at the session's end: nothing followed it.
+        assert_eq!(later(&ever, &place(&all), false), Some(Vec::new()));
+        // And a record made over the compacted list counts no owner turn
+        // for the head.
+        assert_eq!(
+            place(&rebuilt),
+            Placed {
+                after: Some("c2".into()),
+                owner_turns: 1
+            }
+        );
+    }
+
+    /// A rewrite holding a block this build cannot name is still a
+    /// rewrite: the session's readers apply it, so the guard must see it.
+    #[test]
+    fn a_rewrite_this_build_reads_only_leniently_still_counts() {
+        let strict = serde_json::to_string(&Record::Rewrite {
+            messages: vec![Message::user("compacted head")],
+        })
+        .unwrap();
+        let lenient = r#"{"record":"rewrite","messages":[{"role":"user","content":[{"type":"text","text":"compacted head"},{"type":"hologram","frames":2}]}]}"#;
+        assert!(serde_json::from_str::<Record>(lenient).is_err());
+        let message = serde_json::to_string(&Record::Message(Message::user("hello"))).unwrap();
+        assert!(rewritten(&format!("{message}\n{strict}\n")));
+        assert!(rewritten(&format!("{message}\n{lenient}\n")));
+        assert!(!rewritten(&format!("{message}\n{{torn\n")));
+    }
+
     struct Scripted {
         replies: Mutex<Vec<&'static str>>,
         asked: Mutex<Vec<String>>,
@@ -1409,8 +1496,15 @@ mod tests {
                 writeln!(
                     f,
                     "{}",
+                    // What a real compaction writes: the head with its
+                    // summary, then the tail.
                     serde_json::to_string(&Record::Rewrite {
-                        messages: the_whole_session()[5..].to_vec()
+                        messages: crate::compact::rebuild(
+                            &the_whole_session(),
+                            5,
+                            "the run sorted the ledger and all is well",
+                            &[],
+                        )
                     })
                     .unwrap()
                 )
@@ -1438,9 +1532,16 @@ mod tests {
         ]);
         let judge = Judge::new(&provider, "m").unwrap();
         let now = Utc::now();
-        let tally = judge_due(&home.store, &home.sessions, Some(&judge), now, MAX_PER_PASS)
-            .await
-            .unwrap();
+        let tally = judge_due(
+            &home.store,
+            &home.sessions,
+            Some(&judge),
+            now,
+            MAX_PER_PASS,
+            async || (),
+        )
+        .await
+        .unwrap();
         assert_eq!(tally.due, 5);
         assert_eq!(provider.asked(), 3, "no model call for unplaced or waiting");
         assert_eq!(tally.written.get(&Outcome::Failed), Some(&1));
@@ -1501,9 +1602,16 @@ mod tests {
         // A second pass asks nothing and writes nothing; the last record
         // still waits. Once the session has been quiet long enough it is
         // written down as nothing having followed.
-        let again = judge_due(&home.store, &home.sessions, Some(&judge), now, MAX_PER_PASS)
-            .await
-            .unwrap();
+        let again = judge_due(
+            &home.store,
+            &home.sessions,
+            Some(&judge),
+            now,
+            MAX_PER_PASS,
+            async || (),
+        )
+        .await
+        .unwrap();
         assert_eq!((again.due, again.waiting, provider.asked()), (1, 1, 3));
         assert!(again.written.is_empty());
         let quiet = now + chrono::Duration::hours(NO_EVIDENCE_PATIENCE_HOURS + 1);
@@ -1513,6 +1621,7 @@ mod tests {
             Some(&judge),
             quiet,
             MAX_PER_PASS,
+            async || (),
         )
         .await
         .unwrap();
@@ -1552,22 +1661,43 @@ mod tests {
             ..Scripted::new(&[])
         };
         assert!(Judge::new(&remote, "m").is_none());
-        let none = judge_due(&home.store, &home.sessions, None, now, MAX_PER_PASS)
-            .await
-            .unwrap();
+        let none = judge_due(
+            &home.store,
+            &home.sessions,
+            None,
+            now,
+            MAX_PER_PASS,
+            async || (),
+        )
+        .await
+        .unwrap();
         assert_eq!((none.due, none.no_judge, none.session_unread), (4, 2, 1));
         assert_eq!(none.unjudged.get(&Unjudged::Unplaced), Some(&1));
 
         let provider = Scripted::new(&["I could not decide.", r#"{"expectation": "maybe"}"#]);
         let judge = Judge::new(&provider, "m").unwrap();
-        let one = judge_due(&home.store, &home.sessions, Some(&judge), now, 1)
-            .await
-            .unwrap();
+        let one = judge_due(
+            &home.store,
+            &home.sessions,
+            Some(&judge),
+            now,
+            1,
+            async || (),
+        )
+        .await
+        .unwrap();
         assert_eq!((one.due, one.left, provider.asked()), (3, 1, 1));
         assert_eq!(one.malformed.get("no_json"), Some(&1));
-        let two = judge_due(&home.store, &home.sessions, Some(&judge), now, 1)
-            .await
-            .unwrap();
+        let two = judge_due(
+            &home.store,
+            &home.sessions,
+            Some(&judge),
+            now,
+            1,
+            async || (),
+        )
+        .await
+        .unwrap();
         assert_eq!(two.malformed.get("no_verdict"), Some(&1));
         // Only the record with no place has a verdict; a withdrawn session's
         // would be left out of the owner's read as its appraisal is.
