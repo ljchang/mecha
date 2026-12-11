@@ -358,7 +358,7 @@ async fn budget_notice_is_not_appended_when_cancelled_during_compaction() {
     let (mut agent, provider) = agent_with(script, PermissionMode::Allow);
     let token = CancellationToken::new();
     let summaries = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    agent.provider = Box::new(CancelSummary {
+    agent.provider = Arc::new(CancelSummary {
         inner: Arc::clone(&provider),
         cancel: token.clone(),
         summaries: Arc::clone(&summaries),

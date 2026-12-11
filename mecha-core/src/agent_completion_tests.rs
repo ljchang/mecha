@@ -603,7 +603,7 @@ mod completion_tests {
         }
         let queue = Arc::new(Mutex::new(VecDeque::new()));
         let (mut agent, _) = agent_with(vec![], PermissionMode::Allow);
-        agent.provider = Box::new(EmptyReplySteers {
+        agent.provider = Arc::new(EmptyReplySteers {
             queue: queue.clone(),
             calls: AtomicUsize::new(0),
         });
