@@ -92,6 +92,20 @@ class Guard(unittest.TestCase):
         self.stage("fixture.py", 'X = "every second stair"\n')
         self.assertEqual(self.run_guard("--staged").returncode, 1)
 
+    def test_a_quoted_date_is_a_stamp_and_a_quoted_number_is_not(self):
+        # A day a chat named is still the day a row was measured; a phone
+        # number has the same digits-and-dashes look and is refused.
+        log = os.path.join(self.home, "personas", "quillon", "sessions", f"{SESSION}.jsonl")
+        with open(log, "a") as f:
+            for said in ('it is "2099-03-14" today', 'call "555-867-5309" tonight'):
+                f.write(json.dumps({"record": "message", "role": "user",
+                                    "content": [{"type": "text", "text": said}]}) + "\n")
+        self.stage("row.rs", 'date: "2099-03-14",\n')
+        self.assertEqual(self.run_guard("--staged").returncode, 0)
+        git(self.repo, "reset", "-q")
+        self.stage("row.rs", 'phone: "555-867-5309",\n')
+        self.assertEqual(self.run_guard("--staged").returncode, 1)
+
     def test_text_already_in_the_repository_is_excused(self):
         # The harness's own sentences are spoken in conversations too.
         self.stage("a.py", f"X = {SAID!r}\n")

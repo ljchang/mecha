@@ -80,6 +80,7 @@ import sys
 SHINGLE = 6
 HOME = os.path.expanduser("~")
 MECHA = os.environ.get("MECHA_HOME", f"{HOME}/.mecha")
+ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 QUOTE = re.compile(r'"([^"\n]{6,240})"|“([^”\n]{6,240})”|\'([^\'\n]{12,240})\'')
 # The opening of the voice block every spoken turn carries
 # (`voice::VOICE_BLOCK` / `VOICE_BLOCK_STREAMING`).
@@ -1108,7 +1109,14 @@ def main(args):
                 break
         if not hit:
             for m in QUOTE.finditer(text):
-                q = " ".join(words(next(x for x in m.groups() if x)))
+                raw = next(x for x in m.groups() if x)
+                # A quoted calendar date is a measurement's stamp, not
+                # something said: the day a row is measured is a day a chat
+                # names (2026-12-11). Only the exact ISO shape — a phone
+                # number is digits and dashes too, and stays refused.
+                if ISO_DATE.fullmatch(raw):
+                    continue
+                q = " ".join(words(raw))
                 if 3 <= len(q.split()) < SHINGLE and q in phrases and not in_head(q):
                     hit = "a quoted phrase said in a conversation"
                     break
