@@ -451,8 +451,16 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
             // the temp directory, where the web form's uploads are written,
             // may be shown by its name alone. Anything else must say where
             // it came from, so it goes through `--attach`.
+            // Asked of the resolved path: `..` or a link under the temp
+            // directory would otherwise walk out of it (review of #993). A
+            // path that does not resolve is not under it.
             let scratch = std::env::temp_dir();
-            if let Some(p) = attach_upload.iter().find(|p| !p.starts_with(&scratch)) {
+            let scratch = scratch.canonicalize().unwrap_or(scratch);
+            let inside = |p: &std::path::PathBuf| {
+                p.canonicalize()
+                    .is_ok_and(|real| real.starts_with(&scratch))
+            };
+            if let Some(p) = attach_upload.iter().find(|p| !inside(p)) {
                 bail!(
                     "`--attach-upload` is for the web form's uploads; attach {} with `--attach`",
                     p.display()
