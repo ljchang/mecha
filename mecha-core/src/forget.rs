@@ -1438,7 +1438,10 @@ fn carried_by(dir: &Path, pick: impl Fn(&Value) -> bool) -> Result<Vec<String>> 
             .and_then(|s| serde_json::from_str::<Value>(&s).ok())
             .filter(|v| pick(v));
         if let Some(item) = item {
-            out.extend(crate::carried::pins_of(&item["args"]));
+            out.extend(crate::carried::pins_of_draft(
+                &item["args"],
+                &item["args_before"],
+            ));
         }
     }
     Ok(out)

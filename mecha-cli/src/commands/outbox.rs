@@ -1229,7 +1229,9 @@ fn attach_files(
     };
     // After the write: a copy still pinned, here or by another pending
     // draft, stays (`settled` asks every pending item).
-    carried::settled(store.root(), &dropped)?;
+    // Best effort, as a resolve's is: the edit is written, and a copy left
+    // behind is clutter, never a wrong record.
+    let _ = carried::settled(store.root(), &dropped);
     println!(
         "{}",
         if updated.args == item.args {
@@ -2511,6 +2513,34 @@ mod tests {
         assert_eq!(now.args["attachments"].as_array().unwrap().len(), 1);
         assert_eq!(kept(), 1);
         assert!(attach_files(&store, &cfg, &draft.id, &[], &off, Actor::Owner).is_err());
+
+        // A file a run pinned when it staged the draft: taken off, its
+        // copy stays while the draft does (the staged arguments still name
+        // it) and goes when the draft resolves.
+        let mut staged = json!({"thread_id": "t2", "body_markdown": "see attached"});
+        mecha_core::carried::pin_owned(
+            &mut staged,
+            "attachments",
+            &[(dir.join("receipt.txt"), None)],
+            store.root(),
+        )
+        .unwrap();
+        let ran = store
+            .stage(
+                "mail__mail_reply",
+                OutboxKind::Message,
+                staged,
+                Default::default(),
+                mecha_core::outbox::Provenance::default(),
+            )
+            .unwrap();
+        assert_eq!(kept(), 2);
+        assert!(attach_files(&store, &cfg, &ran.id, &[], &off, Actor::Owner).unwrap());
+        assert_eq!(kept(), 2, "the staged arguments still name it");
+        store
+            .resolve(&ran.id, "rejected", None, Actor::Owner)
+            .unwrap();
+        assert_eq!(kept(), 1, "resolved, the copy the owner took off goes too");
 
         // A forward carries only what its message held, and a server that
         // is not the operator's mail server is never handed pins.

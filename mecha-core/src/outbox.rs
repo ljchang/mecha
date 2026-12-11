@@ -1392,7 +1392,10 @@ impl OutboxStore {
         // A settled draft needs its kept files no longer: sent, they left;
         // rejected, they never will. Best effort, after the record is
         // written: a copy left behind is clutter, never a wrong record.
-        let _ = crate::carried::settled(self.root(), &crate::carried::pins_of(&item.args));
+        let _ = crate::carried::settled(
+            self.root(),
+            &crate::carried::pins_of_draft(&item.args, &item.args_before),
+        );
         Ok(item)
     }
 
@@ -1512,7 +1515,10 @@ impl OutboxStore {
         // sent draft's do (review of #993; this resolve does not pass
         // through `resolve_with_output`).
         if outcome == DeliveryOutcome::Delivered {
-            let _ = crate::carried::settled(self.root(), &crate::carried::pins_of(&item.args));
+            let _ = crate::carried::settled(
+                self.root(),
+                &crate::carried::pins_of_draft(&item.args, &item.args_before),
+            );
         }
         Ok(item)
     }

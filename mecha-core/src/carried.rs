@@ -197,7 +197,7 @@ fn is_pin(entry: &Value) -> bool {
 /// that name, and `args` is then untouched. An emptied list leaves the
 /// key off, so the draft reads as one with no files.
 pub fn unpin(args: &mut Value, key: &str, name: &str) -> Option<String> {
-    let list = args[key].as_array_mut()?;
+    let list = args.as_object_mut()?.get_mut(key)?.as_array_mut()?;
     // Without case, as two files are told apart when they are pinned.
     let at = list.iter().position(|e| {
         is_pin(e)
@@ -311,6 +311,22 @@ pub fn pins_of(args: &Value) -> Vec<String> {
         .filter(|s| is_sha256(s))
         .map(str::to_string)
         .collect()
+}
+
+/// Every hash a draft has pinned: what it will send, and what it was
+/// staged with. A file the owner took off a draft is still named by the
+/// arguments as staged, which keeps its copy while the draft is pending
+/// ([`settled`] reads the whole item); asking only the current arguments
+/// when the draft resolves would then leave that copy for good (review of
+/// #1000).
+pub fn pins_of_draft(args: &Value, args_before: &Value) -> Vec<String> {
+    let mut all = pins_of(args);
+    for sha in pins_of(args_before) {
+        if !all.contains(&sha) {
+            all.push(sha);
+        }
+    }
+    all
 }
 
 /// Remove the kept copies named by `hashes`, except any a draft still in
