@@ -1450,6 +1450,21 @@ edits ran 118–150 s while read-aloud was synthesising speech and 82–88 s
 when nothing else ran: Breeze TTS and the diffusion model share the GB10's
 compute and memory bandwidth, and nothing queues one behind the other.
 
+**Verdicts on pictures are kept by `imagelearn.rs`, and only a kept chat
+writes them** (`IMAGE-LEARNING-DESIGN.md` §5). Every write takes a
+`imagelearn::Kept`, built only from a recorded `Session`, which an incognito
+chat never has; `only_the_named_files_build_a_kept_witness` names the files
+that build one, because nothing at run time says which front end did. A line
+holds the picture's sha, closed names and pointers, never a prompt or a
+persona's words, and an unknown kind or reason loads as `Unknown`. Every
+verdicted picture is pinned into `imagelearn/blobs/`, never `imagelib/blobs/`,
+whose collector deletes any blob no library entry names. The pins are bounded
+by `[image_learning] pin_budget_mb`: at the budget a new pin is refused and the
+refusal is written on the event's own line, and nothing already kept is
+evicted. `forget::forget` takes a chat's lines and every pin no other line
+still names, under the store's writer lock. Persona chats have no whole-chat
+delete today; `Store::forget` takes `Chat::Persona` for when they do.
+
 ## Video generation
 
 `videogen.rs` is the port of the private H3 server into mecha, in seam
