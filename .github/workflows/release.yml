@@ -68,6 +68,15 @@ jobs:
         env:
           RUSTFLAGS: -D warnings
 
+      # Every crate packaged and built from its own tarball before any is
+      # uploaded. A crate is packaged from its own directory, so a library
+      # `include_str!` reaching into `scripts/` builds in the workspace and
+      # fails only at publish: 0.1.25's first tag stopped there at
+      # mecha-core, and the same bug in mecha-cli would have failed after
+      # three crates had gone up. Minutes here; unretractable there.
+      - name: Every crate builds from its packaged tarball
+        run: cargo package --workspace --locked
+
       - uses: rust-lang/crates-io-auth-action@v1
         id: auth
 
