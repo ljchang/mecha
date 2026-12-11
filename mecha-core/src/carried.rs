@@ -112,10 +112,7 @@ pub fn pin(args: &mut Value, key: &str, ctx: &ToolCtx, outbox_root: &Path) -> Re
             list.len()
         ));
     }
-    let dir = store_dir(outbox_root);
-    let mut pinned = Vec::new();
-    let mut names: Vec<String> = Vec::new();
-    let mut total = 0u64;
+    let mut files = Vec::new();
     for entry in list {
         let Some(raw) = entry.as_str() else {
             return Err(format!(
@@ -126,7 +123,47 @@ pub fn pin(args: &mut Value, key: &str, ctx: &ToolCtx, outbox_root: &Path) -> Re
         let path = ctx
             .resolve_for(raw, crate::grant::Access::Read)
             .map_err(|e| format!("cannot attach `{raw}`: {e:#}"))?;
-        let meta = std::fs::metadata(&path).map_err(|e| format!("cannot attach `{raw}`: {e}"))?;
+        files.push((raw.to_string(), path));
+    }
+    args[key] = pin_files(&files, outbox_root)?;
+    Ok(())
+}
+
+/// Pin files the **owner** named, by a command they typed or a form they
+/// filled in: no jail, because the paths are the owner's own choice and not
+/// a model's. Never reachable from a tool call. `args[key]` becomes the
+/// pins; no files leaves `args` alone.
+pub fn pin_owned(
+    args: &mut Value,
+    key: &str,
+    paths: &[PathBuf],
+    outbox_root: &Path,
+) -> Result<(), String> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    if paths.len() > MAX_FILES {
+        return Err(format!(
+            "{} files is more than the {MAX_FILES} one message carries",
+            paths.len()
+        ));
+    }
+    let files: Vec<(String, PathBuf)> = paths
+        .iter()
+        .map(|p| (p.display().to_string(), p.clone()))
+        .collect();
+    args[key] = pin_files(&files, outbox_root)?;
+    Ok(())
+}
+
+/// Read, hash and keep each `(as written, resolved)` file; the pins.
+fn pin_files(files: &[(String, PathBuf)], outbox_root: &Path) -> Result<Value, String> {
+    let dir = store_dir(outbox_root);
+    let mut pinned = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+    let mut total = 0u64;
+    for (raw, path) in files {
+        let meta = std::fs::metadata(path).map_err(|e| format!("cannot attach `{raw}`: {e}"))?;
         if !meta.is_file() {
             return Err(format!("cannot attach `{raw}`: it is not a file"));
         }
@@ -136,7 +173,7 @@ pub fn pin(args: &mut Value, key: &str, ctx: &ToolCtx, outbox_root: &Path) -> Re
                 MAX_BYTES >> 20
             ));
         }
-        let bytes = std::fs::read(&path).map_err(|e| format!("cannot attach `{raw}`: {e}"))?;
+        let bytes = std::fs::read(path).map_err(|e| format!("cannot attach `{raw}`: {e}"))?;
         // The file can grow between the look and the read; what was read is
         // what counts.
         total = total.saturating_add(bytes.len() as u64);
@@ -162,8 +199,7 @@ pub fn pin(args: &mut Value, key: &str, ctx: &ToolCtx, outbox_root: &Path) -> Re
         }));
         names.push(name);
     }
-    args[key] = Value::Array(pinned);
-    Ok(())
+    Ok(Value::Array(pinned))
 }
 
 /// The hashes a draft's arguments pin, for a caller that must find its
@@ -419,6 +455,25 @@ mod tests {
         assert!(describe(&json!(["attachments/receipt.pdf"])).is_none());
         assert!(describe(&json!([{"number": 4, "name": "Quote.pdf"}])).is_none());
         assert!(describe(&json!([])).is_none());
+    }
+
+    /// The owner's own files are pinned from wherever they are, and leave
+    /// the same way a chat's do.
+    #[test]
+    fn the_owners_files_are_pinned_without_a_jail() {
+        let dir = scratch("owned");
+        std::fs::write(dir.join("budget.csv"), b"a,b").unwrap();
+        let outbox = dir.join("outbox");
+        let mut args = json!({"to": "ines@example.edu"});
+        pin_owned(&mut args, ARG, &[], &outbox).unwrap();
+        assert!(args.get(ARG).is_none(), "no files leaves the draft alone");
+        pin_owned(&mut args, ARG, &[dir.join("budget.csv")], &outbox).unwrap();
+        assert_eq!(args[ARG][0]["name"], "budget.csv");
+        assert_eq!(args[ARG][0]["mime_type"], "text/csv");
+        attach(&mut args, ARG, Some(&store_dir(&outbox))).unwrap();
+        assert_eq!(args[ARG][0]["data"], "YSxi");
+        assert!(pin_owned(&mut args, ARG, &[dir.join("missing")], &outbox).is_err());
+        std::fs::remove_dir_all(dir).ok();
     }
 
     /// Outside a release there is no store, and a call with files stops

@@ -153,6 +153,48 @@ pub struct ComposeBody {
     pub body: String,
     pub account: Option<String>,
     pub cc: Option<String>,
+    /// Files the owner picked in the form.
+    #[serde(default)]
+    pub files: Vec<ComposeFile>,
+}
+
+#[derive(Deserialize)]
+pub struct ComposeFile {
+    pub name: String,
+    /// The file's bytes, base64.
+    pub data: String,
+}
+
+/// The largest compose request: 25 MB of files as base64, and the words.
+pub const MAX_COMPOSE_BODY: usize = 36 * 1024 * 1024;
+
+/// The picked files written under a fresh private directory, for
+/// `mail compose --attach` to pin. The caller removes the directory: the
+/// outbox keeps its own copy.
+fn compose_uploads(files: &[ComposeFile]) -> Result<(std::path::PathBuf, Vec<String>), String> {
+    use base64::Engine as _;
+    let dir = std::env::temp_dir().join(format!("mecha-compose-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+    }
+    let mut paths = Vec::new();
+    for (i, f) in files.iter().enumerate() {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(&f.data)
+            .map_err(|_| format!("`{}` did not arrive whole", f.name))?;
+        // Each in its own numbered folder, so two files keep their names
+        // and the CLI's own same-name refusal is the one that speaks.
+        let name = mecha_core::workspace_files::tame_filename(&f.name, "attachment");
+        let at = dir.join(i.to_string());
+        std::fs::create_dir_all(&at).map_err(|e| format!("{e}"))?;
+        let path = at.join(name);
+        std::fs::write(&path, bytes).map_err(|e| format!("{e}"))?;
+        paths.push(path.display().to_string());
+    }
+    Ok((dir, paths))
 }
 
 /// POST /api/mail/compose — stage a new email for review. Nothing sends:
@@ -177,8 +219,26 @@ pub async fn compose(State(state): St, Json(b): Json<ComposeBody>) -> Response {
         args.push("--cc".to_string());
         args.push(c);
     }
+    let uploads = if b.files.is_empty() {
+        None
+    } else {
+        match compose_uploads(&b.files) {
+            Ok((dir, paths)) => {
+                for p in paths {
+                    args.push("--attach".to_string());
+                    args.push(p);
+                }
+                Some(dir)
+            }
+            Err(e) => return (StatusCode::BAD_REQUEST, format!("{e}\n")).into_response(),
+        }
+    };
     let argv: Vec<&str> = args.iter().map(String::as_str).collect();
-    verb_now_named(&state, &argv).await
+    let response = verb_now_named(&state, &argv).await;
+    if let Some(dir) = uploads {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    response
 }
 
 /// POST /api/mail/write — propose a subject and body from the owner's

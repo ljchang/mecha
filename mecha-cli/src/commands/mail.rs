@@ -139,6 +139,10 @@ pub enum Cmd {
         account: Option<String>,
         #[arg(long)]
         cc: Option<String>,
+        /// A file to send with it; repeat for more. Copied into the outbox
+        /// now, so what you review is what leaves.
+        #[arg(long = "attach", value_name = "PATH")]
+        attach: Vec<std::path::PathBuf>,
     },
     /// Propose a subject and body for a new email from the owner's
     /// instruction, for the compose window to fill in. Reads
@@ -434,7 +438,15 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
             body,
             account,
             cc,
-        } => compose(&to, &subject, &body, account.as_deref(), cc.as_deref()),
+            attach,
+        } => compose(
+            &to,
+            &subject,
+            &body,
+            account.as_deref(),
+            cc.as_deref(),
+            &attach,
+        ),
         Cmd::Write => write(global).await,
         Cmd::Classify {
             account,
@@ -941,6 +953,7 @@ fn compose(
     body: &str,
     account: Option<&str>,
     cc: Option<&str>,
+    attach: &[std::path::PathBuf],
 ) -> Result<()> {
     let to = address_list(to);
     if to.is_empty() {
@@ -975,6 +988,10 @@ fn compose(
         None => mecha_core::outbox::OutboxStore::default_root()?,
     };
     let store = mecha_core::outbox::OutboxStore::open(root)?;
+    // The owner's own files, pinned as a chat's are (`carried`): copied and
+    // hashed now, attached when the draft is released.
+    mecha_core::carried::pin_owned(&mut args, mecha_core::carried::ARG, attach, store.root())
+        .map_err(|why| anyhow::anyhow!(why))?;
     // The owner's own words: a clean taint, honestly — nothing untrusted
     // was in front of whoever typed this.
     let item = store.stage(
