@@ -26,8 +26,11 @@ mecha keeps three embedders, each best at something different:
 On 2026-12-11 EmbeddingGemma 2 was chosen to replace harrier. Until that
 switch ships, `:8081` serves harrier, and this page records the measurements
 the choice was made on. There is no setting yet that picks among the three:
-the embedder is the one mecha's launcher pins. The [files](#files) table
-below is what you need to run another yourself.
+the embedder is the one mecha's launcher pins. Running another means more
+than the [files](#files) table: the model name and vector length mecha hands
+the graph are built in (`EMBED_ALIAS` and `EMBED_DIMS` in `recommend.rs`), so
+they have to change too, and mecha be rebuilt. Change only the file and the
+graph refuses every search.
 :::
 
 ## Choosing between them
@@ -124,9 +127,9 @@ and WeMM-5B (Q8_0) passed. WeMM-0.9B's Q8_0 narrowly failed: median 0.969 on
 pictures and 0.979 on passages. Small models lose more to 8-bit
 quantization.
 
-**System.** Episodes/s is the wall-clock time to embed the 5,000-episode
-pool over HTTP, each episode cut at 8,000 characters, with no chunking and
-no database writes. A real re-embed of the graph runs slower: harrier's full
+**System.** Episodes/s is measured from the wall-clock time to embed the
+5,000-episode pool over HTTP, each episode cut at 8,000 characters, with no
+chunking and no database writes. A real re-embed of the graph runs slower: harrier's full
 rebuilds measured about 45–50 vectors a second. GPU memory is the server
 process's GPU memory alone, read from `nvidia-smi` once the model had
 loaded, at the context

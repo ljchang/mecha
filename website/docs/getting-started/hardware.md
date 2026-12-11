@@ -178,7 +178,8 @@ holds memory* is the part that decides the sum: **resident** holds it from
 start to stop, **on demand** holds nothing until the first request and frees
 it after ten idle minutes, **released on idle** holds it until a timer beside
 the server gives it back (below), and **per request** holds it only while
-working.
+working. The other embedders mecha has measured, and what each costs, are on
+[Embedding models](/docs/features/models/embeddings).
 It describes how each is installed here: the embeddings and OCR servers sit
 behind a systemd socket, and started by hand instead they are resident,
 which puts the resident sum near 59 GiB rather than 50.
@@ -186,7 +187,7 @@ which puts the resident sum near 59 GiB rather than 50.
 | Feature | Model | Runs on | How it holds memory | Cost on the GB10 (GiB) | What it counts | Evidence |
 |---|---|---|---|---|---|---|
 | chat — every feature | Qwen3.6-35B-A3B Q4_K_M, with its vision projector | GPU | Resident | ~44.2 | the pinned files and four 262k slots' cache; an uncensored build of the same base read 41.5 GiB on the GB10 before its MTP graft and 44.7 after; not counted: the chat server's process memory, and the router's prompt cache (`cache-ram`, up to 16 GiB) | Arithmetic |
-| embeddings — `graph`, `documents`, `personas`, `recall` | harrier-oss-v1-0.6b f16, 32k context ([the alternatives](/docs/features/models/embeddings)) | GPU | On demand | 5.8 | loaded: GPU and process memory | Measured 2026-10-02 |
+| embeddings — `graph`, `documents`, `personas`, `recall` | harrier-oss-v1-0.6b f16, 32k context | GPU | On demand | 5.8 | loaded: GPU and process memory | Measured 2026-10-02 |
 | OCR — `ocr` | PaddleOCR-VL 1.6 (GGUF and projector) | GPU | On demand | 3.4 | loaded: GPU and process memory | Measured 2026-10-02 |
 | layout — `layout` | PP-DocLayoutV3 (ONNX) | CPU | Per request | 1.1 | peak process memory | Measured 2026-09-29 |
 | image generation — `image` | Qwen-Image 2.1 int8 ConvRot, in ComfyUI | GPU | Released on idle | ~22.8 | peak, a picture from cold: ~1.1 idle after the reset and ~19.2 to load, + ~2.5 for SAM 3.1 when an edit segments (measured 2026-10-16; ~1.9 of it stays loaded); ~15.8 warm, ~14.4 loaded and idle (the Q4's measured figures, carried up by what the int8 file measured above it on 2026-10-04: ~0.7 from cold, ~0.8 warm); not counted: from the resident sum, the ~1.1 GiB ComfyUI holds between pictures after the idle reset | Arithmetic |
