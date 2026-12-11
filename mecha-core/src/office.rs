@@ -486,6 +486,14 @@ fn shared_strings(xml: &str) -> Result<Vec<String>> {
             Tok::Open {
                 name: "si", empty, ..
             } => {
+                // Asked here too: the self-closing form never reaches
+                // `Close`, and it counts all the same (review of #991).
+                if out.len() >= MAX_SHARED_STRINGS {
+                    bail!(
+                        "the workbook has more than {MAX_SHARED_STRINGS} shared strings, which \
+                         is not read"
+                    );
+                }
                 if empty {
                     out.push(String::new());
                 } else {
@@ -1405,6 +1413,19 @@ pub(crate) mod tests {
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
         assert!(s.budget_spent);
         assert_eq!(s.rows.len() + s.rows_dropped, MAX_ROWS + 500);
+    }
+
+    /// The cap on shared strings holds for both spellings of an entry.
+    #[test]
+    fn shared_strings_are_counted_in_either_form() {
+        for one in ["<si/>", "<si></si>"] {
+            let xml = format!("<sst>{}</sst>", one.repeat(MAX_SHARED_STRINGS + 1));
+            assert!(shared_strings(&xml).is_err(), "{one}");
+        }
+        assert_eq!(
+            shared_strings("<sst><si/><si><t>a</t></si></sst>").unwrap(),
+            ["", "a"]
+        );
     }
 
     #[test]
