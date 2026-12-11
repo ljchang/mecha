@@ -1118,4 +1118,129 @@ mod tests {
         drop(switching);
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    /// With a memory store, each record the appraiser writes is kept there
+    /// too, one a point under its own id, and a withdrawn session's is not.
+    #[tokio::test]
+    async fn each_record_is_also_kept_in_the_memory_store() {
+        use crate::memory_session::{SessionMemory, SessionMemoryRequest};
+        use crate::session::{Mark, MarkAction, Marks};
+        struct Answers;
+        #[async_trait::async_trait]
+        impl Provider for Answers {
+            fn local(&self) -> bool {
+                true
+            }
+            fn id(&self) -> &str {
+                "answers"
+            }
+            fn default_model(&self) -> &str {
+                "m"
+            }
+            async fn complete(
+                &self,
+                _req: &crate::message::CompletionRequest,
+                _sink: Option<&crate::provider::StreamSink>,
+            ) -> anyhow::Result<crate::message::CompletionResponse> {
+                Ok(crate::message::CompletionResponse {
+                    message: Message::assistant(vec![Block::text(
+                        json!({"interpretation": "The ledger is half sorted."}).to_string(),
+                    )]),
+                    stop_reason: crate::message::StopReason::EndTurn,
+                    usage: crate::message::Usage::default(),
+                    refusal: None,
+                    model: "m".into(),
+                    malformed_tool_args: 0,
+                })
+            }
+        }
+        let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "mecha-in-run-kept-{}",
+            crate::session::Session::new_id()
+        ));
+        for dir in ["db", "keys", "sessions"] {
+            crate::create_private_dir(&root.join(dir)).unwrap();
+        }
+        let request = SessionMemoryRequest {
+            protocol: "ordinary-session-memory-v1".into(),
+            db: root.join("db/test.memory-prototype.sqlite"),
+            key_file: root.join("keys/key"),
+            authority: root.join("authority"),
+            domain: "fixture".into(),
+            account: "fixture".into(),
+            scopes: Default::default(),
+        };
+        SessionMemory::initialize(&request).unwrap();
+        let make = |session: &str| {
+            InRunAppraiser::new(
+                Arc::new(Answers),
+                "m",
+                AppraisalStore::open(root.join("appraisals"))
+                    .unwrap()
+                    .with_marks_from(root.join("sessions")),
+                Permits::new(root.join("permits"), 1),
+                session,
+                Vec::new(),
+                KnownPointers::none(),
+            )
+            .unwrap()
+            .keeping(SessionMemory::open_for_recovery(&request).unwrap())
+        };
+        let messages = vec![Message::user("sort the pantry ledger")];
+        let kept = make("s-kept");
+        for kind in [PointKind::BeforeWrite, PointKind::EndOfRun] {
+            kept.at(kind, 0, &messages, Taint::default(), None);
+            kept.settle().await;
+        }
+        assert_eq!(kept.counts().not_copied, 0, "{:?}", kept.counts());
+        let in_store = || {
+            SessionMemory::open_for_recovery(&request)
+                .unwrap()
+                .appraisals_kept()
+                .unwrap()
+                .appraisals
+        };
+        let rows = in_store();
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert!(rows
+            .iter()
+            .all(|r| r.session_id == "s-kept" && r.point.is_some()));
+        assert_ne!(rows[0].id, rows[1].id);
+
+        // A session the owner has withdrawn: written to the ledger as any
+        // record is, and no copy made.
+        Marks::append(
+            &root.join("sessions"),
+            &Mark {
+                session_id: "s-gone".into(),
+                action: MarkAction::Experiment,
+                at: chrono::Utc::now(),
+                reason: None,
+            },
+        )
+        .unwrap();
+        let gone = make("s-gone");
+        gone.at(PointKind::EndOfRun, 0, &messages, Taint::default(), None);
+        gone.settle().await;
+        let counts = gone.counts();
+        assert_eq!(
+            (counts.written.values().sum::<usize>(), counts.not_copied),
+            (1, 0),
+            "{counts:?}"
+        );
+        assert_eq!(in_store().len(), 2);
+
+        // A copy that cannot be written is counted and said, and the
+        // ledger's write stands.
+        let lost = Counts {
+            written: [(PointKind::EndOfRun, 1)].into(),
+            not_copied: 1,
+            ..Counts::default()
+        };
+        assert!(lost
+            .line()
+            .unwrap()
+            .ends_with("· 1 not copied to the memory store"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

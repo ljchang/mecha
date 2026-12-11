@@ -86,8 +86,8 @@ pub enum Args {
         /// any made while it ran.
         session: Option<String>,
 
-        /// Print every text appraisal on record, newest first (`-n` caps
-        /// how many).
+        /// Print every text appraisal on record, and every one made during
+        /// a run, newest first (`-n` caps how many of them together).
         #[arg(long, conflicts_with = "probe")]
         text: bool,
 
