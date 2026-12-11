@@ -505,10 +505,13 @@ Each step is useful on its own, and each has a gate before the next.
    unreadable store. The subsystem enters
    the feature registry as its own feature, off by default (`ARCHITECTURE.md`
    §Features → *Adding a feature*): it adds web cards on two surfaces, a
-   store, a nightly job and, from step 4, the picture half of the :8081
-   embedder (IL9), whose projector's cost `features --probe` must report.
-   The owner settings §10 rules (the `ask`/`auto` switch, the taste bar, the sheet's size and uniform share,
-   the pin budget, the quiet window, candidates in the owner's path) live
+   store, a nightly job and, from step 4, the :8081 embedder with its
+   vision projector loaded (IL9). The probe has no per-feature increment
+   on a shared model (`recommend.rs` is one slot per model), so the
+   feature joins the embeddings slot's `needed_by` and that slot's row is
+   re-measured with the projector loaded. The owner settings §10 rules
+   (the `ask`/`auto` switch, the taste bar, the sheet's size and uniform
+   share, the pin budget, the quiet window, candidates in the owner's path) live
    in one config table. That is two edits, `Config` and `ConfigLayer`, which
    `every_field_of_config_is_reachable_from_a_file` checks. `merge_file`
    strips the table from project layers, as it strips `[image]`, so a cloned
@@ -615,20 +618,36 @@ Each step is useful on its own, and each has a gate before the next.
     harrier on text, the best of the field on pictures, and the lightest
     to serve. WeMM-Omni-5B was clearly better on text and much slower and
     heavier. Qwen3-VL-Embedding-2B and WeMM-Omni-0.9B failed the text rule;
-    jina-embeddings-v5-omni was not run (the user docs give why). The reference-fidelity gate is the one this
-    section asked for, because Jina had reported llama.cpp's vision encoder
-    drifting from the reference on a related model.
-  - **Not done yet:** the switch is its own PR: the query wording in
-    `embed.rs`; the GGUF pin in `recommend.rs` and `fetch.rs`; the alias
-    and the **vector width** (`recommend::EMBED_ALIAS`, `EMBED_DIMS`, which
-    reach the graph as `MECHA_GRAPH_EMBED_DIMS`), because the new model's
-    width is not harrier's and a graph told the wrong width refuses every
-    search (`llama_units::graph_embedder_is_mecha_s` holds the incident);
-    recalibrated thresholds; and a re-encode of everything, which took
-    9–10 minutes at 0.6B (`LLAMA-SERVER.md` §Embeddings). Text alone gives
-    identical vectors without the vision and audio projector, in less
-    memory, so whether the projector loads always or only for pictures is
-    the switch's to settle. Step 4 needs it loaded.
+    jina-embeddings-v5-omni was not run (the user docs give why). Granite
+    Embedding Vision R2 was set aside before the bake-off: it is built for
+    document pages, not photographs. The reference-fidelity gate is the
+    one this section asked for, because Jina had reported llama.cpp's
+    vision encoder drifting from the reference on a related model.
+  - **Not done yet:** the switch is its own PR. It owes:
+    - the query wording in `embed.rs`;
+    - the GGUF pin in `recommend.rs` and `fetch.rs`, and the embeddings
+      slot's row there (its model line and its measured peak, which is a
+      re-measurement, not an edit);
+    - the alias and the **vector width** (`recommend::EMBED_ALIAS`,
+      `EMBED_DIMS`, which reach the graph as `MECHA_GRAPH_EMBED_DIMS`):
+      the new width is not harrier's, and a graph told the wrong one
+      refuses every search (`llama_units::graph_embedder_is_mecha_s` holds
+      the incident);
+    - the **launcher**, both copies (`mecha-core/units/mecha-embed-server`,
+      `scripts/llama/mecha-embed-server`): the repo directory, file, `-c`
+      and `--alias`, and above all the **pooling**. `--pooling last` is
+      right for harrier, and carried over unchecked it fails open: plausible
+      vectors, worse retrieval, nothing reporting it. The user docs give
+      each model's flags. The socket unit's description names harrier too;
+    - recalibrated thresholds, and a re-encode of everything, which took
+      9–10 minutes at 0.6B (`LLAMA-SERVER.md` §Embeddings).
+
+    Text alone gives identical vectors without the vision and audio
+    projector, in less memory. But `--mmproj` is a launch flag on a port
+    that holds one model per process, so "only for pictures" means a
+    second unit holding the text weights twice, or a restart at the first
+    picture; the projector's memory is a property of how the unit is
+    launched, not of which features are on. Step 4 needs it loaded.
   - **The taste model's holdout agreement** is the check still owed: it
     needs verdicts, so it comes with step 4, and SigLIP 2 in a hash-locked
     sidecar remains the fallback if pictures prove too coarse in this space.
