@@ -515,6 +515,9 @@
       fileNote = `Could not read it: ${String(err?.message ?? err)}`;
       return;
     }
+    // Reading takes a moment: if the owner moved to another draft in it,
+    // these files were not picked for that one.
+    if (detail?.id !== id) return;
     const text = await act('attach', { files: forRequest(files) });
     if (text === null) return;
     const note = demotionLine(text);

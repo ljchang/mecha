@@ -313,6 +313,19 @@ pub fn pins_of(args: &Value) -> Vec<String> {
         .collect()
 }
 
+/// A draft's arguments without its files: what the writing miner and the
+/// writing tally compare and show. The list of pins is the harness's
+/// bookkeeping (names, hashes, the owner's local paths); an owner adding
+/// or removing a file changed what is carried, never how the draft reads
+/// (review of #1000).
+pub fn without_files(args: &Value) -> Value {
+    let mut words = args.clone();
+    if let Some(map) = words.as_object_mut() {
+        map.remove(ARG);
+    }
+    words
+}
+
 /// Every hash a draft has pinned: what it will send, and what it was
 /// staged with. A file the owner took off a draft is still named by the
 /// arguments as staged, which keeps its copy while the draft is pending

@@ -4908,7 +4908,10 @@ injection wants, so the review is made structural rather than expected:
   (`mecha outbox attach`, and the web Outbox's button through it): the pins
   are added to the ones the draft has, with the caps and the one-name rule
   asked of the whole list, and a file taken off loses its kept copy unless
-  another pending draft pins it. Which drafts take files is asked of the
+  another pending draft pins it or the draft was staged with it (then it
+  goes when the draft resolves, `pins_of_draft`). Files added or removed are
+  an edit and never a rewording: the writing miner and tally read the draft
+  through `carried::without_files`. Which drafts take files is asked of the
   config without a registry (`carried::staged_arg`): a tool in mecha's
   table on a server the operator configured, so a third-party server with
   a tool of the same name is never handed pins. The first draft that

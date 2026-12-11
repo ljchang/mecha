@@ -728,7 +728,11 @@ impl OutboxItem {
         if self.author() != Author::Model {
             return None;
         }
-        Some(match self.edited() {
+        // By its words: files added or taken off are an edit to the draft
+        // (`edited`), and say nothing about how it was written.
+        let reworded = crate::carried::without_files(&self.args)
+            != crate::carried::without_files(&self.args_before);
+        Some(match reworded {
             true => WritingOutcome::SentEdited,
             false => WritingOutcome::SentUnchanged,
         })
@@ -2748,6 +2752,21 @@ mod tests {
         edited.resolved_by = Some(Actor::Owner);
         assert_eq!(edited.writing_outcome(), Some(WritingOutcome::SentEdited));
         assert!(edited.mineable_as_writing());
+
+        // A file the owner attached is an edit, and not a rewording: the
+        // send counts as unchanged and is never mined.
+        let mut carried = stage(OutboxKind::Message);
+        carried.status = "sent".into();
+        carried.args["attachments"] =
+            json!([{"name": "receipt.pdf", "path": "/home/ines/receipt.pdf", "size": 4}]);
+        carried.edited_by = Some(Actor::Owner);
+        carried.resolved_by = Some(Actor::Owner);
+        assert!(carried.edited());
+        assert_eq!(
+            carried.writing_outcome(),
+            Some(WritingOutcome::SentUnchanged)
+        );
+        assert!(!carried.mineable_as_writing());
 
         // Says nothing about drafting: undecided, never went out, or not prose.
         let pending = stage(OutboxKind::Message);
