@@ -75,6 +75,15 @@ export class PictureVerdicts {
     const said = await recordAct(cfg.post, cfg.url('/picture/act'), { path, kind, unlock: cfg.unlock(), ...extra });
     this.#acting--;
     this.#epoch++;
+    // The ask that waited on an act, now that none is out. Before the
+    // chat check: `reset` drops the one a chat left behind, so one owed
+    // here is the chat's that is open now, whichever this act was for.
+    // Not awaited: the card's chips follow the tap, not the ask.
+    if (!this.#acting && this.#owed) {
+      const owed = this.#owed;
+      this.#owed = null;
+      this.load(owed);
+    }
     if (cfg.chat() !== chat) return null;
     const note = noteFor(said);
     const notes = new Map(this.notes);
@@ -82,13 +91,6 @@ export class PictureVerdicts {
     else notes.delete(path);
     this.notes = notes;
     if (said.ok && said.tap !== undefined) this.taps = withTap(this.taps, path, said.tap);
-    // The ask that waited on this act, now that none is out. Not awaited:
-    // the card's chips follow the tap, not the ask.
-    if (!this.#acting && this.#owed) {
-      const owed = this.#owed;
-      this.#owed = null;
-      this.load(owed);
-    }
     return said;
   }
 

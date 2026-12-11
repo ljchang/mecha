@@ -342,6 +342,30 @@ await ok('an ask made while a tap is out waits for it, whichever the server read
   assert.deepEqual(srv.acts.map(([k]) => k), ['down'], 'the owed ask went with the chat');
 });
 
+await ok('the chat arrived at still learns what stands, when the tap left behind answers late', async () => {
+  const srv = server();
+  srv.standing.set('images/b.png', { tap: 'up' });
+  const { v, state } = page(srv);
+  let land;
+  srv.stalling(new Promise((r) => (land = r)));
+  const pressing = v.press('images/a.png', 'down');
+  // The switch, then the new chat's pictures: its ask waits on the tap.
+  // (The fake server keeps one set of taps for every chat, so the new
+  // chat is asked about its own picture only.)
+  state.chat = 'other';
+  v.reset();
+  v.load(new Map([['images/b.png', ['images/b.png']]]));
+  await settled();
+  assert.deepEqual(srv.acts, []);
+  srv.stalling(null);
+  land();
+  await pressing;
+  await settled();
+  assert.deepEqual(srv.acts.map(([k]) => k), ['down', 'taps'], 'asked once the tap was answered');
+  assert.deepEqual([...v.taps], [['images/b.png', { tap: 'up' }]], "the new chat's taps, and not the old chat's tap");
+  assert.equal(v.notes.size, 0);
+});
+
 // --- the chat page's own report sites -------------------------------------
 
 await ok('a save to the library is the verdict of the chat it was asked in', async () => {
