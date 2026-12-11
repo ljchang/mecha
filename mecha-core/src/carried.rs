@@ -133,10 +133,14 @@ pub fn pin(args: &mut Value, key: &str, ctx: &ToolCtx, outbox_root: &Path) -> Re
 /// filled in: no jail, because the paths are the owner's own choice and not
 /// a model's. Never reachable from a tool call. `args[key]` becomes the
 /// pins; no files leaves `args` alone.
+///
+/// Each file is `(path, shown)`: `shown` is what the review says it came
+/// from, the path itself unless the caller has a truer word (a browser
+/// upload sits in a scratch directory nobody would recognise).
 pub fn pin_owned(
     args: &mut Value,
     key: &str,
-    paths: &[PathBuf],
+    paths: &[(PathBuf, Option<String>)],
     outbox_root: &Path,
 ) -> Result<(), String> {
     if paths.is_empty() {
@@ -150,7 +154,12 @@ pub fn pin_owned(
     }
     let files: Vec<(String, PathBuf)> = paths
         .iter()
-        .map(|p| (p.display().to_string(), p.clone()))
+        .map(|(p, shown)| {
+            (
+                shown.clone().unwrap_or_else(|| p.display().to_string()),
+                p.clone(),
+            )
+        })
         .collect();
     args[key] = pin_files(&files, outbox_root)?;
     Ok(())
@@ -234,6 +243,42 @@ pub fn forget(outbox_root: &Path, hashes: &[String]) -> anyhow::Result<usize> {
     let mut gone = 0;
     for sha in hashes.iter().filter(|s| is_sha256(s)) {
         if items.iter().any(|raw| raw.contains(sha.as_str())) {
+            continue;
+        }
+        match std::fs::remove_file(dir.join(sha)) {
+            Ok(()) => gone += 1,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(gone)
+}
+
+/// Remove the kept copies named by `hashes` now that the draft holding
+/// them is sent or rejected, except any a draft **still pending** pins. An
+/// item that does not parse counts as pending: unknown is never permission
+/// to delete. This is what bounds the store: a file is kept from staging
+/// until its last draft is settled (or its conversation deleted, [`forget`]).
+pub fn settled(outbox_root: &Path, hashes: &[String]) -> anyhow::Result<usize> {
+    let dir = store_dir(outbox_root);
+    if hashes.is_empty() || !dir.is_dir() {
+        return Ok(0);
+    }
+    let mut waiting = Vec::new();
+    for entry in std::fs::read_dir(outbox_root)? {
+        let path = entry?.path();
+        if path.is_file() && path.extension().is_some_and(|e| e == "json") {
+            let raw = std::fs::read_to_string(&path)?;
+            let pending = serde_json::from_str::<Value>(&raw)
+                .map_or(true, |v| v["status"].as_str() == Some("pending"));
+            if pending {
+                waiting.push(raw);
+            }
+        }
+    }
+    let mut gone = 0;
+    for sha in hashes.iter().filter(|s| is_sha256(s)) {
+        if waiting.iter().any(|raw| raw.contains(sha.as_str())) {
             continue;
         }
         match std::fs::remove_file(dir.join(sha)) {
@@ -455,12 +500,42 @@ mod tests {
         let mut args = json!({"to": "ines@example.edu"});
         pin_owned(&mut args, ARG, &[], &outbox).unwrap();
         assert!(args.get(ARG).is_none(), "no files leaves the draft alone");
-        pin_owned(&mut args, ARG, &[dir.join("budget.csv")], &outbox).unwrap();
+        pin_owned(&mut args, ARG, &[(dir.join("budget.csv"), None)], &outbox).unwrap();
         assert_eq!(args[ARG][0]["name"], "budget.csv");
         assert_eq!(args[ARG][0]["mime_type"], "text/csv");
         attach(&mut args, ARG, Some(&store_dir(&outbox))).unwrap();
         assert_eq!(args[ARG][0]["data"], "YSxi");
-        assert!(pin_owned(&mut args, ARG, &[dir.join("missing")], &outbox).is_err());
+        assert!(pin_owned(&mut args, ARG, &[(dir.join("missing"), None)], &outbox).is_err());
+        // An upload is shown under its own name, not the scratch path.
+        let up = [(dir.join("budget.csv"), Some("budget.csv".to_string()))];
+        pin_owned(&mut args, ARG, &up, &outbox).unwrap();
+        assert_eq!(args[ARG][0]["path"], "budget.csv");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A draft that is sent or rejected gives up its kept files, unless a
+    /// draft still waiting pins the same one.
+    #[test]
+    fn a_settled_drafts_files_go_unless_a_pending_draft_pins_them() {
+        let dir = scratch("settled");
+        let outbox = dir.join("outbox");
+        let files = store_dir(&outbox);
+        std::fs::create_dir_all(&files).unwrap();
+        let (mine, shared) = ("a".repeat(64), "b".repeat(64));
+        std::fs::write(files.join(&mine), b"1").unwrap();
+        std::fs::write(files.join(&shared), b"2").unwrap();
+        let item = |status: &str, sha: &str| {
+            json!({"status": status, "args": {"attachments": [{"sha256": sha}]}}).to_string()
+        };
+        std::fs::write(outbox.join("done.json"), item("sent", &mine)).unwrap();
+        std::fs::write(outbox.join("waiting.json"), item("pending", &shared)).unwrap();
+        let gone = settled(&outbox, &[mine.clone(), shared.clone()]).unwrap();
+        assert_eq!(gone, 1);
+        assert!(!files.join(&mine).exists());
+        assert!(
+            files.join(&shared).exists(),
+            "a pending draft lost its file"
+        );
         std::fs::remove_dir_all(dir).ok();
     }
 

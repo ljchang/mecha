@@ -1389,6 +1389,10 @@ impl OutboxStore {
         item.output = output;
         item.error = None;
         self.write_item(&item)?;
+        // A settled draft needs its kept files no longer: sent, they left;
+        // rejected, they never will. Best effort, after the record is
+        // written: a copy left behind is clutter, never a wrong record.
+        let _ = crate::carried::settled(self.root(), &crate::carried::pins_of(&item.args));
         Ok(item)
     }
 

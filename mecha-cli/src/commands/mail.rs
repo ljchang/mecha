@@ -143,6 +143,10 @@ pub enum Cmd {
         /// now, so what you review is what leaves.
         #[arg(long = "attach", value_name = "PATH")]
         attach: Vec<std::path::PathBuf>,
+        /// A file the web form uploaded: attached like `--attach`, and
+        /// shown in review by its name, since its path is a scratch one.
+        #[arg(long = "attach-upload", value_name = "PATH", hide = true)]
+        attach_upload: Vec<std::path::PathBuf>,
     },
     /// Propose a subject and body for a new email from the owner's
     /// instruction, for the compose window to fill in. Reads
@@ -439,14 +443,27 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
             account,
             cc,
             attach,
-        } => compose(
-            &to,
-            &subject,
-            &body,
-            account.as_deref(),
-            cc.as_deref(),
-            &attach,
-        ),
+            attach_upload,
+        } => {
+            let name =
+                |p: &std::path::PathBuf| p.file_name().map(|n| n.to_string_lossy().into_owned());
+            let files: Vec<(std::path::PathBuf, Option<String>)> = attach
+                .into_iter()
+                .map(|p| (p, None))
+                .chain(attach_upload.into_iter().map(|p| {
+                    let shown = name(&p);
+                    (p, shown)
+                }))
+                .collect();
+            compose(
+                &to,
+                &subject,
+                &body,
+                account.as_deref(),
+                cc.as_deref(),
+                &files,
+            )
+        }
         Cmd::Write => write(global).await,
         Cmd::Classify {
             account,
@@ -953,7 +970,7 @@ fn compose(
     body: &str,
     account: Option<&str>,
     cc: Option<&str>,
-    attach: &[std::path::PathBuf],
+    attach: &[(std::path::PathBuf, Option<String>)],
 ) -> Result<()> {
     let to = address_list(to);
     if to.is_empty() {

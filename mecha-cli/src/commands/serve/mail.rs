@@ -172,13 +172,22 @@ pub const MAX_COMPOSE_BODY: usize = 36 * 1024 * 1024;
 /// `mail compose --attach` to pin. The caller removes the directory when the
 /// CLI has returned (the outbox keeps its own copy); on any refusal here it
 /// is removed before returning, so no path leaves a file behind.
-fn compose_uploads(files: &[ComposeFile]) -> Result<(std::path::PathBuf, Vec<String>), String> {
-    let dir = std::env::temp_dir().join(format!("mecha-compose-{}", uuid::Uuid::new_v4()));
-    let written = write_uploads(&dir, files);
-    if written.is_err() {
-        let _ = std::fs::remove_dir_all(&dir);
+fn compose_uploads(files: &[ComposeFile]) -> Result<(Uploads, Vec<String>), String> {
+    // The guard exists before anything is written, so a refusal here, a
+    // handler dropped by a disconnect, and the ordinary return all remove
+    // the directory the same way.
+    let dir = Uploads(std::env::temp_dir().join(format!("mecha-compose-{}", uuid::Uuid::new_v4())));
+    let paths = write_uploads(&dir.0, files)?;
+    Ok((dir, paths))
+}
+
+/// The upload directory, removed when this is dropped.
+struct Uploads(std::path::PathBuf);
+
+impl Drop for Uploads {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
     }
-    written.map(|paths| (dir, paths))
 }
 
 fn write_uploads(dir: &std::path::Path, files: &[ComposeFile]) -> Result<Vec<String>, String> {
@@ -236,7 +245,7 @@ pub async fn compose(State(state): St, Json(b): Json<ComposeBody>) -> Response {
         match compose_uploads(&b.files) {
             Ok((dir, paths)) => {
                 for p in paths {
-                    args.push("--attach".to_string());
+                    args.push("--attach-upload".to_string());
                     args.push(p);
                 }
                 Some(dir)
@@ -246,9 +255,7 @@ pub async fn compose(State(state): St, Json(b): Json<ComposeBody>) -> Response {
     };
     let argv: Vec<&str> = args.iter().map(String::as_str).collect();
     let response = verb_now_named(&state, &argv).await;
-    if let Some(dir) = uploads {
-        let _ = std::fs::remove_dir_all(dir);
-    }
+    drop(uploads);
     response
 }
 
@@ -779,43 +786,39 @@ pub(super) async fn self_text(state: &super::WebState, args: &[&str]) -> anyhow:
 mod tests {
     use axum::http::StatusCode;
 
-    /// A refused upload leaves nothing behind: the earlier files of a
-    /// request whose last one is malformed are the owner's documents, and
-    /// they sat in the temp directory for good (review of #993).
+    /// An upload directory goes when its guard does, on a refusal and on
+    /// success alike: the earlier files of a request whose last one is
+    /// malformed are the owner's documents (review of #993).
     #[test]
-    fn a_refused_upload_removes_what_it_had_written() {
+    fn an_upload_directory_is_removed_with_its_guard() {
         let file = |name: &str, data: &str| super::ComposeFile {
             name: name.into(),
             data: data.into(),
         };
-        let dir = std::env::temp_dir().join(format!("mecha-compose-{}", uuid::Uuid::new_v4()));
+        // The refusal path: what was written before the bad file is gone.
+        let guard = super::Uploads(
+            std::env::temp_dir().join(format!("mecha-compose-{}", uuid::Uuid::new_v4())),
+        );
+        let dir = guard.0.clone();
         let bad = [file("budget.csv", "YSxi"), file("torn.pdf", "not base64!")];
         let why = super::write_uploads(&dir, &bad).unwrap_err();
         assert!(why.contains("torn.pdf"), "{why}");
-        assert!(dir.join("0/budget.csv").is_file(), "the leak this guards");
-        let _ = std::fs::remove_dir_all(&dir);
-        // Through the door the handler uses, the directory is gone.
-        assert!(super::compose_uploads(&bad).is_err());
-        let left = std::fs::read_dir(std::env::temp_dir())
-            .unwrap()
-            .flatten()
-            .filter(|e| {
-                e.file_name()
-                    .to_string_lossy()
-                    .starts_with("mecha-compose-")
-            })
-            .any(|e| e.path().join("0/budget.csv").is_file());
+        assert!(dir.join("0/budget.csv").is_file());
+        drop(guard);
         assert!(
-            !left,
-            "a refused upload left the owner's file in the temp dir"
+            !dir.exists(),
+            "a refused upload left the owner's file behind"
         );
+        assert!(super::compose_uploads(&bad).is_err());
 
         // A good one: names tamed, each in its own numbered folder.
         let good = [file("../../budget.csv", "YSxi"), file("budget.csv", "YQ==")];
-        let (dir, paths) = super::compose_uploads(&good).unwrap();
+        let (guard, paths) = super::compose_uploads(&good).unwrap();
         assert!(paths[0].ends_with("/0/budget.csv") && paths[1].ends_with("/1/budget.csv"));
         assert_eq!(std::fs::read(&paths[0]).unwrap(), b"a,b");
-        std::fs::remove_dir_all(dir).unwrap();
+        let dir = guard.0.clone();
+        drop(guard);
+        assert!(!dir.exists());
     }
 
     fn sh(script: &str) -> tokio::process::Command {
