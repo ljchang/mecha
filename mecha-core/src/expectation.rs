@@ -1689,7 +1689,12 @@ mod tests {
         let after_c1 = json!({"after": "c1", "owner_turns": 1});
         in_run(&home, "apr-a", "s-pantry", Some(after_c1.clone()));
         in_run(&home, "apr-b", "s-pantry", Some(after_c1.clone()));
-        in_run(&home, "apr-old", "s-pantry", Some(json!({"after": "c9"})));
+        in_run(
+            &home,
+            "apr-old",
+            "s-pantry",
+            Some(json!({"after": "c9", "owner_turns": 0})),
+        );
         in_run(&home, "apr-gone", "s-deleted", Some(after_c1));
         let now = Utc::now();
 

@@ -402,14 +402,59 @@ pub struct Placed {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<String>,
     /// How many owner turns the conversation held after that result: all
-    /// of them where `after` is `None`.
-    #[serde(default)]
+    /// of them where `after` is `None`. No default, and that is what makes
+    /// a shape this build cannot read *absent*: with every field defaulted
+    /// any object would load as "stood at the start of the conversation",
+    /// and its expectation would be judged against events from before it.
     pub owner_turns: usize,
 }
 
 fn de_placed<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Placed>, D::Error> {
     let v = serde_json::Value::deserialize(d)?;
     Ok(serde_json::from_value(v).ok())
+}
+
+#[cfg(test)]
+mod placed_tests {
+    use super::*;
+
+    #[derive(Deserialize)]
+    struct Row {
+        #[serde(default, deserialize_with = "de_placed")]
+        placed: Option<Placed>,
+    }
+
+    /// A place of a shape this build cannot read is no place, never the
+    /// start of the conversation (found on review of #990).
+    #[test]
+    fn a_place_this_build_cannot_read_is_absent() {
+        let read = |json: &str| serde_json::from_str::<Row>(json).unwrap().placed;
+        for unread in [
+            r#"{"placed": {"anchor": "c1", "turns": 2}}"#,
+            r#"{"placed": {}}"#,
+            r#"{"placed": {"after": "c1"}}"#,
+            r#"{"placed": "c1"}"#,
+            r#"{}"#,
+        ] {
+            assert_eq!(read(unread), None, "{unread}");
+        }
+        let written = Placed {
+            after: None,
+            owner_turns: 0,
+        };
+        let json = format!(
+            r#"{{"placed": {}}}"#,
+            serde_json::to_string(&written).unwrap()
+        );
+        assert_eq!(read(&json), Some(written));
+        assert_eq!(
+            read(r#"{"placed": {"after": "c1", "owner_turns": 2, "later_field": true}}"#),
+            Some(Placed {
+                after: Some("c1".into()),
+                owner_turns: 2
+            })
+        );
+    }
 }
 
 /// What would settle the record's prediction, so a harness knows when it
