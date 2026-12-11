@@ -6,7 +6,9 @@
 //! library, a version picked over the ones shown beside it: each is one line
 //! of `~/.mecha/imagelearn/events.jsonl`, keyed by the picture's sha256, and
 //! every picture a line verdicts is pinned by its bytes under `blobs/`. What
-//! learns from them comes in later steps, all reading this file.
+//! learns from them comes in later steps, all reading this file. The one
+//! reader today is the card itself, which shows the tap standing on its
+//! picture ([`Read::taps`]).
 //!
 //! The rules the file keeps, each the design's (§5):
 //!
@@ -18,6 +20,13 @@
 //! - **Only a kept chat records** ([`Kept`]). An incognito chat has a room
 //!   and no [`Session`], so it cannot build one, and nothing it shows the
 //!   owner reaches this store, whose home outlives the room.
+//! - **Only a picture inside the chat's workspace is recorded**
+//!   ([`Picture`]). Its bytes are read through the workspace's own jail, and
+//!   there is no other way to build one, so a path a page names never
+//!   reaches this store unresolved.
+//! - **A tap can be taken back, and the last one stands** ([`Kind::Clear`],
+//!   [`Read::taps`]). The file is append-only, so a 👍 pressed by mistake is
+//!   answered by a later line, never by editing the first.
 //! - **The pins are this store's own copies**, never `imagelib/blobs/`, whose
 //!   collector deletes any blob no library entry names. A pin is bounded by
 //!   the owner's byte budget ([`Settings::pin_budget_mb`]); at the budget a
@@ -32,11 +41,12 @@
 //!   store must not spend the owner's budget, which nothing evicts.
 
 use crate::session::{Session, SessionKind};
+use crate::workspace_files::WorkspaceFiles;
 use anyhow::{bail, Context, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::Digest;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// The store's directory under a mecha home.
@@ -150,7 +160,7 @@ pub enum Promote {
 
 /// Which surface showed the picture. The split is for modelling only;
 /// technical faults pool across surfaces (§5).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Surface {
     /// A persona chat.
@@ -183,6 +193,10 @@ pub enum Kind {
     Save,
     /// Picked over the versions shown beside it ([`Event::losers`]).
     Pick,
+    /// The owner took their 👍 or 👎 back. Not a verdict, and it pins
+    /// nothing: the line exists so the tap before it stops standing
+    /// ([`Read::taps`]).
+    Clear,
     /// A kind this build does not know: kept on file, never counted.
     #[serde(other)]
     Unknown,
@@ -289,9 +303,15 @@ impl Event {
     /// `another` is not: nothing was wrong with the version showing.
     pub fn carries_verdict(&self) -> bool {
         match self.kind {
-            Kind::Unknown => false,
+            Kind::Unknown | Kind::Clear => false,
             Kind::Redraw => self.reason != Some(Reason::Another),
-            _ => true,
+            Kind::Up
+            | Kind::Down
+            | Kind::Continue
+            | Kind::Edit
+            | Kind::Download
+            | Kind::Save
+            | Kind::Pick => true,
         }
     }
 
@@ -416,19 +436,165 @@ impl Kept {
     }
 }
 
-/// What the owner did, on which pictures, as a surface hands it over. Each
-/// path is one the surface already resolved inside the chat's workspace;
-/// this module only reads the bytes.
+/// A picture out of a chat's workspace, by its bytes. Built only by
+/// [`Picture::open`], which reads through [`WorkspaceFiles::read`]: the path
+/// is resolved inside the workspace and opened component by component from a
+/// held descriptor, so one that points out, or a link swapped in under it,
+/// is refused before a byte is read. The fields are private and there is no
+/// other constructor, so what a page names cannot reach the store as a path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picture {
+    ext: &'static str,
+    bytes: Vec<u8>,
+    /// Of `bytes`, taken once where they were read.
+    sha: String,
+}
+
+impl Picture {
+    /// The picture at `path` in the workspace `files` holds, capped at
+    /// [`MAX_PICTURE_BYTES`]. Refuses a file that is not a picture by its
+    /// name: the pins are pictures, and a page's mistake must not spend the
+    /// owner's budget on a file that is something else.
+    pub fn open(files: &WorkspaceFiles, path: &str) -> Result<Picture> {
+        let (file, ext, _) = Self::admit(files, path)?;
+        let bytes = Self::read(file, path)?;
+        let sha = sha_of(&bytes);
+        Ok(Picture { ext, bytes, sha })
+    }
+
+    /// The sha of the picture at `path`, without keeping its bytes: what a
+    /// page showing a chat's pictures is answered from
+    /// ([`Store::taps_shown`]). A file already read by this process is not
+    /// read again while it is the same file (its device, inode, size and
+    /// modification time): a render is written once, and a long chat's
+    /// pictures are otherwise hashed whole each time its page asks. Only
+    /// this reading is remembered. A verdict is always recorded from the
+    /// bytes ([`Picture::open`]), so a stale entry could mark the wrong
+    /// card and never write a wrong line.
+    pub fn sha_at(files: &WorkspaceFiles, path: &str) -> Result<String> {
+        use std::os::unix::fs::MetadataExt;
+        let (file, _, meta) = Self::admit(files, path)?;
+        let key = (
+            meta.dev(),
+            meta.ino(),
+            meta.size(),
+            meta.mtime(),
+            meta.mtime_nsec(),
+        );
+        if let Some(sha) = SHAS.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+            return Ok(sha.clone());
+        }
+        let sha = sha_of(&Self::read(file, path)?);
+        let mut shas = SHAS.lock().unwrap_or_else(|e| e.into_inner());
+        // Bounded by starting over: the entries are cheap to make again.
+        if shas.len() >= SHAS_KEPT {
+            shas.clear();
+        }
+        shas.insert(key, sha.clone());
+        Ok(sha)
+    }
+
+    /// The file at `path`, opened inside the workspace and found to be a
+    /// picture of a size this store takes.
+    fn admit(
+        files: &WorkspaceFiles,
+        path: &str,
+    ) -> Result<(std::fs::File, &'static str, std::fs::Metadata)> {
+        let (file, target) = files
+            .read(path)
+            .with_context(|| format!("opening {path:?} in the chat's workspace"))?;
+        let ext = match target
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            Some("png") => "png",
+            Some("jpg") => "jpg",
+            Some("jpeg") => "jpeg",
+            Some("webp") => "webp",
+            _ => bail!("{path:?} is not a picture (png, jpg or webp)"),
+        };
+        let meta = file
+            .metadata()
+            .with_context(|| format!("reading {path:?}"))?;
+        if meta.len() > MAX_PICTURE_BYTES {
+            bail!(
+                "{path:?} is {} bytes, past the {MAX_PICTURE_BYTES} a picture may be",
+                meta.len()
+            );
+        }
+        Ok((file, ext, meta))
+    }
+
+    fn read(file: std::fs::File, path: &str) -> Result<Vec<u8>> {
+        use std::io::Read as _;
+        // Bounded by the cap, not by the size read before: the file can
+        // grow between the two.
+        let mut bytes = Vec::new();
+        file.take(MAX_PICTURE_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .with_context(|| format!("reading {path:?}"))?;
+        if bytes.len() as u64 > MAX_PICTURE_BYTES {
+            bail!("{path:?} is past the {MAX_PICTURE_BYTES} bytes a picture may be");
+        }
+        if bytes.is_empty() {
+            bail!("{path:?} is empty, so it is no picture");
+        }
+        Ok(bytes)
+    }
+
+    /// The name this store keeps it under.
+    pub fn sha(&self) -> String {
+        self.sha.clone()
+    }
+}
+
+/// What [`Picture::sha_at`] has read: a file's identity to its sha.
+type FileIdentity = (u64, u64, u64, i64, i64);
+static SHAS: std::sync::Mutex<BTreeMap<FileIdentity, String>> =
+    std::sync::Mutex::new(BTreeMap::new());
+const SHAS_KEPT: usize = 8192;
+
+impl Kept {
+    /// The chat this is the witness of, as [`Read::taps`] and
+    /// [`Store::forget`] name one.
+    pub fn chat(&self) -> Chat<'_> {
+        match &self.persona {
+            Some(persona) => Chat::Persona {
+                persona,
+                chat: &self.chat,
+            },
+            None => Chat::Assistant(&self.chat),
+        }
+    }
+}
+
+/// What the owner did, on which pictures, as a surface hands it over.
 #[derive(Debug, Clone)]
 pub struct Act<'a> {
     pub kind: Kind,
     pub reason: Option<Reason>,
     /// The picture verdicted; for a pick, the winner.
-    pub picture: &'a Path,
+    pub picture: &'a Picture,
     /// For a pick: the versions shown beside it.
-    pub losers: &'a [PathBuf],
+    pub losers: &'a [Picture],
     pub share: Option<Share>,
 }
+
+/// An act the closed rules refuse ([`Event::problem`]): the surface asked
+/// for something this store does not write, as against a store that could
+/// not be written. A surface tells the two apart by downcasting to this.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotRecorded(pub String);
+
+impl std::fmt::Display for NotRecorded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "not recorded: {}", self.0)
+    }
+}
+
+impl std::error::Error for NotRecorded {}
 
 // ── the store ───────────────────────────────────────────────────────────
 
@@ -445,6 +611,41 @@ impl Read {
     pub fn owner_use(&self) -> impl Iterator<Item = &Event> {
         self.events.iter().filter(|e| e.owner_use())
     }
+
+    /// The tap standing on each picture of one chat, by sha: the last of its
+    /// 👍, 👎 and take-backs in file order, which is the order they were
+    /// made (every write holds the store's lock). A picture whose last tap
+    /// was taken back has none. A 👎 and the reason given after it are two
+    /// lines, and the later one, which carries the reason, is what stands.
+    ///
+    /// Every line of the chat is read, a development run's too: this is
+    /// what the chat's own card shows, not what anything learns from.
+    pub fn taps(&self, chat: Chat) -> BTreeMap<String, Thumb> {
+        let mut out = BTreeMap::new();
+        for e in self.events.iter().filter(|e| is_about(e, chat)) {
+            match e.kind {
+                Kind::Up => out.insert(e.sha.clone(), Thumb::Up),
+                Kind::Down => out.insert(e.sha.clone(), Thumb::Down(e.reason)),
+                Kind::Clear => out.remove(&e.sha),
+                Kind::Redraw
+                | Kind::Continue
+                | Kind::Edit
+                | Kind::Download
+                | Kind::Save
+                | Kind::Pick
+                | Kind::Unknown => None,
+            };
+        }
+        out
+    }
+}
+
+/// The owner's standing tap on a picture ([`Read::taps`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Thumb {
+    Up,
+    /// With the fault the owner named, if they named one.
+    Down(Option<Reason>),
 }
 
 /// How the store stands, for `mecha doctor` (§5): what cannot be scored.
@@ -499,9 +700,10 @@ impl Store {
 
     /// Record one act: pin its pictures within the owner's budget
     /// ([`Settings::pin_budget_mb`]), then append its line. Returns the line
-    /// written. The pictures are read whole first, so an act on a picture
-    /// that cannot be read records nothing. Takes the settings, never a
-    /// number, so the owner's budget is the only one a surface can pass.
+    /// written. The pictures were read whole to build them ([`Picture`]), so
+    /// an act on a picture that cannot be read records nothing. Takes the
+    /// settings, never a number, so the owner's budget is the only one a
+    /// surface can pass.
     pub fn record(
         &self,
         kept: &Kept,
@@ -519,27 +721,23 @@ impl Store {
         budget: u64,
         now: DateTime<Utc>,
     ) -> Result<Event> {
-        let winner = read_picture(act.picture)?;
-        let losers = act
-            .losers
-            .iter()
-            .map(|p| read_picture(p))
-            .collect::<Result<Vec<_>>>()?;
+        let winner = act.picture;
+        let losers = act.losers;
         let mut event = Event {
-            sha: sha_of(&winner.1),
+            sha: winner.sha(),
             surface: kept.surface,
             persona: kept.persona.clone(),
             chat: kept.chat.clone(),
             session_kind: kept.session_kind,
             kind: act.kind,
             reason: act.reason,
-            losers: losers.iter().map(|(_, b)| sha_of(b)).collect(),
+            losers: losers.iter().map(Picture::sha).collect(),
             share: act.share,
             refused: Vec::new(),
             at: now,
         };
         if let Some(why) = event.problem() {
-            bail!("not recorded: {why}");
+            return Err(NotRecorded(why).into());
         }
         self.locked(|| {
             // A development run's verdict is recorded and pins nothing: its
@@ -550,15 +748,14 @@ impl Store {
                 create_private_dir(&self.dir)?;
                 create_private_dir(&blobs)?;
                 let mut used = tree_bytes(&blobs)?;
-                for (ext, bytes) in std::iter::once(&winner).chain(losers.iter()) {
-                    let sha = sha_of(bytes);
-                    if pinned(&blobs, &sha)?.is_some() {
+                for Picture { ext, bytes, sha } in std::iter::once(winner).chain(losers.iter()) {
+                    if pinned(&blobs, sha)?.is_some() {
                         continue;
                     }
                     let size = bytes.len() as u64;
                     if used.saturating_add(size) > budget {
-                        if !event.refused.contains(&sha) {
-                            event.refused.push(sha);
+                        if !event.refused.contains(sha) {
+                            event.refused.push(sha.clone());
                         }
                         continue;
                     }
@@ -566,9 +763,37 @@ impl Store {
                     used += size;
                 }
             }
-            self.append(&event)
+            self.append(&event)?;
+            // A take-back gives the picture's bytes back with the verdict:
+            // a thumb pressed by mistake must not spend, for good, a budget
+            // nothing evicts from. Only when no line left needs them, so a
+            // download, another chat's tap or a pick keeps the pin.
+            // The line is on file by now, so a release that fails is said
+            // in the log and never as "not recorded": the pin stays, spends
+            // some budget, and goes when the chat is forgotten.
+            if event.kind == Kind::Clear {
+                if let Err(e) = self.release(&event.sha) {
+                    tracing::warn!("a taken-back picture's pin was not released: {e:#}");
+                }
+            }
+            Ok(())
         })?;
         Ok(event)
+    }
+
+    /// Remove `sha`'s pin if no line on file still needs it. Called under
+    /// the writer lock.
+    fn release(&self, sha: &str) -> Result<()> {
+        let path = self.events_path();
+        let text = std::fs::read_to_string(&path)
+            .with_context(|| format!("reading {}", path.display()))?;
+        if still_pinned(text.lines()).contains(sha) {
+            return Ok(());
+        }
+        if let Some(pin) = pinned(&self.blobs(), sha)? {
+            std::fs::remove_file(&pin).with_context(|| format!("removing {}", pin.display()))?;
+        }
+        Ok(())
     }
 
     fn append(&self, event: &Event) -> Result<()> {
@@ -610,23 +835,46 @@ impl Store {
         Ok(read)
     }
 
+    /// The tap standing on each of `paths`, the pictures a chat's page is
+    /// showing, by path. A chat with no tap standing reads no picture at
+    /// all; one with any reads each picture named to learn its sha, since a
+    /// line holds no path. A path that is no picture of this workspace has
+    /// no tap, never an error: the page asks about what it shows, and a
+    /// picture gone since is simply not marked.
+    pub fn taps_shown(
+        &self,
+        kept: &Kept,
+        files: &WorkspaceFiles,
+        paths: &[String],
+    ) -> Result<BTreeMap<String, Thumb>> {
+        let taps = self.load()?.taps(kept.chat());
+        let mut out = BTreeMap::new();
+        if taps.is_empty() {
+            return Ok(out);
+        }
+        for path in paths {
+            let Ok(sha) = Picture::sha_at(files, path) else {
+                continue;
+            };
+            if let Some(thumb) = taps.get(&sha) {
+                out.insert(path.clone(), *thumb);
+            }
+        }
+        Ok(out)
+    }
+
     /// How the store stands: what is on file, and what of it cannot be
     /// scored. A picture refused at write time and one gone since are both
     /// unscorable, counted apart; neither is ever a neutral.
     pub fn standing(&self) -> Result<Standing> {
         let read = self.load()?;
         let blobs = self.blobs();
-        let mut refused = BTreeSet::new();
-        let mut verdicted = BTreeSet::new();
-        for e in read.events.iter().filter(|e| e.pins()) {
-            for sha in e.pictures() {
-                if e.refused.iter().any(|r| r == sha) {
-                    refused.insert(sha.to_string());
-                } else {
-                    verdicted.insert(sha.to_string());
-                }
-            }
-        }
+        // A tap taken back needs nothing: its picture was released with
+        // it, which is the owner's act and never a pin gone missing.
+        let Needs {
+            pinned: verdicted,
+            refused,
+        } = needs(read.events.iter());
         let held = pinned_shas(&blobs)?;
         let missing = verdicted.iter().filter(|sha| !held.contains(*sha)).count();
         Ok(Standing {
@@ -662,37 +910,20 @@ impl Store {
                 Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
             };
             let mut kept = String::with_capacity(text.len());
-            let mut named = BTreeSet::new();
             let mut lines = 0;
             for line in text.lines().filter(|l| !l.trim().is_empty()) {
-                let parsed = serde_json::from_str::<Event>(line).ok();
-                let about = match &parsed {
-                    Some(e) => is_about(e, chat),
-                    None => line.contains(id),
+                let about = match serde_json::from_str::<Event>(line) {
+                    Ok(e) => is_about(&e, chat),
+                    Err(_) => line.contains(id),
                 };
                 if about {
                     lines += 1;
                     continue;
                 }
-                // What a kept line still needs pinned: its verdicted pictures,
-                // less any its budget refused (those were never its bytes). A
-                // known kind that pinned nothing (a Redraw for `another`, a
-                // development run's line) keeps nothing. A line this build
-                // cannot read, or a kind it does not know, keeps every sha it
-                // mentions: a newer build's line may have pinned them.
-                match &parsed {
-                    Some(e) if e.kind == Kind::Unknown => named.extend(shas_in(line)),
-                    Some(e) if !e.pins() => {}
-                    Some(e) => named.extend(
-                        e.pictures()
-                            .filter(|sha| !e.refused.iter().any(|r| r == sha))
-                            .map(str::to_string),
-                    ),
-                    None => named.extend(shas_in(line)),
-                }
                 kept.push_str(line);
                 kept.push('\n');
             }
+            let named = still_pinned(kept.lines());
             if lines > 0 {
                 write_replacing(&path, kept.as_bytes())?;
             }
@@ -760,6 +991,103 @@ fn is_about(e: &Event, chat: Chat) -> bool {
     }
 }
 
+impl Kind {
+    /// A thumb, or the take-back of one: the kinds of which only the last
+    /// on a picture in a chat stands. Spelled out, so a kind added later is
+    /// asked the question.
+    fn is_tap(self) -> bool {
+        match self {
+            Kind::Up | Kind::Down | Kind::Clear => true,
+            Kind::Redraw
+            | Kind::Continue
+            | Kind::Edit
+            | Kind::Download
+            | Kind::Save
+            | Kind::Pick
+            | Kind::Unknown => false,
+        }
+    }
+}
+
+/// What a set of lines needs of the pins: the one reading of it, which
+/// [`Store::standing`], [`Store::forget`] and a take-back all go by, so the
+/// doctor cannot call a pin lost that a take-back released.
+///
+/// A line needs its verdicted pictures; one its budget refused was never
+/// its bytes, and is counted apart. That holds across chats: when another
+/// chat's line kept the picture later, the bytes are that line's, and they
+/// go when it is forgotten or taken back, the refused verdict staying as
+/// unscorable as it was written
+/// (`a_refused_mention_keeps_no_pin_through_a_forget`). A known kind that pinned nothing (a
+/// Redraw for `another`, a development run's line) needs nothing. A tap
+/// needs its picture only while it stands: the last of 👍, 👎 and a
+/// take-back on a picture in a chat is the one that counts, as in
+/// [`Read::taps`]. A kind this build does not know needs nothing here;
+/// [`still_pinned`] keeps its pictures by the line's text.
+#[derive(Debug, Default)]
+struct Needs {
+    /// Pictures whose bytes a line still needs kept.
+    pinned: BTreeSet<String>,
+    /// Pictures a standing line was refused the bytes of.
+    refused: BTreeSet<String>,
+}
+
+fn needs<'a>(events: impl Iterator<Item = &'a Event>) -> Needs {
+    let mut out = Needs::default();
+    // Per chat and picture, the last tap: `None` taken back, else whether
+    // its bytes were kept. Keyed by the line's own surface, so an `Unknown`
+    // line's take-back releases no known chat's tap.
+    let mut taps: BTreeMap<(Surface, Option<String>, String, String), Option<bool>> =
+        BTreeMap::new();
+    for e in events {
+        let tap = e.kind.is_tap();
+        if tap {
+            let stands = (e.kind != Kind::Clear && e.pins()).then(|| !e.refused.contains(&e.sha));
+            taps.insert(
+                (e.surface, e.persona.clone(), e.chat.clone(), e.sha.clone()),
+                stands,
+            );
+        }
+        if !e.pins() {
+            continue;
+        }
+        // A tap's own picture is the fold's; anything else a line names is
+        // needed while the line is on file.
+        for sha in e.pictures().skip(usize::from(tap)) {
+            if e.refused.iter().any(|r| r == sha) {
+                out.refused.insert(sha.to_string());
+            } else {
+                out.pinned.insert(sha.to_string());
+            }
+        }
+    }
+    for ((.., sha), stands) in taps {
+        match stands {
+            Some(true) => out.pinned.insert(sha),
+            Some(false) => out.refused.insert(sha),
+            None => false,
+        };
+    }
+    out
+}
+
+/// The pictures these lines of the file still need pinned, which is every
+/// pin the store may hold: [`needs`], and every sha named by a line this
+/// build cannot read or whose kind it does not know, since a newer build's
+/// line may have pinned them.
+fn still_pinned<'a>(lines: impl Iterator<Item = &'a str>) -> BTreeSet<String> {
+    let mut named = BTreeSet::new();
+    let mut events = Vec::new();
+    for line in lines.filter(|l| !l.trim().is_empty()) {
+        match serde_json::from_str::<Event>(line) {
+            Ok(e) if e.kind != Kind::Unknown => events.push(e),
+            _ => named.extend(shas_in(line)),
+        }
+    }
+    named.extend(needs(events.iter()).pinned);
+    named
+}
+
 /// Every sha a line names, read from its text: a line this build cannot
 /// parse still keeps its pictures pinned.
 fn shas_in(line: &str) -> impl Iterator<Item = String> + '_ {
@@ -801,27 +1129,6 @@ fn pinned(blobs: &Path, sha: &str) -> Result<Option<PathBuf>> {
         }
     }
     Ok(None)
-}
-
-/// A picture's extension and bytes, capped at the door.
-fn read_picture(path: &Path) -> Result<(String, Vec<u8>)> {
-    let size = std::fs::metadata(path)
-        .with_context(|| format!("reading {}", path.display()))?
-        .len();
-    if size > MAX_PICTURE_BYTES {
-        bail!(
-            "{} is {size} bytes, past the {MAX_PICTURE_BYTES} a picture may be",
-            path.display()
-        );
-    }
-    let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase)
-        .filter(|e| matches!(e.as_str(), "png" | "jpg" | "jpeg" | "webp"))
-        .unwrap_or_else(|| "bin".into());
-    Ok((ext, bytes))
 }
 
 fn tree_bytes(dir: &Path) -> Result<u64> {
@@ -920,13 +1227,14 @@ mod tests {
         }
     }
 
-    fn picture(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
-        let p = dir.join(name);
-        std::fs::write(&p, bytes).unwrap();
-        p
+    /// A picture written into `dir` and opened the way a surface opens one:
+    /// through the directory as the chat's workspace.
+    fn picture(dir: &Path, name: &str, bytes: &[u8]) -> Picture {
+        std::fs::write(dir.join(name), bytes).unwrap();
+        Picture::open(&WorkspaceFiles::open(dir).unwrap(), name).unwrap()
     }
 
-    fn act<'a>(kind: Kind, reason: Option<Reason>, picture: &'a Path) -> Act<'a> {
+    fn act<'a>(kind: Kind, reason: Option<Reason>, picture: &'a Picture) -> Act<'a> {
         Act {
             kind,
             reason,
@@ -1314,12 +1622,278 @@ mod tests {
         );
     }
 
+    /// A picture is built only out of the chat's workspace: a path that
+    /// points out of it, a link swapped in to point out, a file that is not
+    /// a picture and an empty one are each refused before anything is
+    /// recorded. Every review of #979 asked for this ahead of the routes.
+    #[test]
+    fn a_picture_comes_only_out_of_the_chats_workspace() {
+        let h = home();
+        let ws = h.join("ws");
+        std::fs::create_dir_all(ws.join("images")).unwrap();
+        std::fs::write(h.join("outside.png"), b"the home's, not the chat's").unwrap();
+        std::fs::write(ws.join("images/a.PNG"), b"inside").unwrap();
+        std::fs::write(ws.join("notes.txt"), b"words").unwrap();
+        std::fs::write(ws.join("empty.png"), b"").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(h.join("outside.png"), ws.join("images/link.png")).unwrap();
+        let files = WorkspaceFiles::open(&ws).unwrap();
+        let inside = Picture::open(&files, "images/a.PNG").unwrap();
+        assert_eq!((inside.ext, inside.sha()), ("png", sha_of(b"inside")));
+        for bad in [
+            "../outside.png",
+            "images/../../outside.png",
+            "images/link.png",
+            "notes.txt",
+            "empty.png",
+            "images/missing.png",
+            "images",
+        ] {
+            assert!(Picture::open(&files, bad).is_err(), "{bad}");
+        }
+        let outside = h.join("outside.png");
+        assert!(Picture::open(&files, outside.to_str().unwrap()).is_err());
+        // The sha alone goes through the same door, and is read again when
+        // the file is another one: a picture written over is not answered
+        // from the one before it.
+        assert_eq!(
+            Picture::sha_at(&files, "images/a.PNG").unwrap(),
+            inside.sha()
+        );
+        assert_eq!(
+            Picture::sha_at(&files, "images/a.PNG").unwrap(),
+            inside.sha()
+        );
+        for bad in [
+            "../outside.png",
+            "images/link.png",
+            "notes.txt",
+            "empty.png",
+        ] {
+            assert!(Picture::sha_at(&files, bad).is_err(), "{bad}");
+        }
+        std::fs::write(ws.join("images/a.PNG"), b"drawn over, and longer").unwrap();
+        assert_eq!(
+            Picture::sha_at(&files, "images/a.PNG").unwrap(),
+            sha_of(b"drawn over, and longer")
+        );
+        std::fs::remove_dir_all(&h).ok();
+    }
+
+    /// The tap that stands is the last one, per picture and per chat: a
+    /// reason given after a 👎 replaces the bare 👎, a take-back leaves
+    /// none, and another chat's tap on the same picture is its own. A
+    /// take-back is no verdict and pins nothing.
+    /// A take-back releases the pin only when nothing else needs it: a
+    /// download in the same chat, a tap in another chat or by a persona, or
+    /// a pick that named the picture as a loser each keep the bytes, and
+    /// the take-back of the last of them lets them go.
+    #[test]
+    fn a_take_back_releases_the_pin_only_when_nothing_else_needs_it() {
+        let h = home();
+        let store = Store::in_home(&h);
+        let c1 = Kept::assistant(&session("c1", Some(SessionKind::Web)));
+        let c2 = Kept::assistant(&session("c2", Some(SessionKind::Web)));
+        let her = Kept::persona("ada", &session("c1", Some(SessionKind::Web))).unwrap();
+        let put = |kept: &Kept, kind, p: &Picture, losers: &[Picture]| {
+            let act = Act {
+                kind,
+                reason: None,
+                picture: p,
+                losers,
+                share: (kind == Kind::Pick).then_some(Share::Owner),
+            };
+            store.record_within(kept, &act, BIG, Utc::now()).unwrap()
+        };
+        let held = |p: &Picture| pinned(&store.blobs(), &p.sha()).unwrap().is_some();
+
+        // Downloaded too: the download is its own verdict and keeps it.
+        let a = picture(&h, "a.png", b"a");
+        put(&c1, Kind::Up, &a, &[]);
+        put(&c1, Kind::Download, &a, &[]);
+        put(&c1, Kind::Clear, &a, &[]);
+        assert!(held(&a));
+        let lost = || store.standing().unwrap().missing;
+        assert_eq!(lost(), 0);
+
+        // Tapped in two chats and by a persona: each take-back is its own,
+        // and the bytes go with the last.
+        let b = picture(&h, "b.png", b"b");
+        put(&c1, Kind::Up, &b, &[]);
+        put(&c2, Kind::Down, &b, &[]);
+        put(&her, Kind::Up, &b, &[]);
+        put(&c1, Kind::Clear, &b, &[]);
+        assert!(held(&b));
+        put(&c2, Kind::Clear, &b, &[]);
+        assert!(held(&b), "the persona chat's tap still stands");
+        put(&her, Kind::Clear, &b, &[]);
+        assert!(!held(&b));
+        // Released on the owner's word, which is never a pin gone missing:
+        // the doctor reads the store by the same rule the release did.
+        assert_eq!(lost(), 0);
+
+        // A loser of a pick is kept by the pick, whatever its own taps do.
+        let c = picture(&h, "c.png", b"c");
+        let d = picture(&h, "d.png", b"d");
+        put(&c1, Kind::Down, &d, &[]);
+        put(&c1, Kind::Pick, &c, std::slice::from_ref(&d));
+        put(&c1, Kind::Clear, &d, &[]);
+        assert!(held(&d) && held(&c));
+
+        // Tapped again after a take-back: pinned again, and it stands.
+        put(&c1, Kind::Up, &b, &[]);
+        assert!(held(&b));
+        // And a take-back of a picture never tapped removes nothing.
+        let e = picture(&h, "e.png", b"e");
+        put(&c1, Kind::Clear, &e, &[]);
+        assert!(held(&a) && held(&b) && held(&c) && held(&d));
+
+        // Forget reads the same rule: the other chats gone, c1's standing
+        // lines keep exactly what they need.
+        store.forget(Chat::Assistant("c2")).unwrap();
+        store
+            .forget(Chat::Persona {
+                persona: "ada",
+                chat: "c1",
+            })
+            .unwrap();
+        assert!(held(&a) && held(&b) && held(&c) && held(&d));
+        assert_eq!(
+            pinned_shas(&store.blobs()).unwrap(),
+            BTreeSet::from([a.sha(), b.sha(), c.sha(), d.sha()])
+        );
+        assert_eq!(lost(), 0);
+        // A pin gone under the store's feet is still what `missing` means.
+        std::fs::remove_file(pinned(&store.blobs(), &a.sha()).unwrap().unwrap()).unwrap();
+        assert_eq!(lost(), 1);
+
+        // A tap the budget refused is unscorable while it stands, and
+        // nothing at all once it is taken back.
+        let h = home();
+        let store = Store::in_home(&h);
+        let big = picture(&h, "big.png", b"past the budget");
+        let tap = |kind| {
+            store
+                .record_within(&c1, &act(kind, None, &big), 4, Utc::now())
+                .unwrap()
+        };
+        assert_eq!(tap(Kind::Up).refused, [big.sha()]);
+        assert_eq!(store.standing().unwrap().refused, 1);
+        tap(Kind::Clear);
+        let stands = store.standing().unwrap();
+        assert_eq!((stands.refused, stands.missing), (0, 0));
+
+        // A picture refused on one chat's line is not that line's picture,
+        // for a take-back as for a forget: kept later by another chat's
+        // tap, the bytes go with that tap, and the refused verdict is as
+        // unscorable as it was written, never a pin gone missing.
+        tap(Kind::Up);
+        store
+            .record_within(&c2, &act(Kind::Up, None, &big), BIG, Utc::now())
+            .unwrap();
+        assert!(pinned(&store.blobs(), &big.sha()).unwrap().is_some());
+        let stands = store.standing().unwrap();
+        assert_eq!(
+            (stands.refused, stands.missing),
+            (0, 0),
+            "scorable while kept"
+        );
+        store
+            .record_within(&c2, &act(Kind::Clear, None, &big), BIG, Utc::now())
+            .unwrap();
+        assert!(pinned(&store.blobs(), &big.sha()).unwrap().is_none());
+        let stands = store.standing().unwrap();
+        assert_eq!((stands.refused, stands.missing), (1, 0));
+    }
+
+    #[test]
+    fn the_last_tap_stands_and_a_take_back_leaves_none() {
+        let h = home();
+        let store = Store::in_home(&h);
+        let c1 = Kept::assistant(&session("c1", Some(SessionKind::Web)));
+        let c2 = Kept::assistant(&session("c2", Some(SessionKind::Web)));
+        let her = Kept::persona("ada", &session("c1", Some(SessionKind::Web))).unwrap();
+        let a = picture(&h, "a.png", b"a");
+        let b = picture(&h, "b.png", b"b");
+        let c = picture(&h, "c.png", b"c");
+        let put = |kept: &Kept, kind, reason, p: &Picture| {
+            store
+                .record_within(kept, &act(kind, reason, p), BIG, Utc::now())
+                .unwrap()
+        };
+        put(&c1, Kind::Up, None, &a);
+        put(&c1, Kind::Down, None, &a);
+        put(&c1, Kind::Down, Some(Reason::Body), &a);
+        put(&c1, Kind::Download, None, &a);
+        put(&c1, Kind::Down, None, &b);
+        put(&c1, Kind::Up, None, &b);
+        put(&c2, Kind::Down, Some(Reason::Look), &b);
+        put(&her, Kind::Up, None, &a);
+        put(&c1, Kind::Up, None, &c);
+        assert!(pinned(&store.blobs(), &c.sha()).unwrap().is_some());
+        let cleared = put(&c1, Kind::Clear, None, &c);
+        assert!(!cleared.carries_verdict() && !cleared.pins());
+        // The take-back gives the picture's bytes back: nothing else needs
+        // them, and a mis-tap must not spend the budget for good.
+        assert!(pinned(&store.blobs(), &c.sha()).unwrap().is_none());
+        let read = store.load().unwrap();
+        assert_eq!(
+            read.taps(Chat::Assistant("c1")),
+            BTreeMap::from([
+                (a.sha(), Thumb::Down(Some(Reason::Body))),
+                (b.sha(), Thumb::Up),
+            ])
+        );
+        assert_eq!(
+            read.taps(Chat::Assistant("c2")),
+            BTreeMap::from([(b.sha(), Thumb::Down(Some(Reason::Look)))])
+        );
+        // A persona's chat ids are its own: the assistant's `c1` is another chat.
+        assert_eq!(
+            read.taps(Chat::Persona {
+                persona: "ada",
+                chat: "c1"
+            }),
+            BTreeMap::from([(a.sha(), Thumb::Up)])
+        );
+        // What a page showing three pictures is told, by path; a path that
+        // is no picture here is left out, never an error.
+        let files = WorkspaceFiles::open(&h).unwrap();
+        let asked = ["a.png", "b.png", "c.png", "missing.png", "../x.png"].map(String::from);
+        assert_eq!(
+            store.taps_shown(&c1, &files, &asked).unwrap(),
+            BTreeMap::from([
+                ("a.png".to_string(), Thumb::Down(Some(Reason::Body))),
+                ("b.png".to_string(), Thumb::Up),
+            ])
+        );
+        let untapped = Kept::assistant(&session("c9", None));
+        assert!(store
+            .taps_shown(&untapped, &files, &asked)
+            .unwrap()
+            .is_empty());
+        // A take-back on a picture never tapped pinned nothing of its own.
+        let d = picture(&h, "d.png", b"d");
+        put(&c2, Kind::Clear, None, &d);
+        assert!(pinned(&store.blobs(), &d.sha()).unwrap().is_none());
+        // And it takes no reason, as only a 👎 or a Redraw does.
+        assert!(store
+            .record_within(
+                &c1,
+                &act(Kind::Clear, Some(Reason::Look), &a),
+                BIG,
+                Utc::now()
+            )
+            .is_err());
+        std::fs::remove_dir_all(&h).ok();
+    }
+
     /// Only a kept chat records (§5, IL1), and the compiler's half of that
     /// is [`Kept`]: an incognito chat has no `Session` to build one from.
     /// The other half is here, because nothing at run time says which front
     /// end built one: the files that construct a `Kept` are named, so a new
-    /// site is a decision a reviewer sees. Step 1b adds the web chat's and
-    /// the persona chat's.
+    /// site is a decision a reviewer sees: the web chat's and the persona
+    /// chat's, each handing its witness to the routes in `serve/verdicts.rs`.
     #[test]
     fn only_the_named_files_build_a_kept_witness() {
         fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -1368,8 +1942,12 @@ mod tests {
         // in its own file is skipped by its path above.
         assert_eq!(
             builds.into_iter().collect::<Vec<_>>(),
-            ["mecha-core/src/imagelearn.rs"],
-            "this module's own tests; 1b adds the two chats"
+            [
+                "mecha-cli/src/commands/serve/chat.rs",
+                "mecha-cli/src/commands/serve/persona_chat.rs",
+                "mecha-core/src/imagelearn.rs",
+            ],
+            "the two chats, and this module's own tests"
         );
     }
 }

@@ -174,6 +174,14 @@ Under each picture:
   by the page, so no picture address lands in your browser's history.
 - **Save to library** makes the picture a recurring character
   ([below](#recurring-characters-the-image-library)).
+- **Thumbs up and thumbs down**, with `image_learning = true` in `[features]`. A thumbs down offers
+  six reasons you can tap or skip (not what I asked, doesn't look like
+  them, someone doubled or extra, anatomy, wrong clothes, light and
+  framing); it records, and never redraws. Tap the same thumb again to take
+  it back. Nothing uses these yet: they are being collected so later
+  pictures can learn from them
+  ([what is kept](#what-a-picture-leaves-behind)). An incognito chat has no
+  thumbs and records nothing.
 
 **One picture draws at a time, and up to three more wait their turn.** A
 picture asked for while another is drawing joins the line instead of
@@ -382,6 +390,16 @@ stay in its cache until you clear the site's data.
   is recognised by its content and keeps its scene. Deleting an assistant
   chat, or forgetting a persona chat's memories, removes the records it
   wrote.
+- **Your verdicts, when image learning is on.** Each thumbs up or down, and each
+  Continue, Edit, download or save to the library, adds one line to
+  `~/.mecha/imagelearn/events.jsonl`: the picture's fingerprint, which chat
+  it was in, and what you did. It holds no prompt and none of the chat's
+  words. The picture itself is copied into `~/.mecha/imagelearn/blobs/`, up
+  to [`pin_budget_mb`](../../reference/configuration.md#image_learning);
+  past that the verdict is still recorded and the card says the picture was
+  not kept. Deleting an assistant chat removes its lines and pictures, and
+  so does `mecha persona memory forget <name> --chat <id>` for a persona
+  chat. Nothing is recorded from an incognito chat.
 - **Each picture's prompt, for you, for now.** Beside every kept chat's
   transcript, `<chat>.prompts.log` holds one line per picture: what was
   drawn, how, and the prompt the image model was given, so prompts can be

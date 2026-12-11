@@ -403,7 +403,8 @@ pub enum MemoryCmd {
         id: String,
     },
     /// Delete one record — and any shared copy of it — or, with --chat,
-    /// everything remembered from one chat.
+    /// everything kept from one chat: what was remembered, its pictures'
+    /// scene records, and your verdicts on its pictures.
     Forget {
         name: String,
         #[arg(required_unless_present = "chat", conflicts_with = "chat")]
@@ -2643,6 +2644,28 @@ fn memory_cmd(dir: &Path, cmd: MemoryCmd) -> Result<()> {
                 }
                 if out.scenes_failed {
                     println!("The scene records could not be reached and were not forgotten.");
+                }
+                // The owner's verdicts on the chat's pictures, and the
+                // pictures pinned for them (IMAGE-LEARNING-DESIGN.md §5): a
+                // store that holds a chat's content is taught to forget it.
+                // In the mecha home, not the persona's folder, so it is its
+                // own step; a failure is said, since memory is already gone.
+                match mecha_core::work::mecha_home().and_then(|home| {
+                    mecha_core::imagelearn::Store::in_home(&home).forget(
+                        mecha_core::imagelearn::Chat::Persona {
+                            persona: &name,
+                            chat: &chat,
+                        },
+                    )
+                }) {
+                    Ok(f) if f.lines > 0 || f.pins > 0 => println!(
+                        "Forgotten too: {} picture verdicts, {} pinned pictures.",
+                        f.lines, f.pins
+                    ),
+                    Ok(_) => {}
+                    Err(e) => {
+                        println!("The picture verdicts of this chat could not be forgotten: {e:#}")
+                    }
                 }
             } else {
                 let id = id.expect("clap requires an id or --chat");

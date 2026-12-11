@@ -322,6 +322,10 @@ export const ROUTES = [
   // Nor does its assistant chat: a picture's Download (`downloadPicture`, a
   // fetch `check-demo` cannot read the path of) would find nothing either.
   ['GET', /^\/api\/chat\/[^/]+\/file$/, () => new Response('no such file', { status: 404 })],
+  // The picture cards' verdicts, on both chats: the demo draws no picture
+  // to have one on, keeps none, and says no tap stands.
+  ['POST', /^\/api\/(chat|persona-chat)\/[^/]+\/picture\/act$/, () => new Response('the demo keeps no verdicts', { status: 501 })],
+  ['POST', /^\/api\/(chat|persona-chat)\/[^/]+\/picture\/taps$/, () => ({ taps: {} })],
   ['GET', /^\/api\/persona-chat\/[^/]+\/cited$/, () => fx.personaCited],
   ['POST', /^\/api\/persona-chat\/[^/]+\/save$/, () => ({ name: 'study-guide.md' })],
   ['POST', /^\/api\/persona-chat\/[^/]+\/upload$/, () => new Response('the demo does not keep uploads', { status: 501 })],
