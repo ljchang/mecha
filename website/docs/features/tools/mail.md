@@ -314,6 +314,12 @@ review is what leaves: the draft lists each file by name and size. A model
 drafting a send or a reply can attach files from its chat's folder the same
 way, and they go only when you release the draft.
 
+A draft already waiting in the outbox can gain a file too, or lose one: the
+**Attach files** button on the draft in the web Outbox, or
+`mecha outbox attach <id> --attach <path>` (`--remove <name>` takes one
+off). The draft's words are not touched. This works for a new email and a
+reply; a forward carries only what its message already held.
+
 **It stages into the [outbox](/docs/features/security/outbox); it does not send.** No model runs
 and no MCP server starts — the draft is your own words, staged verbatim
 under whatever tool name `[outbox] tools` routes sends to, so

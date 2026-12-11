@@ -98,6 +98,23 @@ pub enum Cmd {
         #[arg(long, conflicts_with_all = ["json", "body_file"], value_name = "FILE")]
         args_file: Option<std::path::PathBuf>,
     },
+    /// Add files to a pending email draft, or take one off. The files are
+    /// copied into the outbox now, so what the review shows is what leaves;
+    /// the draft's words are untouched.
+    Attach {
+        id: String,
+        /// A file to send with the draft. Repeat it for more.
+        #[arg(long = "attach", value_name = "PATH")]
+        attach: Vec<PathBuf>,
+        /// The web review's uploads: files under the temp directory, shown
+        /// by name alone (`mail compose` has the same flag, for the same
+        /// reason).
+        #[arg(long = "attach-upload", value_name = "PATH", hide = true)]
+        attach_upload: Vec<PathBuf>,
+        /// Take the file with this name off the draft. Repeat it for more.
+        #[arg(long, value_name = "NAME")]
+        remove: Vec<String>,
+    },
     /// Walk the pending items one at a time, deciding each.
     ///
     /// The morning routine: one invocation, one decision per draft, and the
@@ -187,6 +204,38 @@ pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
             // As for a reject's reason: an edit the harness cannot attribute
             // to the owner says so, on stdout, and only once it is written
             // (ruling D3 carried to edits).
+            if let (Ok(true), Some(why)) = (&result, why) {
+                println!("{}", demotion_note(Demoted::Edit, by, &why));
+            }
+            result.map(|_| ())
+        }
+        Cmd::Attach {
+            id,
+            attach,
+            attach_upload,
+            remove,
+        } => {
+            if let Some(p) = attach_upload
+                .iter()
+                .find(|p| !super::mail::under_scratch(p))
+            {
+                bail!(
+                    "`--attach-upload` is for the web review's uploads; attach {} with `--attach`",
+                    p.display()
+                );
+            }
+            let files: Vec<(PathBuf, Option<String>)> = attach
+                .into_iter()
+                .map(|p| (p, None))
+                .chain(attach_upload.into_iter().map(|p| {
+                    let shown = p.file_name().map(|n| n.to_string_lossy().into_owned());
+                    (p, shown)
+                }))
+                .collect();
+            let (by, why) = acting_actor_explained();
+            let cwd = std::env::current_dir().context("cannot determine the working directory")?;
+            let cfg = mecha_core::config::Config::load(&cwd)?;
+            let result = attach_files(&store, &cfg, &id, &files, &remove, by);
             if let (Ok(true), Some(why)) = (&result, why) {
                 println!("{}", demotion_note(Demoted::Edit, by, &why));
             }
@@ -1117,6 +1166,79 @@ fn edit_args(store: &OutboxStore, id: &str, path: &Path, by: Actor) -> Result<bo
         }
     );
     Ok(updated.edited())
+}
+
+/// The owner's files onto a pending draft, and named ones off it
+/// (`outbox attach`). Whether anything changed.
+///
+/// The words are not touched and no tool runs: the draft's arguments gain
+/// or lose pins (`mecha_core::carried`), and the release reads the kept
+/// bytes as it does for a file a run named. Only a tool mecha's own table
+/// says carries files takes them; a draft for any other is refused, since
+/// its server would be handed pins it does not know.
+fn attach_files(
+    store: &OutboxStore,
+    cfg: &mecha_core::config::Config,
+    id: &str,
+    files: &[(PathBuf, Option<String>)],
+    remove: &[String],
+    by: Actor,
+) -> Result<bool> {
+    use mecha_core::carried;
+    if files.is_empty() && remove.is_empty() {
+        bail!("name a file to add with `--attach`, or one to take off with `--remove`");
+    }
+    // Read inside the lock: the draft this adds to is the one on file now.
+    let _lock = store.lock()?;
+    let item = store.item(id)?;
+    if item.status != "pending" {
+        bail!("outbox item {} is {}, not pending", item.id, item.status);
+    }
+    let Some(key) = carried::staged_arg(cfg, &item.tool) else {
+        bail!(
+            "outbox item {} is a `{}` draft, which does not carry files; only a new email \
+             or a reply does",
+            item.id,
+            item.tool
+        );
+    };
+    let mut args = item.args.clone();
+    let mut dropped = Vec::new();
+    for name in remove {
+        match carried::unpin(&mut args, key, name) {
+            Some(sha) => dropped.push(sha),
+            None => bail!(
+                "outbox item {} has no file named `{name}`; it is unchanged",
+                item.id
+            ),
+        }
+    }
+    carried::pin_owned(&mut args, key, files, store.root()).map_err(|why| anyhow::anyhow!(why))?;
+    let updated = match store.update_args(&item.id, args.clone(), by) {
+        Ok(updated) => updated,
+        Err(e) => {
+            // The copies just kept are named by nothing: take them back.
+            let had = carried::pins_of(&item.args);
+            let orphans: Vec<String> = carried::pins_of(&args)
+                .into_iter()
+                .filter(|sha| !had.contains(sha))
+                .collect();
+            let _ = carried::settled(store.root(), &orphans);
+            return Err(e);
+        }
+    };
+    // After the write: a copy still pinned, here or by another pending
+    // draft, stays (`settled` asks every pending item).
+    carried::settled(store.root(), &dropped)?;
+    println!(
+        "{}",
+        if updated.args == item.args {
+            "no change"
+        } else {
+            "edited"
+        }
+    );
+    Ok(updated.args != item.args)
 }
 
 /// Re-read what the caller reviewed, and refuse anything not still pending.
@@ -2324,6 +2446,84 @@ mod tests {
         let sent = tool.0.lock().unwrap().clone().expect("the send ran");
         assert_eq!(sent["attachments"][0]["name"], "receipt.txt");
         assert_eq!(sent["attachments"][0]["data"], "cGFpZA==");
+    }
+
+    /// The owner's attach on a draft already in the outbox: the words stay,
+    /// the file is kept and shown, a second one joins it, one comes off and
+    /// its kept copy goes, and a draft whose tool carries no files — or
+    /// whose server is not the operator's own mail server — is refused
+    /// with nothing kept.
+    #[test]
+    fn the_owner_attaches_to_and_detaches_from_a_pending_draft() {
+        let store = temp_store();
+        let dir = store.root().join("picked");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("receipt.txt"), b"paid").unwrap();
+        std::fs::write(dir.join("map.txt"), b"miles").unwrap();
+        let mut cfg = mecha_core::config::Config::default();
+        cfg.mcp.push(mecha_core::config::McpServerConfig {
+            name: "mail".into(),
+            command: "mecha-mail".into(),
+            from_operator: true,
+            ..Default::default()
+        });
+        let stage = |tool: &str| {
+            store
+                .stage(
+                    tool,
+                    OutboxKind::Message,
+                    json!({"thread_id": "t1", "body_markdown": "receipt attached"}),
+                    Default::default(),
+                    mecha_core::outbox::Provenance::default(),
+                )
+                .unwrap()
+        };
+        let draft = stage("mail__mail_reply");
+        let kept = || {
+            std::fs::read_dir(mecha_core::carried::store_dir(store.root()))
+                .map(|d| d.count())
+                .unwrap_or(0)
+        };
+        let add = |cfg: &mecha_core::config::Config, id: &str, name: &str| {
+            attach_files(
+                &store,
+                cfg,
+                id,
+                &[(dir.join(name), None)],
+                &[],
+                Actor::Owner,
+            )
+        };
+
+        assert!(add(&cfg, &draft.id, "receipt.txt").unwrap());
+        assert!(add(&cfg, &draft.id, "map.txt").unwrap());
+        let now = store.item(&draft.id).unwrap();
+        assert_eq!(now.args["body_markdown"], "receipt attached");
+        assert_eq!(now.args["attachments"][0]["name"], "receipt.txt");
+        assert_eq!(now.args["attachments"][1]["name"], "map.txt");
+        assert_eq!(now.edited_by(), Some(Actor::Owner));
+        assert_eq!(kept(), 2);
+
+        // Off by name: the pin and its kept copy both go.
+        let off = ["receipt.txt".to_string()];
+        assert!(attach_files(&store, &cfg, &draft.id, &[], &off, Actor::Owner).unwrap());
+        let now = store.item(&draft.id).unwrap();
+        assert_eq!(now.args["attachments"].as_array().unwrap().len(), 1);
+        assert_eq!(kept(), 1);
+        assert!(attach_files(&store, &cfg, &draft.id, &[], &off, Actor::Owner).is_err());
+
+        // A forward carries only what its message held, and a server that
+        // is not the operator's mail server is never handed pins.
+        let forward = stage("mail__mail_forward");
+        let why = add(&cfg, &forward.id, "receipt.txt")
+            .unwrap_err()
+            .to_string();
+        assert!(why.contains("does not carry files"), "{why}");
+        let other = stage("other__mail_reply");
+        assert!(add(&cfg, &other.id, "receipt.txt").is_err());
+        cfg.mcp[0].from_operator = false;
+        assert!(add(&cfg, &draft.id, "receipt.txt").is_err());
+        assert_eq!(kept(), 1, "a refusal keeps nothing");
     }
 
     /// A release that dies before the tool executes must still say so on the

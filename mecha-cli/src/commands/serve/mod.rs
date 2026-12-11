@@ -995,6 +995,13 @@ fn api() -> gate::Owned {
             Owner::Core,
             axum::routing::post(review::edit),
         )
+        .at(
+            "/api/outbox/{id}/attach",
+            Owner::Core,
+            // Past axum's 2 MB default: the request carries the files.
+            axum::routing::post(review::attach)
+                .layer(axum::extract::DefaultBodyLimit::max(mail::MAX_COMPOSE_BODY)),
+        )
         .at("/api/queue", Owner::Of(Feature::Graph), get(review::queue))
         .at(
             "/api/queue/classes",

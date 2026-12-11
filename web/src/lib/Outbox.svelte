@@ -2,10 +2,11 @@
   import { apiFetch as fetch } from './api.js';
   import { SvelteSet } from 'svelte/reactivity';
   import MailBody from './MailBody.svelte';
+  import { pickRefusal, read as readFile, forRequest } from './compose-files.js';
   import {
     kindOf, KINDS, editsAsEvent, eventFields, eventArgs, inclusiveEnd, whenLabel, eventZone,
     attendeesOf, MAIL_HEADERS, ago, localZone, EVENT_CARD_KEYS, unreadableAccounts, unreadableNote,
-    threadOf, ROUTING_KEYS, toolSuffix, forwardedFiles, carriedFiles, forwardSubject, forwardedMessage, threadMessages, answeredMessage, msgWhen,
+    threadOf, ROUTING_KEYS, toolSuffix, forwardedFiles, carriedFiles, takesFiles, heldFiles, forwardSubject, forwardedMessage, threadMessages, answeredMessage, msgWhen,
     rowSummary, docEdit, DOC_EDIT_KEYS, REJECT_REASONS, tooSoon,
     replySubject, liveThread, sinceDrafted, readOf, shouldReread,
     demotionLine, withNotes, editedLabel,
@@ -493,6 +494,42 @@
     if (note) say(withNotes('Saved.', note));
     open(id, { fresh: true });
   }
+  // The owner's own files onto the draft in front of them, and off it: the
+  // words are not touched, and the card shows the files as the outbox now
+  // holds them.
+  // Files change only on a draft still waiting, and not mid-edit.
+  const isPending = $derived(!!detail && mode === 'read' && pending.some((p) => p.id === detail.id));
+  let filePicker = $state(null);
+  let fileNote = $state('');
+  async function addFiles(e) {
+    const picked = [...(e.target.files ?? [])];
+    e.target.value = '';
+    if (!picked.length || !detail) return;
+    fileNote = pickRefusal(heldFiles(detail.args), picked) ?? '';
+    if (fileNote) return;
+    const id = detail.id;
+    let files;
+    try {
+      files = await Promise.all(picked.map(readFile));
+    } catch (err) {
+      fileNote = `Could not read it: ${String(err?.message ?? err)}`;
+      return;
+    }
+    const text = await act('attach', { files: forRequest(files) });
+    if (text === null) return;
+    const note = demotionLine(text);
+    say(withNotes(picked.length === 1 ? 'Attached.' : `Attached ${picked.length} files.`, note));
+    open(id, { fresh: true });
+  }
+  async function removeFile(name) {
+    const id = detail.id;
+    fileNote = '';
+    const text = await act('attach', { remove: [name] });
+    if (text === null) return;
+    say(withNotes(`Removed ${name}.`, demotionLine(text)));
+    open(id, { fresh: true });
+  }
+
   async function saveEvent(andSend = false) {
     const out = eventArgs(detail.args, ev);
     if (out.error) {
@@ -1033,7 +1070,16 @@
                  the folder holds now. -->
             <div class="card pad col">
               <div class="kicker">{carried.length === 1 ? 'sent with this file, as it was when the draft was written' : `sent with these ${carried.length} files, as they were when the draft was written`}</div>
-              {#each carried as f}<div class="hrow"><span class="hkey">{f.size}</span><span class="hval">{f.name}{#if f.path && f.path !== f.name}<span class="muted"> · from {f.path}</span>{/if}</span></div>{/each}
+              {#each carried as f}<div class="hrow"><span class="hkey">{f.size}</span><span class="hval">{f.name}{#if f.path && f.path !== f.name}<span class="muted"> · from {f.path}</span>{/if}{#if isPending}<button class="unfile" type="button" disabled={busy} aria-label={`Remove ${f.name}`} onclick={() => removeFile(f.name)}>×</button>{/if}</span></div>{/each}
+            </div>
+          {/if}
+          {#if isPending && takesFiles(detail.tool)}
+            <!-- The owner's own files: copied into the outbox as they are
+                 picked, so the card above then shows what will leave. -->
+            <div class="addfile">
+              <button class="ghost" type="button" disabled={busy} onclick={() => filePicker?.click()}>Attach files</button>
+              <input type="file" multiple hidden bind:this={filePicker} onchange={addFiles} />
+              {#if fileNote}<span class="muted">{fileNote}</span>{/if}
             </div>
           {/if}
           {#if restHeaders.length}
@@ -1258,6 +1304,9 @@
   .lbody { padding: 18px 20px 22px; }
   .hgrid { display: flex; flex-direction: column; gap: 6px; }
   .hrow { display: flex; gap: 12px; font-size: 13px; }
+  .unfile { margin-left: 8px; padding: 0 6px; border: 0; background: none; color: var(--text-muted); cursor: pointer; font-size: 14px; line-height: 1; }
+  .unfile:hover:not(:disabled) { color: var(--text); }
+  .addfile { display: flex; align-items: center; gap: 10px; font-size: 13px; }
   .hkey { font-family: var(--mono); font-size: 11px; color: var(--text-muted); min-width: 64px; padding-top: 1px; }
   .hval { overflow-wrap: anywhere; min-width: 0; }
   .prosebox { display: block; width: 100%; box-sizing: border-box; border: 0; background: var(--void); color: var(--text); font-family: var(--sans); font-size: 14px; line-height: 1.6; padding: 16px 20px; resize: vertical; outline: none; }

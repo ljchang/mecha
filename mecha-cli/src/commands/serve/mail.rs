@@ -172,7 +172,7 @@ pub const MAX_COMPOSE_BODY: usize = 36 * 1024 * 1024;
 /// `mail compose --attach` to pin. The caller removes the directory when the
 /// CLI has returned (the outbox keeps its own copy); on any refusal here it
 /// is removed before returning, so no path leaves a file behind.
-fn compose_uploads(files: &[ComposeFile]) -> Result<(Uploads, Vec<String>), String> {
+pub(super) fn compose_uploads(files: &[ComposeFile]) -> Result<(Uploads, Vec<String>), String> {
     // The guard exists before anything is written, so a refusal here, a
     // handler dropped by a disconnect, and the ordinary return all remove
     // the directory the same way.
@@ -182,7 +182,7 @@ fn compose_uploads(files: &[ComposeFile]) -> Result<(Uploads, Vec<String>), Stri
 }
 
 /// The upload directory, removed when this is dropped.
-struct Uploads(std::path::PathBuf);
+pub(super) struct Uploads(std::path::PathBuf);
 
 impl Drop for Uploads {
     fn drop(&mut self) {

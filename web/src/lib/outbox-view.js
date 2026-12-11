@@ -545,6 +545,24 @@ export function sizeLabel(bytes) {
  * the page then shows the value as staged in the arguments grid instead of
  * a card that looks reviewed.
  */
+/**
+ * Whether the owner may add files to this draft: a new email or a reply,
+ * the two tools whose files the outbox keeps (`carried::staged_arg` is the
+ * server's own answer; a draft it refuses says so).
+ */
+export const takesFiles = (tool) => ['mail_send', 'mail_reply'].includes(toolSuffix(tool));
+
+/**
+ * The files a draft already has, as `{name, size}` with the size in bytes:
+ * what a newly picked file is checked against before it is uploaded.
+ */
+export function heldFiles(args) {
+  const list = Array.isArray(args?.attachments) ? args.attachments : [];
+  return list
+    .filter((a) => a && typeof a.name === 'string' && Number.isFinite(a.size))
+    .map((a) => ({ name: a.name, size: a.size }));
+}
+
 export function carriedFiles(tool, args) {
   if (!['mail_send', 'mail_reply'].includes(toolSuffix(tool))) return null;
   const list = args?.attachments;
