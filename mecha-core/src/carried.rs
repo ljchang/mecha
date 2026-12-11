@@ -167,8 +167,11 @@ pub fn pin_owned(
 
 /// Read, hash and keep each `(as written, resolved)` file; the pins.
 fn pin_files(files: &[(String, PathBuf)], outbox_root: &Path) -> Result<Value, String> {
-    let dir = store_dir(outbox_root);
-    let mut pinned = Vec::new();
+    // Every file is read and checked before any is kept. A refusal part-way
+    // (a second file with the same name, the size cap) must leave no copy
+    // behind: nothing would name it, so nothing could ever remove it
+    // (review of #993).
+    let mut read: Vec<(Value, Vec<u8>)> = Vec::new();
     let mut names: Vec<String> = Vec::new();
     let mut total = 0u64;
     for (raw, path) in files {
@@ -197,16 +200,23 @@ fn pin_files(files: &[(String, PathBuf)], outbox_root: &Path) -> Result<Value, S
                 "two of the files would be named `{name}`: rename one before attaching both"
             ));
         }
-        let sha = hex(&bytes);
-        keep(&dir, &sha, &bytes).map_err(|e| format!("cannot keep `{raw}` for review: {e}"))?;
-        pinned.push(json!({
+        let pin = json!({
             "path": raw,
             "name": name,
             "size": bytes.len(),
-            "sha256": sha,
+            "sha256": hex(&bytes),
             "mime_type": mime_of(&name),
-        }));
+        });
         names.push(name);
+        read.push((pin, bytes));
+    }
+    let dir = store_dir(outbox_root);
+    let mut pinned = Vec::new();
+    for (pin, bytes) in read {
+        let sha = pin["sha256"].as_str().unwrap_or_default();
+        keep(&dir, sha, &bytes)
+            .map_err(|e| format!("cannot keep `{}` for review: {e}", pin["name"]))?;
+        pinned.push(pin);
     }
     Ok(Value::Array(pinned))
 }
@@ -586,7 +596,16 @@ mod tests {
             let why = pin(&mut args, "attachments", &ctx(&dir), &outbox).unwrap_err();
             assert!(why.contains(says), "{why}");
         }
-        assert!(!store_dir(&outbox).join("x").exists());
+        // And nothing was kept on the way to any refusal: the first file of
+        // the same-name pair was read, and must not be left in the store.
+        assert!(
+            !store_dir(&outbox).exists()
+                || std::fs::read_dir(store_dir(&outbox))
+                    .unwrap()
+                    .next()
+                    .is_none(),
+            "a refused draft left a kept copy nothing names"
+        );
         std::fs::remove_dir_all(dir).ok();
     }
 

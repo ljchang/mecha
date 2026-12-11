@@ -17,9 +17,13 @@ export function pickRefusal(have, picked) {
   if (all.length > MAX_FILES) return `One message carries at most ${MAX_FILES} files`;
   const total = all.reduce((n, f) => n + f.size, 0);
   if (total > MAX_TOTAL_BYTES) return `These come to ${sizeLabel(total)}; one message carries at most ${sizeLabel(MAX_TOTAL_BYTES)}`;
+  // Compared as the server will name them (`tame_filename`: anything but
+  // letters, digits, `.`, `_` and `-` becomes `_`, leading dots go), so two
+  // names that collide there are refused here, before the upload.
+  const sent = (name) => name.replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '').toLowerCase();
   const seen = new Set();
   for (const f of all) {
-    const k = f.name.toLowerCase();
+    const k = sent(f.name);
     if (seen.has(k)) return `Two files are named ${f.name} — rename one first`;
     seen.add(k);
   }

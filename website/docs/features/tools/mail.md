@@ -307,6 +307,13 @@ mecha mail compose --to someone@example.edu \
                    --subject "Thursday" --body "Does 2pm still work?"
 ```
 
+Add `--attach <path>` (repeat it for more) to send files with it, and on the
+web the **New email** form has an **Attach files** button. Either way the
+files are copied into the outbox when the draft is staged, so what you
+review is what leaves: the draft lists each file by name and size. A model
+drafting a send or a reply can attach files from its chat's folder the same
+way, and they go only when you release the draft.
+
 **It stages into the [outbox](/docs/features/security/outbox); it does not send.** No model runs
 and no MCP server starts — the draft is your own words, staged verbatim
 under whatever tool name `[outbox] tools` routes sends to, so
@@ -367,8 +374,9 @@ The model names the files the way the thread listing shows them: number and
 name, such as `{"number": 4, "name": "Quotation_2025-07-11.pdf"}`.
 
 - **Only what the mail already held can go.** A forward carries files from the
-  message it forwards and nothing else. There is no path argument, so nothing
-  from the chat's folder or the rest of the machine can be attached.
+  message it forwards and nothing else. A forward has no path argument, so
+  nothing from the chat's folder or the rest of the machine rides along with
+  one (a new email or a reply can carry such files; see composing above).
 - **The files must come from one message, and that message is forwarded.** A
   forward with no files names its message with `message_id` instead.
 - **A name that no longer matches its number stops the send.** Each number is
