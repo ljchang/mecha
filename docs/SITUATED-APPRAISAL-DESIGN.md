@@ -362,7 +362,18 @@ The owner's, 2026-12-10, each as proposed and the first revised:
    the stored record (#982), and a lever with its arming test, installed
    in `mecha run` and the web chat's typed turns. Measured against §3's
    table on live runs.
-4. **Step 2.** Expectations judged when their evidence arrives.
+4. **Step 2.** Expectations judged when their evidence arrives. Built as
+   a leg of `mecha distill` (`expectation.rs`): each in-run record carries
+   where it stood among what the run had received, the harness finds what
+   followed in the transcript, and a quarantined pass says held, failed
+   or undetermined, citing the event. The verdict is a side record of
+   closed words and pointers. After the run and not in it, because
+   nothing reads a verdict in a run until step 3, and a second call per
+   decision point would compete with the appraisal for the one spare
+   seat. The owner-act half is the session appraisal's score, which
+   exists (wiring row 2b-2). §10's two measures are read from it: how
+   often a checkable expectation held, beside how many were checkable,
+   and how many named assumptions a later result refuted.
 5. **Reappraisal** as a store operation, run nightly on a changed goal.
 
 Steps 3 and 4 of §6 are not scheduled.

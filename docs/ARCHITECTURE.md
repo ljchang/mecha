@@ -12166,6 +12166,81 @@ typed turn of the web chat make one, behind `Lever::InRunAppraisal`
   `appraisals-backfill` writes both ledgers across.
 - **A subagent has none.** Its points are its parent's turn.
 
+**Its expectation is judged against what the run received next**
+(`expectation`, §6 step 2). Each record made during a run says what should
+be observable next; `mecha distill` finds what did arrive, asks a
+quarantined pass whether the expectation held, and writes a `Verdict` to
+`verdicts.jsonl`, joined to the record by id and written once. Judged
+after the fact and from the transcript, not in the run: nothing reads a
+verdict in a run yet, a second call per decision point would take the
+seat the appraisal needs, and an end-of-run record's evidence arrives
+after its run in any case. What holds:
+
+- **The harness finds the evidence.** A record carries where it stood
+  among what the conversation had received (`appraisal_store::Placed`: the
+  last result it held and the owner turns since, written by
+  `expectation::place` from the messages its claims were grounded
+  against). `expectation::later` finds what followed in the transcript's
+  full list. A result's id and a count, never an index: that list is a
+  union across compactions with repeated messages folded, and an index
+  into the live list names nothing in it.
+- **Not placed for certain is not placed.** The result is missing, another
+  result sits where the record counted only owner turns, the transcript
+  holds fewer owner turns than it counted, or the record stood after no
+  result in a session whose list was ever rewritten: each is stored as
+  undetermined with `unplaced`, and never judged against events that may
+  have come before the point. A record from before the field is placed
+  from its `DecisionPoint::messages` where that count is exact, which is
+  a session whose list was never rewritten (it only grew, so the record
+  saw the loaded list's first that-many messages), and nowhere else.
+  A record that stood after a result needs no rewrite guard: that result
+  is the newest one its list held, its first appearance in the union is
+  the original (a compaction's copy of it comes later and is skipped),
+  and nothing the run had read by then sits after the original. That
+  holds for owner turns only because `events` offers an owner's words
+  once: a steer rides in the message carrying its results, and a
+  compaction that edits such a result in place puts the whole message in
+  the union again, at its tail
+  (`a_steer_in_a_result_a_compaction_edited_is_not_what_came_next`).
+- **Evidence is what the run received.** A call's result, an error or an
+  empty one included (a failed write is what refutes "the file will be
+  written"; the claims' packet leaves errors out and this walk does not),
+  and an owner turn. Never the assistant's words. The judge sees the first
+  few (`EVENTS_SHOWN`). A compaction's rebuilt head is no owner turn
+  (`compacted_head`): it carries the summary, which is a model's account,
+  and it repeats the opening turn, which the union admits a second time
+  after everything the compaction cut
+  (`a_compaction_s_summary_is_never_what_came_next`, found on review of
+  #990).
+- **A verdict is closed words and pointers, and no prose.** Held or failed
+  must cite one event with a quote that is in what the judge was shown of
+  it; one that does not is stored as undetermined with `ungrounded` and
+  counted. The same for each assumption said to be confirmed or refuted.
+  The quote is checked and not kept, so `verdicts.jsonl` holds nothing a
+  model wrote and nothing a session held.
+- **Provenance is read, never supplied.** The verdict carries the
+  session's recorded origin and taint from the one read its events came
+  from, and `Verdict::is_clean` is the store's predicate on them.
+- **A seat for each judgment, and no longer.** The pool is the one the
+  in-run appraiser takes from and `mecha distill` also runs when a session
+  ends, so a seat held across a pass of forty calls would pass over every
+  appraisal made meanwhile.
+- **Local only, and seated only when there is something to ask.** What
+  needs no model is written first (unplaced, and a session quiet for
+  `NO_EVIDENCE_PATIENCE_HOURS` with nothing after the record); a seat is
+  waited for only when an expectation has events to be read against. A
+  provider that is not local judges nothing and the line says how many
+  wait. A pass asks at most `MAX_PER_PASS`; a reply that cannot be read
+  writes nothing and is asked again next pass.
+- **The owner's act is the other half and already exists.** A record made
+  during a run is asked for no owner act; the session's own appraisal is,
+  and `Score` settles it (row 2b-2). The two never judge one expectation.
+- **Its readers are the owner's.** `mecha sessions appraise` prints the
+  verdict under each record and one line of counts
+  (`expectation::Summary`): how often an expectation that could be checked
+  held, beside how many could be checked at all, with a test or
+  experiment session's verdicts left out.
+
 The graph episode stays as it is (R25), pinned twice in `distill.rs`. The
 body pushed is the reply's `episode` verbatim, with no appraisal field in
 the body or the meta. `DISTILLER_SYSTEM`'s hash is fixed, so a change to

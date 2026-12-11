@@ -28,6 +28,9 @@ pub(crate) struct ReplyDraft {
     pub prediction: Option<String>,
     pub expected_act: Option<ExpectedAct>,
     pub unreadable_goals: usize,
+    /// Entries of a judgment's `because` that were no index: dropped and
+    /// counted, the judgment and the reply kept.
+    pub unreadable_support: usize,
     pub goal_hypotheses: Vec<String>,
     pub lessons: Vec<String>,
     /// Read by the session appraiser only: the memory store's record does
@@ -179,6 +182,7 @@ pub(crate) fn parse_reply(text: &str) -> std::result::Result<ReplyDraft, Malform
     }
 
     let mut unreadable_goals = 0usize;
+    let mut unreadable_support = 0usize;
     let mut judgments = Vec::new();
     for j in list("judgments")? {
         let j = j.as_object().ok_or(Malformed::Shape("judgments"))?;
@@ -199,17 +203,35 @@ pub(crate) fn parse_reply(text: &str) -> std::result::Result<ReplyDraft, Malform
             Some(Value::String(b)) => Bearing::parse(b),
             Some(_) => return Err(Malformed::Shape("judgments.bearing")),
         };
+        // Support is the one field read leniently: an entry that is no
+        // index into the claims (a sentence, a pointer, a negative number)
+        // is dropped and counted, and the judgment stands with what is
+        // left. Refusing the reply for it cost the whole record, direction
+        // and all, and on the local model that was most in-run replies
+        // (7 of 10 on 2026-12-11). A dropped entry can only leave a
+        // judgment with less support, never with support it did not cite.
+        let index = |v: &Value| -> Option<usize> {
+            match v {
+                Value::Number(n) => n.as_u64().and_then(|i| usize::try_from(i).ok()),
+                Value::String(s) => s.trim().parse::<usize>().ok(),
+                _ => None,
+            }
+        };
         let because = match j.get("because").filter(|v| !v.is_null()) {
             None => Vec::new(),
-            Some(Value::Array(a)) => a
-                .iter()
-                .map(|i| {
-                    i.as_u64()
-                        .and_then(|i| usize::try_from(i).ok())
-                        .ok_or(Malformed::Shape("judgments.because"))
-                })
-                .collect::<std::result::Result<Vec<usize>, Malformed>>()?,
-            Some(_) => return Err(Malformed::Shape("judgments.because")),
+            Some(Value::Array(a)) => {
+                let kept: Vec<usize> = a.iter().filter_map(index).collect();
+                unreadable_support += a.len() - kept.len();
+                kept
+            }
+            // One index written bare.
+            Some(one) => match index(one) {
+                Some(i) => vec![i],
+                None => {
+                    unreadable_support += 1;
+                    Vec::new()
+                }
+            },
         };
         judgments.push(Judgment {
             goal,
@@ -271,6 +293,7 @@ pub(crate) fn parse_reply(text: &str) -> std::result::Result<ReplyDraft, Malform
             .as_deref()
             .and_then(ExpectedAct::parse),
         unreadable_goals,
+        unreadable_support,
         goal_hypotheses: strings("goal_hypotheses")?,
         lessons: strings("lessons")?,
     })

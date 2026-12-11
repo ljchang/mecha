@@ -671,6 +671,7 @@ pub(crate) fn legacy_appraisal_draft(
         backfilled: false,
         expected_act_withheld: false,
         unreadable_goals: reply.unreadable_goals,
+        unreadable_support: reply.unreadable_support,
         goal_hypotheses: reply.goal_hypotheses,
         lessons: reply.lessons,
         assumed: reply.assumed,
@@ -2837,14 +2838,6 @@ mod tests {
                 Malformed::Shape("claims"),
             ),
             (
-                r#"{"interpretation": "i", "judgments": [{"because": ["first"]}]}"#,
-                Malformed::Shape("judgments.because"),
-            ),
-            (
-                r#"{"interpretation": "i", "judgments": [{"because": [-1]}]}"#,
-                Malformed::Shape("judgments.because"),
-            ),
-            (
                 r#"{"interpretation": "i", "lessons": ["one", 2]}"#,
                 Malformed::Shape("lessons"),
             ),
@@ -2885,6 +2878,26 @@ mod tests {
         let odd = parse_appraisal_reply(r#"{"interpretation": "i", "expected_act": "delighted"}"#)
             .unwrap();
         assert_eq!(odd.expected_act, None);
+        // Support that is no index costs that entry and never the reply:
+        // the judgment keeps its direction and whatever indices it did
+        // give, and each dropped entry is counted. Refused whole, this was
+        // most of the local model's in-run replies.
+        let loose = parse_appraisal_reply(
+            r#"{"interpretation": "i",
+               "judgments": [{"bearing": "advances", "because": ["the read worked", 1, -1, "2"]},
+                             {"bearing": "obstructs", "because": "the write failed"},
+                             {"bearing": "none", "because": 0},
+                             {"bearing": "advances", "because": {"claim": 0}}]}"#,
+        )
+        .unwrap();
+        assert_eq!(loose.judgments.len(), 4);
+        assert_eq!(loose.judgments[0].because, vec![1, 2]);
+        assert_eq!(loose.judgments[0].bearing, Bearing::Good);
+        assert_eq!(loose.judgments[1].because, Vec::<usize>::new());
+        assert_eq!(loose.judgments[1].bearing, Bearing::Bad);
+        assert_eq!(loose.judgments[2].because, vec![0]);
+        assert_eq!(loose.judgments[3].because, Vec::<usize>::new());
+        assert_eq!(loose.unreadable_support, 4);
     }
 
     /// Cut off at the budget and refused are their own diagnoses, and each

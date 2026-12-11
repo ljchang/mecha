@@ -387,6 +387,76 @@ pub struct DecisionPoint {
     pub messages: usize,
 }
 
+/// Where a record made during a run stands among what the conversation had
+/// *received*, so a later reader can find what arrived after it in the
+/// session's transcript (`expectation.rs`). Written by the harness from the
+/// messages the record's claims were grounded against, never by a model.
+///
+/// A result's id and a count, never an index into a message list: the
+/// transcript's full list is a union across compactions with repeats
+/// folded, and an index into the live list names nothing there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Placed {
+    /// The call whose result was the last one the conversation held.
+    /// `None` when it held none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+    /// How many owner turns the conversation held after that result: all
+    /// of them where `after` is `None`. No default, and that is what makes
+    /// a shape this build cannot read *absent*: with every field defaulted
+    /// any object would load as "stood at the start of the conversation",
+    /// and its expectation would be judged against events from before it.
+    pub owner_turns: usize,
+}
+
+fn de_placed<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Placed>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(v).ok())
+}
+
+#[cfg(test)]
+mod placed_tests {
+    use super::*;
+
+    #[derive(Deserialize)]
+    struct Row {
+        #[serde(default, deserialize_with = "de_placed")]
+        placed: Option<Placed>,
+    }
+
+    /// A place of a shape this build cannot read is no place, never the
+    /// start of the conversation (found on review of #990).
+    #[test]
+    fn a_place_this_build_cannot_read_is_absent() {
+        let read = |json: &str| serde_json::from_str::<Row>(json).unwrap().placed;
+        for unread in [
+            r#"{"placed": {"anchor": "c1", "turns": 2}}"#,
+            r#"{"placed": {}}"#,
+            r#"{"placed": {"after": "c1"}}"#,
+            r#"{"placed": "c1"}"#,
+            r#"{}"#,
+        ] {
+            assert_eq!(read(unread), None, "{unread}");
+        }
+        let written = Placed {
+            after: None,
+            owner_turns: 0,
+        };
+        let json = format!(
+            r#"{{"placed": {}}}"#,
+            serde_json::to_string(&written).unwrap()
+        );
+        assert_eq!(read(&json), Some(written));
+        assert_eq!(
+            read(r#"{"placed": {"after": "c1", "owner_turns": 2, "later_field": true}}"#),
+            Some(Placed {
+                after: Some("c1".into()),
+                owner_turns: 2
+            })
+        );
+    }
+}
+
 /// What would settle the record's prediction, so a harness knows when it
 /// can be judged and from what.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -523,6 +593,9 @@ pub struct Draft {
     /// Goal words the producer could not read as a pointer at all — counted
     /// on the record with the ones that did not resolve.
     pub unreadable_goals: usize,
+    /// Entries of a judgment's `because` the producer could not read as an
+    /// index: dropped there, counted on the record.
+    pub unreadable_support: usize,
     /// What the owner's reactions suggest they want (I4) — hypotheses, never
     /// a goal the run serves.
     pub goal_hypotheses: Vec<String>,
@@ -563,6 +636,10 @@ pub struct SessionEvidence {
     /// compaction evicted still tied the session to the task (review of
     /// #378). Ruling 1B's write-time test reads it.
     touched_tasks: bool,
+    /// Where the snapshot stands among what the conversation received:
+    /// only on the evidence of a run in flight ([`Self::live`]).
+    #[cfg_attr(not(feature = "memory-prototype"), allow(dead_code))]
+    placed: Option<Placed>,
 }
 
 impl SessionEvidence {
@@ -646,6 +723,7 @@ impl SessionEvidence {
             packet: packet(ever, programs),
             ended_at: None,
             touched_tasks: touched_tasks(ever),
+            placed: None,
         }
     }
 
@@ -673,6 +751,7 @@ impl SessionEvidence {
             packet: packet(messages, &[]),
             ended_at: None,
             touched_tasks: touched_tasks(messages),
+            placed: Some(crate::expectation::place(messages)),
         }
     }
 
@@ -884,11 +963,28 @@ pub struct TextAppraisal {
         deserialize_with = "de_point"
     )]
     pub point: Option<DecisionPoint>,
+    /// Where a record made during a run stands among what the conversation
+    /// had received, for the judge of its expectation (`expectation.rs`).
+    /// Absent on the nightly record and on a row from before the field;
+    /// one this build cannot read is absent.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "de_placed"
+    )]
+    pub placed: Option<Placed>,
     /// Judgments whose goal did not resolve against the stores that mint
     /// goal pointers (`distill::KnownPointers`) — or was no pointer at all —
     /// and so carry no goal. The judgment is kept; the reference is not.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub goals_unresolved: usize,
+    /// Entries of a judgment's support the appraiser wrote as something
+    /// other than a claim's index. Each was dropped and its judgment kept,
+    /// so a judgment here can have less support than its author meant and
+    /// never support it did not cite. Zero on a row from before the field,
+    /// when such a reply was refused whole.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub support_unread: usize,
     /// A bound cut something: the interpretation, the prediction, a
     /// hypothesis or lesson, the number of either, an assumption (either
     /// half, their number, or a blank one), or a judgment's support list (a
@@ -1131,7 +1227,9 @@ impl TextAppraisal {
             goals_asked: asked.len(),
             goals_unjudged,
             point: None,
+            placed: None,
             goals_unresolved,
+            support_unread: draft.unreadable_support,
             clipped,
             session_ended_at: evidence.ended_at,
         })
@@ -1502,7 +1600,7 @@ pub struct AppraisalStore {
     marks_dir: Option<PathBuf>,
 }
 
-struct StoreLock {
+pub(crate) struct StoreLock {
     _file: std::fs::File,
 }
 
@@ -1540,7 +1638,7 @@ impl AppraisalStore {
     /// be read is an error: every reader over this store then fails as it
     /// would on the store itself, rather than serving a probe's appraisal
     /// as the owner's.
-    fn withdrawn(&self) -> Result<std::collections::BTreeSet<String>> {
+    pub(crate) fn withdrawn(&self) -> Result<std::collections::BTreeSet<String>> {
         match &self.marks_dir {
             None => Ok(Default::default()),
             Some(dir) => Ok(crate::session::Marks::load(dir)?.withdrawn_ids()),
@@ -1596,6 +1694,7 @@ impl AppraisalStore {
             return Ok(Recorded::Empty);
         };
         record.point = Some(point);
+        record.placed = evidence.placed.clone();
         use std::io::Write;
         let _lock = self.lock()?;
         let path = self.in_run_ledger();
@@ -1627,7 +1726,7 @@ impl AppraisalStore {
         Ok((rows, skipped))
     }
 
-    fn lock(&self) -> Result<StoreLock> {
+    pub(crate) fn lock(&self) -> Result<StoreLock> {
         use std::os::unix::io::AsRawFd;
         let file = std::fs::OpenOptions::new()
             .create(true)
@@ -3288,6 +3387,7 @@ mod tests {
             prediction: Some("Next time the owner will want the date confirmed.".into()),
             expected_act: Some(ExpectedAct::ReleasedUnchanged),
             unreadable_goals: 0,
+            unreadable_support: 0,
             goal_hypotheses: vec!["The owner wants colleagues kept informed.".into()],
             lessons: vec!["Quote the date from the mail when passing it on.".into()],
             assumed: Vec::new(),
@@ -4023,8 +4123,10 @@ mod tests {
             because: vec![],
         });
         d.unreadable_goals = 1;
+        d.unreadable_support = 2;
         store.record(&evidence, d, "m", &known()).unwrap();
         let got = &store.for_owner().unwrap().0[0];
+        assert_eq!(got.support_unread, 2, "counted on the record");
         assert_eq!(
             got.judgments[0].goal,
             Some(GoalRef::Task("t-budget".into()))
