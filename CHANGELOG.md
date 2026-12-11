@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The nightly appraisal is asked about every goal, and says what was
+  taken for granted.** `mecha distill`'s appraiser is now handed a closed
+  list of goals (the run's own chain, then every line of the charter) and
+  asked for a judgment on each, with a direction that can say a run worked
+  *against* a goal it was not serving. Each record also keeps up to four
+  things the run assumed without checking, one closed word for what to do
+  next (`proceed`, `verify`, `ask`, `replan`, `keep`), and what would
+  settle its prediction. Nothing reads the new fields yet; a record keeps
+  up to 16 judgments, from 8, and the diagnostician's brief lists a
+  judgment against a goal ahead of the ones for it. `docs/SITUATED-APPRAISAL-DESIGN.md` §9, row 1.
 - **Qwen4-35B-A3B is served on two slots of 256k** instead of one of 384k, so
   a background run, or a second chat, no longer waits for the reply in
   flight. Measured on the GB10: a short request arriving mid-reply finished
@@ -84,6 +94,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The loop can tell an appraiser its decision points**
+  (`memory-prototype` builds): an owner turn after the first, a call that
+  writes or sends, a failed or empty result, and the run's end. The
+  appraiser asks a quarantined pass what the moment means for the run's
+  goals and stores the answer under the conversation's taint at that
+  point, in `~/.mecha/appraisals/in-run.jsonl`. No command installs one
+  yet, so nothing changes in a run
+  (`docs/SITUATED-APPRAISAL-DESIGN.md` §9, row 3).
+- **A session's appraisal is also kept in the memory store**
+  (`memory-prototype` builds, and only where the home has a store):
+  `mecha distill` writes each appraisal there after the file, and
+  `mecha memory-session appraisals-backfill` writes the rows already in
+  the file, safe to run twice. Kept out of search and recall, forgotten
+  with its session, and nothing reads it yet
+  (`docs/SITUATED-APPRAISAL-DESIGN.md` §8, ruling 1).
 - **The catalog offers Qwen4-35B-A3B uncensored** (`mecha model add
   qwen4-35b-a3b-uncensored`, 128 GB only): unsloth's UD-Q4_K_XL with
   OpenUncensored's refusal edit, hosted at

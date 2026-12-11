@@ -48,6 +48,8 @@
 pub mod agent;
 pub mod anticipation;
 pub mod appraisal;
+#[cfg(feature = "memory-prototype")]
+pub mod appraisal_run;
 pub mod appraisal_store;
 pub mod archive;
 pub mod attempts;

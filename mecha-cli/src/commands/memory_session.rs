@@ -54,6 +54,12 @@ pub enum Cmd {
     /// Offer runs what the snapshot before the current one offered. Written
     /// as a new snapshot; run again to undo.
     LibraryRevert,
+    /// Write every session appraisal in the appraisal file into the store,
+    /// as this build reads it. Safe to run again: a record already there
+    /// is left as it is. A row that names no session is counted and
+    /// passed over; a session that was forgotten is refused, listed, and
+    /// the exit is non-zero.
+    AppraisalsBackfill,
     /// Inspect bounded authenticated originals for host source selection.
     Sources {
         #[arg(long)]
@@ -190,6 +196,52 @@ pub async fn execute(args: Args) -> Result<()> {
                 .collect();
             serde_json::json!({"protocol":SESSION_MEMORY_PROTOCOL,"snapshot":library.snapshot,"functions":functions,"refused":library.refused,"unreadable":unreadable})
         }
+        Cmd::AppraisalsBackfill => {
+            // The rows are this home's, so they go to this home's store and
+            // to no store a manifest names.
+            ensure!(
+                request_path.is_none(),
+                "appraisals-backfill writes the home's appraisals into the home's store; it takes \
+                 no --request"
+            );
+            let memory = SessionMemory::open_for_recovery(&request)?;
+            // A read: a home that never appraised anything gains no directory.
+            let (rows, skipped) =
+                match mecha_core::appraisal_store::AppraisalStore::open_existing_default() {
+                    Some(store) => store.for_owner()?,
+                    None => (Vec::new(), 0),
+                };
+            let before = memory.appraisals_kept()?.appraisals.len();
+            let mut refused = Vec::new();
+            // A row that names no session cannot be kept (its source id is
+            // what a forget selects on) and never will be: counted, and not
+            // a failure, or one such row fails every run for good.
+            let mut no_session = 0usize;
+            for row in &rows {
+                if row.session_id.trim().is_empty() {
+                    no_session += 1;
+                    continue;
+                }
+                if let Err(e) = memory.retain_appraisal(row) {
+                    refused.push(
+                        serde_json::json!({"session": row.session_id, "why": format!("{e:#}")}),
+                    );
+                }
+            }
+            let kept = memory.appraisals_kept()?;
+            failed = !refused.is_empty();
+            serde_json::json!({
+                "protocol": SESSION_MEMORY_PROTOCOL,
+                "status": "backfilled",
+                "in_file": rows.len(),
+                "unreadable_lines": skipped,
+                "no_session": no_session,
+                "kept_before": before,
+                "kept": kept.appraisals.len(),
+                "unreadable_in_store": kept.unreadable,
+                "refused": refused,
+            })
+        }
         Cmd::LibraryRevert => {
             use mecha_core::tool::library::Snapshot;
             let memory = SessionMemory::open_for_recovery(&request)?;
@@ -254,6 +306,9 @@ pub async fn execute(args: Args) -> Result<()> {
         }
     };
     println!("{}", serde_json::to_string_pretty(&report)?);
-    ensure!(!failed, "ordinary learning failed; JSON report preserved");
+    ensure!(
+        !failed,
+        "the command reported a failure; the JSON report above says what"
+    );
     Ok(())
 }

@@ -11928,10 +11928,20 @@ situation and goal by construction.
 and only the owner reads a tainted one** (`APPRAISAL-WIRING-DESIGN.md` I1,
 R18, R19; row 2a-1 the store, row 2a-2 its producer). An appraisal is
 prose (R17): `appraisal_store::TextAppraisal` holds one bounded
-interpretation, good/bad per goal (`Bearing`, nothing finer — a magnitude is
-the number R17 took out), the claims it rests on, a prediction, goal
-hypotheses and lessons, in `~/.mecha/appraisals/appraisals.jsonl` (flock,
-append, `sync_data`), one per session. Four decisions, each a bug if undone:
+interpretation, a direction per goal (`Bearing`: for, against or untouched,
+nothing finer — a magnitude is the number R17 took out), the claims it
+rests on, a prediction and what would settle it (`ExpectationKind`), what
+the run took as true without checking (`assumed`), a closed word for what
+to do next (`Implication`), goal hypotheses and lessons, in
+`~/.mecha/appraisals/appraisals.jsonl` (flock, append, `sync_data`), one
+per session. The goals are a closed list the harness supplies
+(`distill::appraisal_goals`: the run's chain, every charter line, then the
+goals its signed errors name), and the row counts how many were asked and
+how many got no direction (`goals_asked`, `goals_unjudged`) — the store
+keeps an asked goal's answer ahead of any other judgment and never writes
+one the appraiser did not (`SITUATED-APPRAISAL-DESIGN.md` §4, §9 row 1).
+
+Four decisions, each a bug if undone:
 
 - **The write door grounds, and a caller cannot skip it.**
   `AppraisalStore::record` takes a `Draft` and a `SessionEvidence`, never a
@@ -11974,6 +11984,50 @@ append, `sync_data`), one per session. Four decisions, each a bug if undone:
   untrusted, a goal of an unknown kind is no goal, a pointer kind it cannot
   read is kept verbatim (`Pointer::Unread`) and grounds nothing, a torn line
   costs itself and is counted, an unreadable file is an error.
+
+**In a `memory-prototype` build the row is also kept in the memory store**
+(`SessionMemory::retain_appraisal`, `SITUATED-APPRAISAL-DESIGN.md` §8
+ruling 1), as this build reads it, as a capture under the
+`memory::HIDDEN_APPRAISALS` connector: `mecha distill` writes it across
+after the file's write, and `mecha memory-session appraisals-backfill`
+writes the file's existing rows. The file stays the record every reader
+uses. Three things hold the copy in place: its source id begins with the
+session's id, so `forget_session` takes it and it cannot be written back;
+the connector is left out of search and recall by the same filter as the
+code library's (`the_recall_filter_names_the_hidden_prefixes`), because a
+tainted appraisal is prose about content that may carry an injection; and
+the store's own label for a capture is untrusted whatever it holds, so
+whether a kept appraisal is clean is the row's own `origin` and `taint`.
+`SessionMemory::appraisals_kept` returns every row and is the owner's; a
+reader for anyone else applies `TextAppraisal::is_clean`, and none exists
+yet. A copy that fails is said on stderr and never fails the write it
+follows.
+
+**An appraiser that runs during a run** (`appraisal_run`, builds with
+`memory-prototype`; §5, §6 step 1). A run whose starter put an
+`InRunAppraiser` on its `RunContext` tells it four decision points: an
+owner turn after the first, a call that writes or sends (before it runs),
+a result that is an error or empty, and the run's end. No command makes
+one yet, so no run has one. What the handle holds to:
+
+- **The loop tells and never waits.** `InRunAppraiser::at` returns at
+  once. It takes a seat (`permit`) or counts the point as skipped, skips a
+  point while this run's last appraisal is in flight, and runs the call
+  beside the run's next request. It adds nothing to the conversation and
+  nothing to the run's spend.
+- **A quarantined pass over a compact record.** No tools, no history,
+  local-only, thinking off: the last few messages as labelled events, and
+  the goals. A handle is not made for a provider that is not local.
+- **The record carries the live taint.** `SessionEvidence::live` takes the
+  conversation's taint at the point, because the recorded timeline has no
+  checkpoint for the turn in flight and would say clean of a conversation
+  a result has just made untrusted
+  (`the_loop_tells_the_appraiser_each_point_under_the_live_taint`).
+- **Its own ledger.** `AppraisalStore::record_in_run` appends to
+  `in-run.jsonl` with the `DecisionPoint` on the row. A row in the nightly
+  ledger would make `mecha distill` find the session already appraised.
+  `in_run_for_owner` is its one reader.
+- **A subagent has none.** Its points are its parent's turn.
 
 The graph episode stays as it is (R25), pinned twice in `distill.rs`. The
 body pushed is the reply's `episode` verbatim, with no appraisal field in

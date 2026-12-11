@@ -61,11 +61,15 @@ fn one_connectors_records_are_read_whole_and_no_others() {
 fn a_hidden_connectors_record_is_left_out_of_search_and_recall() {
     let mut f = Fixture::new();
     let hidden = format!("{HIDDEN_FROM_RECALL}function-v1");
+    let appraisal = format!("{HIDDEN_APPRAISALS}v1");
     f.db.capture(capture(&hidden, "h", "amber lantern helper"))
+        .unwrap();
+    f.db.capture(capture(&appraisal, "s:appraisal", "amber lantern reading"))
         .unwrap();
     f.db.capture(capture("other", "o", "amber lantern note"))
         .unwrap();
     assert_eq!(f.db.kept(&hidden, &access()).unwrap().records.len(), 1);
+    assert_eq!(f.db.kept(&appraisal, &access()).unwrap().records.len(), 1);
     for text in ["", "amber lantern"] {
         let hits = all(&f.db, text);
         assert_eq!(hits.len(), 1, "{text:?}");
@@ -78,6 +82,16 @@ fn a_hidden_connectors_record_is_left_out_of_search_and_recall() {
         f.db.recall(&query(&f.db, "amber lantern"), &access())
             .unwrap();
     assert_eq!(recalled.len(), 1);
+}
+
+/// The filter is SQL text with the prefixes and their lengths spelled in
+/// it: a prefix renamed here and not there would serve what it hides.
+#[test]
+fn the_recall_filter_names_the_hidden_prefixes() {
+    for prefix in [HIDDEN_FROM_RECALL, HIDDEN_APPRAISALS] {
+        let test = format!(",1,{}),'')<>'{prefix}'", prefix.len());
+        assert!(kept::VISIBLE_TO_RECALL.contains(&test), "{test}");
+    }
 }
 
 /// A derived capture goes when what it was made from is forgotten, and is

@@ -339,6 +339,8 @@ impl Tool for Subagent {
             close_with: None,
             recall_on_error: None,
             recall_on_result: None,
+            #[cfg(feature = "memory-prototype")]
+            appraiser: None,
             cue_on_success: Vec::new(),
             jobs: None,
             // Never sampled per child: a subagent is work inside the

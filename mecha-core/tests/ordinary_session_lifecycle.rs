@@ -1820,3 +1820,64 @@ fn a_result_longer_than_a_passage_is_stored_as_a_marked_excerpt() {
     assert_eq!(result["text"], "x".repeat(4096));
     assert_eq!(result["source_bytes"], 4097);
 }
+
+/// A session's appraisal is kept in the store whole, with the origin and
+/// taint its own door read; kept again it is one record, and changed it is
+/// still one. The readers beside it do not see it, a later build's word
+/// does not make it unreadable, and forgetting the session takes it and
+/// keeps it out.
+#[test]
+fn an_appraisal_is_kept_in_the_store_and_follows_its_sessions_forget() {
+    use mecha_core::appraisal_store::{Implication, TextAppraisal};
+    let f = Fixture::new();
+    SessionMemory::initialize(&f.request).unwrap();
+    let mem = SessionMemory::open(&f.request, &f.workspace).unwrap();
+    let row = |session: &str, origin: &str, untrusted: bool, extra: &str| -> TextAppraisal {
+        serde_json::from_str(&format!(
+            r#"{{"id":"apr-{session}","at":"2026-12-10T00:00:00Z","session_id":"{session}","origin":"{origin}","taint":{{"private":true,"untrusted":{untrusted}}},"interpretation":"The saffron ledger was reconciled."{extra}}}"#
+        ))
+        .unwrap()
+    };
+    let first = row(
+        "first",
+        "clean",
+        false,
+        r#","implication":"verify","assumed":[{"state":"the ledger is current"}]"#,
+    );
+    mem.retain_appraisal(&first).unwrap();
+    mem.retain_appraisal(&first).unwrap();
+    // Tainted, and carrying a word this build does not know: still kept,
+    // still read, and its own fields say what it is.
+    let tainted = row("second", "untrusted", true, r#","implication":"escalate""#);
+    mem.retain_appraisal(&tainted).unwrap();
+    assert!(
+        mem.retain_appraisal(&row("  ", "clean", false, ""))
+            .is_err(),
+        "no session"
+    );
+    let kept = mem.appraisals_kept().unwrap();
+    assert_eq!((kept.appraisals.len(), kept.unreadable), (2, 0));
+    assert_eq!(kept.appraisals[0], first);
+    assert_eq!(kept.appraisals[0].implication, Some(Implication::Verify));
+    assert!(kept.appraisals[0].is_clean());
+    assert!(!kept.appraisals[1].is_clean());
+    assert_eq!(kept.appraisals[1].implication, Some(Implication::Unknown));
+    // A changed record of the same session replaces it; it is not a second.
+    let mut revised = first.clone();
+    revised.interpretation = "The saffron ledger was reconciled twice.".into();
+    mem.retain_appraisal(&revised).unwrap();
+    let kept = mem.appraisals_kept().unwrap();
+    assert_eq!(kept.appraisals.len(), 2);
+    assert!(kept.appraisals.contains(&revised) && !kept.appraisals.contains(&first));
+    // The readers beside it see none of it.
+    assert!(mem.episodes().unwrap().0.is_empty());
+    drop(mem);
+    let recovery = SessionMemory::open_for_recovery(&f.request).unwrap();
+    assert_eq!(recovery.forget_session("first").unwrap().records, 1);
+    let kept = recovery.appraisals_kept().unwrap();
+    assert_eq!(kept.appraisals, vec![tainted]);
+    assert!(
+        recovery.retain_appraisal(&revised).is_err(),
+        "forgotten stays gone"
+    );
+}
