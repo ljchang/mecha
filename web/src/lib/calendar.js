@@ -1,0 +1,359 @@
+// The calendar page's pure half (docs/CALENDAR-DESIGN.md), kept out of the
+// component so node can test it (web/test/calendar.mjs).
+//
+// **Days are the owner's, not the browser's.** `/api/calendar/events` names
+// the zone the server cut the month in (`[agent] timezone`), and every
+// instant is placed on a day and a minute in that zone. A laptop carried to
+// another zone still draws the owner's week; only "now" moves.
+//
+// **A date here is a `YYYY-MM-DD` string, and arithmetic on it goes through
+// UTC noon.** A `Date` built from a bare date is midnight UTC, which is the
+// day before in half the world, and the persona week view already paid for
+// that once.
+
+export const DAY_MINUTES = 24 * 60;
+
+const pad = (n) => String(n).padStart(2, '0');
+
+/** `date` moved by `n` days. */
+export function addDays(date, n) {
+  const d = new Date(`${date}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+/** 0 for Monday … 6 for Sunday. */
+export function weekday(date) {
+  return (new Date(`${date}T12:00:00Z`).getUTCDay() + 6) % 7;
+}
+
+/** The Monday of `date`'s week. */
+export function weekStart(date) {
+  return addDays(date, -weekday(date));
+}
+
+/** The seven dates of the week starting `monday`. */
+export function weekDates(monday) {
+  return Array.from({ length: 7 }, (_, i) => addDays(monday, i));
+}
+
+/**
+ * The month to ask the server for to draw the week starting `monday`. One is
+ * enough: the server pads a month by a week each side, and a week reaches at
+ * most six days past the month its Monday is in.
+ */
+export function monthFor(monday) {
+  return monday.slice(0, 7);
+}
+
+/** `YYYY-MM` moved by `n` months. */
+export function addMonths(month, n) {
+  const [y, m] = month.split('-').map(Number);
+  const i = y * 12 + (m - 1) + n;
+  return `${Math.floor(i / 12)}-${pad((i % 12) + 1)}`;
+}
+
+const formatters = new Map();
+function partsFormatter(zone) {
+  if (!formatters.has(zone)) {
+    formatters.set(
+      zone,
+      new Intl.DateTimeFormat('en-CA', {
+        timeZone: zone,
+        hourCycle: 'h23',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+    );
+  }
+  return formatters.get(zone);
+}
+
+/**
+ * An instant as the owner's wall clock reads it: `{ date, minutes }`, or
+ * null for a stamp that is not an instant. The server passes an unparseable
+ * stamp through rather than dropping the event, and this is where the page
+ * finds out.
+ */
+export function inZone(iso, zone) {
+  const t = Date.parse(iso);
+  if (Number.isNaN(t) || typeof iso !== 'string' || !iso.includes('T')) return null;
+  const p = Object.fromEntries(partsFormatter(zone).formatToParts(new Date(t)).map((x) => [x.type, x.value]));
+  return { date: `${p.year}-${p.month}-${p.day}`, minutes: Number(p.hour) * 60 + Number(p.minute) };
+}
+
+/** Today's date and the minute of the day, in the owner's zone. */
+export function nowIn(zone, now = new Date()) {
+  return inZone(now.toISOString(), zone);
+}
+
+/** A layer's id: an account's calendar. Ids repeat across accounts. */
+export const layerKey = (account, calendarId) => `${account}\u0000${calendarId}`;
+
+/**
+ * The toggles, as the answer gives them: one group per account, one entry
+ * per calendar. An account or a calendar that could not be read keeps its
+ * place and carries the `error`; `stale_since` says its rows are from an
+ * earlier read. `count` is null where nothing was read — never 0.
+ */
+export function layers(answer) {
+  return (answer?.accounts ?? []).map((a) => ({
+    account: a.account,
+    error: a.error ?? null,
+    stale_since: a.stale_since ?? null,
+    calendars: (a.calendars ?? []).map((c) => ({
+      key: layerKey(a.account, c.id),
+      name: c.name || c.id,
+      primary: !!c.is_primary,
+      can_edit: !!c.can_edit,
+      error: c.error ?? null,
+      stale_since: c.stale_since ?? a.stale_since ?? null,
+      count: Array.isArray(c.events) ? c.events.length : null,
+    })),
+  }));
+}
+
+/**
+ * Every event of every shown layer, each tagged with its layer. `hidden` is
+ * a Set of layer keys. An event's identity on the page is its layer plus its
+ * id: one meeting on two of the owner's calendars is two rows, as it is two
+ * events to the providers.
+ */
+export function eventsOf(answer, hidden = new Set()) {
+  const out = [];
+  for (const a of answer?.accounts ?? []) {
+    for (const c of a.calendars ?? []) {
+      const layer = layerKey(a.account, c.id);
+      if (hidden.has(layer) || !Array.isArray(c.events)) continue;
+      for (const e of c.events) {
+        out.push({ ...e, account: a.account, layer, calendar_name: c.name || c.id, key: `${layer}\u0000${e.event_id}\u0000${e.start_time}` });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * The week's events, placed. Returns
+ * `{ days: [{ date, timed: [...] }], allDay: [...], unplaced: [...] }`.
+ *
+ * - A timed event becomes one segment per day it touches, in minutes of the
+ *   owner's day, so a dinner past midnight is drawn on both days.
+ * - An all-day event becomes one bar: `from`/`to` are column indexes in the
+ *   week (inclusive), clipped to it, with `before`/`after` saying it runs
+ *   past the edge. Its `end_time` is the provider's exclusive end.
+ * - An event whose stamps could not be read is in `unplaced`, to be counted
+ *   on the page: a week that silently lacks one is the wrong week.
+ */
+export function placeWeek(events, monday, zone) {
+  const dates = weekDates(monday);
+  const days = dates.map((date) => ({ date, timed: [] }));
+  const index = new Map(dates.map((d, i) => [d, i]));
+  const last = dates[6];
+  const allDay = [];
+  const unplaced = [];
+
+  for (const e of events) {
+    if (e.is_all_day) {
+      const start = e.start_time;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(start ?? '')) {
+        unplaced.push(e);
+        continue;
+      }
+      // Exclusive end; a provider that sends none, or the start, means one day.
+      const end = addDays(/^\d{4}-\d{2}-\d{2}$/.test(e.end_time ?? '') && e.end_time > start ? e.end_time : addDays(start, 1), -1);
+      if (end < monday || start > last) continue;
+      allDay.push({
+        event: e,
+        from: start < monday ? 0 : index.get(start),
+        to: end > last ? 6 : index.get(end),
+        before: start < monday,
+        after: end > last,
+      });
+      continue;
+    }
+    const s = inZone(e.start_time, zone);
+    const f = inZone(e.end_time, zone);
+    if (!s || !f) {
+      unplaced.push(e);
+      continue;
+    }
+    // An end at exactly midnight belongs to the day before.
+    const endDate = f.minutes === 0 && f.date > s.date ? addDays(f.date, -1) : f.date;
+    const endMin = f.minutes === 0 && f.date > s.date ? DAY_MINUTES : f.minutes;
+    for (let d = s.date; d <= endDate; d = addDays(d, 1)) {
+      const i = index.get(d);
+      if (i === undefined) {
+        if (d > last) break;
+        continue;
+      }
+      const start = d === s.date ? s.minutes : 0;
+      const end = d === endDate ? endMin : DAY_MINUTES;
+      days[i].timed.push({
+        event: e,
+        start,
+        // A zero-length event still needs a row to be clicked on.
+        end: Math.max(end, start),
+        continues: d !== endDate,
+        continued: d !== s.date,
+      });
+    }
+  }
+
+  for (const day of days) pack(day.timed);
+  allDay.sort((a, b) => a.from - b.from || b.to - a.to || a.event.title?.localeCompare(b.event.title ?? '') || 0);
+  rows(allDay);
+  return { days, allDay, unplaced };
+}
+
+/** The shortest a segment is drawn, so a five-minute event is a line of text. */
+export const MIN_DRAWN = 20;
+
+/**
+ * Side-by-side columns for a day's overlapping segments: each gets `col` and
+ * `cols`, where `cols` is the width of the run of overlapping segments it is
+ * in. Overlap is judged on the drawn length, so two short events a minute
+ * apart do not print over each other.
+ */
+export function pack(segments) {
+  segments.sort((a, b) => a.start - b.start || b.end - a.end);
+  const drawnEnd = (s) => Math.max(s.end, s.start + MIN_DRAWN);
+  let cluster = [];
+  let clusterEnd = -1;
+  const close = () => {
+    const cols = Math.max(0, ...cluster.map((s) => s.col)) + 1;
+    for (const s of cluster) s.cols = cols;
+    cluster = [];
+  };
+  for (const s of segments) {
+    if (cluster.length && s.start >= clusterEnd) close();
+    const taken = new Set(cluster.filter((o) => drawnEnd(o) > s.start).map((o) => o.col));
+    let col = 0;
+    while (taken.has(col)) col++;
+    s.col = col;
+    cluster.push(s);
+    clusterEnd = Math.max(clusterEnd, drawnEnd(s));
+  }
+  if (cluster.length) close();
+  return segments;
+}
+
+/** Stack all-day bars: each gets the first `row` free across its columns. */
+function rows(bars) {
+  const ends = [];
+  for (const b of bars) {
+    let r = 0;
+    while (ends[r] !== undefined && ends[r] >= b.from) r++;
+    ends[r] = b.to;
+    b.row = r;
+  }
+  return bars;
+}
+
+/** `13:05` → `1:05pm`, `9:00` → `9am`. */
+export function clock(minutes) {
+  const m = ((minutes % DAY_MINUTES) + DAY_MINUTES) % DAY_MINUTES;
+  const h = Math.floor(m / 60);
+  const mm = m % 60;
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12}${mm ? `:${pad(mm)}` : ''}${h < 12 ? 'am' : 'pm'}`;
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+/** `Dec 7 – 13, 2026`, `Nov 30 – Dec 6, 2026`, `Dec 28, 2026 – Jan 3, 2027`. */
+export function weekLabel(monday) {
+  const end = addDays(monday, 6);
+  const [y1, m1, d1] = monday.split('-').map(Number);
+  const [y2, m2, d2] = end.split('-').map(Number);
+  if (y1 !== y2) return `${MONTHS[m1 - 1]} ${d1}, ${y1} – ${MONTHS[m2 - 1]} ${d2}, ${y2}`;
+  if (m1 !== m2) return `${MONTHS[m1 - 1]} ${d1} – ${MONTHS[m2 - 1]} ${d2}, ${y1}`;
+  return `${MONTHS[m1 - 1]} ${d1} – ${d2}, ${y1}`;
+}
+
+/** `Mon 7`. */
+export function dayLabel(date) {
+  return `${DAY_NAMES[weekday(date)]} ${Number(date.slice(8))}`;
+}
+
+/**
+ * When an event is, in words, for its detail: `Mon 7 · 1 – 2:30pm`, an
+ * all-day `Mon 7 · all day`, or across days `Mon 7 9pm – Tue 8 1am`.
+ */
+export function whenLine(event, zone) {
+  if (event.is_all_day) {
+    const end = addDays(event.end_time && event.end_time > event.start_time ? event.end_time : addDays(event.start_time, 1), -1);
+    return end === event.start_time ? `${dayLabel(event.start_time)} · all day` : `${dayLabel(event.start_time)} – ${dayLabel(end)} · all day`;
+  }
+  const s = inZone(event.start_time, zone);
+  const f = inZone(event.end_time, zone);
+  if (!s || !f) return 'time could not be read';
+  if (s.date === f.date) return `${dayLabel(s.date)} · ${clock(s.minutes)} – ${clock(f.minutes)}`;
+  return `${dayLabel(s.date)} ${clock(s.minutes)} – ${dayLabel(f.date)} ${clock(f.minutes)}`;
+}
+
+/**
+ * How old the read is, for the header: `as of 2:14pm`. The page shows what
+ * the cache held before the live read returns, and this is what says so.
+ */
+export function asOf(answer) {
+  const at = answer?.read_at && inZone(answer.read_at, answer.zone);
+  return at ? `as of ${clock(at.minutes)}` : '';
+}
+
+/** Seconds since the answer was read. Infinity when it carries no stamp. */
+export function ageSeconds(answer, now = Date.now()) {
+  const t = Date.parse(answer?.read_at ?? '');
+  return Number.isNaN(t) ? Infinity : (now - t) / 1000;
+}
+
+/** A read older than this is refreshed when the page shows it. */
+export const STALE_AFTER = 60;
+/** How often an open, visible page reads again, in milliseconds. */
+export const REFRESH_EVERY = 5 * 60 * 1000;
+
+/**
+ * What could not be read, as lines for the page: the whole refresh, an
+ * account, or one calendar. Each says whether older rows are still shown,
+ * because "could not refresh, showing 2:14pm" and "could not read, nothing
+ * shown" ask different things of the owner.
+ */
+export function troubles(answer) {
+  const out = [];
+  const since = (stamp) => {
+    const at = stamp && inZone(stamp, answer.zone);
+    return at ? `showing what was read at ${clock(at.minutes)}` : 'nothing to show for it';
+  };
+  if (answer?.refresh_error) out.push(`Could not refresh: ${answer.refresh_error} — ${since(answer.read_at)}.`);
+  for (const a of answer?.accounts ?? []) {
+    if (a.error) {
+      out.push(`${a.account} could not be read: ${a.error} — ${since(a.stale_since)}.`);
+      continue;
+    }
+    for (const c of a.calendars ?? []) {
+      if (c.error) out.push(`${a.account} · ${c.name || c.id} could not be read: ${c.error} — ${since(c.stale_since)}.`);
+    }
+  }
+  return out;
+}
+
+/**
+ * A hue per layer, by its place in the answer: the golden angle keeps each
+ * new calendar far from the ones before it, so twenty of them stay apart
+ * where a hash onto a short palette put three on the same pink. The
+ * providers list calendars in a steady order, so a calendar keeps its colour
+ * across reads with nothing stored; an account added later shifts only the
+ * ones after it.
+ */
+export function layerHues(answer) {
+  const hues = new Map();
+  let i = 0;
+  for (const a of answer?.accounts ?? []) {
+    for (const c of a.calendars ?? []) hues.set(layerKey(a.account, c.id), Math.round((258 + i++ * 137.508) % 360));
+  }
+  return hues;
+}

@@ -5032,6 +5032,41 @@ tools and no history. The ask travels on stdin, not argv, because it is the
 owner's private text. The answer lands in the subject and body boxes for the
 owner to read and edit, and staging is still their *Stage it*.
 
+## The calendar page
+
+`docs/CALENDAR-DESIGN.md` is the design; step 1 (the read, the cache, the
+week) is what is built.
+
+- **The page's read is its own, and has no model in it.** `serve::calendar`
+  runs `mecha-mail events` (`MailTools::calendar_window`), a second reader
+  over `events_one` beside `calendar_list_events`. The tool's reply is prose
+  for a model: times rendered in the mailbox zone, one calendar per call, a
+  note after the JSON. A grid needs instants and every calendar, so it is
+  never a parse of that text.
+- **Stamps are normalised once, in `window_stamp`.** A timed event is a UTC
+  instant to the second and an all-day event a bare date, on both providers.
+  An all-day `end_time` is the provider's exclusive end. A stamp that will not
+  parse is passed through, and the page counts the event as not drawn.
+- **Unreadable is said at the level it happened, and is never empty.** An
+  account that could not be listed is a row with an `error`; a calendar whose
+  events could not be read carries an `error` and no `events` key. `serve`'s
+  `carry_forward` then keeps the rows the last read had, with a `stale_since`
+  that is never advanced by a later failed read. A read that fails outright
+  answers 200 with the cached month and a `refresh_error`, and 502 only when
+  nothing is cached.
+- **The cache is `serve`'s memory.** Twelve months at most, a month padded a
+  week each side, nothing on disk. `mecha-mail`'s clients keep no cache, as
+  `google/calendar.rs` says, and no tool reads this one.
+- **The owner's zone cuts the month and places the day.** `serve` reads
+  `[agent] timezone`, sends it with the answer, and the page places every
+  instant in it (`calendar.js`, `inZone`), so a browser in another zone draws
+  the same week. A cached month cut in another zone is a miss.
+- **The page stores nothing on the device** (`no-storage.mjs`): the week
+  shown and the layers hidden last for the life of the page
+  (`calendar-view.svelte.js`).
+- **The tab rides the `mail` feature** (`VIEW_FEATURE.calendar`), with the
+  route under `Owner::Of(Feature::Mail)`.
+
 ## Mail rules
 
 **P3-1 supplies the page through CLI children.** The existing GET routes
