@@ -1946,6 +1946,27 @@ fn an_appraisal_is_kept_in_the_store_and_follows_its_sessions_forget() {
     });
     assert!(midway.is_err(), "a forget mid-write refuses the record");
     assert_eq!(recovery.appraisals_kept().unwrap().appraisals.len(), 1);
+    // A write that starts while a forget is rewriting the file, after its
+    // purge: the keys were suppressed first, so it is refused.
+    let mut late_write = during("apr-gap", "end_of_run");
+    late_write.session_id = "gap".into();
+    let mut in_gap = None;
+    recovery
+        .forget_session_then("gap", || {
+            in_gap = Some(
+                SessionMemory::open_for_recovery(&f.request)
+                    .unwrap()
+                    .retain_in_run_appraisal(&late_write),
+            );
+        })
+        .unwrap();
+    assert!(in_gap.unwrap().is_err(), "nothing lands after the purge");
+    assert_eq!(recovery.appraisals_forgotten("gap").unwrap(), (true, true));
+    assert_eq!(
+        recovery.appraisals_forgotten("second").unwrap(),
+        (false, false)
+    );
+    assert_eq!(recovery.appraisals_kept().unwrap().appraisals.len(), 1);
     // A session forgotten before any appraisal of it reached the store:
     // neither its own record nor one made during it is kept afterwards.
     assert_eq!(recovery.forget_session("never").unwrap().records, 0);

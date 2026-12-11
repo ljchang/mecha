@@ -52,6 +52,16 @@ impl Memory {
         Ok(())
     }
 
+    /// Whether a source is suppressed: a capture of it would be refused.
+    pub fn is_suppressed(&self, source: &SourceKey) -> Result<bool> {
+        let digest = source_digest(&self.instance, source)?;
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM suppression WHERE digest=?1)",
+            [&digest],
+            |r| r.get(0),
+        )?)
+    }
+
     /// Purge every record a session left, and what was derived from them.
     ///
     /// A session's records are found by what they say of themselves: a

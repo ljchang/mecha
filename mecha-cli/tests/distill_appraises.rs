@@ -576,6 +576,27 @@ async fn distill_appraises_each_session_once_behind_the_right_door() {
             report["kept_before"].as_u64().unwrap() + 1,
             "{report:#}"
         );
+        // The store forgets alpha; its rows stay in both ledgers. A later
+        // backfill counts them apart and does not fail: they are never
+        // kept again, and a refusal would fail every run for good.
+        ok(
+            &mecha(&home, &work, &["memory-session", "forget-session", &alpha]).await,
+            "forget-session",
+        );
+        let report: Value = serde_json::from_str(&ok(
+            &mecha(&home, &work, &["memory-session", "appraisals-backfill"]).await,
+            "appraisals-backfill, after a forget",
+        ))
+        .unwrap();
+        assert_eq!(
+            (
+                &report["forgotten"],
+                &report["kept_in_run"],
+                &report["refused"]
+            ),
+            (&json!(2), &json!(0), &json!([])),
+            "{report:#}"
+        );
     }
 }
 

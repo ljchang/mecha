@@ -153,10 +153,31 @@ impl SessionMemory {
         between();
         let (key, text) = marker();
         if let Err(e) = capture(&mut memory, key, text) {
-            memory.forget(&source(record))?;
+            // Only where the session was forgotten meanwhile. A write that
+            // failed for another reason leaves the record, which stands
+            // behind the marker written first, and its key unsuppressed.
+            if memory.is_suppressed(&source(marker().0)).unwrap_or(true) {
+                let _ = memory.forget(&source(record));
+            }
             return Err(e);
         }
         Ok(())
+    }
+
+    /// Whether this session's appraisals were forgotten: its own record,
+    /// and those made while it ran. A forgotten one is never kept again,
+    /// which a caller copying a ledger across counts apart from a failure.
+    pub fn appraisals_forgotten(&self, session: &str) -> Result<(bool, bool)> {
+        let memory = self.memory()?;
+        let key = |id: String| SourceKey {
+            connector: connector(),
+            account: self.request.account.clone(),
+            id,
+        };
+        Ok((
+            memory.is_suppressed(&key(format!("{session}:appraisal")))?,
+            memory.is_suppressed(&key(format!("{session}:appraisal:{IN_RUN_MARKER}")))?,
+        ))
     }
 
     /// Suppress the two fixed sources a session's appraisals are kept
@@ -165,8 +186,8 @@ impl SessionMemory {
     /// session, so a record appraised or backfilled afterwards is refused
     /// even where the store held none before.
     pub(super) fn suppress_appraisals(&self, session: &str) -> Result<()> {
-        // After the session's forget, which purged whatever was kept under
-        // these: only the refusal of a later write is added here.
+        // The session's forget purges whatever is kept under these; only
+        // the refusal of a later write is added here.
         let key = |id: String| SourceKey {
             connector: connector(),
             account: self.request.account.clone(),

@@ -57,8 +57,9 @@ pub enum Cmd {
     /// Write every session appraisal in the appraisal file into the store,
     /// as this build reads it. Safe to run again: a record already there
     /// is left as it is. A row that names no session is counted and
-    /// passed over; a session that was forgotten is refused, listed, and
-    /// the exit is non-zero.
+    /// passed over, and so is a row of a session that was forgotten, which
+    /// is never kept again. A row the store refuses for another reason is
+    /// listed and the exit is non-zero.
     AppraisalsBackfill,
     /// Inspect bounded authenticated originals for host source selection.
     Sources {
@@ -223,7 +224,10 @@ pub async fn execute(args: Args) -> Result<()> {
             // A row that names no session cannot be kept (its source id is
             // what a forget selects on) and never will be: counted, and not
             // a failure, or one such row fails every run for good.
-            let (mut no_session, mut no_id) = (0usize, 0usize);
+            let (mut no_session, mut no_id, mut forgotten) = (0usize, 0usize, 0usize);
+            // Asked once a session: forgotten rows are counted, and not a
+            // failure, or one forgotten session fails every run for good.
+            let mut gone = std::collections::BTreeMap::<String, (bool, bool)>::new();
             // Which ledger a row came from decides how it is kept.
             for (row, during) in rows
                 .iter()
@@ -243,6 +247,19 @@ pub async fn execute(args: Args) -> Result<()> {
                     )
                 {
                     no_id += 1;
+                    continue;
+                }
+                let session = row.session_id.trim();
+                let (own, in_run_gone) = match gone.get(session) {
+                    Some(g) => *g,
+                    None => {
+                        let g = memory.appraisals_forgotten(session)?;
+                        gone.insert(session.to_string(), g);
+                        g
+                    }
+                };
+                if if during { in_run_gone } else { own } {
+                    forgotten += 1;
                     continue;
                 }
                 let kept = if during {
@@ -266,6 +283,7 @@ pub async fn execute(args: Args) -> Result<()> {
                 "unreadable_lines": skipped,
                 "no_session": no_session,
                 "in_run_no_id": no_id,
+                "forgotten": forgotten,
                 "kept_before": before,
                 "kept": kept.appraisals.len(),
                 "kept_in_run": kept.in_run,
