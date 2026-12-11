@@ -387,6 +387,31 @@ pub struct DecisionPoint {
     pub messages: usize,
 }
 
+/// Where a record made during a run stands among what the conversation had
+/// *received*, so a later reader can find what arrived after it in the
+/// session's transcript (`expectation.rs`). Written by the harness from the
+/// messages the record's claims were grounded against, never by a model.
+///
+/// A result's id and a count, never an index into a message list: the
+/// transcript's full list is a union across compactions with repeats
+/// folded, and an index into the live list names nothing there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Placed {
+    /// The call whose result was the last one the conversation held.
+    /// `None` when it held none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+    /// How many owner turns the conversation held after that result: all
+    /// of them where `after` is `None`.
+    #[serde(default)]
+    pub owner_turns: usize,
+}
+
+fn de_placed<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Placed>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(v).ok())
+}
+
 /// What would settle the record's prediction, so a harness knows when it
 /// can be judged and from what.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -563,6 +588,10 @@ pub struct SessionEvidence {
     /// compaction evicted still tied the session to the task (review of
     /// #378). Ruling 1B's write-time test reads it.
     touched_tasks: bool,
+    /// Where the snapshot stands among what the conversation received:
+    /// only on the evidence of a run in flight ([`Self::live`]).
+    #[cfg_attr(not(feature = "memory-prototype"), allow(dead_code))]
+    placed: Option<Placed>,
 }
 
 impl SessionEvidence {
@@ -646,6 +675,7 @@ impl SessionEvidence {
             packet: packet(ever, programs),
             ended_at: None,
             touched_tasks: touched_tasks(ever),
+            placed: None,
         }
     }
 
@@ -673,6 +703,7 @@ impl SessionEvidence {
             packet: packet(messages, &[]),
             ended_at: None,
             touched_tasks: touched_tasks(messages),
+            placed: Some(crate::expectation::place(messages)),
         }
     }
 
@@ -884,6 +915,16 @@ pub struct TextAppraisal {
         deserialize_with = "de_point"
     )]
     pub point: Option<DecisionPoint>,
+    /// Where a record made during a run stands among what the conversation
+    /// had received, for the judge of its expectation (`expectation.rs`).
+    /// Absent on the nightly record and on a row from before the field;
+    /// one this build cannot read is absent.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "de_placed"
+    )]
+    pub placed: Option<Placed>,
     /// Judgments whose goal did not resolve against the stores that mint
     /// goal pointers (`distill::KnownPointers`) — or was no pointer at all —
     /// and so carry no goal. The judgment is kept; the reference is not.
@@ -1131,6 +1172,7 @@ impl TextAppraisal {
             goals_asked: asked.len(),
             goals_unjudged,
             point: None,
+            placed: None,
             goals_unresolved,
             clipped,
             session_ended_at: evidence.ended_at,
@@ -1502,7 +1544,7 @@ pub struct AppraisalStore {
     marks_dir: Option<PathBuf>,
 }
 
-struct StoreLock {
+pub(crate) struct StoreLock {
     _file: std::fs::File,
 }
 
@@ -1540,7 +1582,7 @@ impl AppraisalStore {
     /// be read is an error: every reader over this store then fails as it
     /// would on the store itself, rather than serving a probe's appraisal
     /// as the owner's.
-    fn withdrawn(&self) -> Result<std::collections::BTreeSet<String>> {
+    pub(crate) fn withdrawn(&self) -> Result<std::collections::BTreeSet<String>> {
         match &self.marks_dir {
             None => Ok(Default::default()),
             Some(dir) => Ok(crate::session::Marks::load(dir)?.withdrawn_ids()),
@@ -1596,6 +1638,7 @@ impl AppraisalStore {
             return Ok(Recorded::Empty);
         };
         record.point = Some(point);
+        record.placed = evidence.placed.clone();
         use std::io::Write;
         let _lock = self.lock()?;
         let path = self.in_run_ledger();
@@ -1627,7 +1670,7 @@ impl AppraisalStore {
         Ok((rows, skipped))
     }
 
-    fn lock(&self) -> Result<StoreLock> {
+    pub(crate) fn lock(&self) -> Result<StoreLock> {
         use std::os::unix::io::AsRawFd;
         let file = std::fs::OpenOptions::new()
             .create(true)

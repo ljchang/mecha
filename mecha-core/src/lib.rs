@@ -86,6 +86,7 @@ pub mod engine;
 pub mod engine_gate;
 pub mod eval;
 pub mod exp_report;
+pub mod expectation;
 pub mod experiment;
 pub mod face;
 pub mod face_id;

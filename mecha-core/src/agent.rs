@@ -25497,6 +25497,17 @@ justification = "this box never sends from an armed conversation"
         assert_eq!(row.point.map(|p| p.kind), Some(PointKind::BeforeWrite));
         assert!(row.taint.is_some_and(|t| t.untrusted), "{row:?}");
         assert!(!row.is_clean());
+        // It says where it stood among what the run had received: after
+        // the fetch's result. What the finished conversation holds after
+        // that is the write's own result, which is what its expectation
+        // is judged against (`expectation.rs`).
+        let placed = row.placed.clone().expect("an in-run record is placed");
+        assert_eq!(placed.after.as_deref(), Some("c1"));
+        let followed = crate::expectation::later(&convo.messages, &placed, false).unwrap();
+        assert!(
+            matches!(followed.first(), Some(crate::expectation::Event::Result { id, .. }) if id == "c2"),
+            "{followed:?}"
+        );
         // No owner act is asked mid-run, so none settles the prediction.
         assert!(row.expected_act_withheld);
         assert_eq!(row.expectation_kind, None);

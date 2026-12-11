@@ -1520,9 +1520,18 @@ fn text_appraisal_readout(session: Option<&str>, limit: Option<usize>, json: boo
     // Which rows came from the in-run ledger: the ledger says, never the
     // row's `point`, which a build that cannot read it loads as none.
     let mut in_run_ids = std::collections::BTreeSet::<String>::new();
+    // What became of each in-run record's expectation (`expectation.rs`).
+    let mut verdicts = Vec::<mecha_core::expectation::Verdict>::new();
     let (rows, reflections) = match AppraisalStore::open_existing_default() {
         None => (Vec::new(), Vec::new()),
         Some(store) => {
+            let (judged, unread) = store
+                .verdicts()
+                .context("the expectations' verdicts could not be read")?;
+            if unread > 0 {
+                eprintln!("mecha: {unread} unreadable verdict line(s) skipped");
+            }
+            verdicts = judged;
             let (mut rows, mut skipped) = store
                 .for_owner()
                 .context("the text-appraisal store could not be read")?;
@@ -1606,6 +1615,9 @@ fn text_appraisal_readout(session: Option<&str>, limit: Option<usize>, json: boo
                         "in_run".into(),
                         serde_json::json!(in_run_ids.contains(&r.id)),
                     );
+                    if let Some(v) = verdicts.iter().find(|v| v.appraisal_id == r.id) {
+                        m.insert("verdict".into(), serde_json::json!(v));
+                    }
                     let counterfactuals: Vec<serde_json::Value> = reflections_of(r)
                         .iter()
                         .map(|c| {
@@ -1643,11 +1655,55 @@ fn text_appraisal_readout(session: Option<&str>, limit: Option<usize>, json: boo
             println!();
         }
         print!("{}", render_text_appraisal(r, in_run_ids.contains(&r.id)));
+        if let Some(v) = verdicts.iter().find(|v| v.appraisal_id == r.id) {
+            print!("{}", render_verdict(v));
+        }
         for c in reflections_of(r) {
             print!("{}", render_counterfactual(&c));
         }
     }
     Ok(())
+}
+
+/// What became of an in-run record's expectation, under the record: closed
+/// words and the pointers they rest on, which is all a verdict holds.
+fn render_verdict(v: &mecha_core::expectation::Verdict) -> String {
+    use crate::logs::strip_ansi_and_controls as clean;
+    use mecha_core::expectation::AssumptionOutcome;
+    use std::fmt::Write as _;
+    let mut out = format!("  its expectation: {}", v.outcome.wire());
+    if let Some(on) = &v.rests_on {
+        let _ = write!(out, ", on {}", clean(&on.to_string()));
+    }
+    if let Some(why) = v.why {
+        let _ = write!(out, " ({}, said by the harness)", why.wire());
+    }
+    let count =
+        |want: AssumptionOutcome| v.assumptions.iter().filter(|a| a.outcome == want).count();
+    let (confirmed, refuted) = (
+        count(AssumptionOutcome::Confirmed),
+        count(AssumptionOutcome::Refuted),
+    );
+    if confirmed + refuted > 0 {
+        let _ = write!(
+            out,
+            " · assumptions: {confirmed} confirmed, {refuted} refuted of {}",
+            v.assumptions.len()
+        );
+    }
+    if v.ungrounded > 0 {
+        let _ = write!(
+            out,
+            " · {} word(s) cited nothing and were not kept",
+            v.ungrounded
+        );
+    }
+    let _ = writeln!(
+        out,
+        " · judged {}",
+        v.judged_at.format("%Y-%m-%d %H:%M UTC")
+    );
+    out
 }
 
 /// A counterfactual reflection on an appraisal, and whether it still
@@ -2162,6 +2218,21 @@ async fn appraise(
     // that released a draft or parked a question is attributed to the line
     // whose sensor watches that store. Same best-effort terms — unreadable
     // costs the attribution and says so.
+    // The in-run records' expectations, judged against what followed
+    // (`expectation.rs`), read-only: `mecha distill` writes the verdicts.
+    let in_run_expectations: std::result::Result<Option<mecha_core::expectation::Summary>, String> =
+        match mecha_core::appraisal_store::AppraisalStore::open_existing_default() {
+            None => Ok(None),
+            Some(store) => store
+                .in_run_for_owner()
+                .and_then(|(rows, _)| {
+                    let (verdicts, skipped) = store.verdicts()?;
+                    Ok(Some(mecha_core::expectation::Summary::of(
+                        &rows, &verdicts, skipped,
+                    )))
+                })
+                .map_err(|e| format!("{e:#}")),
+        };
     let (charter, charter_unreadable) = appraisal::load_charter();
     // The owner's closures and reopens (1b's record) and workflow acts
     // (R16b–e), read once for the walk and filtered per session inside, on
@@ -2623,6 +2694,20 @@ async fn appraise(
                     }
                     Err(e) => serde_json::json!({"read": false, "error": e}),
                 },
+                // The in-run records' expectations against what followed:
+                // rates are `null` over nothing, and an unreadable store
+                // is said, never an empty summary.
+                "in_run_expectations": match &in_run_expectations {
+                    Ok(summary) => {
+                        let mut o = serde_json::to_value(summary.clone().unwrap_or_default())
+                            .unwrap_or_default();
+                        if let Some(m) = o.as_object_mut() {
+                            m.insert("read".into(), serde_json::json!(true));
+                        }
+                        o
+                    }
+                    Err(e) => serde_json::json!({"read": false, "error": e}),
+                },
                 // Same "absent, not zero" rule as `probe`: whether the flag
                 // ran at all is a different fact from what it found.
                 // Retired in row 2a-3: always null now — the pass cannot
@@ -2713,6 +2798,15 @@ async fn appraise(
             Err(e) => format!("appraisals' predictions: the store could not be read ({e})"),
         }
     );
+    match &in_run_expectations {
+        Ok(Some(s)) => {
+            if let Some(line) = s.line() {
+                println!("  {line}\n");
+            }
+        }
+        Ok(None) => {}
+        Err(e) => println!("  in-run expectations: the store could not be read ({e})\n"),
+    }
     if appraisals.is_empty() {
         return Ok(());
     }

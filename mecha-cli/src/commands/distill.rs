@@ -53,6 +53,7 @@ pub struct Args {
 pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
     let dry_run = args.dry_run;
     let server = args.server.clone();
+    let sessions_dir = args.sessions_dir.clone();
     let distilled = distill_sessions(global, args).await;
     // Row 2b-2's scoring runs on every pass that writes, whatever the
     // distillation did: it needs no model, and a prediction resolves
@@ -69,8 +70,85 @@ pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
         // appraisal on the next pass, quiet night or not. After the
         // distillation, so an appraisal written this pass can be taught.
         teach_losing_arms();
+        // SITUATED-APPRAISAL-DESIGN §6 step 2: the expectations of the
+        // records made during runs, judged against what each run received
+        // next. On every pass that writes, for the scoring's reason: the
+        // evidence arrives after the record, and a session going quiet is
+        // itself an answer.
+        judge_expectations(global, sessions_dir).await;
     }
     distilled
+}
+
+/// Judge each in-run appraisal's expectation whose evidence has arrived
+/// (`mecha_core::expectation`), once each. What needs no model is written
+/// first, with no seat taken; a seat is waited for only when something is
+/// left to ask, and only a local model is asked. Nothing here can stop
+/// distill: a store or a config that cannot be read is said.
+async fn judge_expectations(global: &GlobalOpts, sessions_dir: Option<PathBuf>) {
+    use mecha_core::expectation;
+    let Some(store) = AppraisalStore::open_existing_default() else {
+        return;
+    };
+    let dir = match sessions_dir.map(Ok).unwrap_or_else(Session::default_dir) {
+        Ok(dir) => dir,
+        Err(e) => {
+            eprintln!("mecha: in-run expectations were not judged: {e:#}");
+            return;
+        }
+    };
+    let now = chrono::Utc::now();
+    let first = match expectation::judge_due(&store, &dir, None, now, 0).await {
+        Ok(tally) => tally,
+        Err(e) => {
+            eprintln!("mecha: in-run expectations were not judged: {e:#}");
+            return;
+        }
+    };
+    if first.no_judge == 0 {
+        if let Some(line) = first.line() {
+            println!("{line}");
+        }
+        return;
+    }
+    let provider = std::env::current_dir()
+        .context("cannot determine the working directory")
+        .and_then(|cwd| Config::load(&cwd))
+        .and_then(|cfg| {
+            let (_, provider_cfg) = cfg.provider(global.provider.as_deref())?;
+            let provider = mecha_core::provider::build(provider_cfg)?;
+            let model = global
+                .model
+                .clone()
+                .or_else(|| provider_cfg.model.clone())
+                .unwrap_or_else(|| provider.default_model().to_string());
+            Ok((provider, model))
+        });
+    let (provider, model) = match provider {
+        Ok(found) => found,
+        Err(e) => {
+            eprintln!("mecha: no model to judge in-run expectations with: {e:#}");
+            println!("{}", first.line().unwrap_or_default());
+            return;
+        }
+    };
+    let Some(judge) = expectation::Judge::new(provider.as_ref(), model) else {
+        eprintln!(
+            "mecha: {} in-run expectation(s) wait for a local model: the judge reads what the \
+             run read, and this provider is not local",
+            first.no_judge
+        );
+        println!("{}", first.line().unwrap_or_default());
+        return;
+    };
+    let _seat = take_seat("in-run expectations").await;
+    match expectation::judge_due(&store, &dir, Some(&judge), now, expectation::MAX_PER_PASS).await {
+        Ok(second) => println!("{}", second.after(&first).line().unwrap_or_default()),
+        Err(e) => {
+            eprintln!("mecha: in-run expectations were not judged: {e:#}");
+            println!("{}", first.line().unwrap_or_default());
+        }
+    }
 }
 
 /// Row 2d-3 (O3): write each decided point-wise comparison's losing arm
