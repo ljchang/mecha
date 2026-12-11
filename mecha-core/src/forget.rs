@@ -227,6 +227,13 @@ pub fn forget(roots: &Roots, id: &str, graph: &dyn GraphRedactor) -> Result<Repo
     } else if !parked.exists() {
         anyhow::bail!("no session {id}");
     }
+    // The web chat's permission setting, kept beside the transcript
+    // (`serve/chat.rs`, `mode_file`): it says nothing once the chat is gone.
+    match std::fs::remove_file(roots.sessions.join(format!("{id}.mode"))) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e).context("removing the chat's permission setting"),
+    }
     let meta = Session::peek_meta(&parked);
     let mut report = Report {
         id: id.to_string(),

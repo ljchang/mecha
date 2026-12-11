@@ -135,6 +135,10 @@ fn seeded(home: &Path) -> Roots {
     // stand-ins are outside every store, and go before the forget.
     std::fs::remove_dir_all(&pictures).unwrap();
     // Both marked as experiments by the owner (ruling 4D).
+    // The web chat's permission setting, beside each transcript.
+    for id in [GONE, KEPT] {
+        std::fs::write(roots.sessions.join(format!("{id}.mode")), "allow").unwrap();
+    }
     for id in [GONE, KEPT] {
         crate::session::Marks::append(
             &roots.sessions,
@@ -413,6 +417,8 @@ fn forgetting_leaves_no_trace_in_any_store_and_touches_nothing_else() {
 
     assert!(report.errors.is_empty(), "{:?}", report.errors);
     assert!(report.complete);
+    assert!(!roots.sessions.join(format!("{GONE}.mode")).exists());
+    assert!(roots.sessions.join(format!("{KEPT}.mode")).exists());
     assert_eq!(*graph.asked.borrow(), vec![GONE.to_string()]);
     // The deleted session's forecast goes; the other's stays.
     let (left, _) = crate::forecast::load(&roots.outbox).unwrap();

@@ -1640,6 +1640,49 @@ pub(super) fn parse_mode(raw: &str) -> Option<PermissionMode> {
     }
 }
 
+/// Where a recorded chat's permission setting is kept: beside its
+/// transcript, under the same id.
+fn mode_file(transcript: &std::path::Path) -> PathBuf {
+    transcript.with_extension("mode")
+}
+
+/// The setting a recorded chat was last given, for when it is opened
+/// again. A chat's setting used to live only in this process, so every
+/// restart put every chat back to read-only with nothing said: on
+/// 2026-12-11 five restarts in a day each stopped the owner's working chat
+/// mid-task. Missing, unreadable or not a mode this build knows is
+/// read-only, the setting a chat starts with.
+fn recorded_mode(transcript: &std::path::Path) -> PermissionMode {
+    std::fs::read_to_string(mode_file(transcript))
+        .ok()
+        .and_then(|raw| parse_mode(raw.trim()))
+        .unwrap_or(PermissionMode::ReadOnly)
+}
+
+/// Keep `mode` for the next time this chat is opened. Read-only is the
+/// file's absence, so a chat nobody ever widened leaves nothing behind.
+/// Written beside and renamed over, so a reader sees a whole word or none.
+pub(super) fn record_mode(
+    transcript: &std::path::Path,
+    mode: PermissionMode,
+) -> std::io::Result<()> {
+    let at = mode_file(transcript);
+    if mode == PermissionMode::ReadOnly {
+        return match std::fs::remove_file(&at) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+    }
+    let beside = at.with_extension("mode.tmp");
+    std::fs::write(&beside, mode_wire(mode))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&beside, std::fs::Permissions::from_mode(0o600))?;
+    }
+    std::fs::rename(&beside, &at)
+}
+
 pub(super) fn mode_wire(mode: PermissionMode) -> &'static str {
     match mode {
         PermissionMode::Ask => "ask",
@@ -3086,6 +3129,9 @@ fn ensure_session_as<'a>(
             super::late::may_be_orphan(bound.agent.registry(), name)
         });
         let late = super::late::LateState::of_file(&session.path);
+        // What the owner last set this chat to, not this process's guess
+        // (`recorded_mode`): read-only when they never widened it.
+        let kept_mode = recorded_mode(&session.path);
         sessions.insert(
             key.to_string(),
             ChatSlot::Ordinary(Box::new(WebSession {
@@ -3099,7 +3145,7 @@ fn ensure_session_as<'a>(
                 live: None,
                 events,
                 last_usage: Arc::new(StdMutex::new(None)),
-                mode: Arc::new(StdMutex::new(PermissionMode::ReadOnly)),
+                mode: Arc::new(StdMutex::new(kept_mode)),
                 auto: Arc::default(),
                 questions,
                 titled_at: 0,
@@ -6330,6 +6376,21 @@ pub async fn set_mode(
     // over a run still parking on every write, or reading `read_only` over
     // one that is not. The approver falls back to `ReadOnly` on the same
     // poisoned lock, so refusing here leaves the page and the run agreeing.
+    // Kept before it takes effect: a narrowing that was applied here and
+    // not written would come back wider at the next restart. An incognito
+    // chat keeps nothing, this included.
+    if let Recording::Kept(session) = &ws.session {
+        if let Err(e) = record_mode(&session.path, mode) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!(
+                    "the mode could not be kept ({e}); this session is still running at \
+                     whatever it was\n"
+                ),
+            )
+                .into_response();
+        }
+    }
     match ws.mode.lock() {
         Ok(mut cell) => *cell = mode,
         Err(_) => {
@@ -7359,6 +7420,9 @@ fn resume_locked(
             memory.detach(&squatting, &key);
         }
     }
+    // What the owner last set this chat to, not this process's guess
+    // (`recorded_mode`): read-only when they never widened it.
+    let kept_mode = recorded_mode(&session.path);
     sessions.insert(
         key.clone(),
         ChatSlot::Ordinary(Box::new(WebSession {
@@ -7373,7 +7437,7 @@ fn resume_locked(
             live: None,
             events,
             last_usage: Arc::new(StdMutex::new(None)),
-            mode: Arc::new(StdMutex::new(PermissionMode::ReadOnly)),
+            mode: Arc::new(StdMutex::new(kept_mode)),
             auto: Arc::default(),
             questions,
             titled_at: 0,
@@ -11004,6 +11068,39 @@ mod wake_tests {
         // The machine's voice, never the owner's "Denied": read-only here,
         // since a resumed chat opens read-only and the woken turn keeps it.
         assert!(result.starts_with("Blocked by policy:"), "{result}");
+    }
+
+    /// A chat opens at what the owner last set it to, not at read-only
+    /// because the server restarted; read-only keeps no file, and a file
+    /// this build cannot read is read-only.
+    #[tokio::test]
+    async fn a_reopened_chat_keeps_the_mode_the_owner_set() {
+        let home = crate::testenv::HomeGuard::new("mode-kept");
+        let (chat, _) = waking_chat_with(true, true, None);
+        let (_, session) = due_follow_up(&chat, &home.dir);
+        let path = Session::find(chat.sessions_dir(), &session).unwrap();
+        assert_eq!(recorded_mode(&path), PermissionMode::ReadOnly);
+
+        record_mode(&path, PermissionMode::Allow).unwrap();
+        assert_eq!(std::fs::read_to_string(mode_file(&path)).unwrap(), "allow");
+        {
+            // As after a restart: nothing in memory, the chat opened again.
+            let mut sessions = chat.sessions.lock().await;
+            let key = resume_locked(&chat, &mut sessions, &session, false, true).unwrap();
+            let ws = sessions
+                .get_mut(&key)
+                .and_then(ChatSlot::ordinary_mut)
+                .unwrap();
+            assert_eq!(*ws.mode.lock().unwrap(), PermissionMode::Allow);
+        }
+
+        std::fs::write(mode_file(&path), "plan").unwrap();
+        assert_eq!(recorded_mode(&path), PermissionMode::ReadOnly);
+        record_mode(&path, PermissionMode::Ask).unwrap();
+        assert_eq!(recorded_mode(&path), PermissionMode::Ask);
+        record_mode(&path, PermissionMode::ReadOnly).unwrap();
+        assert!(!mode_file(&path).exists());
+        record_mode(&path, PermissionMode::ReadOnly).unwrap();
     }
 
     /// The unattended approver narrows the chat's mode, never widens it: a
