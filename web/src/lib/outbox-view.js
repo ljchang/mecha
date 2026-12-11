@@ -528,6 +528,32 @@ export function forwardedFiles(tool, args) {
   return list.map((a) => ({ number: a?.number ?? '?', name: typeof a?.name === 'string' ? a.name : String(a?.name ?? '') }));
 }
 
+/** `1.2 MB`, `340 KB`, `12 B`: a file's size as a reviewer reads it. */
+export function sizeLabel(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/**
+ * The files a staged `mail_send` or `mail_reply` carries from the chat's
+ * folder, as the harness pinned them when the draft was staged
+ * (`mecha-core`, `carried::pin`): the name the recipient sees, the size, and
+ * the path it came from. Null for any other tool, for no files, and for a
+ * list holding anything that is not a pin: that draft cannot be sent, and
+ * the page then shows the value as staged in the arguments grid instead of
+ * a card that looks reviewed.
+ */
+export function carriedFiles(tool, args) {
+  if (!['mail_send', 'mail_reply'].includes(toolSuffix(tool))) return null;
+  const list = args?.attachments;
+  if (!Array.isArray(list) || !list.length) return null;
+  const pinned = (a) => a && typeof a.name === 'string' && typeof a.sha256 === 'string' && Number.isFinite(a.size);
+  if (!list.every(pinned)) return null;
+  return list.map((a) => ({ name: a.name, size: sizeLabel(a.size), path: typeof a.path === 'string' ? a.path : '' }));
+}
+
 /**
  * The thread as it is **now**, from `/api/mail/read` — `mecha mail show`,
  * whose text is an optional block of the triage record's `key: value` lines

@@ -357,7 +357,8 @@ pub fn tool_definitions(names: &[String], file: &crate::accounts::AccountsFile) 
                     "body_markdown": {"type": "string"},
                     "account": mail_account("The account to send from."),
                     "cc": {"type": "string"},
-                    "bcc": {"type": "string"}
+                    "bcc": {"type": "string"},
+                    "attachments": {"type": "array", "items": {"type": "string"}, "description": "Files to attach, each a path in this chat's folder (for example `attachments/receipt.pdf`, or a file the owner uploaded under `inbox/`). mecha attaches the files themselves when the owner releases the draft, after showing them each file's name and size; a path is never opened by the mail server."}
                 },
                 "required": ["to", "subject", "body_markdown"]
             },
@@ -375,7 +376,8 @@ pub fn tool_definitions(names: &[String], file: &crate::accounts::AccountsFile) 
                     "message_id": {"type": "string", "description": "Reply to this specific message instead of the newest one."},
                     "reply_all": {"type": "boolean", "default": false},
                     "from_only": {"type": "boolean", "default": false, "description": "Address only the message's From address: never its Reply-To, never anyone else."},
-                    "expect_from": {"type": "string", "description": "Refuse the reply unless the message being answered is from this address."}
+                    "expect_from": {"type": "string", "description": "Refuse the reply unless the message being answered is from this address."},
+                    "attachments": {"type": "array", "items": {"type": "string"}, "description": "Files to attach, each a path in this chat's folder (for example `attachments/receipt.pdf`, or a file the owner uploaded under `inbox/`). mecha attaches the files themselves when the owner releases the draft, after showing them each file's name and size; a path is never opened by the mail server."}
                 },
                 "required": ["thread_id", "body_markdown"]
             },
@@ -1360,6 +1362,18 @@ fn forward_failed(e: MailError) -> Reply {
     }
 }
 
+/// A `mail_send` or `mail_reply` that failed, as [`forward_failed`] reads a
+/// forward's: `InvalidInput` is this server's own refusal, raised before
+/// any send (a header it would not write, a draft whose recipients or files
+/// were not the reviewed ones, deleted unsent), so it says nothing left and
+/// the draft can go again. Anything else claims nothing (review of #992).
+fn send_failed(e: MailError) -> Reply {
+    match e {
+        MailError::InvalidInput(why) => Reply::refused(format!("nothing was sent: {why}")),
+        other => Reply::from((format!("{other}"), true)),
+    }
+}
+
 fn forward_too_large() -> String {
     format!(
         "those attachments come to more than {} MB, more than one message can carry, so \
@@ -2048,9 +2062,68 @@ impl MailTools {
                     Ok(p) => p[0],
                     Err(e) => return refuse(e),
                 };
+                // Files arrive as bytes or not at all (`forward::out_files`):
+                // a path the harness did not resolve sends nothing.
+                let files = match forward::out_files(args) {
+                    Ok(files) => files,
+                    Err(e) => return refuse(e),
+                };
                 let html = markdown_to_html(&body_md);
                 let cc = str_arg("cc");
                 let bcc = str_arg("bcc");
+                if !files.is_empty() {
+                    let raw = match account.provider {
+                        Provider::Google => match forward::gmail_message_with_files(
+                            &to,
+                            cc.as_deref(),
+                            bcc.as_deref(),
+                            &subject,
+                            &html,
+                            None,
+                            &files,
+                        ) {
+                            Ok(raw) => raw,
+                            Err(e) => return refuse(format!("{e}")),
+                        },
+                        Provider::Outlook => Vec::new(),
+                    };
+                    let sent = with_token(&account.manager, |t| {
+                        let (to, subject, html) = (to.clone(), subject.clone(), html.clone());
+                        let (cc, bcc) = (cc.clone(), bcc.clone());
+                        let (raw, files) = (raw.clone(), files.clone());
+                        async move {
+                            match account.provider {
+                                Provider::Google => GmailProvider::new(t)
+                                    .send_raw(&raw, None)
+                                    .await
+                                    .map(|id| format!("sent (message id {id})")),
+                                Provider::Outlook => OutlookProvider::new(t)
+                                    .send_email_with_files(
+                                        &to,
+                                        &subject,
+                                        &html,
+                                        cc.as_deref(),
+                                        bcc.as_deref(),
+                                        &files,
+                                    )
+                                    .await
+                                    .map(|()| "sent".to_string()),
+                            }
+                        }
+                    })
+                    .await;
+                    return match sent {
+                        Ok(msg) => Some(Reply::from((
+                            format!(
+                                "{msg} from `{}` to {to}{}",
+                                account.name,
+                                forward::files_phrase(&files)
+                            ),
+                            false,
+                        ))),
+                        Err(e) => Some(send_failed(e)),
+                    };
+                }
                 let sent = with_token(&account.manager, |t| {
                     let (to, subject, html) = (to.clone(), subject.clone(), html.clone());
                     let (cc, bcc) = (cc.clone(), bcc.clone());
@@ -2089,6 +2162,10 @@ impl MailTools {
                     (str_arg("thread_id"), str_arg("body_markdown"))
                 else {
                     return missing("thread_id and body_markdown");
+                };
+                let files = match forward::out_files(args) {
+                    Ok(files) => files,
+                    Err(e) => return refuse(e),
                 };
                 // The thread read finds the account the reply goes out from —
                 // the one the thread arrived in — the target message, and, for
@@ -2145,10 +2222,24 @@ impl MailTools {
                         with_token(&account.manager, |t| {
                             let (target_id, html, only) =
                                 (target_id.clone(), html.clone(), only.clone());
+                            let files = files.clone();
                             async move {
-                                OutlookProvider::new(t)
-                                    .reply(&target_id, &html, reply_all, only.as_deref())
-                                    .await
+                                let outlook = OutlookProvider::new(t);
+                                if files.is_empty() {
+                                    outlook
+                                        .reply(&target_id, &html, reply_all, only.as_deref())
+                                        .await
+                                } else {
+                                    outlook
+                                        .reply_with_files(
+                                            &target_id,
+                                            &html,
+                                            reply_all,
+                                            only.as_deref(),
+                                            &files,
+                                        )
+                                        .await
+                                }
                             }
                         })
                         .await
@@ -2158,11 +2249,33 @@ impl MailTools {
                         let (to, cc, subject) =
                             gmail_reply_fields(target, account.address.as_deref(), reply_all);
                         let in_reply_to = target.message_id.clone();
+                        let raw = if files.is_empty() {
+                            None
+                        } else {
+                            match forward::gmail_message_with_files(
+                                &to,
+                                cc.as_deref(),
+                                None,
+                                &subject,
+                                &html,
+                                in_reply_to.as_deref(),
+                                &files,
+                            ) {
+                                Ok(raw) => Some(raw),
+                                Err(e) => return refuse(format!("{e}")),
+                            }
+                        };
                         with_token(&account.manager, |t| {
                             let (to, cc, subject, html) =
                                 (to.clone(), cc.clone(), subject.clone(), html.clone());
                             let (thread_id, in_reply_to) = (thread_id.clone(), in_reply_to.clone());
+                            let raw = raw.clone();
                             async move {
+                                if let Some(raw) = raw {
+                                    return GmailProvider::new(t)
+                                        .send_raw(&raw, Some(&thread_id))
+                                        .await;
+                                }
                                 GmailProvider::new(t)
                                     .send_email(
                                         &to,
@@ -2182,10 +2295,14 @@ impl MailTools {
                 };
                 match result {
                     Ok(msg) => Some(Reply::from((
-                        format!("{msg} from `{}`", account.name),
+                        format!(
+                            "{msg} from `{}`{}",
+                            account.name,
+                            forward::files_phrase(&files)
+                        ),
                         false,
                     ))),
-                    Err(e) => fail(format!("{e}")),
+                    Err(e) => Some(send_failed(e)),
                 }
             }
             "mail_forward" => {
@@ -2889,6 +3006,28 @@ mod tests {
 
     fn names(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// A send stopped by this server before anything left (the draft's
+    /// files were not the reviewed set, and it was deleted) says so, and the
+    /// draft can go again; a provider failure claims nothing.
+    #[test]
+    fn a_send_refused_before_it_left_says_nothing_was_sent() {
+        let own = send_failed(MailError::InvalidInput(
+            "the draft carries [], not [\"a.pdf\"]".into(),
+        ));
+        assert!(own.is_error && own.not_dispatched, "{own:?}");
+        assert!(own.text.starts_with("nothing was sent"), "{}", own.text);
+        let unknown = send_failed(MailError::ApiError {
+            status: 504,
+            message: "gateway timeout".into(),
+        });
+        assert!(unknown.is_error && !unknown.not_dispatched, "{unknown:?}");
+        assert!(
+            !unknown.text.contains("nothing was sent"),
+            "{}",
+            unknown.text
+        );
     }
 
     /// Review of #973, pass 2: only mecha's own refusal may say nothing was

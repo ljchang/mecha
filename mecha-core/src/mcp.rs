@@ -1165,6 +1165,9 @@ impl McpClient {
                     asks_background && effect != Some(crate::tool::effect::Effect::Workspace);
 
                 Some(McpTool {
+                    carries_files: self
+                        .first_party
+                        .is_some_and(|s| crate::tool::effect::carries_files(s, &remote_name)),
                     background,
                     persona: None,
                     effect,
@@ -1475,6 +1478,9 @@ fn chat_folder(workspace: &Path) -> Option<String> {
 
 #[derive(Clone)]
 struct McpTool {
+    /// mecha's own table says this tool sends workspace files
+    /// (`effect::carries_files`): pinned at staging, attached at release.
+    carries_files: bool,
     /// The server asked for this tool's calls to run as background jobs.
     background: bool,
     /// The persona this form serves, when a persona chat holds it (§9).
@@ -1559,7 +1565,40 @@ impl Tool for McpTool {
         Some(Arc::new(self.persona_form(Some(who.clone()))))
     }
 
-    async fn call(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput> {
+    fn carried_files_arg(&self) -> Option<&'static str> {
+        self.carries_files.then_some(crate::carried::ARG)
+    }
+
+    async fn call(&self, mut input: Value, ctx: &ToolCtx) -> Result<ToolOutput> {
+        // Before anything else, the deferral included: a send with files
+        // leaves only on the release of a reviewed draft, with the bytes the
+        // owner was shown (`carried::attach`). Refused here, nothing reached
+        // the server, and the result says so.
+        if self.carries_files {
+            // Asked of the server's own schema: an installed server older
+            // than mecha's table would ignore the files and send without
+            // them (`carried::server_refusal`).
+            if let Some(why) =
+                crate::carried::server_refusal(&input, crate::carried::ARG, &self.schema)
+            {
+                // The harness's own refusal: counted with denials, not as
+                // a tool that failed.
+                let mut out = ToolOutput::refusal(why);
+                out.not_dispatched = true;
+                return Ok(out);
+            }
+            if let Err(why) = crate::carried::attach(
+                &mut input,
+                crate::carried::ARG,
+                ctx.outbox_release.as_deref(),
+            ) {
+                // The harness's own refusal: counted with denials, not as
+                // a tool that failed.
+                let mut out = ToolOutput::refusal(why);
+                out.not_dispatched = true;
+                return Ok(out);
+            }
+        }
         if self.background {
             return Ok(self.deferred_call(input, ctx));
         }

@@ -6,7 +6,7 @@
 // a key the form does not show dropped on save, an empty attendee field sent
 // as `[""]`. Each of those looks fine in the form and is wrong on the
 // calendar.
-import { kindOf, stampIn, wallIn, eventFields, eventArgs, inclusiveEnd, whenLabel, attendeesOf, editsAsEvent, unreadableAccounts, unreadableNote, threadOf, threadMessages, answeredMessage, rowSummary, docEdit, tooSoon, replySubject, forwardSubject, forwardedFiles, forwardedMessage, liveThread, sinceDrafted, readOf, shouldReread, demotionLine, withNotes, editedLabel } from '../src/lib/outbox-view.js';
+import { kindOf, stampIn, wallIn, eventFields, eventArgs, inclusiveEnd, whenLabel, attendeesOf, editsAsEvent, unreadableAccounts, unreadableNote, threadOf, threadMessages, answeredMessage, rowSummary, docEdit, tooSoon, replySubject, forwardSubject, forwardedFiles, carriedFiles, sizeLabel, forwardedMessage, liveThread, sinceDrafted, readOf, shouldReread, demotionLine, withNotes, editedLabel } from '../src/lib/outbox-view.js';
 
 let pass = 0;
 let fail = 0;
@@ -219,6 +219,14 @@ t('attendees accept objects', attendeesOf({ attendees: [{ email: 'a@x.edu' }] })
     t('a staged forward lists each file by number and name, as written', files.length === 2 && files[0].number === 4 && files[0].name === 'Quote.pdf' && files[1].name === '');
     t('a forward with no files is an empty list, not nothing', Array.isArray(forwardedFiles('mail__mail_forward', { attachments: [] })) && forwardedFiles('mail__mail_forward', { attachments: [] }).length === 0);
     t('only a forward has files to list', forwardedFiles('mail__mail_reply', { attachments: [{ number: 1, name: 'x' }] }) === null);
+    {
+      const pin = { path: 'attachments/receipt.pdf', name: 'receipt.pdf', size: 2048, sha256: 'ab'.repeat(32), mime_type: 'application/pdf' };
+      const files = carriedFiles('mail__mail_reply', { attachments: [pin] });
+      t('a staged reply lists each pinned file by name and size', files.length === 1 && files[0].name === 'receipt.pdf' && files[0].size === '2 KB' && files[0].path === 'attachments/receipt.pdf');
+      t('a path that was never pinned is not shown as a reviewed file', carriedFiles('mail__mail_send', { attachments: ['attachments/receipt.pdf'] }) === null && carriedFiles('mail__mail_send', { attachments: [pin, 'x'] }) === null);
+      t('no files is no card, and a forward is not this card', carriedFiles('mail__mail_send', { attachments: [] }) === null && carriedFiles('mail__mail_send', {}) === null && carriedFiles('mail__mail_forward', { attachments: [pin] }) === null);
+      t('sizes read as a person says them', sizeLabel(12) === '12 B' && sizeLabel(1536 * 1024) === '1.5 MB' && sizeLabel(undefined) === '');
+    }
     t('a forward is a mail', kindOf('mail__mail_forward') === 'mail');
     t('an attachments value that is not a list gets no card, so the grid shows it as staged', forwardedFiles('mail__mail_forward', { attachments: 'Quote.pdf' }) === null && forwardedFiles('mail__mail_forward', {}) === null);
     const att = (n, name) => `Attachments (fetch one by its number with mail_attachment_get, or forward it with mail_forward):\n  [${n}] ${name} · application/pdf · 86 KB`;

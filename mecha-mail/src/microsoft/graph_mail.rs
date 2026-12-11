@@ -19,6 +19,7 @@
 
 use serde_json::{json, Value};
 
+use crate::forward::OutFile;
 use crate::http::send_with_retry;
 use crate::types::{
     authentication_results, first_header, Attachment, AttachmentKind, Email, MailError,
@@ -371,6 +372,205 @@ async fn forward_to(
     outcome
 }
 
+/// The further Graph calls a send that carries files is made of, on the same
+/// draft seam as a forward.
+///
+/// Not `sendMail` with the files inline: Graph caps that request at about
+/// 4 MB, and one path is one thing to get right. A draft is made, each file
+/// is put on it (an upload session past [`INLINE_FILE_BYTES`]), and the
+/// draft's file list is read back before it is sent, so what leaves is the
+/// set the owner reviewed. Any failure deletes the draft.
+trait DraftFiles: DraftForward {
+    /// A new draft from a message's JSON; its id.
+    async fn create_draft(&self, message: &Value) -> Result<String, MailError>;
+    async fn create_reply_all(&self, message_id: &str) -> Result<String, MailError>;
+    async fn add_file(&self, draft: &str, file: &OutFile) -> Result<(), MailError>;
+}
+
+/// A file up to this size is attached in one request; a larger one goes
+/// through an upload session (Graph's own threshold is 3 MB).
+/// Counted as sent: base64 makes the request a third larger, and 2.9 MB of
+/// file is 3.9 MB of body, under Graph's 4 MB (review of #992).
+const INLINE_FILE_BYTES: usize = 2_900_000;
+/// An upload session's chunk: a multiple of 320 KiB, under Graph's 4 MB.
+const UPLOAD_CHUNK_BYTES: usize = 10 * 320 * 1024;
+
+/// What a send with files starts from.
+enum Outgoing<'a> {
+    /// A new message, as the JSON `POST /me/messages` takes.
+    New(Value),
+    /// A reply in `message_id`'s conversation; `only` narrows it to one
+    /// recipient, as [`reply_to_only`] does.
+    Reply {
+        message_id: &'a str,
+        reply_all: bool,
+        only: Option<&'a str>,
+    },
+}
+
+/// Why a draft, read back, does not carry exactly `files` by name. Sizes are
+/// not compared: Graph reports an attachment's size with its own overhead.
+fn out_files_refusal(listed: &[Value], files: &[OutFile]) -> Option<String> {
+    let mut have: Vec<&str> = draft_files(listed).into_iter().map(|(_, n)| n).collect();
+    let mut want: Vec<&str> = files.iter().map(|f| f.name.as_str()).collect();
+    have.sort_unstable();
+    want.sort_unstable();
+    (have != want).then(|| format!("the draft carries {have:?}, not {want:?}, so it was not sent"))
+}
+
+/// Send `html` with `files`: make the draft, put the files on it, read the
+/// file list back, send. Any failure after the draft exists deletes it (best
+/// effort: a draft left behind is clutter, never a send).
+async fn send_with_files(
+    ops: &impl DraftFiles,
+    what: Outgoing<'_>,
+    html: &str,
+    files: &[OutFile],
+) -> Result<(), MailError> {
+    let draft = match &what {
+        Outgoing::New(message) => ops.create_draft(message).await?,
+        Outgoing::Reply {
+            message_id,
+            reply_all: true,
+            ..
+        } => ops.create_reply_all(message_id).await?,
+        Outgoing::Reply { message_id, .. } => ops.create_reply(message_id).await?,
+    };
+    let outcome = async {
+        if let Outgoing::Reply { only, .. } = &what {
+            // The reply draft already quotes the message it answers: the
+            // owner's words go on top of that, as a forward's note does.
+            let body = with_note(&ops.draft_body(&draft).await?, html);
+            match only {
+                Some(only) => {
+                    ops.patch_draft(&draft, &only_patch(&body, only)).await?;
+                    let read = ops.draft_recipients(&draft).await?;
+                    if let Some(why) = recipients_refusal(&read, only) {
+                        return Err(MailError::InvalidInput(why));
+                    }
+                }
+                None => {
+                    let patch = json!({"body": {"contentType": "HTML", "content": body}});
+                    ops.patch_draft(&draft, &patch).await?;
+                }
+            }
+        }
+        for file in files {
+            ops.add_file(&draft, file).await?;
+        }
+        let listed = ops.draft_attachments(&draft).await?;
+        if let Some(why) = out_files_refusal(&listed, files) {
+            return Err(MailError::InvalidInput(why));
+        }
+        ops.send_draft(&draft).await
+    }
+    .await;
+    if outcome.is_err() {
+        let _ = ops.delete_draft(&draft).await;
+    }
+    outcome
+}
+
+impl DraftFiles for OutlookProvider {
+    async fn create_draft(&self, message: &Value) -> Result<String, MailError> {
+        let resp = send_with_retry(
+            self.request(reqwest::Method::POST, &format!("{GRAPH}/me/messages"))
+                .json(message),
+        )
+        .await?;
+        if !resp.status().is_success() {
+            return Err(self.ok_or_err(resp).await.unwrap_err());
+        }
+        let draft = resp.json::<Value>().await.map_err(MailError::from)?;
+        draft["id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| MailError::ParseError("creating the draft returned no id".into()))
+    }
+
+    async fn create_reply_all(&self, message_id: &str) -> Result<String, MailError> {
+        let resp = send_with_retry(
+            self.request(
+                reqwest::Method::POST,
+                &format!(
+                    "{GRAPH}/me/messages/{}/createReplyAll",
+                    urlencode(message_id)
+                ),
+            )
+            .json(&json!({})),
+        )
+        .await?;
+        if !resp.status().is_success() {
+            return Err(self.ok_or_err(resp).await.unwrap_err());
+        }
+        let draft = resp.json::<Value>().await.map_err(MailError::from)?;
+        draft["id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| MailError::ParseError("createReplyAll returned no draft id".into()))
+    }
+
+    async fn add_file(&self, draft: &str, file: &OutFile) -> Result<(), MailError> {
+        use base64::Engine as _;
+        let attachments = format!("{GRAPH}/me/messages/{}/attachments", urlencode(draft));
+        if file.bytes.len() <= INLINE_FILE_BYTES {
+            let resp = send_with_retry(self.request(reqwest::Method::POST, &attachments).json(
+                &json!({
+                    "@odata.type": "#microsoft.graph.fileAttachment",
+                    "name": file.name,
+                    "contentType": file.mime_type,
+                    "contentBytes": base64::engine::general_purpose::STANDARD.encode(&file.bytes),
+                }),
+            ))
+            .await?;
+            return self.ok_or_err(resp).await;
+        }
+        let resp = send_with_retry(
+            self.request(
+                reqwest::Method::POST,
+                &format!("{attachments}/createUploadSession"),
+            )
+            .json(&json!({"AttachmentItem": {
+                "attachmentType": "file",
+                "name": file.name,
+                "size": file.bytes.len(),
+                "contentType": file.mime_type,
+            }})),
+        )
+        .await?;
+        if !resp.status().is_success() {
+            return Err(self.ok_or_err(resp).await.unwrap_err());
+        }
+        let session = resp.json::<Value>().await.map_err(MailError::from)?;
+        let url = session["uploadUrl"]
+            .as_str()
+            .filter(|u| u.starts_with("https://"))
+            .ok_or_else(|| MailError::ParseError("the upload session has no URL".into()))?
+            .to_string();
+        let total = file.bytes.len();
+        // The upload URL carries its own authorization; the account's token
+        // is not sent to it.
+        for (i, chunk) in file.bytes.chunks(UPLOAD_CHUNK_BYTES).enumerate() {
+            let start = i * UPLOAD_CHUNK_BYTES;
+            let resp = send_with_retry(
+                self.client
+                    .put(&url)
+                    .header(reqwest::header::CONTENT_LENGTH, chunk.len())
+                    .header(
+                        reqwest::header::CONTENT_RANGE,
+                        format!("bytes {start}-{}/{total}", start + chunk.len() - 1),
+                    )
+                    .body(chunk.to_vec()),
+            )
+            .await?;
+            self.ok_or_err(resp).await?;
+        }
+        Ok(())
+    }
+}
+
 impl DraftForward for OutlookProvider {
     async fn create_forward(&self, message_id: &str) -> Result<String, MailError> {
         let resp = send_with_retry(
@@ -397,7 +597,7 @@ impl DraftForward for OutlookProvider {
 
     async fn draft_attachments(&self, draft: &str) -> Result<Vec<Value>, MailError> {
         let url = format!(
-            "{GRAPH}/me/messages/{}/attachments?$select=id,name,isInline",
+            "{GRAPH}/me/messages/{}/attachments?$select=id,name,isInline,size",
             urlencode(draft)
         );
         message_pages(url, |url| async move { self.get_json(&url).await }).await
@@ -897,6 +1097,53 @@ impl OutlookProvider {
         )
         .await?;
         self.ok_or_err(resp).await
+    }
+
+    /// A new message that carries files ([`send_with_files`]).
+    pub async fn send_email_with_files(
+        &self,
+        to: &str,
+        subject: &str,
+        body: &str,
+        cc: Option<&str>,
+        bcc: Option<&str>,
+        files: &[OutFile],
+    ) -> Result<(), MailError> {
+        let mut message = json!({
+            "subject": subject,
+            "body": {"contentType": "HTML", "content": body},
+            "toRecipients": recipients(to),
+        });
+        if let Some(cc) = cc.filter(|s| !s.is_empty()) {
+            message["ccRecipients"] = json!(recipients(cc));
+        }
+        if let Some(bcc) = bcc.filter(|s| !s.is_empty()) {
+            message["bccRecipients"] = json!(recipients(bcc));
+        }
+        send_with_files(self, Outgoing::New(message), body, files).await
+    }
+
+    /// A reply that carries files, in the message's conversation and
+    /// addressed as [`Self::reply`] would address it ([`send_with_files`]).
+    pub async fn reply_with_files(
+        &self,
+        message_id: &str,
+        body: &str,
+        reply_all: bool,
+        only: Option<&str>,
+        files: &[OutFile],
+    ) -> Result<(), MailError> {
+        if only.is_some() && reply_all {
+            return Err(MailError::InvalidInput(
+                "a reply to one recipient cannot be reply-all".into(),
+            ));
+        }
+        let what = Outgoing::Reply {
+            message_id,
+            reply_all,
+            only,
+        };
+        send_with_files(self, what, body, files).await
     }
 
     /// Forward a message natively, its attachments carried by Graph rather
@@ -3389,8 +3636,9 @@ mod forward_tests {
     }
 
     impl DraftReply for Forwards {
-        async fn create_reply(&self, _: &str) -> Result<String, MailError> {
-            unreachable!("a forward makes no reply draft")
+        async fn create_reply(&self, message_id: &str) -> Result<String, MailError> {
+            self.log(format!("reply {message_id}"));
+            Ok("draft-1".into())
         }
         async fn patch_draft(&self, draft: &str, patch: &Value) -> Result<(), MailError> {
             self.log(format!("patch {draft}"));
@@ -3439,6 +3687,143 @@ mod forward_tests {
 
     fn to() -> Vec<String> {
         vec!["finance@example.edu".to_string()]
+    }
+
+    impl DraftFiles for Forwards {
+        async fn create_draft(&self, message: &Value) -> Result<String, MailError> {
+            self.log(format!(
+                "draft to {}",
+                message["toRecipients"][0]["emailAddress"]["address"]
+            ));
+            Ok("draft-1".into())
+        }
+        async fn create_reply_all(&self, message_id: &str) -> Result<String, MailError> {
+            self.log(format!("reply-all {message_id}"));
+            Ok("draft-1".into())
+        }
+        async fn add_file(&self, _: &str, file: &OutFile) -> Result<(), MailError> {
+            self.log(format!("add {}", file.name));
+            if !self.ignores_deletes {
+                let id = format!("f{}", self.files.lock().unwrap().len());
+                self.files
+                    .lock()
+                    .unwrap()
+                    .push(json!({"id": id, "name": file.name, "isInline": false}));
+            }
+            Ok(())
+        }
+    }
+
+    fn receipt(name: &str) -> OutFile {
+        OutFile {
+            name: name.into(),
+            mime_type: "application/pdf".into(),
+            bytes: b"%PDF".to_vec(),
+        }
+    }
+
+    /// A new message with files: the draft, each file, the list read back,
+    /// then the send — and never a send before the read.
+    #[tokio::test]
+    async fn a_send_with_files_reads_the_draft_back_before_it_leaves() {
+        let f = Forwards::default();
+        let message = json!({"toRecipients": [{"emailAddress": {"address": "ines@example.edu"}}]});
+        let files = [receipt("parking.pdf"), receipt("flight.pdf")];
+        send_with_files(&f, Outgoing::New(message), "<p>hi</p>", &files)
+            .await
+            .unwrap();
+        assert_eq!(
+            f.calls(),
+            vec![
+                "draft to \"ines@example.edu\"",
+                "add parking.pdf",
+                "add flight.pdf",
+                "files draft-1",
+                "send draft-1"
+            ]
+        );
+    }
+
+    /// A file Graph acknowledged and did not keep, or one already on the
+    /// draft that nobody chose, stops the send and deletes the draft.
+    #[tokio::test]
+    async fn a_draft_whose_files_are_not_the_reviewed_set_is_deleted_unsent() {
+        let lost = Forwards {
+            ignores_deletes: true, // this fake's switch for "acknowledges, does nothing"
+            ..Forwards::default()
+        };
+        let message = json!({"toRecipients": []});
+        let err = send_with_files(
+            &lost,
+            Outgoing::New(message.clone()),
+            "",
+            &[receipt("a.pdf")],
+        )
+        .await
+        .unwrap_err();
+        assert!(format!("{err}").contains("so it was not sent"), "{err}");
+        assert_eq!(lost.calls().last().unwrap(), "delete draft-1");
+        assert!(!lost.calls().iter().any(|c| c.starts_with("send")));
+
+        let extra = Forwards::with_files(&[("x", "stowaway.pdf", false)]);
+        let what = Outgoing::Reply {
+            message_id: "m-1",
+            reply_all: false,
+            only: None,
+        };
+        let err = send_with_files(&extra, what, "<p>hi</p>", &[receipt("a.pdf")])
+            .await
+            .unwrap_err();
+        assert!(format!("{err}").contains("stowaway.pdf"), "{err}");
+        assert!(!extra.calls().iter().any(|c| c.starts_with("send")));
+    }
+
+    /// A reply with files keeps the quoted message under the owner's words,
+    /// and a reply narrowed to one recipient is still read back.
+    #[tokio::test]
+    async fn a_reply_with_files_keeps_the_quote_and_its_narrowing() {
+        let f = Forwards::default();
+        let what = Outgoing::Reply {
+            message_id: "m-1",
+            reply_all: true,
+            only: None,
+        };
+        send_with_files(&f, what, "<p>Attached.</p>", &[receipt("a.pdf")])
+            .await
+            .unwrap();
+        assert_eq!(
+            f.calls(),
+            vec![
+                "reply-all m-1",
+                "body draft-1",
+                "patch draft-1",
+                "add a.pdf",
+                "files draft-1",
+                "send draft-1"
+            ]
+        );
+        let body = f.recipients.lock().unwrap()["body"]["content"].clone();
+        assert_eq!(
+            body,
+            "<html><body class=\"x\"><div><p>Attached.</p></div><br><p>original</p></body></html>"
+        );
+        // Narrowed, and Graph kept a Cc: refused before any file is added.
+        let cc = Forwards {
+            keeps_cc: true,
+            ..Forwards::default()
+        };
+        let what = Outgoing::Reply {
+            message_id: "m-1",
+            reply_all: false,
+            only: Some("ines@example.edu"),
+        };
+        assert!(send_with_files(&cc, what, "x", &[receipt("a.pdf")])
+            .await
+            .is_err());
+        assert!(!cc
+            .calls()
+            .iter()
+            .any(|c| c.starts_with("add") || c.starts_with("send")));
     }
 
     #[tokio::test]
