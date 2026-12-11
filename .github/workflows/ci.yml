@@ -3,6 +3,10 @@ name: CI
 on:
   push:
     branches: [main]
+  # No `labeled` trigger, on purpose: every label event would join the
+  # concurrency group below and cancel the run in flight, whatever the
+  # label. `ready.yml` re-runs this workflow when `ready` is added, and
+  # `scope` asks for the labels as they are when it runs.
   pull_request:
   workflow_dispatch:
 
@@ -28,9 +32,16 @@ jobs:
   scope:
     name: scope
     runs-on: ubuntu-latest
+    # Named, like every other workflow's: the label read below must not
+    # ride on the repository's default token scopes.
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
     outputs:
       macos: ${{ steps.diff.outputs.macos }}
       os: ${{ steps.diff.outputs.os }}
+      full: ${{ steps.diff.outputs.full }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -38,6 +49,10 @@ jobs:
       - id: diff
         env:
           EVENT: ${{ github.event_name }}
+          AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
@@ -66,6 +81,34 @@ jobs:
             echo 'os=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"
           fi
           echo "macOS jobs: $macos"
+          # Whether this run takes the slow jobs: the test matrix, the
+          # memory prototype, the sandbox backends, seatbelt and first run,
+          # about 70 minutes with the macOS queue. A pull request takes them
+          # once it carries the `ready` label; until then a push costs the
+          # quick checks only (format, clippy, web, smoke, the small script
+          # tests), so a round of review is not a round of the whole suite.
+          # On 2026-12-11 three pull requests paid the full run on each of
+          # some fifteen review pushes. Pushes to main and manual runs
+          # always take everything. `full-suite`, the last job, is red until the
+          # slow jobs have run and passed, so a quick run cannot read as a pass.
+          #
+          # The labels are asked of the pull request now, not read off the
+          # event: a re-run carries the event it first ran with, and a
+          # re-run is how `ready.yml` starts the full suite. Labels that
+          # cannot be read take everything. So does a bot's pull request:
+          # nobody labels a dependency bump, it gets no review either, and
+          # "does the tree still pass" is all it has to say (#918 was a
+          # grouped bump that stopped the workspace compiling).
+          full=true
+          if [ "$EVENT" = pull_request ] && [ "$AUTHOR_TYPE" != Bot ]; then
+            if labels=$(gh api "repos/$REPO/issues/$PR/labels" --jq '.[].name'); then
+              if ! printf '%s\n' "$labels" | grep -qx ready; then
+                full=false
+              fi
+            fi
+          fi
+          echo "full=$full" >> "$GITHUB_OUTPUT"
+          echo "full suite: $full"
 
   test:
     name: test (${{ matrix.os }}, ${{ matrix.rust }})
@@ -73,8 +116,9 @@ jobs:
     # Not skipped when `scope` itself fails (a lost runner, a checkout
     # error): a skipped job reports as success, so a broken `scope` would
     # otherwise pass every Rust leg with nothing run. With no output, the
-    # `os` list below falls back to both.
-    if: ${{ !cancelled() }}
+    # `os` list below falls back to both. For the same reason `full` is
+    # compared against 'false': no output runs the job.
+    if: ${{ !cancelled() && needs.scope.outputs.full != 'false' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -144,10 +188,27 @@ jobs:
           MECHA_SESSION_KIND: test
         run: cargo test --workspace --locked
 
+  # The memory prototype's suite, in a job of its own. It used to follow the
+  # default suite on the pinned Ubuntu leg, where a different feature set
+  # meant a second full compile in series: that one leg ran 43 minutes
+  # while its neighbour ran 7. Beside it instead, the two compile at once.
+  memory:
+    name: memory prototype
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.full != 'false' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # The toolchain `rust-toolchain.toml` pins, the one a local cargo uses.
+      - name: Install the pinned Rust
+        run: rustup toolchain install && rustc --version
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: memory-prototype
+
       # The default-off prototype has security/lifecycle tests of its own.
       # Execute them on one pinned leg; all-feature clippy only type-checks them.
       - name: Test experimental memory
-        if: matrix.os == 'ubuntu-latest' && matrix.rust == 'pinned'
         run: cargo test --workspace --locked --features memory-prototype
         env:
           MECHA_SESSION_KIND: test
@@ -155,7 +216,6 @@ jobs:
       # The standalone memory harness and independent pilot rubrics are not
       # workspace members, so workspace tests cannot execute either suite.
       - name: Test standalone memory harness
-        if: matrix.os == 'ubuntu-latest' && matrix.rust == 'pinned'
         working-directory: prototypes/memory
         run: cargo test --locked
         env:
@@ -165,44 +225,35 @@ jobs:
           RUSTFLAGS: -D warnings -A dead_code
 
       - name: Build experimental memory CLI
-        if: matrix.os == 'ubuntu-latest' && matrix.rust == 'pinned'
         run: cargo build -p mecha-cli --locked --features memory-prototype
 
       - name: Test encrypted multi-turn chat CLI
-        if: matrix.os == 'ubuntu-latest' && matrix.rust == 'pinned'
         timeout-minutes: 3
         run: python3 prototypes/memory/chat_cli_smoke.py target/debug/mecha "$RUNNER_TEMP/mecha-chat-smoke-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 
       - name: Test selected graph in encrypted chat
-        if: matrix.os == 'ubuntu-latest' && matrix.rust == 'pinned'
         timeout-minutes: 3
         run: python3 prototypes/memory/chat_graph_cli_smoke.py target/debug/mecha "$RUNNER_TEMP/mecha-chat-graph-smoke-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 
       - name: Test authenticated web dynamic goals
-        if: matrix.os == 'ubuntu-latest' && matrix.rust == 'pinned'
         timeout-minutes: 3
         run: python3 prototypes/memory/web_dynamic_smoke.py target/debug/mecha "$RUNNER_TEMP/mecha-web-dynamic-smoke-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 
       - name: Build synthetic encrypted task inspector
-        if: matrix.os == 'ubuntu-latest' && matrix.rust == 'pinned'
         run: cargo build -p mecha-core --locked --features memory-prototype --example memory_task_plan_inspect
 
       - name: Test durable task chat and crash recovery
-        if: matrix.os == 'ubuntu-latest' && matrix.rust == 'pinned'
         timeout-minutes: 3
         run: python3 prototypes/memory/chat_task_cli_smoke.py target/debug/mecha "$RUNNER_TEMP/mecha-task-chat-smoke-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --inspect target/debug/examples/memory_task_plan_inspect
 
       - name: Test authenticated encrypted web chat
-        if: matrix.os == 'ubuntu-latest' && matrix.rust == 'pinned'
         timeout-minutes: 3
         run: python3 prototypes/memory/web_memory_smoke.py target/debug/mecha "$RUNNER_TEMP/mecha-web-memory-smoke-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 
       - name: Build authored support contract binary
-        if: matrix.os == 'ubuntu-latest' && matrix.rust == 'pinned'
         run: cargo build -p mecha-core --locked --features memory-prototype --example memory_support_trial --example memory_atomic_trial
 
       - name: Test memory Python pilots
-        if: matrix.os == 'ubuntu-latest' && matrix.rust == 'pinned'
         run: |
           python3 prototypes/memory/ci_qualification.py --binary target/debug/mecha
           MECHA_SUPPORT_NATIVE_BINARY="$PWD/target/debug/examples/memory_support_trial" MECHA_ATOMIC_NATIVE_BINARY="$PWD/target/debug/examples/memory_atomic_trial" python3 -m unittest discover -s prototypes/memory/tests -p 'test_*.py' -v
@@ -396,6 +447,8 @@ jobs:
   # into a failure — so "confinement works" is measured here, not assumed.
   backends:
     name: sandbox backends
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.full != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -498,7 +551,7 @@ jobs:
     name: seatbelt (macOS)
     needs: scope
     # Skipped only when `scope` said so; a failed `scope` runs it (see `test`).
-    if: ${{ !cancelled() && needs.scope.outputs.macos != 'false' }}
+    if: ${{ !cancelled() && needs.scope.outputs.macos != 'false' && needs.scope.outputs.full != 'false' }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -591,7 +644,7 @@ jobs:
   first-run:
     name: first run (${{ matrix.os }})
     needs: scope
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.scope.outputs.full != 'false' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -838,3 +891,48 @@ jobs:
           done
           mecha charter edit --help > /dev/null
           mecha setup --help | grep -q -- --undecline
+
+  # The honest half of the gate in `scope`: a skipped job reports as
+  # success, so without this a pull request whose tests never ran would
+  # show green. It waits for the slow jobs and reads their results, so it
+  # is red while they are skipped and green only when each one passed; a
+  # job skipped for any reason but the one named here counts as not run.
+  # macOS's `seatbelt` may be skipped only when `scope` left macOS out (a
+  # documentation-only pull request).
+  full-suite:
+    name: full suite (label `ready` to run)
+    # The list is every job gated on `full`, and
+    # `mecha-core/tests/ci_gate.rs` holds the two sets equal.
+    needs: [scope, test, memory, backends, seatbelt, first-run]
+    # Runs when a needed job failed or was skipped, and not on a run that
+    # was cancelled, which nobody reads.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          FULL: ${{ needs.scope.outputs.full }}
+          MACOS: ${{ needs.scope.outputs.macos }}
+          TEST: ${{ needs.test.result }}
+          MEMORY: ${{ needs.memory.result }}
+          BACKENDS: ${{ needs.backends.result }}
+          SEATBELT: ${{ needs.seatbelt.result }}
+          FIRST_RUN: ${{ needs.first-run.result }}
+        run: |
+          if [ "$FULL" = false ]; then
+            echo "::error::The test matrix, memory prototype, sandbox backends, seatbelt and first-run jobs were skipped. Add the 'ready' label to run them before merging."
+            exit 1
+          fi
+          bad=
+          for pair in "test=$TEST" "memory prototype=$MEMORY" \
+            "sandbox backends=$BACKENDS" "first run=$FIRST_RUN"; do
+            [ "${pair#*=}" = success ] || bad="$bad ${pair%%=*} (${pair#*=});"
+          done
+          if [ "$SEATBELT" != success ] && \
+            ! { [ "$SEATBELT" = skipped ] && [ "$MACOS" = false ]; }; then
+            bad="$bad seatbelt ($SEATBELT);"
+          fi
+          if [ -n "$bad" ]; then
+            echo "::error::The full suite did not pass:$bad"
+            exit 1
+          fi
+          echo "Every slow job ran and passed."
