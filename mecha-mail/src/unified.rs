@@ -1408,6 +1408,82 @@ fn merge<T>(
     (ok, failed, all_failed)
 }
 
+/// A timed event's stamp as one UTC instant to the second, and an all-day
+/// event's as its bare date. Graph pads to seven fractional digits and sends
+/// an all-day event as midnight UTC (`finish_events` has the incident); a
+/// page parsing either by hand is how a Monday retreat becomes Sunday
+/// evening. A stamp that will not parse is passed through as it came, so the
+/// page can say it could not place the event, which dropping it would hide.
+fn window_stamp(raw: &str, all_day: bool) -> String {
+    let raw = raw.trim();
+    if all_day {
+        return raw.get(..10).unwrap_or(raw).to_string();
+    }
+    match chrono::DateTime::parse_from_rfc3339(raw) {
+        Ok(d) => d
+            .with_timezone(&chrono::Utc)
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        Err(_) => raw.to_string(),
+    }
+}
+
+/// One event as `calendar_window` hands it over: the provider's fields with
+/// the two stamps normalised. An all-day event's `end_time` stays the
+/// provider's exclusive end (the day after the last day), on both providers.
+fn window_event(mut e: Value) -> Value {
+    let all_day = e["is_all_day"].as_bool().unwrap_or(false);
+    for key in ["start_time", "end_time"] {
+        if let Some(raw) = e[key].as_str() {
+            e[key] = json!(window_stamp(raw, all_day));
+        }
+    }
+    e
+}
+
+/// One calendar's entry: its `calendar_list` fields, `can_edit` answered for
+/// both providers (Google states an `access_role`, Graph a `can_edit`), and
+/// either its `events` or the `error` that kept them from being read —
+/// never both, and never an empty `events` standing in for a failure.
+fn window_calendar(cal: &Value, events: Result<Vec<Value>, String>) -> Value {
+    let can_edit = cal["can_edit"]
+        .as_bool()
+        .unwrap_or_else(|| matches!(cal["access_role"].as_str(), Some("owner" | "writer")));
+    let mut out = json!({
+        "id": cal["id"],
+        "name": cal["name"],
+        "is_primary": cal["is_primary"].as_bool().unwrap_or(false),
+        "can_edit": can_edit,
+    });
+    match events {
+        Ok(events) => {
+            let mut events: Vec<Value> = events.into_iter().map(window_event).collect();
+            events.sort_by_key(|e| date_key(e["start_time"].as_str().unwrap_or_default()));
+            out["events"] = json!(events);
+        }
+        Err(e) => out["error"] = json!(e),
+    }
+    out
+}
+
+/// `calendar_window`'s rows, in the order asked. Every account failing is a
+/// failure; one failing is a row with an `error`, as `calendar_rows` has it.
+fn window_rows(results: Vec<(String, Result<Vec<Value>, String>)>) -> Result<Vec<Value>, String> {
+    if !results.is_empty() && results.iter().all(|(_, r)| r.is_err()) {
+        return Err(results
+            .into_iter()
+            .filter_map(|(name, r)| r.err().map(|e| format!("account `{name}`: {e}")))
+            .collect::<Vec<_>>()
+            .join("\n"));
+    }
+    Ok(results
+        .into_iter()
+        .map(|(name, r)| match r {
+            Ok(cals) => json!({"account": name, "calendars": cals}),
+            Err(e) => json!({"account": name, "calendars": [], "error": e}),
+        })
+        .collect())
+}
+
 /// `calendar_list`'s rows: one per account, in the order asked. **An account
 /// that could not be read is a row with an `error`, not a note after the
 /// JSON** — a note is prose a program reading the rows drops, and then an
@@ -1583,6 +1659,42 @@ impl MailTools {
         }
         let intervals = crate::freebusy::merge(ok.into_iter().flat_map(|(_, _, iv)| iv).collect());
         Ok((intervals, failures))
+    }
+
+    /// Every account's calendars with their events in a window, as data for
+    /// a page: one row per account, one entry per calendar, each event with
+    /// the stamps the provider gave (`window_event`). The model's
+    /// `calendar_list_events` renders times as prose in the mailbox zone and
+    /// reads one calendar; a grid needs instants and every calendar, so this
+    /// is a second reader over the same `events_one`, never a parse of that
+    /// tool's text.
+    ///
+    /// **Unreadable is said at the level it happened.** An account whose
+    /// calendars could not be listed is a row with an `error` and no
+    /// calendars; a calendar whose events could not be read keeps its row and
+    /// carries its own `error` with no `events` key, so neither can be drawn
+    /// as an empty week. `Err` only when every account failed.
+    pub async fn calendar_window(
+        &self,
+        time_min: &str,
+        time_max: &str,
+    ) -> Result<Vec<Value>, String> {
+        let picked = self.pick(None, Mode::Read)?;
+        let rows = futures::future::join_all(picked.iter().map(|a| async move {
+            let cals = match calendars_one(a).await {
+                Ok(c) => c.as_array().cloned().unwrap_or_default(),
+                Err(e) => return (a.name.clone(), Err(e.to_string())),
+            };
+            let cals = futures::future::join_all(cals.into_iter().map(|c| async move {
+                let id = c["id"].as_str().unwrap_or("primary").to_string();
+                let events = events_one(a, &id, time_min, time_max).await;
+                window_calendar(&c, events.map_err(|e| e.to_string()))
+            }))
+            .await;
+            (a.name.clone(), Ok(cals))
+        }))
+        .await;
+        window_rows(rows)
     }
 
     /// The account a create with this argument lands on, by name — the same
@@ -2907,6 +3019,84 @@ mod tests {
     /// after the JSON, which a reader of the rows drops, so the outbox's
     /// calendar picker showed "no calendars" for an account it could not
     /// read. The failure is a row now; all of them failing is still a failure.
+    #[test]
+    fn a_window_stamp_is_one_instant_or_one_day() {
+        // Graph's seven fractional digits, and an offset, both land on UTC.
+        assert_eq!(
+            window_stamp("2026-08-10T14:00:00.0000000Z", false),
+            "2026-08-10T14:00:00Z"
+        );
+        assert_eq!(
+            window_stamp("2026-08-10T10:00:00-04:00", false),
+            "2026-08-10T14:00:00Z"
+        );
+        // Graph's all-day midnight stays the day it names: no zone moves it.
+        assert_eq!(
+            window_stamp("2026-08-10T00:00:00.0000000Z", true),
+            "2026-08-10"
+        );
+        assert_eq!(window_stamp("2026-08-10", true), "2026-08-10");
+        // Unparseable is handed over, not dropped and not guessed.
+        assert_eq!(window_stamp("next tuesday", false), "next tuesday");
+    }
+
+    #[test]
+    fn an_unreadable_calendar_carries_an_error_and_no_events() {
+        let cal = serde_json::json!({"id": "c1", "name": "Team", "is_primary": false, "access_role": "reader"});
+        let failed = window_calendar(&cal, Err("403".into()));
+        assert_eq!(failed["error"], "403");
+        assert!(
+            failed.get("events").is_none(),
+            "a failure is not an empty week"
+        );
+        assert_eq!(failed["can_edit"], false);
+
+        // Read, and empty: the key is there and the error is not.
+        let empty = window_calendar(&cal, Ok(vec![]));
+        assert_eq!(empty["events"], serde_json::json!([]));
+        assert!(empty.get("error").is_none());
+
+        // Graph states `can_edit`; Google's writer role answers the same.
+        let graph =
+            serde_json::json!({"id": "c2", "name": "Mine", "is_primary": true, "can_edit": true});
+        assert_eq!(window_calendar(&graph, Ok(vec![]))["can_edit"], true);
+        let writer = serde_json::json!({"id": "c3", "name": "Shared", "access_role": "writer"});
+        assert_eq!(window_calendar(&writer, Ok(vec![]))["can_edit"], true);
+    }
+
+    #[test]
+    fn a_window_calendar_orders_events_and_normalises_their_stamps() {
+        let cal =
+            serde_json::json!({"id": "c1", "name": "Mine", "is_primary": true, "can_edit": true});
+        let events = vec![
+            serde_json::json!({"event_id": "b", "start_time": "2026-08-11T09:00:00-04:00", "end_time": "2026-08-11T10:00:00-04:00", "is_all_day": false}),
+            serde_json::json!({"event_id": "a", "start_time": "2026-08-10T00:00:00.0000000Z", "end_time": "2026-08-11T00:00:00.0000000Z", "is_all_day": true}),
+        ];
+        let out = window_calendar(&cal, Ok(events));
+        assert_eq!(out["events"][0]["event_id"], "a");
+        assert_eq!(out["events"][0]["start_time"], "2026-08-10");
+        assert_eq!(out["events"][0]["end_time"], "2026-08-11");
+        assert_eq!(out["events"][1]["start_time"], "2026-08-11T13:00:00Z");
+    }
+
+    #[test]
+    fn window_rows_keep_a_failed_account_and_fail_only_when_all_do() {
+        let rows = window_rows(vec![
+            ("work".into(), Ok(vec![serde_json::json!({"id": "c"})])),
+            ("home".into(), Err("token revoked".into())),
+        ])
+        .unwrap();
+        assert_eq!(rows[0]["calendars"][0]["id"], "c");
+        assert_eq!(rows[1]["account"], "home");
+        assert_eq!(rows[1]["error"], "token revoked");
+        assert_eq!(rows[1]["calendars"], serde_json::json!([]));
+
+        let all = window_rows(vec![("home".into(), Err("down".into()))]).unwrap_err();
+        assert!(all.contains("account `home`: down"), "{all}");
+        // No accounts is no rows, not a failure.
+        assert_eq!(window_rows(vec![]).unwrap(), Vec::<Value>::new());
+    }
+
     #[test]
     fn an_unreadable_account_is_a_row_with_an_error_not_a_missing_one() {
         use crate::types::MailError;

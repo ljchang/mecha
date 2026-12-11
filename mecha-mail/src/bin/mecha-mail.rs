@@ -140,6 +140,20 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Every account's calendars with their events in a window, as data.
+    /// What the web app's calendar page reads: deterministic, no model, and
+    /// unlike `freebusy` a partial answer is an answer — an account or a
+    /// calendar that could not be read is in the output with its `error`,
+    /// because a page can show "could not read" where a slot pipeline could
+    /// only publish wrong free time. Always JSON.
+    Events {
+        /// Window start, RFC 3339.
+        #[arg(long)]
+        from: String,
+        /// Window end, RFC 3339.
+        #[arg(long)]
+        to: String,
+    },
     /// Turn drained booking records into calendar events. The inbound
     /// sibling of `freebusy`: deterministic, no model, run by the drain
     /// timer. Idempotent against `~/.mecha/mail/bookings.jsonl` — a record
@@ -295,6 +309,7 @@ async fn run(cli: Cli) -> Result<()> {
             account,
             json,
         }) => freebusy(days, from, to, account, json).await,
+        Some(Command::Events { from, to }) => events(&from, &to).await,
         Some(Command::Bookings {
             requests,
             account,
@@ -949,6 +964,32 @@ async fn remind_due(
         )?;
         println!("⏰ #{} {action} → {to}", booking.seq);
     }
+    Ok(())
+}
+
+/// `mecha-mail events`: the window's rows on stdout. Both bounds must be
+/// instants: a bare date would get each provider's own reading of it, and
+/// the two differ. Which zone a day is drawn in is the caller's to say; the
+/// stamps here are UTC instants and bare dates (`window_stamp`).
+async fn events(from: &str, to: &str) -> Result<()> {
+    for (name, stamp) in [("--from", from), ("--to", to)] {
+        if chrono::DateTime::parse_from_rfc3339(stamp).is_err() {
+            bail!("{name} must be RFC 3339 (2026-08-10T00:00:00Z), got `{stamp}`");
+        }
+    }
+    let tools = MailTools::load()?;
+    let accounts = tools
+        .calendar_window(from, to)
+        .await
+        .map_err(|e| anyhow::anyhow!(e))?;
+    println!(
+        "{}",
+        serde_json::json!({
+            "time_min": from,
+            "time_max": to,
+            "accounts": accounts,
+        })
+    );
     Ok(())
 }
 

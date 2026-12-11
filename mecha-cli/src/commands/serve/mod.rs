@@ -41,6 +41,7 @@ use mecha_core::config::Config;
 mod archive;
 mod background;
 mod board;
+mod calendar;
 mod chat;
 mod detach;
 mod factory;
@@ -1133,6 +1134,11 @@ fn api() -> gate::Owned {
             "/api/mail/calendars",
             Owner::Of(Feature::Mail),
             get(mail::calendars),
+        )
+        .at(
+            "/api/calendar/events",
+            Owner::Of(Feature::Mail),
+            get(calendar::events),
         )
         .at(
             "/api/mail/compose",
@@ -2553,6 +2559,7 @@ mod tests {
             ("/api/jobs/stop", Owner::Core),
             ("/api/jobs/delete", Owner::Core),
             ("/api/features", Owner::Core),
+            ("/api/calendar/events", Owner::Of(Feature::Mail)),
         ] {
             assert_eq!(owners.0.get(path), Some(&owner), "{path}");
         }
@@ -2996,6 +3003,7 @@ mod tests {
             "/api/mail",
             "/api/mail/read?thread=t&account=a",
             "/api/mail/calendars",
+            "/api/calendar/events?month=2026-12",
         ] {
             let response = test_router()
                 .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
@@ -3752,6 +3760,126 @@ mod tests {
             good,
             "a refused save must leave the old charter byte-for-byte intact"
         );
+    }
+
+    /// The calendar page's read, end to end through the router over a
+    /// stand-in `mecha-mail`: the second ask is the cache's, a refresh reads
+    /// again, and a refresh that fails answers with what was last read and
+    /// says why — never an empty month, and never a 502 while there is
+    /// something to show.
+    #[tokio::test]
+    async fn a_calendar_month_is_cached_refreshed_and_kept_past_a_failed_read() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = crate::testenv::HomeGuard::new("serve-calendar");
+        struct Unpin;
+        impl Drop for Unpin {
+            fn drop(&mut self) {
+                *super::factory::TEST_BIN_DIR.lock().unwrap() = None;
+                super::calendar::forget_all();
+            }
+        }
+        let _unpin = Unpin;
+        super::calendar::forget_all();
+
+        let bin = home.dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let calls = home.dir.join("calls");
+        let fail = home.dir.join("fail");
+        let path = bin.join("mecha-mail");
+        std::fs::write(
+            &path,
+            format!(
+                "#!/bin/sh\necho \"$@\" >> {calls}\n\
+                 if [ -e {fail} ]; then echo 'Error: the provider is down' >&2; exit 1; fi\n\
+                 echo '{{\"accounts\":[{{\"account\":\"work\",\"calendars\":[{{\"id\":\"c\",\"name\":\"Work\",\"is_primary\":true,\"can_edit\":true,\"events\":[{{\"event_id\":\"e1\"}}]}}]}}]}}'\n",
+                calls = calls.display(),
+                fail = fail.display(),
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        *super::factory::TEST_BIN_DIR.lock().unwrap() = Some(bin.clone());
+
+        let get = |query: &'static str| async move {
+            let res = test_router()
+                .oneshot(
+                    Request::builder()
+                        .uri(format!("/api/calendar/events?{query}"))
+                        .header("Tailscale-User-Login", "owner@example.com")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = res.status();
+            let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+                .await
+                .unwrap();
+            (status, String::from_utf8_lossy(&bytes).into_owned())
+        };
+        let json = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+        let asked = || {
+            std::fs::read_to_string(&calls)
+                .map(|s| s.lines().count())
+                .unwrap_or(0)
+        };
+
+        // The first ask reads live, in the home's zone (none set: UTC), over
+        // the month padded a week each side.
+        let (status, text) = get("month=2031-05").await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        let first = json(&text);
+        assert_eq!(first["zone"], "UTC");
+        assert_eq!(first["time_min"], "2031-04-24T00:00:00Z");
+        assert_eq!(first["time_max"], "2031-06-08T00:00:00Z");
+        assert_eq!(
+            first["accounts"][0]["calendars"][0]["events"][0]["event_id"],
+            "e1"
+        );
+        assert_eq!(asked(), 1);
+        assert_eq!(
+            std::fs::read_to_string(&calls).unwrap().trim(),
+            "events --from 2031-04-24T00:00:00Z --to 2031-06-08T00:00:00Z"
+        );
+
+        // The second is the cache's: same read, no child.
+        let (_, text) = get("month=2031-05").await;
+        assert_eq!(json(&text)["read_at"], first["read_at"]);
+        assert_eq!(asked(), 1);
+
+        // A refresh right behind a read is answered by that read…
+        get("month=2031-05&refresh=1").await;
+        assert_eq!(asked(), 1);
+        // …and one a minute on reads again.
+        super::calendar::age_all(60);
+        let (status, _) = get("month=2031-05&refresh=1").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(asked(), 2);
+
+        // The provider goes down. The refresh says so and keeps the month.
+        std::fs::write(&fail, "").unwrap();
+        super::calendar::age_all(60);
+        let (status, text) = get("month=2031-05&refresh=1").await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        let kept = json(&text);
+        assert_eq!(kept["refresh_error"], "the provider is down");
+        assert_eq!(
+            kept["accounts"][0]["calendars"][0]["events"][0]["event_id"],
+            "e1"
+        );
+        assert_eq!(asked(), 3);
+
+        // A month never read has nothing to keep: that is a 502, with the
+        // child's own words.
+        let (status, text) = get("month=2031-06").await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
+        assert!(text.contains("the provider is down"), "{text}");
+
+        // And a month not written as one is refused before any child runs.
+        let before = asked();
+        let (status, _) = get("month=2031-6").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(asked(), before);
     }
 
     /// The Factory page's hours save, end to end through the router, over a
