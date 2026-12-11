@@ -7482,7 +7482,8 @@ refusal. The specification and the survey behind it are
   once made turning the knob off silently disable the `timeout 5 rm -rf` rule.
   **The floor is for a command nothing else bounds**: a tool that says its
   commands are confined (`Tool::confines_commands` — `shell` behind bwrap or
-  docker with no network and no `writable` mount; a `readable` one keeps it) is
+  docker with no network, no `writable` mount and no write grant on the call;
+  a `readable` mount or a read grant keeps it) is
   judged by `ExecPolicy::decide_for` without it, word lookups untouched. On
   2026-12-11 a chat set to `allow` asked about every `python3 -c` a bwrap-
   confined run wrote, where the code could reach the chat's folder and nothing

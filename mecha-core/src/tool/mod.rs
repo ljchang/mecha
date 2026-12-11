@@ -526,8 +526,11 @@ pub trait Tool: Send + Sync {
     /// for a command nothing else bounds, and is not applied to one this
     /// says is bounded ([`crate::policy::ExecPolicy::decide_for`]). `false`
     /// unless the tool can vouch for it: a wrapper that does not pass this
-    /// through keeps the floor, which is the safe side.
-    fn confines_commands(&self) -> bool {
+    /// through keeps the floor, which is the safe side. Asked with the
+    /// run's context, because what a call may reach is decided per call:
+    /// the owner's grants are mounted then, and a write grant is a place
+    /// outside the workspace the command can change.
+    fn confines_commands(&self, _ctx: &ToolCtx) -> bool {
         false
     }
 

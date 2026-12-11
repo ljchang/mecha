@@ -8486,7 +8486,7 @@ impl Agent {
         // A tool that confines what it runs is not asked about for running
         // code from its arguments (`ExecPolicy::decide_for`): its sandbox
         // bounds that, where words cannot.
-        let confined = tool.confines_commands();
+        let confined = tool.confines_commands(&cx.tools);
         let ruling = match (
             cx.policy.decide_for(name, input, confined),
             cx.policy.decide_for(name, shown, confined),
@@ -24401,7 +24401,7 @@ match = ["cargo publish"]
             fn input_schema(&self) -> Value {
                 json!({"type": "object"})
             }
-            fn confines_commands(&self) -> bool {
+            fn confines_commands(&self, _ctx: &ToolCtx) -> bool {
                 self.confined
             }
             async fn call(&self, input: Value, _ctx: &ToolCtx) -> Result<ToolOutput> {

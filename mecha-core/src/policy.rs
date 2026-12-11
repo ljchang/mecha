@@ -359,7 +359,8 @@ impl ExecPolicy {
                                 anyhow::bail!(
                                     "{name}: `match` example {ex:?} would be asked about at run \
                                      time, not allowed — {:?} runs its arguments and \
-                                     `strict_inline_eval` never allows that; pick an example \
+                                     `strict_inline_eval` asks about that wherever the \
+                                     command is not confined; pick an example \
                                      the rule really allows",
                                     seg.join(" ")
                                 );
