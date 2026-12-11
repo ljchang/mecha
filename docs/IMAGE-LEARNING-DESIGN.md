@@ -612,9 +612,10 @@ Each step is useful on its own, and each has a gate before the next.
     before the deciding run: no worse than harrier), 543 generated pictures
     with their scene records, and a fidelity gate comparing the served GGUF
     with the reference implementation. EmbeddingGemma 2 passed: level with
-    harrier on text, the best of the field on pictures, under half
-    harrier's GPU memory. WeMM-Omni-5B was clearly better on text at about
-    7–8× the embedding time and 3× the memory. Qwen3-VL-Embedding-2B and
+    harrier on text, the best of the field on pictures, in about half
+    harrier's GPU memory as served (part of that gap is harrier's longer
+    context). WeMM-Omni-5B was clearly better on text at about
+    7–8× EmbeddingGemma 2's embedding time (5× harrier's) and 3× its memory. Qwen3-VL-Embedding-2B and
     WeMM-Omni-0.9B failed the text rule; jina-embeddings-v5-omni (CC BY-NC)
     was not taken forward. The reference-fidelity gate is the one this
     section asked for, because Jina had reported llama.cpp's vision encoder
