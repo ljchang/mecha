@@ -299,14 +299,24 @@ fn checked_vectors(body: &[u8], count: usize, profile: &EncodingProfile) -> Resu
         .collect()
 }
 
+#[derive(Debug, Clone, Copy)]
+struct Served {
+    prompt: crate::embedder::Prompt,
+    width: Option<usize>,
+}
+
 /// A client for one embeddings server.
 #[derive(Debug, Clone)]
 pub struct Embedder {
     url: String,
     http: reqwest::Client,
     /// How the served model wants its inputs worded, asked of the server
-    /// once (`served_prompt`) and kept for this client's life.
-    served: std::sync::Arc<tokio::sync::OnceCell<crate::embedder::Prompt>>,
+    /// (`served_prompt`), and the width its vectors came back at. Kept
+    /// until a reply comes back at another width: every catalog model has
+    /// its own, so that is a switch (`mecha embedder use`), and a resident
+    /// `mecha serve` asks again rather than word the new model's inputs the
+    /// old one's way (review of #987).
+    served: std::sync::Arc<std::sync::Mutex<Option<Served>>>,
 }
 
 impl Embedder {
@@ -345,47 +355,75 @@ impl Embedder {
     /// of the wrong model's wording and nothing reports it. Kept only once
     /// known, so a server that was down is asked again.
     pub async fn served_prompt(&self) -> Result<crate::embedder::Prompt> {
-        self.served
-            .get_or_try_init(|| async {
-                let resp = self
-                    .http
-                    .get(format!("{}/v1/models", self.url))
-                    .send()
-                    .await
-                    .with_context(|| {
-                        format!("the embeddings server at {} did not answer", self.url)
-                    })?;
-                if !resp.status().is_success() {
-                    bail!(
-                        "the embeddings server at {} would not say what it serves ({})",
-                        self.url,
-                        resp.status()
-                    );
-                }
-                let body: serde_json::Value = resp
-                    .json()
-                    .await
-                    .context("the embeddings server's model list")?;
-                let alias = body["data"][0]["id"]
-                    .as_str()
-                    .or_else(|| body["models"][0]["name"].as_str())
-                    .ok_or_else(|| {
-                        anyhow!("the embeddings server at {} named no model", self.url)
-                    })?;
-                Ok(match crate::embedder::by_alias(alias) {
-                    Some(e) => e.prompt,
-                    None => {
-                        tracing::warn!(
-                            alias,
-                            "the embeddings server serves a model outside mecha's catalog; \
+        if let Some(known) = *self.served.lock().unwrap() {
+            return Ok(known.prompt);
+        }
+        let prompt = async {
+            let resp = self
+                .http
+                .get(format!("{}/v1/models", self.url))
+                .send()
+                .await
+                .with_context(|| format!("the embeddings server at {} did not answer", self.url))?;
+            if !resp.status().is_success() {
+                bail!(
+                    "the embeddings server at {} would not say what it serves ({})",
+                    self.url,
+                    resp.status()
+                );
+            }
+            let body: serde_json::Value = resp
+                .json()
+                .await
+                .context("the embeddings server's model list")?;
+            let alias = body["data"][0]["id"]
+                .as_str()
+                .or_else(|| body["models"][0]["name"].as_str())
+                .ok_or_else(|| anyhow!("the embeddings server at {} named no model", self.url))?;
+            Ok(match crate::embedder::by_alias(alias) {
+                Some(e) => e.prompt,
+                None => {
+                    tracing::warn!(
+                        alias,
+                        "the embeddings server serves a model outside mecha's catalog; \
                              wording its inputs the Qwen3/harrier way"
-                        );
-                        crate::embedder::Prompt::Instruct
-                    }
-                })
+                    );
+                    crate::embedder::Prompt::Instruct
+                }
             })
-            .await
-            .copied()
+        }
+        .await?;
+        let mut slot = self.served.lock().unwrap();
+        Ok(slot
+            .get_or_insert(Served {
+                prompt,
+                width: None,
+            })
+            .prompt)
+    }
+
+    /// Note the width a reply came back at. `false` when it differs from
+    /// the last one: the server has been switched, so what it serves is
+    /// forgotten and asked again, and the reply is not used (its inputs
+    /// were worded for the old model).
+    fn same_model(&self, width: usize) -> bool {
+        let mut slot = self.served.lock().unwrap();
+        match slot.as_mut() {
+            Some(s) if s.width.is_some_and(|w| w != width) => {
+                tracing::info!(
+                    was = s.width,
+                    now = width,
+                    "the embeddings server answers at another width; asking what it serves"
+                );
+                *slot = None;
+                false
+            }
+            Some(s) => {
+                s.width = Some(width);
+                true
+            }
+            None => true,
+        }
     }
 
     /// Strict, mixed query/passage embeddings for invocation-local retrieval.
@@ -499,6 +537,18 @@ impl Embedder {
         if texts.is_empty() {
             return Ok(Vec::new());
         }
+        let v = self.worded(texts, task).await?;
+        let width = v.first().map_or(0, Vec::len);
+        if self.same_model(width) {
+            return Ok(v);
+        }
+        // Switched under us: once more, in the wording the new model wants.
+        let v = self.worded(texts, task).await?;
+        self.same_model(v.first().map_or(0, Vec::len));
+        Ok(v)
+    }
+
+    async fn worded(&self, texts: &[String], task: Task) -> Result<Vec<Vec<f32>>> {
         let prompt = self.served_prompt().await?;
         let input: Vec<String> = texts
             .iter()
@@ -627,7 +677,23 @@ mod tests {
     async fn mock_server(
         alias: &'static str,
     ) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>>) {
+        let (port, seen, _) = switchable_server(alias).await;
+        (port, seen)
+    }
+
+    /// A mock whose served model can be switched mid-life; a catalog
+    /// model answers at its own width, anything else at two.
+    #[allow(clippy::type_complexity)]
+    async fn switchable_server(
+        alias: &'static str,
+    ) -> (
+        u16,
+        std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>>,
+        std::sync::Arc<std::sync::Mutex<&'static str>>,
+    ) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let serving = std::sync::Arc::new(std::sync::Mutex::new(alias));
+        let now = std::sync::Arc::clone(&serving);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Vec<String>>::new()));
@@ -638,6 +704,7 @@ mod tests {
                     return;
                 };
                 let log = std::sync::Arc::clone(&log);
+                let alias = *now.lock().unwrap();
                 tokio::spawn(async move {
                     let mut buf = Vec::new();
                     let mut chunk = [0u8; 8192];
@@ -680,10 +747,14 @@ mod tests {
                             serde_json::json!({"error": {"message": "input (9292 tokens) exceeds the context size"}}),
                         )
                     } else {
-                        (
-                            "200 OK",
-                            serde_json::json!({"data": input.iter().enumerate().map(|(i, _)| serde_json::json!({"embedding": [i as f32 + 1.0, 0.5]})).collect::<Vec<_>>()}),
-                        )
+                        ("200 OK", {
+                            let width = crate::embedder::by_alias(alias).map_or(2, |e| e.dims);
+                            serde_json::json!({"data": input.iter().enumerate().map(|(i, _)| {
+                                    let mut v = vec![0.5f32; width];
+                                    v[0] = i as f32 + 1.0;
+                                    serde_json::json!({"embedding": v})
+                                }).collect::<Vec<_>>()})
+                        })
                     };
                     let reply = reply.to_string();
                     let _ = sock
@@ -692,7 +763,29 @@ mod tests {
                 });
             }
         });
-        (port, seen)
+        (port, seen, serving)
+    }
+
+    /// A switch under a resident client: the reply at the new width is
+    /// not used, the client asks what is served, and the input goes again
+    /// in the new model's wording (review of #987).
+    #[tokio::test]
+    async fn a_switch_under_a_resident_client_is_noticed() {
+        let (port, seen, serving) = switchable_server("harrier-oss-v1-0.6b").await;
+        let e = Embedder::new(&format!("http://127.0.0.1:{port}")).unwrap();
+        let v = e.query("q").await.unwrap();
+        assert_eq!(v.len(), 1024);
+        *serving.lock().unwrap() = "embeddinggemma-2";
+        let v = e.query("q").await.unwrap();
+        assert_eq!(v.len(), 768);
+        let seen = seen.lock().unwrap().clone();
+        assert!(
+            seen[1][0].starts_with("Instruct: "),
+            "the stale wording, refused"
+        );
+        assert_eq!(seen[2], ["task: search result | query: q"], "{seen:?}");
+        // And it stays known: the next request is one request.
+        e.query("r").await.unwrap();
     }
 
     #[tokio::test]
@@ -763,7 +856,7 @@ mod tests {
         };
         let e = Embedder::new(&format!("http://127.0.0.1:{port}")).unwrap();
         assert!(e.embed(&["x".to_string()], Task::Passage).await.is_err());
-        assert!(e.served.get().is_none(), "a failure is not kept");
+        assert!(e.served.lock().unwrap().is_none(), "a failure is not kept");
     }
 }
 

@@ -900,6 +900,23 @@ pub(super) fn mcp_entries(features: &[Feature]) -> Result<()> {
                 lines.join(", ")
             );
         }
+        if !done.env_differs.is_empty() {
+            let lines: Vec<String> = done
+                .env_differs
+                .iter()
+                .map(|(k, set, served)| {
+                    format!("{k} is \"{set}\", the server answers \"{served}\"")
+                })
+                .collect();
+            println!(
+                "  the [[mcp]] entry for {} tells the graph another embedder than this machine \
+                 serves ({}), so its searches are refused; `mecha embedder list` names both, and \
+                 `mecha embedder use <id>` points the server, the entry and the graph's store at \
+                 one model",
+                wiring.name,
+                lines.join("; ")
+            );
+        }
         if done.untrusted_missing && done.runs_other.is_none() {
             println!(
                 "  the [[mcp]] entry for {} is left as it is — it needs \

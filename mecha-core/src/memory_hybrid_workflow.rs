@@ -217,6 +217,7 @@ struct ProfileReport {
     normalization: String,
     query_instruction: String,
     query_template: String,
+    passage_template: String,
     preprocessing_version: String,
     representation_version: String,
 }
@@ -507,6 +508,7 @@ where
             normalization: profile.normalization().into(),
             query_instruction: profile.query_instruction().into(),
             query_template: profile.query_template().into(),
+            passage_template: profile.passage_template().into(),
             preprocessing_version: profile.preprocessing_version().into(),
             representation_version: profile.representation_version().into(),
         },

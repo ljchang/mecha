@@ -203,7 +203,7 @@ pub const EMBEDDINGGEMMA_2: Entry = Entry {
         measured: "rate-matched to harrier's cut-offs on the owner's own stores, 2026-12-11: \
                    recall 300 turns x 2,057 passages, persona memory 601 turns x 437 records",
     }),
-    gpu_mib: 1_638,
+    gpu_mib: 1_652,
     gpu_mib_pictures: Some(2_723),
     licence: "Apache-2.0",
     summary: "the default: text and pictures, fastest and smallest",
@@ -318,6 +318,9 @@ pub fn read_choice(mecha_home: &Path) -> Result<Option<Choice>> {
     };
     let field = |k: &str| {
         text.lines()
+            // The last line wins, as the launcher's `while read` reads it,
+            // so `embedder list` names what :8081 serves.
+            .rev()
             .find_map(|l| l.strip_prefix(k).and_then(|v| v.strip_prefix('=')))
             .map(str::to_string)
     };
@@ -571,6 +574,20 @@ pub async fn switch(
             crate::fetch::fetch_hub_file(hub, e.repo, e.revision, f, &mut |_| {}).await?;
         }
     }
+    // Both files the switch edits must parse before anything changes: one
+    // that fails after the record is written would leave :8081 serving the
+    // new model with the graph told the old one (review of #987).
+    for path in [mecha_config, graph_config] {
+        match std::fs::read_to_string(path) {
+            Ok(text) => {
+                text.parse::<toml_edit::DocumentMut>().with_context(|| {
+                    format!("{} is not valid TOML; nothing was changed", path.display())
+                })?;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err).with_context(|| format!("reading {}", path.display())),
+        }
+    }
     write_choice(mecha_home, e, pictures)?;
     say(&format!(
         "recorded {} in {}",
@@ -599,6 +616,12 @@ pub async fn switch(
 fn write_beside(path: &Path, text: &str) -> Result<()> {
     let tmp = path.with_extension("tmp-embedder");
     std::fs::write(&tmp, text).with_context(|| format!("writing {}", tmp.display()))?;
+    // The old file's mode, carried: both files this rewrites can hold a key
+    // or a token, and a fresh file is 0644 & umask (review of #987).
+    if let Ok(meta) = std::fs::metadata(path) {
+        std::fs::set_permissions(&tmp, meta.permissions())
+            .with_context(|| format!("keeping the mode of {}", path.display()))?;
+    }
     std::fs::rename(&tmp, path).with_context(|| format!("writing {}", path.display()))
 }
 
@@ -802,6 +825,22 @@ mod tests {
             .count();
         assert_eq!(kept, 1, "the old graph config is kept once");
         assert!(!update_graph_config(&home.join("absent.toml"), &HARRIER).unwrap());
+    }
+
+    /// A rewrite keeps the file's mode: the configs it edits can hold a key
+    /// or a token (review of #987).
+    #[cfg(unix)]
+    #[test]
+    fn a_rewrite_keeps_the_owner_s_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = scratch("mode");
+        let graph = home.join("graph.toml");
+        std::fs::write(&graph, "[llm]\nembed_model = \"harrier-oss-v1-0.6b\"\n").unwrap();
+        std::fs::set_permissions(&graph, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(update_graph_config(&graph, &EMBEDDINGGEMMA_2).unwrap());
+        let mode = std::fs::metadata(&graph).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        let _ = std::fs::remove_dir_all(&home);
     }
     /// The launcher itself, run: a record is read by its allowlist and
     /// served, no record serves harrier, a value outside the plain set is

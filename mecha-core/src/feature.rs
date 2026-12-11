@@ -1485,6 +1485,13 @@ pub struct McpWrite {
     /// width would break under new ones — and said by the caller with the
     /// lines to add (review of #698).
     pub env_missing: Vec<(&'static str, String)>,
+    /// The embedder variables an existing entry sets to something other
+    /// than what this machine serves, as (key, set, served). Never edited
+    /// here either: the graph's store is at the width it was told, and only
+    /// `mecha embedder use` moves both together. Said with that command,
+    /// because a graph told 1024 beside a server answering 768 refuses every
+    /// search (review of #985).
+    pub env_differs: Vec<(&'static str, String, String)>,
     /// The command of an entry carrying the feature's name that runs some
     /// other program: left as it is, and no entry added beside it, so the
     /// caller names it (review of #669, pass 5).
@@ -1631,6 +1638,19 @@ pub fn write_mcp_entries(
                 .collect(),
             _ => Vec::new(),
         };
+        let env_differs: Vec<(&'static str, String, String)> = match &existing {
+            Some(t) if runs(t) && wiring.embedder_env => embedder
+                .iter()
+                .filter_map(|(k, v)| {
+                    let set = t
+                        .get("env")
+                        .and_then(|e| e.get(k))
+                        .and_then(|x| x.as_str())?;
+                    (set != v).then(|| (*k, set.to_string(), v.clone()))
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
         // An entry the owner wrote that does not force the capability: named,
         // never edited. It is the stronger gap — a mail read declares only
         // `readOnlyHint`, so without it a mail body never arms the untrusted
@@ -1699,6 +1719,7 @@ pub fn write_mcp_entries(
             outbox_missing: Vec::new(),
             untrusted_missing,
             env_missing,
+            env_differs,
             runs_other,
             disabled,
             repointed,
@@ -2433,6 +2454,32 @@ mod tests {
             vec![("MECHA_GRAPH_EMBED_URL", "http://127.0.0.1:8081".into())];
         want.extend(harrier.iter().cloned());
         assert_eq!(done[0].env_missing, want);
+        assert!(done[0].env_differs.is_empty());
+        // An entry that tells the graph harrier, beside a server answering
+        // the default: named, key by key, never edited (review of #985).
+        let stale = root.join("stale.toml");
+        std::fs::write(
+            &stale,
+            "[[mcp]]\nname = \"graph\"\ncommand = \"/b/mecha-graph-mcp\"\n\
+             [mcp.env]\nMECHA_GRAPH_EMBED_MODEL = \"harrier-oss-v1-0.6b\"\n\
+             MECHA_GRAPH_EMBED_DIMS = \"1024\"\n",
+        )
+        .unwrap();
+        let stale_before = std::fs::read_to_string(&stale).unwrap();
+        let done = write_mcp_entries(
+            &stale,
+            &[(&graph, Path::new("/b/mecha-graph-mcp"))],
+            &|_| false,
+            &fresh,
+        )
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(&stale).unwrap(), stale_before);
+        let keys: Vec<_> = done[0].env_differs.iter().map(|(k, ..)| *k).collect();
+        assert_eq!(keys, ["MECHA_GRAPH_EMBED_MODEL", "MECHA_GRAPH_EMBED_DIMS"]);
+        assert_eq!(
+            done[0].env_differs[1],
+            ("MECHA_GRAPH_EMBED_DIMS", "1024".into(), "768".into())
+        );
         assert_eq!(std::fs::read_to_string(&old).unwrap(), before);
         let _ = std::fs::remove_dir_all(&root);
     }

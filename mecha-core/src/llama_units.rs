@@ -263,10 +263,6 @@ pub async fn install(
             );
         }
     }
-    // The embedder this install serves: what its record names; on a machine
-    // that served one before the catalog, the launcher's old default, never
-    // a switch by reinstall (a switch re-embeds every store, and only
-    // `mecha embedder use` makes one); on a fresh machine, the default.
     // The embedder this install serves (`embedder::serving`): what its
     // record names; on a machine that served one before the catalog, the
     // launcher's old default, never a switch by reinstall (a switch
