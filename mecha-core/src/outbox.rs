@@ -1887,7 +1887,13 @@ impl DraftView {
             {
                 continue;
             }
-            view.other.push((key.clone(), render(value)));
+            // A draft's pinned files read as names and sizes on every
+            // surface; a hash is nothing a person reviews (`carried`).
+            let shown = (key == crate::carried::ARG)
+                .then(|| crate::carried::describe(value))
+                .flatten()
+                .unwrap_or_else(|| render(value));
+            view.other.push((key.clone(), shown));
         }
         view
     }
@@ -3374,6 +3380,27 @@ mod tests {
     /// The invariant that separates reshaping a draft from summarising one:
     /// every argument reaches the reviewer somewhere. A field that falls
     /// between the three buckets is a field released unread.
+    /// Pinned files are shown by name and size wherever a draft is read;
+    /// a list that is not pins is shown exactly as written.
+    #[test]
+    fn a_draft_views_files_read_as_names_not_hashes() {
+        let sha = "c".repeat(64);
+        let view = DraftView::of(&json!({
+            "to": "ines@example.edu",
+            "body_markdown": "Attached.",
+            "attachments": [{"path": "in/receipt.pdf", "name": "receipt.pdf", "size": 4096, "sha256": sha}],
+        }));
+        assert_eq!(
+            view.other,
+            vec![(
+                "attachments".to_string(),
+                "receipt.pdf (4 KB, from in/receipt.pdf)".to_string()
+            )]
+        );
+        let raw = DraftView::of(&json!({"attachments": [{"number": 4, "name": "Quote.pdf"}]}));
+        assert!(raw.other[0].1.contains("number"), "{:?}", raw.other);
+    }
+
     #[test]
     fn a_draft_view_drops_no_argument() {
         let args = json!({

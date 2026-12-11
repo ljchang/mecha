@@ -1575,6 +1575,16 @@ impl Tool for McpTool {
         // owner was shown (`carried::attach`). Refused here, nothing reached
         // the server, and the result says so.
         if self.carries_files {
+            // Asked of the server's own schema: an installed server older
+            // than mecha's table would ignore the files and send without
+            // them (`carried::server_refusal`).
+            if let Some(why) =
+                crate::carried::server_refusal(&input, crate::carried::ARG, &self.schema)
+            {
+                let mut out = ToolOutput::err(why);
+                out.not_dispatched = true;
+                return Ok(out);
+            }
             if let Err(why) = crate::carried::attach(
                 &mut input,
                 crate::carried::ARG,

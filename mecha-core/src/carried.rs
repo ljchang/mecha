@@ -239,6 +239,48 @@ fn keep(dir: &Path, sha: &str, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&tmp, &at)
 }
 
+/// Why a call with files must not reach this server: its schema does not
+/// take them. mecha's table says which tools carry files, but an installed
+/// server older than the table ignores the argument and sends the message
+/// without them, and the draft would resolve as sent (review of #992). So
+/// the server's own schema is asked, and a call it cannot carry is refused.
+pub fn server_refusal(args: &Value, key: &str, schema: &Value) -> Option<String> {
+    let has_files = args.get(key).is_some_and(|v| match v {
+        Value::Null => false,
+        Value::Array(list) => !list.is_empty(),
+        _ => true,
+    });
+    (has_files && schema["properties"].get(key).is_none()).then(|| {
+        format!(
+            "the installed mail server does not take `{key}` (it is older than this mecha), \
+             so it would send the message without its files. Nothing was sent. Update the \
+             mail server, then release the draft again."
+        )
+    })
+}
+
+/// How a draft's pinned files read to a reviewer at a terminal or by ear:
+/// `receipt.pdf (2 KB, from attachments/receipt.pdf)`, one per line. `None`
+/// for anything that is not a list of pins, which is then shown as written.
+pub fn describe(value: &Value) -> Option<String> {
+    let list = value.as_array().filter(|l| !l.is_empty())?;
+    let mut lines = Vec::new();
+    for entry in list {
+        let (name, size) = (entry["name"].as_str()?, entry["size"].as_u64()?);
+        entry["sha256"].as_str().filter(|s| is_sha256(s))?;
+        let size = match size {
+            s if s < 1024 => format!("{s} B"),
+            s if s < 1024 * 1024 => format!("{} KB", (s + 512) / 1024),
+            s => format!("{:.1} MB", s as f64 / (1024.0 * 1024.0)),
+        };
+        lines.push(match entry["path"].as_str().filter(|p| *p != name) {
+            Some(path) => format!("{name} ({size}, from {path})"),
+            None => format!("{name} ({size})"),
+        });
+    }
+    Some(lines.join("\n"))
+}
+
 /// Put the pinned files' bytes on a call that is about to run: each entry
 /// of `args[key]` gains `data`, read from `store` and checked against its
 /// pin. `store` is `Some` only on the release of a reviewed draft.
@@ -341,6 +383,42 @@ mod tests {
             .unwrap();
         assert_eq!(bytes, b"%PDF parking");
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A server that does not declare the argument would drop the files and
+    /// send anyway: refused, and only when there are files to lose.
+    #[test]
+    fn a_server_that_cannot_take_files_is_not_sent_a_message_with_them() {
+        let old = json!({"type": "object", "properties": {"to": {"type": "string"}}});
+        let new = json!({"type": "object", "properties": {"attachments": {"type": "array"}}});
+        let with = json!({"attachments": [{"name": "a.pdf"}]});
+        let why = server_refusal(&with, ARG, &old).unwrap();
+        assert!(why.contains("Nothing was sent"), "{why}");
+        assert!(server_refusal(&with, ARG, &new).is_none());
+        for plain in [
+            json!({}),
+            json!({"attachments": []}),
+            json!({"attachments": null}),
+        ] {
+            assert!(server_refusal(&plain, ARG, &old).is_none());
+        }
+    }
+
+    /// A terminal and a voice call read the files, never a 64-character hash.
+    #[test]
+    fn pins_read_as_names_and_sizes() {
+        let sha = "a".repeat(64);
+        let pins = json!([
+            {"path": "attachments/receipt.pdf", "name": "receipt.pdf", "size": 2048, "sha256": sha},
+            {"path": "notes.txt", "name": "notes.txt", "size": 12, "sha256": sha},
+        ]);
+        assert_eq!(
+            describe(&pins).unwrap(),
+            "receipt.pdf (2 KB, from attachments/receipt.pdf)\nnotes.txt (12 B)"
+        );
+        assert!(describe(&json!(["attachments/receipt.pdf"])).is_none());
+        assert!(describe(&json!([{"number": 4, "name": "Quote.pdf"}])).is_none());
+        assert!(describe(&json!([])).is_none());
     }
 
     /// Outside a release there is no store, and a call with files stops
