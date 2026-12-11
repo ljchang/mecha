@@ -15,9 +15,18 @@ export class PictureVerdicts {
   notes = $state(new Map());
   #seen = new Map();
   #cfg;
-  // Counts every act and every ask: an ask answered across either is stale
-  // (it was read before the tap it would overwrite) and is dropped.
-  #asked = 0;
+  // An ask is taken only if no act was out at any moment while it was: the
+  // server may read the store for the ask before an act's line lands,
+  // whichever of the two was sent first, and that answer would un-press a
+  // thumb the owner just pressed. `#epoch` moves when an act is sent and
+  // when it is answered; an ask crossed by either is dropped and asked
+  // again once the acts have settled (`#owed`), so a page tapped while it
+  // loaded still learns what stands on its other pictures. Of two asks,
+  // the later is the one taken (`#asks`).
+  #epoch = 0;
+  #acting = 0;
+  #asks = 0;
+  #owed = null;
 
   constructor(cfg) {
     this.#cfg = cfg;
@@ -28,6 +37,7 @@ export class PictureVerdicts {
     this.taps = new Map();
     this.notes = new Map();
     this.#seen = new Map();
+    this.#owed = null;
   }
 
   // The cards as they show now (`pictureVersions(...).groups`, and the
@@ -43,18 +53,27 @@ export class PictureVerdicts {
     const chat = cfg.chat();
     const paths = allPictures(groups);
     if (!cfg.on() || !chat || !paths.length) return;
-    const asked = ++this.#asked;
+    if (this.#acting) {
+      this.#owed = groups;
+      return;
+    }
+    const ask = ++this.#asks;
+    const epoch = this.#epoch;
     const said = await standingTaps(cfg.post, cfg.url('/picture/taps'), paths, cfg.unlock());
-    if (cfg.chat() !== chat || asked !== this.#asked || !said.ok) return;
-    this.taps = said.taps;
+    if (cfg.chat() !== chat || ask !== this.#asks) return;
+    if (epoch !== this.#epoch) return this.load(groups);
+    if (said.ok) this.taps = said.taps;
   }
 
   async #act(path, kind, extra = {}) {
     const cfg = this.#cfg;
     const chat = cfg.chat();
     if (!cfg.on() || !chat) return null;
-    this.#asked++;
+    this.#epoch++;
+    this.#acting++;
     const said = await recordAct(cfg.post, cfg.url('/picture/act'), { path, kind, unlock: cfg.unlock(), ...extra });
+    this.#acting--;
+    this.#epoch++;
     if (cfg.chat() !== chat) return null;
     const note = noteFor(said);
     const notes = new Map(this.notes);
@@ -62,6 +81,13 @@ export class PictureVerdicts {
     else notes.delete(path);
     this.notes = notes;
     if (said.ok && said.tap !== undefined) this.taps = withTap(this.taps, path, said.tap);
+    // The ask that waited on this act, now that none is out. Not awaited:
+    // the card's chips follow the tap, not the ask.
+    if (!this.#acting && this.#owed) {
+      const owed = this.#owed;
+      this.#owed = null;
+      this.load(owed);
+    }
     return said;
   }
 

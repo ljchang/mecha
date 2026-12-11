@@ -130,8 +130,12 @@ function server() {
   const acts = [];
   let fail = null;
   let hold = null;
+  let stall = null;
   const post = async (url, opts) => {
     const body = JSON.parse(opts.body);
+    // A stalled act is one whose line lands late: the slow request of the
+    // two, since it hashes and pins a picture before it appends.
+    if (stall && !url.endsWith('/picture/taps')) await stall;
     // The store is read, or written, when the request arrives; a held
     // answer is one that was made then and lands late.
     const held = hold;
@@ -152,7 +156,7 @@ function server() {
     if (held) await held;
     return made;
   };
-  return { post, acts, standing, failing: (f) => (fail = f), holding: (h) => (hold = h) };
+  return { post, acts, standing, failing: (f) => (fail = f), holding: (h) => (hold = h), stalling: (h) => (stall = h) };
 }
 function page(srv, state = { on: true, chat: 'main' }) {
   const v = new PictureVerdicts({
@@ -262,8 +266,11 @@ await ok('a page opened later is told what stands, and a failed ask keeps what i
   assert.equal(srv.acts.length, 1, 'no pictures, no question');
 });
 
-await ok('an ask answered across a tap is stale, and does not undo the tap', async () => {
+const settled = () => new Promise((r) => setTimeout(r, 0));
+
+await ok('an ask answered across a tap is stale: it is asked again, and the tap stays', async () => {
   const srv = server();
+  srv.standing.set('images/b.png', { tap: 'down' });
   const { v } = page(srv);
   // The ask is read before the tap exists and lands after it.
   let release;
@@ -274,6 +281,8 @@ await ok('an ask answered across a tap is stale, and does not undo the tap', asy
   release();
   await asking;
   assert.deepEqual(v.taps.get('images/a.png'), { tap: 'up' });
+  assert.deepEqual(v.taps.get('images/b.png'), { tap: 'down' }, 'and the page still learned the rest');
+  assert.deepEqual(srv.acts.map(([k]) => k), ['taps', 'up', 'taps'], 'asked again after the tap');
   // And of two asks, only the later one is taken.
   srv.holding(new Promise((r) => (release = r)));
   const first = v.load(new Map([['images/b.png', ['images/b.png']]]));
@@ -282,6 +291,40 @@ await ok('an ask answered across a tap is stale, and does not undo the tap', asy
   release();
   await first;
   assert.deepEqual(v.taps.get('images/a.png'), { tap: 'up' }, 'the earlier ask did not replace the later');
+});
+
+await ok('an ask made while a tap is out waits for it, whichever the server reads first', async () => {
+  // The order the first guard missed: the tap is sent, then the ask; the
+  // server reads for the ask before the tap's line lands, and answers the
+  // ask last. Taken, that answer would un-press the thumb.
+  const srv = server();
+  srv.standing.set('images/b.png', { tap: 'down' });
+  const { v } = page(srv);
+  let land;
+  srv.stalling(new Promise((r) => (land = r)));
+  const pressing = v.press('images/a.png', 'up');
+  const asking = v.load(groups);
+  await settled();
+  assert.deepEqual(srv.acts, [], 'the ask was not sent across the tap');
+  srv.stalling(null);
+  land();
+  await pressing;
+  await asking;
+  await settled();
+  assert.deepEqual(v.taps.get('images/a.png'), { tap: 'up' });
+  assert.deepEqual(v.taps.get('images/b.png'), { tap: 'down' });
+  assert.deepEqual(srv.acts.map(([k]) => k), ['up', 'taps']);
+  // A chat left with an ask still owed does not ask in the next one.
+  srv.acts.length = 0;
+  srv.stalling(new Promise((r) => (land = r)));
+  const again = v.press('images/a.png', 'down');
+  v.load(groups);
+  v.reset();
+  srv.stalling(null);
+  land();
+  await again;
+  await settled();
+  assert.deepEqual(srv.acts.map(([k]) => k), ['down'], 'the owed ask went with the chat');
 });
 
 client.flush?.();

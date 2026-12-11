@@ -141,7 +141,8 @@ have to be learned again in every chat the character appears in.
   is append-only, so a 👍 pressed by mistake is answered by a later line,
   never by editing the first; a 👎 and the reason given after it are two
   lines, and the later one stands. A take-back is not a verdict and keeps
-  no picture. (Added while building step 1: the design had no way from a
+  no picture: the one its tap pinned is released, unless another line
+  (a download, a pick, a tap in another chat) still needs it. (Added while building step 1: the design had no way from a
   mis-tap back to no verdict.)
 
 ### 4.2 Implicit

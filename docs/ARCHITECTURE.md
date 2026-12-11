@@ -1478,7 +1478,14 @@ leaves out Redraw and sets a pick's share itself: a page's pick is the
 owner's own, never the holdout's. The page reports the act and no model can:
 there is no tool behind these routes. A tap can be taken back
 (`Kind::Clear`), and the tap that stands is the last one in file order
-(`Read::taps`), which is the one reading every surface shares. The card
+(`Read::taps`), which is the one reading every surface shares. A take-back
+gives the picture's bytes back too, when no other line needs them: the pins
+are never evicted to make room, so a thumb pressed by mistake would
+otherwise spend the budget for good. `still_pinned` is the one reading of
+"which pictures do these lines need", and `Store::forget` removes pins by
+it as well. `Clear` is a kind added to a wire format: a build from before
+it reads the line as `Unknown`, so there the taken-back tap still shows and
+its picture stays pinned, which is the safe direction for both. The card
 learns what stands from `Store::taps_shown`, which reads no picture for a
 chat with no tap and otherwise hashes each picture once per process
 (`Picture::sha_at`); a verdict is always recorded from the bytes. The routes

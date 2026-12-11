@@ -8,6 +8,8 @@
 // allowed are all the server's (`serve/verdicts.rs`). A report that fails
 // is no verdict, never a guess: nothing here retries or stores one.
 
+import { shownVersion } from './picture.js';
+
 // The assistant chat's two doors (`serve/verdicts.rs`). A persona chat's
 // are built by `persona.js`'s `chatUrl`, which holds its own list. Both are
 // built here and there rather than named after `fetch(`, so the docs demo's
@@ -54,10 +56,10 @@ export function allPictures(groups) {
 // a loser (§4.2), so a page opened afresh starts from what it shows first.
 export function noteSeen(seen, groups, chosen) {
   for (const [root, list] of groups) {
-    const picked = chosen.get(root);
-    const shown = picked && list.includes(picked) ? picked : list[list.length - 1];
     if (!seen.has(root)) seen.set(root, new Set());
-    seen.get(root).add(shown);
+    // The card's own rule, never a second copy of it: a pick names losers
+    // by what the card showed.
+    seen.get(root).add(shownVersion(list, chosen.get(root)));
   }
   return seen;
 }
