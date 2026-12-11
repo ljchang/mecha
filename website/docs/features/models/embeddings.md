@@ -23,14 +23,18 @@ mecha keeps three embedders, each best at something different:
 | harrier-oss-v1-0.6b | text only; the embedder since August 2026 | 0.501 | no | 70 | 5.6 | 1.2 | MIT |
 
 :::note
-On 2026-12-11 EmbeddingGemma 2 was chosen to replace harrier. Until that
+On 2026-12-11 EmbeddingGemma 2 was chosen to replace harrier: level with it
+on text, best on pictures, and seven times faster than WeMM-5B. Until that
 switch ships, `:8081` serves harrier, and this page records the measurements
 the choice was made on. There is no setting yet that picks among the three:
 the embedder is the one mecha's launcher pins. Running another means more
-than the [files](#files) table: the model name and vector length mecha hands
-the graph are built in (`EMBED_ALIAS` and `EMBED_DIMS` in `recommend.rs`), so
-they have to change too, and mecha be rebuilt. Change only the file and the
-graph refuses every search.
+than the [files](#files) table. The model file and its flags come from the
+launcher mecha ships and rewrites on every install, so changing them means
+rebuilding mecha, or running your own server on `:8081`, which mecha leaves
+alone. The name and vector length the graph is told are separate: mecha
+writes them into the graph's `[[mcp]]` entry when it first creates it, and
+never edits it again, so they are config and have to be changed there to
+match. Change only the model and the graph refuses every search.
 :::
 
 ## Choosing between them
