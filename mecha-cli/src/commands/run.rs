@@ -1584,7 +1584,19 @@ async fn settle_appraiser(
     let Some(appraiser) = appraiser else {
         return;
     };
-    appraiser.settle().await;
+    // Up to two passes may be owed, each with its own time limit: say so
+    // when the wait is long enough to read as a hang.
+    let settled = appraiser.settle();
+    tokio::pin!(settled);
+    if tokio::time::timeout(std::time::Duration::from_secs(5), &mut settled)
+        .await
+        .is_err()
+    {
+        if !quiet {
+            eprintln!("mecha: waiting for the run's last appraisal…");
+        }
+        settled.await;
+    }
     if let (Some(line), false) = (appraiser.counts().line(), quiet) {
         eprintln!("mecha: {line}");
     }

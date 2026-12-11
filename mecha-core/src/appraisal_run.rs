@@ -117,7 +117,7 @@ impl Counts {
         }
         Some(format!(
             "in-run appraisals: {written} written · {} skipped for want of a seat · {} skipped \
-             behind one in flight · {} given up to a model switch · {malformed} malformed · {} \
+             behind one in flight · {} not sent (model switching or not confirmed loaded) · {malformed} malformed · {} \
              failed",
             self.no_seat, self.busy, self.yielded, self.failed
         ))
@@ -200,10 +200,7 @@ impl InRunAppraiser {
         // nothing to hold against a model switch.
         let server = server.ok_or(NotArmed::NotLocal)?;
         let brief = brief.ok_or(NotArmed::NoBrief)?;
-        // A call in progress is waiting on this model for its next word.
-        if matches!(brief.voice, Some(crate::brief::Voice::InCall { .. })) {
-            return Err(NotArmed::InCall);
-        }
+        no_call(brief.voice.as_ref())?;
         let slots = arming(brief.slots.as_ref())?;
         let home = crate::work::mecha_home().map_err(|e| NotArmed::NoStore(format!("{e:#}")))?;
         let store =
@@ -225,7 +222,11 @@ impl InRunAppraiser {
             goals,
             known,
         )
-        .ok_or(NotArmed::NotLocal)?;
+        .ok_or(if session.meta.id.trim().is_empty() {
+            NotArmed::NotRecorded
+        } else {
+            NotArmed::NotLocal
+        })?;
         Ok(appraiser.on_server(
             crate::hold::Holds::new(crate::hold::dir_under(&home)),
             &server.base_url,
@@ -461,6 +462,8 @@ pub enum NotArmed {
     NoBrief,
     /// A voice call is in progress.
     InCall,
+    /// Whether a call is in progress could not be read. Unknown is not idle.
+    CallUnread(String),
     /// The run's provider is not a local server.
     NotLocal,
     /// The slot count could not be read. Unknown is not two.
@@ -478,6 +481,12 @@ impl std::fmt::Display for NotArmed {
             NotArmed::NotRecorded => f.write_str("the run keeps no transcript"),
             NotArmed::NoBrief => f.write_str("the run has no situation brief to read slots from"),
             NotArmed::InCall => f.write_str("a voice call is in progress"),
+            NotArmed::CallUnread(why) => {
+                write!(
+                    f,
+                    "whether a voice call is in progress could not be read ({why})"
+                )
+            }
             NotArmed::NotLocal => f.write_str("the run's provider is not a local server"),
             NotArmed::SlotsUnread(why) => {
                 write!(f, "the model's slot count could not be read ({why})")
@@ -485,6 +494,19 @@ impl std::fmt::Display for NotArmed {
             NotArmed::OneSlot => f.write_str("the served model has one slot"),
             NotArmed::NoStore(why) => write!(f, "the appraisal store could not be opened ({why})"),
         }
+    }
+}
+
+/// The other half of arming: no voice call is in progress. A call is
+/// waiting on this model for its next word, and a reading that did not
+/// come back is the state in which one cannot be seen.
+pub fn no_call(voice: Option<&crate::brief::Voice>) -> Result<(), NotArmed> {
+    use crate::brief::Voice;
+    match voice {
+        Some(Voice::Idle { .. } | Voice::NoTurnSeen) => Ok(()),
+        Some(Voice::InCall { .. }) => Err(NotArmed::InCall),
+        Some(Voice::Unread { why }) => Err(NotArmed::CallUnread(why.clone())),
+        None => Err(NotArmed::CallUnread("the brief carries no reading".into())),
     }
 }
 
@@ -788,6 +810,26 @@ mod tests {
             "the model's slot count could not be read (/slots answered HTTP 503)"
         );
         assert!(matches!(arming(None), Err(NotArmed::SlotsUnread(_))));
+
+        // And no call in progress: a call, or a reading that did not come
+        // back, is not armed.
+        use crate::brief::Voice;
+        assert_eq!(no_call(Some(&Voice::NoTurnSeen)), Ok(()));
+        assert_eq!(
+            no_call(Some(&Voice::Idle {
+                last_turn_secs: 900
+            })),
+            Ok(())
+        );
+        assert_eq!(
+            no_call(Some(&Voice::InCall { last_turn_secs: 3 })),
+            Err(NotArmed::InCall)
+        );
+        assert!(matches!(
+            no_call(Some(&Voice::Unread { why: "torn".into() })),
+            Err(NotArmed::CallUnread(_))
+        ));
+        assert!(matches!(no_call(None), Err(NotArmed::CallUnread(_))));
     }
 
     /// The goals asked about: the run's chain, then every charter line in
@@ -1005,7 +1047,7 @@ mod tests {
             .counts()
             .line()
             .unwrap()
-            .contains("1 given up to a model switch"));
+            .contains("1 not sent (model switching or not confirmed loaded)"));
         // Neither left a hold behind, and neither asked.
         assert!(crate::hold::Holds::new(root.join("holds"))
             .live(base)

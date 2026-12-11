@@ -12000,8 +12000,8 @@ typed turn of the web chat make one, behind `Lever::InRunAppraisal`
 - **On is necessary, not sufficient: the starter arms it from the run's
   own brief.** `InRunAppraiser::for_run` reads the situation brief the run
   was just given: its slot reading, taken for the model the run is on,
-  must count two or more (`appraisal_run::arming`), and no voice call may
-  be in progress. One slot, a provider that is not local, a reading that
+  must count two or more (`appraisal_run::arming`), and its voice reading
+  must say no call is in progress (`no_call`; unread is not idle). One slot, a provider that is not local, a reading that
   did not come back, no brief, no transcript: each is a `NotArmed` the
   front end says by name (stderr on `mecha run`, the log in `serve`), never
   a silent off. The record's `levers_off` says the lever, not the arming.
