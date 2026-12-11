@@ -551,7 +551,11 @@ export function carriedFiles(tool, args) {
   if (!Array.isArray(list) || !list.length) return null;
   const pinned = (a) => a && typeof a.name === 'string' && typeof a.sha256 === 'string' && Number.isFinite(a.size);
   if (!list.every(pinned)) return null;
-  return list.map((a) => ({ name: a.name, size: sizeLabel(a.size), path: typeof a.path === 'string' ? a.path : '' }));
+  // A file the owner picked in the browser was pinned from the server's
+  // scratch directory: that path is nothing they would recognise, so only a
+  // path a chat or a command named is shown.
+  const from = (a) => (typeof a.path === 'string' && !a.path.includes('/mecha-compose-') ? a.path : '');
+  return list.map((a) => ({ name: a.name, size: sizeLabel(a.size), path: from(a) }));
 }
 
 /**

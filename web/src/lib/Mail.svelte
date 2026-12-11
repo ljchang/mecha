@@ -200,6 +200,7 @@
 
   let cFiles = $state([]);
   let cFileNote = $state('');
+  let cFilePicker = $state(null);
   async function pickFiles(e) {
     const picked = [...(e.target.files ?? [])];
     e.target.value = '';
@@ -573,7 +574,8 @@
       <input class="editline" bind:value={cAccount} placeholder="from account (blank = default)" />
       <textarea class="editbox" rows="5" bind:value={cBody} disabled={writing} placeholder="the email, in your words (markdown ok)"></textarea>
       <div class="cfiles">
-        <label class="ghost filepick">Attach files<input type="file" multiple hidden onchange={pickFiles} /></label>
+        <button class="ghost filepick" type="button" onclick={() => cFilePicker?.click()}>Attach files</button>
+        <input type="file" multiple hidden bind:this={cFilePicker} onchange={pickFiles} />
         {#each cFiles as f, i}
           <span class="cfile">{f.name} · {sizeLabel(f.size)}<button type="button" aria-label={`Remove ${f.name}`} onclick={() => (cFiles = cFiles.filter((_, j) => j !== i))}>×</button></span>
         {/each}

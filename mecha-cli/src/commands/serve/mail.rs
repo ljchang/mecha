@@ -169,16 +169,27 @@ pub struct ComposeFile {
 pub const MAX_COMPOSE_BODY: usize = 36 * 1024 * 1024;
 
 /// The picked files written under a fresh private directory, for
-/// `mail compose --attach` to pin. The caller removes the directory: the
-/// outbox keeps its own copy.
+/// `mail compose --attach` to pin. The caller removes the directory when the
+/// CLI has returned (the outbox keeps its own copy); on any refusal here it
+/// is removed before returning, so no path leaves a file behind.
 fn compose_uploads(files: &[ComposeFile]) -> Result<(std::path::PathBuf, Vec<String>), String> {
-    use base64::Engine as _;
     let dir = std::env::temp_dir().join(format!("mecha-compose-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{e}"))?;
+    let written = write_uploads(&dir, files);
+    if written.is_err() {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    written.map(|paths| (dir, paths))
+}
+
+fn write_uploads(dir: &std::path::Path, files: &[ComposeFile]) -> Result<Vec<String>, String> {
+    use base64::Engine as _;
+    std::fs::create_dir_all(dir).map_err(|e| format!("{e}"))?;
+    // Private before anything is written into it, or not used at all.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| format!("could not make the upload directory private: {e}"))?;
     }
     let mut paths = Vec::new();
     for (i, f) in files.iter().enumerate() {
@@ -194,7 +205,7 @@ fn compose_uploads(files: &[ComposeFile]) -> Result<(std::path::PathBuf, Vec<Str
         std::fs::write(&path, bytes).map_err(|e| format!("{e}"))?;
         paths.push(path.display().to_string());
     }
-    Ok((dir, paths))
+    Ok(paths)
 }
 
 /// POST /api/mail/compose — stage a new email for review. Nothing sends:
@@ -767,6 +778,45 @@ pub(super) async fn self_text(state: &super::WebState, args: &[&str]) -> anyhow:
 #[cfg(test)]
 mod tests {
     use axum::http::StatusCode;
+
+    /// A refused upload leaves nothing behind: the earlier files of a
+    /// request whose last one is malformed are the owner's documents, and
+    /// they sat in the temp directory for good (review of #993).
+    #[test]
+    fn a_refused_upload_removes_what_it_had_written() {
+        let file = |name: &str, data: &str| super::ComposeFile {
+            name: name.into(),
+            data: data.into(),
+        };
+        let dir = std::env::temp_dir().join(format!("mecha-compose-{}", uuid::Uuid::new_v4()));
+        let bad = [file("budget.csv", "YSxi"), file("torn.pdf", "not base64!")];
+        let why = super::write_uploads(&dir, &bad).unwrap_err();
+        assert!(why.contains("torn.pdf"), "{why}");
+        assert!(dir.join("0/budget.csv").is_file(), "the leak this guards");
+        let _ = std::fs::remove_dir_all(&dir);
+        // Through the door the handler uses, the directory is gone.
+        assert!(super::compose_uploads(&bad).is_err());
+        let left = std::fs::read_dir(std::env::temp_dir())
+            .unwrap()
+            .flatten()
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("mecha-compose-")
+            })
+            .any(|e| e.path().join("0/budget.csv").is_file());
+        assert!(
+            !left,
+            "a refused upload left the owner's file in the temp dir"
+        );
+
+        // A good one: names tamed, each in its own numbered folder.
+        let good = [file("../../budget.csv", "YSxi"), file("budget.csv", "YQ==")];
+        let (dir, paths) = super::compose_uploads(&good).unwrap();
+        assert!(paths[0].ends_with("/0/budget.csv") && paths[1].ends_with("/1/budget.csv"));
+        assert_eq!(std::fs::read(&paths[0]).unwrap(), b"a,b");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     fn sh(script: &str) -> tokio::process::Command {
         let mut cmd = tokio::process::Command::new("/bin/sh");
