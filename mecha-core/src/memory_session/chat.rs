@@ -883,6 +883,17 @@ impl SessionMemory {
     /// purged first and the pointers are removed last, so a failure at any
     /// step leaves a second forget every id to follow.
     pub fn forget_session(&self, session: &str) -> Result<SessionForgotten> {
+        self.forget_session_then(session, || ())
+    }
+
+    /// [`Self::forget_session`], with something run once the store's purge
+    /// has returned: the seam a test writes through.
+    #[doc(hidden)]
+    pub fn forget_session_then(
+        &self,
+        session: &str,
+        after_purge: impl FnOnce(),
+    ) -> Result<SessionForgotten> {
         self.authority.validate()?;
         let own = authority::digest(session.as_bytes());
         let lock = self.authority.root.join(format!("{own}.chat-lock"));
@@ -893,7 +904,14 @@ impl SessionMemory {
         let attached = lock.try_exists()?;
         let lease = Lease::acquire(&self.authority, session)?;
         let swept = (|| -> Result<(usize, usize)> {
+            // The appraisals this session may yet be given: found or not,
+            // their fixed sources are suppressed, and before the purge. The
+            // purge ends in a rewrite of the file that a concurrent writer
+            // waits out and then commits after, so suppressing second would
+            // leave it a gap to land in.
+            self.suppress_appraisals(session)?;
             let records = self.memory()?.forget_session(session)?.objects;
+            after_purge();
             let mut names = Vec::new();
             let mut ids = std::collections::BTreeSet::new();
             for entry in std::fs::read_dir(&self.authority.root)? {

@@ -1869,13 +1869,127 @@ fn an_appraisal_is_kept_in_the_store_and_follows_its_sessions_forget() {
     let kept = mem.appraisals_kept().unwrap();
     assert_eq!(kept.appraisals.len(), 2);
     assert!(kept.appraisals.contains(&revised) && !kept.appraisals.contains(&first));
+    // Records made while the session ran are kept beside the one made
+    // after it, each under its own id: two points are two records, and
+    // neither replaces the session's.
+    let during = |id: &str, kind: &str| -> TextAppraisal {
+        let mut r = row(
+            "first",
+            "clean",
+            false,
+            &format!(r#","point":{{"kind":"{kind}","turn":1,"messages":4}}"#),
+        );
+        r.id = id.into();
+        r
+    };
+    let (write, end) = (
+        during("apr-w", "before_write"),
+        during("apr-e", "end_of_run"),
+    );
+    mem.retain_in_run_appraisal(&write).unwrap();
+    mem.retain_in_run_appraisal(&end).unwrap();
+    mem.retain_in_run_appraisal(&end).unwrap();
+    // A point this build could not read is still an in-run record: the
+    // caller says which ledger it came from.
+    let mut unread_point = during("apr-u", "end_of_run");
+    unread_point.point = None;
+    mem.retain_in_run_appraisal(&unread_point).unwrap();
+    assert!(
+        mem.retain_in_run_appraisal(&during(" ", "end_of_run"))
+            .is_err(),
+        "an in-run record with no id has no key"
+    );
+    let kept = mem.appraisals_kept().unwrap();
+    // The session's own, the other session's, and three made during;
+    // the marker the three stand behind is not one of them.
+    assert_eq!((kept.appraisals.len(), kept.unreadable), (5, 0));
+    // Counted by the key each is under: the one whose point did not load
+    // is still one made during a run.
+    assert_eq!(kept.in_run, 3);
+    assert_eq!(
+        kept.appraisals.iter().filter(|a| a.point.is_some()).count(),
+        2
+    );
+    assert!(kept.appraisals.contains(&revised));
     // The readers beside it see none of it.
     assert!(mem.episodes().unwrap().0.is_empty());
     drop(mem);
+    // Forgetting the session takes its in-run records with it.
     let recovery = SessionMemory::open_for_recovery(&f.request).unwrap();
-    assert_eq!(recovery.forget_session("first").unwrap().records, 1);
+    assert_eq!(recovery.forget_session("first").unwrap().records, 5);
     let kept = recovery.appraisals_kept().unwrap();
-    assert_eq!(kept.appraisals, vec![tainted]);
+    assert_eq!(kept.appraisals, vec![tainted.clone()]);
+    assert!(
+        recovery.retain_in_run_appraisal(&write).is_err(),
+        "a forgotten session's in-run record stays gone"
+    );
+    // And one the forget never saw: a new id for the forgotten session.
+    assert!(
+        recovery
+            .retain_in_run_appraisal(&during("apr-later", "end_of_run"))
+            .is_err(),
+        "a new in-run record of a forgotten session is not kept"
+    );
+    assert_eq!(
+        recovery.appraisals_kept().unwrap().appraisals,
+        vec![tainted]
+    );
+    // A forget that lands in the middle of a write, after the record and
+    // before the marker is confirmed: refused, and the record goes too.
+    let mut raced = during("apr-raced", "end_of_run");
+    raced.session_id = "raced".into();
+    let midway = recovery.retain_in_run_appraisal_then(&raced, || {
+        SessionMemory::open_for_recovery(&f.request)
+            .unwrap()
+            .forget_session("raced")
+            .unwrap();
+    });
+    assert!(midway.is_err(), "a forget mid-write refuses the record");
+    assert_eq!(recovery.appraisals_kept().unwrap().appraisals.len(), 1);
+    // A session forgotten by a build older than the marker: only its own
+    // record's key is suppressed, and that refuses the in-run ones too.
+    recovery
+        .retain_appraisal(&row("older", "clean", false, ""))
+        .unwrap();
+    assert_eq!(recovery.forget_session_store_only("older").unwrap(), 1);
+    assert_eq!(
+        recovery.appraisals_forgotten("older").unwrap(),
+        (true, false)
+    );
+    let mut older = during("apr-older", "end_of_run");
+    older.session_id = "older".into();
+    assert!(recovery.retain_in_run_appraisal(&older).is_err());
+    // A write that starts while a forget is rewriting the file, after its
+    // purge: the keys were suppressed first, so it is refused.
+    let mut late_write = during("apr-gap", "end_of_run");
+    late_write.session_id = "gap".into();
+    let mut in_gap = None;
+    recovery
+        .forget_session_then("gap", || {
+            in_gap = Some(
+                SessionMemory::open_for_recovery(&f.request)
+                    .unwrap()
+                    .retain_in_run_appraisal(&late_write),
+            );
+        })
+        .unwrap();
+    assert!(in_gap.unwrap().is_err(), "nothing lands after the purge");
+    assert_eq!(recovery.appraisals_forgotten("gap").unwrap(), (true, true));
+    assert_eq!(
+        recovery.appraisals_forgotten("second").unwrap(),
+        (false, false)
+    );
+    assert_eq!(recovery.appraisals_kept().unwrap().appraisals.len(), 1);
+    // A session forgotten before any appraisal of it reached the store:
+    // neither its own record nor one made during it is kept afterwards.
+    assert_eq!(recovery.forget_session("never").unwrap().records, 0);
+    assert!(recovery
+        .retain_appraisal(&row("never", "clean", false, ""))
+        .is_err());
+    let mut late = during("apr-never", "end_of_run");
+    late.session_id = "never".into();
+    assert!(recovery.retain_in_run_appraisal(&late).is_err());
+    assert_eq!(recovery.appraisals_kept().unwrap().appraisals.len(), 1);
     assert!(
         recovery.retain_appraisal(&revised).is_err(),
         "forgotten stays gone"

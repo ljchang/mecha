@@ -144,10 +144,13 @@ mecha memory-session forget RUN_ID
 mecha memory-session forget-session SESSION_ID
 mecha memory-session library
 mecha memory-session library-revert
+mecha memory-session appraisals-backfill
 mecha memory-session --request FILE init
 mecha memory-session --request FILE retry RUN_ID
 mecha memory-session --request FILE forget RUN_ID
 ```
+
+`appraisals-backfill` writes the appraisals already on file (the one made after each session, and any made while it ran) into the home's store. It is safe to run twice, takes no `--request`, and reports how many were on file and how many the store now keeps. Appraisals of a session the store was told to forget are counted as `forgotten` and left out.
 
 `init` creates a new encrypted database, key and private authority; it never
 overwrites existing paths. Without `--request` they are

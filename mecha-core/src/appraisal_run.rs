@@ -105,6 +105,9 @@ pub struct Counts {
     /// Points given up because the model was being switched, or was not
     /// known to be the one still loaded.
     pub yielded: usize,
+    /// Records written to the ledger whose copy in the memory store was
+    /// not: the ledger has them, and a backfill writes them across.
+    pub not_copied: usize,
 }
 
 impl Counts {
@@ -115,12 +118,33 @@ impl Counts {
         if written + malformed + self.no_seat + self.busy + self.failed + self.yielded == 0 {
             return None;
         }
-        Some(format!(
+        let reasons: Vec<String> = self
+            .malformed
+            .iter()
+            .map(|(why, n)| format!("{why} {n}"))
+            .collect();
+        let mut line = format!(
             "in-run appraisals: {written} written · {} skipped for want of a seat · {} skipped \
-             behind one in flight · {} not sent (model switching or not confirmed loaded) · {malformed} malformed · {} \
-             failed",
-            self.no_seat, self.busy, self.yielded, self.failed
-        ))
+             behind one in flight · {} not sent (model switching or not confirmed loaded) · \
+             {malformed} malformed{} · {} failed",
+            self.no_seat,
+            self.busy,
+            self.yielded,
+            if reasons.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", reasons.join(", "))
+            },
+            self.failed
+        );
+        if self.not_copied > 0 {
+            let _ = write!(
+                line,
+                " · {} not copied to the memory store",
+                self.not_copied
+            );
+        }
+        Some(line)
     }
 }
 
@@ -139,6 +163,11 @@ pub struct InRunAppraiser {
     known: KnownPointers,
     /// The server the run's model is on, when its starter named one.
     served: Option<Arc<Served>>,
+    /// The home's memory store, where each record is also kept (ruling 1).
+    memory: Option<Arc<crate::memory_session::SessionMemory>>,
+    /// The home has a store and it could not be opened: every record then
+    /// counts as not copied, so "no copy" is never read as "nothing owed".
+    no_store: bool,
     counts: Arc<Mutex<Counts>>,
     in_flight: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
@@ -227,10 +256,31 @@ impl InRunAppraiser {
         } else {
             NotArmed::NotLocal
         })?;
-        Ok(appraiser.on_server(
+        let appraiser = appraiser.on_server(
             crate::hold::Holds::new(crate::hold::dir_under(&home)),
             &server.base_url,
-        ))
+        );
+        // The store's copy, where the home has a store. One that is there
+        // and cannot be opened is said; the ledger is written either way.
+        Ok(match crate::memory_session::store_for_appraisals(&home) {
+            Ok(Some(memory)) => appraiser.keeping(memory),
+            Ok(None) => appraiser,
+            Err(e) => {
+                tracing::warn!(
+                    "in-run appraisal: the memory store could not be opened ({e:#}); \
+                     records go to the ledger alone"
+                );
+                let mut appraiser = appraiser;
+                appraiser.no_store = true;
+                appraiser
+            }
+        })
+    }
+
+    /// Keep each record in this memory store as well as the ledger.
+    pub(crate) fn keeping(mut self, memory: crate::memory_session::SessionMemory) -> Self {
+        self.memory = Some(Arc::new(memory));
+        self
     }
 
     /// Hold the model at `base_url` for each appraisal, and ask only while
@@ -270,6 +320,8 @@ impl InRunAppraiser {
             goals,
             known,
             served: None,
+            memory: None,
+            no_store: false,
             counts: Arc::default(),
             in_flight: Mutex::new(None),
         })
@@ -334,14 +386,16 @@ impl InRunAppraiser {
             turn,
             messages: messages.len(),
         };
-        let (provider, store, known, counts, permits, served) = (
+        let (provider, store, known, counts, permits, served, memory) = (
             self.provider.clone(),
             self.store.clone(),
             self.known.clone(),
             self.counts.clone(),
             self.permits.clone(),
             self.served.clone(),
+            self.memory.clone(),
         );
+        let no_store = self.no_store;
         let (model, asked) = (
             self.model.clone(),
             self.goals
@@ -353,14 +407,14 @@ impl InRunAppraiser {
             if let Some(ahead) = ahead {
                 let _ = ahead.await;
             }
-            let _seat = match seat {
+            let seat = match seat {
                 Some(seat) => seat,
                 None => match take_seat(&permits, &counts) {
                     Some(seat) => seat,
                     None => return,
                 },
             };
-            let _hold = match &served {
+            let hold = match &served {
                 None => None,
                 Some(served) => match served.enter(&model).await {
                     Some(held) => Some(held),
@@ -397,9 +451,39 @@ impl InRunAppraiser {
                 Ok(Err(e)) => Err(e),
                 Err(_) => Err(anyhow::anyhow!("no reply in {}s", TIMEOUT.as_secs())),
             };
+            // The model call is over: the seat and the router hold go back
+            // before the store write, which can wait on the disk or on
+            // another writer and must not keep a model switch waiting.
+            drop(hold);
+            drop(seat);
+            // The record just sealed, written across whole; not for a
+            // session the owner has withdrawn, which is owed no copy and so
+            // is asked first. Done before the counts are locked: the loop
+            // takes that lock at every point.
+            let copied = match &outcome {
+                Ok(Recorded::Written { row, .. }) if memory.is_some() || no_store => {
+                    match (store.is_withdrawn(&row.session_id), &memory) {
+                        (Ok(true), _) => Ok(()),
+                        (Ok(false), Some(memory)) => memory.retain_in_run_appraisal(row),
+                        (Ok(false), None) => {
+                            Err(anyhow::anyhow!("the memory store could not be opened"))
+                        }
+                        (Err(e), _) => Err(e),
+                    }
+                }
+                _ => Ok(()),
+            };
+            if let Err(e) = &copied {
+                tracing::warn!("in-run appraisal: no copy in the memory store: {e:#}");
+            }
             let mut counts = counts.lock().unwrap_or_else(|e| e.into_inner());
             match outcome {
-                Ok(Recorded::Written { .. }) => *counts.written.entry(kind).or_default() += 1,
+                Ok(Recorded::Written { .. }) => {
+                    *counts.written.entry(kind).or_default() += 1;
+                    if copied.is_err() {
+                        counts.not_copied += 1;
+                    }
+                }
                 Ok(Recorded::Empty) => {
                     *counts
                         .malformed
@@ -1054,6 +1138,162 @@ mod tests {
             .is_empty());
         assert_eq!(provider.0.load(std::sync::atomic::Ordering::SeqCst), 0);
         drop(switching);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// With a memory store, each record the appraiser writes is kept there
+    /// too, one a point under its own id, and a withdrawn session's is not.
+    #[tokio::test]
+    async fn each_record_is_also_kept_in_the_memory_store() {
+        use crate::memory_session::{SessionMemory, SessionMemoryRequest};
+        use crate::session::{Mark, MarkAction, Marks};
+        struct Answers;
+        #[async_trait::async_trait]
+        impl Provider for Answers {
+            fn local(&self) -> bool {
+                true
+            }
+            fn id(&self) -> &str {
+                "answers"
+            }
+            fn default_model(&self) -> &str {
+                "m"
+            }
+            async fn complete(
+                &self,
+                _req: &crate::message::CompletionRequest,
+                _sink: Option<&crate::provider::StreamSink>,
+            ) -> anyhow::Result<crate::message::CompletionResponse> {
+                Ok(crate::message::CompletionResponse {
+                    message: Message::assistant(vec![Block::text(
+                        json!({"interpretation": "The ledger is half sorted."}).to_string(),
+                    )]),
+                    stop_reason: crate::message::StopReason::EndTurn,
+                    usage: crate::message::Usage::default(),
+                    refusal: None,
+                    model: "m".into(),
+                    malformed_tool_args: 0,
+                })
+            }
+        }
+        let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "mecha-in-run-kept-{}",
+            crate::session::Session::new_id()
+        ));
+        for dir in ["db", "keys", "sessions"] {
+            crate::create_private_dir(&root.join(dir)).unwrap();
+        }
+        let request = SessionMemoryRequest {
+            protocol: "ordinary-session-memory-v1".into(),
+            db: root.join("db/test.memory-prototype.sqlite"),
+            key_file: root.join("keys/key"),
+            authority: root.join("authority"),
+            domain: "fixture".into(),
+            account: "fixture".into(),
+            scopes: Default::default(),
+        };
+        SessionMemory::initialize(&request).unwrap();
+        let make = |session: &str| {
+            InRunAppraiser::new(
+                Arc::new(Answers),
+                "m",
+                AppraisalStore::open(root.join("appraisals"))
+                    .unwrap()
+                    .with_marks_from(root.join("sessions")),
+                Permits::new(root.join("permits"), 1),
+                session,
+                Vec::new(),
+                KnownPointers::none(),
+            )
+            .unwrap()
+            .keeping(SessionMemory::open_for_recovery(&request).unwrap())
+        };
+        let messages = vec![Message::user("sort the pantry ledger")];
+        let kept = make("s-kept");
+        for kind in [PointKind::BeforeWrite, PointKind::EndOfRun] {
+            kept.at(kind, 0, &messages, Taint::default(), None);
+            kept.settle().await;
+        }
+        assert_eq!(kept.counts().not_copied, 0, "{:?}", kept.counts());
+        let in_store = || {
+            SessionMemory::open_for_recovery(&request)
+                .unwrap()
+                .appraisals_kept()
+                .unwrap()
+                .appraisals
+        };
+        let rows = in_store();
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert!(rows
+            .iter()
+            .all(|r| r.session_id == "s-kept" && r.point.is_some()));
+        assert_ne!(rows[0].id, rows[1].id);
+
+        // A session the owner has withdrawn: written to the ledger as any
+        // record is, and no copy made.
+        Marks::append(
+            &root.join("sessions"),
+            &Mark {
+                session_id: "s-gone".into(),
+                action: MarkAction::Experiment,
+                at: chrono::Utc::now(),
+                reason: None,
+            },
+        )
+        .unwrap();
+        let gone = make("s-gone");
+        gone.at(PointKind::EndOfRun, 0, &messages, Taint::default(), None);
+        gone.settle().await;
+        let counts = gone.counts();
+        assert_eq!(
+            (counts.written.values().sum::<usize>(), counts.not_copied),
+            (1, 0),
+            "{counts:?}"
+        );
+        assert_eq!(in_store().len(), 2);
+
+        // A copy the store cannot take (its database is gone) is counted
+        // and said, and the ledger's write stands.
+        std::fs::remove_dir_all(root.join("db")).unwrap();
+        kept.at(PointKind::EndOfRun, 1, &messages, Taint::default(), None);
+        kept.settle().await;
+        let counts = kept.counts();
+        assert_eq!(
+            (counts.written.values().sum::<usize>(), counts.not_copied),
+            (3, 1),
+            "{counts:?}"
+        );
+        assert!(counts
+            .line()
+            .unwrap()
+            .ends_with("· 1 not copied to the memory store"));
+
+        // A home whose store could not be opened at the start: every
+        // record counts as not copied, and a withdrawn session's, owed no
+        // copy, does not.
+        for (session, owed) in [("s-unopened", 1), ("s-gone", 0)] {
+            let mut blind = InRunAppraiser::new(
+                Arc::new(Answers),
+                "m",
+                AppraisalStore::open(root.join("appraisals"))
+                    .unwrap()
+                    .with_marks_from(root.join("sessions")),
+                Permits::new(root.join("permits"), 1),
+                session,
+                Vec::new(),
+                KnownPointers::none(),
+            )
+            .unwrap();
+            blind.no_store = true;
+            blind.at(PointKind::EndOfRun, 0, &messages, Taint::default(), None);
+            blind.settle().await;
+            let counts = blind.counts();
+            assert_eq!(
+                (counts.written.values().sum::<usize>(), counts.not_copied),
+                (1, owed),
+                "{session}: {counts:?}"
+            );
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -1159,22 +1159,9 @@ struct Appraiser {
 /// has none; one that is there and cannot be opened is said.
 #[cfg(feature = "memory-prototype")]
 fn appraisal_memory() -> Option<mecha_core::memory_session::SessionMemory> {
-    use mecha_core::memory_home::Store;
-    use mecha_core::memory_session::SessionMemory;
     let home = mecha_core::work::mecha_home().ok()?;
-    let opened = match mecha_core::memory_home::store(&home) {
-        Store::Absent => return None,
-        Store::Whole => mecha_core::memory_home::request(&home)
-            .and_then(|request| SessionMemory::open_for_recovery(&request)),
-        // A store that is there and cannot be opened is said, never read
-        // as a home with none.
-        Store::Partial | Store::Unreadable => Err(anyhow::anyhow!(
-            "it is incomplete or unreadable: {}",
-            mecha_core::memory_home::REPAIR
-        )),
-    };
-    match opened {
-        Ok(memory) => Some(memory),
+    match mecha_core::memory_session::store_for_appraisals(&home) {
+        Ok(memory) => memory,
         Err(e) => {
             eprintln!(
                 "mecha: the memory store could not be opened ({e:#}); appraisals are written \

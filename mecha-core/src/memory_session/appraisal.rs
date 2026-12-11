@@ -1,4 +1,5 @@
-//! The session appraisal kept in the store: one record a session, under a
+//! The session appraisal kept in the store: one record a session, and one
+//! for each appraisal made while it ran, under a
 //! connector general recall never serves (`memory::HIDDEN_APPRAISALS`), read
 //! only by [`SessionMemory::appraisals_kept`].
 //!
@@ -21,39 +22,206 @@
 //!   such reader: what it returns is the owner's.
 use super::SessionMemory;
 use crate::appraisal_store::TextAppraisal;
-use crate::memory::{Capture, SourceKey, HIDDEN_APPRAISALS};
+use crate::memory::{Capture, Memory, SourceKey, HIDDEN_APPRAISALS};
 use anyhow::{ensure, Result};
+
+/// The last part of the source id of a session's in-run marker
+/// ([`SessionMemory::retain_in_run_appraisal`]). A wire format.
+pub const IN_RUN_MARKER: &str = "in-run";
 
 /// The connector, a wire format: a store written under it is read under it.
 fn connector() -> String {
     format!("{HIDDEN_APPRAISALS}v1")
 }
 
-/// Every appraisal the store holds, oldest first, and how many records
+/// The home's memory store, for the appraisals' copy: `Ok(None)` when the
+/// home has none. One that is there and cannot be opened is an error for
+/// the caller to say, never a home with none.
+pub fn store_for_appraisals(home: &std::path::Path) -> Result<Option<SessionMemory>> {
+    use crate::memory_home::{self, Store};
+    match memory_home::store(home) {
+        Store::Absent => Ok(None),
+        Store::Whole => memory_home::request(home)
+            .and_then(|request| SessionMemory::open_for_recovery(&request))
+            .map(Some),
+        Store::Partial | Store::Unreadable => Err(anyhow::anyhow!(
+            "it is incomplete or unreadable: {}",
+            memory_home::REPAIR
+        )),
+    }
+}
+
+/// Every appraisal the store holds, made after a session or during it (the
+/// record's `point` says which), oldest first, and how many records
 /// under the connector could not be read as one.
 #[derive(Debug, Clone, Default)]
 pub struct KeptAppraisals {
     pub appraisals: Vec<TextAppraisal>,
+    /// How many of them were kept as made during a run: by the key they
+    /// are under, not by a `point` this build may not have read.
+    pub in_run: usize,
     pub unreadable: usize,
 }
 
 impl SessionMemory {
-    /// Keep a sealed appraisal, one a session. Kept again unchanged, it is
-    /// the same record; kept changed, it gains a revision. Refused for a
-    /// record with no session, and for a session that was forgotten.
+    /// Keep the appraisal made after a session ended, one a session. Kept
+    /// again unchanged, it is the same record; kept changed, it gains a
+    /// revision. Refused for a record with no session, and for a session
+    /// that was forgotten: the source id begins with the session's, which
+    /// is what a forget selects on, and a forgotten source is not written
+    /// back.
     pub fn retain_appraisal(&self, appraisal: &TextAppraisal) -> Result<()> {
         let session = appraisal.session_id.trim();
         ensure!(
             !session.is_empty(),
             "an appraisal with no session is not kept"
         );
+        self.keep(
+            format!("{session}:appraisal"),
+            serde_json::to_string(appraisal)?,
+        )
+    }
+
+    /// Keep an appraisal made while a session ran: one a record, under the
+    /// record's own id, beside the session's. Which kind a record is, is
+    /// the caller's to say from the ledger it came from, never read off the
+    /// record (a `point` this build cannot read loads as none).
+    ///
+    /// **A forgotten session's stay gone, new ids included.** A forget
+    /// suppresses the sources it found, and a record made later has a key
+    /// it never saw. So each session's in-run records stand behind one
+    /// marker with a fixed key, written first, and forgetting a session
+    /// suppresses that key whether or not the marker was ever written
+    /// ([`Self::suppress_appraisals`]): a marker that cannot be written
+    /// refuses every record after it.
+    pub fn retain_in_run_appraisal(&self, appraisal: &TextAppraisal) -> Result<()> {
+        self.retain_in_run_appraisal_then(appraisal, || ())
+    }
+
+    /// [`Self::retain_in_run_appraisal`], with something run after the
+    /// record is written and before the marker is written again: the seam
+    /// a test forgets the session through.
+    #[doc(hidden)]
+    pub fn retain_in_run_appraisal_then(
+        &self,
+        appraisal: &TextAppraisal,
+        between: impl FnOnce(),
+    ) -> Result<()> {
+        let (session, id) = (appraisal.session_id.trim(), appraisal.id.trim());
+        ensure!(
+            !session.is_empty(),
+            "an appraisal with no session is not kept"
+        );
+        ensure!(
+            !id.is_empty() && id != IN_RUN_MARKER && !id.contains(':'),
+            "an appraisal made during a run is kept under its id, and this one has none"
+        );
+        // One handle for the three writes. The marker is written before
+        // the record and again after it: a forget that lands between the
+        // first two suppressed the marker without ever seeing the record's
+        // key, so the second marker write is refused, and the record just
+        // written is forgotten with it.
+        let mut memory = self.memory()?;
+        let source = |id: String| SourceKey {
+            connector: connector(),
+            account: self.request.account.clone(),
+            id,
+        };
+        let capture = |memory: &mut Memory, id: String, text: String| {
+            memory.capture(Capture {
+                source: source(id),
+                text,
+                occurred_at: None,
+                scopes: self.request.scopes.clone(),
+                transcript: None,
+            })
+        };
+        let marker = || {
+            (
+                format!("{session}:appraisal:{IN_RUN_MARKER}"),
+                serde_json::json!({ "in_run_records_of": session }).to_string(),
+            )
+        };
+        // A session whose own record was forgotten is forgotten: a forget
+        // by a build older than the marker suppressed that key and no other.
+        ensure!(
+            !memory.is_suppressed(&source(format!("{session}:appraisal")))?,
+            "source was forgotten"
+        );
+        let (key, text) = marker();
+        capture(&mut memory, key, text)?;
+        let record = format!("{session}:appraisal:{id}");
+        capture(
+            &mut memory,
+            record.clone(),
+            serde_json::to_string(appraisal)?,
+        )?;
+        between();
+        let (key, text) = marker();
+        if let Err(e) = capture(&mut memory, key, text) {
+            // Only where the session was forgotten meanwhile. A write that
+            // failed for another reason leaves the record, which stands
+            // behind the marker written first, and its key unsuppressed.
+            if memory.is_suppressed(&source(marker().0)).unwrap_or(true) {
+                let _ = memory.forget(&source(record));
+            }
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    /// The store's own forget of a session and nothing more, as a build
+    /// older than the in-run marker ran it: for a test of what such a
+    /// forget left behind.
+    #[doc(hidden)]
+    pub fn forget_session_store_only(&self, session: &str) -> Result<usize> {
+        Ok(self.memory()?.forget_session(session)?.objects)
+    }
+
+    /// Whether this session's appraisals were forgotten: its own record,
+    /// and those made while it ran. A forgotten one is never kept again,
+    /// which a caller copying a ledger across counts apart from a failure.
+    pub fn appraisals_forgotten(&self, session: &str) -> Result<(bool, bool)> {
+        let memory = self.memory()?;
+        let key = |id: String| SourceKey {
+            connector: connector(),
+            account: self.request.account.clone(),
+            id,
+        };
+        Ok((
+            memory.is_suppressed(&key(format!("{session}:appraisal")))?,
+            memory.is_suppressed(&key(format!("{session}:appraisal:{IN_RUN_MARKER}")))?,
+        ))
+    }
+
+    /// Suppress the two fixed sources a session's appraisals are kept
+    /// under or behind, found or not: the session's own record, and the
+    /// marker its in-run records stand behind. Part of forgetting a
+    /// session, so a record appraised or backfilled afterwards is refused
+    /// even where the store held none before.
+    pub(super) fn suppress_appraisals(&self, session: &str) -> Result<()> {
+        // The session's forget purges whatever is kept under these; only
+        // the refusal of a later write is added here.
+        let key = |id: String| SourceKey {
+            connector: connector(),
+            account: self.request.account.clone(),
+            id,
+        };
+        self.memory()?.suppress(&[
+            key(format!("{session}:appraisal")),
+            key(format!("{session}:appraisal:{IN_RUN_MARKER}")),
+        ])?;
+        Ok(())
+    }
+
+    fn keep(&self, id: String, text: String) -> Result<()> {
         self.memory()?.capture(Capture {
             source: SourceKey {
                 connector: connector(),
                 account: self.request.account.clone(),
-                id: format!("{session}:appraisal"),
+                id,
             },
-            text: serde_json::to_string(appraisal)?,
+            text,
             occurred_at: None,
             scopes: self.request.scopes.clone(),
             transcript: None,
@@ -70,8 +238,21 @@ impl SessionMemory {
             ..KeptAppraisals::default()
         };
         for (_, capture) in records.records {
+            // A session's in-run marker is not an appraisal.
+            if capture
+                .source
+                .id
+                .ends_with(&format!(":appraisal:{IN_RUN_MARKER}"))
+            {
+                continue;
+            }
             match serde_json::from_str(&capture.text) {
-                Ok(appraisal) => kept.appraisals.push(appraisal),
+                Ok(appraisal) => {
+                    // `<session>:appraisal` is the session's own; anything
+                    // longer is one made during it.
+                    kept.in_run += usize::from(!capture.source.id.ends_with(":appraisal"));
+                    kept.appraisals.push(appraisal)
+                }
                 Err(_) => kept.unreadable += 1,
             }
         }

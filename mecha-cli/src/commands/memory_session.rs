@@ -57,8 +57,9 @@ pub enum Cmd {
     /// Write every session appraisal in the appraisal file into the store,
     /// as this build reads it. Safe to run again: a record already there
     /// is left as it is. A row that names no session is counted and
-    /// passed over; a session that was forgotten is refused, listed, and
-    /// the exit is non-zero.
+    /// passed over, and so is a row of a session that was forgotten, which
+    /// is never kept again. A row the store refuses for another reason is
+    /// listed and the exit is non-zero.
     AppraisalsBackfill,
     /// Inspect bounded authenticated originals for host source selection.
     Sources {
@@ -206,25 +207,69 @@ pub async fn execute(args: Args) -> Result<()> {
             );
             let memory = SessionMemory::open_for_recovery(&request)?;
             // A read: a home that never appraised anything gains no directory.
-            let (rows, skipped) =
-                match mecha_core::appraisal_store::AppraisalStore::open_existing_default() {
-                    Some(store) => store.for_owner()?,
-                    None => (Vec::new(), 0),
-                };
+            // Both ledgers: the record made after each session, and the
+            // ones made while it ran.
+            let (mut rows, mut skipped, mut in_run) = (Vec::new(), 0, Vec::new());
+            if let Some(store) =
+                mecha_core::appraisal_store::AppraisalStore::open_existing_default()
+            {
+                (rows, skipped) = store.for_owner()?;
+                let unread;
+                (in_run, unread) = store.in_run_for_owner()?;
+                skipped += unread;
+            }
+            let (in_file, in_run_in_file) = (rows.len(), in_run.len());
             let before = memory.appraisals_kept()?.appraisals.len();
             let mut refused = Vec::new();
             // A row that names no session cannot be kept (its source id is
             // what a forget selects on) and never will be: counted, and not
             // a failure, or one such row fails every run for good.
-            let mut no_session = 0usize;
-            for row in &rows {
+            let (mut no_session, mut no_id, mut forgotten) = (0usize, 0usize, 0usize);
+            // Asked once a session: forgotten rows are counted, and not a
+            // failure, or one forgotten session fails every run for good.
+            let mut gone = std::collections::BTreeMap::<String, (bool, bool)>::new();
+            // Which ledger a row came from decides how it is kept.
+            for (row, during) in rows
+                .iter()
+                .map(|r| (r, false))
+                .chain(in_run.iter().map(|r| (r, true)))
+            {
+                // An in-run row is kept under its own id; one without has
+                // no key, for good, and is counted the same way.
                 if row.session_id.trim().is_empty() {
                     no_session += 1;
                     continue;
                 }
-                if let Err(e) = memory.retain_appraisal(row) {
+                if during
+                    && matches!(
+                        row.id.trim(),
+                        "" | mecha_core::memory_session::IN_RUN_MARKER
+                    )
+                {
+                    no_id += 1;
+                    continue;
+                }
+                let session = row.session_id.trim();
+                let (own, in_run_gone) = match gone.get(session) {
+                    Some(g) => *g,
+                    None => {
+                        let g = memory.appraisals_forgotten(session)?;
+                        gone.insert(session.to_string(), g);
+                        g
+                    }
+                };
+                if own || (during && in_run_gone) {
+                    forgotten += 1;
+                    continue;
+                }
+                let kept = if during {
+                    memory.retain_in_run_appraisal(row)
+                } else {
+                    memory.retain_appraisal(row)
+                };
+                if let Err(e) = kept {
                     refused.push(
-                        serde_json::json!({"session": row.session_id, "why": format!("{e:#}")}),
+                        serde_json::json!({"session": row.session_id, "id": row.id, "why": format!("{e:#}")}),
                     );
                 }
             }
@@ -233,11 +278,15 @@ pub async fn execute(args: Args) -> Result<()> {
             serde_json::json!({
                 "protocol": SESSION_MEMORY_PROTOCOL,
                 "status": "backfilled",
-                "in_file": rows.len(),
+                "in_file": in_file,
+                "in_run_in_file": in_run_in_file,
                 "unreadable_lines": skipped,
                 "no_session": no_session,
+                "in_run_no_id": no_id,
+                "forgotten": forgotten,
                 "kept_before": before,
                 "kept": kept.appraisals.len(),
+                "kept_in_run": kept.in_run,
                 "unreadable_in_store": kept.unreadable,
                 "refused": refused,
             })

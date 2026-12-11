@@ -109,6 +109,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   asked about the run's own goal chain and every charter line. `mecha run`
   prints what became of its points when it ends. Nothing is read back into
   a run.
+- **In-run appraisals are kept in the memory store and shown.** Each is
+  written to the store as well as its ledger, under its own id and
+  forgotten with its session; `mecha memory-session appraisals-backfill`
+  now writes both ledgers across. `mecha sessions appraise <session>` and
+  `--text` print them beside the session's own appraisal, each with its
+  decision point, and every appraisal now shows what it assumed without
+  checking, what it calls for next, what would settle its prediction and
+  how many goals it was asked about. The end-of-run count line names why
+  a reply was malformed.
 - **A session's appraisal is also kept in the memory store**
   (`memory-prototype` builds, and only where the home has a store):
   `mecha distill` writes each appraisal there after the file, and
