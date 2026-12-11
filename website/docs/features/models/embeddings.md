@@ -20,7 +20,7 @@ mecha keeps three embedders, each best at something different:
 |---|---|---|---|---|---|---|---|
 | **EmbeddingGemma 2** | the default: text and pictures, fast and small | 0.529 | yes | **108** | 2.7 GB (1.6 GB text only) | 1.5 GB | Apache-2.0 |
 | WeMM-Embedding-Omni-5B | the best text retrieval, if you can wait for it | **0.579** | yes | 14 | 8.5 GB | 7.0 GB | Apache-2.0 |
-| harrier-oss-v1-0.6b | text only; served from August to December 2026 | 0.501 | no | 70 | 5.8 GB | 1.2 GB | MIT |
+| harrier-oss-v1-0.6b | text only; the embedder since August 2026 | 0.501 | no | 70 | 5.8 GB | 1.2 GB | MIT |
 
 :::note
 On 2026-12-11 EmbeddingGemma 2 was chosen to replace harrier. Until that
@@ -30,8 +30,10 @@ the choice was made on.
 
 ## Choosing between them
 
-- **EmbeddingGemma 2** beats harrier on text, finds pictures best of anything
-  tested, is the fastest, and uses half harrier's GPU memory. It is modular:
+- **EmbeddingGemma 2** is no worse than harrier on text (its lead is inside
+  the noise), finds pictures best of anything tested, is the fastest, and
+  loads in 2.7 GB where harrier as served takes 5.8 GB (part of that gap is
+  harrier's longer context; see the system note below). It is modular:
   a 270M text model plus vision and audio encoders in a separate projector
   file. Text alone needs no projector. Leaving it out gives identical
   vectors and the same speed in 1.6 GB instead of 2.7 GB, and the model
@@ -40,19 +42,23 @@ the choice was made on.
   text (see the confidence intervals below). It is seven times slower, needs
   three times the GPU memory, and its pictures come second to EmbeddingGemma
   2. It is worth it where retrieval quality matters more than the time a
-  rebuild takes: re-embedding a 22,000-episode graph takes about 27 minutes
-  on it, against about 3.5 on EmbeddingGemma 2.
+  rebuild takes: at the rates below, embedding a 22,000-episode graph takes
+  about 27 minutes on it against about 3.5 on EmbeddingGemma 2, before the
+  graph's own chunking and writes.
 - **harrier** does text only. It remains the model to compare against, and
   the fallback for an install that has not switched.
 
 **Changing the embedder means re-embedding everything.** Vectors from
 different models live in different spaces, so an old vector compared with a
-new query gives a number that means nothing. The graph, document search and
-persona file search each record the vector length they were built with. When the length changes it drops its old vectors
-and embeds the passages again: the graph's tables are rebuilt, and document
-and persona search re-embed as their files are next read. The three models
-return different lengths (768, 2,560 and 1,024), so the check catches a
-switch among them.
+new query gives a number that means nothing. Document search and persona
+file search record the vector length and query wording they were built
+with; when either changes they drop their stored vectors and embed passages
+again as files are next read. The graph server is told the model's name and
+vector length by mecha's settings rather than finding them out. Given a new
+length it rebuilds its vector tables, and the graph is then re-embedded by
+an explicit rebuild. Told the wrong length, it refuses every search instead
+of mixing vectors. The three models return different lengths (768, 2,560
+and 1,024), so a switch among them cannot pass unnoticed.
 
 **Similarity thresholds belong to one model.** A cut-off such as "0.97 is a
 duplicate" describes one model's spread of scores. Each model spreads
@@ -97,7 +103,7 @@ show the same character (precision@10; chance is 0.31) or the same place
 |---|---|---|---|---|
 | EmbeddingGemma 2 | **0.86** | **0.93** | **0.78** | 3.2 |
 | WeMM-Embedding-Omni-5B | 0.85 | 0.91 | 0.73 | 1.9 |
-| WeMM-Embedding-Omni-0.9B | 0.82 | 0.91 | 0.68 | 4.6 |
+| WeMM-Embedding-Omni-0.9B (failed fidelity; for context only) | 0.82 | 0.91 | 0.68 | 4.6 |
 | Qwen3-VL-Embedding-2B | 0.79 | 0.89 | 0.74 | 2.2 |
 
 **Fidelity.** A GGUF is a conversion, and a conversion can quietly drift
@@ -110,8 +116,14 @@ and WeMM-5B (Q8_0) passed. WeMM-0.9B's Q8_0 narrowly failed: median 0.969 on
 pictures and 0.979 on passages. Small models lose more to 8-bit
 quantization.
 
-**System.** Episodes/s is wall-clock text embedding. GPU memory is the
-server process's, read from `nvidia-smi` once the model had loaded. Cold
+**System.** Episodes/s is the wall-clock time to embed the 5,000-episode
+pool over HTTP, each episode cut at 8,000 characters, with no chunking and
+no database writes. A real re-embed of the graph runs slower: harrier's full
+rebuilds measured about 45–50 vectors a second. GPU memory is the server
+process's, read from `nvidia-smi` once the model had loaded, at the context
+each server was started with (`-c` in the files table): harrier at 32k,
+WeMM-5B at 16k, EmbeddingGemma 2 at 8k. A longer context reserves more
+memory, so the column compares the servers as run, not the models alone. Cold
 start is from launch until the server answers its health check: harrier
 3.1 s, EmbeddingGemma 2 3.1 s (2.0 s text only), WeMM-5B 8.4 s,
 Qwen3-VL-2B 5.3 s.
@@ -133,7 +145,8 @@ and nothing reports it.
 ### Not kept
 
 - **Qwen3-VL-Embedding-2B and WeMM-Embedding-Omni-0.9B** both fail the text
-  rule against harrier.
+  rule against harrier, and WeMM-0.9B's 8-bit file also failed the fidelity
+  gate.
 - **WeMM's 35B-A3B mixture of experts** is too large for a machine that also
   holds the chat model: 39 GB at Q8. Embedding a passage touches every
   expert, so loading experts from disk as they are needed saves no memory.
@@ -147,7 +160,7 @@ and nothing reports it.
 The text results come from one person's graph, with questions written by a
 model. They rank these models on that kind of material, not on yours. The
 picture set is generated pictures, not photographs. Public leaderboards
-predicted the earlier choice badly. In August, Qwen3-Embedding-0.6B scored far above the
-incumbent on MTEB and only tied it on the graph
-([changelog](/docs/features/memory/graph/changelog)). Measure on your own data before you
-switch.
+predicted the earlier choice badly. In August, Qwen3-Embedding-0.6B scored
+far above the incumbent on MTEB and only tied it on the graph
+([changelog](/docs/features/memory/graph/changelog)). Measure on your own
+data before you switch.
