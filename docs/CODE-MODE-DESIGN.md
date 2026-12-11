@@ -193,7 +193,10 @@ no files, environment, network or clock, leads with `fs_read` and
 `fs_list` when the program has them (in M2's first 35 runs, 19 of the 27
 first programs failed on `open()` or `os.listdir`), and lists the
 functions it was given. An unknown import is left as monty's own
-`ModuleNotFoundError`.
+`ModuleNotFoundError`, and the result carries a line after it saying that
+nothing can be installed and, for a program given `document_read`, that it
+reads spreadsheets, Word files and PDFs (`with_import_hint`; a run asked for
+`openpyxl`, `pandas` and `zipfile` in turn on 2026-12-11).
 
 **A function the program assigned over is named.** `size = size(h)` in a
 loop made the next call fail with monty's "'int' object is not callable"
