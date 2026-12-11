@@ -313,12 +313,26 @@ export function whenLine(event, zone) {
 }
 
 /**
- * How old the read is, for the header: `as of 2:14pm`. The page shows what
- * the cache held before the live read returns, and this is what says so.
+ * A read's stamp as the owner reads it: the time alone when it was today in
+ * their zone, the day with it when it was not. `serve` runs for weeks and a
+ * failed account's rows are never re-dated, so a bare `10am` could be this
+ * morning or last Monday. Null for a stamp that is not an instant.
  */
-export function asOf(answer) {
-  const at = answer?.read_at && inZone(answer.read_at, answer.zone);
-  return at ? `as of ${clock(at.minutes)}` : '';
+function readAt(stamp, zone, now) {
+  const at = stamp && inZone(stamp, zone);
+  if (!at) return null;
+  const today = nowIn(zone, now)?.date;
+  return { time: clock(at.minutes), day: at.date === today ? null : dayLabel(at.date) };
+}
+
+/**
+ * How old the read is, for the header: `as of 2:14pm`, or `as of Fri 11,
+ * 2:14pm` for a read from another day. The page shows what the cache held
+ * before the live read returns, and this is what says so.
+ */
+export function asOf(answer, now = new Date()) {
+  const at = answer && readAt(answer.read_at, answer.zone, now);
+  return at ? `as of ${at.day ? `${at.day}, ` : ''}${at.time}` : '';
 }
 
 /** Seconds since the answer was read. Infinity when it carries no stamp. */
@@ -338,11 +352,11 @@ export const REFRESH_EVERY = 5 * 60 * 1000;
  * because "could not refresh, showing 2:14pm" and "could not read, nothing
  * shown" ask different things of the owner.
  */
-export function troubles(answer) {
+export function troubles(answer, now = new Date()) {
   const out = [];
   const since = (stamp) => {
-    const at = stamp && inZone(stamp, answer.zone);
-    return at ? `showing what was read at ${clock(at.minutes)}` : 'nothing to show for it';
+    const at = readAt(stamp, answer.zone, now);
+    return at ? `showing what was read ${at.day ? `on ${at.day} ` : ''}at ${at.time}` : 'nothing to show for it';
   };
   if (answer?.refresh_error) out.push(`Could not refresh: ${answer.refresh_error} — ${since(answer.read_at)}.`);
   for (const a of answer?.accounts ?? []) {

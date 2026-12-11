@@ -3020,6 +3020,42 @@ mod tests {
     /// calendar picker showed "no calendars" for an account it could not
     /// read. The failure is a row now; all of them failing is still a failure.
     #[test]
+    fn an_unreadable_account_is_a_row_with_an_error_not_a_missing_one() {
+        use crate::types::MailError;
+        let ok = || Ok(serde_json::json!([{"id": "primary", "name": "Calendar"}]));
+        let bad = || {
+            Err(MailError::ApiError {
+                status: 401,
+                message: "token expired".into(),
+            })
+        };
+
+        let rows = super::calendar_rows(vec![
+            ("campus".into(), Provider::Outlook, ok()),
+            ("personal".into(), Provider::Google, bad()),
+        ])
+        .unwrap();
+        assert_eq!(rows.len(), 2, "both accounts are listed: {rows:?}");
+        assert_eq!(rows[0]["account"], "campus");
+        assert!(rows[0].get("error").is_none());
+        assert_eq!(rows[1]["account"], "personal");
+        assert_eq!(rows[1]["calendars"], serde_json::json!([]));
+        assert!(
+            rows[1]["error"].as_str().unwrap().contains("401"),
+            "{rows:?}"
+        );
+
+        let all_bad = super::calendar_rows(vec![
+            ("campus".into(), Provider::Outlook, bad()),
+            ("personal".into(), Provider::Google, bad()),
+        ]);
+        assert!(
+            all_bad.is_err(),
+            "every account failing is a failure, not two empty rows"
+        );
+    }
+
+    #[test]
     fn a_window_stamp_is_one_instant_or_one_day() {
         // Graph's seven fractional digits, and an offset, both land on UTC.
         assert_eq!(
@@ -3095,42 +3131,6 @@ mod tests {
         assert!(all.contains("account `home`: down"), "{all}");
         // No accounts is no rows, not a failure.
         assert_eq!(window_rows(vec![]).unwrap(), Vec::<Value>::new());
-    }
-
-    #[test]
-    fn an_unreadable_account_is_a_row_with_an_error_not_a_missing_one() {
-        use crate::types::MailError;
-        let ok = || Ok(serde_json::json!([{"id": "primary", "name": "Calendar"}]));
-        let bad = || {
-            Err(MailError::ApiError {
-                status: 401,
-                message: "token expired".into(),
-            })
-        };
-
-        let rows = super::calendar_rows(vec![
-            ("campus".into(), Provider::Outlook, ok()),
-            ("personal".into(), Provider::Google, bad()),
-        ])
-        .unwrap();
-        assert_eq!(rows.len(), 2, "both accounts are listed: {rows:?}");
-        assert_eq!(rows[0]["account"], "campus");
-        assert!(rows[0].get("error").is_none());
-        assert_eq!(rows[1]["account"], "personal");
-        assert_eq!(rows[1]["calendars"], serde_json::json!([]));
-        assert!(
-            rows[1]["error"].as_str().unwrap().contains("401"),
-            "{rows:?}"
-        );
-
-        let all_bad = super::calendar_rows(vec![
-            ("campus".into(), Provider::Outlook, bad()),
-            ("personal".into(), Provider::Google, bad()),
-        ]);
-        assert!(
-            all_bad.is_err(),
-            "every account failing is a failure, not two empty rows"
-        );
     }
 
     /// **The incident, as an assertion about the answer.**

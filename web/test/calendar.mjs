@@ -162,19 +162,29 @@ assert.equal(whenLine({ is_all_day: true, start_time: '2026-12-11', end_time: '2
 assert.equal(whenLine({ start_time: 'soon', end_time: 'later' }, NY), 'time could not be read');
 
 // The header says when the rows were read, in the owner's zone.
-assert.equal(asOf(answer), 'as of 2:14pm');
+const sameDay2 = new Date('2026-12-11T22:00:00Z');
+assert.equal(asOf(answer, sameDay2), 'as of 2:14pm');
+// A read from another day says which day: `serve` runs for weeks, and a
+// three-day-old read shown as "2:14pm" reads as this afternoon (review of #998).
+const later = new Date('2026-12-14T15:00:00Z');
+assert.equal(asOf(answer, later), 'as of Fri 11, 2:14pm');
+// Evening in New York is already tomorrow in UTC: still the owner's same day.
+assert.equal(asOf(answer, new Date('2026-12-12T03:00:00Z')), 'as of 2:14pm');
 assert.equal(asOf(null), '');
 assert.equal(ageSeconds(answer, Date.parse('2026-12-11T19:15:30Z')), 90);
 assert.equal(ageSeconds({}), Infinity);
 
 // What could not be read says whether anything older is on the page.
-const t = troubles({ ...answer, refresh_error: 'the provider is down' });
+const t = troubles({ ...answer, refresh_error: 'the provider is down' }, sameDay2);
 assert.equal(t.length, 4);
 assert.equal(t[0], 'Could not refresh: the provider is down — showing what was read at 2:14pm.');
 assert.equal(t[1], 'work · Team could not be read: 503 — showing what was read at 10am.');
 assert.equal(t[2], 'work · Gone could not be read: 403 — nothing to show for it.');
 assert.equal(t[3], 'home could not be read: token revoked — nothing to show for it.');
 assert.deepEqual(troubles({ zone: NY, accounts: [] }), []);
+const old = troubles({ ...answer, refresh_error: 'the provider is down' }, later);
+assert.equal(old[0], 'Could not refresh: the provider is down — showing what was read on Fri 11 at 2:14pm.');
+assert.equal(old[1], 'work · Team could not be read: 503 — showing what was read on Fri 11 at 10am.');
 
 // Every layer has its own hue, steady across reads of the same list.
 const hues = layerHues(answer);
