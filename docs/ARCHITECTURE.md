@@ -7480,6 +7480,13 @@ refusal. The specification and the survey behind it are
   `prompt` floor: the wrapper's argv is judged against the rules whatever the
   setting, because that lookup only ever raises the decision, and gating it
   once made turning the knob off silently disable the `timeout 5 rm -rf` rule.
+  **The floor is for a command nothing else bounds**: a tool that says its
+  commands are confined (`Tool::confines_commands` — `shell` behind a working
+  sandbox with no network, the same two facts that narrow its egress) is
+  judged by `ExecPolicy::decide_for` without it, word lookups untouched. On
+  2026-12-11 a chat set to `allow` asked about every `python3 -c` a bwrap-
+  confined run wrote, where the code could reach the chat's folder and nothing
+  else.
   A quoted argument the splitter finds opaque (`bash -ec 'cd /tmp; rm -rf
   x'`) gets the same forbidden-word search an opaque outer command gets. The
   floor is about inline source and wrappers, **not about an interpreter

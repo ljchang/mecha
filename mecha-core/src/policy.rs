@@ -45,6 +45,16 @@
 //! `timeout 5 rm -rf`. `[approval] strict_inline_eval` is on by default;
 //! turning it off is a decision someone makes on purpose.
 //!
+//! **The floor is for a command nothing else bounds.** It exists because
+//! words cannot see inside code. A tool that says its commands run inside
+//! a working sandbox with no network ([`crate::tool::Tool::confines_commands`])
+//! is bounded by that instead, and the floor does not apply to it
+//! ([`ExecPolicy::decide_for`]): the code can reach the run's own folder and
+//! nothing else, which is what any plain command there can already do. The
+//! word lookups are untouched, so a `forbid` still fires on what an
+//! interpreter wraps. Before this, a chat the owner had set to `allow`
+//! asked about every `python3 -c` a confined run wrote (2026-12-11).
+//!
 //! **Examples are checked at load.** An `allow` rule and every patterned
 //! rule must carry `match` examples, every `match` example must match the
 //! rule and every `not_match` must not — so a rule that does not do what its
@@ -406,6 +416,16 @@ impl ExecPolicy {
     /// Judge one call. `None` means no rule spoke, and the approver decides
     /// as it always has.
     pub fn decide(&self, tool: &str, input: &Value) -> Option<Ruling> {
+        self.decide_for(tool, input, false)
+    }
+
+    /// [`Self::decide`] for a tool that may confine what it runs. `confined`
+    /// is the tool's own word that this command runs inside a sandbox with
+    /// no network: the inline-eval floor is then not applied, and nothing
+    /// else changes — every `forbid` and `prompt` rule, by pattern or by
+    /// words, is asked exactly as for an unconfined command.
+    pub fn decide_for(&self, tool: &str, input: &Value, confined: bool) -> Option<Ruling> {
+        let strict_inline_eval = self.strict_inline_eval && !confined;
         let rules: Vec<&RuleConfig> = self.rules_for(tool).collect();
         if rules.is_empty() {
             return None;
@@ -491,7 +511,7 @@ impl ExecPolicy {
             // (PR #148's review). Over-approximate like `narrowing_words`,
             // and only at segment heads, so `ls *.txt | grep make` is not a
             // wrapper because a wrapper's name appears in it.
-            if self.strict_inline_eval
+            if strict_inline_eval
                 && opaque_segments(command).iter().any(|seg| {
                     runs_its_arguments(seg)
                         // A head the shell will expand is a program this
@@ -575,7 +595,7 @@ impl ExecPolicy {
                 }
                 // Under the strict check, never below Prompt: an allowlisted
                 // interpreter is not an allowlisted command.
-                if self.strict_inline_eval {
+                if strict_inline_eval {
                     decision = Some(
                         decision
                             .unwrap_or(RuleDecision::Prompt)
@@ -1784,6 +1804,40 @@ mod tests {
         // `Prompt` — that was a cliff on headless surfaces once `consult`
         // failed closed (one `forbid` blocked every glob in every trigger).
         assert_eq!(p.decide("shell", &cmd("git status > out")), None);
+    }
+
+    /// A confined command is not asked about for running code from its
+    /// arguments, split or opaque, and is still forbidden by what that code
+    /// is seen to wrap. Unconfined, the same commands ask.
+    #[test]
+    fn the_inline_eval_floor_is_for_an_unconfined_command() {
+        let p = ExecPolicy {
+            rules: vec![
+                rule("shell", &[&["rm"], &["-rf"]], RuleDecision::Forbid),
+                rule("shell", &[&["ls"]], RuleDecision::Allow),
+            ],
+            strict_inline_eval: true,
+        };
+        let ask =
+            |c: &str, confined: bool| p.decide_for("shell", &cmd(c), confined).map(|r| r.decision);
+        for inline in [
+            "python3 -c 'print(1)'",
+            "python3 -c 'print(1)' > out.txt",
+            "python3 <<< 'print(1)'",
+        ] {
+            assert_eq!(ask(inline, false), Some(RuleDecision::Prompt), "{inline}");
+            assert_eq!(ask(inline, true), None, "{inline}");
+        }
+        // The word lookups do not depend on confinement.
+        for wrapped in ["timeout 5 rm -rf x", "bash -ec 'cd /tmp; rm -rf x'"] {
+            assert_eq!(ask(wrapped, true), Some(RuleDecision::Forbid), "{wrapped}");
+        }
+        // And `decide` is the unconfined answer.
+        assert_eq!(
+            p.decide("shell", &cmd("python3 -c 'print(1)'"))
+                .map(|r| r.decision),
+            Some(RuleDecision::Prompt)
+        );
     }
 
     /// Turning the inline-eval strictness off does not switch off the wrapper

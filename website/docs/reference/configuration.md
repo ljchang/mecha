@@ -354,6 +354,9 @@ and refuses when nobody can answer. `forbid` refuses without asking.
 `[approval] strict_inline_eval` is a global-only boolean, default `true`.
 Inline code and command wrappers such as `python -c` and `sh -c` require at
 least a prompt under this setting. Prefix rules are not a shell sandbox.
+A `shell` confined by `[sandbox]` with `network = false` is the exception:
+the sandbox bounds what inline code can reach, so it is not asked about
+there. `forbid` and `prompt` rules still apply to what the code wraps.
 
 Project rules append to global rules; a project cannot replace your restrictions.
 Outbox staging happens before approval rules. A global `allow` or `prompt` rule

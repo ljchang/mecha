@@ -645,6 +645,14 @@ impl Tool for Shell {
         })
     }
 
+    /// The same two facts that narrow the capabilities below: a sandbox is
+    /// on (and `Sandbox::preflight` stops a run whose sandbox does not
+    /// work), and nothing in it reaches the network. A backend that only
+    /// narrows the network (`can_reach_network`) does not earn this.
+    fn confines_commands(&self) -> bool {
+        self.sandbox.is_enabled() && !self.sandbox.can_reach_network()
+    }
+
     fn capabilities(&self) -> Capabilities {
         // Unconfined, `shell` is universal: it reads your machine, it can
         // `curl` data out, and it can delete things. Taint tracking cannot see
@@ -1363,6 +1371,18 @@ mod tests {
             network,
             ..SandboxConfig::default()
         })))
+    }
+
+    /// Only a sandbox that is on and closes the network lets `shell` say
+    /// its commands are confined, which is what lifts the approval rules'
+    /// inline-eval floor. Landlock narrows the network without closing it.
+    #[test]
+    fn shell_says_its_commands_are_confined_only_behind_a_closed_sandbox() {
+        assert!(shell_with(Backend::Bwrap, false).confines_commands());
+        assert!(shell_with(Backend::Docker, false).confines_commands());
+        assert!(!shell_with(Backend::Bwrap, true).confines_commands());
+        assert!(!shell_with(Backend::None, false).confines_commands());
+        assert!(!shell_with(Backend::Landlock, false).confines_commands());
     }
 
     /// The built-ins' effect classes (`tool::effect`, ROLLOUT-DESIGN.md

@@ -521,6 +521,16 @@ pub trait Tool: Send + Sync {
         None
     }
 
+    /// Whether the commands this tool runs are confined: inside a working
+    /// sandbox, with no network. The approval rules' inline-eval floor is
+    /// for a command nothing else bounds, and is not applied to one this
+    /// says is bounded ([`crate::policy::ExecPolicy::decide_for`]). `false`
+    /// unless the tool can vouch for it: a wrapper that does not pass this
+    /// through keeps the floor, which is the safe side.
+    fn confines_commands(&self) -> bool {
+        false
+    }
+
     /// The argument that names workspace files this tool sends with its
     /// call, when it has one ([`crate::carried`]). The loop pins those files
     /// when the call is staged, and learns only that the tool carries some,

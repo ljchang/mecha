@@ -8483,7 +8483,14 @@ impl Agent {
         // judged call and the executed one need not even agree. `Allow <
         // Prompt < Forbid` has to hold at this boundary, which is the same
         // rule that says a hook may narrow policy and never loosen it.
-        let ruling = match (cx.policy.decide(name, input), cx.policy.decide(name, shown)) {
+        // A tool that confines what it runs is not asked about for running
+        // code from its arguments (`ExecPolicy::decide_for`): its sandbox
+        // bounds that, where words cannot.
+        let confined = tool.confines_commands();
+        let ruling = match (
+            cx.policy.decide_for(name, input, confined),
+            cx.policy.decide_for(name, shown, confined),
+        ) {
             (Some(raw), Some(filled)) if filled.decision > raw.decision => Some(filled),
             (Some(raw), _) => Some(raw),
             (None, filled) => filled,
@@ -24372,6 +24379,77 @@ match = ["cargo publish"]
             vec!["shell: an approval rule asks that this `shell` call be approved"],
             "the prompt rule consulted, once, with the ruling's reason"
         );
+    }
+
+    /// Inline code is asked about from a shell nothing bounds, and not
+    /// from one that says its commands are confined; a `forbid` on what
+    /// the code wraps refuses from either.
+    #[tokio::test]
+    async fn inline_code_asks_only_where_the_shell_is_unconfined() {
+        struct Shell {
+            ran: Arc<Mutex<Vec<Value>>>,
+            confined: bool,
+        }
+        #[async_trait]
+        impl Tool for Shell {
+            fn name(&self) -> &str {
+                "shell"
+            }
+            fn description(&self) -> &str {
+                ""
+            }
+            fn input_schema(&self) -> Value {
+                json!({"type": "object"})
+            }
+            fn confines_commands(&self) -> bool {
+                self.confined
+            }
+            async fn call(&self, input: Value, _ctx: &ToolCtx) -> Result<ToolOutput> {
+                self.ran.lock().unwrap().push(input);
+                Ok(ToolOutput::ok("ran"))
+            }
+        }
+        for confined in [false, true] {
+            let ran = Arc::new(Mutex::new(Vec::new()));
+            let approver = Arc::new(Recording {
+                asked: Mutex::new(Vec::new()),
+                consulted: Mutex::new(Vec::new()),
+                permitted: Mutex::new(Vec::new()),
+            });
+            let (agent, _) = agent_with_tools(
+                vec![
+                    shell_call("t0", "python3 -c 'print(1)' > out.txt"),
+                    shell_call("t1", "timeout 5 rm -rf build"),
+                    assistant(vec![Block::text("done")], StopReason::EndTurn),
+                ],
+                vec![Arc::new(Shell {
+                    ran: Arc::clone(&ran),
+                    confined,
+                })],
+                PermissionMode::Allow,
+            );
+            let cx = RunContext {
+                approver: Arc::clone(&approver) as Arc<dyn Approver>,
+                ..agent.context().as_ref().clone()
+            }
+            .with_policy(rules(GIT_RULES));
+            let mut convo = Conversation::user("go");
+            agent.run_in(&cx, &mut convo, None).await.unwrap();
+
+            assert_eq!(
+                ran.lock().unwrap().len(),
+                1,
+                "confined={confined}: only the first ran"
+            );
+            let consulted = approver.consulted.lock().unwrap().len();
+            let asked = approver.asked.lock().unwrap().len();
+            // Unconfined, the floor's prompt; confined, the mode's own answer.
+            assert_eq!(
+                (consulted, asked),
+                if confined { (0, 1) } else { (1, 0) },
+                "confined={confined}"
+            );
+        }
     }
 
     /// A declared default may **raise** a ruling and never lower one.
