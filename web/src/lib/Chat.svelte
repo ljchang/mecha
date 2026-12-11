@@ -1849,6 +1849,11 @@
   }
   async function saveToLibrary() {
     if (!saving) return;
+    // The chat and the picture as they are now: the answer may land after
+    // a switch, and the verdict is this chat's picture's, never the path's
+    // namesake in the next.
+    const k = key;
+    const path = saving.path;
     saving.busy = true;
     saving.msg = null;
     try {
@@ -1864,7 +1869,7 @@
         }),
       });
       if (!res.ok) throw new Error((await res.text()).trim());
-      verdicts.did(saving.path, 'save');
+      if (k === key) verdicts.did(path, 'save');
       const name = tameName(saving.name);
       saving = { ...saving, busy: false, msg: `Saved as ${name}. Name ${name} in a chat to draw them again.`, done: true };
     } catch (e) {

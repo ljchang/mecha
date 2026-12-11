@@ -342,5 +342,48 @@ await ok('an ask made while a tap is out waits for it, whichever the server read
   assert.deepEqual(srv.acts.map(([k]) => k), ['down'], 'the owed ask went with the chat');
 });
 
+// --- the chat page's own report sites -------------------------------------
+
+await ok('a save to the library is the verdict of the chat it was asked in', async () => {
+  // The answer may land after a switch, and `images/a.png` is a name every
+  // chat's workspace has: reported then, it would be a verdict on the next
+  // chat's different picture. Driven over the shipped `saveToLibrary`.
+  const src = fs.readFileSync(new URL('../src/lib/Chat.svelte', import.meta.url), 'utf8');
+  const marker = '  async function saveToLibrary() {';
+  const start = src.indexOf(marker);
+  assert.ok(start >= 0, marker);
+  const fn = src.slice(start, src.indexOf('\n  }\n', start) + 4);
+  const rig = () => {
+    let release;
+    const slow = new Promise((r) => (release = r));
+    const did = [];
+    const p = new Function(
+      'slow', 'did',
+      `'use strict';
+       let key = 'main';
+       let saving = { path: 'images/a.png', name: 'Rook', description: ' a tall rook ', locked: false };
+       const tameName = (n) => n.toLowerCase();
+       const verdicts = { did: (path, kind) => did.push([key, path, kind]) };
+       const fetch = async () => { await slow; return { ok: true }; };
+       ${fn}
+       return { saveToLibrary, switchTo: (k) => { key = k; }, saving: () => saving };`,
+    )(slow, did);
+    return { p, did, release };
+  };
+  const stayed = rig();
+  const a = stayed.p.saveToLibrary();
+  stayed.release();
+  await a;
+  assert.deepEqual(stayed.did, [['main', 'images/a.png', 'save']]);
+  assert.equal(stayed.p.saving().done, true);
+
+  const left = rig();
+  const b = left.p.saveToLibrary();
+  left.p.switchTo('other');
+  left.release();
+  await b;
+  assert.deepEqual(left.did, [], 'nothing is reported into the chat arrived at');
+});
+
 client.flush?.();
 console.log(`\npicture-verdict: ${passed} passed`);
