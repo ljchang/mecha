@@ -56,7 +56,11 @@ triage found in a thread is in Mail.
   route returns them. `serve::jobs::next_times` already answers "the next
   *n* fires after an instant, or why the schedule cannot be read" for
   `/api/jobs/preview`; the new route is that, bounded by an end instead of
-  a count, and it inherits the never-runs and bad-timezone answers.
+  a count, and it inherits the never-runs and bad-timezone answers. It needs
+  a cap of its own: cron here resolves to the minute with no floor, so an
+  every-minute job across a padded month is some sixty thousand instants.
+  Past the cap the layer says "runs N times" for the day and draws no
+  markers.
 - **`meeting-prep` is a starter template, not a job that takes an event.**
   `web/src/lib/jobs.js` offers it as a schedule to save (weekdays, "look at
   tomorrow's calendar"). Nothing today runs prep for one named event.
@@ -138,7 +142,8 @@ so the taint arrives with the text; or the event is folded into the prompt
 under a stem `Taint::arm_for_content` matches. That function has two kinds
 of stem, and only one will do: the situation brief's kind arms `private`
 alone, and the diagnostician's digest and the persona files arm `private`
-and `untrusted`. A stranger's prose needs the second kind; a fold under the
+and `untrusted`. (A third family, the `stem_of` readers, arms a pair the
+harness chose per fold.) A stranger's prose needs both legs armed; a fold under the
 first would leave the interlock open with both legs present. The tool shape
 is preferred: it adds no stem, and the run reads the event as it is at that
 moment.
@@ -216,7 +221,9 @@ Three things follow from the two-call shape:
 first occurrence *this and all following* is the same thing.
 
 **A calendar the account cannot write is read-only on the page**, by the
-same `can_edit` the outbox's picker reads.
+answer the outbox's picker reads: Graph's `can_edit`, or on Google an
+`access_role` of owner or writer. `calendar_window` answers it once as
+`can_edit` for both.
 
 ## 4. The read path and the cache
 
@@ -233,7 +240,12 @@ cuts it the same way, with a test on a Graph-shaped stamp. `mecha-mail events --
 runs `mecha-mail freebusy`, and answers `GET /api/calendar/events?month=`.
 The month is cut in `[agent] timezone`, the zone the page then places every
 instant in, and the answer names it; a month cached under another zone is a
-miss.
+miss. That setting is optional. With none the month is cut in UTC, never in
+the machine's zone (`time::window_zone` refuses that fallback, and says
+why), and the page shows the zone it is drawing in so a UTC week is not
+mistaken for the owner's. A week that straddles two months reads the month
+its Monday is in; the other month's padding holds the same days and is not
+consulted.
 The writes come in step 4. An account that could not be read is a row with
 an `error`, as in `calendar_list`, and a calendar that could not be read
 carries its own.
@@ -314,6 +326,9 @@ it is not in the first build.
 - Whether the day starts at midnight or at an hour the owner sets, and which
   day starts the week.
 - Whether a declined or cancelled event is drawn faint or left out.
+- Whether an edit the owner makes from the page leaves a record. An outbox
+  release has a card and a reconcile behind it; a move made here, once the
+  undo window closes, has neither.
 - What the shared keymap's other keys do on a selected event (`↵`, `a`,
   `⌫`, `e`). The page takes ↑, ↓ and `z` from `keymap.js`, whose contract
   is that a key means one thing on every page (owner's ruling, 2026-12-01),
