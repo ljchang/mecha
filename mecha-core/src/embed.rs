@@ -49,6 +49,11 @@ pub const RECALL_INSTRUCTION: &str =
 /// here is a chunk, not a document.
 pub const MAX_CHARS: usize = 8_000;
 
+/// The most a passage template's own wording may add to a passage: the
+/// catalog's are 20 and 38 characters. Bounded so a passage at `MAX_CHARS`
+/// still fits the server's physical batch with its wording on.
+pub const PASSAGE_WRAP_CHARS: usize = 128;
+
 /// Host-declared encoding identity. These labels describe the configured artifact;
 /// an echoed alias is not proof of the server's weights or preprocessing.
 #[derive(Debug, Clone)]
@@ -101,9 +106,11 @@ impl EncodingProfile {
         }
         if spec.passage_template.matches("{text}").count() != 1
             || spec.passage_template.contains("{instruction}")
-            || spec.passage_template.len() > 8192
         {
             bail!("passage template requires exactly one text placeholder");
+        }
+        if spec.passage_template.chars().count() - "{text}".len() > PASSAGE_WRAP_CHARS {
+            bail!("passage template's wording is at most {PASSAGE_WRAP_CHARS} characters");
         }
         use sha2::{Digest, Sha256};
         // A versioned JSON tuple is unambiguous even when labels contain delimiters.
@@ -167,6 +174,13 @@ impl EncodingProfile {
     }
 
     fn format(&self, input: &EmbeddingInput) -> Result<String> {
+        // The caller's text is held to `MAX_CHARS`; a passage's wording rides
+        // on top of it, bounded at construction, so a passage at the cap is
+        // never refused for the profile's own words (review of #987).
+        let limit = match input.task {
+            Task::Passage => MAX_CHARS + PASSAGE_WRAP_CHARS,
+            _ => MAX_CHARS,
+        };
         // Check before allocation, including the otherwise unbounded caller text.
         if input.text.chars().take(MAX_CHARS + 1).count() > MAX_CHARS {
             bail!("checked embedding input exceeds scalar limit");
@@ -208,7 +222,7 @@ impl EncodingProfile {
                 text
             }
         };
-        if formatted.chars().take(MAX_CHARS + 1).count() > MAX_CHARS {
+        if formatted.chars().take(limit + 1).count() > limit {
             bail!("formatted checked embedding input exceeds scalar limit");
         }
         Ok(formatted)

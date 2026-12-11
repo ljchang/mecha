@@ -84,6 +84,27 @@ fn reply(data: serde_json::Value) -> String {
     serde_json::json!({"model":"synthetic-model", "data":data}).to_string()
 }
 
+/// A passage at the cap is accepted with its profile's wording on, and a
+/// wording past the bound is refused at construction (review of #987).
+#[test]
+fn a_passage_at_the_cap_is_not_refused_for_its_wording() {
+    let mut s = spec();
+    s.passage_template = "title: none | text: {text}".into();
+    let p = EncodingProfile::new(s.clone()).unwrap();
+    let at_cap = EmbeddingInput {
+        text: "x".repeat(MAX_CHARS),
+        task: Task::Passage,
+    };
+    assert!(p.format(&at_cap).is_ok());
+    let past = EmbeddingInput {
+        text: "x".repeat(MAX_CHARS + 1),
+        task: Task::Passage,
+    };
+    assert!(p.format(&past).is_err());
+    s.passage_template = format!("{}{{text}}", "w".repeat(PASSAGE_WRAP_CHARS + 1));
+    assert!(EncodingProfile::new(s).is_err());
+}
+
 #[test]
 fn profile_identity_covers_every_component() {
     let baseline = profile().id().to_string();

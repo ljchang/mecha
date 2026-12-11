@@ -495,20 +495,39 @@ pub fn point_graph_config(path: &Path, e: &Entry, keep_copy: bool) -> Result<boo
         .with_context(|| format!("{}: [llm] is not a table", path.display()))?;
     let mut changed = false;
     for (_, key, value) in graph_settings(e) {
-        let want: Option<toml_edit::Item> = value.map(|v| match key {
-            "embed_model" => toml_edit::value(v),
-            _ => toml_edit::value(v.parse::<i64>().expect("a number")),
-        });
-        let now = llm.get(key).map(|i| i.to_string().trim().to_string());
-        let next = want.as_ref().map(|i| i.to_string().trim().to_string());
-        if now == next {
+        // Compared as values, not as rendered items: a comment beside the
+        // line is decor, and must not read as a difference (review of #987).
+        let want: Option<toml_edit::Value> = match value {
+            None => None,
+            Some(v) if key == "embed_model" => Some(v.into()),
+            Some(v) => Some(
+                v.parse::<i64>()
+                    .with_context(|| format!("{key} = {v:?} is not a number"))?
+                    .into(),
+            ),
+        };
+        let now = llm.get(key).and_then(|i| i.as_value());
+        let same = match (now, &want) {
+            (None, None) => true,
+            (Some(a), Some(b)) => match (a.as_str(), b.as_str()) {
+                (Some(x), Some(y)) => x == y,
+                _ => a.as_integer().is_some() && a.as_integer() == b.as_integer(),
+            },
+            _ => false,
+        };
+        if same {
             continue;
         }
-        match (want, llm.get_mut(key)) {
-            // In place, so the comment above the line stays with it.
-            (Some(item), Some(slot)) => *slot = item,
-            (Some(item), None) => {
-                llm.insert(key, item);
+        match (want, llm.get_mut(key).and_then(|i| i.as_value_mut())) {
+            // In place, keeping the line's own decor: the comment above it
+            // and the one beside it both stay.
+            (Some(v), Some(slot)) => {
+                let decor = slot.decor().clone();
+                *slot = v;
+                *slot.decor_mut() = decor;
+            }
+            (Some(v), None) => {
+                llm.insert(key, toml_edit::Item::Value(v));
             }
             (None, _) => {
                 llm.remove(key);
@@ -708,7 +727,7 @@ mod tests {
         // A character is at least a token's worth of text for this
         // tokenizer in practice; the prompt's own words ride on top.
         assert!(ub >= e.graph_max_chars.unwrap() + 64);
-        assert!(ub >= crate::embed::MAX_CHARS + 64);
+        assert!(ub >= crate::embed::MAX_CHARS + crate::embed::PASSAGE_WRAP_CHARS);
     }
 
     #[test]
@@ -833,6 +852,17 @@ mod tests {
             .count();
         assert_eq!(kept, 1, "the old graph config is kept once");
         assert!(!update_graph_config(&home.join("absent.toml"), &HARRIER).unwrap());
+
+        // A comment beside a value is decor: the same values are no change,
+        // and a changed value keeps the comment beside it (review of #987).
+        let beside = home.join("beside.toml");
+        let text = "[llm]\nembed_model = \"embeddinggemma-2\"\nembed_dims = 768 # measured\nembed_max_chars = 8000\n";
+        std::fs::write(&beside, text).unwrap();
+        assert!(!update_graph_config(&beside, &EMBEDDINGGEMMA_2).unwrap());
+        assert_eq!(std::fs::read_to_string(&beside).unwrap(), text);
+        assert!(update_graph_config(&beside, &HARRIER).unwrap());
+        let now = std::fs::read_to_string(&beside).unwrap();
+        assert!(now.contains("embed_dims = 1024 # measured"), "{now}");
     }
 
     /// A rewrite keeps the file's mode: the configs it edits can hold a key
