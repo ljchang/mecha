@@ -263,9 +263,40 @@ pub fn by_alias(alias: &str) -> Option<&'static Entry> {
     ENTRIES.iter().find(|e| e.alias == alias)
 }
 
-/// The cut-offs that belong to vectors of this width. A width no entry has
-/// is a server mecha did not choose: it gets harrier's, which is what every
-/// store used before the catalog, rather than none.
+/// The cut-offs of the model a server named: a catalog entry's own, and
+/// harrier's for a model outside the catalog (or one not yet measured),
+/// which is what every store used before the catalog (review of #987: a
+/// stranger at an entry's width must not get that entry's numbers).
+pub fn thresholds_of(entry: Option<&Entry>) -> Thresholds {
+    entry
+        .and_then(|e| e.thresholds)
+        .or(UNRECORDED.thresholds)
+        .expect("harrier's thresholds are set")
+}
+
+/// A query's vector, with the cut-offs of the model that made it.
+#[derive(Debug, Clone, Copy)]
+pub struct QueryVector<'a> {
+    pub vec: &'a [f32],
+    pub thresholds: Thresholds,
+}
+
+impl<'a> QueryVector<'a> {
+    /// The cut-offs by width alone, for a vector whose maker was not asked
+    /// (see [`thresholds_for_width`]).
+    pub fn by_width(vec: &'a [f32]) -> Self {
+        Self {
+            vec,
+            thresholds: thresholds_for_width(vec.len()),
+        }
+    }
+}
+
+/// The cut-offs that belong to vectors of this width, for when the server
+/// was not asked what it serves: [`crate::embed::Embedder::thresholds`]
+/// answers by the name it gave. A width no entry has is a server mecha did
+/// not choose: it gets harrier's, which is what every store used before the
+/// catalog, rather than none.
 pub fn thresholds_for_width(dims: usize) -> Thresholds {
     ENTRIES
         .iter()

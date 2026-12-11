@@ -2610,9 +2610,11 @@ module.
     already hold ride in that turn's message under the same two stems.
     - Chat start covers what fits its budget, so per-turn recall reaches what
       it left out: episodes past the newest five, and facts the budget cut.
-    - A meaning hit needs `min_cosine(width)`, the served model's
+    - A meaning hit needs the served model's
       `embedder::Thresholds::persona_min` — harrier's 0.5 set by hand, the
-      others rate-matched to it on the owner's stores — and meaning counts
+      others rate-matched to it on the owner's stores — chosen by the name
+      the server gave (`Embedder::thresholds`), never by width alone: a model
+      outside the catalog at an entry's width gets harrier's. Meaning counts
       only when half the candidates carry a vector of the query's length;
       equal by meaning, the newer ranks first so recency is not cancelled. A
       message under `MIN_QUERY_CHARS` searches nothing.

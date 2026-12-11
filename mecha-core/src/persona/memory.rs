@@ -1713,7 +1713,7 @@ impl Memory {
     pub fn recall_search(
         &self,
         query: &str,
-        qvec: Option<&[f32]>,
+        qvec: Option<crate::embedder::QueryVector<'_>>,
         kinds: &[Recallable],
         skip: &dyn Fn(&str) -> bool,
         k: usize,
@@ -1787,14 +1787,15 @@ impl Memory {
         }
 
         let mut by_meaning = false;
-        if let Some(q) = qvec {
+        if let Some(query) = qvec {
+            let q = query.vec;
             let mut stmt = self.conn.prepare("SELECT uid, vec FROM vectors")?;
             let rows = stmt.query_map([], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
             })?;
             let mut embedded = 0usize;
             let mut ranked: Vec<(String, f32)> = Vec::new();
-            let floor = min_cosine(q.len());
+            let floor = query.thresholds.persona_min;
             for row in rows {
                 let (uid, blob) = row?;
                 if !pool.contains_key(&uid) {

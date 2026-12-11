@@ -219,18 +219,28 @@ impl Tool for MemorySearch {
         if !self.store.join(&self.persona).join(MEMORY_DB).is_file() {
             return Ok(ToolOutput::ok("You remember nothing yet."));
         }
+        // The vector with the cut-offs of the model that made it, by the
+        // name its server gave (review of #987).
         let qvec = match &self.embedder {
             Some(e) => tokio::time::timeout(EMBED_WAIT, e.recall_query(query))
                 .await
                 .ok()
-                .and_then(Result::ok),
+                .and_then(Result::ok)
+                .map(|v| {
+                    let t = e.thresholds(v.len());
+                    (v, t)
+                }),
             None => None,
         };
         let (store, name, q) = (self.store.clone(), self.persona.clone(), query.to_owned());
         let found = tokio::task::spawn_blocking(move || {
             Memory::open_to_edit(&store, &name)?.recall_search(
                 &q,
-                qvec.as_deref(),
+                qvec.as_ref()
+                    .map(|(vec, thresholds)| crate::embedder::QueryVector {
+                        vec,
+                        thresholds: *thresholds,
+                    }),
                 &kinds,
                 &|_| false,
                 limit,

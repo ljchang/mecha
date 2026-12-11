@@ -316,6 +316,8 @@ fn checked_vectors(body: &[u8], count: usize, profile: &EncodingProfile) -> Resu
 #[derive(Debug, Clone, Copy)]
 struct Served {
     prompt: crate::embedder::Prompt,
+    /// The catalog entry the server named; `None` for a model outside it.
+    entry: Option<&'static crate::embedder::Entry>,
     width: Option<usize>,
 }
 
@@ -395,25 +397,37 @@ impl Embedder {
                 .or_else(|| body["models"][0]["name"].as_str())
                 .ok_or_else(|| anyhow!("the embeddings server at {} named no model", self.url))?;
             Ok(match crate::embedder::by_alias(alias) {
-                Some(e) => e.prompt,
+                Some(e) => (e.prompt, Some(e)),
                 None => {
                     tracing::warn!(
                         alias,
                         "the embeddings server serves a model outside mecha's catalog; \
                              wording its inputs the Qwen3/harrier way"
                     );
-                    crate::embedder::Prompt::Instruct
+                    (crate::embedder::Prompt::Instruct, None)
                 }
             })
         }
         .await?;
+        let (prompt, entry) = prompt;
         let mut slot = self.served.lock().unwrap();
         Ok(slot
             .get_or_insert(Served {
                 prompt,
+                entry,
                 width: None,
             })
             .prompt)
+    }
+
+    /// The cut-offs for a vector this client made: the model's the server
+    /// named, harrier's for one outside the catalog, and by width only if
+    /// the server has not yet been asked (review of #987).
+    pub fn thresholds(&self, width: usize) -> crate::embedder::Thresholds {
+        match *self.served.lock().unwrap() {
+            Some(s) => crate::embedder::thresholds_of(s.entry),
+            None => crate::embedder::thresholds_for_width(width),
+        }
     }
 
     /// Note the width a reply came back at. `false` when it differs from
@@ -803,6 +817,27 @@ mod tests {
         assert_eq!(seen[2], ["task: search result | query: q"], "{seen:?}");
         // And it stays known: the next request is one request.
         e.query("r").await.unwrap();
+    }
+
+    /// The cut-offs follow the name the server gave, not the width: a
+    /// model outside the catalog at an entry's width gets harrier's, not
+    /// that entry's (review of #987).
+    #[tokio::test]
+    async fn a_stranger_at_a_catalog_width_gets_harrier_s_cut_offs() {
+        use crate::embedder::{EMBEDDINGGEMMA_2, HARRIER};
+        let (port, _, _) = switchable_server("some-768-wide-model").await;
+        let e = Embedder::new(&format!("http://127.0.0.1:{port}")).unwrap();
+        assert_eq!(
+            e.thresholds(768),
+            EMBEDDINGGEMMA_2.thresholds.unwrap(),
+            "not yet asked: by width"
+        );
+        e.served_prompt().await.unwrap();
+        assert_eq!(e.thresholds(768), HARRIER.thresholds.unwrap());
+        let (port, _, _) = switchable_server("embeddinggemma-2").await;
+        let g = Embedder::new(&format!("http://127.0.0.1:{port}")).unwrap();
+        g.served_prompt().await.unwrap();
+        assert_eq!(g.thresholds(768), EMBEDDINGGEMMA_2.thresholds.unwrap());
     }
 
     #[tokio::test]

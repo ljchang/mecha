@@ -93,8 +93,9 @@ pub const FAILED_STEM: &str = "The harness went to look through your earlier ses
 pub const NOTHING: &str = "nothing close in earlier sessions.";
 
 // The least likeness by meaning a passage must have to be handed over is the
-// served model's (`embedder::Thresholds::recall_floor`), found by the query
-// vector's width: a cosine cut-off describes one model's spread of scores.
+// served model's (`embedder::Thresholds::recall_floor`), by the name the
+// server gave (`Embedder::thresholds`): a cosine cut-off describes one
+// model's spread of scores.
 // harrier's 0.55 came from the development texts, where a passage about the
 // same thing scored 0.55 to 0.64 against what was asked with, one from the
 // same service about something else 0.45 to 0.55, and an unrelated one under
@@ -990,6 +991,7 @@ fn choose_for(
     spans: &[(i64, Span, Vec<f32>)],
     query: &str,
     qvec: &[f32],
+    floor: f32,
     handed: &BTreeSet<i64>,
     conversation: Option<&str>,
     clean: bool,
@@ -1020,7 +1022,6 @@ fn choose_for(
     let mut seen: BTreeSet<String> = BTreeSet::new();
     // Only vectors made the query's way: one of another length is another
     // model's, and its cosine says nothing.
-    let floor = crate::embedder::thresholds_for_width(qvec.len()).recall_floor;
     let candidates: Vec<(usize, f32)> = spans
         .iter()
         .enumerate()
@@ -1350,6 +1351,7 @@ impl Tool for Spans {
                 )))
             }
         };
+        let floor = self.embedder.thresholds(qvec.len()).recall_floor;
         // The record a call just returned, whole, when the harness asks
         // with one (`result_input`). Not in the schema, and nothing more
         // than that keeps it the harness's: a caller that names the field
@@ -1415,6 +1417,7 @@ impl Tool for Spans {
                 &embedded(&index, web)?,
                 &query,
                 &qvec,
+                floor,
                 &handed,
                 asking.as_deref(),
                 clean,
