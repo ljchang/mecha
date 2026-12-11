@@ -12103,6 +12103,10 @@ after its run in any case. What holds:
   from its `DecisionPoint::messages` where that count is exact, which is
   a session whose list was never rewritten (it only grew, so the record
   saw the loaded list's first that-many messages), and nowhere else.
+  A record that stood after a result needs no rewrite guard: that result
+  is the newest one its list held, its first appearance in the union is
+  the original (a compaction's copy of it comes later and is skipped),
+  and nothing the run had read by then sits after the original.
 - **Evidence is what the run received.** A call's result, an error or an
   empty one included (a failed write is what refutes "the file will be
   written"; the claims' packet leaves errors out and this walk does not),

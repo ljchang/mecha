@@ -103,6 +103,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   verdict that cites nothing holding its quote is stored as undetermined.
   `mecha sessions appraise` shows it under each record and as one line of
   counts (`docs/SITUATED-APPRAISAL-DESIGN.md` §9, row 4).
+- **An appraisal reply whose judgment cites its support as something
+  other than a claim's index is kept.** The entry is dropped and counted
+  on the record (`support_unread`), and the judgment stands with its
+  direction. It used to cost the whole reply (`shape:judgments.because`),
+  which on the local model was most replies made during a run.
 - **The loop can tell an appraiser its decision points**
   (`memory-prototype` builds): an owner turn after the first, a call that
   writes or sends, a failed or empty result, and the run's end. The

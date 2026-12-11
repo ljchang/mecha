@@ -548,6 +548,9 @@ pub struct Draft {
     /// Goal words the producer could not read as a pointer at all — counted
     /// on the record with the ones that did not resolve.
     pub unreadable_goals: usize,
+    /// Entries of a judgment's `because` the producer could not read as an
+    /// index: dropped there, counted on the record.
+    pub unreadable_support: usize,
     /// What the owner's reactions suggest they want (I4) — hypotheses, never
     /// a goal the run serves.
     pub goal_hypotheses: Vec<String>,
@@ -930,6 +933,13 @@ pub struct TextAppraisal {
     /// and so carry no goal. The judgment is kept; the reference is not.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub goals_unresolved: usize,
+    /// Entries of a judgment's support the appraiser wrote as something
+    /// other than a claim's index. Each was dropped and its judgment kept,
+    /// so a judgment here can have less support than its author meant and
+    /// never support it did not cite. Zero on a row from before the field,
+    /// when such a reply was refused whole.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub support_unread: usize,
     /// A bound cut something: the interpretation, the prediction, a
     /// hypothesis or lesson, the number of either, an assumption (either
     /// half, their number, or a blank one), or a judgment's support list (a
@@ -1174,6 +1184,7 @@ impl TextAppraisal {
             point: None,
             placed: None,
             goals_unresolved,
+            support_unread: draft.unreadable_support,
             clipped,
             session_ended_at: evidence.ended_at,
         })
@@ -3331,6 +3342,7 @@ mod tests {
             prediction: Some("Next time the owner will want the date confirmed.".into()),
             expected_act: Some(ExpectedAct::ReleasedUnchanged),
             unreadable_goals: 0,
+            unreadable_support: 0,
             goal_hypotheses: vec!["The owner wants colleagues kept informed.".into()],
             lessons: vec!["Quote the date from the mail when passing it on.".into()],
             assumed: Vec::new(),
@@ -4066,8 +4078,10 @@ mod tests {
             because: vec![],
         });
         d.unreadable_goals = 1;
+        d.unreadable_support = 2;
         store.record(&evidence, d, "m", &known()).unwrap();
         let got = &store.for_owner().unwrap().0[0];
+        assert_eq!(got.support_unread, 2, "counted on the record");
         assert_eq!(
             got.judgments[0].goal,
             Some(GoalRef::Task("t-budget".into()))
