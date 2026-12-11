@@ -1,0 +1,358 @@
+//! Files a staged send carries: pinned when the draft is staged, attached
+//! when the owner releases it.
+//!
+//! `mail_send` and `mail_reply` take `attachments`, a list of paths in the
+//! chat's folder. A private file the model chose, going to an address the
+//! model chose, is what an injection wants, so nothing here trusts the call
+//! (the owner's ruling of 2026-12-11 that a model may attach from the chat's
+//! folder is a ruling that the *owner reviews it*, not that it is safe):
+//!
+//! - **The bytes are fixed at staging, by the harness** ([`pin`]). Each path
+//!   goes through the run's jail, the file is read once, hashed, and copied
+//!   into the outbox's own store under its hash. The staged arguments then
+//!   name the file by `sha256`, with its name and size beside it: that is
+//!   what the reviewer is shown, and it cannot change after they look. The
+//!   chat's folder is not read again — it may be gone by the time a draft is
+//!   released, and a release runs under a different root than the chat did
+//!   (`Tool::fixed_workspace`).
+//! - **Bytes leave only on a release** ([`attach`]). The one caller that
+//!   holds the outbox's file store is the code releasing a reviewed draft
+//!   (`ToolCtx::outbox_release`). A send that runs any other way — the tool
+//!   not routed through the outbox, a program, a job — has no store to read,
+//!   so a call with files is refused before the server is asked anything.
+//! - **A model cannot write a pin.** [`pin`] takes paths and nothing else:
+//!   an entry that already looks pinned is refused at staging, so the only
+//!   pins that exist were written here from a file the jail admitted.
+//! - **The server never opens a path.** It is handed `{name, mime_type,
+//!   data}` and refuses an entry without bytes
+//!   (`mecha-mail`, `forward::out_files`).
+//!
+//! The loop learns only that some tool carries files
+//! ([`crate::tool::Tool::carried_files_arg`]), never which.
+
+use crate::tool::ToolCtx;
+use base64::Engine as _;
+use serde_json::{json, Value};
+use sha2::Digest as _;
+use std::path::{Path, PathBuf};
+
+/// The argument a carrying tool names its files in.
+pub const ARG: &str = "attachments";
+
+/// The most one send's files may come to. Gmail's own limit, and the cap
+/// the other direction already has (`mail_attachment_get`).
+pub const MAX_BYTES: u64 = 25 * 1024 * 1024;
+/// The most files one send carries.
+pub const MAX_FILES: usize = 20;
+
+/// Where an outbox keeps the files its drafts carry, by hash.
+pub fn store_dir(outbox_root: &Path) -> PathBuf {
+    outbox_root.join("files")
+}
+
+fn hex(bytes: &[u8]) -> String {
+    sha2::Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn is_sha256(s: &str) -> bool {
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// A content type from a file's extension, for the common office kinds;
+/// anything else is bytes. Never read from the file: a wrong label here is
+/// cosmetic, and the recipient's client decides for itself.
+fn mime_of(name: &str) -> &'static str {
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
+    match ext.as_deref() {
+        Some("pdf") => "application/pdf",
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        Some("txt" | "md") => "text/plain",
+        Some("csv") => "text/csv",
+        Some("html" | "htm") => "text/html",
+        Some("json") => "application/json",
+        Some("zip") => "application/zip",
+        Some("xlsx") => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        Some("docx") => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        Some("pptx") => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Pin the files `args[key]` names: each path resolved in `ctx`'s jail,
+/// read, hashed and copied into `outbox_root`'s store, and the entry
+/// replaced by `{path, name, size, sha256, mime_type}`.
+///
+/// `Err` is why the draft cannot be staged, in words for the model; nothing
+/// is staged then (the loop fails closed on it).
+pub fn pin(args: &mut Value, key: &str, ctx: &ToolCtx, outbox_root: &Path) -> Result<(), String> {
+    let Some(list) = args.get(key).filter(|v| !v.is_null()) else {
+        return Ok(());
+    };
+    let Some(list) = list.as_array() else {
+        return Err(format!("`{key}` must be a list of file paths"));
+    };
+    if list.len() > MAX_FILES {
+        return Err(format!(
+            "{} files is more than the {MAX_FILES} one message carries",
+            list.len()
+        ));
+    }
+    let dir = store_dir(outbox_root);
+    let mut pinned = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+    let mut total = 0u64;
+    for entry in list {
+        let Some(raw) = entry.as_str() else {
+            return Err(format!(
+                "`{key}` takes file paths and nothing else: name each file by its path in \
+                 this chat's folder"
+            ));
+        };
+        let path = ctx
+            .resolve_for(raw, crate::grant::Access::Read)
+            .map_err(|e| format!("cannot attach `{raw}`: {e:#}"))?;
+        let meta = std::fs::metadata(&path).map_err(|e| format!("cannot attach `{raw}`: {e}"))?;
+        if !meta.is_file() {
+            return Err(format!("cannot attach `{raw}`: it is not a file"));
+        }
+        total = total.saturating_add(meta.len());
+        if total > MAX_BYTES {
+            return Err(format!(
+                "the files come to more than {} MB, which a mail provider refuses",
+                MAX_BYTES >> 20
+            ));
+        }
+        let bytes = std::fs::read(&path).map_err(|e| format!("cannot attach `{raw}`: {e}"))?;
+        // The file can grow between the look and the read; what was read is
+        // what counts.
+        if bytes.len() as u64 > MAX_BYTES {
+            return Err(format!("cannot attach `{raw}`: it grew past the size cap"));
+        }
+        let name = crate::workspace_files::tame_filename(raw, "attachment");
+        // A recipient, and the provider's own read-back, tell files apart
+        // by name.
+        if names.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+            return Err(format!(
+                "two of the files would be named `{name}`: rename one before attaching both"
+            ));
+        }
+        let sha = hex(&bytes);
+        keep(&dir, &sha, &bytes).map_err(|e| format!("cannot keep `{raw}` for review: {e}"))?;
+        pinned.push(json!({
+            "path": raw,
+            "name": name,
+            "size": bytes.len(),
+            "sha256": sha,
+            "mime_type": mime_of(&name),
+        }));
+        names.push(name);
+    }
+    args[key] = Value::Array(pinned);
+    Ok(())
+}
+
+/// Write `bytes` at `dir/<sha>` unless they are already there. Through a
+/// sibling and a rename, so a reader never sees half a file.
+fn keep(dir: &Path, sha: &str, bytes: &[u8]) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    let at = dir.join(sha);
+    if at.is_file() {
+        return Ok(());
+    }
+    let tmp = dir.join(format!(".{sha}.{}", std::process::id()));
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, &at)
+}
+
+/// Put the pinned files' bytes on a call that is about to run: each entry
+/// of `args[key]` gains `data`, read from `store` and checked against its
+/// pin. `store` is `Some` only on the release of a reviewed draft.
+///
+/// `Err` is why nothing may be sent, before the server is asked anything.
+pub fn attach(args: &mut Value, key: &str, store: Option<&Path>) -> Result<(), String> {
+    let Some(list) = args.get_mut(key).filter(|v| !v.is_null()) else {
+        return Ok(());
+    };
+    let Some(list) = list.as_array_mut() else {
+        return Err(format!(
+            "`{key}` must be a list of files, so nothing was sent"
+        ));
+    };
+    if list.is_empty() {
+        return Ok(());
+    }
+    let Some(store) = store else {
+        return Err(format!(
+            "a message with files is sent only from a draft the owner has reviewed, and this \
+             call is not the release of one, so nothing was sent. Route this tool through \
+             `[outbox] tools` to send with `{key}`."
+        ));
+    };
+    let mut total = 0u64;
+    for entry in list.iter_mut() {
+        let (Some(sha), Some(name)) = (
+            entry["sha256"].as_str().filter(|s| is_sha256(s)),
+            entry["name"].as_str(),
+        ) else {
+            return Err(
+                "a file on this draft was never pinned for review, so nothing was sent".into(),
+            );
+        };
+        let name = name.to_string();
+        let bytes = std::fs::read(store.join(sha)).map_err(|e| {
+            format!("the reviewed copy of `{name}` could not be read ({e}), so nothing was sent")
+        })?;
+        if hex(&bytes) != sha || entry["size"].as_u64() != Some(bytes.len() as u64) {
+            return Err(format!(
+                "the kept copy of `{name}` is not the file that was reviewed, so nothing was sent"
+            ));
+        }
+        total += bytes.len() as u64;
+        if total > MAX_BYTES {
+            return Err(format!(
+                "the files come to more than {} MB, so nothing was sent",
+                MAX_BYTES >> 20
+            ));
+        }
+        entry["data"] = Value::String(base64::engine::general_purpose::STANDARD.encode(&bytes));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("mecha-carried-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("chat/attachments")).unwrap();
+        dir
+    }
+
+    fn ctx(dir: &Path) -> ToolCtx {
+        ToolCtx {
+            workspace: dir.join("chat"),
+            ..Default::default()
+        }
+    }
+
+    /// The whole road: a path becomes a pin with the file kept under its
+    /// hash, and the release puts exactly those bytes on the call — even
+    /// after the chat's copy has changed or gone.
+    #[test]
+    fn a_path_is_pinned_at_staging_and_its_reviewed_bytes_leave_at_release() {
+        let dir = scratch("road");
+        std::fs::write(dir.join("chat/attachments/receipt.pdf"), b"%PDF parking").unwrap();
+        let outbox = dir.join("outbox");
+        let mut args =
+            json!({"to": "ines@example.edu", "attachments": ["attachments/receipt.pdf"]});
+        pin(&mut args, "attachments", &ctx(&dir), &outbox).unwrap();
+        let entry = args["attachments"][0].clone();
+        assert_eq!(entry["name"], "receipt.pdf");
+        assert_eq!(entry["size"], 12);
+        assert_eq!(entry["mime_type"], "application/pdf");
+        assert!(entry.get("data").is_none(), "a staged draft holds no bytes");
+        let sha = entry["sha256"].as_str().unwrap().to_string();
+        assert!(store_dir(&outbox).join(&sha).is_file());
+
+        // The chat's copy is rewritten, then removed: the reviewed bytes go.
+        std::fs::write(dir.join("chat/attachments/receipt.pdf"), b"something else").unwrap();
+        std::fs::remove_dir_all(dir.join("chat")).unwrap();
+        attach(&mut args, "attachments", Some(&store_dir(&outbox))).unwrap();
+        let data = args["attachments"][0]["data"].as_str().unwrap();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .unwrap();
+        assert_eq!(bytes, b"%PDF parking");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Outside a release there is no store, and a call with files stops
+    /// before the server: an unrouted send cannot carry one.
+    #[test]
+    fn files_leave_only_on_a_release() {
+        let mut args = json!({"attachments": ["attachments/receipt.pdf"]});
+        let why = attach(&mut args, "attachments", None).unwrap_err();
+        assert!(
+            why.contains("reviewed") && why.contains("nothing was sent"),
+            "{why}"
+        );
+        // No files, no refusal: an ordinary send is untouched.
+        for mut plain in [
+            json!({}),
+            json!({"attachments": []}),
+            json!({"attachments": null}),
+        ] {
+            let before = plain.clone();
+            attach(&mut plain, "attachments", None).unwrap();
+            assert_eq!(plain, before);
+        }
+    }
+
+    /// The jail decides what may be pinned, and a model cannot hand in a
+    /// pin of its own.
+    #[test]
+    fn what_cannot_be_pinned_is_refused_by_name() {
+        let dir = scratch("refuse");
+        std::fs::write(dir.join("secret.txt"), b"outside the chat").unwrap();
+        std::fs::write(dir.join("chat/a.txt"), b"a").unwrap();
+        std::fs::create_dir_all(dir.join("chat/sub")).unwrap();
+        std::fs::write(dir.join("chat/sub/A.txt"), b"b").unwrap();
+        let outbox = dir.join("outbox");
+        for (bad, says) in [
+            (json!(["../secret.txt"]), "cannot attach"),
+            (json!(["missing.pdf"]), "cannot attach"),
+            (json!(["sub"]), "not a file"),
+            (
+                json!([{"name": "x", "sha256": "0".repeat(64), "size": 1}]),
+                "file paths and nothing else",
+            ),
+            (json!("a.txt"), "must be a list"),
+            (json!(["a.txt", "sub/A.txt"]), "would be named"),
+        ] {
+            let mut args = json!({"attachments": bad});
+            let why = pin(&mut args, "attachments", &ctx(&dir), &outbox).unwrap_err();
+            assert!(why.contains(says), "{why}");
+        }
+        assert!(!store_dir(&outbox).join("x").exists());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A kept copy that is not the reviewed file, or a pin that names no
+    /// hash, sends nothing.
+    #[test]
+    fn a_kept_copy_that_changed_sends_nothing() {
+        let dir = scratch("tamper");
+        std::fs::write(dir.join("chat/a.txt"), b"reviewed").unwrap();
+        let outbox = dir.join("outbox");
+        let mut args = json!({"attachments": ["a.txt"]});
+        pin(&mut args, "attachments", &ctx(&dir), &outbox).unwrap();
+        let sha = args["attachments"][0]["sha256"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        std::fs::write(store_dir(&outbox).join(&sha), b"swapped!").unwrap();
+        let why = attach(&mut args.clone(), "attachments", Some(&store_dir(&outbox))).unwrap_err();
+        assert!(why.contains("not the file that was reviewed"), "{why}");
+        // A hash that is a path is not a hash.
+        let mut forged =
+            json!({"attachments": [{"name": "x", "sha256": "../../etc/passwd", "size": 1}]});
+        let why = attach(&mut forged, "attachments", Some(&store_dir(&outbox))).unwrap_err();
+        assert!(why.contains("never pinned"), "{why}");
+        std::fs::remove_dir_all(dir).ok();
+    }
+}

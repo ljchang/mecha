@@ -8243,71 +8243,83 @@ impl Agent {
         // approval, later and out of band.
         if routed {
             let route = cx.outbox.as_ref().expect("routed implies a route");
-            let (staged_args, filled_defaults) =
+            let (mut staged_args, filled_defaults) =
                 staged.expect("routed implies the fill was computed above");
-            return match route.store.stage(
-                name,
-                route.kind_of(name),
-                // Pinned, not passed through. A draft is executed
-                // verbatim whenever the user gets round to releasing it,
-                // so an argument the *server* would resolve at that
-                // moment is one the reviewer cannot see and the harness
-                // cannot promise: `mail_send` with no `account` is a
-                // letter with no return address until minutes after it
-                // was approved. `with_schema_defaults` materialises what
-                // the schema itself declares, so the draft says which
-                // mailbox it leaves from and still says it if the default
-                // moves in between.
-                staged_args,
-                *taint,
-                crate::outbox::Provenance {
-                    anticipation: {
-                        let goal = cx.tools.goal_track.as_ref().and_then(|g| g.anchor());
-                        Some(
-                            cx.tools
-                                .appraisal_evidence
-                                .as_ref()
-                                .and_then(|b| b.for_draft(goal.as_ref()))
-                                .map(|e| (e, crate::anticipation::Source::Owner))
-                                .unwrap_or_else(|| {
-                                    (
-                                        crate::anticipation::Evidence {
-                                            goal,
-                                            ..crate::anticipation::Evidence::default()
-                                        },
-                                        crate::anticipation::Source::Harness,
-                                    )
-                                }),
-                        )
+            // Files the draft carries are fixed now, by the harness, from
+            // this run's jail (`carried::pin`): what the reviewer is shown is
+            // then what leaves. A file that cannot be pinned stages nothing.
+            let pinned = match tool.carried_files_arg() {
+                Some(key) => {
+                    crate::carried::pin(&mut staged_args, key, &cx.tools, route.store.root())
+                }
+                None => Ok(()),
+            };
+            let staging = pinned.map_err(|why| anyhow::anyhow!(why)).and_then(|()| {
+                route.store.stage(
+                    name,
+                    route.kind_of(name),
+                    // Pinned, not passed through. A draft is executed
+                    // verbatim whenever the user gets round to releasing it,
+                    // so an argument the *server* would resolve at that
+                    // moment is one the reviewer cannot see and the harness
+                    // cannot promise: `mail_send` with no `account` is a
+                    // letter with no return address until minutes after it
+                    // was approved. `with_schema_defaults` materialises what
+                    // the schema itself declares, so the draft says which
+                    // mailbox it leaves from and still says it if the default
+                    // moves in between.
+                    staged_args,
+                    *taint,
+                    crate::outbox::Provenance {
+                        anticipation: {
+                            let goal = cx.tools.goal_track.as_ref().and_then(|g| g.anchor());
+                            Some(
+                                cx.tools
+                                    .appraisal_evidence
+                                    .as_ref()
+                                    .and_then(|b| b.for_draft(goal.as_ref()))
+                                    .map(|e| (e, crate::anticipation::Source::Owner))
+                                    .unwrap_or_else(|| {
+                                        (
+                                            crate::anticipation::Evidence {
+                                                goal,
+                                                ..crate::anticipation::Evidence::default()
+                                            },
+                                            crate::anticipation::Source::Harness,
+                                        )
+                                    }),
+                            )
+                        },
+                        session_id: route.session_id(),
+                        // The jail this call was drafted under. A release
+                        // happens in another process from another directory,
+                        // and a staged path means nothing without the root it
+                        // was written against. A tool constructed over a fixed
+                        // directory (a server spawned once for many runs)
+                        // resolves its paths against that root, not the
+                        // per-run workspace — so the item records the root the
+                        // release will really execute under, or a relative
+                        // path drafted against the wide root resolves outside
+                        // the narrow one forever.
+                        workspace: Some(
+                            tool.fixed_workspace()
+                                .unwrap_or_else(|| cx.tools.workspace.clone()),
+                        ),
+                        // The anchor `outbox_source` walks the transcript to
+                        // find. Identity, not a guess from the arguments: the
+                        // fill above means the stored draft no longer equals
+                        // the `tool_use` input the session recorded, and a
+                        // content match would run past the staging call and
+                        // join the draft to itself.
+                        call_id: Some(id.clone()),
+                        // Which arguments were the harness's, so the source
+                        // join can tell them from the model's. A pinned
+                        // constant is not a fact about what this run read.
+                        filled_defaults,
                     },
-                    session_id: route.session_id(),
-                    // The jail this call was drafted under. A release
-                    // happens in another process from another directory,
-                    // and a staged path means nothing without the root it
-                    // was written against. A tool constructed over a fixed
-                    // directory (a server spawned once for many runs)
-                    // resolves its paths against that root, not the
-                    // per-run workspace — so the item records the root the
-                    // release will really execute under, or a relative
-                    // path drafted against the wide root resolves outside
-                    // the narrow one forever.
-                    workspace: Some(
-                        tool.fixed_workspace()
-                            .unwrap_or_else(|| cx.tools.workspace.clone()),
-                    ),
-                    // The anchor `outbox_source` walks the transcript to
-                    // find. Identity, not a guess from the arguments: the
-                    // fill above means the stored draft no longer equals
-                    // the `tool_use` input the session recorded, and a
-                    // content match would run past the staging call and
-                    // join the draft to itself.
-                    call_id: Some(id.clone()),
-                    // Which arguments were the harness's, so the source
-                    // join can tell them from the model's. A pinned
-                    // constant is not a fact about what this run read.
-                    filled_defaults,
-                },
-            ) {
+                )
+            });
+            return match staging {
                 Ok(item) => {
                     // The review sentence is the surface's when it has
                     // one: "review it with `mecha outbox`" is true at a
@@ -22793,6 +22805,99 @@ justification = "echo is off on this box"
         assert!(!outcome.taint.private && !outcome.taint.untrusted);
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `MustNotRun` with files: a send whose `attachments` the loop pins.
+    struct SendsFiles;
+
+    #[async_trait]
+    impl Tool for SendsFiles {
+        fn name(&self) -> &str {
+            MustNotRun.name()
+        }
+        fn description(&self) -> &str {
+            MustNotRun.description()
+        }
+        fn input_schema(&self) -> Value {
+            MustNotRun.input_schema()
+        }
+        fn read_only(&self) -> bool {
+            true
+        }
+        fn capabilities(&self) -> crate::tool::Capabilities {
+            MustNotRun.capabilities()
+        }
+        fn carried_files_arg(&self) -> Option<&'static str> {
+            Some("attachments")
+        }
+        async fn call(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput> {
+            MustNotRun.call(input, ctx).await
+        }
+    }
+
+    fn send_with(files: Value) -> Vec<CompletionResponse> {
+        vec![
+            assistant(
+                vec![Block::ToolUse {
+                    id: "t1".into(),
+                    name: "send_data".into(),
+                    input: json!({"to": "ines@example.edu", "body": "hi", "attachments": files}),
+                }],
+                StopReason::ToolUse,
+            ),
+            assistant(vec![Block::text("drafted")], StopReason::EndTurn),
+        ]
+    }
+
+    /// A draft that names a file holds the file's pin, not its path alone:
+    /// the bytes were copied into the outbox when it was staged, from the
+    /// run's own jail. And a file the jail refuses stages nothing at all.
+    #[tokio::test]
+    async fn a_staged_send_pins_its_files_and_an_unpinnable_one_stages_nothing() {
+        let chat = std::env::temp_dir().join(format!("mecha-agent-carry-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&chat);
+        std::fs::create_dir_all(chat.join("ws")).unwrap();
+        std::fs::write(chat.join("ws/receipt.txt"), b"paid").unwrap();
+        std::fs::write(chat.join("outside.txt"), b"not the chat's").unwrap();
+
+        for (files, staged) in [
+            (json!(["receipt.txt"]), true),
+            (json!(["../outside.txt"]), false),
+        ] {
+            let (mut agent, _) = agent_with(send_with(files), PermissionMode::ReadOnly);
+            agent.registry.insert(Arc::new(SendsFiles));
+            let (route, root) = outbox_route(if staged { "carry" } else { "carry-refused" });
+            agent.set_outbox(Arc::clone(&route));
+            Arc::make_mut(&mut agent.cx).tools = Arc::new(ToolCtx {
+                workspace: chat.join("ws"),
+                ..(*agent.cx.tools).clone()
+            });
+            let mut convo = Conversation::from(vec![Message::user("send it")]);
+            agent.run(&mut convo, None).await.unwrap();
+            let Block::ToolResult {
+                is_error, content, ..
+            } = &convo.messages[2].content[0]
+            else {
+                panic!("expected a tool result");
+            };
+            let items = route.store.items().unwrap();
+            if staged {
+                assert!(!is_error, "{content}");
+                let pin = &items[0].args["attachments"][0];
+                assert_eq!(pin["name"], "receipt.txt");
+                assert_eq!(pin["size"], 4);
+                let kept = crate::carried::store_dir(route.store.root())
+                    .join(pin["sha256"].as_str().unwrap());
+                assert_eq!(std::fs::read(kept).unwrap(), b"paid");
+            } else {
+                assert!(*is_error, "{content}");
+                assert!(content.contains("staging failed"), "{content}");
+                assert!(content.contains("cannot attach"), "{content}");
+                assert!(items.is_empty(), "a refused file must stage nothing");
+            }
+            let _ = std::fs::remove_dir_all(&root);
+        }
+        let _ = std::fs::remove_dir_all(&chat);
     }
 
     /// The staged result tells the model how the user will review; on a

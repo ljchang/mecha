@@ -268,6 +268,16 @@ impl FirstParty {
 /// server added is undeclared until it is listed here, the same as a
 /// third-party one.
 ///
+/// Whether a first-party tool sends workspace files with its call: the
+/// table's own word, like `Workspace` above, so no third-party server can
+/// have the harness read a file for it ([`crate::carried`]).
+pub fn carries_files(server: FirstParty, tool: &str) -> bool {
+    matches!(
+        (server, tool),
+        (FirstParty::Mail, "mail_send" | "mail_reply")
+    )
+}
+
 /// A send is declared `Irreversible` because it is one: routed through the
 /// outbox it resolves `Staged` (rule 1), and unrouted its `openWorldHint`
 /// makes it `Chosen`, which resolves `Irreversible` whatever is declared.

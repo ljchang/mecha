@@ -250,6 +250,8 @@ backlog.rs   what waits on the owner across six stores; one walk, three readers
 doctor.rs    every store's distress, read in one pass — no network, no model
 driven.rs    another agent's runs on real work: what the mark forces, refuses and
              records, and the home-side marker naming each task clone
+carried.rs   files a staged send carries: pinned by hash when the draft is staged, their
+             bytes attached only when the owner releases it — never by a direct call
 candidate.rs a proposed harness change, its falsifiable prediction, and the gate
 sample.rs    seeded uniform draws: the holdout that prioritised replay cannot bias
 diagnose.rs  the one place a model authors a change: counters in, a typed candidate out

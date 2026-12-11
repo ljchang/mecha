@@ -1222,7 +1222,14 @@ impl Surface {
         // Durable before dispatch. A crash, timeout or lost acknowledgement
         // must leave uncertainty, never a pending draft that retries blindly.
         store.begin_delivery(&item.id)?;
-        let output = match tool.call(item.args.clone(), &self.ctx).await {
+        // The one place a send may carry files: this call is the release of
+        // a draft the owner reviewed, so it is handed the store the draft's
+        // files were pinned into (`mecha_core::carried`).
+        let ctx = mecha_core::tool::ToolCtx {
+            outbox_release: Some(mecha_core::carried::store_dir(store.root())),
+            ..self.ctx.clone()
+        };
+        let output = match tool.call(item.args.clone(), &ctx).await {
             Ok(out) => out,
             Err(e) => {
                 let msg = format!("{e:#}");

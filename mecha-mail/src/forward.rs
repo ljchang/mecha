@@ -346,6 +346,13 @@ pub fn gmail_forward_message(
         m.push_str(&format!("In-Reply-To: {mid}\r\nReferences: {mid}\r\n"));
     }
     m.push_str(&format!("Subject: {}\r\n", encoded_words(subject)));
+    push_mixed(&mut m, html, files);
+    Ok(m.into_bytes())
+}
+
+/// The rest of a message after its address and subject headers:
+/// `multipart/mixed`, the HTML body, then each file, all base64.
+fn push_mixed(m: &mut String, html: &str, files: &[OutFile]) {
     m.push_str("MIME-Version: 1.0\r\n");
     m.push_str(&format!(
         "Content-Type: multipart/mixed; boundary=\"{BOUNDARY}\"\r\n\r\n"
@@ -369,7 +376,129 @@ pub fn gmail_forward_message(
         m.push_str(&base64_lines(&f.bytes));
     }
     m.push_str(&format!("--{BOUNDARY}--\r\n"));
+}
+
+/// A new Gmail message, or a reply, that carries files: the same
+/// `multipart/mixed` a forward is, with the address headers a send takes
+/// (`To`, `Cc`, `Bcc` as the caller's comma-separated lists). Every header
+/// value must be one line, as [`crate::google::gmail::build_gmail_raw_message`]
+/// requires of the file-less send.
+pub fn gmail_message_with_files(
+    to: &str,
+    cc: Option<&str>,
+    bcc: Option<&str>,
+    subject: &str,
+    html: &str,
+    in_reply_to: Option<&str>,
+    files: &[OutFile],
+) -> Result<Vec<u8>, MailError> {
+    let named = [("To", Some(to)), ("Cc", cc), ("Bcc", bcc)];
+    for value in named.iter().filter_map(|(_, v)| *v).chain([subject]) {
+        if value.chars().any(|c| c.is_control()) {
+            return Err(MailError::InvalidInput(
+                "a header value contains a control character".into(),
+            ));
+        }
+    }
+    let mut m = String::new();
+    for (name, value) in named {
+        if let Some(value) = value.map(str::trim).filter(|v| !v.is_empty()) {
+            m.push_str(&format!("{name}: {value}\r\n"));
+        }
+    }
+    if let Some(mid) = in_reply_to.filter(|m| crate::google::gmail::valid_reply_message_id(m)) {
+        m.push_str(&format!("In-Reply-To: {mid}\r\nReferences: {mid}\r\n"));
+    }
+    m.push_str(&format!("Subject: {}\r\n", encoded_words(subject)));
+    push_mixed(&mut m, html, files);
     Ok(m.into_bytes())
+}
+
+/// The most files one send carries.
+pub const MAX_OUT_FILES: usize = 20;
+
+/// The files a `mail_send` or `mail_reply` call carries, out of its
+/// `attachments` argument. `Ok(vec![])` when there are none.
+///
+/// **The model names paths; only the harness supplies bytes.** The schema a
+/// model sees takes a path in the chat's folder. mecha's harness replaces
+/// each with `{name, mime_type, data}` when the owner releases the reviewed
+/// draft (`mecha-core`, `mcp::carried_files`), having pinned the file's hash
+/// when it was staged. This server never opens a path: it cannot see a
+/// chat's folder and must not be a way to read the machine. So an entry
+/// that is still a path, from any other client or a call that skipped
+/// review, is refused before anything is sent.
+pub fn out_files(args: &serde_json::Value) -> Result<Vec<OutFile>, String> {
+    use base64::Engine;
+    let Some(list) = args.get("attachments").filter(|v| !v.is_null()) else {
+        return Ok(Vec::new());
+    };
+    let list = list
+        .as_array()
+        .ok_or("`attachments` must be a list of files")?;
+    if list.len() > MAX_OUT_FILES {
+        return Err(format!(
+            "{} files is more than the {MAX_OUT_FILES} one message carries",
+            list.len()
+        ));
+    }
+    let mut files = Vec::new();
+    let mut total = 0usize;
+    for entry in list {
+        let (Some(name), Some(data)) = (entry["name"].as_str(), entry["data"].as_str()) else {
+            return Err(
+                "`attachments` names a file this call did not carry: a file is attached when \
+                 the owner releases the reviewed draft, by mecha, and never by a path this \
+                 server opens — nothing was sent"
+                    .to_string(),
+            );
+        };
+        let name = name.trim();
+        if name.is_empty()
+            || name
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '/' | '\\'))
+        {
+            return Err(format!("`{name}` is not a file name, so nothing was sent"));
+        }
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .map_err(|_| format!("`{name}` did not arrive whole, so nothing was sent"))?;
+        total += bytes.len();
+        if total > MAX_FORWARD_BYTES {
+            return Err(format!(
+                "the files come to more than {} MB, which a mail provider refuses, so nothing \
+                 was sent",
+                MAX_FORWARD_BYTES >> 20
+            ));
+        }
+        files.push(OutFile {
+            name: name.to_string(),
+            mime_type: entry["mime_type"]
+                .as_str()
+                .unwrap_or("application/octet-stream")
+                .to_string(),
+            bytes,
+        });
+    }
+    Ok(files)
+}
+
+/// `" with 2 files (a.pdf, b.pdf)"` for a send's own account of itself, or
+/// nothing when it carried none.
+pub fn files_phrase(files: &[OutFile]) -> String {
+    match files {
+        [] => String::new(),
+        [one] => format!(" with 1 file ({})", one.name),
+        many => format!(
+            " with {} files ({})",
+            many.len(),
+            many.iter()
+                .map(|f| f.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
 }
 
 /// Base64 in 76-column lines, each ending CRLF.
@@ -651,6 +780,73 @@ mod tests {
         base64::engine::general_purpose::STANDARD
             .decode(lines.replace("\r\n", ""))
             .unwrap()
+    }
+
+    /// A path is a name for the harness to resolve, never one this server
+    /// opens: an entry without bytes sends nothing.
+    #[test]
+    fn a_path_without_its_bytes_is_refused() {
+        use base64::Engine;
+        let data = base64::engine::general_purpose::STANDARD.encode(b"%PDF-1.7 receipt");
+        assert!(out_files(&json!({})).unwrap().is_empty());
+        assert!(out_files(&json!({"attachments": []})).unwrap().is_empty());
+        for bad in [
+            json!({"attachments": ["attachments/receipt.pdf"]}),
+            json!({"attachments": [{"path": "attachments/receipt.pdf", "sha256": "ab"}]}),
+            json!({"attachments": "receipt.pdf"}),
+            json!({"attachments": [{"name": "../receipt.pdf", "data": data}]}),
+            json!({"attachments": [{"name": "receipt.pdf", "data": "not base64!"}]}),
+        ] {
+            let why = out_files(&bad).unwrap_err();
+            assert!(
+                why.contains("nothing was sent") || why.contains("must be a list"),
+                "{why}"
+            );
+        }
+        let ok = out_files(&json!({"attachments": [
+            {"name": "receipt.pdf", "mime_type": "application/pdf", "data": data},
+            {"name": "notes.txt", "data": ""}
+        ]}))
+        .unwrap();
+        assert_eq!(ok.len(), 2);
+        assert_eq!(ok[0].bytes, b"%PDF-1.7 receipt");
+        assert_eq!(ok[1].mime_type, "application/octet-stream");
+        assert_eq!(files_phrase(&ok), " with 2 files (receipt.pdf, notes.txt)");
+        assert_eq!(files_phrase(&[]), "");
+    }
+
+    #[test]
+    fn a_send_with_files_keeps_its_address_headers_and_refuses_a_folded_one() {
+        let file = OutFile {
+            name: "receipt.pdf".into(),
+            mime_type: "application/pdf".into(),
+            bytes: b"%PDF".to_vec(),
+        };
+        let raw = gmail_message_with_files(
+            "ines@example.edu",
+            Some("omar@example.edu"),
+            None,
+            "Receipts",
+            "<p>Attached.</p>",
+            Some("<abc@mail.example.edu>"),
+            std::slice::from_ref(&file),
+        )
+        .unwrap();
+        let text = String::from_utf8(raw).unwrap();
+        assert!(text.starts_with("To: ines@example.edu\r\nCc: omar@example.edu\r\nIn-Reply-To: <abc@mail.example.edu>"), "{text}");
+        assert!(!text.contains("Bcc:"), "{text}");
+        assert!(text.contains("filename=\"receipt.pdf\""), "{text}");
+        assert!(text.contains("JVBERg=="), "{text}");
+        let folded = gmail_message_with_files(
+            "a@example.edu\r\nBcc: x@example.net",
+            None,
+            None,
+            "s",
+            "",
+            None,
+            &[],
+        );
+        assert!(folded.is_err());
     }
 
     #[test]

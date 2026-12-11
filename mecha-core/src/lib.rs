@@ -63,6 +63,7 @@ pub mod cache_lens;
 pub mod camera;
 pub mod candidate;
 pub mod capture;
+pub mod carried;
 pub mod catalog;
 pub mod charter;
 pub mod clock;
