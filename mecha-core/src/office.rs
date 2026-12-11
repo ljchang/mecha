@@ -46,6 +46,10 @@ pub const MAX_COLS: usize = 256;
 pub const MAX_CELL_CHARS: usize = 2_000;
 /// Characters of a Word file that are rendered.
 pub const MAX_DOC_CHARS: usize = 400_000;
+/// The most text one workbook read renders, over all its sheets. The three
+/// caps above bound a row, a column and a cell; multiplied they are
+/// gigabytes, so this is the bound on the whole (review of #991).
+pub const MAX_BOOK_BYTES: usize = 1_000_000;
 
 /// Which office format a file is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -591,10 +595,23 @@ struct Sheet {
     rows_dropped: usize,
     /// Whether any row had a cell past [`MAX_COLS`].
     cols_dropped: bool,
+    /// Whether the workbook's text budget ran out in this sheet: rows and
+    /// cells after that are counted or dropped, never kept.
+    budget_spent: bool,
 }
 
-fn sheet_cells(xml: &str, strings: &[String], dates: &[bool], date1904: bool) -> Result<Sheet> {
+fn sheet_cells(
+    xml: &str,
+    strings: &[String],
+    dates: &[bool],
+    date1904: bool,
+    budget: &mut usize,
+) -> Result<Sheet> {
     let mut sheet = Sheet::default();
+    // One more row is kept: under the row cap, and a byte left to say it in.
+    fn room(sheet: &Sheet, budget: usize) -> bool {
+        sheet.rows.len() < MAX_ROWS && budget > 0
+    }
     let mut x = Xml::new(xml);
     // The row being built, and the 1-based number the file gives it.
     let mut row: Option<Vec<String>> = None;
@@ -616,14 +633,16 @@ fn sheet_cells(xml: &str, strings: &[String], dates: &[bool], date1904: bool) ->
                     .unwrap_or(next_row);
                 // Rows the file skips are blank lines, so line n is row n —
                 // up to the cap, past which only the count is kept.
-                while next_row < number && sheet.rows.len() < MAX_ROWS {
+                while next_row < number && room(&sheet, *budget) {
+                    *budget -= 1;
                     sheet.rows.push(Vec::new());
                     next_row += 1;
                 }
                 next_row = number + 1;
                 next_col = 0;
                 if empty {
-                    if sheet.rows.len() < MAX_ROWS {
+                    if room(&sheet, *budget) {
+                        *budget -= 1;
                         sheet.rows.push(Vec::new());
                     } else {
                         sheet.rows_dropped += 1;
@@ -634,7 +653,9 @@ fn sheet_cells(xml: &str, strings: &[String], dates: &[bool], date1904: bool) ->
             }
             Tok::Close("row") => {
                 if let Some(r) = row.take() {
-                    if sheet.rows.len() < MAX_ROWS {
+                    if room(&sheet, *budget) {
+                        // The line's tabs and its newline.
+                        *budget = budget.saturating_sub(r.len().max(1));
                         sheet.rows.push(r);
                     } else {
                         sheet.rows_dropped += 1;
@@ -685,10 +706,22 @@ fn sheet_cells(xml: &str, strings: &[String], dates: &[bool], date1904: bool) ->
                             .unwrap_or(raw)
                     }
                 };
+                let text = cell_text(&shown);
+                // A row past the cap is counted, not kept: its cells are
+                // dropped here instead of built and thrown away.
+                if sheet.rows.len() >= MAX_ROWS {
+                    continue;
+                }
+                if text.len() > *budget {
+                    sheet.budget_spent = true;
+                    *budget = 0;
+                    continue;
+                }
+                *budget -= text.len();
                 if r.len() <= col {
                     r.resize(col + 1, String::new());
                 }
-                r[col] = cell_text(&shown);
+                r[col] = text;
             }
             // A value (`v`) or an inline string's text (`is` › `t`). A
             // formula (`f`) is not the value; its cached result is.
@@ -812,6 +845,7 @@ fn read_xlsx(bytes: &[u8], shown: &str, spec: &str) -> Result<String> {
         .enumerate()
         .map(|(i, (name, _))| format!("{} {:?}", i + 1, cell_text(name)))
         .collect();
+    let mut budget = MAX_BOOK_BYTES;
     let mut out = format!(
         "workbook: {shown} · XLSX · {total} sheet(s): {}\n\
          Cells are tab-separated, one row per line; dates are ISO; a formula shows its last \
@@ -827,7 +861,7 @@ fn read_xlsx(bytes: &[u8], shown: &str, spec: &str) -> Result<String> {
             ));
             continue;
         };
-        let sheet = sheet_cells(&xml, &strings, &dates, date1904)?;
+        let sheet = sheet_cells(&xml, &strings, &dates, date1904, &mut budget)?;
         let cols = sheet.rows.iter().map(Vec::len).max().unwrap_or(0);
         out.push_str(&format!(
             "\n=== sheet {n} of {total} · {:?} · {} row(s) × {cols} column(s) ===\n",
@@ -838,7 +872,14 @@ fn read_xlsx(bytes: &[u8], shown: &str, spec: &str) -> Result<String> {
             out.push_str(&row.join("\t"));
             out.push('\n');
         }
-        if sheet.rows_dropped > 0 {
+        if sheet.budget_spent || (budget == 0 && sheet.rows_dropped > 0) {
+            out.push_str(&format!(
+                "[this read stops here: one read of a workbook is at most {MAX_BOOK_BYTES} bytes of \
+                 text, and {} further row(s) of this sheet are not shown. Ask for one sheet at a \
+                 time with `pages`]\n",
+                sheet.rows_dropped
+            ));
+        } else if sheet.rows_dropped > 0 {
             out.push_str(&format!(
                 "[{} more row(s) are in this sheet and not shown: only the first {MAX_ROWS} are read]\n",
                 sheet.rows_dropped
@@ -1111,12 +1152,39 @@ pub(crate) mod tests {
             sheet.push_str(&format!(r#"<row r="{i}"><c r="A{i}"><v>{i}</v></c></row>"#));
         }
         sheet.push_str("</sheetData></worksheet>");
-        let s = sheet_cells(&sheet, &[], &[], false).unwrap();
+        let s = sheet_cells(&sheet, &[], &[], false, &mut { usize::MAX }).unwrap();
         assert_eq!((s.rows.len(), s.rows_dropped), (MAX_ROWS, 7));
         // And a row number in the millions does not allocate its blanks.
         let far = r#"<worksheet><sheetData><row r="1048576"><c><v>1</v></c></row></sheetData></worksheet>"#;
-        let s = sheet_cells(far, &[], &[], false).unwrap();
+        let s = sheet_cells(far, &[], &[], false, &mut { usize::MAX }).unwrap();
         assert_eq!((s.rows.len(), s.rows_dropped), (MAX_ROWS, 1));
+    }
+
+    /// The caps on rows, columns and cells multiply to gigabytes; the
+    /// workbook's own budget is what bounds a read. A sheet of wide, long
+    /// cells stops at the budget and says how many rows it left out.
+    #[test]
+    fn a_workbook_of_long_cells_stops_at_its_text_budget() {
+        let cell = "x".repeat(MAX_CELL_CHARS);
+        let mut xml = String::from("<worksheet><sheetData>");
+        for r in 1..=40 {
+            xml.push_str(&format!("<row r=\"{r}\">"));
+            for _ in 0..50 {
+                xml.push_str(&format!("<c t=\"str\"><v>{cell}</v></c>"));
+            }
+            xml.push_str("</row>");
+        }
+        xml.push_str("</sheetData></worksheet>");
+        let mut budget = MAX_BOOK_BYTES;
+        let s = sheet_cells(&xml, &[], &[], false, &mut budget).unwrap();
+        let kept: usize = s.rows.iter().flatten().map(String::len).sum();
+        assert!(kept <= MAX_BOOK_BYTES, "{kept}");
+        assert!(s.budget_spent && budget == 0);
+        assert_eq!(s.rows.len() + s.rows_dropped, 40);
+        assert!(s.rows_dropped >= 29, "{}", s.rows_dropped);
+        // The next sheet of the same read gets nothing.
+        let next = sheet_cells(&xml, &[], &[], false, &mut budget).unwrap();
+        assert!(next.rows.is_empty() && next.rows_dropped == 40);
     }
 
     #[test]

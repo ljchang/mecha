@@ -27,6 +27,9 @@ use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+/// How long a spreadsheet or Word read may take.
+const OFFICE_READ_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+
 pub struct DocumentRead {
     extractor: Extractor,
 }
@@ -143,9 +146,17 @@ impl Tool for DocumentRead {
         // kind here, and parsed off the async threads since it is all CPU.
         if crate::office::looks_like_zip(&bytes) {
             let (name, spec) = (shown.clone(), pages.to_string());
-            let read =
-                tokio::task::spawn_blocking(move || crate::office::read(&bytes, &name, &spec))
-                    .await;
+            // Bounded work (`office`'s byte budgets), and still given a
+            // clock: the other paths of this tool have one, and a reader
+            // that is slow for a reason nobody foresaw must not hold the run.
+            let work =
+                tokio::task::spawn_blocking(move || crate::office::read(&bytes, &name, &spec));
+            let Ok(read) = tokio::time::timeout(OFFICE_READ_LIMIT, work).await else {
+                return Ok(ToolOutput::err(format!(
+                    "{shown}: reading it took longer than {} seconds, so it was given up",
+                    OFFICE_READ_LIMIT.as_secs()
+                )));
+            };
             return Ok(match read {
                 Ok(Ok(text)) => ToolOutput::ok(text).from_outside(),
                 // Every refusal past the zip signature may name a part of
