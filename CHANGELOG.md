@@ -99,9 +99,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   writes or sends, a failed or empty result, and the run's end. The
   appraiser asks a quarantined pass what the moment means for the run's
   goals and stores the answer under the conversation's taint at that
-  point, in `~/.mecha/appraisals/in-run.jsonl`. No command installs one
-  yet, so nothing changes in a run
+  point, in `~/.mecha/appraisals/in-run.jsonl`
   (`docs/SITUATED-APPRAISAL-DESIGN.md` §9, row 3).
+- **`[agent] in_run_appraisal`, off by default, turns that appraiser on**
+  for `mecha run` and a typed turn of the web chat (`--no-in-run-appraisal`
+  clears it for one command). It is armed only when the model the run is
+  on is local and serves two or more slots and no voice call is in
+  progress; otherwise the run says why not and goes on without one. It is
+  asked about the run's own goal chain and every charter line. `mecha run`
+  prints what became of its points when it ends. Nothing is read back into
+  a run.
 - **A session's appraisal is also kept in the memory store**
   (`memory-prototype` builds, and only where the home has a store):
   `mecha distill` writes each appraisal there after the file, and

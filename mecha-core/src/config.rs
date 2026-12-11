@@ -792,6 +792,14 @@ pub struct AgentConfig {
     /// `past_appraisals` is: measured with and without by `mecha exp`
     /// (`Lever::SuccessExamples`) before it ships on.
     pub success_examples: bool,
+    /// Appraise the run while it runs: at each decision point the harness
+    /// asks a quarantined pass what the moment means for the run's goals
+    /// and stores the answer (`SITUATED-APPRAISAL-DESIGN.md` §6 step 1).
+    /// Nothing is read back into the run. **Off by default**
+    /// (`Lever::InRunAppraisal`): each appraisal is a request on the model
+    /// the run is using. On, it still needs a local model serving at least
+    /// two slots, and a build with memory.
+    pub in_run_appraisal: bool,
     /// Let `mecha reflect` set a verified success beside a correction in its
     /// region: the reflector's behaviour frame gains one sentence and the
     /// correction's message a block naming the owner's act and the success
@@ -837,6 +845,7 @@ impl Default for AgentConfig {
             situation_brief: false,
             past_appraisals: false,
             success_examples: false,
+            in_run_appraisal: false,
             contrast_evidence: false,
         }
     }
@@ -2411,6 +2420,7 @@ struct AgentLayer {
     situation_brief: Option<bool>,
     past_appraisals: Option<bool>,
     success_examples: Option<bool>,
+    in_run_appraisal: Option<bool>,
     contrast_evidence: Option<bool>,
     timezone: Option<String>,
 }
@@ -2542,6 +2552,9 @@ impl ConfigLayer {
             }
             if let Some(v) = a.success_examples {
                 t.success_examples = v;
+            }
+            if let Some(v) = a.in_run_appraisal {
+                t.in_run_appraisal = v;
             }
             if a.timezone.is_some() {
                 t.timezone = a.timezone;
