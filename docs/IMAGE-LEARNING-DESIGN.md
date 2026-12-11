@@ -506,8 +506,8 @@ Each step is useful on its own, and each has a gate before the next.
    the feature registry as its own feature, off by default (`ARCHITECTURE.md`
    §Features → *Adding a feature*): it adds web cards on two surfaces, a
    store, a nightly job and, from step 4, the picture half of the :8081
-   embedder (IL9), whose projector's cost `features --probe` must report. The owner settings §10 rules (the
-   `ask`/`auto` switch, the taste bar, the sheet's size and uniform share,
+   embedder (IL9), whose projector's cost `features --probe` must report.
+   The owner settings §10 rules (the `ask`/`auto` switch, the taste bar, the sheet's size and uniform share,
    the pin budget, the quiet window, candidates in the owner's path) live
    in one config table. That is two edits, `Config` and `ConfigLayer`, which
    `every_field_of_config_is_reachable_from_a_file` checks. `merge_file`
@@ -604,29 +604,31 @@ Each step is useful on its own, and each has a gate before the next.
   2026-12-11: one model for text and pictures, EmbeddingGemma 2,** replacing
   harrier-oss-v1 0.6B on :8081, so an ask can be compared with a picture in
   one space. WeMM-Embedding-Omni-5B and harrier stay documented as the
-  other two options. The measurements and the trade-offs are the user
-  docs' (Models and context → Embedding models), not restated here.
+  other two options. The figures are the user docs' (Models and context →
+  Embedding models) and live only there, so this section keeps none.
   - **How it was chosen:** a bake-off rather than spec sheets, each
     candidate against harrier on the graph's own text retrieval (250
     questions over 5,000 episodes, a paired bootstrap, the rule written
     before the deciding run: no worse than harrier), 543 generated pictures
     with their scene records, and a fidelity gate comparing the served GGUF
     with the reference implementation. EmbeddingGemma 2 passed: level with
-    harrier on text, the best of the field on pictures, in about half
-    harrier's GPU memory as served (part of that gap is harrier's longer
-    context). WeMM-Omni-5B was clearly better on text at about
-    7–8× EmbeddingGemma 2's embedding time (5× harrier's) and 3× its memory. Qwen3-VL-Embedding-2B and
-    WeMM-Omni-0.9B failed the text rule; jina-embeddings-v5-omni (CC BY-NC)
-    was not taken forward. The reference-fidelity gate is the one this
+    harrier on text, the best of the field on pictures, and the lightest
+    to serve. WeMM-Omni-5B was clearly better on text and much slower and
+    heavier. Qwen3-VL-Embedding-2B and WeMM-Omni-0.9B failed the text rule;
+    jina-embeddings-v5-omni was not run (the user docs give why). The reference-fidelity gate is the one this
     section asked for, because Jina had reported llama.cpp's vision encoder
     drifting from the reference on a related model.
-  - **Not done yet:** the switch is its own PR (the query wording in
-    `embed.rs`, the pin in `recommend.rs` and `fetch.rs`, recalibrated
-    thresholds, a re-encode of everything; the last one took 9–10 minutes
-    at 0.6B, `LLAMA-SERVER.md` §Embeddings). Run text-only, the model gives
-    identical vectors in 1.6 GB rather than 2.7 GB with its vision and audio
-    projector, so whether the projector loads always or only for pictures
-    is the switch's to settle. Step 4 needs it loaded.
+  - **Not done yet:** the switch is its own PR: the query wording in
+    `embed.rs`; the GGUF pin in `recommend.rs` and `fetch.rs`; the alias
+    and the **vector width** (`recommend::EMBED_ALIAS`, `EMBED_DIMS`, which
+    reach the graph as `MECHA_GRAPH_EMBED_DIMS`), because the new model's
+    width is not harrier's and a graph told the wrong width refuses every
+    search (`llama_units::graph_embedder_is_mecha_s` holds the incident);
+    recalibrated thresholds; and a re-encode of everything, which took
+    9–10 minutes at 0.6B (`LLAMA-SERVER.md` §Embeddings). Text alone gives
+    identical vectors without the vision and audio projector, in less
+    memory, so whether the projector loads always or only for pictures is
+    the switch's to settle. Step 4 needs it loaded.
   - **The taste model's holdout agreement** is the check still owed: it
     needs verdicts, so it comes with step 4, and SigLIP 2 in a hash-locked
     sidecar remains the fallback if pictures prove too coarse in this space.
