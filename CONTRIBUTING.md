@@ -246,6 +246,8 @@ A release is a **tag on main**, nothing else:
    section, the `[X.Y.Z]:` link definition, or an `[Unreleased]` comparing
    from `vX.Y.Z`; then re-runs the full test suite and clippy (a tag can be
    pushed from anywhere; "it was green when I looked" is not a gate); then
+   packages every crate and builds each from its tarball, so a file a crate
+   reaches outside its own directory fails before anything uploads; then
    publishes the crates to crates.io in dependency order: `mecha-core` →
    `mecha-mail` → `mecha-slack` → `mecha-cli`, and creates the GitHub
    release from the changelog section. A refused tag is recovered by
