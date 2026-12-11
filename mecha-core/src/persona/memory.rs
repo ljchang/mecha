@@ -1684,6 +1684,34 @@ impl Memory {
         Ok(out)
     }
 
+    /// Drop every vector of another width than `width`: another model's,
+    /// whose cosine with this one's says nothing. The records they belonged
+    /// to read as unembedded again, so the next writer pass re-embeds them.
+    /// Width is the switch detector because the catalog's models differ in
+    /// it (`embedder::ENTRIES`). Claimed by whoever learns the served width
+    /// first — a query, or the writer — as `persona::search` claims its
+    /// identity (review of #987: a switch left every vector at the old
+    /// width, unembedded never returned them, and meaning recall was off
+    /// for good). Returns how many were dropped; none on a read-only handle.
+    pub fn claim_width(&self, width: usize) -> Result<usize> {
+        if !self.writable {
+            return Ok(0);
+        }
+        let dropped = self.conn.execute(
+            "DELETE FROM vectors WHERE length(vec) != ?1",
+            [(width * 4) as i64],
+        )?;
+        if dropped > 0 {
+            tracing::info!(
+                persona = %self.persona,
+                dropped,
+                width,
+                "persona memory: vectors of another model dropped; they re-embed on the next write"
+            );
+        }
+        Ok(dropped)
+    }
+
     /// Store vectors made by the embeddings server, by record.
     pub fn store_vectors(&self, vectors: &[(String, Vec<f32>)]) -> Result<()> {
         self.writable()?;
@@ -1789,6 +1817,9 @@ impl Memory {
         let mut by_meaning = false;
         if let Some(query) = qvec {
             let q = query.vec;
+            // A vector of another width is another model's: dropped here,
+            // re-embedded by the next writer pass.
+            self.claim_width(q.len())?;
             let mut stmt = self.conn.prepare("SELECT uid, vec FROM vectors")?;
             let rows = stmt.query_map([], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))

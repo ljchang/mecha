@@ -72,7 +72,9 @@ telling the graph the model's name and vector length yourself.
 different models live in different spaces, so an old vector compared with a
 new query gives a number that means nothing. Persona file search drops its
 stored vectors when the vector length changes, and embeds passages again as
-files are next read. Recall of earlier sessions
+files are next read. Persona memory drops them the same way when a recall or
+the nightly memory writer first meets the new length, and the writer embeds
+them again. Recall of earlier sessions
 keeps its own index and drops it the same way, but re-embeds all of it in
 one pass, which the first recall after a switch starts. In the web chat that
 pass runs in the background and no turn waits for it, so recall finds

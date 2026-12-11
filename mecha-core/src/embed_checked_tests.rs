@@ -108,7 +108,7 @@ fn a_passage_at_the_cap_is_not_refused_for_its_wording() {
 #[test]
 fn profile_identity_covers_every_component() {
     let baseline = profile().id().to_string();
-    for field in 0..9 {
+    for field in 0..10 {
         let mut s = spec();
         match field {
             0 => s.expected_alias.push('x'),
@@ -120,6 +120,8 @@ fn profile_identity_covers_every_component() {
             6 => s.query_template.push('x'),
             7 => s.preprocessing_version.push('x'),
             8 => s.representation_version.push('x'),
+            // A worded passage is another vector than a bare one.
+            9 => s.passage_template = "title: none | text: {text}".into(),
             _ => unreachable!(),
         }
         assert_ne!(EncodingProfile::new(s).unwrap().id(), baseline);
