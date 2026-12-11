@@ -46,6 +46,8 @@ pub const MAX_COLS: usize = 256;
 pub const MAX_CELL_CHARS: usize = 2_000;
 /// Characters of a Word file that are rendered.
 pub const MAX_DOC_CHARS: usize = 400_000;
+/// The most sheets a workbook may list.
+pub const MAX_SHEETS: usize = 500;
 /// The most text one workbook read renders, over all its sheets. The three
 /// caps above bound a row, a column and a cell; multiplied they are
 /// gigabytes, so this is the bound on the whole (review of #991).
@@ -371,7 +373,12 @@ fn decode(text: &str) -> String {
     while let Some(amp) = rest.find('&') {
         out.push_str(&rest[..amp]);
         let tail = &rest[amp..];
-        let known = tail.find(';').filter(|&semi| semi <= 10).and_then(|semi| {
+        // The `;` is looked for in the next few bytes only. Searching the
+        // whole tail made a run of bare `&` quadratic: megabytes of them
+        // deflate to nothing and would spin a thread no timeout stops
+        // (review of #991).
+        let semi = tail.bytes().take(11).position(|b| b == b';');
+        let known = semi.and_then(|semi| {
             let name = &tail[1..semi];
             let ch = match name {
                 "amp" => Some('&'),
@@ -807,6 +814,11 @@ fn sheet_list(zip: &Zip) -> Result<(Vec<(String, String)>, bool)> {
                             .map(|(_, v)| decode(v.trim_matches(['"', '\''])))
                     })
                 });
+                // A workbook's sheet list is rendered whole and outside the
+                // text budget, so the count has its own cap.
+                if sheets.len() >= MAX_SHEETS {
+                    bail!("the workbook lists more than {MAX_SHEETS} sheets, which is not read");
+                }
                 let n = sheets.len() + 1;
                 let path = rid
                     .and_then(|id| targets.get(&id).cloned())
@@ -1185,6 +1197,33 @@ pub(crate) mod tests {
         // The next sheet of the same read gets nothing.
         let next = sheet_cells(&xml, &[], &[], false, &mut budget).unwrap();
         assert!(next.rows.is_empty() && next.rows_dropped == 40);
+    }
+
+    /// A run of bare ampersands is decoded in one pass: each looks a few
+    /// bytes ahead for its `;`, never to the end of the text.
+    #[test]
+    fn a_run_of_ampersands_decodes_in_linear_time() {
+        let run = "&".repeat(2_000_000);
+        let started = std::time::Instant::now();
+        assert_eq!(decode(&run).len(), run.len());
+        // Quadratic was 2 * 10^12 byte comparisons here: minutes, not this.
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert_eq!(
+            decode("a &amp; b &#x41;&#66; &nosuchentityname; &"),
+            "a & b AB &nosuchentityname; &"
+        );
+    }
+
+    #[test]
+    fn a_workbook_listing_too_many_sheets_is_refused() {
+        let mut book = String::from("<workbook><sheets>");
+        for i in 0..=MAX_SHEETS {
+            book.push_str(&format!("<sheet name=\"s{i}\" sheetId=\"{i}\"/>"));
+        }
+        book.push_str("</sheets></workbook>");
+        let zip = zip_of(&[("xl/workbook.xml", book.as_bytes())]);
+        let err = read(&zip, "big.xlsx", "").unwrap_err();
+        assert!(format!("{err:#}").contains("more than"), "{err:#}");
     }
 
     #[test]
