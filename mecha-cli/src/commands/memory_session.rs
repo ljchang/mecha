@@ -258,7 +258,7 @@ pub async fn execute(args: Args) -> Result<()> {
                         g
                     }
                 };
-                if if during { in_run_gone } else { own } {
+                if own || (during && in_run_gone) {
                     forgotten += 1;
                     continue;
                 }

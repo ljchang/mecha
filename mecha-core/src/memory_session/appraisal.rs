@@ -113,7 +113,7 @@ impl SessionMemory {
             "an appraisal with no session is not kept"
         );
         ensure!(
-            !id.is_empty() && id != IN_RUN_MARKER,
+            !id.is_empty() && id != IN_RUN_MARKER && !id.contains(':'),
             "an appraisal made during a run is kept under its id, and this one has none"
         );
         // One handle for the three writes. The marker is written before
@@ -142,6 +142,12 @@ impl SessionMemory {
                 serde_json::json!({ "in_run_records_of": session }).to_string(),
             )
         };
+        // A session whose own record was forgotten is forgotten: a forget
+        // by a build older than the marker suppressed that key and no other.
+        ensure!(
+            !memory.is_suppressed(&source(format!("{session}:appraisal")))?,
+            "source was forgotten"
+        );
         let (key, text) = marker();
         capture(&mut memory, key, text)?;
         let record = format!("{session}:appraisal:{id}");
@@ -162,6 +168,14 @@ impl SessionMemory {
             return Err(e);
         }
         Ok(())
+    }
+
+    /// The store's own forget of a session and nothing more, as a build
+    /// older than the in-run marker ran it: for a test of what such a
+    /// forget left behind.
+    #[doc(hidden)]
+    pub fn forget_session_store_only(&self, session: &str) -> Result<usize> {
+        Ok(self.memory()?.forget_session(session)?.objects)
     }
 
     /// Whether this session's appraisals were forgotten: its own record,

@@ -1946,6 +1946,19 @@ fn an_appraisal_is_kept_in_the_store_and_follows_its_sessions_forget() {
     });
     assert!(midway.is_err(), "a forget mid-write refuses the record");
     assert_eq!(recovery.appraisals_kept().unwrap().appraisals.len(), 1);
+    // A session forgotten by a build older than the marker: only its own
+    // record's key is suppressed, and that refuses the in-run ones too.
+    recovery
+        .retain_appraisal(&row("older", "clean", false, ""))
+        .unwrap();
+    assert_eq!(recovery.forget_session_store_only("older").unwrap(), 1);
+    assert_eq!(
+        recovery.appraisals_forgotten("older").unwrap(),
+        (true, false)
+    );
+    let mut older = during("apr-older", "end_of_run");
+    older.session_id = "older".into();
+    assert!(recovery.retain_in_run_appraisal(&older).is_err());
     // A write that starts while a forget is rewriting the file, after its
     // purge: the keys were suppressed first, so it is refused.
     let mut late_write = during("apr-gap", "end_of_run");
