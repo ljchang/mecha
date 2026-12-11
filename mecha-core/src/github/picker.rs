@@ -56,8 +56,12 @@ const PACKAGES_HEADER: &str = "\
 ";
 
 /// The collector's schedule as shipped: the timer's `OnCalendar` line. What
-/// runs is the installed unit; the page says so beside it.
-const TIMER: &str = include_str!("../../../scripts/mecha-github-collect.timer");
+/// runs is the installed unit; the page says so beside it. Read from the
+/// crate's own copy: a crate is packaged from its own directory, so an
+/// include from `scripts/` builds in the workspace and fails `cargo publish`
+/// (0.1.25's first tag). `the_shipped_timer_is_the_script` holds the two
+/// copies equal.
+const TIMER: &str = include_str!("../../units/mecha-github-collect.timer");
 
 /// The file's sha256, hex: what the page sends back as `base`.
 pub fn digest(text: &str) -> String {
@@ -1156,5 +1160,17 @@ fn lift_trailing(doc: &mut DocumentMut) {
         .and_then(|a| a.get_mut(j))
     {
         t.decor_mut().set_prefix(format!("{}\n\n", top.trim_end()));
+    }
+}
+
+#[cfg(test)]
+mod shipped {
+    /// The timer in the binary is the one in `scripts/`, which is what an
+    /// owner installs: two copies, held equal so they cannot drift.
+    #[test]
+    fn the_shipped_timer_is_the_script() {
+        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../scripts/mecha-github-collect.timer");
+        assert_eq!(std::fs::read_to_string(script).unwrap(), super::TIMER);
     }
 }
