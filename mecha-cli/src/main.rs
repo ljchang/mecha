@@ -284,6 +284,11 @@ pub struct GlobalOpts {
     #[arg(long, global = true)]
     pub no_success_examples: bool,
 
+    /// Make no in-run appraiser for the run, whatever `[agent]
+    /// in_run_appraisal` says (`Lever::InRunAppraisal`).
+    #[arg(long, global = true)]
+    pub no_in_run_appraisal: bool,
+
     /// Don't route any tools through the outbox — configured [outbox] tools
     /// execute directly under the usual gates instead of being staged.
     #[arg(long, global = true)]

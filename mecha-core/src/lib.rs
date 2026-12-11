@@ -112,6 +112,7 @@ pub mod hooks;
 pub mod hud;
 pub mod image;
 pub mod imagegen;
+pub mod imagelearn;
 pub mod imagelib;
 pub mod install;
 pub mod instrument;

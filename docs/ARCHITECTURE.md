@@ -1450,6 +1450,21 @@ edits ran 118–150 s while read-aloud was synthesising speech and 82–88 s
 when nothing else ran: Breeze TTS and the diffusion model share the GB10's
 compute and memory bandwidth, and nothing queues one behind the other.
 
+**Verdicts on pictures are kept by `imagelearn.rs`, and only a kept chat
+writes them** (`IMAGE-LEARNING-DESIGN.md` §5). Every write takes a
+`imagelearn::Kept`, built only from a recorded `Session`, which an incognito
+chat never has; `only_the_named_files_build_a_kept_witness` names the files
+that build one, because nothing at run time says which front end did. A line
+holds the picture's sha, closed names and pointers, never a prompt or a
+persona's words, and an unknown kind or reason loads as `Unknown`. Every
+verdicted picture is pinned into `imagelearn/blobs/`, never `imagelib/blobs/`,
+whose collector deletes any blob no library entry names. The pins are bounded
+by `[image_learning] pin_budget_mb`: at the budget a new pin is refused and the
+refusal is written on the event's own line, and nothing already kept is
+evicted. `forget::forget` takes a chat's lines and every pin no other line
+still names, under the store's writer lock. Persona chats have no whole-chat
+delete today; `Store::forget` takes `Chat::Persona` for when they do.
+
 ## Video generation
 
 `videogen.rs` is the port of the private H3 server into mecha, in seam
@@ -11992,14 +12007,43 @@ follows.
 `memory-prototype`; §5, §6 step 1). A run whose starter put an
 `InRunAppraiser` on its `RunContext` tells it four decision points: an
 owner turn after the first, a call that writes or sends (before it runs),
-a result that is an error or empty, and the run's end. No command makes
-one yet, so no run has one. What the handle holds to:
+a result that is an error or empty, and the run's end. `mecha run` and a
+typed turn of the web chat make one, behind `Lever::InRunAppraisal`
+(`[agent] in_run_appraisal`, `--no-in-run-appraisal`; ships off, and
+`mecha eval` forces it off). What holds:
 
+- **On is necessary, not sufficient: the starter arms it from the run's
+  own brief.** `InRunAppraiser::for_run` reads the situation brief the run
+  was just given: its slot reading, taken for the model the run is on,
+  must count two or more (`appraisal_run::arming`), and its voice reading
+  must say no call is in progress (`no_call`; unread is not idle). One slot, a provider that is not local, a reading that
+  did not come back, no brief, no transcript: each is a `NotArmed` the
+  front end says by name (stderr on `mecha run`, the log in `serve`), never
+  a silent off. The record's `levers_off` says the lever, not the arming.
+- **A session by type.** `for_run` takes a `Session`; the constructor that
+  takes an id is crate-private. The web chat asks only for a kept
+  conversation and never for an incognito one, whose key is not logged
+  either, and not for a spoken turn. A persona's agent has the lever off
+  (`persona::agent::agent_config`), as the diagnostician's run does.
+- **The goals asked about are the chain, then the charter**
+  (`appraisal_run::goals_for`): the anchor, a task's project, the lines
+  the chain serves, then every charter line in the owner's order, cut at
+  what a record keeps. A pointer is listed only when a store vouched for
+  it at the start of the run: a task when the board held its row, its
+  project off that row, a trigger when its file was read, a line by the
+  loaded charter. A request, a setpoint and a project anchored to directly
+  are left out.
 - **The loop tells and never waits.** `InRunAppraiser::at` returns at
-  once. It takes a seat (`permit`) or counts the point as skipped, skips a
-  point while this run's last appraisal is in flight, and runs the call
-  beside the run's next request. It adds nothing to the conversation and
-  nothing to the run's spend.
+  once. It takes a seat or counts the point as skipped, skips a point
+  while this run's last appraisal is in flight, and runs the call beside
+  the run's next request. The seat pool is the background pool's
+  directory counted against the slots the brief read less the run's own.
+  It adds nothing to the conversation and nothing to the run's spend.
+- **The end of a run is queued, not skipped.** Behind one in flight it
+  waits its turn off the run's path
+  (`the_end_of_a_run_is_queued_behind_the_appraisal_in_flight`). A
+  one-shot waits for both before it exits (`settle`, after the answer is
+  printed) and prints the counts; the server waits for neither.
 - **A quarantined pass over a compact record.** No tools, no history,
   local-only, thinking off: the last few messages as labelled events, and
   the goals. A handle is not made for a provider that is not local.

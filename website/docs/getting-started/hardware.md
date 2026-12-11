@@ -181,7 +181,9 @@ the server gives it back (below), and **per request** holds it only while
 working.
 It describes how each is installed here: the embeddings and OCR servers sit
 behind a systemd socket, and started by hand instead they are resident,
-which puts the resident sum near 59 GiB rather than 50.
+which puts the resident sum near 59 GiB rather than 50. The other embedders
+mecha has measured, and what each costs, are on
+[Embedding models](/docs/features/models/embeddings).
 
 | Feature | Model | Runs on | How it holds memory | Cost on the GB10 (GiB) | What it counts | Evidence |
 |---|---|---|---|---|---|---|

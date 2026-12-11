@@ -425,7 +425,10 @@ chat as §8's GPU guard describes:
 👍 rate on first renders in real use, and fault redraws per kept picture.
 A fault redraw is a Redraw with a fault reason or with no reason; only
 `another` is not one. IL11's variation decides what the new version
-changes, not whether the redraw that asked for it was a fault. The 👍 rate's
+changes, not whether the redraw that asked for it was a fault. So a Redraw
+with its reason skipped is read two ways on purpose: scored as the version
+losing, because the owner asked for a different picture, and acted on as
+`another` is, because nothing says which layer to fix. The 👍 rate's
 denominator counts pictures, not events. Each first render takes one
 verdict, from the owner's first act on it that carries one: liked for a
 👍, disliked for a 👎 or a fault redraw, and no verdict otherwise. The rate
@@ -434,9 +437,9 @@ by a Redraw counts once. Most dislikes arrive as a Redraw rather than a 👎 tap
 over taps alone would track the owner's willingness to tap rather than the
 pictures. Both are measured over time, and both are
 `None` over an empty window. Redraw replaces Regenerate at step 2, and
-`another` and IL11 add redraws that mean the design is working, so the
-second measure counts only from step 2's launch and is never compared
-across it. The loop
+`another` adds redraws that are not faults, so a Regenerate before it and a
+Redraw after it do not mean the same thing. Both measures therefore count
+only from step 2's launch and are never compared across it. The loop
 improves pictures only if those move. Picks on its own contact sheet cannot
 show that, because they grade the loop by its own question.
 
@@ -528,7 +531,7 @@ Each step is useful on its own, and each has a gate before the next.
    `not_them` draws again without building on the picture shown; `not_asked`
    re-reads the owner's ask through the scene reader; `extra_person` uses the
    doubling study's fixes. **Which action helps is untested.** Since the
-   10-07 redesign every render already carries its cast's crops, and the
+   10-07 redesign every unmasked render already carries its cast's crops, and the
    10-05 drift study found that a masked redraw with a face crop did not move
    identity (`IMAGE-SCENE-DESIGN.md` §7). So each action is measured first,
    on replays of pictures the owner marked with that reason, against a plain

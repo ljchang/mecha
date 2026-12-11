@@ -1106,6 +1106,12 @@ pub fn blurb(f: crate::feature::Feature) -> &'static str {
              any of it. You choose the repositories in the web app (Settings → GitHub) once \
              a first collect has listed them, or in ~/.mecha/github/repos.toml."
         }
+        Feature::ImageLearning => {
+            "Learning from what you think of the pictures: a thumbs up or down on a picture, \
+             why it missed if you say, and what you keep, download or draw again. Kept on \
+             this machine with the pictures themselves, so later steps can learn how you \
+             like them drawn. Never from an incognito chat."
+        }
         // Parts are summarised under their parent and never stepped alone.
         Feature::Incognito
         | Feature::Tasks
@@ -2299,6 +2305,7 @@ mod tests {
                 "recall",
                 "followups",
                 "github",
+                "image_learning",
                 "charter"
             ]
             .into_iter()

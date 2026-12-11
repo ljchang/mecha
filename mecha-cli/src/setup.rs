@@ -1239,6 +1239,9 @@ pub fn levers_off(opts: &GlobalOpts, cfg: &Config) -> Vec<Lever> {
             Lever::SituationBrief => !agent.situation_brief,
             Lever::PastAppraisals => !agent.past_appraisals,
             Lever::SuccessExamples => !agent.success_examples,
+            // The appraiser lives in the memory build; a record must not
+            // say it was on in a build that cannot make one.
+            Lever::InRunAppraisal => !agent.in_run_appraisal || !cfg!(feature = "memory-prototype"),
             Lever::SystemRead => {
                 opts.no_system_read
                     || !mecha_core::feature::switched_on(cfg, mecha_core::feature::Feature::System)
@@ -1297,6 +1300,7 @@ pub fn switch_off(opts: &mut GlobalOpts, lever: Lever) {
         Lever::SituationBrief => opts.no_situation_brief = true,
         Lever::PastAppraisals => opts.no_past_appraisals = true,
         Lever::SuccessExamples => opts.no_success_examples = true,
+        Lever::InRunAppraisal => opts.no_in_run_appraisal = true,
     }
 }
 
@@ -1456,6 +1460,7 @@ pub(crate) fn fold_agent_switches(agent: &mut mecha_core::config::AgentConfig, o
     agent.situation_brief = agent.situation_brief && !opts.no_situation_brief;
     agent.past_appraisals = agent.past_appraisals && !opts.no_past_appraisals;
     agent.success_examples = agent.success_examples && !opts.no_success_examples;
+    agent.in_run_appraisal = agent.in_run_appraisal && !opts.no_in_run_appraisal;
 }
 
 /// The `ToolCtx` shape `compact_requested` already established: presence is
@@ -3376,6 +3381,38 @@ pub async fn brief_run(
     );
     let brief = mecha_core::brief::assemble_for_run(agent, cx, convo, attempts, board, slots);
     cx.brief = Some(Arc::new(brief));
+}
+
+/// The in-run appraiser for a run about to start, for the front ends that
+/// install one: `None` with `[agent] in_run_appraisal` off, and otherwise
+/// the handle or the reason there is none, for the caller to say. Called
+/// after the brief is on the context, since the arming test reads it.
+#[cfg(feature = "memory-prototype")]
+pub fn in_run_appraiser(
+    agent: &Agent,
+    session: Option<&mecha_core::session::Session>,
+    anchor: Option<&mecha_core::goal::GoalRef>,
+    brief: Option<&mecha_core::brief::SituationBrief>,
+    server: Option<&mecha_core::brief::LocalServer>,
+) -> Option<
+    Result<Arc<mecha_core::appraisal_run::InRunAppraiser>, mecha_core::appraisal_run::NotArmed>,
+> {
+    use mecha_core::appraisal_run::{InRunAppraiser, NotArmed};
+    if !agent.config().in_run_appraisal {
+        return None;
+    }
+    Some(match session {
+        None => Err(NotArmed::NotRecorded),
+        Some(session) => InRunAppraiser::for_run(
+            agent.provider_shared(),
+            agent.model(),
+            session,
+            anchor,
+            brief,
+            server,
+        )
+        .map(Arc::new),
+    })
 }
 
 /// Take a tool off a run's surface by its bare name, prefix or not.
