@@ -444,22 +444,29 @@ impl InRunAppraiser {
                 Ok(Err(e)) => Err(e),
                 Err(_) => Err(anyhow::anyhow!("no reply in {}s", TIMEOUT.as_secs())),
             };
+            // The record just sealed, written across whole; not for a
+            // session the owner has withdrawn. Done before the counts are
+            // locked: the loop takes that lock at every point, and a store
+            // write can wait on the disk or on another writer.
+            let copied = match (&outcome, &memory) {
+                (Ok(Recorded::Written { row, .. }), Some(memory)) => {
+                    match store.is_withdrawn(&row.session_id) {
+                        Ok(true) => Ok(()),
+                        Ok(false) => memory.retain_appraisal(row),
+                        Err(e) => Err(e),
+                    }
+                }
+                _ => Ok(()),
+            };
+            if let Err(e) = &copied {
+                tracing::warn!("in-run appraisal: no copy in the memory store: {e:#}");
+            }
             let mut counts = counts.lock().unwrap_or_else(|e| e.into_inner());
             match outcome {
-                Ok(Recorded::Written { row, .. }) => {
+                Ok(Recorded::Written { .. }) => {
                     *counts.written.entry(kind).or_default() += 1;
-                    // The record just sealed, written across whole. Not for
-                    // a session the owner has withdrawn.
-                    if let Some(memory) = &memory {
-                        let copied = match store.is_withdrawn(&row.session_id) {
-                            Ok(true) => Ok(()),
-                            Ok(false) => memory.retain_appraisal(&row),
-                            Err(e) => Err(e),
-                        };
-                        if let Err(e) = copied {
-                            tracing::warn!("in-run appraisal: no copy in the memory store: {e:#}");
-                            counts.not_copied += 1;
-                        }
+                    if copied.is_err() {
+                        counts.not_copied += 1;
                     }
                 }
                 Ok(Recorded::Empty) => {
@@ -1230,14 +1237,18 @@ mod tests {
         );
         assert_eq!(in_store().len(), 2);
 
-        // A copy that cannot be written is counted and said, and the
-        // ledger's write stands.
-        let lost = Counts {
-            written: [(PointKind::EndOfRun, 1)].into(),
-            not_copied: 1,
-            ..Counts::default()
-        };
-        assert!(lost
+        // A copy the store cannot take (its database is gone) is counted
+        // and said, and the ledger's write stands.
+        std::fs::remove_dir_all(root.join("db")).unwrap();
+        kept.at(PointKind::EndOfRun, 1, &messages, Taint::default(), None);
+        kept.settle().await;
+        let counts = kept.counts();
+        assert_eq!(
+            (counts.written.values().sum::<usize>(), counts.not_copied),
+            (3, 1),
+            "{counts:?}"
+        );
+        assert!(counts
             .line()
             .unwrap()
             .ends_with("· 1 not copied to the memory store"));

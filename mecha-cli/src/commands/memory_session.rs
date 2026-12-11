@@ -226,7 +226,11 @@ pub async fn execute(args: Args) -> Result<()> {
             // a failure, or one such row fails every run for good.
             let mut no_session = 0usize;
             for row in &rows {
-                if row.session_id.trim().is_empty() {
+                // An in-run row is kept under its own id; one without has
+                // no key, for good, and is counted the same way.
+                if row.session_id.trim().is_empty()
+                    || (row.point.is_some() && row.id.trim().is_empty())
+                {
                     no_session += 1;
                     continue;
                 }
