@@ -42,6 +42,8 @@ service with a short `PATH` still finds it.
 Embeddings come from a second llama-server on `127.0.0.1:8081`, serving
 `harrier-oss-v1-0.6b` — its own port, because one llama-server holds one
 model and the chat model's port must not answer embedding requests.
+Which embedder, what each one costs, and how they were measured:
+[Embedding models](/docs/features/models/embeddings).
 
 **`mecha features enable graph` sets that server up from nothing**
 and writes the `graph` switch in [`[features]`](/docs/reference/configuration#features)
