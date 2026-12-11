@@ -121,10 +121,12 @@ impl Event {
 
 /// What `messages` received, in order: each call's result once, by its
 /// first appearance (a later copy is a compaction's thinned or stale one),
-/// and each owner turn. Within one message the results come first: a steer
-/// is folded in after the results it arrived beside.
+/// and each owner turn once, by its words (a later copy rides in a message
+/// a compaction edited). Within one message the results come first: a
+/// steer is folded in after the results it arrived beside.
 pub(crate) fn events(messages: &[Message]) -> Vec<Event> {
     let mut seen = HashSet::new();
+    let mut said = HashSet::new();
     let mut out = Vec::new();
     for (index, message) in messages.iter().enumerate() {
         for block in &message.content {
@@ -145,7 +147,13 @@ pub(crate) fn events(messages: &[Message]) -> Vec<Event> {
         }
         if message.role == Role::User && !compacted_head(message) {
             let owner = crate::agent::owner_text(message);
-            if !owner.trim().is_empty() {
+            // Once each, as a result is: a steer rides in the message
+            // carrying its results, and a compaction that edits one of
+            // those results in place makes the union admit the whole
+            // message again, at its tail. The words were already received.
+            // It costs a turn the owner really did repeat, which is the
+            // direction of showing less.
+            if !owner.trim().is_empty() && said.insert(owner.trim().to_string()) {
                 out.push(Event::Owner { index, text: owner });
             }
         }
@@ -1325,6 +1333,35 @@ mod tests {
                 owner_turns: 1
             }
         );
+    }
+
+    /// A steer rides in the message carrying its results. When a later
+    /// compaction edits one of those results in place, the transcript's
+    /// union holds the message twice, the second time at its tail; the
+    /// steer in it is not what the owner said next (found on review of
+    /// #990).
+    #[test]
+    fn a_steer_in_a_result_a_compaction_edited_is_not_what_came_next() {
+        let mut all = up_to_the_point()[..2].to_vec();
+        let mut steered = result("c1", "ledger: four rows, flour first", false);
+        steered.content.push(Block::text("use the blue ledger"));
+        all.push(steered.clone());
+        all.push(call("c2"));
+        all.push(result("c2", "written", false));
+        let end = place(&all);
+        // The same message with its result thinned, admitted as new.
+        let mut thinned = steered;
+        thinned.content[0] = Block::ToolResult {
+            tool_use_id: "c1".into(),
+            content: "[thinned]".into(),
+            is_error: false,
+        };
+        let mut ever = all.clone();
+        ever.push(thinned);
+        assert_eq!(later(&ever, &end, false), Some(Vec::new()));
+        // And two identical turns are one on both sides of the placing.
+        let twice = [Message::user("yes"), Message::user("yes")];
+        assert_eq!(place(&twice).owner_turns, 1);
     }
 
     /// A rewrite holding a block this build cannot name is still a

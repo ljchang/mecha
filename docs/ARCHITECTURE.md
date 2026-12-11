@@ -12106,7 +12106,12 @@ after its run in any case. What holds:
   A record that stood after a result needs no rewrite guard: that result
   is the newest one its list held, its first appearance in the union is
   the original (a compaction's copy of it comes later and is skipped),
-  and nothing the run had read by then sits after the original.
+  and nothing the run had read by then sits after the original. That
+  holds for owner turns only because `events` offers an owner's words
+  once: a steer rides in the message carrying its results, and a
+  compaction that edits such a result in place puts the whole message in
+  the union again, at its tail
+  (`a_steer_in_a_result_a_compaction_edited_is_not_what_came_next`).
 - **Evidence is what the run received.** A call's result, an error or an
   empty one included (a failed write is what refutes "the file will be
   written"; the claims' packet leaves errors out and this walk does not),
