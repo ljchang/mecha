@@ -208,6 +208,8 @@ appraisal.rs how a run went against what it was for: a signed error per
              them and never self-reported by a model
 appraisal_run.rs the appraiser a run's starter may give it: told each decision
              point, never waited on; a quarantined pass, the live taint, its own ledger
+expectation.rs an in-run appraisal's expectation against what the run received
+             next: the harness finds the evidence, a verdict is closed words and a pointer
 clock.rs     what time it is, asked per turn: a trait object, so nothing can
              freeze a reading into a process that outlives the day
 cron.rs      five-field cron, resolved in an IANA zone (both DST directions)

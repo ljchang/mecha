@@ -350,6 +350,11 @@ fn seeded(home: &Path) -> Roots {
         &a.join("counterfactuals.jsonl"),
         &format!("{{\"session_id\":\"{GONE}\",\"quote\":\"{CANARY}\"}}\n"),
     );
+    // What became of an in-run record's expectation: ids and closed words.
+    write(
+        &a.join("verdicts.jsonl"),
+        &format!("{{\"session_id\":\"{GONE}\"}}\n{{\"session_id\":\"{KEPT}\"}}\n"),
+    );
     write(&roots.comparisons.join("comparisons.jsonl"), &format!(
         "{{\"id\":\"c-a\",\"pointers\":{{\"session_id\":\"{GONE}\"}}}}\n\
          {{\"id\":\"c-b\",\"pointers\":{{\"session_id\":\"{KEPT}\",\"reflection_id\":\"refl-gone\"}}}}\n\
@@ -485,6 +490,7 @@ fn forgetting_leaves_no_trace_in_any_store_and_touches_nothing_else() {
         ("appraisals/appraisals.jsonl", KEPT),
         ("appraisals/in-run.jsonl", KEPT),
         ("appraisals/scores.jsonl", KEPT),
+        ("appraisals/verdicts.jsonl", KEPT),
         ("comparisons/comparisons.jsonl", "c-c"),
         ("closures/closures.jsonl", KEPT),
         ("triggers/runs.jsonl", KEPT),

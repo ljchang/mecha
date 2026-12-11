@@ -122,6 +122,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **An in-run appraisal's expectation is judged against what the run
+  received next.** `mecha distill` finds what arrived after each record
+  made during a run, asks a quarantined pass on the local model whether
+  what the record expected held, and writes the answer once to
+  `~/.mecha/appraisals/verdicts.jsonl`: held, failed or undetermined, the
+  event it rests on, and the same for each assumption the record named. A
+  verdict that cites nothing holding its quote is stored as undetermined.
+  `mecha sessions appraise` shows it under each record and as one line of
+  counts (`docs/SITUATED-APPRAISAL-DESIGN.md` §9, row 4).
+- **An appraisal reply whose judgment cites its support as something
+  other than a claim's index is kept.** The entry is dropped and counted
+  on the record (`support_unread`), and the judgment stands with its
+  direction. It used to cost the whole reply (`shape:judgments.because`),
+  which on the local model was most replies made during a run.
 - **The loop can tell an appraiser its decision points**
   (`memory-prototype` builds): an owner turn after the first, a call that
   writes or sends, a failed or empty result, and the run's end. The

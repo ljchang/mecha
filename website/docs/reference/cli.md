@@ -1787,6 +1787,14 @@ appraisals' predictions and adds each decided comparison's [losing
 arm](/docs/features/appraisal/reference#what-a-losing-arm-taught) to its
 session's appraisal. Neither makes a model call.
 
+Where appraisals were made while runs were going (`[agent]
+in_run_appraisal`), the pass also checks what each one expected against
+what its run received next, and records whether it held, failed or could
+not be told. This asks your local model once for each, at most 40 a pass,
+and only a local model: on another provider they wait and the pass says how
+many. `mecha sessions appraise` shows the result under each appraisal and
+as one line of counts.
+
 ```bash
 mecha distill --dry-run
 mecha distill -p local --limit 10 --server graph
