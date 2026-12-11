@@ -46,6 +46,11 @@ pub const MAX_COLS: usize = 256;
 pub const MAX_CELL_CHARS: usize = 2_000;
 /// Characters of a Word file that are rendered.
 pub const MAX_DOC_CHARS: usize = 400_000;
+/// The most shared strings a workbook may hold.
+pub const MAX_SHARED_STRINGS: usize = 2_000_000;
+/// How much of a cell's raw text is gathered before it is cut to
+/// [`MAX_CELL_CHARS`]: every char of a kept cell fits in this many bytes.
+const CELL_RAW_BYTES: usize = MAX_CELL_CHARS * 4;
 /// The most sheets a workbook may list.
 pub const MAX_SHEETS: usize = 500;
 /// The most text one workbook read renders, over all its sheets. The three
@@ -487,7 +492,22 @@ fn shared_strings(xml: &str) -> Result<Vec<String>> {
                     cur = Some(String::new());
                 }
             }
-            Tok::Close("si") => out.push(cur.take().unwrap_or_default()),
+            // Past what a cell shows, a string's text is not gathered.
+            Tok::Text(_) | Tok::Literal(_)
+                if cur.as_ref().is_some_and(|c| c.len() > CELL_RAW_BYTES) => {}
+            Tok::Close("si") => {
+                if out.len() >= MAX_SHARED_STRINGS {
+                    bail!(
+                        "the workbook has more than {MAX_SHARED_STRINGS} shared strings, which \
+                         is not read"
+                    );
+                }
+                // Kept as the cell it will be shown as: a cell is rendered
+                // once here, not once per cell that points at it. One long
+                // string behind thousands of cells was the whole cost of a
+                // read (review of #991).
+                out.push(cell_text(&cur.take().unwrap_or_default()));
+            }
             Tok::Open {
                 name: "rPh",
                 empty: false,
@@ -730,7 +750,19 @@ fn sheet_cells(
                     sheet.cols_dropped = true;
                     continue;
                 }
+                // Both caps are asked before the cell is rendered: a row
+                // past the cap is counted, not kept, and a read with no
+                // budget left keeps nothing more. Rendering first made the
+                // work a file could ask for far larger than what was kept.
+                if sheet.rows.len() >= MAX_ROWS {
+                    continue;
+                }
+                if *budget == 0 {
+                    sheet.budget_spent = true;
+                    continue;
+                }
                 let shown = match kind.as_str() {
+                    // Already cut to a cell by `shared_strings`.
                     "s" => raw
                         .trim()
                         .parse::<usize>()
@@ -750,12 +782,11 @@ fn sheet_cells(
                             .unwrap_or(raw)
                     }
                 };
-                let text = cell_text(&shown);
-                // A row past the cap is counted, not kept: its cells are
-                // dropped here instead of built and thrown away.
-                if sheet.rows.len() >= MAX_ROWS {
-                    continue;
-                }
+                let text = if kind == "s" {
+                    shown
+                } else {
+                    cell_text(&shown)
+                };
                 if text.len() > *budget {
                     sheet.budget_spent = true;
                     *budget = 0;
@@ -776,12 +807,12 @@ fn sheet_cells(
             } if cell.is_some() => in_value = true,
             Tok::Close("v" | "t") => in_value = false,
             Tok::Text(t) if in_value => {
-                if let Some(c) = cell.as_mut() {
+                if let Some(c) = cell.as_mut().filter(|c| c.3.len() <= CELL_RAW_BYTES) {
                     c.3.push_str(&decode(t));
                 }
             }
             Tok::Literal(t) if in_value => {
-                if let Some(c) = cell.as_mut() {
+                if let Some(c) = cell.as_mut().filter(|c| c.3.len() <= CELL_RAW_BYTES) {
                     c.3.push_str(t);
                 }
             }
@@ -1345,6 +1376,35 @@ pub(crate) mod tests {
             "{}",
             &second[..300]
         );
+    }
+
+    /// One very long shared string behind every cell of a full sheet: the
+    /// string is cut to a cell once, and cells past a cap are not rendered,
+    /// so the read is fast. Rendering each first took tens of seconds from
+    /// a file of a few kilobytes.
+    #[test]
+    fn a_long_shared_string_behind_many_cells_is_read_quickly() {
+        let strings = shared_strings(&format!(
+            "<sst><si><t>{}</t></si></sst>",
+            "y".repeat(4_000_000)
+        ))
+        .unwrap();
+        assert!(strings[0].len() <= MAX_CELL_CHARS + 4);
+        let mut xml = String::from("<worksheet><sheetData>");
+        for r in 1..=MAX_ROWS + 500 {
+            xml.push_str(&format!("<row r=\"{r}\">"));
+            for _ in 0..40 {
+                xml.push_str("<c t=\"s\"><v>0</v></c>");
+            }
+            xml.push_str("</row>");
+        }
+        xml.push_str("</sheetData></worksheet>");
+        let started = std::time::Instant::now();
+        let mut budget = MAX_BOOK_BYTES;
+        let s = sheet_cells(&xml, &strings, &[], false, &mut budget).unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert!(s.budget_spent);
+        assert_eq!(s.rows.len() + s.rows_dropped, MAX_ROWS + 500);
     }
 
     #[test]
