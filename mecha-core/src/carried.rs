@@ -245,18 +245,6 @@ pub fn forget(outbox_root: &Path, hashes: &[String]) -> anyhow::Result<usize> {
     Ok(gone)
 }
 
-/// Pin one file by its real path, for another crate's test of the release
-/// path. Not a way a run reaches a file: nothing but tests calls it.
-#[doc(hidden)]
-pub fn pin_files_for_test(args: &mut Value, file: &Path, outbox_root: &Path) {
-    let bytes = std::fs::read(file).expect("the test's file");
-    let sha = hex(&bytes);
-    keep(&store_dir(outbox_root), &sha, &bytes).expect("the test's store");
-    let name = file.file_name().unwrap().to_string_lossy().to_string();
-    args[ARG] = json!([{"path": name, "name": name, "size": bytes.len(), "sha256": sha,
-                        "mime_type": mime_of(&name)}]);
-}
-
 /// Write `bytes` at `dir/<sha>` unless they are already there. Through a
 /// sibling and a rename, so a reader never sees half a file.
 fn keep(dir: &Path, sha: &str, bytes: &[u8]) -> std::io::Result<()> {

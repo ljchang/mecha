@@ -2295,7 +2295,8 @@ mod tests {
         let file = store.root().join("receipt.txt");
         std::fs::write(&file, b"paid").unwrap();
         let mut args = json!({"to": "ines@example.edu"});
-        mecha_core::carried::pin_files_for_test(&mut args, &file, store.root());
+        mecha_core::carried::pin_owned(&mut args, mecha_core::carried::ARG, &[file], store.root())
+            .unwrap();
         let staged = store
             .stage(
                 "mail__mail_send",
