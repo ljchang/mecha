@@ -117,6 +117,13 @@ last pass found nothing at the bar below", never "the push succeeded".
   `context_overflows` is the counter the common overflow increments, so the
   fix would have talked a reader out of a true finding. None was read until
   the owner asked, and a fourth arrived mid-answer.
+- **The slow jobs run when the pull request is labelled `ready`**, not on
+  every push: review rounds pay the quick checks (a few minutes), and
+  the `full suite` check is red until the slow jobs have run and passed.
+  The session running the loop (or the owner) labels it when the review is
+  clean; the label re-runs CI by itself, through `ready.yml`. Wait for
+  that run before calling it mergeable. On 2026-12-11 three pull requests
+  paid the 70-minute run on each of some fifteen review pushes.
 - **The bar is major and medium.** Fix those and push; put minor findings,
   doc nits and observations-not-requests in the summary for the owner to
   weigh at merge time. The loop ends on a pass with no major or medium

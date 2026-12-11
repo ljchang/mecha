@@ -1,0 +1,67 @@
+name: ready
+
+# Labelling a pull request `ready` re-runs its CI run, and `ci.yml`'s
+# `scope` job, asked again, finds the label and takes the slow jobs. A
+# re-run and not a `labeled` trigger on CI itself: a label event there
+# would join CI's concurrency group and cancel whatever was in flight,
+# for any label, and a bot's pull request is labelled twice as it opens.
+#
+# A pull request from a fork gets a read-only token and cannot re-run
+# anything, so the job is skipped there and a maintainer re-runs CI by
+# hand after labelling: a red check nobody can act on is worse than none.
+on:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  actions: write
+  contents: read
+
+# Two `ready` events close together must not race each other's re-run.
+# The label is in the group because concurrency is settled before the
+# job's `if` is read: keyed on the pull request alone, a run for any other
+# label would cancel a re-run in flight and then skip, silently.
+concurrency:
+  group: ready-${{ github.event.pull_request.number }}-${{ github.event.label.name }}
+  cancel-in-progress: true
+
+jobs:
+  rerun:
+    name: start the full suite
+    if: >-
+      github.event.label.name == 'ready' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # Asked a few times: a pull request opened with the label fires
+          # this at the moment its first CI run is being registered.
+          id=
+          for _ in $(seq 1 12); do
+            id=$(gh run list --repo "$REPO" --workflow CI --event pull_request \
+              --commit "$SHA" --limit 1 --json databaseId --jq '.[0].databaseId') || id=
+            [ -n "$id" ] && break
+            sleep 5
+          done
+          if [ -z "$id" ]; then
+            echo "::error::No CI run was found for $SHA; push again or run CI by hand."
+            exit 1
+          fi
+          # A run still going cannot be re-run, so it is stopped first
+          # (a finished run refuses the cancel, which is fine) and then
+          # asked until it says it has stopped.
+          gh run cancel "$id" --repo "$REPO" || true
+          for _ in $(seq 1 60); do
+            state=$(gh run view "$id" --repo "$REPO" --json status --jq .status) || state=
+            [ "$state" = completed ] && break
+            sleep 5
+          done
+          if [ "$state" != completed ]; then
+            echo "::error::CI run $id did not stop; re-run it by hand."
+            exit 1
+          fi
+          gh run rerun "$id" --repo "$REPO"
