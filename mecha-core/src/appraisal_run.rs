@@ -407,14 +407,14 @@ impl InRunAppraiser {
             if let Some(ahead) = ahead {
                 let _ = ahead.await;
             }
-            let _seat = match seat {
+            let seat = match seat {
                 Some(seat) => seat,
                 None => match take_seat(&permits, &counts) {
                     Some(seat) => seat,
                     None => return,
                 },
             };
-            let _hold = match &served {
+            let hold = match &served {
                 None => None,
                 Some(served) => match served.enter(&model).await {
                     Some(held) => Some(held),
@@ -451,19 +451,24 @@ impl InRunAppraiser {
                 Ok(Err(e)) => Err(e),
                 Err(_) => Err(anyhow::anyhow!("no reply in {}s", TIMEOUT.as_secs())),
             };
+            // The model call is over: the seat and the router hold go back
+            // before the store write, which can wait on the disk or on
+            // another writer and must not keep a model switch waiting.
+            drop(hold);
+            drop(seat);
             // The record just sealed, written across whole; not for a
-            // session the owner has withdrawn. Done before the counts are
-            // locked: the loop takes that lock at every point, and a store
-            // write can wait on the disk or on another writer.
-            let copied = match (&outcome, &memory) {
-                (Ok(Recorded::Written { .. }), _) if no_store => {
-                    Err(anyhow::anyhow!("the memory store could not be opened"))
-                }
-                (Ok(Recorded::Written { row, .. }), Some(memory)) => {
-                    match store.is_withdrawn(&row.session_id) {
-                        Ok(true) => Ok(()),
-                        Ok(false) => memory.retain_in_run_appraisal(row),
-                        Err(e) => Err(e),
+            // session the owner has withdrawn, which is owed no copy and so
+            // is asked first. Done before the counts are locked: the loop
+            // takes that lock at every point.
+            let copied = match &outcome {
+                Ok(Recorded::Written { row, .. }) if memory.is_some() || no_store => {
+                    match (store.is_withdrawn(&row.session_id), &memory) {
+                        (Ok(true), _) => Ok(()),
+                        (Ok(false), Some(memory)) => memory.retain_in_run_appraisal(row),
+                        (Ok(false), None) => {
+                            Err(anyhow::anyhow!("the memory store could not be opened"))
+                        }
+                        (Err(e), _) => Err(e),
                     }
                 }
                 _ => Ok(()),
@@ -1262,6 +1267,33 @@ mod tests {
             .line()
             .unwrap()
             .ends_with("· 1 not copied to the memory store"));
+
+        // A home whose store could not be opened at the start: every
+        // record counts as not copied, and a withdrawn session's, owed no
+        // copy, does not.
+        for (session, owed) in [("s-unopened", 1), ("s-gone", 0)] {
+            let mut blind = InRunAppraiser::new(
+                Arc::new(Answers),
+                "m",
+                AppraisalStore::open(root.join("appraisals"))
+                    .unwrap()
+                    .with_marks_from(root.join("sessions")),
+                Permits::new(root.join("permits"), 1),
+                session,
+                Vec::new(),
+                KnownPointers::none(),
+            )
+            .unwrap();
+            blind.no_store = true;
+            blind.at(PointKind::EndOfRun, 0, &messages, Taint::default(), None);
+            blind.settle().await;
+            let counts = blind.counts();
+            assert_eq!(
+                (counts.written.values().sum::<usize>(), counts.not_copied),
+                (1, owed),
+                "{session}: {counts:?}"
+            );
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 }
