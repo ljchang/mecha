@@ -179,8 +179,8 @@ pub fn check_image_learning(home: &Path) -> Vec<Finding> {
                 "The pinned pictures hold {} MiB. A verdict whose picture was not kept cannot \
                  be scored; nothing already kept is ever evicted to make room. Raise \
                  pin_budget_mb in [image_learning] of ~/.mecha/config.toml to keep the \
-                 pictures verdicted from now on; nothing re-pins one already refused, so \
-                 these stay unscorable.",
+                 pictures verdicted from now on. One refused then stays unscorable until you \
+                 give a verdict on that picture again.",
                 s.bytes / (1024 * 1024)
             ),
             remedy: None,
@@ -197,7 +197,8 @@ pub fn check_image_learning(home: &Path) -> Vec<Finding> {
             ),
             detail: format!(
                 "{}: a verdict whose picture is gone cannot be scored. Nothing in mecha \
-                 removes a pin a verdict still names.",
+                 removes a pin a verdict still names; a thumb you took back gave its picture \
+                 up and is not counted.",
                 store.dir().join(crate::imagelearn::BLOBS).display()
             ),
             remedy: None,

@@ -75,6 +75,7 @@ mod web_memory;
 // web outbox shows, from the same producer (review of #651).
 pub(crate) use review::dashboard_loaders;
 mod settings;
+mod verdicts;
 
 #[derive(clap::Args, Debug)]
 pub struct Args {
@@ -933,6 +934,29 @@ fn api() -> gate::Owned {
                 .layer(axum::extract::DefaultBodyLimit::max(26_214_400)),
         )
         .at("/api/chat/{key}/file", Owner::ChatKey, get(files::download))
+        // The picture cards' verdicts (IMAGE-LEARNING-DESIGN.md step 1). The
+        // feature's own, on both chats: an incognito key reaches the handler
+        // and is refused there by type (`chat::verdict_target`).
+        .at(
+            "/api/chat/{key}/picture/act",
+            Owner::Of(Feature::ImageLearning),
+            axum::routing::post(verdicts::act),
+        )
+        .at(
+            "/api/chat/{key}/picture/taps",
+            Owner::Of(Feature::ImageLearning),
+            axum::routing::post(verdicts::taps),
+        )
+        .at(
+            "/api/persona-chat/{key}/picture/act",
+            Owner::Of(Feature::ImageLearning),
+            axum::routing::post(verdicts::persona_act),
+        )
+        .at(
+            "/api/persona-chat/{key}/picture/taps",
+            Owner::Of(Feature::ImageLearning),
+            axum::routing::post(verdicts::persona_taps),
+        )
         // The chip (§14 step 5). The owner's only: every route here is behind
         // `owner_guard`, and no tool reaches these.
         // What is on, for the nav, Home and Settings → Features to show and

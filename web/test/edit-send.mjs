@@ -58,12 +58,17 @@ async function page({ mask, status = 200, regions = [], running = false, starts 
        return { status: st, ok: st === 200, json: async () => ({ path: 'inbox/mask-pic-7.png' }), text: async () => 'no room' };
      };
      const closeIncognito = () => {};
+     // The verdict an edit is (IMAGE-LEARNING-DESIGN.md §4.2): told to the
+     // server once the turn has started, never for one that was refused.
+     const built = [];
+     const versions = { groups: new Map() };
+     const verdicts = { builtOn: (path, kind) => built.push([path, kind]) };
      const send = async (opts = {}) => {
        sent.push({ draft, attachments: [...attachments], opts });
        return starts;
      };
      ${sendEditSrc}
-     return sendEdit({ text, mask, regions }).then(() => ({ uploads, sent, editing, draft }));`,
+     return sendEdit({ text, mask, regions }).then(() => ({ uploads, sent, editing, draft, built }));`,
   );
   return run(composeEditMessage, composeRegionsMessage, maskName, uploadRegionReferences, 'make the dress green', mask, status, regions, running, starts);
 }
@@ -77,6 +82,13 @@ async function page({ mask, status = 200, regions = [], running = false, starts 
   is(r.sent[0].draft, 'Edit images/pic.png with mask inbox/mask-pic-7.png: make the dress green', 'naming the mask in the message');
   is(r.sent[0].attachments, ['inbox/notes.pdf'], 'and never adding it to the attachments');
   is(r.editing, null, 'and the modal closes');
+  is(r.built, [['images/pic.png', 'edit']], 'and the picture edited is reported as built on, once');
+}
+{
+  // A text edit sent into a running reply steers it as words alone: no turn
+  // of its own started, so nothing says the picture was built on.
+  const r = await page({ mask: null, starts: false });
+  is([r.sent.length, r.built], [1, []], 'an edit that started no turn reports nothing');
 }
 {
   const r = await page({ mask: null });
@@ -116,11 +128,13 @@ async function page({ mask, status = 200, regions = [], running = false, starts 
     'the message names the index and each colour, and the regions go as fields, colour and words only',
   );
   is([r.editing, r.draft], [null, ''], 'and once the turn starts, the modal closes and the draft is spent');
+  is(r.built, [['images/pic.png', 'edit']], 'and the picture is reported as built on');
   // A run that began after the check: the server refuses, and the paint stays.
   const raced = await page({ mask: 'INDEX-BLOB', regions, starts: false });
   is(raced.editing?.busy, false, 'a refused send leaves the modal open');
   is((raced.editing?.error ?? '').includes('still here'), true, 'saying the regions are kept');
   is(raced.draft, 'a red scarf', 'and the draft untouched');
+  is(raced.built, [], 'and nothing reported: the picture was not built on');
   const busy = await page({ mask: 'INDEX-BLOB', regions, running: true });
   is([busy.uploads.length, busy.sent.length], [0, 0], 'while a reply runs, nothing goes up or out');
   is((busy.editing?.error ?? '').includes('reply is running'), true, 'and the modal keeps the work and says why');

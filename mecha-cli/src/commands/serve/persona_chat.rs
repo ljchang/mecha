@@ -3956,6 +3956,27 @@ impl PersonaChats {
             .ok_or(Refusal::NotFound)
     }
 
+    /// The chat a verdict on a picture is recorded for (`verdicts.rs`): its
+    /// workspace, behind the lock as every door here is, and the witness
+    /// that it is a kept chat. A persona chat always has its transcript, so
+    /// there is always one to build; the assistant's side is where the type
+    /// refuses (`chat::verdict_target`). One of the two places outside the
+    /// store that build one
+    /// (`imagelearn::tests::only_the_named_files_build_a_kept_witness`).
+    pub async fn verdict_target(
+        &self,
+        library: &LibraryState,
+        key: &str,
+        token: Option<&str>,
+    ) -> Result<(PathBuf, mecha_core::imagelearn::Kept), Refusal> {
+        self.persona_of(library, key, token).await?;
+        let sessions = self.sessions.lock().await;
+        let ps = sessions.get(key).ok_or(Refusal::NotFound)?;
+        let kept = mecha_core::imagelearn::Kept::persona(&ps.pinned.name, &ps.session)
+            .map_err(|e| Refusal::Failed(format!("{e:#}")))?;
+        Ok((ps.workspace.clone(), kept))
+    }
+
     pub async fn transcript(
         &self,
         chat: &Arc<ChatState>,
@@ -12700,6 +12721,124 @@ mod tests {
                 .await,
             Err(Refusal::Bad(_))
         ));
+    }
+
+    /// A verdict on a persona chat's picture is recorded for that persona
+    /// and that chat, behind her lock as her pictures are: locked, the door
+    /// is the same 404 as a missing chat and writes nothing, until the
+    /// token comes. And the chat's forget takes its lines and its pins.
+    #[tokio::test]
+    async fn a_verdict_on_a_persona_chats_picture_is_hers_and_behind_her_lock() {
+        use axum::extract::{Path as UrlPath, State};
+        use mecha_core::imagelearn::{self, Kind, Surface};
+        let home = crate::testenv::HomeGuard::new("persona-verdict");
+        let w = world();
+        let opened = w
+            .personas()
+            .open(&w.chat, &w.library, "mara", None, None)
+            .await
+            .unwrap();
+        let key = opened["key"].as_str().unwrap().to_string();
+        let ws = w
+            .personas()
+            .workspace_of(&w.library, &key, None)
+            .await
+            .unwrap();
+        std::fs::create_dir_all(ws.join("images")).unwrap();
+        std::fs::write(ws.join("images/drawn.png"), b"a drawn picture").unwrap();
+        let mut state = super::super::tests::test_state();
+        state.chat = Some(Arc::clone(&w.chat));
+        state.library = Arc::clone(&w.library);
+        let press = |body: serde_json::Value| {
+            super::super::verdicts::persona_act(
+                State(state.clone()),
+                UrlPath(key.clone()),
+                Json(serde_json::from_value(body).unwrap()),
+            )
+        };
+        let asked = |unlock: Option<String>| {
+            super::super::verdicts::persona_taps(
+                State(state.clone()),
+                UrlPath(key.clone()),
+                Json(
+                    serde_json::from_value(
+                        serde_json::json!({ "paths": ["images/drawn.png"], "unlock": unlock }),
+                    )
+                    .unwrap(),
+                ),
+            )
+        };
+        let store = imagelearn::Store::in_home(&home.dir);
+
+        let pressed = press(serde_json::json!({
+            "path": "images/drawn.png", "kind": "down", "reason": "clothes",
+        }))
+        .await;
+        assert_eq!(pressed.status(), StatusCode::OK);
+        let lines = store.load().unwrap().events;
+        assert_eq!(lines.len(), 1);
+        let session = w
+            .personas()
+            .transcript(&w.chat, &w.library, &key, None)
+            .await
+            .unwrap()["session"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(
+            (
+                lines[0].surface,
+                lines[0].persona.as_deref(),
+                &lines[0].chat,
+                lines[0].kind
+            ),
+            (Surface::Persona, Some("mara"), &session, Kind::Down)
+        );
+        // An assistant chat's key is not this door's.
+        let other = super::super::verdicts::persona_act(
+            State(state.clone()),
+            UrlPath("0123456789abcdef".into()),
+            Json(
+                serde_json::from_value(
+                    serde_json::json!({ "path": "images/drawn.png", "kind": "up" }),
+                )
+                .unwrap(),
+            ),
+        )
+        .await;
+        assert_eq!(other.status(), StatusCode::BAD_REQUEST);
+
+        store::set_locked(&w.store(), "mara", true).unwrap();
+        let locked = press(serde_json::json!({ "path": "images/drawn.png", "kind": "up" })).await;
+        assert_eq!(locked.status(), StatusCode::NOT_FOUND);
+        assert_eq!(asked(None).await.status(), StatusCode::NOT_FOUND);
+        assert_eq!(store.load().unwrap().events.len(), 1, "a locked tap wrote");
+        let token = w.library.grant_for_tests();
+        let shown = asked(Some(token.clone())).await;
+        assert_eq!(shown.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(shown.into_body(), 1 << 16)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({
+                "taps": { "images/drawn.png": { "tap": "down", "reason": "clothes" } },
+            })
+        );
+        let unlocked = press(serde_json::json!({
+            "path": "images/drawn.png", "kind": "up", "unlock": token,
+        }))
+        .await;
+        assert_eq!(unlocked.status(), StatusCode::OK);
+
+        // Forgetting the chat takes both lines and the one pin.
+        let forgot = store
+            .forget(imagelearn::Chat::Persona {
+                persona: "mara",
+                chat: &session,
+            })
+            .unwrap();
+        assert_eq!((forgot.lines, forgot.pins), (2, 1));
     }
 
     /// A dropped picture rides on the persona's turn as pixels when its
