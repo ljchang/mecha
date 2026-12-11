@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A calendar tab in the web app.** The week across every mail account's
+  calendars, read without a model: a toggle per calendar, an event's time,
+  place, people and description on a click, and the same week as a list on
+  a phone. `serve` keeps the last read of each month in memory, so the page
+  paints at once with the time it was read and refreshes behind it; an
+  account or a calendar that could not be read is named and keeps its older
+  events on the page, marked as old. Read-only in this release. Behind it,
+  `mecha-mail events --from … --to …` prints every calendar's events in a
+  window as JSON. The tab is shown while mail is on.
+
 ## [0.1.25] - 2026-12-11
 
 ### Changed

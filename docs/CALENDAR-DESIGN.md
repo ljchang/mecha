@@ -3,8 +3,9 @@
 *2026-12-11. A calendar view for the web app: the owner's real events from
 every account, with the dated things only mecha knows drawn beside them.*
 
-> **Status: ruled 2026-12-11, nothing built.** §6 records the seven rulings.
-> §2 was read against the tree at `mecha` 59eb67c0b.
+> **Status: ruled 2026-12-11; step 1 built** (§7: the read, the cache and
+> the week view; `ARCHITECTURE.md` §The calendar page). §6 records the seven
+> rulings. §2 describes the tree before step 1, read at `mecha` 59eb67c0b.
 
 ## 0. The one-sentence shape
 
@@ -148,6 +149,15 @@ first would leave the interlock open with both legs present. The tool shape
 is preferred: it adds no stem, and the run reads the event as it is at that
 moment.
 
+**The tool shape has to be proved, not assumed.** A tool's `untrusted_input`
+comes from its `openWorldHint` or from the capabilities the operator
+configured for its server (`mcp.rs`), and `calendar_list_events` declares
+`readOnlyHint` alone. So whether reading an event arms the untrusted leg
+depends on this machine's config. Step 5 ships with a test that a Prep run
+which has read its event refuses an `Egress::Chosen` tool under the shipped
+defaults, and if that needs the tool's own annotation changed, that change
+is part of step 5.
+
 ### 3.4 Edits
 
 The owner's own edits go directly to the provider, held for `HOLD_MS` first.
@@ -238,8 +248,10 @@ west of UTC, the bug `finish_events`' comment records. So `calendar_window`
 cuts it the same way, with a test on a Graph-shaped stamp. `mecha-mail events --from --to` prints it, beside
 `freebusy`, with no model and no MCP server; `serve` runs that binary as it
 runs `mecha-mail freebusy`, and answers `GET /api/calendar/events?month=`.
-The month is cut in `[agent] timezone`, the zone the page then places every
-instant in, and the answer names it; a month cached under another zone is a
+**`serve` cuts the month, not the verb.** `mecha-mail` sees a zone only
+through `MECHA_TZ`, which reaches `[[mcp]]` servers and not a child `serve`
+starts, so the verb takes two instants and knows no zone. The month is cut
+in `[agent] timezone`, the zone the page then places every instant in, and the answer names it; a month cached under another zone is a
 miss. That setting is optional. With none the month is cut in UTC, never in
 the machine's zone (`time::window_zone` refuses that fallback, and says
 why), and the page shows the zone it is drawing in so a UTC week is not
@@ -330,6 +342,7 @@ it is not in the first build.
   release has a card and a reconcile behind it; a move made here, once the
   undo window closes, has neither.
 - What the shared keymap's other keys do on a selected event (`↵`, `a`,
-  `⌫`, `e`). The page takes ↑, ↓ and `z` from `keymap.js`, whose contract
+  `⌫`, `e`), and what becomes of `d` and `t`, which §3.1 gives to day and
+  today and the mail desk gives to dismiss and task. The page takes ↑, ↓ and `z` from `keymap.js`, whose contract
   is that a key means one thing on every page (owner's ruling, 2026-12-01),
   so each needs an answer before step 4 gives any of them an effect.

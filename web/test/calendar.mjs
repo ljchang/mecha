@@ -1,0 +1,208 @@
+// The calendar page's pure logic, imported from the shipped module.
+import assert from 'node:assert/strict';
+import {
+  addDays, weekday, weekStart, weekDates, monthFor, addMonths, inZone, layerKey, layers, eventsOf,
+  placeWeek, pack, clock, weekLabel, dayLabel, whenLine, asOf, ageSeconds, troubles, layerHues, DAY_MINUTES,
+} from '../src/lib/calendar.js';
+import { VIEW_FEATURE } from '../src/lib/features.js';
+
+const NY = 'America/New_York';
+
+// The tab rides the mail switch: no feature of its own (CALENDAR-DESIGN §5).
+assert.equal(VIEW_FEATURE.calendar, 'mail');
+
+// Dates are strings, and the arithmetic does not care what zone node is in.
+assert.equal(addDays('2026-12-31', 1), '2027-01-01');
+assert.equal(addDays('2026-03-01', -1), '2026-02-28');
+assert.equal(weekday('2026-12-07'), 0); // a Monday
+assert.equal(weekday('2026-12-13'), 6); // the Sunday after
+assert.equal(weekStart('2026-12-11'), '2026-12-07');
+assert.equal(weekStart('2026-12-07'), '2026-12-07');
+assert.equal(weekStart('2026-12-13'), '2026-12-07');
+assert.deepEqual(weekDates('2026-12-28').slice(-3), ['2027-01-01', '2027-01-02', '2027-01-03']);
+// One month answers a week: the server pads a week each side.
+assert.equal(monthFor('2026-11-30'), '2026-11');
+assert.equal(addMonths('2026-12', 1), '2027-01');
+assert.equal(addMonths('2026-01', -1), '2025-12');
+assert.equal(addMonths('2026-06', 0), '2026-06');
+
+// An instant lands on the owner's day, whatever the browser's is.
+assert.deepEqual(inZone('2026-12-11T14:30:00Z', NY), { date: '2026-12-11', minutes: 9 * 60 + 30 });
+// 03:00Z is the evening before in New York.
+assert.deepEqual(inZone('2026-12-11T03:00:00Z', NY), { date: '2026-12-10', minutes: 22 * 60 });
+// Midnight is minute 0, never hour 24.
+assert.deepEqual(inZone('2026-12-11T05:00:00Z', NY), { date: '2026-12-11', minutes: 0 });
+// A stamp that is not an instant is null: a bare date, and nonsense.
+assert.equal(inZone('2026-12-11', NY), null);
+assert.equal(inZone('next tuesday', NY), null);
+assert.equal(inZone(undefined, NY), null);
+
+const answer = {
+  zone: NY,
+  read_at: '2026-12-11T19:14:00Z',
+  accounts: [
+    {
+      account: 'work',
+      calendars: [
+        { id: 'primary', name: 'Work', is_primary: true, can_edit: true, events: [
+          { event_id: 'a', title: 'Standup', start_time: '2026-12-08T14:00:00Z', end_time: '2026-12-08T14:30:00Z', is_all_day: false },
+          { event_id: 'b', title: 'Review', start_time: '2026-12-08T14:15:00Z', end_time: '2026-12-08T15:00:00Z', is_all_day: false },
+          { event_id: 'c', title: 'Late dinner', start_time: '2026-12-10T02:00:00Z', end_time: '2026-12-10T06:30:00Z', is_all_day: false },
+          { event_id: 'd', title: 'Retreat', start_time: '2026-12-05', end_time: '2026-12-09', is_all_day: true },
+          { event_id: 'e', title: 'Broken', start_time: 'soon', end_time: 'later', is_all_day: false },
+        ] },
+        { id: 'team', name: 'Team', is_primary: false, can_edit: false, error: '503', events: [
+          { event_id: 'f', title: 'Holiday', start_time: '2026-12-11', end_time: '2026-12-12', is_all_day: true },
+        ], stale_since: '2026-12-11T15:00:00Z' },
+        { id: 'gone', name: 'Gone', error: '403' },
+      ],
+    },
+    { account: 'home', calendars: [], error: 'token revoked' },
+  ],
+};
+
+// Layers keep every account and calendar, read or not, and count only what was read.
+const ls = layers(answer);
+assert.equal(ls.length, 2);
+assert.equal(ls[0].calendars[0].count, 5);
+assert.equal(ls[0].calendars[1].stale_since, '2026-12-11T15:00:00Z');
+assert.equal(ls[0].calendars[2].count, null, 'unread is not zero');
+assert.equal(ls[0].calendars[2].error, '403');
+assert.equal(ls[1].error, 'token revoked');
+assert.deepEqual(ls[1].calendars, []);
+// The same calendar id in two accounts is two layers.
+assert.notEqual(layerKey('work', 'primary'), layerKey('home', 'primary'));
+
+// Events carry their layer; a hidden layer's are left out.
+assert.equal(eventsOf(answer).length, 6);
+const hidden = new Set([layerKey('work', 'team')]);
+assert.equal(eventsOf(answer, hidden).length, 5);
+assert.ok(eventsOf(answer).every((e) => e.account === 'work' && e.layer && e.key));
+assert.deepEqual(eventsOf(null), []);
+
+// The week of Mon 7 Dec.
+const week = placeWeek(eventsOf(answer), '2026-12-07', NY);
+assert.equal(week.days.length, 7);
+// Tue 8: two overlapping meetings share the day's width.
+const tue = week.days[1].timed;
+assert.equal(tue.length, 2);
+assert.deepEqual(tue.map((s) => [s.event.event_id, s.start, s.end, s.col, s.cols]), [['a', 540, 570, 0, 2], ['b', 555, 600, 1, 2]]);
+// The dinner starts 9pm Wed and ends 1:30am Thu: one segment on each day.
+const wed = week.days[2].timed;
+const thu = week.days[3].timed;
+assert.deepEqual([wed[0].start, wed[0].end, wed[0].continues], [21 * 60, DAY_MINUTES, true]);
+assert.deepEqual([thu[0].start, thu[0].end, thu[0].continued], [0, 90, true]);
+// The retreat began the Saturday before and its exclusive end is Wed: Mon–Tue here.
+const retreat = week.allDay.find((b) => b.event.event_id === 'd');
+assert.deepEqual([retreat.from, retreat.to, retreat.before, retreat.after], [0, 1, true, false]);
+const holiday = week.allDay.find((b) => b.event.event_id === 'f');
+assert.deepEqual([holiday.from, holiday.to, holiday.row], [4, 4, 0]);
+// The one whose stamps could not be read is counted, not dropped.
+assert.deepEqual(week.unplaced.map((e) => e.event_id), ['e']);
+
+// An event ending exactly at midnight is the day before's, not a sliver on the next.
+const midnight = placeWeek([{ event_id: 'm', start_time: '2026-12-08T03:00:00Z', end_time: '2026-12-08T05:00:00Z', is_all_day: false }], '2026-12-07', NY);
+assert.equal(midnight.days[0].timed.length, 1);
+assert.deepEqual([midnight.days[0].timed[0].start, midnight.days[0].timed[0].end], [22 * 60, DAY_MINUTES]);
+assert.equal(midnight.days[1].timed.length, 0);
+
+// A week the event is not in draws nothing of it, and an all-day running past Sunday is clipped.
+assert.equal(placeWeek(eventsOf(answer), '2026-12-14', NY).allDay.length, 0);
+const long = placeWeek([{ event_id: 'l', start_time: '2026-12-12', end_time: '2026-12-20', is_all_day: true }], '2026-12-07', NY);
+assert.deepEqual([long.allDay[0].from, long.allDay[0].to, long.allDay[0].after], [5, 6, true]);
+// An all-day with no usable end is one day; one with no usable start is unplaced.
+assert.deepEqual(placeWeek([{ event_id: 'n', start_time: '2026-12-09', end_time: '', is_all_day: true }], '2026-12-07', NY).allDay.map((b) => [b.from, b.to]), [[2, 2]]);
+assert.equal(placeWeek([{ event_id: 'x', start_time: 'soon', end_time: '', is_all_day: true }], '2026-12-07', NY).unplaced.length, 1);
+// Overlapping all-day bars stack.
+const stack = placeWeek([
+  { event_id: '1', title: 'a', start_time: '2026-12-07', end_time: '2026-12-10', is_all_day: true },
+  { event_id: '2', title: 'b', start_time: '2026-12-08', end_time: '2026-12-09', is_all_day: true },
+  { event_id: '3', title: 'c', start_time: '2026-12-11', end_time: '2026-12-12', is_all_day: true },
+], '2026-12-07', NY).allDay;
+assert.deepEqual(stack.map((b) => b.row), [0, 1, 0]);
+
+// An all-day event whose end is not a date is drawn as one day, and its
+// detail line agrees rather than throwing (review of #998): the server
+// passes ten bytes of an unreadable stamp through on purpose.
+const badEnd = { event_id: 'q', is_all_day: true, start_time: '2026-12-09', end_time: 'next tuesd' };
+assert.deepEqual(placeWeek([badEnd], '2026-12-07', NY).allDay.map((b) => [b.from, b.to]), [[2, 2]]);
+assert.equal(whenLine(badEnd, NY), 'Wed 9 · all day');
+assert.equal(whenLine({ is_all_day: true, start_time: 'soon', end_time: '' }, NY), 'time could not be read');
+// A date that is shaped like one and is not one is unplaced, not a thrown
+// render or a bar at NaN% (review of #998).
+for (const bad of ['2026-13-01', '2026-02-30']) {
+  const w = placeWeek([{ event_id: 'z', is_all_day: true, start_time: bad, end_time: '' }], '2026-12-07', NY);
+  assert.equal(w.unplaced.length, 1, bad);
+  assert.equal(whenLine({ is_all_day: true, start_time: bad, end_time: '' }, NY), 'time could not be read');
+}
+// A timed event that ends before it starts is counted as not drawn, never dropped.
+const inverted = placeWeek([{ event_id: 'r', start_time: '2026-12-09T15:00:00Z', end_time: '2026-12-08T15:00:00Z' }], '2026-12-07', NY);
+assert.deepEqual(inverted.unplaced.map((e) => e.event_id), ['r']);
+assert.ok(inverted.days.every((d) => d.timed.length === 0));
+const sameDay = placeWeek([{ event_id: 's', start_time: '2026-12-09T15:00:00Z', end_time: '2026-12-09T14:00:00Z' }], '2026-12-07', NY);
+assert.equal(sameDay.unplaced.length, 1);
+
+// Packing: three in a chain where the third fits back under the first.
+const chain = pack([{ start: 0, end: 60 }, { start: 30, end: 90 }, { start: 60, end: 120 }]);
+assert.deepEqual(chain.map((s) => [s.col, s.cols]), [[0, 2], [1, 2], [0, 2]]);
+// Apart, each has the day's width.
+assert.deepEqual(pack([{ start: 0, end: 60 }, { start: 60, end: 120 }]).map((s) => s.cols), [1, 1]);
+// Two five-minute events a minute apart would print over each other: side by side.
+assert.deepEqual(pack([{ start: 600, end: 605 }, { start: 606, end: 610 }]).map((s) => s.col), [0, 1]);
+
+assert.equal(clock(0), '12am');
+assert.equal(clock(9 * 60), '9am');
+assert.equal(clock(12 * 60), '12pm');
+assert.equal(clock(13 * 60 + 5), '1:05pm');
+assert.equal(clock(DAY_MINUTES), '12am');
+
+assert.equal(weekLabel('2026-12-07'), 'Dec 7 – 13, 2026');
+assert.equal(weekLabel('2026-11-30'), 'Nov 30 – Dec 6, 2026');
+assert.equal(weekLabel('2026-12-28'), 'Dec 28, 2026 – Jan 3, 2027');
+assert.equal(dayLabel('2026-12-07'), 'Mon 7');
+
+const [a, , c, d] = answer.accounts[0].calendars[0].events;
+assert.equal(whenLine(a, NY), 'Tue 8 · 9am – 9:30am');
+assert.equal(whenLine(c, NY), 'Wed 9 9pm – Thu 10 1:30am');
+assert.equal(whenLine(d, NY), 'Sat 5 – Tue 8 · all day');
+assert.equal(whenLine({ is_all_day: true, start_time: '2026-12-11', end_time: '2026-12-12' }, NY), 'Fri 11 · all day');
+assert.equal(whenLine({ start_time: 'soon', end_time: 'later' }, NY), 'time could not be read');
+
+// The header says when the rows were read, in the owner's zone.
+const sameDay2 = new Date('2026-12-11T22:00:00Z');
+assert.equal(asOf(answer, sameDay2), 'as of 2:14pm');
+// A read from another day says which day: `serve` runs for weeks, and a
+// three-day-old read shown as "2:14pm" reads as this afternoon (review of #998).
+const later = new Date('2026-12-14T15:00:00Z');
+assert.equal(asOf(answer, later), 'as of Fri 11, 2:14pm');
+// Evening in New York is already tomorrow in UTC: still the owner's same day.
+assert.equal(asOf(answer, new Date('2026-12-12T03:00:00Z')), 'as of 2:14pm');
+assert.equal(asOf(null), '');
+assert.equal(ageSeconds(answer, Date.parse('2026-12-11T19:15:30Z')), 90);
+assert.equal(ageSeconds({}), Infinity);
+
+// What could not be read says whether anything older is on the page.
+const t = troubles({ ...answer, refresh_error: 'the provider is down' }, sameDay2);
+assert.equal(t.length, 4);
+assert.equal(t[0], 'Could not refresh: the provider is down — showing what was read at 2:14pm.');
+assert.equal(t[1], 'work · Team could not be read: 503 — showing what was read at 10am.');
+assert.equal(t[2], 'work · Gone could not be read: 403 — nothing to show for it.');
+assert.equal(t[3], 'home could not be read: token revoked — nothing to show for it.');
+assert.deepEqual(troubles({ zone: NY, accounts: [] }), []);
+const old = troubles({ ...answer, refresh_error: 'the provider is down' }, later);
+assert.equal(old[0], 'Could not refresh: the provider is down — showing what was read on Fri 11 at 2:14pm.');
+assert.equal(old[1], 'work · Team could not be read: 503 — showing what was read on Fri 11 at 10am.');
+
+// Every layer has its own hue, steady across reads of the same list.
+const hues = layerHues(answer);
+assert.equal(hues.size, 3);
+assert.equal(new Set(hues.values()).size, 3);
+assert.deepEqual([...layerHues(answer)], [...hues]);
+assert.equal(hues.get(layerKey('work', 'primary')), 258);
+// Twenty calendars stay at least a few degrees apart.
+const many = layerHues({ accounts: [{ account: 'a', calendars: Array.from({ length: 20 }, (_, i) => ({ id: `c${i}` })) }] });
+const sorted = [...many.values()].sort((x, y) => x - y);
+assert.ok(sorted.every((h, i) => i === 0 || h - sorted[i - 1] >= 8), String(sorted));
+assert.equal(layerHues(null).size, 0);
+
+console.log('ok   calendar');

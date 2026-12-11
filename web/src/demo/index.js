@@ -110,6 +110,8 @@ export const ROUTES = [
   ['GET', /^\/api\/mail$/, () => fx.mail],
   ['GET', /^\/api\/mail\/inbox$/, () => fx.mailInbox],
   ['GET', /^\/api\/mail\/calendars$/, () => fx.mailCalendars],
+  // Any month: the demo's events are in the reader's current week.
+  ['GET', /^\/api\/calendar\/events$/, (url) => fx.calendarMonth(url.searchParams.get('month') ?? '')],
   // Recipient suggestions, matched as `mecha-graph contacts` matches: a prefix
   // of the address or of any word of the name, busiest correspondent first.
   [
