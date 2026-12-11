@@ -179,6 +179,10 @@
   const span = (s) =>
     `top: ${(s.start / 60) * HOUR}px; height: ${(Math.max(s.end - s.start, MIN_DRAWN) / 60) * HOUR - 2}px; left: calc(${(s.col / s.cols) * 100}% + 1px); width: calc(${100 / s.cols}% - 3px);`;
   const stale = (e) => groups.some((g) => g.calendars.some((c) => c.key === e.layer && c.stale_since));
+  // The two states worth a word in the detail. The field is Google's event
+  // status on one provider and Graph's show-as on the other, so naming what
+  // is not `confirmed` put "busy" on every ordinary Outlook event.
+  const NOTED = ['cancelled', 'tentative'];
   // Only an https link the provider gave is offered as a link.
   const link = (e) => (typeof e.html_link === 'string' && e.html_link.startsWith('https://') ? e.html_link : null);
 </script>
@@ -196,7 +200,7 @@
     <span class="range">{weekLabel(monday)}</span>
     <span class="grow"></span>
     <span class="asof" aria-live="polite">
-      {#if loading}reading your calendars…{:else if refreshing}{asOf(answer)} · refreshing…{:else}{asOf(answer)}{/if}
+      {#if loading}reading your calendars…{:else if refreshing}{asOf(answer)} · refreshing…{:else}{asOf(answer)}{/if}{#if zone} · {zone}{/if}
     </span>
     {#if answer}
       <button class="pg" onclick={() => refresh(month)} disabled={refreshing} aria-label="Read again" title="Read again">↻</button>
@@ -342,7 +346,7 @@
         <button class="pg" onclick={() => (picked = null)} aria-label="Close">×</button>
       </div>
       <div class="dline">{whenLine(picked, zone)}</div>
-      <div class="dline muted">{picked.account} · {picked.calendar_name}{#if picked.status && picked.status !== 'confirmed'} · {picked.status}{/if}</div>
+      <div class="dline muted">{picked.account} · {picked.calendar_name}{#if NOTED.includes(picked.status)} · {picked.status}{/if}</div>
       {#if picked.location}<div class="dline">{picked.location}</div>{/if}
       {#if picked.attendees?.length}
         <div class="dline muted">{picked.attendees.length === 1 ? '1 person' : `${picked.attendees.length} people`}: {picked.attendees.slice(0, 8).join(', ')}{picked.attendees.length > 8 ? ', …' : ''}</div>

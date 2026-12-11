@@ -90,7 +90,13 @@ export function nowIn(zone, now = new Date()) {
   return inZone(now.toISOString(), zone);
 }
 
-const isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
+// A real day, not only the shape of one: `2026-02-30` has the shape, and
+// date arithmetic on it throws or lands on a column that does not exist.
+function isDate(s) {
+  if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const t = Date.parse(`${s}T12:00:00Z`);
+  return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === s;
+}
 
 /**
  * The last day an all-day event covers. Its `end_time` is the provider's

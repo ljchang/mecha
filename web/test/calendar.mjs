@@ -128,6 +128,13 @@ const badEnd = { event_id: 'q', is_all_day: true, start_time: '2026-12-09', end_
 assert.deepEqual(placeWeek([badEnd], '2026-12-07', NY).allDay.map((b) => [b.from, b.to]), [[2, 2]]);
 assert.equal(whenLine(badEnd, NY), 'Wed 9 · all day');
 assert.equal(whenLine({ is_all_day: true, start_time: 'soon', end_time: '' }, NY), 'time could not be read');
+// A date that is shaped like one and is not one is unplaced, not a thrown
+// render or a bar at NaN% (review of #998).
+for (const bad of ['2026-13-01', '2026-02-30']) {
+  const w = placeWeek([{ event_id: 'z', is_all_day: true, start_time: bad, end_time: '' }], '2026-12-07', NY);
+  assert.equal(w.unplaced.length, 1, bad);
+  assert.equal(whenLine({ is_all_day: true, start_time: bad, end_time: '' }, NY), 'time could not be read');
+}
 // A timed event that ends before it starts is counted as not drawn, never dropped.
 const inverted = placeWeek([{ event_id: 'r', start_time: '2026-12-09T15:00:00Z', end_time: '2026-12-08T15:00:00Z' }], '2026-12-07', NY);
 assert.deepEqual(inverted.unplaced.map((e) => e.event_id), ['r']);
