@@ -435,6 +435,18 @@ mod tests {
         assert_eq!(s.description, "a long description folded over two lines");
     }
 
+    // The depth budget, pinned so a parser bump has something to fail on
+    // (duplicate keys are pinned above).
+    #[test]
+    fn frontmatter_nested_past_the_depth_budget_is_refused() {
+        // An unknown key is ignored once parsed, so the budget is the only
+        // thing that stops a deep one; nine levels against a ceiling of eight.
+        let raw = "---\nname: a\ndescription: d\nx: [[[[[[[[[1]]]]]]]]]\n---\nbody\n";
+        assert!(Skill::parse(raw, &dir()).is_err());
+        let shallow = "---\nname: a\ndescription: d\nx: [[1]]\n---\nbody\n";
+        assert_eq!(Skill::parse(shallow, &dir()).unwrap().name, "a");
+    }
+
     #[test]
     fn a_key_another_harness_understands_does_not_stop_it_loading_here() {
         // Portability is the whole argument for the format, so an unknown key
