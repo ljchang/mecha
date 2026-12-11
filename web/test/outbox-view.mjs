@@ -6,7 +6,7 @@
 // a key the form does not show dropped on save, an empty attendee field sent
 // as `[""]`. Each of those looks fine in the form and is wrong on the
 // calendar.
-import { kindOf, stampIn, wallIn, eventFields, eventArgs, inclusiveEnd, whenLabel, attendeesOf, editsAsEvent, unreadableAccounts, unreadableNote, threadOf, threadMessages, answeredMessage, rowSummary, docEdit, tooSoon, replySubject, forwardSubject, forwardedFiles, carriedFiles, takesFiles, heldFiles, sizeLabel, forwardedMessage, liveThread, sinceDrafted, readOf, shouldReread, demotionLine, withNotes, editedLabel } from '../src/lib/outbox-view.js';
+import { kindOf, stampIn, wallIn, eventFields, eventArgs, inclusiveEnd, whenLabel, attendeesOf, editsAsEvent, unreadableAccounts, unreadableNote, threadOf, threadMessages, answeredMessage, rowSummary, docEdit, tooSoon, replySubject, forwardSubject, forwardedFiles, carriedFiles, takesFiles, heldFiles, unpinnedFiles, sizeLabel, forwardedMessage, liveThread, sinceDrafted, readOf, shouldReread, demotionLine, withNotes, editedLabel } from '../src/lib/outbox-view.js';
 
 let pass = 0;
 let fail = 0;
@@ -326,6 +326,7 @@ t('attendees accept objects', attendeesOf({ attendees: [{ email: 'a@x.edu' }] })
   t('a send and a reply take files, a forward and an event do not', takesFiles('mail__mail_send') && takesFiles('mail_reply') && !takesFiles('mail__mail_forward') && !takesFiles('mail__calendar_create_event'));
   const held = heldFiles({ attachments: [{ name: 'a.pdf', size: 10, sha256: 'x' }, 'stray', { name: 'b.pdf' }] });
   t('the files a draft has are its pins, by name and bytes', held.length === 1 && held[0].name === 'a.pdf' && held[0].size === 10);
+  t('a file list holding a bare path is named as unpinned, and a pinned or empty one is not', unpinnedFiles('mail__mail_reply', { attachments: ['inbox/r.pdf'] }) && !unpinnedFiles('mail__mail_reply', { attachments: [{ name: 'a.pdf', size: 10, sha256: 'x' }] }) && !unpinnedFiles('mail__mail_reply', {}) && !unpinnedFiles('mail__mail_forward', { attachments: [{ number: 1, name: 'a' }] }));
   t('a draft with no files has none', heldFiles({}).length === 0 && heldFiles(null).length === 0);
 }
 

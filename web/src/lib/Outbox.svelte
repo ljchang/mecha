@@ -6,7 +6,7 @@
   import {
     kindOf, KINDS, editsAsEvent, eventFields, eventArgs, inclusiveEnd, whenLabel, eventZone,
     attendeesOf, MAIL_HEADERS, ago, localZone, EVENT_CARD_KEYS, unreadableAccounts, unreadableNote,
-    threadOf, ROUTING_KEYS, toolSuffix, forwardedFiles, carriedFiles, takesFiles, heldFiles, forwardSubject, forwardedMessage, threadMessages, answeredMessage, msgWhen,
+    threadOf, ROUTING_KEYS, toolSuffix, forwardedFiles, carriedFiles, takesFiles, heldFiles, unpinnedFiles, forwardSubject, forwardedMessage, threadMessages, answeredMessage, msgWhen,
     rowSummary, docEdit, DOC_EDIT_KEYS, REJECT_REASONS, tooSoon,
     replySubject, liveThread, sinceDrafted, readOf, shouldReread,
     demotionLine, withNotes, editedLabel,
@@ -1073,7 +1073,9 @@
               {#each carried as f}<div class="hrow"><span class="hkey">{f.size}</span><span class="hval">{f.name}{#if f.path && f.path !== f.name}<span class="muted"> · from {f.path}</span>{/if}{#if isPending}<button class="unfile" type="button" disabled={busy} aria-label={`Remove ${f.name}`} onclick={() => removeFile(f.name)}>×</button>{/if}</span></div>{/each}
             </div>
           {/if}
-          {#if isPending && takesFiles(detail.tool)}
+          {#if isPending && unpinnedFiles(detail.tool, detail.args)}
+            <p class="muted">This draft names a file that was never copied for review, so it cannot be sent as it is. Remove the <code>attachments</code> entry (edit the draft's arguments), then attach the file here.</p>
+          {:else if isPending && takesFiles(detail.tool)}
             <!-- The owner's own files: copied into the outbox as they are
                  picked, so the card above then shows what will leave. -->
             <div class="addfile">

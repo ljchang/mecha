@@ -149,15 +149,21 @@ pub fn pin_owned(
     if paths.is_empty() {
         return Ok(());
     }
-    // Only pins count as already there: anything else under the key is not
-    // a file this draft carries, and is not kept beside the new ones.
-    let held: Vec<Value> = args[key]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|e| is_pin(e))
-        .cloned()
-        .collect();
+    // Anything under the key that is not a pin stops this: a path a run
+    // wrote before files were pinned, or a hand edit. Such a draft cannot
+    // be released (`attach` refuses it), and dropping the entry here would
+    // turn that refusal into a send without the file it promised
+    // (review of #1000).
+    let held: Vec<Value> = match &args[key] {
+        Value::Null => Vec::new(),
+        Value::Array(list) if list.iter().all(is_pin) => list.clone(),
+        _ => {
+            return Err(format!(
+                "this draft's `{key}` holds something that was never pinned for review; \
+                 take it out with `mecha outbox edit --json` before adding files"
+            ))
+        }
+    };
     if held.len() + paths.len() > MAX_FILES {
         return Err(format!(
             "{} files is more than the {MAX_FILES} one message carries",
@@ -192,9 +198,13 @@ fn is_pin(entry: &Value) -> bool {
 /// key off, so the draft reads as one with no files.
 pub fn unpin(args: &mut Value, key: &str, name: &str) -> Option<String> {
     let list = args[key].as_array_mut()?;
-    let at = list
-        .iter()
-        .position(|e| is_pin(e) && e["name"].as_str() == Some(name))?;
+    // Without case, as two files are told apart when they are pinned.
+    let at = list.iter().position(|e| {
+        is_pin(e)
+            && e["name"]
+                .as_str()
+                .is_some_and(|n| n.eq_ignore_ascii_case(name))
+    })?;
     let gone = list.remove(at);
     if list.is_empty() {
         if let Some(map) = args.as_object_mut() {
@@ -569,8 +579,6 @@ mod tests {
         assert!(describe(&json!([])).is_none());
     }
 
-    /// The owner's own files are pinned from wherever they are, and leave
-    /// the same way a chat's do.
     /// The owner adds a file to a draft that already has one: the first
     /// stays, the caps and the one-name rule are asked of both together, a
     /// refusal keeps nothing, and a file comes off by its name.
@@ -602,8 +610,15 @@ mod tests {
         assert_eq!(kept(), before);
         assert_eq!(args[ARG].as_array().unwrap().len(), 2);
 
+        // Something under the key that is not a pin refuses the add and
+        // is left as it was: dropping it would send without it.
+        let mut stale = json!({"thread_id": "t1", ARG: ["inbox/receipt.pdf"]});
+        let why = pin_owned(&mut stale, ARG, &[(dir.join("b.txt"), None)], &outbox).unwrap_err();
+        assert!(why.contains("never pinned"), "{why}");
+        assert_eq!(stale[ARG], json!(["inbox/receipt.pdf"]));
+
         assert_eq!(unpin(&mut args, ARG, "missing.txt"), None);
-        let sha = unpin(&mut args, ARG, "a.txt").expect("a.txt was pinned");
+        let sha = unpin(&mut args, ARG, "A.TXT").expect("a.txt was pinned");
         assert_eq!(sha, hex(b"one"));
         assert_eq!(args[ARG].as_array().unwrap().len(), 1);
         unpin(&mut args, ARG, "b.txt").unwrap();
@@ -614,6 +629,8 @@ mod tests {
         std::fs::remove_dir_all(dir).ok();
     }
 
+    /// The owner's own files are pinned from wherever they are, and leave
+    /// the same way a chat's do.
     #[test]
     fn the_owners_files_are_pinned_without_a_jail() {
         let dir = scratch("owned");
