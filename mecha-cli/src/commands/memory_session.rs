@@ -236,7 +236,12 @@ pub async fn execute(args: Args) -> Result<()> {
                     no_session += 1;
                     continue;
                 }
-                if during && row.id.trim().is_empty() {
+                if during
+                    && matches!(
+                        row.id.trim(),
+                        "" | mecha_core::memory_session::IN_RUN_MARKER
+                    )
+                {
                     no_id += 1;
                     continue;
                 }
@@ -247,7 +252,7 @@ pub async fn execute(args: Args) -> Result<()> {
                 };
                 if let Err(e) = kept {
                     refused.push(
-                        serde_json::json!({"session": row.session_id, "why": format!("{e:#}")}),
+                        serde_json::json!({"session": row.session_id, "id": row.id, "why": format!("{e:#}")}),
                     );
                 }
             }

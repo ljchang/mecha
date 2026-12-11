@@ -152,7 +152,6 @@ mecha memory-session --request FILE forget RUN_ID
 
 `appraisals-backfill` writes the appraisals already on file (the one made after each session, and any made while it ran) into the home's store. It is safe to run twice, takes no `--request`, and reports how many were on file and how many the store now keeps.
 
-
 `init` creates a new encrypted database, key and private authority; it never
 overwrites existing paths. Without `--request` they are
 `memory/store/agent.memory-prototype.sqlite`, `memory/key/agent.key` and

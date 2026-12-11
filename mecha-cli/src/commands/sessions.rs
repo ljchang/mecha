@@ -1720,10 +1720,12 @@ fn render_text_appraisal(r: &mecha_core::appraisal_store::TextAppraisal, in_run:
     let _ = writeln!(
         out,
         "{} {} · session {} · {} · {}",
-        match r.point {
-            None if in_run => "in-run appraisal (its decision point could not be read)".to_string(),
-            None => "text appraisal".to_string(),
-            Some(p) => format!(
+        match (in_run, r.point) {
+            (false, _) => "text appraisal".to_string(),
+            (true, None) => {
+                "in-run appraisal (its decision point could not be read)".to_string()
+            }
+            (true, Some(p)) => format!(
                 "in-run appraisal ({}, after {} turn(s) of its run, {} message(s) in)",
                 mecha_core::appraisal::enum_name(&p.kind),
                 p.turn,

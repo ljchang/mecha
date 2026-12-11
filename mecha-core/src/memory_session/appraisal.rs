@@ -27,7 +27,7 @@ use anyhow::{ensure, Result};
 
 /// The last part of the source id of a session's in-run marker
 /// ([`SessionMemory::retain_in_run_appraisal`]). A wire format.
-const IN_RUN_MARKER: &str = "in-run";
+pub const IN_RUN_MARKER: &str = "in-run";
 
 /// The connector, a wire format: a store written under it is read under it.
 fn connector() -> String {
@@ -120,17 +120,17 @@ impl SessionMemory {
     /// session, so a record appraised or backfilled afterwards is refused
     /// even where the store held none before.
     pub(super) fn suppress_appraisals(&self, session: &str) -> Result<()> {
-        let mut memory = self.memory()?;
-        for id in [
-            format!("{session}:appraisal"),
-            format!("{session}:appraisal:{IN_RUN_MARKER}"),
-        ] {
-            memory.forget(&SourceKey {
-                connector: connector(),
-                account: self.request.account.clone(),
-                id,
-            })?;
-        }
+        // After the session's forget, which purged whatever was kept under
+        // these: only the refusal of a later write is added here.
+        let key = |id: String| SourceKey {
+            connector: connector(),
+            account: self.request.account.clone(),
+            id,
+        };
+        self.memory()?.suppress(&[
+            key(format!("{session}:appraisal")),
+            key(format!("{session}:appraisal:{IN_RUN_MARKER}")),
+        ])?;
         Ok(())
     }
 
