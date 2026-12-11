@@ -1330,7 +1330,8 @@ one place they cannot go. Put them in `~/.mecha/config.toml` — see the section
 above.
 
 `mecha config init` writes a shorter commented starter file to
-`~/.mecha/config.toml`, or to `./mecha.toml` with `--project`.
+`~/.mecha/config.toml`, or to `./mecha.toml` with `--project`; `mecha config
+edit` edits either in `$EDITOR`, keeping the edit only if it loads.
 
 ## `[harness]`
 

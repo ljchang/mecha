@@ -4,6 +4,11 @@
 //! check the exit, read back, clean up) has enough edges — a failing editor
 //! must leave the original untouched, the scratch must not linger — that two
 //! copies would drift on exactly the edge that mattered.
+//!
+//! `mecha config edit` keeps its own draft (`commands::config::edit_with`) on
+//! purpose: the charter's file *is* its store and may be left invalid with a
+//! warning, where a config that does not load stops every command, so its
+//! draft must be checked before it replaces anything.
 
 use anyhow::{bail, Context, Result};
 
