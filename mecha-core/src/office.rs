@@ -858,6 +858,7 @@ fn read_xlsx(bytes: &[u8], shown: &str, spec: &str) -> Result<String> {
         .map(|(i, (name, _))| format!("{} {:?}", i + 1, cell_text(name)))
         .collect();
     let mut budget = MAX_BOOK_BYTES;
+    let mut rendered = 0usize;
     let mut out = format!(
         "workbook: {shown} · XLSX · {total} sheet(s): {}\n\
          Cells are tab-separated, one row per line; dates are ISO; a formula shows its last \
@@ -866,13 +867,41 @@ fn read_xlsx(bytes: &[u8], shown: &str, spec: &str) -> Result<String> {
     );
     for n in wanted {
         let (name, path) = &sheets[n as usize - 1];
-        let Some(xml) = zip.text(path)? else {
+        // A read whose text budget is spent opens no further sheet: its
+        // rows would be dropped anyway, and inflating it could exhaust the
+        // archive's own budget and fail the sheets already read.
+        if budget == 0 {
             out.push_str(&format!(
-                "\n=== sheet {n} of {total} · {:?} · not a worksheet (a chart sheet, or its part is missing) ===\n",
+                "\n=== sheet {n} of {total} · {:?} · not read: this read's text budget was spent \
+                 above. Ask for this sheet by its number with `pages` ===\n",
                 cell_text(name)
             ));
             continue;
+        }
+        let xml = match zip.text(path) {
+            Ok(Some(xml)) => xml,
+            Ok(None) => {
+                out.push_str(&format!(
+                    "\n=== sheet {n} of {total} · {:?} · not a worksheet (a chart sheet, or its part is missing) ===\n",
+                    cell_text(name)
+                ));
+                continue;
+            }
+            // The first sheet failing is the file's failure. A later one
+            // keeps what was read and says which sheet was not.
+            Err(e) if rendered == 0 => return Err(e),
+            Err(_) => {
+                out.push_str(&format!(
+                    "\n=== sheet {n} of {total} · {:?} · not read: one read inflates at most \
+                     {} MB of a workbook, and the sheets above used it. Ask for this sheet by \
+                     its number with `pages` ===\n",
+                    cell_text(name),
+                    MAX_TOTAL_BYTES >> 20
+                ));
+                continue;
+            }
         };
+        rendered += 1;
         let sheet = sheet_cells(&xml, &strings, &dates, date1904, &mut budget)?;
         let cols = sheet.rows.iter().map(Vec::len).max().unwrap_or(0);
         out.push_str(&format!(
@@ -917,6 +946,9 @@ fn read_docx(bytes: &[u8], shown: &str) -> Result<String> {
     let mut chars = 0usize;
     let mut cut = false;
     let mut in_t = false;
+    // Inside `w:tabs`, a paragraph's tab-stop declarations: each is a
+    // `w:tab` too, and none of them is a tab in the text (review of #991).
+    let mut in_stops = false;
     let mut push = |body: &mut String, s: &str| {
         for c in s.chars() {
             if chars >= MAX_DOC_CHARS {
@@ -938,7 +970,13 @@ fn read_docx(bytes: &[u8], shown: &str) -> Result<String> {
             Tok::Close("t") => in_t = false,
             Tok::Text(t) if in_t => push(&mut body, &decode(t)),
             Tok::Literal(t) if in_t => push(&mut body, t),
-            Tok::Open { name: "tab", .. } => push(&mut body, "\t"),
+            Tok::Open {
+                name: "tabs",
+                empty: false,
+                ..
+            } => in_stops = true,
+            Tok::Close("tabs") => in_stops = false,
+            Tok::Open { name: "tab", .. } if !in_stops => push(&mut body, "\t"),
             Tok::Open {
                 name: "br" | "cr", ..
             } => push(&mut body, "\n"),
@@ -1224,6 +1262,52 @@ pub(crate) mod tests {
         let zip = zip_of(&[("xl/workbook.xml", book.as_bytes())]);
         let err = read(&zip, "big.xlsx", "").unwrap_err();
         assert!(format!("{err:#}").contains("more than"), "{err:#}");
+    }
+
+    /// A paragraph's declared tab stops are formatting. Only a `w:tab` in a
+    /// run is a tab in the text, so a table row keeps its columns.
+    #[test]
+    fn a_tab_stop_declaration_is_not_a_tab() {
+        let doc = "<w:document><w:body><w:p><w:pPr><w:tabs><w:tab w:val=\"left\" w:pos=\"720\"/>\
+                   <w:tab w:val=\"right\" w:pos=\"9000\"/></w:tabs></w:pPr>\
+                   <w:r><w:t>Total</w:t><w:tab/><w:t>12</w:t></w:r></w:p></w:body></w:document>";
+        let zip = zip_of(&[("word/document.xml", doc.as_bytes())]);
+        let out = read(&zip, "a.docx", "").unwrap();
+        assert!(out.contains("\nTotal\t12\n"), "{out:?}");
+    }
+
+    /// A read that has spent its text budget opens no further sheet, and
+    /// says which sheets it did not read instead of failing the whole file.
+    #[test]
+    fn sheets_past_a_spent_budget_are_named_not_read() {
+        let cell = "x".repeat(MAX_CELL_CHARS);
+        let mut big = String::from("<worksheet><sheetData>");
+        for r in 1..=12 {
+            big.push_str(&format!("<row r=\"{r}\">"));
+            for _ in 0..50 {
+                big.push_str(&format!("<c t=\"str\"><v>{cell}</v></c>"));
+            }
+            big.push_str("</row>");
+        }
+        big.push_str("</sheetData></worksheet>");
+        let book = "<workbook><sheets><sheet name=\"A\" sheetId=\"1\"/>\
+                    <sheet name=\"B\" sheetId=\"2\"/></sheets></workbook>";
+        let zip = zip_of(&[
+            ("xl/workbook.xml", book.as_bytes()),
+            ("xl/worksheets/sheet1.xml", big.as_bytes()),
+            ("xl/worksheets/sheet2.xml", big.as_bytes()),
+        ]);
+        let out = read(&zip, "two.xlsx", "").unwrap();
+        let end = &out[out.len() - 400..];
+        assert!(out.contains("this read stops here"), "{end}");
+        assert!(out.contains("sheet 2 of 2 · \"B\" · not read"), "{end}");
+        // Asked for alone, the second sheet is read.
+        let second = read(&zip, "two.xlsx", "2").unwrap();
+        assert!(
+            second.contains("sheet 2 of 2 · \"B\" · 12 row(s)"),
+            "{}",
+            &second[..300]
+        );
     }
 
     #[test]
