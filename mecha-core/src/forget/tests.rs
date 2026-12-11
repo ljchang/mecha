@@ -1025,6 +1025,46 @@ fn a_relocated_document_cache_is_the_one_named() {
 /// transcript and each index entry it last advanced, at the layout the web
 /// chat stamps (`scene::assistant_slot`), while another chat's stay (review
 /// of #597).
+/// A draft's files are kept under their hash, which names no session: they
+/// go with the conversation's drafts, and one another chat's draft still
+/// pins stays.
+#[test]
+fn a_forgotten_chats_draft_files_go_and_a_shared_one_stays() {
+    let home = scratch("carried");
+    let roots = Roots::under(&home.0);
+    session(&roots, GONE, &home.0.join("work/web/chat-gone"), CANARY);
+    session(&roots, KEPT, &home.0.join("work/web/chat-kept"), "hello");
+    let (only, shared) = ("a".repeat(64), "b".repeat(64));
+    let files = crate::carried::store_dir(&roots.outbox);
+    write(&files.join(&only), CANARY);
+    write(&files.join(&shared), "both chats sent this");
+    let pin = |sha: &str| serde_json::json!({"name": "f.txt", "size": 1, "sha256": sha});
+    write(
+        &roots.outbox.join("item-gone.json"),
+        &serde_json::json!({"id": "item-gone", "session_id": GONE,
+            "args": {"attachments": [pin(&only), pin(&shared)]}})
+        .to_string(),
+    );
+    write(
+        &roots.outbox.join("item-kept.json"),
+        &serde_json::json!({"id": "item-kept", "session_id": KEPT,
+            "args": {"attachments": [pin(&shared)]}})
+        .to_string(),
+    );
+    let graph = Graph::answering(vec![Ok(GraphOutcome::Redacted(0))]);
+    let report = forget(&roots, GONE, &graph).unwrap();
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert!(
+        !files.join(&only).exists(),
+        "the forgotten chat's file stayed"
+    );
+    assert!(
+        files.join(&shared).exists(),
+        "another chat's draft lost its file"
+    );
+    assert!(holding(&home.0, CANARY).is_empty());
+}
+
 #[test]
 fn an_assistant_chats_scene_records_go_with_it() {
     use crate::scene::{assistant_slot, hash, Scene};

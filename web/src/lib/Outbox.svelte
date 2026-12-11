@@ -1033,7 +1033,7 @@
                  the folder holds now. -->
             <div class="card pad col">
               <div class="kicker">{carried.length === 1 ? 'sent with this file, as it was when the draft was written' : `sent with these ${carried.length} files, as they were when the draft was written`}</div>
-              {#each carried as f}<div class="hrow"><span class="hkey">{f.size}</span><span class="hval" title={f.path}>{f.name}</span></div>{/each}
+              {#each carried as f}<div class="hrow"><span class="hkey">{f.size}</span><span class="hval">{f.name}{#if f.path && f.path !== f.name}<span class="muted"> · from {f.path}</span>{/if}</span></div>{/each}
             </div>
           {/if}
           {#if restHeaders.length}

@@ -27,6 +27,13 @@
 //!   data}` and refuses an entry without bytes
 //!   (`mecha-mail`, `forward::out_files`).
 //!
+//! "The run's jail" is the chat's folder and any read grant the owner made
+//! (`ToolCtx::resolve_for`), as it is for the file tools.
+//!
+//! A conversation's delete takes its drafts' kept files with it
+//! ([`forget`], called by `crate::forget`): a copy named by hash is found
+//! by no search for the session, so it is removed by name.
+//!
 //! The loop learns only that some tool carries files
 //! ([`crate::tool::Tool::carried_files_arg`]), never which.
 
@@ -123,8 +130,7 @@ pub fn pin(args: &mut Value, key: &str, ctx: &ToolCtx, outbox_root: &Path) -> Re
         if !meta.is_file() {
             return Err(format!("cannot attach `{raw}`: it is not a file"));
         }
-        total = total.saturating_add(meta.len());
-        if total > MAX_BYTES {
+        if total.saturating_add(meta.len()) > MAX_BYTES {
             return Err(format!(
                 "the files come to more than {} MB, which a mail provider refuses",
                 MAX_BYTES >> 20
@@ -133,7 +139,8 @@ pub fn pin(args: &mut Value, key: &str, ctx: &ToolCtx, outbox_root: &Path) -> Re
         let bytes = std::fs::read(&path).map_err(|e| format!("cannot attach `{raw}`: {e}"))?;
         // The file can grow between the look and the read; what was read is
         // what counts.
-        if bytes.len() as u64 > MAX_BYTES {
+        total = total.saturating_add(bytes.len() as u64);
+        if total > MAX_BYTES {
             return Err(format!("cannot attach `{raw}`: it grew past the size cap"));
         }
         let name = crate::workspace_files::tame_filename(raw, "attachment");
@@ -157,6 +164,61 @@ pub fn pin(args: &mut Value, key: &str, ctx: &ToolCtx, outbox_root: &Path) -> Re
     }
     args[key] = Value::Array(pinned);
     Ok(())
+}
+
+/// The hashes a draft's arguments pin, for a caller that must find its
+/// files without the path jail (delete-conversation).
+pub fn pins_of(args: &Value) -> Vec<String> {
+    args[ARG]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e["sha256"].as_str())
+        .filter(|s| is_sha256(s))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Remove the kept copies named by `hashes`, except any a draft still in
+/// the outbox mentions. Mentions are found in each item's raw text, so an
+/// item that does not parse still keeps its files: unknown is never
+/// permission to delete. Returns how many files went.
+pub fn forget(outbox_root: &Path, hashes: &[String]) -> anyhow::Result<usize> {
+    let dir = store_dir(outbox_root);
+    if hashes.is_empty() || !dir.is_dir() {
+        return Ok(0);
+    }
+    let mut items = Vec::new();
+    for entry in std::fs::read_dir(outbox_root)? {
+        let path = entry?.path();
+        if path.is_file() && path.extension().is_some_and(|e| e == "json") {
+            items.push(std::fs::read_to_string(&path)?);
+        }
+    }
+    let mut gone = 0;
+    for sha in hashes.iter().filter(|s| is_sha256(s)) {
+        if items.iter().any(|raw| raw.contains(sha.as_str())) {
+            continue;
+        }
+        match std::fs::remove_file(dir.join(sha)) {
+            Ok(()) => gone += 1,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(gone)
+}
+
+/// Pin one file by its real path, for another crate's test of the release
+/// path. Not a way a run reaches a file: nothing but tests calls it.
+#[doc(hidden)]
+pub fn pin_files_for_test(args: &mut Value, file: &Path, outbox_root: &Path) {
+    let bytes = std::fs::read(file).expect("the test's file");
+    let sha = hex(&bytes);
+    keep(&store_dir(outbox_root), &sha, &bytes).expect("the test's store");
+    let name = file.file_name().unwrap().to_string_lossy().to_string();
+    args[ARG] = json!([{"path": name, "name": name, "size": bytes.len(), "sha256": sha,
+                        "mime_type": mime_of(&name)}]);
 }
 
 /// Write `bytes` at `dir/<sha>` unless they are already there. Through a
