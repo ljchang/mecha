@@ -197,7 +197,8 @@ pub fn check_image_learning(home: &Path) -> Vec<Finding> {
             ),
             detail: format!(
                 "{}: a verdict whose picture is gone cannot be scored. Nothing in mecha \
-                 removes a pin a verdict still names.",
+                 removes a pin a verdict still names; a thumb you took back gave its picture \
+                 up and is not counted.",
                 store.dir().join(crate::imagelearn::BLOBS).display()
             ),
             remedy: None,

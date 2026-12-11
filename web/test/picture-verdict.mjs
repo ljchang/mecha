@@ -268,6 +268,21 @@ await ok('a page opened later is told what stands, and a failed ask keeps what i
 
 const settled = () => new Promise((r) => setTimeout(r, 0));
 
+await ok('a second press before the first is answered is not a second line', async () => {
+  const srv = server();
+  const { v } = page(srv);
+  const first = v.press('images/a.png', 'up');
+  const second = v.press('images/a.png', 'up');
+  const other = v.press('images/b.png', 'down');
+  assert.equal(await second, null);
+  await first;
+  await other;
+  assert.deepEqual(srv.acts.map(([k, p]) => [k, p]), [['up', 'images/a.png'], ['down', 'images/b.png']]);
+  // Answered, the same thumb takes it back as ever.
+  await v.press('images/a.png', 'up');
+  assert.equal(v.taps.has('images/a.png'), false);
+});
+
 await ok('an ask answered across a tap is stale: it is asked again, and the tap stays', async () => {
   const srv = server();
   srv.standing.set('images/b.png', { tap: 'down' });

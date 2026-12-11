@@ -1481,9 +1481,11 @@ there is no tool behind these routes. A tap can be taken back
 (`Read::taps`), which is the one reading every surface shares. A take-back
 gives the picture's bytes back too, when no other line needs them: the pins
 are never evicted to make room, so a thumb pressed by mistake would
-otherwise spend the budget for good. `still_pinned` is the one reading of
-"which pictures do these lines need", and `Store::forget` removes pins by
-it as well. `Clear` is a kind added to a wire format: a build from before
+otherwise spend the budget for good. `needs` is the one reading of "which
+pictures do these lines need": the take-back and `Store::forget` remove
+pins by it (`still_pinned`), and `Store::standing` counts by it, so
+`mecha doctor` never calls a released pin a lost one. A release that fails
+after the line is written is logged and never answered as "not recorded". `Clear` is a kind added to a wire format: a build from before
 it reads the line as `Unknown`, so there the taken-back tap still shows and
 its picture stays pinned, which is the safe direction for both. The card
 learns what stands from `Store::taps_shown`, which reads no picture for a

@@ -27,6 +27,7 @@ export class PictureVerdicts {
   #acting = 0;
   #asks = 0;
   #owed = null;
+  #pressing = new Set();
 
   constructor(cfg) {
     this.#cfg = cfg;
@@ -91,9 +92,17 @@ export class PictureVerdicts {
     return said;
   }
 
-  // 👍 or 👎: the same thumb again takes it back.
-  press(path, thumb) {
-    return this.#act(path, pressed(this.taps.get(path), thumb));
+  // 👍 or 👎: the same thumb again takes it back. One at a time per
+  // picture: a second press before the first is answered would be read
+  // against a tap that is about to change, and written as a duplicate.
+  async press(path, thumb) {
+    if (this.#pressing.has(path)) return null;
+    this.#pressing.add(path);
+    try {
+      return await this.#act(path, pressed(this.taps.get(path), thumb));
+    } finally {
+      this.#pressing.delete(path);
+    }
   }
 
   // The fault chip after a 👎.

@@ -768,20 +768,32 @@ impl Store {
             // a thumb pressed by mistake must not spend, for good, a budget
             // nothing evicts from. Only when no line left needs them, so a
             // download, another chat's tap or a pick keeps the pin.
+            // The line is on file by now, so a release that fails is said
+            // in the log and never as "not recorded": the pin stays, spends
+            // some budget, and goes when the chat is forgotten.
             if event.kind == Kind::Clear {
-                let path = self.events_path();
-                let text = std::fs::read_to_string(&path)
-                    .with_context(|| format!("reading {}", path.display()))?;
-                if !still_pinned(text.lines()).contains(&event.sha) {
-                    if let Some(pin) = pinned(&self.blobs(), &event.sha)? {
-                        std::fs::remove_file(&pin)
-                            .with_context(|| format!("removing {}", pin.display()))?;
-                    }
+                if let Err(e) = self.release(&event.sha) {
+                    tracing::warn!("a taken-back picture's pin was not released: {e:#}");
                 }
             }
             Ok(())
         })?;
         Ok(event)
+    }
+
+    /// Remove `sha`'s pin if no line on file still needs it. Called under
+    /// the writer lock.
+    fn release(&self, sha: &str) -> Result<()> {
+        let path = self.events_path();
+        let text = std::fs::read_to_string(&path)
+            .with_context(|| format!("reading {}", path.display()))?;
+        if still_pinned(text.lines()).contains(sha) {
+            return Ok(());
+        }
+        if let Some(pin) = pinned(&self.blobs(), sha)? {
+            std::fs::remove_file(&pin).with_context(|| format!("removing {}", pin.display()))?;
+        }
+        Ok(())
     }
 
     fn append(&self, event: &Event) -> Result<()> {
@@ -857,17 +869,12 @@ impl Store {
     pub fn standing(&self) -> Result<Standing> {
         let read = self.load()?;
         let blobs = self.blobs();
-        let mut refused = BTreeSet::new();
-        let mut verdicted = BTreeSet::new();
-        for e in read.events.iter().filter(|e| e.pins()) {
-            for sha in e.pictures() {
-                if e.refused.iter().any(|r| r == sha) {
-                    refused.insert(sha.to_string());
-                } else {
-                    verdicted.insert(sha.to_string());
-                }
-            }
-        }
+        // A tap taken back needs nothing: its picture was released with
+        // it, which is the owner's act and never a pin gone missing.
+        let Needs {
+            pinned: verdicted,
+            refused,
+        } = needs(read.events.iter());
         let held = pinned_shas(&blobs)?;
         let missing = verdicted.iter().filter(|sha| !held.contains(*sha)).count();
         Ok(Standing {
@@ -984,56 +991,96 @@ fn is_about(e: &Event, chat: Chat) -> bool {
     }
 }
 
-/// The pictures these lines still need pinned, which is every pin the
-/// store may hold: [`Store::forget`] and a take-back both remove a pin by
-/// this one reading, so they cannot disagree about whose bytes are whose.
-///
-/// A line needs its verdicted pictures, less any its budget refused (those
-/// were never its bytes). A known kind that pinned nothing (a Redraw for
-/// `another`, a development run's line) needs nothing. A tap needs its
-/// picture only while it stands: the last of 👍, 👎 and a take-back on a
-/// picture in a chat is the one that counts, as in [`Read::taps`]. A line
-/// this build cannot read, or a kind it does not know, keeps every sha it
-/// mentions: a newer build's line may have pinned them.
-fn still_pinned<'a>(lines: impl Iterator<Item = &'a str>) -> BTreeSet<String> {
-    let mut named = BTreeSet::new();
-    // Per chat and picture, whether the last tap there needs the pin. Keyed
-    // by the line's own surface, so an `Unknown` line's take-back releases
-    // no known chat's tap.
-    let mut taps: BTreeMap<(Surface, Option<String>, String, String), bool> = BTreeMap::new();
-    for line in lines.filter(|l| !l.trim().is_empty()) {
-        let Ok(e) = serde_json::from_str::<Event>(line) else {
-            named.extend(shas_in(line));
-            continue;
-        };
-        let kept_bytes = e.pins() && !e.refused.contains(&e.sha);
-        match e.kind {
-            Kind::Unknown => named.extend(shas_in(line)),
-            Kind::Up | Kind::Down | Kind::Clear => {
-                let tap = (e.surface, e.persona.clone(), e.chat.clone(), e.sha.clone());
-                taps.insert(tap, e.kind != Kind::Clear && kept_bytes);
-            }
+impl Kind {
+    /// A thumb, or the take-back of one: the kinds of which only the last
+    /// on a picture in a chat stands. Spelled out, so a kind added later is
+    /// asked the question.
+    fn is_tap(self) -> bool {
+        match self {
+            Kind::Up | Kind::Down | Kind::Clear => true,
             Kind::Redraw
             | Kind::Continue
             | Kind::Edit
             | Kind::Download
             | Kind::Save
-            | Kind::Pick => {
-                if e.pins() {
-                    named.extend(
-                        e.pictures()
-                            .filter(|sha| !e.refused.iter().any(|r| r == sha))
-                            .map(str::to_string),
-                    );
-                }
+            | Kind::Pick
+            | Kind::Unknown => false,
+        }
+    }
+}
+
+/// What a set of lines needs of the pins: the one reading of it, which
+/// [`Store::standing`], [`Store::forget`] and a take-back all go by, so the
+/// doctor cannot call a pin lost that a take-back released.
+///
+/// A line needs its verdicted pictures; one its budget refused was never
+/// its bytes, and is counted apart. A known kind that pinned nothing (a
+/// Redraw for `another`, a development run's line) needs nothing. A tap
+/// needs its picture only while it stands: the last of 👍, 👎 and a
+/// take-back on a picture in a chat is the one that counts, as in
+/// [`Read::taps`]. A kind this build does not know needs nothing here;
+/// [`still_pinned`] keeps its pictures by the line's text.
+#[derive(Debug, Default)]
+struct Needs {
+    /// Pictures whose bytes a line still needs kept.
+    pinned: BTreeSet<String>,
+    /// Pictures a standing line was refused the bytes of.
+    refused: BTreeSet<String>,
+}
+
+fn needs<'a>(events: impl Iterator<Item = &'a Event>) -> Needs {
+    let mut out = Needs::default();
+    // Per chat and picture, the last tap: `None` taken back, else whether
+    // its bytes were kept. Keyed by the line's own surface, so an `Unknown`
+    // line's take-back releases no known chat's tap.
+    let mut taps: BTreeMap<(Surface, Option<String>, String, String), Option<bool>> =
+        BTreeMap::new();
+    for e in events {
+        let tap = e.kind.is_tap();
+        if tap {
+            let stands = (e.kind != Kind::Clear && e.pins()).then(|| !e.refused.contains(&e.sha));
+            taps.insert(
+                (e.surface, e.persona.clone(), e.chat.clone(), e.sha.clone()),
+                stands,
+            );
+        }
+        if !e.pins() {
+            continue;
+        }
+        // A tap's own picture is the fold's; anything else a line names is
+        // needed while the line is on file.
+        for sha in e.pictures().skip(usize::from(tap)) {
+            if e.refused.iter().any(|r| r == sha) {
+                out.refused.insert(sha.to_string());
+            } else {
+                out.pinned.insert(sha.to_string());
             }
         }
     }
-    named.extend(
-        taps.into_iter()
-            .filter(|(_, needed)| *needed)
-            .map(|((.., sha), _)| sha),
-    );
+    for ((.., sha), stands) in taps {
+        match stands {
+            Some(true) => out.pinned.insert(sha),
+            Some(false) => out.refused.insert(sha),
+            None => false,
+        };
+    }
+    out
+}
+
+/// The pictures these lines of the file still need pinned, which is every
+/// pin the store may hold: [`needs`], and every sha named by a line this
+/// build cannot read or whose kind it does not know, since a newer build's
+/// line may have pinned them.
+fn still_pinned<'a>(lines: impl Iterator<Item = &'a str>) -> BTreeSet<String> {
+    let mut named = BTreeSet::new();
+    let mut events = Vec::new();
+    for line in lines.filter(|l| !l.trim().is_empty()) {
+        match serde_json::from_str::<Event>(line) {
+            Ok(e) if e.kind != Kind::Unknown => events.push(e),
+            _ => named.extend(shas_in(line)),
+        }
+    }
+    named.extend(needs(events.iter()).pinned);
     named
 }
 
@@ -1662,6 +1709,8 @@ mod tests {
         put(&c1, Kind::Download, &a, &[]);
         put(&c1, Kind::Clear, &a, &[]);
         assert!(held(&a));
+        let lost = || store.standing().unwrap().missing;
+        assert_eq!(lost(), 0);
 
         // Tapped in two chats and by a persona: each take-back is its own,
         // and the bytes go with the last.
@@ -1675,6 +1724,9 @@ mod tests {
         assert!(held(&b), "the persona chat's tap still stands");
         put(&her, Kind::Clear, &b, &[]);
         assert!(!held(&b));
+        // Released on the owner's word, which is never a pin gone missing:
+        // the doctor reads the store by the same rule the release did.
+        assert_eq!(lost(), 0);
 
         // A loser of a pick is kept by the pick, whatever its own taps do.
         let c = picture(&h, "c.png", b"c");
@@ -1706,6 +1758,26 @@ mod tests {
             pinned_shas(&store.blobs()).unwrap(),
             BTreeSet::from([a.sha(), b.sha(), c.sha(), d.sha()])
         );
+        assert_eq!(lost(), 0);
+        // A pin gone under the store's feet is still what `missing` means.
+        std::fs::remove_file(pinned(&store.blobs(), &a.sha()).unwrap().unwrap()).unwrap();
+        assert_eq!(lost(), 1);
+
+        // A tap the budget refused is unscorable while it stands, and
+        // nothing at all once it is taken back.
+        let h = home();
+        let store = Store::in_home(&h);
+        let big = picture(&h, "big.png", b"past the budget");
+        let tap = |kind| {
+            store
+                .record_within(&c1, &act(kind, None, &big), 4, Utc::now())
+                .unwrap()
+        };
+        assert_eq!(tap(Kind::Up).refused, [big.sha()]);
+        assert_eq!(store.standing().unwrap().refused, 1);
+        tap(Kind::Clear);
+        let stands = store.standing().unwrap();
+        assert_eq!((stands.refused, stands.missing), (0, 0));
     }
 
     #[test]

@@ -1464,6 +1464,7 @@
       input = '';
       attachments = [];
     }
+    const sentIn = key;
     try {
       const res = await fetch(chatUrl(key, '/send'), {
         method: 'POST',
@@ -1476,7 +1477,8 @@
       // A Continue or an Edit the server took as a turn of its own: that
       // version was good enough to build on. Never a Regenerate, which is
       // Redraw's to record (step 2).
-      if (edit && !edit.redraw && data.started) {
+      // Only in the chat it was sent in: the picture is that chat's.
+      if (edit && !edit.redraw && data.started && key === sentIn) {
         verdicts.builtOn(edit.picture, from ? 'continue' : 'edit', versions.groups);
       }
       // Pictures the persona was not shown, said here since the chips are
