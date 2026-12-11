@@ -25,14 +25,16 @@ mecha keeps three embedders, each best at something different:
 :::note
 On 2026-12-11 EmbeddingGemma 2 was chosen to replace harrier. Until that
 switch ships, `:8081` serves harrier, and this page records the measurements
-the choice was made on.
+the choice was made on. There is no setting yet that picks among the three:
+the embedder is the one mecha's launcher pins. The [files](#files) table
+below is what you need to run another yourself.
 :::
 
 ## Choosing between them
 
 - **EmbeddingGemma 2** is no worse than harrier on text (its lead is inside
   the noise), finds pictures best of anything tested, is the fastest, and
-  loads in 2.7 GiB where harrier as served takes 5.6 GiB (part of that gap is
+  loads in 2.7 GiB where harrier on the same bench takes 5.6 GiB (part of that gap is
   harrier's longer context; see the system note below). It is modular:
   a 270M text model plus vision and audio encoders in a separate projector
   file. Text alone needs no projector. Leaving it out gives identical
@@ -58,7 +60,12 @@ vector length by mecha's settings rather than finding them out. Given a new
 length it rebuilds its vector tables, and the graph is then re-embedded by
 an explicit rebuild. Told the wrong length, it refuses every search instead
 of mixing vectors. The three models return different lengths (768, 2,560
-and 1,024), so a switch among them cannot pass unnoticed.
+and 1,024), so a switch among them cannot pass unnoticed. Recall of
+earlier sessions keeps its own index, which records only the vector length:
+a first batch at a new length drops every stored vector, and passages are
+embedded again as recall comes round to them. Two models of the same length
+would mix there, which is one more reason the length is checked at the
+switch.
 
 **Similarity thresholds belong to one model.** A cut-off such as "0.97 is a
 duplicate" describes one model's spread of scores. Each model spreads
