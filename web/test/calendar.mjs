@@ -121,6 +121,20 @@ const stack = placeWeek([
 ], '2026-12-07', NY).allDay;
 assert.deepEqual(stack.map((b) => b.row), [0, 1, 0]);
 
+// An all-day event whose end is not a date is drawn as one day, and its
+// detail line agrees rather than throwing (review of #998): the server
+// passes ten bytes of an unreadable stamp through on purpose.
+const badEnd = { event_id: 'q', is_all_day: true, start_time: '2026-12-09', end_time: 'next tuesd' };
+assert.deepEqual(placeWeek([badEnd], '2026-12-07', NY).allDay.map((b) => [b.from, b.to]), [[2, 2]]);
+assert.equal(whenLine(badEnd, NY), 'Wed 9 · all day');
+assert.equal(whenLine({ is_all_day: true, start_time: 'soon', end_time: '' }, NY), 'time could not be read');
+// A timed event that ends before it starts is counted as not drawn, never dropped.
+const inverted = placeWeek([{ event_id: 'r', start_time: '2026-12-09T15:00:00Z', end_time: '2026-12-08T15:00:00Z' }], '2026-12-07', NY);
+assert.deepEqual(inverted.unplaced.map((e) => e.event_id), ['r']);
+assert.ok(inverted.days.every((d) => d.timed.length === 0));
+const sameDay = placeWeek([{ event_id: 's', start_time: '2026-12-09T15:00:00Z', end_time: '2026-12-09T14:00:00Z' }], '2026-12-07', NY);
+assert.equal(sameDay.unplaced.length, 1);
+
 // Packing: three in a chain where the third fits back under the first.
 const chain = pack([{ start: 0, end: 60 }, { start: 30, end: 90 }, { start: 60, end: 120 }]);
 assert.deepEqual(chain.map((s) => [s.col, s.cols]), [[0, 2], [1, 2], [0, 2]]);

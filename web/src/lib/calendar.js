@@ -90,6 +90,18 @@ export function nowIn(zone, now = new Date()) {
   return inZone(now.toISOString(), zone);
 }
 
+const isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
+
+/**
+ * The last day an all-day event covers. Its `end_time` is the provider's
+ * exclusive end; one that is missing, not a date, or not after the start
+ * means a single day. The start must already be a date.
+ */
+function lastDay(event) {
+  const end = isDate(event.end_time) && event.end_time > event.start_time ? event.end_time : addDays(event.start_time, 1);
+  return addDays(end, -1);
+}
+
 /** A layer's id: an account's calendar. Ids repeat across accounts. */
 export const layerKey = (account, calendarId) => `${account}\u0000${calendarId}`;
 
@@ -159,12 +171,11 @@ export function placeWeek(events, monday, zone) {
   for (const e of events) {
     if (e.is_all_day) {
       const start = e.start_time;
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(start ?? '')) {
+      if (!isDate(start)) {
         unplaced.push(e);
         continue;
       }
-      // Exclusive end; a provider that sends none, or the start, means one day.
-      const end = addDays(/^\d{4}-\d{2}-\d{2}$/.test(e.end_time ?? '') && e.end_time > start ? e.end_time : addDays(start, 1), -1);
+      const end = lastDay(e);
       if (end < monday || start > last) continue;
       allDay.push({
         event: e,
@@ -177,7 +188,9 @@ export function placeWeek(events, monday, zone) {
     }
     const s = inZone(e.start_time, zone);
     const f = inZone(e.end_time, zone);
-    if (!s || !f) {
+    // Unreadable, or ending before it starts (an imported file can say so):
+    // either way there is nowhere honest to draw it.
+    if (!s || !f || f.date < s.date || (f.date === s.date && f.minutes < s.minutes)) {
       unplaced.push(e);
       continue;
     }
@@ -286,8 +299,11 @@ export function dayLabel(date) {
  */
 export function whenLine(event, zone) {
   if (event.is_all_day) {
-    const end = addDays(event.end_time && event.end_time > event.start_time ? event.end_time : addDays(event.start_time, 1), -1);
-    return end === event.start_time ? `${dayLabel(event.start_time)} · all day` : `${dayLabel(event.start_time)} – ${dayLabel(end)} · all day`;
+    // The same two questions `placeWeek` asks, so a bar that is drawn has a
+    // line that can be read.
+    if (!isDate(event.start_time)) return 'time could not be read';
+    const last = lastDay(event);
+    return last === event.start_time ? `${dayLabel(event.start_time)} · all day` : `${dayLabel(event.start_time)} – ${dayLabel(last)} · all day`;
   }
   const s = inZone(event.start_time, zone);
   const f = inZone(event.end_time, zone);
