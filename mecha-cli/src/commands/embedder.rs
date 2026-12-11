@@ -1,0 +1,166 @@
+//! `mecha embedder` — the embedding models mecha can serve on `:8081`, and
+//! switching between them (`mecha_core::embedder`). The owner's verb only:
+//! a switch re-embeds every store, so no model and no tool makes one.
+
+use anyhow::{bail, Context, Result};
+use mecha_core::embedder::{self, Entry};
+use std::path::PathBuf;
+
+#[derive(clap::Args, Debug)]
+pub struct Args {
+    #[command(subcommand)]
+    pub cmd: Option<Cmd>,
+}
+
+#[derive(clap::Subcommand, Debug)]
+pub enum Cmd {
+    /// The catalog: each model, what it costs, and which one this machine
+    /// serves (default).
+    List,
+    /// Serve another model: fetch its pinned files, record it for the
+    /// launcher, stop the running server so the next request starts the new
+    /// one, point the graph at it, and re-embed the graph. Every other store
+    /// re-embeds as it is next used.
+    Use {
+        /// The model's id, as `mecha embedder list` shows it.
+        id: String,
+        /// Load the model's picture half too (image learning).
+        #[arg(long)]
+        pictures: bool,
+        /// Leave the graph's re-embed to its next scheduled `embed`.
+        #[arg(long)]
+        no_reembed: bool,
+    },
+}
+
+pub async fn execute(args: Args) -> Result<()> {
+    let home = mecha_core::sidecar::Machinery::real()?.mecha_home;
+    match args.cmd.unwrap_or(Cmd::List) {
+        Cmd::List => list(&home),
+        Cmd::Use {
+            id,
+            pictures,
+            no_reembed,
+        } => use_(&home, &id, pictures, no_reembed).await,
+    }
+}
+
+fn list(home: &std::path::Path) -> Result<()> {
+    // A record this mecha cannot read (an entry since retired) is said, not
+    // fatal: `list` is how the owner finds what to `use` instead (review of
+    // #987).
+    let (served, recorded) = match embedder::chosen(home) {
+        Ok(e) => (Some(e), embedder::read_choice(home)?.is_some()),
+        Err(err) => {
+            println!("{err:#}\n");
+            (None, true)
+        }
+    };
+    for e in embedder::ENTRIES {
+        let mark = if served.is_some_and(|s| s.id == e.id) {
+            "*"
+        } else {
+            " "
+        };
+        let pictures = e
+            .gpu_mib_pictures
+            .map(|m| format!(", {:.1} GiB with pictures", m as f64 / 1024.0))
+            .unwrap_or_default();
+        let ready = if e.thresholds.is_some() {
+            ""
+        } else {
+            " (cut-offs not measured yet: cannot be chosen)"
+        };
+        println!(
+            "{mark} {:<17} {} — {:.1} GiB{pictures}, {} dims, {}{ready}",
+            e.id,
+            e.summary,
+            e.gpu_mib as f64 / 1024.0,
+            e.dims,
+            e.licence
+        );
+    }
+    if let (false, Some(served)) = (recorded, served) {
+        println!(
+            "\nNo record: the launcher serves {}, as before the catalog. `mecha embedder use <id>` chooses.",
+            served.id
+        );
+    }
+    Ok(())
+}
+
+async fn use_(home: &std::path::Path, id: &str, pictures: bool, no_reembed: bool) -> Result<()> {
+    let Some(e): Option<&Entry> = embedder::entry(id) else {
+        bail!(
+            "no embedder `{id}` — the catalog has {}",
+            embedder::ENTRIES
+                .iter()
+                .map(|e| e.id)
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    };
+    if pictures && e.projector.is_none() {
+        bail!("{} has no picture half", e.id);
+    }
+    let hub = mecha_core::fetch::hub_dir()?;
+    let config = mecha_core::config::Config::global_path()
+        .context("no home directory to find mecha's config in")?;
+    let graph_config = std::env::var_os("MECHA_GRAPH_CONFIG")
+        .map(PathBuf::from)
+        .or_else(|| dirs_home().map(|h| h.join(".mecha-graph").join("config.toml")))
+        .context("no home directory to find the graph's config in")?;
+    // The width before, to know whether stores must re-embed. A record this
+    // mecha cannot read must not block the command that replaces it: its
+    // width is unknown, so everything re-embeds (review of #987).
+    let before = embedder::chosen(home).ok();
+    let mut say = |s: &str| eprintln!("{s}");
+    let done = embedder::switch(home, &hub, e, pictures, &config, &graph_config, &mut say).await?;
+    if done.mcp_env {
+        eprintln!(
+            "pointed the graph's [[mcp]] entry in {} at {}",
+            config.display(),
+            e.alias
+        );
+    }
+    if done.graph_config {
+        eprintln!(
+            "pointed {} at {} (the old file is kept beside it)",
+            graph_config.display(),
+            e.alias
+        );
+    }
+    if before.is_some_and(|b| b.dims == e.dims) {
+        println!("{} is served; nothing was embedded at another width.", e.id);
+        return Ok(());
+    }
+    if no_reembed {
+        println!(
+            "{} is recorded. The graph re-embeds at its next `mecha-graph embed`; until then its searches refuse.",
+            e.id
+        );
+        return Ok(());
+    }
+    eprintln!("re-embedding the graph (`mecha-graph embed`)…");
+    match std::process::Command::new("mecha-graph")
+        .arg("embed")
+        .status()
+    {
+        Ok(s) if s.success() => println!(
+            "{} is served and the graph is re-embedded. Document, persona and recall indexes \
+             re-embed as they are next used.",
+            e.id
+        ),
+        Ok(s) => bail!("`mecha-graph embed` exited {s}; run it again to finish the re-embed"),
+        Err(err) => println!(
+            "{} is recorded, but `mecha-graph` could not be run ({err}); run `mecha-graph embed` \
+             to re-embed the graph.",
+            e.id
+        ),
+    }
+    Ok(())
+}
+
+fn dirs_home() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(PathBuf::from)
+}

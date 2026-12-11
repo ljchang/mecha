@@ -130,21 +130,27 @@ impl NativeRecallRequest {
                 dimensions,
                 pooling,
                 normalization,
-            } => NativeRecallConfig::dense(
-                query,
-                endpoint,
-                crate::embed::EncodingProfile::new(crate::embed::EncodingProfileSpec {
-                    expected_alias,
-                    artifact_revision,
-                    dimensions,
-                    pooling,
-                    normalization,
-                    query_instruction: crate::embed::QUERY_INSTRUCTION.into(),
-                    query_template: "Instruct: {instruction}\nQuery: {text}".into(),
-                    preprocessing_version: "verbatim-v1".into(),
-                    representation_version: "original-evidence-spans-v1".into(),
-                })?,
-            ),
+            } => {
+                let prompt = crate::embedder::by_alias(&expected_alias)
+                    .map_or(crate::embedder::Prompt::Instruct, |e| e.prompt);
+                NativeRecallConfig::dense(
+                    query,
+                    endpoint,
+                    crate::embed::EncodingProfile::new(crate::embed::EncodingProfileSpec {
+                        expected_alias,
+                        artifact_revision,
+                        dimensions,
+                        pooling,
+                        normalization,
+                        query_instruction: prompt
+                            .checked_instruction(crate::embed::QUERY_INSTRUCTION),
+                        query_template: prompt.query_template().into(),
+                        passage_template: prompt.passage_template().into(),
+                        preprocessing_version: "verbatim-v1".into(),
+                        representation_version: "original-evidence-spans-v1".into(),
+                    })?,
+                )
+            }
         }
     }
 }

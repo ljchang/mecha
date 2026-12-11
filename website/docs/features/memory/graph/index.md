@@ -40,10 +40,10 @@ says why. The `[[mcp]]` entry names the binary by its absolute path, so a
 service with a short `PATH` still finds it.
 
 Embeddings come from a second llama-server on `127.0.0.1:8081`, serving
-`harrier-oss-v1-0.6b` — its own port, because one llama-server holds one
-model and the chat model's port must not answer embedding requests.
-Which embedder, what each one costs, and how they were measured:
-[Embedding models](/docs/features/models/embeddings).
+the model `mecha embedder` chose (EmbeddingGemma 2 on a new install; the
+choices and what each costs are on [Embedding models](/docs/features/models/embeddings))
+— its own port, because one llama-server holds one model and the chat
+model's port must not answer embedding requests.
 
 **`mecha features enable graph` sets that server up from nothing**
 and writes the `graph` switch in [`[features]`](/docs/reference/configuration#features)
@@ -59,17 +59,19 @@ runs is left alone and used. `mecha setup` offers the same step. It writes the
 
 By hand — a server you would rather run yourself — the
 launcher's source is `scripts/llama/mecha-embed-server` in a mecha checkout.
-First fetch the model — `hf download mradermacher/harrier-oss-v1-0.6b-GGUF
-harrier-oss-v1-0.6b.f16.gguf` — since the script looks for it in the
-Hugging Face cache and starts with no model if it is missing; then run the
-script with `MECHA_EMBED_PORT=8081`
-— it takes no arguments, and otherwise listens on :18081, the port the
-on-demand proxy forwards to — or run `llama-server` yourself with its
-flags: `-m` the model, `--alias harrier-oss-v1-0.6b` (the name mecha-graph
-asks for), `--host 127.0.0.1 --port 8081 -ngl 999 -c 32768`, and
-`--embeddings --pooling last --embd-normalize 2`. `--pooling last` is not
-optional for this model: the default pooling returns plausible vectors that
-retrieve worse, with nothing to say so.
+It serves what `~/.mecha/embedder.choice` names (`mecha embedder use`
+writes it), and harrier-oss-v1-0.6b when there is no record. First fetch the
+model — for EmbeddingGemma 2, `hf download ggml-org/embeddinggemma-2-GGUF
+embeddinggemma-2-BF16.gguf` — since the script looks for it in the Hugging
+Face cache and refuses to start if it is missing; then run the script with
+`MECHA_EMBED_PORT=8081` — it takes no arguments, and otherwise listens on
+:18081, the port the on-demand proxy forwards to — or run `llama-server`
+yourself with the flags in the [Files table](/docs/features/models/embeddings#files),
+`--alias` the name mecha-graph asks for, and `--host 127.0.0.1 --port 8081
+-ngl 999 --embeddings --embd-normalize 2`. The pooling flag follows the
+model: `--pooling last` for the decoders (harrier, WeMM), where the default
+returns plausible vectors that retrieve worse with nothing to say so, and
+none for EmbeddingGemma, which pools by mean on its own.
 What it costs is under [Beside the chat
 model](/docs/getting-started/hardware#beside-the-chat-model).
 To point it elsewhere, set `[llm] embed_url` in mecha-graph's config or
@@ -106,12 +108,13 @@ command = "mecha-graph-mcp"
 prefix_tools = false
 
 # Which embedder the store is built for: mecha's on-demand embeddings
-# server and the model it serves. Without them the server assumes a
-# 768-wide store and refuses harrier's 1024-wide vectors.
+# server and the model it serves. `mecha embedder use` rewrites them on a
+# switch; a width the store was not built for is refused.
 [mcp.env]
 MECHA_GRAPH_EMBED_URL = "http://127.0.0.1:8081"
-MECHA_GRAPH_EMBED_MODEL = "harrier-oss-v1-0.6b"
-MECHA_GRAPH_EMBED_DIMS = "1024"
+MECHA_GRAPH_EMBED_MODEL = "embeddinggemma-2"
+MECHA_GRAPH_EMBED_DIMS = "768"
+MECHA_GRAPH_EMBED_MAX_CHARS = "8000"
 
 # The graph holds other people's words, so reading it must arm the
 # trifecta interlock. No MCP annotation can declare that; config forces it.

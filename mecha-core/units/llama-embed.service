@@ -1,4 +1,4 @@
-# The embeddings llama-server (harrier-oss-v1-0.6b), on demand: started by
+# The embeddings llama-server, serving the model `mecha embedder` chose, on demand: started by
 # llama-embed-proxy.service when a connection arrives on llama-embed.socket,
 # stopped when the proxy idles out. Behind mecha-graph's `embed`, `precheck`'s
 # semantic tier and every `kg_search`.
@@ -11,7 +11,7 @@
 # enabled at boot it would be "needed" by default.target forever and never
 # stop.
 [Unit]
-Description=llama-server embeddings for mecha-graph (harrier-oss-v1-0.6b, backend :18081)
+Description=llama-server embeddings for mecha (backend :18081)
 Documentation=file://%h/.local/bin/mecha-embed-server
 StopWhenUnneeded=yes
 

@@ -220,7 +220,7 @@ machine runs*, never as advice:
 
 | Feature | Model | Where it is written down |
 |---|---|---|
-| Embeddings (graph) | `harrier-oss-v1-0.6b` f16 | `scripts/llama/mecha-embed-server`, `LLAMA-SERVER.md`; `website/docs/features/memory/graph/index.md` names it as of step 6a (#512) |
+| Embeddings (graph) | the embedder catalog's choice (`embeddinggemma-2` on a new install, `harrier-oss-v1-0.6b` f16 before 2026-12-11) | `scripts/llama/mecha-embed-server`, `LLAMA-SERVER.md`; `website/docs/features/memory/graph/index.md` names it as of step 6a (#512) |
 | OCR | PaddleOCR-VL 1.6 (GGUF + mmproj) | a comment in `scripts/llama/install.sh`, `DOCUMENT-EXTRACTION-DESIGN.md` §5–6 |
 | Layout | `PP-DocLayoutV3.onnx` | `scripts/layout/install.sh` |
 | Image generation | Qwen-Image 2.1 int8 ConvRot (the Q4 GGUF before 2026-10-04), `qwen3vl_8b_w4a8`, the 2.1 VAE | `ImageConfig` defaults, `features/tools/image-generation.md` (peak in `recommend.rs`'s image slot) |

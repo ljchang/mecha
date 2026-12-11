@@ -1,4 +1,4 @@
-# The always-listening door to the embeddings model (harrier-oss-v1-0.6b).
+# The always-listening door to the embeddings model `mecha embedder` chose.
 # systemd owns 127.0.0.1:8081 from boot, so every consumer keeps the address
 # it has always used, and a request after a reboot or an idle stop waits
 # through a cold start (~4 s) instead of being refused — idle-stopped must
@@ -8,7 +8,7 @@
 # llama-embed.service and is ordered after it, and that unit is only "active"
 # once /health answers ok.
 [Unit]
-Description=Socket for the on-demand embeddings llama-server (harrier-oss-v1-0.6b, :8081)
+Description=Socket for the on-demand embeddings llama-server (:8081)
 
 [Socket]
 ListenStream=127.0.0.1:8081

@@ -25,8 +25,8 @@ use crate::sidecar::Machinery;
 /// until its number is raised.
 pub const REVS: &[(&str, u32)] = &[
     ("router", 1),
-    ("embed-server", 1),
-    ("ocr-server", 1),
+    ("embed-server", 2),
+    ("ocr-server", 2),
     ("stt", 1),
     ("voice-worker", 1),
     ("speech", 1),

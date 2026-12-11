@@ -594,6 +594,11 @@ pub enum Command {
     /// Loading one is the pick — every default run follows it, with no
     /// restart and no setting to edit.
     Model(commands::model::Args),
+
+    /// The embedding models mecha can serve on :8081 — EmbeddingGemma 2,
+    /// WeMM-Embedding-Omni-5B and harrier — and switching between them,
+    /// which re-embeds every store.
+    Embedder(commands::embedder::Args),
 }
 
 impl Command {
@@ -752,7 +757,8 @@ impl Command {
             | Command::Hud(_)
             | Command::System(_)
             | Command::Config(_)
-            | Command::Model(_) => false,
+            | Command::Model(_)
+            | Command::Embedder(_) => false,
         }
     }
 
@@ -861,7 +867,8 @@ impl Command {
             | Command::Hud(_)
             | Command::System(_)
             | Command::Config(_)
-            | Command::Model(_) => false,
+            | Command::Model(_)
+            | Command::Embedder(_) => false,
         }
     }
 }
@@ -1165,6 +1172,7 @@ async fn dispatch() -> Result<()> {
         Command::Sessions(args) => commands::sessions::execute(&cli.global, args).await,
         Command::Config(args) => commands::config::execute(&cli.global, args).await,
         Command::Model(args) => commands::model::execute(&cli.global, args).await,
+        Command::Embedder(args) => commands::embedder::execute(args).await,
     }
 }
 

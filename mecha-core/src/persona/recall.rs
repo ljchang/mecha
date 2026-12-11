@@ -633,7 +633,7 @@ pub fn per_turn(
     store_dir: &std::path::Path,
     p: &Persona,
     message: &str,
-    qvec: Option<&[f32]>,
+    qvec: Option<crate::embedder::QueryVector<'_>>,
     already: &str,
     tz: Option<chrono_tz::Tz>,
     now: chrono::DateTime<chrono::Utc>,

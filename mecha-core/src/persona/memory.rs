@@ -746,10 +746,13 @@ fn episode_of(r: &Row) -> rusqlite::Result<Episode> {
 /// Reciprocal-rank fusion's constant, as `persona::search` uses it.
 const RRF_K: f32 = 60.0;
 
-/// The least cosine a meaning-only hit needs to be recalled. A guess until
-/// measured on real persona memory: below it, the nearest record to "ok
-/// sounds good" is noise, and a fold on every turn would carry it in.
-pub const MIN_COSINE: f32 = 0.5;
+/// The least cosine a meaning-only hit needs to be recalled, on the scale of
+/// the model that made a vector this wide (`embedder::Thresholds::persona_min`).
+/// Below it, the nearest record to "ok sounds good" is noise, and a fold on
+/// every turn would carry it in. harrier's 0.5 was set by hand.
+pub fn min_cosine(width: usize) -> f32 {
+    crate::embedder::thresholds_for_width(width).persona_min
+}
 
 /// What a search may return.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1681,6 +1684,34 @@ impl Memory {
         Ok(out)
     }
 
+    /// Drop every vector of another width than `width`: another model's,
+    /// whose cosine with this one's says nothing. The records they belonged
+    /// to read as unembedded again, so the next writer pass re-embeds them.
+    /// Width is the switch detector because the catalog's models differ in
+    /// it (`embedder::ENTRIES`). Claimed by whoever learns the served width
+    /// first — a query, or the writer — as `persona::search` claims its
+    /// identity (review of #987: a switch left every vector at the old
+    /// width, unembedded never returned them, and meaning recall was off
+    /// for good). Returns how many were dropped; none on a read-only handle.
+    pub fn claim_width(&self, width: usize) -> Result<usize> {
+        if !self.writable {
+            return Ok(0);
+        }
+        let dropped = self.conn.execute(
+            "DELETE FROM vectors WHERE length(vec) != ?1",
+            [(width * 4) as i64],
+        )?;
+        if dropped > 0 {
+            tracing::info!(
+                persona = %self.persona,
+                dropped,
+                width,
+                "persona memory: vectors of another model dropped; they re-embed on the next write"
+            );
+        }
+        Ok(dropped)
+    }
+
     /// Store vectors made by the embeddings server, by record.
     pub fn store_vectors(&self, vectors: &[(String, Vec<f32>)]) -> Result<()> {
         self.writable()?;
@@ -1701,7 +1732,7 @@ impl Memory {
     /// recency as a third ranking — "weighted toward recent". Active records
     /// only; `skip` names records the caller already has.
     ///
-    /// A meaning hit needs `MIN_COSINE`: a vector search ranks *something*
+    /// A meaning hit needs [`min_cosine`]: a vector search ranks *something*
     /// first whatever is asked, and a fold on every turn would otherwise
     /// carry the nearest noise into the chat. Only vectors of the query's
     /// length count, and only when at least half the candidates have one —
@@ -1710,7 +1741,7 @@ impl Memory {
     pub fn recall_search(
         &self,
         query: &str,
-        qvec: Option<&[f32]>,
+        qvec: Option<crate::embedder::QueryVector<'_>>,
         kinds: &[Recallable],
         skip: &dyn Fn(&str) -> bool,
         k: usize,
@@ -1784,13 +1815,18 @@ impl Memory {
         }
 
         let mut by_meaning = false;
-        if let Some(q) = qvec {
+        if let Some(query) = qvec {
+            let q = query.vec;
+            // A vector of another width is another model's: dropped here,
+            // re-embedded by the next writer pass.
+            self.claim_width(q.len())?;
             let mut stmt = self.conn.prepare("SELECT uid, vec FROM vectors")?;
             let rows = stmt.query_map([], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
             })?;
             let mut embedded = 0usize;
             let mut ranked: Vec<(String, f32)> = Vec::new();
+            let floor = query.thresholds.persona_min;
             for row in rows {
                 let (uid, blob) = row?;
                 if !pool.contains_key(&uid) {
@@ -1801,7 +1837,7 @@ impl Memory {
                 };
                 embedded += 1;
                 let c = crate::embed::cosine(q, &v);
-                if c >= MIN_COSINE {
+                if c >= floor {
                     ranked.push((uid, c));
                 }
             }

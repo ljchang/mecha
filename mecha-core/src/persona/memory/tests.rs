@@ -1288,7 +1288,13 @@ fn meaning_needs_a_floor_and_recency_breaks_ties() {
     let kinds = [Recallable::Facts(Table::User)];
     // Near `a` only: `b` is orthogonal, under the floor.
     let (found, meaning) = m
-        .recall_search("zzz", Some(&[1.0, 0.1]), &kinds, &|_| false, 5)
+        .recall_search(
+            "zzz",
+            Some(crate::embedder::QueryVector::by_width(&[1.0, 0.1])),
+            &kinds,
+            &|_| false,
+            5,
+        )
         .unwrap();
     assert!(meaning);
     assert_eq!(
@@ -1297,14 +1303,54 @@ fn meaning_needs_a_floor_and_recency_breaks_ties() {
     );
     // Equal by meaning: the newer comes first.
     let (found, _) = m
-        .recall_search("zzz", Some(&[1.0, 1.0]), &kinds, &|_| false, 5)
+        .recall_search(
+            "zzz",
+            Some(crate::embedder::QueryVector::by_width(&[1.0, 1.0])),
+            &kinds,
+            &|_| false,
+            5,
+        )
         .unwrap();
     assert_eq!(found[0].text, "Owns a boat.", "{found:?}");
     // A vector of another model's length is never compared.
     let (found, meaning) = m
-        .recall_search("zzz", Some(&[1.0, 0.0, 0.0]), &kinds, &|_| false, 5)
+        .recall_search(
+            "zzz",
+            Some(crate::embedder::QueryVector::by_width(&[1.0, 0.0, 0.0])),
+            &kinds,
+            &|_| false,
+            5,
+        )
         .unwrap();
     assert!(!meaning && found.is_empty());
+    // And that query, at the new width, dropped the old vectors, so the
+    // writer re-embeds both records: a switch does not leave meaning recall
+    // off for good (review of #987).
+    let todo: Vec<String> = m
+        .unembedded(10)
+        .unwrap()
+        .into_iter()
+        .map(|(u, _)| u)
+        .collect();
+    assert!(todo.contains(&a.uid) && todo.contains(&b.uid), "{todo:?}");
+    m.store_vectors(&[
+        (a.uid.clone(), vec![1.0, 0.0, 0.0]),
+        (b.uid.clone(), vec![0.0, 1.0, 0.0]),
+    ])
+    .unwrap();
+    let (_, meaning) = m
+        .recall_search(
+            "zzz",
+            Some(crate::embedder::QueryVector::by_width(&[1.0, 0.0, 0.0])),
+            &kinds,
+            &|_| false,
+            5,
+        )
+        .unwrap();
+    assert!(
+        meaning,
+        "re-embedded at the new width, meaning recall is back"
+    );
 }
 
 #[test]

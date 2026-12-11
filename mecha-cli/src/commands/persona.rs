@@ -702,6 +702,15 @@ async fn embed_memory(
 ) -> Result<usize> {
     use mecha_core::persona::memory::Memory;
     let m = Memory::open_to_edit(dir, persona)?;
+    // Learn the served width first and drop vectors of another, so a switch
+    // of embedder re-embeds every record here rather than leaving them at
+    // the old width, where no query can reach them (review of #987).
+    let probe = embedder
+        .embed(&["width".to_string()], mecha_core::embed::Task::Passage)
+        .await?;
+    if let Some(v) = probe.first() {
+        m.claim_width(v.len())?;
+    }
     let mut done = 0usize;
     loop {
         let todo = m.unembedded(32)?;

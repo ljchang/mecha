@@ -2,10 +2,12 @@
 # it never reads the operator's (~/.mecha-graph/config.toml carries the owner's
 # sources and their tokens). Embedding settings only, and no [sources].
 #
-# These must name the embedding server this machine runs on :8081
-# (docs/LLAMA-SERVER.md): ask it, `curl -s localhost:8081/props`, for the
-# alias, and match embed_dims to the vectors it returns. A mismatch fails the
-# store build rather than serving a graph whose search cannot run.
+# The embedder lines below are rewritten when an experiment builds the store:
+# a trial graph must be built at the width of the server on this machine's
+# :8081, so `mecha exp` writes what the operator's mecha serves
+# (`embedder::serving` — `mecha embedder list` names it) over these. What is
+# here is the catalog's default, for a reader of this file.
 [llm]
-embed_model = "harrier-oss-v1-0.6b"
-embed_dims = 1024
+embed_model = "embeddinggemma-2"
+embed_dims = 768
+embed_max_chars = 8000

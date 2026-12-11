@@ -41,14 +41,19 @@ pub struct EvaluationOptions {
 
 impl EvaluationOptions {
     fn profile(&self) -> Result<EncodingProfile> {
+        let prompt = crate::embedder::by_alias(&self.expected_alias)
+            .map_or(crate::embedder::Prompt::Instruct, |e| e.prompt);
         EncodingProfile::new(EncodingProfileSpec {
             expected_alias: self.expected_alias.clone(),
             artifact_revision: self.artifact_revision.clone(),
             dimensions: self.dimensions,
             pooling: self.pooling.clone(),
             normalization: self.normalization.clone(),
-            query_instruction: crate::embed::QUERY_INSTRUCTION.into(),
-            query_template: "Instruct: {instruction}\nQuery: {text}".into(),
+            // The wording follows the declared alias: a catalog model's own,
+            // anything else the Qwen3/harrier form these profiles always had.
+            query_instruction: prompt.checked_instruction(crate::embed::QUERY_INSTRUCTION),
+            query_template: prompt.query_template().into(),
+            passage_template: prompt.passage_template().into(),
             preprocessing_version: "verbatim-v1".into(),
             representation_version: "original-evidence-spans-v1".into(),
         })
@@ -212,6 +217,7 @@ struct ProfileReport {
     normalization: String,
     query_instruction: String,
     query_template: String,
+    passage_template: String,
     preprocessing_version: String,
     representation_version: String,
 }
@@ -502,6 +508,7 @@ where
             normalization: profile.normalization().into(),
             query_instruction: profile.query_instruction().into(),
             query_template: profile.query_template().into(),
+            passage_template: profile.passage_template().into(),
             preprocessing_version: profile.preprocessing_version().into(),
             representation_version: profile.representation_version().into(),
         },

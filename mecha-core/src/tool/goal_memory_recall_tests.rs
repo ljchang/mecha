@@ -68,6 +68,7 @@ fn profile() -> EncodingProfile {
         normalization: "server-l2".into(),
         query_instruction: crate::embed::QUERY_INSTRUCTION.into(),
         query_template: "Instruct: {instruction}\nQuery: {text}".into(),
+        passage_template: "{text}".into(),
         preprocessing_version: "verbatim-v1".into(),
         representation_version: "original-evidence-spans-v1".into(),
     })
