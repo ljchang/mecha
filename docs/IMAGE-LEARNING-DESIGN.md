@@ -1,6 +1,7 @@
 # Pictures that learn from the owner
 
-**Status: proposal, 2026-12-10. Nothing is built.** The owner ruled IL1–IL8,
+**Status: proposal, 2026-12-10; rulings through 2026-12-11. Nothing is
+built.** The owner ruled IL1–IL8,
 IL10 and IL11 on 2026-12-10, and IL9 in two parts (on demand, 2026-12-10;
 the model, EmbeddingGemma 2, 2026-12-11). IL12–IL14 are open (§10).
 
@@ -625,20 +626,24 @@ Each step is useful on its own, and each has a gate before the next.
     vision encoder drifting from the reference on a related model.
   - **Not done yet:** the switch is its own PR. It owes:
     - the query wording in `embed.rs`;
-    - the GGUF pin in `recommend.rs` and `fetch.rs`, and the embeddings
-      slot's row there (its model line and its measured peak, which is a
+    - the GGUF pin (`recommend::EMBED_SOURCES`; `fetch.rs` only resolves
+      it), and the embeddings slot's row in `recommend.rs` (its model line and its measured peak, which is a
       re-measurement, not an edit);
     - the alias and the **vector width** (`recommend::EMBED_ALIAS`,
       `EMBED_DIMS`, which reach the graph as `MECHA_GRAPH_EMBED_DIMS`):
       the new width is not harrier's, and a graph told the wrong one
       refuses every search (`llama_units::graph_embedder_is_mecha_s` holds
-      the incident);
+      the incident). Two user-docs pages print the width as config to copy
+      and explain it by harrier's (`features/memory/graph/index.md`,
+      `features/memory/index.md`); no test holds them, and the new width
+      inverts their reasoning;
     - the **launcher**, both copies (`mecha-core/units/mecha-embed-server`,
       `scripts/llama/mecha-embed-server`): the repo directory, file, `-c`
       and `--alias`, and above all the **pooling**. `--pooling last` is
       right for harrier, and carried over unchecked it fails open: plausible
       vectors, worse retrieval, nothing reporting it. The user docs give
-      each model's flags. The socket unit's description names harrier too;
+      each model's flags. The socket and service units name harrier too, and
+      `memory_hybrid_workflow_tests.rs` pins the alias;
     - recalibrated thresholds, and a re-encode of everything, which took
       9–10 minutes at 0.6B (`LLAMA-SERVER.md` §Embeddings).
 
@@ -647,7 +652,9 @@ Each step is useful on its own, and each has a gate before the next.
     that holds one model per process, so "only for pictures" means a
     second unit holding the text weights twice, or a restart at the first
     picture; the projector's memory is a property of how the unit is
-    launched, not of which features are on. Step 4 needs it loaded.
+    launched, not of which features are on. Step 4 needs it loaded, and
+    loaded always means an install with image learning off pays for it
+    too.
   - **The taste model's holdout agreement** is the check still owed: it
     needs verdicts, so it comes with step 4, and SigLIP 2 in a hash-locked
     sidecar remains the fallback if pictures prove too coarse in this space.
