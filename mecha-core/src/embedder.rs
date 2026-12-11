@@ -865,4 +865,30 @@ mod tests {
         assert!(!home.join("pwned").exists());
         let _ = std::fs::remove_dir_all(&home);
     }
+    /// The site's Files table is the catalog's: each entry's repository,
+    /// weights, projector and flags appear in its model's row, so a change
+    /// of pin or flag fails here until the page says it too.
+    #[test]
+    fn the_site_s_files_table_is_the_catalog() {
+        let page = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../website/docs/features/models/embeddings.md");
+        let text = std::fs::read_to_string(&page).unwrap();
+        let files = &text[text.find("### Files").expect("a Files table")..];
+        for e in ENTRIES {
+            let row = files
+                .lines()
+                .find(|l| l.starts_with('|') && l.contains(&format!("`{}`", e.repo)))
+                .unwrap_or_else(|| panic!("no Files row for {}", e.repo));
+            assert!(row.contains(&format!("`{}`", e.weights.path)), "{row}");
+            if let Some(p) = e.projector {
+                assert!(row.contains(&format!("`{}`", p.path)), "{row}");
+            }
+            assert!(
+                row.contains(&format!("--embd-normalize 2 {}`", e.flags)),
+                "{}'s flags are `{}`: {row}",
+                e.id,
+                e.flags
+            );
+        }
+    }
 }
