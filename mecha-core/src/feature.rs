@@ -1353,26 +1353,21 @@ pub struct McpWiring {
     /// Environment a new entry carries: what the server must be told about
     /// mecha's own servers, which its defaults do not know.
     pub env: &'static [(&'static str, &'static str)],
+    /// Whether a new entry is also told the embedder this machine serves
+    /// (`embedder::graph_env`): the model, its width and its passage cap.
+    /// A function of the machine, never a constant — an install that kept
+    /// harrier must not have its graph told the catalog's default.
+    pub embedder_env: bool,
 }
 
-/// The graph server's embedder: mecha's on-demand embeddings server and the
-/// model a new install serves (`embedder::DEFAULT`). Without them the pinned
-/// server falls back to its own defaults — a 768 width once refused the 1024
-/// harrier returned, and every `kg_search` on a fresh install failed so (the
-/// owner's fresh Mac, 2026-10-15) — and the model name is what the graph keys
-/// its prompt wording and cut-offs by. The passage cap holds a passage to
-/// what EmbeddingGemma's physical batch takes whole. Written when the entry
-/// is first created; `mecha embedder use` rewrites them on a switch.
-/// `graph_embedder_is_mecha_s` holds each value to its source.
-pub const GRAPH_EMBED_ENV: &[(&str, &str)] = &[
-    ("MECHA_GRAPH_EMBED_URL", "http://127.0.0.1:8081"),
-    ("MECHA_GRAPH_EMBED_MODEL", crate::recommend::EMBED_ALIAS),
-    ("MECHA_GRAPH_EMBED_DIMS", crate::recommend::EMBED_DIMS),
-    (
-        "MECHA_GRAPH_EMBED_MAX_CHARS",
-        crate::recommend::EMBED_GRAPH_MAX_CHARS,
-    ),
-];
+/// The graph server's embedder address: mecha's on-demand embeddings
+/// server. Which model it serves — its name, width and passage cap — is the
+/// machine's (`embedder::graph_env`, the wiring's `embedder_env`), never a
+/// constant: without them the pinned server falls back to its own defaults,
+/// and a 768 width once refused the 1024 harrier returned, failing every
+/// `kg_search` on a fresh install (the owner's fresh Mac, 2026-10-15).
+/// `graph_embedder_is_mecha_s` holds the address to the shipped port.
+pub const GRAPH_EMBED_ENV: &[(&str, &str)] = &[("MECHA_GRAPH_EMBED_URL", "http://127.0.0.1:8081")];
 
 impl McpWiring {
     /// The staged calls as an entry called `name` registers them: `outbox` is
@@ -1407,6 +1402,7 @@ pub fn mcp_wiring(f: Feature) -> Option<McpWiring> {
             install: "mecha features enable mail",
             prefix_tools: true,
             env: &[],
+            embedder_env: false,
             outbox: &[
                 "mail__mail_send",
                 "mail__mail_reply",
@@ -1422,6 +1418,7 @@ pub fn mcp_wiring(f: Feature) -> Option<McpWiring> {
             install: "mecha features enable docs",
             prefix_tools: true,
             env: &[],
+            embedder_env: false,
             // Writing into a document a third party can read is a send
             // (`documents.md`): the three verbs that write into an existing
             // file stage for review (review of #669).
@@ -1440,6 +1437,7 @@ pub fn mcp_wiring(f: Feature) -> Option<McpWiring> {
             prefix_tools: false,
             outbox: &[],
             env: GRAPH_EMBED_ENV,
+            embedder_env: true,
         },
         _ => return None,
     })
@@ -1486,7 +1484,7 @@ pub struct McpWrite {
     /// program does not set: never edited — a graph store built at another
     /// width would break under new ones — and said by the caller with the
     /// lines to add (review of #698).
-    pub env_missing: Vec<(&'static str, &'static str)>,
+    pub env_missing: Vec<(&'static str, String)>,
     /// The command of an entry carrying the feature's name that runs some
     /// other program: left as it is, and no entry added beside it, so the
     /// caller names it (review of #669, pass 5).
@@ -1508,7 +1506,7 @@ pub struct McpWrite {
 /// #669, pass 9).
 #[cfg(test)]
 fn write_mcp_entry(path: &Path, wiring: &McpWiring, command: &Path) -> anyhow::Result<McpWrite> {
-    Ok(write_mcp_entries(path, &[(wiring, command)], &|_| false)?.remove(0))
+    Ok(write_mcp_entries(path, &[(wiring, command)], &|_| false, &[])?.remove(0))
 }
 
 /// Write each feature's `[[mcp]]` entry, running its command, into the global
@@ -1539,6 +1537,7 @@ pub fn write_mcp_entries(
     path: &Path,
     items: &[(&McpWiring, &Path)],
     ruled: &dyn Fn(&str) -> bool,
+    embedder: &[(&'static str, String)],
 ) -> anyhow::Result<Vec<McpWrite>> {
     use anyhow::Context;
     let text = match std::fs::read_to_string(path) {
@@ -1618,12 +1617,17 @@ pub fn write_mcp_entries(
                 .unwrap_or("")
                 .to_string()
         });
-        let env_missing: Vec<(&'static str, &'static str)> = match &existing {
-            Some(t) if runs(t) => wiring
-                .env
+        let env: Vec<(&'static str, String)> = wiring
+            .env
+            .iter()
+            .map(|(k, v)| (*k, v.to_string()))
+            .chain(embedder.iter().filter(|_| wiring.embedder_env).cloned())
+            .collect();
+        let env_missing: Vec<(&'static str, String)> = match &existing {
+            Some(t) if runs(t) => env
                 .iter()
-                .copied()
                 .filter(|(k, _)| t.get("env").and_then(|e| e.get(k)).is_none())
+                .cloned()
                 .collect(),
             _ => Vec::new(),
         };
@@ -1657,12 +1661,12 @@ pub fn write_mcp_entries(
             if !wiring.prefix_tools {
                 entry.insert("prefix_tools", toml_edit::value(false));
             }
-            if !wiring.env.is_empty() {
-                let mut env = toml_edit::Table::new();
-                for (k, v) in wiring.env {
-                    env.insert(k, toml_edit::value(*v));
+            if !env.is_empty() {
+                let mut table = toml_edit::Table::new();
+                for (k, v) in &env {
+                    table.insert(k, toml_edit::value(v.as_str()));
                 }
-                entry.insert("env", toml_edit::Item::Table(env));
+                entry.insert("env", toml_edit::Item::Table(table));
             }
             let mut caps = toml_edit::Table::new();
             caps.insert("untrusted_input", toml_edit::value(true));
@@ -2348,7 +2352,7 @@ mod tests {
         // The published crate under the pin's commit: another build.
         record("registry+https://github.com/rust-lang/crates.io-index");
         std::fs::write(&cfg, &entry).unwrap();
-        let done = write_mcp_entries(&cfg, &[(&graph, ours.as_path())], &|_| false).unwrap();
+        let done = write_mcp_entries(&cfg, &[(&graph, ours.as_path())], &|_| false, &[]).unwrap();
         assert_eq!(done[0].repointed.as_deref(), Some(old.to_str().unwrap()));
         let text = std::fs::read_to_string(&cfg).unwrap();
         assert!(text.contains(&ours.display().to_string()), "{text}");
@@ -2356,14 +2360,16 @@ mod tests {
         // The owner's checkout build: theirs, not touched.
         record("path+file:///home/u/mecha-graph/mecha-graph-mcp");
         std::fs::write(&cfg, &entry).unwrap();
-        let done = write_mcp_entries(&cfg, &[(&graph, ours.as_path())], &|_| false).unwrap();
+        let done = write_mcp_entries(&cfg, &[(&graph, ours.as_path())], &|_| false, &[]).unwrap();
         assert!(done[0].repointed.is_none());
         assert_eq!(std::fs::read_to_string(&cfg).unwrap(), entry);
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// The graph's entry carries mecha's embedder; mail's carries no
-    /// environment (the owner's fresh Mac, 2026-10-15).
+    /// The graph's entry carries the embedder this machine serves — a
+    /// machine that kept harrier is told harrier, never the catalog's
+    /// default (review of #987); mail's carries no environment (the owner's
+    /// fresh Mac, 2026-10-15).
     #[test]
     fn the_graph_entry_names_mecha_s_embedder() {
         let root = std::env::temp_dir().join(format!("mecha-mcp-g-{}", uuid::Uuid::new_v4()));
@@ -2371,6 +2377,11 @@ mod tests {
         let p = root.join("config.toml");
         let graph = mcp_wiring(Feature::Graph).unwrap();
         let mail = mcp_wiring(Feature::Mail).unwrap();
+        // An embeddings install from before the catalog, and no record.
+        let home = root.join("home");
+        crate::sidecar::Manifest::begin(&home, "embed-server").unwrap();
+        crate::sidecar::Manifest::record(&home, "embed-server", &home.join("launcher")).unwrap();
+        let harrier = crate::embedder::graph_env(&home).unwrap();
         write_mcp_entries(
             &p,
             &[
@@ -2378,15 +2389,28 @@ mod tests {
                 (&mail, Path::new("/b/mecha-mail")),
             ],
             &|_| false,
+            &harrier,
         )
         .unwrap();
         let cfg: crate::config::Config =
             toml::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
         let entry = |n: &str| cfg.mcp.iter().find(|m| m.name == n).unwrap().clone();
         let env = entry("graph").env;
-        assert_eq!(env["MECHA_GRAPH_EMBED_DIMS"], crate::recommend::EMBED_DIMS);
-        assert_eq!(env.len(), GRAPH_EMBED_ENV.len());
+        assert_eq!(env["MECHA_GRAPH_EMBED_MODEL"], "harrier-oss-v1-0.6b");
+        assert_eq!(env["MECHA_GRAPH_EMBED_DIMS"], "1024");
+        assert!(!env.contains_key("MECHA_GRAPH_EMBED_MAX_CHARS"), "{env:?}");
+        assert_eq!(env["MECHA_GRAPH_EMBED_URL"], "http://127.0.0.1:8081");
         assert!(entry("mail").env.is_empty());
+        // A fresh machine is told the default, cap and all.
+        let fresh = crate::embedder::graph_env(&root.join("fresh")).unwrap();
+        assert!(fresh.contains(&(
+            "MECHA_GRAPH_EMBED_DIMS",
+            crate::recommend::EMBED_DIMS.into()
+        )));
+        assert!(fresh.contains(&(
+            "MECHA_GRAPH_EMBED_MAX_CHARS",
+            crate::recommend::EMBED_GRAPH_MAX_CHARS.into()
+        )));
         // An entry written before this, with no embedder, is never edited
         // and is reported with what it lacks (review of #698).
         let old = root.join("old.toml");
@@ -2397,12 +2421,18 @@ mod tests {
         )
         .unwrap();
         let before = std::fs::read_to_string(&old).unwrap();
-        let done = write_mcp_entries(&old, &[(&graph, Path::new("/b/mecha-graph-mcp"))], &|_| {
-            false
-        })
+        let done = write_mcp_entries(
+            &old,
+            &[(&graph, Path::new("/b/mecha-graph-mcp"))],
+            &|_| false,
+            &harrier,
+        )
         .unwrap();
         assert!(!done[0].wrote_entry);
-        assert_eq!(done[0].env_missing, GRAPH_EMBED_ENV);
+        let mut want: Vec<(&str, String)> =
+            vec![("MECHA_GRAPH_EMBED_URL", "http://127.0.0.1:8081".into())];
+        want.extend(harrier.iter().cloned());
+        assert_eq!(done[0].env_missing, want);
         assert_eq!(std::fs::read_to_string(&old).unwrap(), before);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -2421,7 +2451,7 @@ mod tests {
             let p = root.join(name);
             let items: Vec<(&McpWiring, &Path)> =
                 order.iter().map(|w| (*w, Path::new("/b/x"))).collect();
-            let done = write_mcp_entries(&p, &items, &|_| false).unwrap();
+            let done = write_mcp_entries(&p, &items, &|_| false, &[]).unwrap();
             assert!(done
                 .iter()
                 .all(|d| d.wrote_entry && d.wrote_outbox && d.outbox_missing.is_empty()));
@@ -2445,9 +2475,12 @@ mod tests {
         let root = std::env::temp_dir().join(format!("mecha-mcp-n-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let p = root.join("ruled.toml");
-        let done = write_mcp_entries(&p, &[(&mail, Path::new("/b/mecha-mail"))], &|t| {
-            t == "mail__mail_send"
-        })
+        let done = write_mcp_entries(
+            &p,
+            &[(&mail, Path::new("/b/mecha-mail"))],
+            &|t| t == "mail__mail_send",
+            &[],
+        )
         .unwrap();
         let text = std::fs::read_to_string(&p).unwrap();
         let _ = std::fs::remove_dir_all(&root);
@@ -2461,9 +2494,12 @@ mod tests {
         let p = root.join("owned-ruled.toml");
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(&p, "[outbox]\ntools = []\n").unwrap();
-        let done = write_mcp_entries(&p, &[(&mail, Path::new("/b/mecha-mail"))], &|t| {
-            t == "mail__mail_send"
-        })
+        let done = write_mcp_entries(
+            &p,
+            &[(&mail, Path::new("/b/mecha-mail"))],
+            &|t| t == "mail__mail_send",
+            &[],
+        )
         .unwrap();
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(done[0].ruled_unrouted, ["mail__mail_send"]);

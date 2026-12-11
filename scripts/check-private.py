@@ -81,6 +81,21 @@ SHINGLE = 6
 HOME = os.path.expanduser("~")
 MECHA = os.environ.get("MECHA_HOME", f"{HOME}/.mecha")
 ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+STAMP_DAYS = 60
+
+
+def is_recent_stamp(raw, today=None):
+    """A quoted ISO date within STAMP_DAYS before today (or tomorrow, for a
+    clock a zone ahead)."""
+    import datetime
+    if not ISO_DATE.fullmatch(raw):
+        return False
+    try:
+        day = datetime.date.fromisoformat(raw)
+    except ValueError:
+        return False
+    today = today or datetime.date.today()
+    return -1 <= (today - day).days <= STAMP_DAYS
 QUOTE = re.compile(r'"([^"\n]{6,240})"|“([^”\n]{6,240})”|\'([^\'\n]{12,240})\'')
 # The opening of the voice block every spoken turn carries
 # (`voice::VOICE_BLOCK` / `VOICE_BLOCK_STREAMING`).
@@ -1110,11 +1125,13 @@ def main(args):
         if not hit:
             for m in QUOTE.finditer(text):
                 raw = next(x for x in m.groups() if x)
-                # A quoted calendar date is a measurement's stamp, not
-                # something said: the day a row is measured is a day a chat
-                # names (2026-12-11). Only the exact ISO shape — a phone
-                # number is digits and dashes too, and stays refused.
-                if ISO_DATE.fullmatch(raw):
+                # A measurement's stamp is not something said: the day a
+                # row is measured is a day a chat names (2026-12-11). Only
+                # the exact ISO shape — a phone number is digits and dashes
+                # too — and only a recent day: a birthday or an
+                # anniversary is persona data, and a stamp is written
+                # within weeks of the day it records (review of #987).
+                if is_recent_stamp(raw):
                     continue
                 q = " ".join(words(raw))
                 if 3 <= len(q.split()) < SHINGLE and q in phrases and not in_head(q):

@@ -890,7 +890,17 @@ pub fn bind_stores(cfg: &mut Config, home: &Path) {
 /// exits non-zero, fails the build: a world that seeded partly is not the
 /// world the design names. A finished build is marked and never redone; a
 /// crashed one is cleared and rebuilt.
-pub async fn build_stores(env_dir: &Path, cfg: &Config, cache: &Path) -> Result<()> {
+///
+/// The graph's copied config is told the embedder `operator_home` serves
+/// (`embedder::serving`) before anything is replayed: a store must be built
+/// at the width of the server on :8081, which is the machine's, never the
+/// environment's (review of #987).
+pub async fn build_stores(
+    env_dir: &Path,
+    cfg: &Config,
+    cache: &Path,
+    operator_home: &Path,
+) -> Result<()> {
     for server in stored_servers(cfg) {
         let done = cache.join(&server.name);
         if done.join(BUILT).exists() {
@@ -905,7 +915,7 @@ pub async fn build_stores(env_dir: &Path, cfg: &Config, cache: &Path) -> Result<
             server.name,
             uuid::Uuid::new_v4()
         ));
-        let built = build_one(env_dir, server, &cfg.sandbox, &staging).await;
+        let built = build_one(env_dir, server, &cfg.sandbox, &staging, operator_home).await;
         if let Err(e) = built {
             let _ = std::fs::remove_dir_all(&staging);
             return Err(e.context(format!("building the `{}` store", server.name)));
@@ -921,11 +931,20 @@ async fn build_one(
     server: &McpServerConfig,
     sandbox: &crate::sandbox::SandboxConfig,
     staging: &Path,
+    operator_home: &Path,
 ) -> Result<()> {
     std::fs::create_dir_all(staging)?;
     let seed = env_dir.join("stores").join(&server.name);
     if seed.is_dir() {
         crate::experiment::copy_tree(&seed, staging)?;
+    }
+    let graph = Path::new(&server.command)
+        .file_name()
+        .is_some_and(|n| n == "mecha-graph-mcp");
+    let graph_config = staging.join("config.toml");
+    if graph && graph_config.is_file() {
+        let (e, _) = crate::embedder::serving(operator_home)?;
+        crate::embedder::point_graph_config(&graph_config, &e, false)?;
     }
     let calls = env_dir
         .join("stores")

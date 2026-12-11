@@ -1794,6 +1794,7 @@ impl Memory {
             })?;
             let mut embedded = 0usize;
             let mut ranked: Vec<(String, f32)> = Vec::new();
+            let floor = min_cosine(q.len());
             for row in rows {
                 let (uid, blob) = row?;
                 if !pool.contains_key(&uid) {
@@ -1804,7 +1805,7 @@ impl Memory {
                 };
                 embedded += 1;
                 let c = crate::embed::cosine(q, &v);
-                if c >= min_cosine(q.len()) {
+                if c >= floor {
                     ranked.push((uid, c));
                 }
             }

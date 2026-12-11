@@ -2610,7 +2610,9 @@ module.
     already hold ride in that turn's message under the same two stems.
     - Chat start covers what fits its budget, so per-turn recall reaches what
       it left out: episodes past the newest five, and facts the budget cut.
-    - A meaning hit needs `MIN_COSINE` (0.5, unmeasured), and meaning counts
+    - A meaning hit needs `min_cosine(width)`, the served model's
+      `embedder::Thresholds::persona_min` — harrier's 0.5 set by hand, the
+      others rate-matched to it on the owner's stores — and meaning counts
       only when half the candidates carry a vector of the query's length;
       equal by meaning, the newer ranks first so recency is not cancelled. A
       message under `MIN_QUERY_CHARS` searches nothing.
@@ -2620,8 +2622,9 @@ module.
       record was recalled on "the" — and recalling an approved record from
       outside arms the chat untrusted for good, so an incidental match is a
       chat-wide state change, not noise (review of #481). A content word can
-      still match incidentally; measuring that is the first job for
-      `MIN_COSINE`'s eventual measurement.
+      still match incidentally. The rate match keeps harrier's volume of
+      meaning hits under another model; whether 0.5 itself is right is
+      still unmeasured.
     - The words search has no limit ahead of the active-record filter: the
       index keeps candidates and withdrawn rows, and a limit before the
       filter let them crowd a live record out unseen.

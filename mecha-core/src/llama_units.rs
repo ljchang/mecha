@@ -45,7 +45,7 @@ use crate::sidecar::{Machinery, Manifest};
 const EMBED_SOCKET: &str = include_str!("../units/llama-embed.socket");
 const EMBED_PROXY: &str = include_str!("../units/llama-embed-proxy.service");
 const EMBED_SERVICE: &str = include_str!("../units/llama-embed.service");
-const EMBED_LAUNCHER: &str = include_str!("../units/mecha-embed-server");
+pub(crate) const EMBED_LAUNCHER: &str = include_str!("../units/mecha-embed-server");
 const OCR_SOCKET: &str = include_str!("../units/llama-ocr.socket");
 const OCR_PROXY: &str = include_str!("../units/llama-ocr-proxy.service");
 const OCR_SERVICE: &str = include_str!("../units/llama-ocr.service");
@@ -267,19 +267,13 @@ pub async fn install(
     // that served one before the catalog, the launcher's old default, never
     // a switch by reinstall (a switch re-embeds every store, and only
     // `mecha embedder use` makes one); on a fresh machine, the default.
+    // The embedder this install serves (`embedder::serving`): what its
+    // record names; on a machine that served one before the catalog, the
+    // launcher's old default, never a switch by reinstall (a switch
+    // re-embeds every store, and only `mecha embedder use` makes one); on a
+    // fresh machine, the default.
     let embedder = if which == Which::Embeddings {
-        let before = Manifest::read(home)?
-            .entries
-            .iter()
-            .any(|e| e.sidecar == id && !e.wrote.is_empty());
-        Some(match crate::embedder::read_choice(home)? {
-            Some(c) => (
-                *crate::embedder::entry(&c.id).expect("read_choice checked it"),
-                c.pictures,
-            ),
-            None if before => (crate::embedder::UNRECORDED, false),
-            None => (crate::embedder::DEFAULT, false),
-        })
+        Some(crate::embedder::serving(home)?)
     } else {
         None
     };
@@ -843,15 +837,21 @@ mod tests {
                 .contains(&format!("EMBED_ALIAS={}\n", crate::recommend::EMBED_ALIAS)),
             "a new install's record serves another name"
         );
+        // What a fresh machine's graph is told is what its install serves.
+        let fresh = std::env::temp_dir().join(format!("mecha-fresh-{}", uuid::Uuid::new_v4()));
+        let told: std::collections::BTreeMap<_, _> = crate::embedder::graph_env(&fresh)
+            .unwrap()
+            .into_iter()
+            .collect();
         assert_eq!(
-            env["MECHA_GRAPH_EMBED_MAX_CHARS"],
-            crate::recommend::EMBED_GRAPH_MAX_CHARS
-        );
-        assert_eq!(
-            env["MECHA_GRAPH_EMBED_MODEL"],
+            told["MECHA_GRAPH_EMBED_MODEL"],
             crate::recommend::EMBED_ALIAS
         );
-        assert_eq!(env["MECHA_GRAPH_EMBED_DIMS"], crate::recommend::EMBED_DIMS);
+        assert_eq!(told["MECHA_GRAPH_EMBED_DIMS"], crate::recommend::EMBED_DIMS);
+        assert_eq!(
+            told["MECHA_GRAPH_EMBED_MAX_CHARS"],
+            crate::recommend::EMBED_GRAPH_MAX_CHARS
+        );
     }
 
     use super::*;

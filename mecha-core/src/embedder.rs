@@ -379,6 +379,33 @@ pub fn graph_settings(e: &Entry) -> [(&'static str, &'static str, Option<String>
     ]
 }
 
+/// What this machine serves, or will once its embeddings server is
+/// installed: the record; else harrier where an embeddings install predates
+/// the record (an upgrade never switches the embedder by itself); else the
+/// default. One answer for the install and for the graph entry it is written
+/// beside, so the two cannot disagree (review of #987).
+pub fn serving(mecha_home: &Path) -> Result<(Entry, bool)> {
+    if let Some(c) = read_choice(mecha_home)? {
+        let e = entry(&c.id).with_context(|| format!("the record names `{}`", c.id))?;
+        return Ok((*e, c.pictures));
+    }
+    let before = crate::sidecar::Manifest::read(mecha_home)?
+        .entries
+        .iter()
+        .any(|e| e.sidecar == "embed-server" && !e.wrote.is_empty());
+    Ok((if before { UNRECORDED } else { DEFAULT }, false))
+}
+
+/// The graph's embedder settings for what this machine serves
+/// ([`serving`]), as a new `[[mcp]]` entry's environment carries them.
+pub fn graph_env(mecha_home: &Path) -> Result<Vec<(&'static str, String)>> {
+    let (e, _) = serving(mecha_home)?;
+    Ok(graph_settings(&e)
+        .into_iter()
+        .filter_map(|(k, _, v)| v.map(|v| (k, v)))
+        .collect())
+}
+
 /// Point every graph `[[mcp]]` entry in mecha's config that already carries
 /// an `env` table at `e`. An entry with no `env` reads the graph's own config
 /// ([`update_graph_config`]), so none is added. Returns whether the file
@@ -439,6 +466,12 @@ pub fn update_mcp_env(config: &Path, e: &Entry) -> Result<bool> {
 /// A config that does not exist is left so: the graph then reads what mecha
 /// passes it. A copy of the old file is kept beside it.
 pub fn update_graph_config(path: &Path, e: &Entry) -> Result<bool> {
+    point_graph_config(path, e, true)
+}
+
+/// [`update_graph_config`], keeping a copy of the old file or not: a trial
+/// store's copy is rebuilt from the environment, so it keeps none.
+pub fn point_graph_config(path: &Path, e: &Entry, keep_copy: bool) -> Result<bool> {
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
@@ -477,10 +510,12 @@ pub fn update_graph_config(path: &Path, e: &Entry) -> Result<bool> {
         changed = true;
     }
     if changed {
-        let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%SZ");
-        let backup = path.with_extension(format!("toml.bak-embedder-{stamp}"));
-        std::fs::copy(path, &backup)
-            .with_context(|| format!("keeping a copy at {}", backup.display()))?;
+        if keep_copy {
+            let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%SZ");
+            let backup = path.with_extension(format!("toml.bak-embedder-{stamp}"));
+            std::fs::copy(path, &backup)
+                .with_context(|| format!("keeping a copy at {}", backup.display()))?;
+        }
         write_beside(path, &doc.to_string())?;
     }
     Ok(changed)
@@ -510,10 +545,13 @@ pub async fn switch(
     graph_config: &Path,
     say: crate::install::Say<'_>,
 ) -> Result<Switched> {
-    if e.thresholds.is_none() {
-        // Before any download: refused here costs nothing.
-        write_choice(mecha_home, e, pictures)?;
-    }
+    // Before any download: refused here costs nothing. `write_choice`
+    // refuses the same entry; this says it where the switch starts.
+    anyhow::ensure!(
+        e.thresholds.is_some(),
+        "{} has no measured cut-offs yet, so it cannot be served",
+        e.id
+    );
     let mut files = vec![e.weights];
     if pictures {
         files.extend(e.projector);
@@ -590,7 +628,16 @@ mod tests {
                 assert_ne!(a.id, b.id);
                 assert_ne!(a.alias, b.alias);
             }
-            for s in [a.id, a.alias, a.repo, a.revision, a.weights.path, a.flags] {
+            let projector = a.projector.map_or("", |p| p.path);
+            for s in [
+                a.id,
+                a.alias,
+                a.repo,
+                a.revision,
+                a.weights.path,
+                projector,
+                a.flags,
+            ] {
                 assert!(
                     s.chars()
                         .all(|c| c.is_ascii_alphanumeric() || " -_./".contains(c)),
@@ -755,5 +802,67 @@ mod tests {
             .count();
         assert_eq!(kept, 1, "the old graph config is kept once");
         assert!(!update_graph_config(&home.join("absent.toml"), &HARRIER).unwrap());
+    }
+    /// The launcher itself, run: a record is read by its allowlist and
+    /// served, no record serves harrier, a value outside the plain set is
+    /// refused, and a model that is not in the hub stops the start.
+    /// `llama-server` is `echo`, so the argv is what comes out.
+    #[test]
+    fn the_launcher_serves_the_record_and_refuses_a_hostile_one() {
+        let home = scratch("launcher");
+        let hub = home.join("hub");
+        let launcher = home.join("mecha-embed-server");
+        std::fs::write(&launcher, crate::llama_units::EMBED_LAUNCHER).unwrap();
+        let fetched = |e: &Entry, f: &crate::recommend::HubFile| {
+            let snap = hub
+                .join(format!("models--{}", e.repo.replace('/', "--")))
+                .join("snapshots")
+                .join(e.revision);
+            std::fs::create_dir_all(&snap).unwrap();
+            std::fs::write(snap.join(f.path), b"").unwrap();
+        };
+        let run = || {
+            let out = std::process::Command::new("bash")
+                .arg(&launcher)
+                .env_clear()
+                .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+                .env("HOME", &home)
+                .env("MECHA_HOME", &home)
+                .env("HF_HUB", &hub)
+                .env("LLAMA_SERVER", "echo")
+                .output()
+                .unwrap();
+            (
+                out.status.success(),
+                String::from_utf8_lossy(&out.stdout).to_string(),
+            )
+        };
+        // No record, nothing fetched: the start stops.
+        assert!(!run().0);
+        // No record: harrier, as before the catalog.
+        fetched(&HARRIER, &HARRIER.weights);
+        let (ok, argv) = run();
+        assert!(ok && argv.contains("--alias harrier-oss-v1-0.6b"), "{argv}");
+        assert!(argv.contains("--pooling last -c 32768"), "{argv}");
+        // A record: its model, its flags, its projector.
+        fetched(&EMBEDDINGGEMMA_2, &EMBEDDINGGEMMA_2.weights);
+        fetched(&EMBEDDINGGEMMA_2, &EMBEDDINGGEMMA_2.projector.unwrap());
+        write_choice(&home, &EMBEDDINGGEMMA_2, true).unwrap();
+        let (ok, argv) = run();
+        assert!(ok, "{argv}");
+        assert!(argv.contains("--alias embeddinggemma-2"), "{argv}");
+        assert!(argv.contains("-c 8192 -ub 8192 -b 8192"), "{argv}");
+        assert!(
+            argv.contains("--mmproj") && !argv.contains("--pooling"),
+            "{argv}"
+        );
+        // A value outside the allowlist: refused, nothing started.
+        let rec = record_path(&home);
+        let text = std::fs::read_to_string(&rec).unwrap();
+        std::fs::write(&rec, format!("{text}EMBED_FLAGS=-c 8192;touch pwned\n")).unwrap();
+        let (ok, argv) = run();
+        assert!(!ok && argv.is_empty(), "{argv}");
+        assert!(!home.join("pwned").exists());
+        let _ = std::fs::remove_dir_all(&home);
     }
 }
