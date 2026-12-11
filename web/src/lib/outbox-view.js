@@ -549,7 +549,7 @@ export function carriedFiles(tool, args) {
   if (!['mail_send', 'mail_reply'].includes(toolSuffix(tool))) return null;
   const list = args?.attachments;
   if (!Array.isArray(list) || !list.length) return null;
-  const pinned = (a) => a && typeof a.name === 'string' && typeof a.sha256 === 'string' && Number.isFinite(a.size);
+  const pinned = (a) => a && typeof a.name === 'string' && typeof a.sha256 === 'string' && /^[0-9a-f]{64}$/.test(a.sha256) && Number.isFinite(a.size);
   if (!list.every(pinned)) return null;
   return list.map((a) => ({ name: a.name, size: sizeLabel(a.size), path: typeof a.path === 'string' ? a.path : '' }));
 }

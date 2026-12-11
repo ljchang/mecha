@@ -935,8 +935,9 @@ pub async fn attach(
 ) -> Response {
     let mut args = vec!["outbox".to_string(), "attach".to_string(), id];
     for name in body.remove {
-        args.push("--remove".to_string());
-        args.push(name);
+        // One word, so a name that begins with a hyphen is a value and
+        // never read as a flag (review of #1000).
+        args.push(format!("--remove={name}"));
     }
     let uploads = if body.files.is_empty() {
         None
