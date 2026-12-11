@@ -282,6 +282,7 @@ t('plain e is not a batch key (it is no desk verb at all now)', batchKeyVerb('e'
 t('a bar nobody typed in is empty; whitespace does not count', askIsEmpty('', '') && askIsEmpty('  ', undefined) && !askIsEmpty('x', '') && !askIsEmpty('', 'a@b.c'));
 t('a key outside an empty bar releases it, so the key acts', askKey('a', true) === 'release' && askKey('Backspace', true) === 'release' && askKey('j', true) === 'release');
 t('a key outside a bar with words is refused out loud, never acted on', askKey('a', false) === 'refuse' && askKey('Backspace', false) === 'ignore');
+t('a modifier going down releases an empty bar too, so ⇧E and ⌘E find none open', askKey('Shift', true) === 'release' && askKey('Meta', true) === 'release' && askKey('E', true) === 'release' && askKey('Shift', false) === 'ignore');
 t('Esc cancels and Enter returns to the bar, whatever it holds', askKey('Escape', true) === 'cancel' && askKey('Escape', false) === 'cancel' && askKey('Enter', true) === 'focus' && askKey('Enter', false) === 'focus');
 t('an empty park says why it will not go', /waiting for/.test(askRefusal({ required: true }, ' ', '')) && askRefusal({ required: true }, 'their dates', '') === null);
 t('a forward with no recipient says so', /recipient/.test(askRefusal({ wantTo: true }, 'fyi', '')) && askRefusal({ wantTo: true }, '', 'a@b.c') === null);
