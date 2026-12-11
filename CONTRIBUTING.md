@@ -24,7 +24,11 @@ cargo fmt --all
 `mecha tools` runs with no provider configured, which makes it the cheapest
 end-to-end check that the binary starts and the tool registry builds.
 
-CI runs the same commands, plus a job that installs `bubblewrap` and sets
+CI runs the quick checks (format, clippy, the web tests, a smoke run) on every
+push to a pull request. The test suite itself, on Linux and macOS, runs once
+a maintainer labels the pull request `ready`, and the `full suite` check is
+red until it has; pushes to `main` always run everything. The full run uses
+the same commands, plus a job that installs `bubblewrap` and sets
 `MECHA_TEST_REQUIRE_BACKENDS=1`. That variable turns every "backend missing, so
 skip" into a failure, because in CI a silently skipped test reads exactly like
 a passing one.

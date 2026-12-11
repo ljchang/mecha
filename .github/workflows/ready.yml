@@ -1,0 +1,41 @@
+name: ready
+
+# Labelling a pull request `ready` re-runs its CI run, and `ci.yml`'s
+# `scope` job, asked again, finds the label and takes the slow jobs. A
+# re-run and not a `labeled` trigger on CI itself: a label event there
+# would join CI's concurrency group and cancel whatever was in flight,
+# for any label, and a bot's pull request is labelled twice as it opens.
+#
+# A pull request from a fork gets a read-only token, so this job fails
+# there and a maintainer re-runs CI by hand after labelling.
+on:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  rerun:
+    name: start the full suite
+    if: github.event.label.name == 'ready'
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          id=$(gh run list --repo "$REPO" --workflow CI --event pull_request \
+            --commit "$SHA" --limit 1 --json databaseId --jq '.[0].databaseId')
+          if [ -z "$id" ]; then
+            echo "::error::No CI run was found for $SHA; push again or run CI by hand."
+            exit 1
+          fi
+          # A run still going cannot be re-run, so it is stopped first and
+          # waited for. Both are allowed to fail: a finished run refuses
+          # the cancel, and the re-run below is the step that must work.
+          gh run cancel "$id" --repo "$REPO" || true
+          gh run watch "$id" --repo "$REPO" > /dev/null 2>&1 || true
+          gh run rerun "$id" --repo "$REPO"

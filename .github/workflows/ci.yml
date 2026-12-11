@@ -3,10 +3,11 @@ name: CI
 on:
   push:
     branches: [main]
-  # `labeled`/`unlabeled` so that marking a pull request `ready` starts the
-  # full run at once (see `scope`'s `full` output), without a push.
+  # No `labeled` trigger, on purpose: every label event would join the
+  # concurrency group below and cancel the run in flight, whatever the
+  # label. `ready.yml` re-runs this workflow when `ready` is added, and
+  # `scope` asks for the labels as they are when it runs.
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
   workflow_dispatch:
 
 # A second push to a PR should cancel the run it supersedes.
@@ -42,7 +43,10 @@ jobs:
       - id: diff
         env:
           EVENT: ${{ github.event_name }}
-          READY: ${{ contains(github.event.pull_request.labels.*.name, 'ready') }}
+          AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
@@ -81,9 +85,21 @@ jobs:
           # some fifteen review pushes. Pushes to main and manual runs
           # always take everything. `full-suite` below is red until the
           # full run has happened, so a quick run cannot read as a pass.
+          #
+          # The labels are asked of the pull request now, not read off the
+          # event: a re-run carries the event it first ran with, and a
+          # re-run is how `ready.yml` starts the full suite. Labels that
+          # cannot be read take everything. So does a bot's pull request:
+          # nobody labels a dependency bump, it gets no review either, and
+          # "does the tree still pass" is all it has to say (#918 was a
+          # grouped bump that stopped the workspace compiling).
           full=true
-          if [ "$EVENT" = pull_request ] && [ "$READY" != true ]; then
-            full=false
+          if [ "$EVENT" = pull_request ] && [ "$AUTHOR_TYPE" != Bot ]; then
+            if labels=$(gh api "repos/$REPO/issues/$PR/labels" --jq '.[].name'); then
+              if ! printf '%s\n' "$labels" | grep -qx ready; then
+                full=false
+              fi
+            fi
           fi
           echo "full=$full" >> "$GITHUB_OUTPUT"
           echo "full suite: $full"

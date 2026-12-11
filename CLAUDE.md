@@ -120,8 +120,8 @@ last pass found nothing at the bar below", never "the push succeeded".
 - **The slow jobs run when the pull request is labelled `ready`**, not on
   every push: review rounds pay the quick checks (about four minutes), and
   the `full suite` check stays red until the labelled run has happened.
-  Label it when the review loop is clean, and wait for that run before
-  calling it mergeable. On 2026-12-11 three pull requests paid the
+  Label it when the review loop is clean (the label re-runs CI by itself,
+  through `ready.yml`), and wait for that run before calling it mergeable. On 2026-12-11 three pull requests paid the
   70-minute run on each of some fifteen review pushes.
 - **The bar is major and medium.** Fix those and push; put minor findings,
   doc nits and observations-not-requests in the summary for the owner to
