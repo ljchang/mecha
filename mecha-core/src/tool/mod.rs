@@ -77,6 +77,11 @@ pub struct ToolOutput {
     /// `false` means "unclaimed", and an unclaimed failed send is an unknown
     /// delivery the owner reconciles by hand. Its one reader is the outbox's
     /// release path, which resolves the attempt as not delivered instead.
+    ///
+    /// The harness also sets it, for a call it stopped itself before the
+    /// server was asked anything: a send with files that is not a reviewed
+    /// release, or whose server cannot take them (`McpTool::call`,
+    /// [`crate::carried`]). That needs no trust: no wire byte is involved.
     pub not_dispatched: bool,
     /// This result closes the run: its next request is the closing one,
     /// with no tools, ending on this line (`agent::Closing`). For a guard

@@ -1362,6 +1362,18 @@ fn forward_failed(e: MailError) -> Reply {
     }
 }
 
+/// A `mail_send` or `mail_reply` that failed, as [`forward_failed`] reads a
+/// forward's: `InvalidInput` is this server's own refusal, raised before
+/// any send (a header it would not write, a draft whose recipients or files
+/// were not the reviewed ones, deleted unsent), so it says nothing left and
+/// the draft can go again. Anything else claims nothing (review of #992).
+fn send_failed(e: MailError) -> Reply {
+    match e {
+        MailError::InvalidInput(why) => Reply::refused(format!("nothing was sent: {why}")),
+        other => Reply::from((format!("{other}"), true)),
+    }
+}
+
 fn forward_too_large() -> String {
     format!(
         "those attachments come to more than {} MB, more than one message can carry, so \
@@ -2109,7 +2121,7 @@ impl MailTools {
                             ),
                             false,
                         ))),
-                        Err(e) => fail(format!("{e}")),
+                        Err(e) => Some(send_failed(e)),
                     };
                 }
                 let sent = with_token(&account.manager, |t| {
@@ -2290,7 +2302,7 @@ impl MailTools {
                         ),
                         false,
                     ))),
-                    Err(e) => fail(format!("{e}")),
+                    Err(e) => Some(send_failed(e)),
                 }
             }
             "mail_forward" => {
@@ -2994,6 +3006,28 @@ mod tests {
 
     fn names(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// A send stopped by this server before anything left (the draft's
+    /// files were not the reviewed set, and it was deleted) says so, and the
+    /// draft can go again; a provider failure claims nothing.
+    #[test]
+    fn a_send_refused_before_it_left_says_nothing_was_sent() {
+        let own = send_failed(MailError::InvalidInput(
+            "the draft carries [], not [\"a.pdf\"]".into(),
+        ));
+        assert!(own.is_error && own.not_dispatched, "{own:?}");
+        assert!(own.text.starts_with("nothing was sent"), "{}", own.text);
+        let unknown = send_failed(MailError::ApiError {
+            status: 504,
+            message: "gateway timeout".into(),
+        });
+        assert!(unknown.is_error && !unknown.not_dispatched, "{unknown:?}");
+        assert!(
+            !unknown.text.contains("nothing was sent"),
+            "{}",
+            unknown.text
+        );
     }
 
     /// Review of #973, pass 2: only mecha's own refusal may say nothing was

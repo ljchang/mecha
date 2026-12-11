@@ -389,7 +389,9 @@ trait DraftFiles: DraftForward {
 
 /// A file up to this size is attached in one request; a larger one goes
 /// through an upload session (Graph's own threshold is 3 MB).
-const INLINE_FILE_BYTES: usize = 3 * 1024 * 1024 - 64 * 1024;
+/// Counted as sent: base64 makes the request a third larger, and 2.9 MB of
+/// file is 3.9 MB of body, under Graph's 4 MB (review of #992).
+const INLINE_FILE_BYTES: usize = 2_900_000;
 /// An upload session's chunk: a multiple of 320 KiB, under Graph's 4 MB.
 const UPLOAD_CHUNK_BYTES: usize = 10 * 320 * 1024;
 

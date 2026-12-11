@@ -1581,7 +1581,9 @@ impl Tool for McpTool {
             if let Some(why) =
                 crate::carried::server_refusal(&input, crate::carried::ARG, &self.schema)
             {
-                let mut out = ToolOutput::err(why);
+                // The harness's own refusal: counted with denials, not as
+                // a tool that failed.
+                let mut out = ToolOutput::refusal(why);
                 out.not_dispatched = true;
                 return Ok(out);
             }
@@ -1590,7 +1592,9 @@ impl Tool for McpTool {
                 crate::carried::ARG,
                 ctx.outbox_release.as_deref(),
             ) {
-                let mut out = ToolOutput::err(why);
+                // The harness's own refusal: counted with denials, not as
+                // a tool that failed.
+                let mut out = ToolOutput::refusal(why);
                 out.not_dispatched = true;
                 return Ok(out);
             }
