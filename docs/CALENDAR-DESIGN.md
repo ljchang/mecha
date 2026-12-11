@@ -31,11 +31,13 @@ triage found in a thread is in Mail.
   with recurring events expanded. Two things in it are made for a model.
   It reads **one calendar per account** (the primary, unless one is named),
   so the per-calendar layers of §3.2 need a fan-out over `calendar_list`'s
-  rows that does not exist. And `finish_events` rewrites each stamp as
+  rows that does not exist. And `finish_events` rewrites each timed stamp as
   `%Y-%m-%d %H:%M %Z` in the mailbox zone, which a page cannot place a block
-  from. A `CalendarEvent` carries id, calendar, title, description, start,
-  end, location, status, attendees, organizer, the all-day flag and a link
-  to the provider's page.
+  from; an all-day event already keeps its bare date there. There are two
+  `CalendarEvent` types with the same fields and no shared one
+  (`google/calendar.rs`, `microsoft/graph_calendar.rs`): id, calendar, title,
+  description, start, end, location, status, attendees, organizer, the
+  all-day flag and a link to the provider's page.
 - **No route and no verb reach it.** `serve` has `/api/mail/calendars`
   (`serve::mail::calendars`), which runs `mecha mail calendars --json`
   through `self_text`. There is no `mecha mail events` and no
@@ -69,7 +71,7 @@ triage found in a thread is in Mail.
 ### 3.1 Views
 
 One component over one fetched window, switched by `d`, `w`, `m`; `t` is
-today, and the arrow keys page.
+today, and ← and → page (↑ and ↓ stay the shared keymap's next and previous).
 
 | View | Shows | Default on |
 |---|---|---|
@@ -99,7 +101,8 @@ a layer that is empty.
 
 **A ghost is not an event.** A staged invitation links to its outbox card,
 where it is released. A dated thread links to the thread and offers the hold
-the `s` key already makes. Neither is draggable.
+the mail desk's `schedule` verb already makes (its `s` key; `g` then `s` is
+the sweep). Neither is draggable.
 
 ### 3.3 The event detail
 
@@ -112,8 +115,19 @@ builds a run that is handed one event.
 
 The description is written by whoever sent the invitation. The page shows it
 to the owner as text and never as markup. Prep is the only control that
-hands it to a model, and that run goes through the jobs path, which records
-the taint it starts with.
+hands it to a model.
+
+**A Prep run is the trifecta by construction, and must start armed.** It
+holds a stranger's prose (the event) and the owner's private side (threads,
+commitments) in one conversation. Nothing in the jobs path arms that:
+`jobs::arm` arms from a delivered tool result, and a run handed an event in
+its first turn has delivered none. Step 5 picks one of two shapes and says
+which. Either the run is given only the event's id and reads the event
+through a tool that declares `untrusted_input` and calls `.from_outside()`,
+so the taint arrives with the text; or the event is folded into the prompt
+under a stem `Taint::arm_for_content` matches, as the situation brief is.
+The first is preferred: it adds no stem, and the run reads the event as it
+is at that moment.
 
 ### 3.4 Edits
 
@@ -159,8 +173,9 @@ starts, and the held action names the choice.
 Three things follow from the two-call shape:
 
 - **The read must carry the series, and the writes must carry a rule.**
-  `CalendarEvent` gains a `series_id` (Google's `recurringEventId`, Graph's
-  `seriesMasterId`); an occurrence without one is never offered the second
+  Each provider's `CalendarEvent` gains a `series_id` (Google's
+  `recurringEventId`, Graph's `seriesMasterId`), which is two edits; an
+  occurrence without one is never offered the second
   choice. The master is not in any list read (`singleEvents=true` and
   `calendarView` return occurrences only), so the edit needs a get of the
   master by id, which neither client has. And `CreateEventRequest` and
@@ -186,8 +201,8 @@ same `can_edit` the outbox's picker reads.
 
 **A second reader, a verb and a route.** `MailTools::calendar_window` fans
 out over every account's calendars and reads each through `events_one`,
-handing back UTC instants (bare dates for all-day events) where the tool
-hands back prose. `mecha-mail events --from --to` prints it, beside
+handing back UTC instants for timed events where the tool hands back prose
+(all-day events are bare dates in both). `mecha-mail events --from --to` prints it, beside
 `freebusy`, with no model and no MCP server; `serve` runs that binary as it
 runs `mecha-mail freebusy`, and answers `GET /api/calendar/events?month=`.
 The writes come in step 4. An account that could not be read is a row with
@@ -243,7 +258,6 @@ it is not in the first build.
 | C4 | Views | Week is probably the default; day and month as well |
 | C5 | How the owner's own edit to an event with guests is released | Directly, after the undo window, with the number of people who will be told |
 | C6 | Editing a recurring event | Offers *only this one* and *this and all following* |
-
 | C7 | The cache | As §4 proposes: in `serve`'s memory, shown stale, refreshed behind |
 
 ## 7. Build order
