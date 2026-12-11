@@ -12050,8 +12050,10 @@ typed turn of the web chat make one, behind `Lever::InRunAppraisal`
   replaces the session's `<session>:appraisal`, and forgetting the session
   takes them all. A forget suppresses only the sources it found, and a
   later record has a key it never saw, so a session's in-run records stand
-  behind one marker with a fixed key, written first: a forgotten marker
-  cannot be written back, and refuses every record after it. Which kind a
+  behind one marker with a fixed key, written first, and forgetting a
+  session suppresses that key and the session's own whether or not either
+  was ever written (`suppress_appraisals`): a marker that cannot be
+  written refuses every record after it. Which kind a
   record is, is said by the ledger it came from, never read off its
   `point`. A withdrawn session's is not copied. A store that is there and
   cannot be opened counts every record as not copied. A copy that fails is counted

@@ -1517,6 +1517,9 @@ fn text_appraisals_line(on_record: &AppraisalsOnRecord) -> String {
 /// is an error, never "none on record".
 fn text_appraisal_readout(session: Option<&str>, limit: Option<usize>, json: bool) -> Result<()> {
     use mecha_core::appraisal_store::AppraisalStore;
+    // Which rows came from the in-run ledger: the ledger says, never the
+    // row's `point`, which a build that cannot read it loads as none.
+    let mut in_run_ids = std::collections::BTreeSet::<String>::new();
     let (rows, reflections) = match AppraisalStore::open_existing_default() {
         None => (Vec::new(), Vec::new()),
         Some(store) => {
@@ -1528,6 +1531,7 @@ fn text_appraisal_readout(session: Option<&str>, limit: Option<usize>, json: boo
             let (in_run, unread) = store
                 .in_run_for_owner()
                 .context("the in-run appraisal ledger could not be read")?;
+            in_run_ids = in_run.iter().map(|r| r.id.clone()).collect();
             rows.extend(in_run);
             skipped += unread;
             if skipped > 0 {
@@ -1598,6 +1602,10 @@ fn text_appraisal_readout(session: Option<&str>, limit: Option<usize>, json: boo
                 let mut v = serde_json::to_value(r).unwrap_or_default();
                 if let Some(m) = v.as_object_mut() {
                     m.insert("clean".into(), serde_json::json!(r.is_clean()));
+                    m.insert(
+                        "in_run".into(),
+                        serde_json::json!(in_run_ids.contains(&r.id)),
+                    );
                     let counterfactuals: Vec<serde_json::Value> = reflections_of(r)
                         .iter()
                         .map(|c| {
@@ -1634,7 +1642,7 @@ fn text_appraisal_readout(session: Option<&str>, limit: Option<usize>, json: boo
         if n > 0 {
             println!();
         }
-        print!("{}", render_text_appraisal(r));
+        print!("{}", render_text_appraisal(r, in_run_ids.contains(&r.id)));
         for c in reflections_of(r) {
             print!("{}", render_counterfactual(&c));
         }
@@ -1691,7 +1699,7 @@ fn render_counterfactual(c: &Reflection<'_>) -> String {
 /// under a tainted one (found on review of #314). Behind the fence no line
 /// of model text can stand where a header or a label stands. The one-line
 /// fields (a claim, an id) are stripped whole, which removes their newlines.
-fn render_text_appraisal(r: &mecha_core::appraisal_store::TextAppraisal) -> String {
+fn render_text_appraisal(r: &mecha_core::appraisal_store::TextAppraisal, in_run: bool) -> String {
     use crate::logs::strip_ansi_and_controls as clean;
     use std::fmt::Write as _;
     let para = |s: &str| -> String {
@@ -1713,6 +1721,7 @@ fn render_text_appraisal(r: &mecha_core::appraisal_store::TextAppraisal) -> Stri
         out,
         "{} {} · session {} · {} · {}",
         match r.point {
+            None if in_run => "in-run appraisal (its decision point could not be read)".to_string(),
             None => "text appraisal".to_string(),
             Some(p) => format!(
                 "in-run appraisal ({}, after {} turn(s) of its run, {} message(s) in)",
@@ -3511,7 +3520,7 @@ mod probe_readout_tests {
             "session_ended_at": "2026-08-21T13:40:00Z", "backfilled": true,
         });
         let r: mecha_core::appraisal_store::TextAppraisal = serde_json::from_value(row).unwrap();
-        let out = super::render_text_appraisal(&r);
+        let out = super::render_text_appraisal(&r, false);
         assert!(
             out.contains("written after the fact for a session that ended 2026-08-21"),
             "{out}"
@@ -3519,7 +3528,7 @@ mod probe_readout_tests {
         assert!(out.contains("it predicts nothing"), "{out}");
         let mut plain = r.clone();
         plain.backfilled = false;
-        assert!(!super::render_text_appraisal(&plain).contains("after the fact"));
+        assert!(!super::render_text_appraisal(&plain, false).contains("after the fact"));
     }
 
     #[test]
@@ -3535,7 +3544,7 @@ mod probe_readout_tests {
             "claims": [{"statement": forged, "pointer": "turn:0", "quote": forged}],
         });
         let r: mecha_core::appraisal_store::TextAppraisal = serde_json::from_value(row).unwrap();
-        let out = super::render_text_appraisal(&r);
+        let out = super::render_text_appraisal(&r, false);
         let lines: Vec<&str> = out.lines().collect();
         assert_eq!(
             lines

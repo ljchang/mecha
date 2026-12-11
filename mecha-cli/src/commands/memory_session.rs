@@ -223,7 +223,7 @@ pub async fn execute(args: Args) -> Result<()> {
             // A row that names no session cannot be kept (its source id is
             // what a forget selects on) and never will be: counted, and not
             // a failure, or one such row fails every run for good.
-            let mut no_session = 0usize;
+            let (mut no_session, mut no_id) = (0usize, 0usize);
             // Which ledger a row came from decides how it is kept.
             for (row, during) in rows
                 .iter()
@@ -232,8 +232,12 @@ pub async fn execute(args: Args) -> Result<()> {
             {
                 // An in-run row is kept under its own id; one without has
                 // no key, for good, and is counted the same way.
-                if row.session_id.trim().is_empty() || (during && row.id.trim().is_empty()) {
+                if row.session_id.trim().is_empty() {
                     no_session += 1;
+                    continue;
+                }
+                if during && row.id.trim().is_empty() {
+                    no_id += 1;
                     continue;
                 }
                 let kept = if during {
@@ -256,9 +260,10 @@ pub async fn execute(args: Args) -> Result<()> {
                 "in_run_in_file": in_run_in_file,
                 "unreadable_lines": skipped,
                 "no_session": no_session,
+                "in_run_no_id": no_id,
                 "kept_before": before,
                 "kept": kept.appraisals.len(),
-                "kept_in_run": kept.appraisals.iter().filter(|a| a.point.is_some()).count(),
+                "kept_in_run": kept.in_run,
                 "unreadable_in_store": kept.unreadable,
                 "refused": refused,
             })

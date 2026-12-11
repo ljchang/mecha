@@ -894,6 +894,9 @@ impl SessionMemory {
         let lease = Lease::acquire(&self.authority, session)?;
         let swept = (|| -> Result<(usize, usize)> {
             let records = self.memory()?.forget_session(session)?.objects;
+            // And the appraisals this session may yet be given: found or
+            // not, their fixed sources are suppressed.
+            self.suppress_appraisals(session)?;
             let mut names = Vec::new();
             let mut ids = std::collections::BTreeSet::new();
             for entry in std::fs::read_dir(&self.authority.root)? {

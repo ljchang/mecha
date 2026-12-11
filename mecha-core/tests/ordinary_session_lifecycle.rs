@@ -1903,6 +1903,9 @@ fn an_appraisal_is_kept_in_the_store_and_follows_its_sessions_forget() {
     // The session's own, the other session's, and three made during;
     // the marker the three stand behind is not one of them.
     assert_eq!((kept.appraisals.len(), kept.unreadable), (5, 0));
+    // Counted by the key each is under: the one whose point did not load
+    // is still one made during a run.
+    assert_eq!(kept.in_run, 3);
     assert_eq!(
         kept.appraisals.iter().filter(|a| a.point.is_some()).count(),
         2
@@ -1931,6 +1934,16 @@ fn an_appraisal_is_kept_in_the_store_and_follows_its_sessions_forget() {
         recovery.appraisals_kept().unwrap().appraisals,
         vec![tainted]
     );
+    // A session forgotten before any appraisal of it reached the store:
+    // neither its own record nor one made during it is kept afterwards.
+    assert_eq!(recovery.forget_session("never").unwrap().records, 0);
+    assert!(recovery
+        .retain_appraisal(&row("never", "clean", false, ""))
+        .is_err());
+    let mut late = during("apr-never", "end_of_run");
+    late.session_id = "never".into();
+    assert!(recovery.retain_in_run_appraisal(&late).is_err());
+    assert_eq!(recovery.appraisals_kept().unwrap().appraisals.len(), 1);
     assert!(
         recovery.retain_appraisal(&revised).is_err(),
         "forgotten stays gone"

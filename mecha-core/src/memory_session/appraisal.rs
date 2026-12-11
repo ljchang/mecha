@@ -57,6 +57,9 @@ pub fn store_for_appraisals(home: &std::path::Path) -> Result<Option<SessionMemo
 #[derive(Debug, Clone, Default)]
 pub struct KeptAppraisals {
     pub appraisals: Vec<TextAppraisal>,
+    /// How many of them were kept as made during a run: by the key they
+    /// are under, not by a `point` this build may not have read.
+    pub in_run: usize,
     pub unreadable: usize,
 }
 
@@ -87,8 +90,9 @@ impl SessionMemory {
     /// **A forgotten session's stay gone, new ids included.** A forget
     /// suppresses the sources it found, and a record made later has a key
     /// it never saw. So each session's in-run records stand behind one
-    /// marker with a fixed key, written first: forgetting the session takes
-    /// the marker with the rest, and a marker that cannot be written back
+    /// marker with a fixed key, written first, and forgetting a session
+    /// suppresses that key whether or not the marker was ever written
+    /// ([`Self::suppress_appraisals`]): a marker that cannot be written
     /// refuses every record after it.
     pub fn retain_in_run_appraisal(&self, appraisal: &TextAppraisal) -> Result<()> {
         let (session, id) = (appraisal.session_id.trim(), appraisal.id.trim());
@@ -108,6 +112,26 @@ impl SessionMemory {
             format!("{session}:appraisal:{id}"),
             serde_json::to_string(appraisal)?,
         )
+    }
+
+    /// Suppress the two fixed sources a session's appraisals are kept
+    /// under or behind, found or not: the session's own record, and the
+    /// marker its in-run records stand behind. Part of forgetting a
+    /// session, so a record appraised or backfilled afterwards is refused
+    /// even where the store held none before.
+    pub(super) fn suppress_appraisals(&self, session: &str) -> Result<()> {
+        let mut memory = self.memory()?;
+        for id in [
+            format!("{session}:appraisal"),
+            format!("{session}:appraisal:{IN_RUN_MARKER}"),
+        ] {
+            memory.forget(&SourceKey {
+                connector: connector(),
+                account: self.request.account.clone(),
+                id,
+            })?;
+        }
+        Ok(())
     }
 
     fn keep(&self, id: String, text: String) -> Result<()> {
@@ -143,7 +167,12 @@ impl SessionMemory {
                 continue;
             }
             match serde_json::from_str(&capture.text) {
-                Ok(appraisal) => kept.appraisals.push(appraisal),
+                Ok(appraisal) => {
+                    // `<session>:appraisal` is the session's own; anything
+                    // longer is one made during it.
+                    kept.in_run += usize::from(!capture.source.id.ends_with(":appraisal"));
+                    kept.appraisals.push(appraisal)
+                }
                 Err(_) => kept.unreadable += 1,
             }
         }
