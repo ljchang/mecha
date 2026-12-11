@@ -60,19 +60,16 @@ match. Change only the model and the graph refuses every search.
 **Changing the embedder means re-embedding everything.** Vectors from
 different models live in different spaces, so an old vector compared with a
 new query gives a number that means nothing. Document search and persona
-file search record the vector length and query wording they were built
-with; when either changes they drop their stored vectors and embed passages
-again as files are next read. The graph server is told the model's name and
-vector length by mecha's settings rather than finding them out. Given a new
-length it rebuilds its vector tables, and the graph is then re-embedded by
-an explicit rebuild. Told the wrong length, it refuses every search instead
-of mixing vectors. The three models return different lengths (768, 2,560
-and 1,024), so a switch among them cannot pass unnoticed. Recall of
-earlier sessions keeps its own index, which records only the vector length:
-a first batch at a new length drops every stored vector, and passages are
-embedded again as recall comes round to them. Two models of the same length
-would mix there, which is one more reason the length is checked at the
-switch.
+file search drop their stored vectors when the vector length changes, and
+embed passages again as files are next read. Recall of earlier sessions
+keeps its own index, and drops and re-embeds the same way. In both, the
+length is the only thing that tells one model's vectors from another's: two
+models of the same length would mix. The graph server is told the model's
+name and vector length by mecha's settings rather than finding them out.
+Given a new length it rebuilds its vector tables, and the graph is then
+re-embedded by an explicit rebuild. Told the wrong length, it refuses every
+search instead of mixing vectors. The three models return different lengths
+(768, 2,560 and 1,024), so a switch among them cannot pass unnoticed.
 
 **Similarity thresholds belong to one model.** A cut-off such as "0.97 is a
 duplicate" describes one model's spread of scores. Each model spreads
