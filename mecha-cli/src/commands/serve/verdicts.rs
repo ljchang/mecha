@@ -422,6 +422,22 @@ mod tests {
             })
         );
 
+        // Each verdicted picture is pinned by its bytes, in the home.
+        let pin = |bytes: &[u8]| {
+            c.home.dir.join(format!(
+                "imagelearn/blobs/{}.png",
+                mecha_core::imagelearn::sha_of(bytes)
+            ))
+        };
+        assert_eq!(
+            std::fs::read(pin(b"the first picture")).unwrap(),
+            b"the first picture"
+        );
+        assert_eq!(
+            std::fs::read(pin(b"the second picture")).unwrap(),
+            b"the second picture"
+        );
+
         let (_, said) = c
             .act(serde_json::json!({ "path": "images/a.png", "kind": "clear" }))
             .await;
@@ -442,14 +458,9 @@ mod tests {
             [Kind::Up, Kind::Down, Kind::Down, Kind::Clear]
         );
         assert_eq!(lines[2].reason, Some(Reason::NotThem));
-        // Each verdicted picture is pinned by its bytes, in the home.
-        for bytes in [&b"the first picture"[..], b"the second picture"] {
-            let pin = c.home.dir.join(format!(
-                "imagelearn/blobs/{}.png",
-                mecha_core::imagelearn::sha_of(bytes)
-            ));
-            assert_eq!(std::fs::read(pin).unwrap(), bytes);
-        }
+        // The take-back gave its picture's bytes back; the other's stay.
+        assert!(!pin(b"the first picture").exists());
+        assert!(pin(b"the second picture").exists());
     }
 
     /// The acts a card reports beside its taps, and a pick: the version
