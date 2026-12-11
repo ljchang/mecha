@@ -176,6 +176,43 @@ export function batchKeyVerb(key, { shift = false, meta = false, ctrl = false, a
   return null;
 }
 
+/**
+ * Whether the reply/park bar holds nothing the owner typed. An empty bar is
+ * closed by moving on (a click on another thread, a triage key from outside
+ * it); one with words in it is kept, because those words are work.
+ */
+export const askIsEmpty = (text, to) => !(text ?? '').trim() && !(to ?? '').trim();
+
+/**
+ * Why the bar will not submit as it stands, or null when it will. Said out
+ * loud: Enter on an empty park used to do nothing at all, and a bar that
+ * neither acts nor explains reads as a dead keyboard.
+ */
+export function askRefusal(asking, text, to) {
+  if (!asking) return null;
+  if (asking.wantTo && !(to ?? '').trim()) return 'Forward needs a recipient — or Esc to cancel';
+  if (asking.required && !(text ?? '').trim()) return 'Say what you are waiting for — or Esc to cancel';
+  return null;
+}
+
+/**
+ * What a key means while the bar is open but focus is elsewhere (a click in
+ * the reader took it):
+ *
+ * - `cancel` — Esc closes the bar.
+ * - `focus` — Enter goes back into it.
+ * - `release` — the bar is empty, so it closes and the key is itself: a
+ *   triage key must never be dead because of a bar nobody typed in.
+ * - `refuse` — the bar holds words; a printable key says how to leave it.
+ * - `ignore` — the bar holds words and the key is not a printable one.
+ */
+export function askKey(key, empty) {
+  if (key === 'Escape') return 'cancel';
+  if (key === 'Enter') return 'focus';
+  if (empty) return 'release';
+  return typeof key === 'string' && key.length === 1 ? 'refuse' : 'ignore';
+}
+
 /** Whether `verb` can act on `row`, given the keys the store holds. */
 export const verbWorksOn = (verb, row, storeKeys) => LENIENT.has(verb) || storeKeys.has(keyOf(row));
 
