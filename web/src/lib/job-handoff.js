@@ -55,6 +55,15 @@ function wordsOf(text) {
   return lines.join('\n').trim();
 }
 
+// How an attached file reads in the owner's message (attach.js).
+const ATTACHED = /^Attached file at \S/m;
+
+/** Whether a request handed the chat a file. Such a request is about this
+ *  conversation's work, not a thing to ask again every morning, and a job
+ *  starts in its own folder, where the file is not (owner, 2026-12-11: the
+ *  button read as mecha proposing to schedule the task in hand). */
+export const carriesFiles = (text) => ATTACHED.test(typeof text === 'string' ? text : '');
+
 /**
  * Which replies offer *Schedule*, and the request each one answered:
  * `Map<index of the reply, the request's text>`.
@@ -62,8 +71,9 @@ function wordsOf(text) {
  * One per turn, on its last reply — a turn that called tools has several
  * replies and one request. The request is the message that opened the turn,
  * not a line typed at the run to steer it (`queued`, `steered`), and never a turn the
- * harness opened (`harness`: a follow-up's wake, a task's brief). A turn
- * still running has no last reply yet.
+ * harness opened (`harness`: a follow-up's wake, a task's brief), nor one
+ * that attached a file (`carriesFiles`). A turn still running has no last
+ * reply yet.
  */
 export function scheduleRequests(entries, running = false) {
   const out = new Map();
@@ -81,7 +91,7 @@ export function scheduleRequests(entries, running = false) {
       // `harness` is the record's own mark for a turn the harness opened
       // (serve/chat.rs `Entry::User`); the wake's text is checked as well,
       // for a transcript read by an older server.
-      request = text && !e.harness && followUpWake(e.text) === null ? text : null;
+      request = text && !e.harness && followUpWake(e.text) === null && !carriesFiles(text) ? text : null;
       lastReply = null;
     } else if (e?.kind === 'assistant' && (e.text ?? '').trim()) {
       lastReply = i;

@@ -3,7 +3,7 @@
   import { SvelteSet } from 'svelte/reactivity';
   import { apiFetch as fetch } from './api.js';
   import { parseThread } from './mail-thread.js';
-  import { LANES, laneOf, sortRows, acceptVerb, keyOf, senderOf, sweepGroups, ageOf, tickedGroups, batchKeyVerb } from './mail-desk.js';
+  import { LANES, laneOf, sortRows, acceptVerb, keyOf, senderOf, sweepGroups, ageOf, tickedGroups, batchKeyVerb, askIsEmpty, askRefusal, askKey } from './mail-desk.js';
   import { MailQueue, HOLD_MS, VERB_PAST, VERB_LABEL, UNSEEN } from './mail-queue.svelte.js';
   import MailBody from './MailBody.svelte';
   import RecipientInput from './RecipientInput.svelte';
@@ -221,8 +221,11 @@
   function submitAsk() {
     const a = asking;
     if (!a) return;
-    if (a.wantTo && !askTo.trim()) return;
-    if (a.required && !askText.trim()) return;
+    const why = askRefusal(a, askText, askTo);
+    if (why) {
+      say(why);
+      return;
+    }
     const extra = {};
     if (askText.trim()) extra.text = askText.trim();
     if (a.wantTo) extra.to = addressList(askTo);
@@ -268,6 +271,11 @@
       anchor = i;
     }
     cursor = i;
+    // An empty reply/park bar belongs to the thread it was opened on: moving
+    // to another thread closes it. Left open it swallowed every triage key
+    // while showing a different thread's name (owner, 2026-12-11). One with
+    // words in it stays, pinned to its own thread.
+    if (asking && askIsEmpty(askText, askTo)) asking = null;
   }
 
   function toggleRow(e, i) {
@@ -480,14 +488,19 @@
     // The reply/park bar is open but lost focus (a click in the reader):
     // keys must not act on the thread underneath it.
     if (asking) {
-      if (e.key === 'Escape') {
+      // `askKey` (mail-desk.js): an empty bar is given up and the key is
+      // itself, as after a click on another thread; one holding words
+      // refuses the key and says how to leave, rather than swallowing it.
+      const what = askKey(e.key, askIsEmpty(askText, askTo));
+      if (what === 'release') {
         asking = null;
-        e.preventDefault();
-      } else if (e.key === 'Enter') {
-        askEl?.focus();
-        e.preventDefault();
+      } else {
+        if (what === 'cancel') asking = null;
+        else if (what === 'focus') askEl?.focus();
+        else if (what === 'refuse') say('Finish the bar first — Enter returns to it, Esc cancels it');
+        if (what !== 'ignore') e.preventDefault();
+        return;
       }
-      return;
     }
     if (help) {
       if (e.key === 'Escape' || e.key === '?') help = false;

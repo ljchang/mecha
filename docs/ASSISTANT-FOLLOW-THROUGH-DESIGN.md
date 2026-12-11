@@ -667,6 +667,12 @@ beside Copy. It opens New job (`#jobs/new`) with *What should it do?* filled
 with the **owner's own message** that reply answered, and the first line of
 it as the description.
 
+The button reads **Repeat…** (since 2026-12-11; the section keeps the name
+*Schedule*). Beside Copy it read as mecha proposing to schedule the task in
+hand, so it now says what it does, and a turn whose message attached a file
+offers none: that request is this conversation's work, and a job starts in
+its own folder, where the file is not (`job-handoff.js`, `carriesFiles`).
+
 - **The owner's words only.** Never the reply, never a model's summary of
   the conversation: a job's prompt rides in every run it ever makes, so what
   seeds it is what the owner typed, shown in the form, edited there, and
