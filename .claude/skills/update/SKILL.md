@@ -46,6 +46,10 @@ From `~/Github/mecha`:
 
 ```bash
 cargo install --path mecha-cli  --locked --force   # mecha
+# On a machine with the memory store on ([features] memory), add
+# `--features memory-prototype`: a plain install compiles the store out and
+# `mecha serve --chat-memory` then refuses its start line. Run the `memory`
+# workflow first when the range touches memory code; nothing else tests it.
 cargo install --path mecha-mail --locked --force   # mecha-mail, mecha-google, mecha-outlook
 ```
 

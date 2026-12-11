@@ -4,13 +4,16 @@ name: memory
 # on, the standalone harness, and the pilot's smoke scripts. Run by hand,
 # and required by nothing (the owner's ruling, 2026-12-11): it took 23
 # minutes beside CI and repeats most of the default suite. CI's clippy
-# still compiles the feature on every push (`--all-features`), so a change
-# that stops it building is caught there; what this adds is its tests.
+# still compiles the feature inside the workspace on every push
+# (`--all-features`), so a change that stops that building is caught
+# there. It does not build `prototypes/memory`, which is a workspace of
+# its own compiling `mecha-core/src/memory` a second time: a break there,
+# and every test of the feature, is found only by running this.
 #
 #   gh workflow run memory.yml --ref <branch>
 #
-# Run it before a deploy that changes memory code: the installed binary is
-# built with the feature.
+# Run it before a deploy that changes memory code: an install that turns
+# the memory store on is built with the feature (the `update` skill, §1).
 on:
   workflow_dispatch:
 
