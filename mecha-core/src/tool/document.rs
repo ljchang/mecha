@@ -1,7 +1,9 @@
 //! `document_read`: a workspace PDF or picture of text, page by page — a
 //! PDF's own text layer, and
 //! a local OCR model's transcript where the text layer is missing or the
-//! structure matters. The door onto [`crate::document`].
+//! structure matters. The door onto [`crate::document`] — and, for a
+//! spreadsheet or a Word file, onto [`crate::office`], which reads the cells
+//! or the paragraphs and has no pages to render.
 //!
 //! **What it declares, and why.** `private`: it reads the owner's files, as
 //! `fs_read` does. `untrusted`: a document's words were written by whoever
@@ -65,8 +67,11 @@ impl Tool for DocumentRead {
     }
 
     fn description(&self) -> &str {
-        "Read a PDF, or a picture of text (a photographed page, a screenshot: PNG, JPEG, WebP or \
-         GIF), in the workspace, page by page. For a PDF, returns each page's text layer (the \
+        "Read a PDF, a spreadsheet (.xlsx), a Word file (.docx), or a picture of text (a \
+         photographed page, a screenshot: PNG, JPEG, WebP or GIF), in the workspace. A spreadsheet \
+         comes back as its cells, sheet by sheet, one row per line and tab-separated, with dates as \
+         ISO dates (`pages` picks sheets); a Word file as its paragraphs. The rest is page by page. \
+         For a PDF, returns each page's text layer (the \
          file's own words — quote from this) and, where a page has no text layer (a scan) or you \
          ask for it, \
          an OCR transcript from a local model, read region by region, with headings, tables and \
@@ -81,8 +86,8 @@ impl Tool for DocumentRead {
         json!({
             "type": "object",
             "properties": {
-                "path": {"type": "string", "description": "Path of the PDF or image, relative to the workspace root, or absolute inside it or inside a directory the owner granted."},
-                "pages": {"type": "string", "description": "Which pages: \"all\", \"3\", \"2-5\", \"1,4,7-9\". Default \"1-5\"."},
+                "path": {"type": "string", "description": "Path of the PDF, spreadsheet, Word file or image, relative to the workspace root, or absolute inside it or inside a directory the owner granted."},
+                "pages": {"type": "string", "description": "Which pages (for a spreadsheet, which sheets): \"all\", \"3\", \"2-5\", \"1,4,7-9\". Default \"1-5\"."},
                 "mode": {
                     "type": "string",
                     "enum": ["auto", "text", "ocr", "both"],
@@ -133,6 +138,23 @@ impl Tool for DocumentRead {
             Ok(b) => b,
             Err(e) => return Ok(ToolOutput::err(format!("cannot read {raw}: {e}"))),
         };
+        // A spreadsheet or a Word file: a zip of XML, read as cells or
+        // paragraphs ([`crate::office`]). Decided by the bytes, like every
+        // kind here, and parsed off the async threads since it is all CPU.
+        if crate::office::looks_like_zip(&bytes) {
+            let (name, spec) = (shown.clone(), pages.to_string());
+            let read =
+                tokio::task::spawn_blocking(move || crate::office::read(&bytes, &name, &spec))
+                    .await;
+            return Ok(match read {
+                Ok(Ok(text)) => ToolOutput::ok(text).from_outside(),
+                // Every refusal past the zip signature may name a part of
+                // the archive, and a part's name is the file's own words:
+                // marked external, as a parser's diagnostics are below.
+                Ok(Err(e)) => ToolOutput::err(format!("{shown}: {e:#}")).from_outside(),
+                Err(e) => ToolOutput::err(format!("{shown}: the reader stopped ({e})")),
+            });
+        }
         match self
             .extractor
             .extract(&bytes, pages, mode, false, ctx.cancel.as_ref())
@@ -293,6 +315,41 @@ mod tests {
         .expect("document_read waited on a FIFO")
         .unwrap();
         assert!(out.is_error, "{}", out.content);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A workbook comes back as its rows, marked as someone else's words;
+    /// a zip that is no office file is refused, and that refusal is marked
+    /// too, since it may quote the archive.
+    #[tokio::test]
+    async fn a_spreadsheet_is_read_as_rows_and_is_external() {
+        let dir = scratch("xlsx");
+        let sheet = r#"<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>oats</t></is></c><c r="B1"><v>3</v></c></row></sheetData></worksheet>"#;
+        let book = crate::office::tests::zip_of(&[
+            (
+                "xl/workbook.xml",
+                br#"<workbook><sheets><sheet name="Pantry" sheetId="1"/></sheets></workbook>"#,
+            ),
+            ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+        ]);
+        // Named as a PDF: the bytes decide, not the name.
+        std::fs::write(dir.join("pantry.pdf"), book).unwrap();
+        std::fs::write(
+            dir.join("other.xlsx"),
+            crate::office::tests::zip_of(&[("a.txt", b"x")]),
+        )
+        .unwrap();
+        let out = tool()
+            .call(json!({"path": "pantry.pdf"}), &ctx(&dir))
+            .await
+            .unwrap();
+        assert!(!out.is_error && out.external, "{}", out.content);
+        assert!(out.content.contains("oats\t3\n"), "{}", out.content);
+        let out = tool()
+            .call(json!({"path": "other.xlsx"}), &ctx(&dir))
+            .await
+            .unwrap();
+        assert!(out.is_error && out.external, "{}", out.content);
         std::fs::remove_dir_all(dir).ok();
     }
 

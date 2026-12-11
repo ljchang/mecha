@@ -1967,6 +1967,19 @@ its measurements are `docs/DOCUMENT-EXTRACTION-DESIGN.md`.
   there the layout stage, OCR, cache, caps and `.from_outside()` are the PDF
   path's (`Source`). Mode `text` and `ocr = false` refuse an image, because
   its only text is a reading.
+- **A spreadsheet or a Word file is read as text, in-process, and bounded
+  there** (`office.rs`; `.xlsx` as tab-separated rows per sheet with dates as
+  ISO, `.docx` as paragraphs). `document_read` sends any file that opens with
+  a zip signature there and never to the `Extractor`: there are no pages and
+  nothing to OCR. It exists because code mode's interpreter has no packages:
+  on 2026-12-11 a run tried `openpyxl`, `pandas` and `zipfile` five times
+  against one sheet and fell back to `shell`. The parse is safe Rust in the
+  harness's own process, so what is bounded is exhaustion: every zip entry is
+  inflated through a `take` (declared sizes are not believed), the XML reader
+  refuses a `<!DOCTYPE` so a file cannot define an entity, and rows, columns
+  and cell text are capped with every cap that bit said in the result. A
+  refusal past the zip signature is `.from_outside()` too, since it may name
+  a part of the archive. `mecha document extract` does not read these.
 - **`[documents]` is global-file only**: `ocr_url` is where page images go
   (loopback enforced) and `confine` is the parser's sandbox.
 - **The cache key is the sha256 of the bytes rendered** — the scratch copy,

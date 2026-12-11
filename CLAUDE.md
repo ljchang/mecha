@@ -268,6 +268,8 @@ trial_env.rs the world a trial home is built from: the environment's harness,
              charter and server stores, with the operator's machine facts —
              never the operator's servers or hooks
 config.rs    layered TOML config
+office.rs    a spreadsheet or Word file as text for `document_read`: a zip of XML read
+             in-process, every inflate bounded, a DOCTYPE refused, each cap said
 onboarding.rs what a new install still needs, and the one command that fixes each;
              never writes down a number the user merely believes
 feature.rs   which optional parts are on: a closed registry, five states, read
