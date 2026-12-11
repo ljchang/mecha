@@ -82,8 +82,9 @@ jobs:
           fi
           echo "macOS jobs: $macos"
           # Whether this run takes the slow jobs: the test matrix, the
-          # sandbox backends, seatbelt and first run, about 70 minutes with the macOS queue. A pull request takes them
-          # once it carries the `ready` label; until then a push costs the
+          # sandbox backends, seatbelt and first run, about 70 minutes with
+          # the macOS queue. A pull request takes them once it carries the
+          # `ready` label; until then a push costs the
           # quick checks only (format, clippy, web, smoke, the small script
           # tests), so a round of review is not a round of the whole suite.
           # On 2026-12-11 three pull requests paid the full run on each of
