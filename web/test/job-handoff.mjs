@@ -34,6 +34,12 @@ const same = (map, pairs) => map.size === pairs.length && pairs.every(([i, text]
 {
   const entries = [user('summarise the thread'), said('Reading.'), user('shorter', { queued: true, delivery: 'delivered' }), said('Done, briefly.')];
   t('a steer is not the request', same(scheduleRequests(entries), [[3, 'summarise the thread']]));
+  t('a request that attached a file offers nothing: it is this chat\'s work', same(scheduleRequests([
+    { kind: 'user', text: 'here are some invoices\n\nAttached file at inbox/a.pdf' },
+    { kind: 'assistant', text: 'read them' },
+    { kind: 'user', text: 'what is on tomorrow?' },
+    { kind: 'assistant', text: 'nothing' },
+  ]), [[3, 'what is on tomorrow?']]));
 }
 // The same steer as a reload reads it: the server marks it `steered`, and
 // the page-local `queued` is gone (review of #940).

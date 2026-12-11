@@ -77,6 +77,11 @@ pub struct ToolOutput {
     /// `false` means "unclaimed", and an unclaimed failed send is an unknown
     /// delivery the owner reconciles by hand. Its one reader is the outbox's
     /// release path, which resolves the attempt as not delivered instead.
+    ///
+    /// The harness also sets it, for a call it stopped itself before the
+    /// server was asked anything: a send with files that is not a reviewed
+    /// release, or whose server cannot take them (`McpTool::call`,
+    /// [`crate::carried`]). That needs no trust: no wire byte is involved.
     pub not_dispatched: bool,
     /// This result closes the run: its next request is the closing one,
     /// with no tools, ending on this line (`agent::Closing`). For a guard
@@ -516,6 +521,14 @@ pub trait Tool: Send + Sync {
         None
     }
 
+    /// The argument that names workspace files this tool sends with its
+    /// call, when it has one ([`crate::carried`]). The loop pins those files
+    /// when the call is staged, and learns only that the tool carries some,
+    /// never which kind of tool it is.
+    fn carried_files_arg(&self) -> Option<&'static str> {
+        None
+    }
+
     /// Whether a server outside the harness provides this tool (an MCP
     /// server's). Asked by a front end deciding what only use can reveal
     /// about a tool (`tool::episodes`: a server's first working call is
@@ -779,6 +792,11 @@ pub struct ToolCtx {
     /// surface where that sentence is true. The core prints what it is
     /// handed and learns nothing about the surface from it.
     pub review_hint: Option<String>,
+    /// The file store of the outbox this call is being released from
+    /// ([`crate::carried::store_dir`]): `Some` only while a reviewed draft
+    /// is released, which is the one time a send may carry files. A run
+    /// never sets it, so no call a model makes directly can attach one.
+    pub outbox_release: Option<PathBuf>,
     /// Filesystem tools refuse paths outside this root.
     pub workspace: PathBuf,
     /// The owner's exceptions to that refusal — standing ones from
@@ -1269,6 +1287,7 @@ impl Default for ToolCtx {
             goal_decision: Arc::default(),
             appraisal_evidence: None,
             review_hint: None,
+            outbox_release: None,
             workspace: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
             grants: crate::grant::Grants::default(),
             conversation: None,

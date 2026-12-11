@@ -1998,6 +1998,19 @@ its measurements are `docs/DOCUMENT-EXTRACTION-DESIGN.md`.
   there the layout stage, OCR, cache, caps and `.from_outside()` are the PDF
   path's (`Source`). Mode `text` and `ocr = false` refuse an image, because
   its only text is a reading.
+- **A spreadsheet or a Word file is read as text, in-process, and bounded
+  there** (`office.rs`; `.xlsx` as tab-separated rows per sheet with dates as
+  ISO, `.docx` as paragraphs). `document_read` sends any file that opens with
+  a zip signature there and never to the `Extractor`: there are no pages and
+  nothing to OCR. It exists because code mode's interpreter has no packages:
+  on 2026-12-11 a run tried `openpyxl`, `pandas` and `zipfile` five times
+  against one sheet and fell back to `shell`. The parse is safe Rust in the
+  harness's own process, so what is bounded is exhaustion: every zip entry is
+  inflated through a `take` (declared sizes are not believed), the XML reader
+  refuses a `<!DOCTYPE` so a file cannot define an entity, and rows, columns
+  and cell text are capped with every cap that bit said in the result. A
+  refusal past the zip signature is `.from_outside()` too, since it may name
+  a part of the archive. `mecha document extract` does not read these.
 - **`[documents]` is global-file only**: `ocr_url` is where page images go
   (loopback enforced) and `confine` is the parser's sandbox.
 - **The cache key is the sha256 of the bytes rendered** — the scratch copy,
@@ -4894,6 +4907,47 @@ sibling on a collision, never an overwrite). The rules that hold it up:
   Its capabilities are `mail_get_thread`'s: private, untrusted, no egress, never
   staged. The bytes never enter the conversation. `document_read`, which marks
   a PDF's text as outside content, is how the model reads one.
+
+**A send or a reply may carry files from the chat's folder, and only through
+the owner's review** (`mecha-core/src/carried.rs`; the owner's ruling of
+2026-12-11, which the forward rule below predates and does not share).
+`mail_send` and `mail_reply` take `attachments`, a list of paths. Sending a
+private file the model chose to an address the model chose is what an
+injection wants, so the review is made structural rather than expected:
+
+- **Pinned at staging, by the harness** (`carried::pin`, called where the
+  loop stages a routed call). Each path goes through the run's jail, the
+  file is read once, hashed, and copied into the outbox's own store
+  (`<outbox>/files/<sha256>`). The staged arguments then hold
+  `{path, name, size, sha256, mime_type}`, which is what the reviewer is
+  shown. The chat's folder is not read again: a release runs later, in
+  another process, under the server's fixed root rather than the chat's.
+- **Bytes leave only on a release** (`carried::attach`, at the top of
+  `McpTool::call`). `ToolCtx::outbox_release` is set by `Surface::release`
+  and by nothing else. A send that is not routed through the outbox, or
+  that runs from a program or a job, has no store, and a call with files is
+  refused before the server is asked anything (`not_dispatched`).
+- **A kept copy lasts as long as a draft needs it.** `carried::settled`
+  removes it when its draft is sent or rejected (`OutboxStore::resolve`),
+  and `carried::forget` when its conversation is deleted. `settled` keeps a
+  file a draft still pending pins; `forget` keeps one any remaining draft
+  mentions, whatever its state.
+- **The owner's own files take the same road** (`carried::pin_owned`, from
+  `mecha mail compose --attach` and the web compose form), without a jail:
+  the owner named them. No tool call reaches that function.
+- **A model cannot write a pin.** `pin` takes path strings and refuses
+  anything else, so an entry shaped like a pin stages nothing.
+- **The server never opens a path** (`forward::out_files`). It takes
+  `{name, mime_type, data}` and refuses an entry without bytes, so no other
+  client can make it read the machine.
+- **Which tools carry files is mecha's table's word**
+  (`effect::carries_files`), like `Workspace`: a third-party server cannot
+  have the harness read a file for it.
+- On Outlook a send with files is a draft (`send_with_files`): the files
+  are put on it, its file list is read back and compared by name with the
+  reviewed set, and only then is it sent; any failure deletes the draft.
+  The upload-session path for a file over 3 MB is tested against a fake
+  only. On Gmail it is one `multipart/mixed` message through `send_raw`.
 
 **A forward carries what the mail already held, and nothing else**
 (`mail_forward`, `mecha-mail/src/forward.rs`). It is a send like `mail_send`:

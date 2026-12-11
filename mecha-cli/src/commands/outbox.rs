@@ -1222,7 +1222,14 @@ impl Surface {
         // Durable before dispatch. A crash, timeout or lost acknowledgement
         // must leave uncertainty, never a pending draft that retries blindly.
         store.begin_delivery(&item.id)?;
-        let output = match tool.call(item.args.clone(), &self.ctx).await {
+        // The one place a send may carry files: this call is the release of
+        // a draft the owner reviewed, so it is handed the store the draft's
+        // files were pinned into (`mecha_core::carried`).
+        let ctx = mecha_core::tool::ToolCtx {
+            outbox_release: Some(mecha_core::carried::store_dir(store.root())),
+            ..self.ctx.clone()
+        };
+        let output = match tool.call(item.args.clone(), &ctx).await {
             Ok(out) => out,
             Err(e) => {
                 let msg = format!("{e:#}");
@@ -2246,6 +2253,77 @@ mod tests {
                 assert!(after.ensure_delivery_ready().is_err());
             }
         }
+    }
+
+    /// The permitting half of a send with files: `release` is the one caller
+    /// that hands a tool the outbox's file store, and with it a reviewed
+    /// draft's pinned bytes reach the call. Without the wiring every send
+    /// with files is refused, silently safe and silently broken
+    /// (review of #992).
+    #[tokio::test]
+    async fn a_release_hands_the_reviewed_files_bytes_to_the_send() {
+        struct Carrying(std::sync::Mutex<Option<serde_json::Value>>);
+        #[async_trait::async_trait]
+        impl mecha_core::tool::Tool for Carrying {
+            fn name(&self) -> &str {
+                "mail__mail_send"
+            }
+            fn description(&self) -> &str {
+                "carries"
+            }
+            fn input_schema(&self) -> serde_json::Value {
+                json!({"type": "object"})
+            }
+            async fn call(
+                &self,
+                mut input: serde_json::Value,
+                ctx: &mecha_core::tool::ToolCtx,
+            ) -> anyhow::Result<mecha_core::tool::ToolOutput> {
+                // What `McpTool::call` does first for a carrying tool.
+                mecha_core::carried::attach(
+                    &mut input,
+                    mecha_core::carried::ARG,
+                    ctx.outbox_release.as_deref(),
+                )
+                .map_err(|why| anyhow::anyhow!(why))?;
+                *self.0.lock().unwrap() = Some(input);
+                Ok(mecha_core::tool::ToolOutput::ok("sent"))
+            }
+        }
+
+        let store = temp_store();
+        let file = store.root().join("receipt.txt");
+        std::fs::write(&file, b"paid").unwrap();
+        let mut args = json!({"to": "ines@example.edu"});
+        mecha_core::carried::pin_owned(
+            &mut args,
+            mecha_core::carried::ARG,
+            &[(file, None)],
+            store.root(),
+        )
+        .unwrap();
+        let staged = store
+            .stage(
+                "mail__mail_send",
+                OutboxKind::Message,
+                args,
+                Default::default(),
+                mecha_core::outbox::Provenance::default(),
+            )
+            .unwrap();
+        let tool = std::sync::Arc::new(Carrying(Default::default()));
+        let mut surface = empty_surface();
+        surface.tools.registry.insert(tool.clone());
+        // A run's own context never carries the store: only `release` adds it.
+        assert!(surface.ctx.outbox_release.is_none());
+        let _lock = store.lock().unwrap();
+        surface
+            .release(&store, &staged, Actor::Owner)
+            .await
+            .unwrap();
+        let sent = tool.0.lock().unwrap().clone().expect("the send ran");
+        assert_eq!(sent["attachments"][0]["name"], "receipt.txt");
+        assert_eq!(sent["attachments"][0]["data"], "cGFpZA==");
     }
 
     /// A release that dies before the tool executes must still say so on the

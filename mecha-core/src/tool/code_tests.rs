@@ -1492,6 +1492,69 @@ async fn a_method_taken_as_a_value_is_named() {
     assert!(!d.content.contains("method as a value"), "{}", d.content);
 }
 
+/// A failed import says that nothing can be installed and where a file's
+/// contents come from instead: a run asked for `openpyxl`, `pandas` and
+/// `zipfile` in turn before it stopped (2026-12-11). The exception stays
+/// monty's own, so a program that catches it is not told anything.
+#[test]
+fn a_failed_import_says_nothing_can_be_installed() {
+    let raised = "Traceback (most recent call last):\n  File \"<python-input-0>\", line 1, in <module>\n    import openpyxl\nModuleNotFoundError: No module named 'openpyxl'";
+    let out = with_import_hint(raised.to_string(), true, &["fs_read", "document_read"]);
+    assert!(out.starts_with(raised), "{out}");
+    assert!(
+        out.contains("not CPython") && out.contains("`openpyxl`"),
+        "{out}"
+    );
+    assert!(out.contains("document_read(path=...)"), "{out}");
+    // A program without `document_read` is not pointed at it.
+    let out = with_import_hint(raised.to_string(), true, &["fs_read"]);
+    assert!(
+        out.contains("not CPython") && !out.contains("document_read"),
+        "{out}"
+    );
+    // Another error, and output that merely prints the words, get no hint.
+    let other = "NameError: name 'x' is not defined";
+    assert_eq!(
+        with_import_hint(other.to_string(), true, &["fs_read"]),
+        other
+    );
+    let printed = "ModuleNotFoundError: No module named 'x'";
+    assert_eq!(
+        with_import_hint(printed.to_string(), false, &["fs_read"]),
+        printed
+    );
+}
+
+/// And through the real interpreter: the hint follows monty's own error,
+/// and a caught import is an ordinary result.
+#[cfg(feature = "monty")]
+#[tokio::test]
+async fn a_failed_import_is_explained_through_the_interpreter() {
+    let Some(interp) = monty().await else {
+        return;
+    };
+    let doc: Arc<dyn Tool> = Arc::new(Fake::read("document_read", "abc"));
+    let agent = with_code(vec![doc], interp);
+    let (d, _) = run(&agent, "import openpyxl\nprint(1)").await;
+    assert!(d.is_error, "{}", d.content);
+    assert!(d.content.contains("not CPython"), "{}", d.content);
+    assert!(
+        d.content.contains("document_read(path=...)"),
+        "{}",
+        d.content
+    );
+    let (d, _) = run(
+        &agent,
+        "try:\n    import openpyxl\nexcept ImportError:\n    print('none')",
+    )
+    .await;
+    assert!(
+        !d.is_error && !d.content.contains("not CPython"),
+        "{}",
+        d.content
+    );
+}
+
 /// A variable that takes a function's name, as `size = size(h)` did in M2,
 /// makes the next call fail with monty's "'int' object is not callable",
 /// which says nothing about why: the result names the function and the

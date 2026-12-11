@@ -903,6 +903,7 @@ impl CodeTool {
         let mut names: Vec<&str> = HOST_FUNCTIONS.to_vec();
         names.extend(state.reach.iter().map(String::as_str));
         let (content, is_error) = render(finished, host.result_cap, &shadowed(source, &names));
+        let content = with_import_hint(content, is_error, &names);
         ToolOutput {
             content,
             is_error,
@@ -2329,6 +2330,36 @@ fn render(f: Finished, cap: usize, shadowed: &[&str]) -> (String, bool) {
         );
     }
     (out, is_error)
+}
+
+/// A failed import, explained. Monty's `ModuleNotFoundError` is true and
+/// reads like a missing package, so a model tries the next library: on
+/// 2026-12-11 one run asked for `openpyxl`, `pandas` and `zipfile` (three
+/// times) before it stopped. The exception itself is left as it is, so
+/// `except ImportError:` still catches it; the hint rides after the result.
+/// It names `document_read` only for a program that has it.
+fn with_import_hint(mut content: String, is_error: bool, names: &[&str]) -> String {
+    let missing = is_error
+        .then(|| content.lines().last())
+        .flatten()
+        .and_then(|l| l.strip_prefix("ModuleNotFoundError: No module named "))
+        .map(|m| m.trim_matches(['\'', '"']).to_string());
+    let Some(module) = missing else {
+        return content;
+    };
+    let files = if names.contains(&"document_read") {
+        " To read a spreadsheet (.xlsx), a Word file, a PDF or a picture of text, call \
+         `document_read(path=...)`: a spreadsheet comes back as tab-separated rows."
+    } else {
+        ""
+    };
+    content.push_str(&format!(
+        "\n[this interpreter is not CPython: it has a small fixed set of modules, nothing can be \
+         installed into it, and `{module}` is not one of them, so importing it again, or a \
+         library like it, fails the same way. Work with the functions this program was given \
+         and plain Python.{files}]"
+    ));
+    content
 }
 
 /// The method an `AttributeError` says a built-in value lacks, when the

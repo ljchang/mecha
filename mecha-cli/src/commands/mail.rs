@@ -139,6 +139,14 @@ pub enum Cmd {
         account: Option<String>,
         #[arg(long)]
         cc: Option<String>,
+        /// A file to send with it; repeat for more. Copied into the outbox
+        /// now, so what you review is what leaves.
+        #[arg(long = "attach", value_name = "PATH")]
+        attach: Vec<std::path::PathBuf>,
+        /// A file the web form uploaded: attached like `--attach`, and
+        /// shown in review by its name, since its path is a scratch one.
+        #[arg(long = "attach-upload", value_name = "PATH", hide = true)]
+        attach_upload: Vec<std::path::PathBuf>,
     },
     /// Propose a subject and body for a new email from the owner's
     /// instruction, for the compose window to fill in. Reads
@@ -434,7 +442,41 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
             body,
             account,
             cc,
-        } => compose(&to, &subject, &body, account.as_deref(), cc.as_deref()),
+            attach,
+            attach_upload,
+        } => {
+            let name =
+                |p: &std::path::PathBuf| p.file_name().map(|n| n.to_string_lossy().into_owned());
+            // The shorter label is earned, not asserted: only a file under
+            // the temp directory, where the web form's uploads are written,
+            // may be shown by its name alone. Anything else must say where
+            // it came from, so it goes through `--attach`.
+            // Asked of the resolved path: `..` or a link under the temp
+            // directory would otherwise walk out of it (review of #993). A
+            // path that does not resolve is not under it.
+            if let Some(p) = attach_upload.iter().find(|p| !under_scratch(p)) {
+                bail!(
+                    "`--attach-upload` is for the web form's uploads; attach {} with `--attach`",
+                    p.display()
+                );
+            }
+            let files: Vec<(std::path::PathBuf, Option<String>)> = attach
+                .into_iter()
+                .map(|p| (p, None))
+                .chain(attach_upload.into_iter().map(|p| {
+                    let shown = name(&p);
+                    (p, shown)
+                }))
+                .collect();
+            compose(
+                &to,
+                &subject,
+                &body,
+                account.as_deref(),
+                cc.as_deref(),
+                &files,
+            )
+        }
         Cmd::Write => write(global).await,
         Cmd::Classify {
             account,
@@ -927,6 +969,16 @@ fn split_json_note(content: &str) -> (Option<String>, Option<String>) {
 /// Gmail's raw path writes `To:` verbatim, so `"a@x.org, "` — what picking a
 /// suggestion leaves, or a stray comma typed by hand — would ship as a header
 /// RFC 5322 does not allow (found in review of #931).
+/// Whether `path` really is under the temp directory, where the web form's
+/// uploads are written: asked of the resolved path, and a path that does
+/// not resolve is not under it.
+fn under_scratch(path: &std::path::Path) -> bool {
+    let scratch = std::env::temp_dir();
+    let scratch = scratch.canonicalize().unwrap_or(scratch);
+    path.canonicalize()
+        .is_ok_and(|real| real.starts_with(&scratch))
+}
+
 fn address_list(raw: &str) -> String {
     raw.split(',')
         .map(str::trim)
@@ -941,6 +993,7 @@ fn compose(
     body: &str,
     account: Option<&str>,
     cc: Option<&str>,
+    attach: &[(std::path::PathBuf, Option<String>)],
 ) -> Result<()> {
     let to = address_list(to);
     if to.is_empty() {
@@ -975,6 +1028,10 @@ fn compose(
         None => mecha_core::outbox::OutboxStore::default_root()?,
     };
     let store = mecha_core::outbox::OutboxStore::open(root)?;
+    // The owner's own files, pinned as a chat's are (`carried`): copied and
+    // hashed now, attached when the draft is released.
+    mecha_core::carried::pin_owned(&mut args, mecha_core::carried::ARG, attach, store.root())
+        .map_err(|why| anyhow::anyhow!(why))?;
     // The owner's own words: a clean taint, honestly — nothing untrusted
     // was in front of whoever typed this.
     let item = store.stage(
@@ -3334,6 +3391,36 @@ mod address_list_tests {
         assert_eq!(address_list("nadia@example.edu, "), "nadia@example.edu");
         assert_eq!(address_list(" a@x.org ,, b@y.org , "), "a@x.org, b@y.org");
         assert_eq!(address_list(" , "), "");
+    }
+}
+
+#[cfg(all(test, unix))]
+mod upload_path_tests {
+    use super::under_scratch;
+
+    /// The upload label is only for a file that really is in the temp
+    /// directory: a `..` out of it, a link out of it, and a path that does
+    /// not exist are all refused.
+    #[test]
+    fn only_a_file_really_under_the_temp_directory_is_an_upload() {
+        let dir = std::env::temp_dir().join(format!("mecha-upload-check-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("up.txt"), b"x").unwrap();
+        // Somewhere that is not the temp directory: this crate's manifest.
+        let outside = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        assert!(
+            !outside.starts_with(std::env::temp_dir()),
+            "the negative would be vacuous"
+        );
+        std::os::unix::fs::symlink(&outside, dir.join("link.toml")).unwrap();
+        assert!(under_scratch(&dir.join("up.txt")));
+        assert!(!under_scratch(&outside));
+        assert!(!under_scratch(&dir.join("link.toml")));
+        let walked = format!("{}/../..{}", dir.display(), outside.display());
+        assert!(!under_scratch(std::path::Path::new(&walked)));
+        assert!(!under_scratch(&dir.join("missing.txt")));
+        std::fs::remove_dir_all(dir).ok();
     }
 }
 

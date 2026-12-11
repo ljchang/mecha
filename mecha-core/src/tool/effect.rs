@@ -263,6 +263,16 @@ impl FirstParty {
     }
 }
 
+/// Whether a first-party tool sends workspace files with its call: the
+/// table's own word, like `Workspace` above, so no third-party server can
+/// have the harness read a file for it ([`crate::carried`]).
+pub fn carries_files(server: FirstParty, tool: &str) -> bool {
+    matches!(
+        (server, tool),
+        (FirstParty::Mail, "mail_send" | "mail_reply")
+    )
+}
+
 /// mecha's own table for its first-party servers, by the server's own
 /// (unprefixed) tool name. `None` for a name not listed: a tool a newer
 /// server added is undeclared until it is listed here, the same as a
@@ -581,6 +591,19 @@ mod tests {
         }
         for write in ["calendar_hold", "mail_triage", "mail_send", "mail_forward"] {
             assert_eq!(mail(write), Some(Effect::Irreversible), "{write}");
+        }
+        // Files leave with a send or a reply, and with nothing else: a
+        // forward carries the mail's own, and no other server's tool may
+        // have the harness read a file for it.
+        for (server, tool, carries) in [
+            (FirstParty::Mail, "mail_send", true),
+            (FirstParty::Mail, "mail_reply", true),
+            (FirstParty::Mail, "mail_forward", false),
+            (FirstParty::Mail, "mail_triage", false),
+            (FirstParty::Docs, "mail_send", false),
+            (FirstParty::Graph, "mail_reply", false),
+        ] {
+            assert_eq!(carries_files(server, tool), carries, "{tool}");
         }
         // The harness saves its file into the run's workspace; nothing else
         // a mail server offers is declared that.

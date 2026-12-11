@@ -239,6 +239,9 @@ impl Tool for FsRead {
                          this conversation you can already see it; if image_view is among your \
                          tools, it can show you the picture; otherwise say so rather than \
                          describing it."
+                    } else if crate::office::has_office_extension(&path) {
+                        " If document_read is among your tools, it reads spreadsheets and Word \
+                         files as text."
                     } else {
                         ""
                     };

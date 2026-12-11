@@ -1161,7 +1161,9 @@ fn api() -> gate::Owned {
         .at(
             "/api/mail/compose",
             Owner::Of(Feature::Mail),
-            axum::routing::post(mail::compose),
+            // Past axum's 2 MB default: the form may carry files.
+            axum::routing::post(mail::compose)
+                .layer(axum::extract::DefaultBodyLimit::max(mail::MAX_COMPOSE_BODY)),
         )
         .at(
             "/api/mail/write",

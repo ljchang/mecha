@@ -5,7 +5,7 @@
   import {
     kindOf, KINDS, editsAsEvent, eventFields, eventArgs, inclusiveEnd, whenLabel, eventZone,
     attendeesOf, MAIL_HEADERS, ago, localZone, EVENT_CARD_KEYS, unreadableAccounts, unreadableNote,
-    threadOf, ROUTING_KEYS, toolSuffix, forwardedFiles, forwardSubject, forwardedMessage, threadMessages, answeredMessage, msgWhen,
+    threadOf, ROUTING_KEYS, toolSuffix, forwardedFiles, carriedFiles, forwardSubject, forwardedMessage, threadMessages, answeredMessage, msgWhen,
     rowSummary, docEdit, DOC_EDIT_KEYS, REJECT_REASONS, tooSoon,
     replySubject, liveThread, sinceDrafted, readOf, shouldReread,
     demotionLine, withNotes, editedLabel,
@@ -135,6 +135,7 @@
   // A forward's files, shown as their own card rather than as JSON in the
   // arguments grid; null for every other draft.
   const forwarded = $derived(detail ? forwardedFiles(detail.tool, detail.args) : null);
+  const carried = $derived(detail ? carriedFiles(detail.tool, detail.args) : null);
   const title = $derived(
     !detail
       ? ''
@@ -155,7 +156,7 @@
       : (detail?.other ?? [])
           .filter(shown)
           .filter(([k]) => !(doc && DOC_EDIT_KEYS.includes(k)))
-          .filter(([k]) => !(forwarded && k === 'attachments')),
+          .filter(([k]) => !((forwarded || carried) && k === 'attachments')),
   );
 
   async function loadList() {
@@ -1024,6 +1025,15 @@
             <div class="card pad col">
               <div class="kicker">{forwarded.length ? 'forwarded with these files from the message, each checked by name when it is sent' : 'forwarded without its files'}</div>
               {#each forwarded as f}<div class="hrow"><span class="hkey">[{f.number}]</span><span class="hval">{f.name}</span></div>{/each}
+            </div>
+          {/if}
+          {#if carried}
+            <!-- Files from the chat's folder: copied and hashed when the
+                 draft was staged, so these are the bytes that leave, whatever
+                 the folder holds now. -->
+            <div class="card pad col">
+              <div class="kicker">{carried.length === 1 ? 'sent with this file, as it was when the draft was written' : `sent with these ${carried.length} files, as they were when the draft was written`}</div>
+              {#each carried as f}<div class="hrow"><span class="hkey">{f.size}</span><span class="hval">{f.name}{#if f.path && f.path !== f.name}<span class="muted"> · from {f.path}</span>{/if}</span></div>{/each}
             </div>
           {/if}
           {#if restHeaders.length}

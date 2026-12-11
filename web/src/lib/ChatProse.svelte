@@ -155,9 +155,9 @@
       <!-- The request this reply answered, made into a job: it opens the
            New job form with the owner's own words in it, and creates
            nothing (job-handoff.js). -->
-      <button type="button" class="ract" aria-label="Run this request on a schedule" title="make a job from what you asked — you edit it before anything is saved" onclick={onschedule}>
+      <button type="button" class="ract" aria-label="Repeat… — run this request on a schedule" title="run what you asked again on a schedule — opens a form, and nothing is saved until you save it" onclick={onschedule}>
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></svg>
-        Schedule
+        Repeat…
       </button>
     {/if}
     {#if copied === 'failed'}<span class="copyfail">this browser would not copy — select the text and copy it by hand</span>{/if}

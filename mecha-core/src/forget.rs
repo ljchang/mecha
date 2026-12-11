@@ -573,9 +573,19 @@ pub fn forget(roots: &Roots, id: &str, graph: &dyn GraphRedactor) -> Result<Repo
         // order, so a failure between can leave an opaque item id behind but
         // never a draft whose "already mined" mark is gone, which tonight's
         // reflect would mine into a new lesson.
+        // The files those drafts carry are named by hash, which no search
+        // for the session's id can find: read off the drafts before they go,
+        // removed after, and only where no draft that stays still pins one.
+        let carried = carried_by(&roots.outbox, |v| field_is(v, "session_id", id));
         let removed = remove_items(&roots.outbox, |v| field_is(v, "session_id", id));
         let ok = removed.is_ok();
         report.attempt("outbox", removed.map(|v| v.len()));
+        if ok {
+            report.attempt(
+                "outbox files",
+                carried.and_then(|hashes| crate::carried::forget(&roots.outbox, &hashes)),
+            );
+        }
         if ok {
             report.attempt(
                 "mined-drafts ledger",
@@ -1409,6 +1419,26 @@ fn matching_items(dir: &Path, pick: impl Fn(&Value) -> bool) -> Result<Vec<Strin
             if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
                 out.push(stem.to_string());
             }
+        }
+    }
+    Ok(out)
+}
+
+/// The hashes of the files the picked outbox items carry
+/// ([`crate::carried`]). An item that does not parse carries none we can
+/// name; [`crate::carried::forget`] keeps any file an item still mentions.
+fn carried_by(dir: &Path, pick: impl Fn(&Value) -> bool) -> Result<Vec<String>> {
+    if !dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    for path in json_files(dir)? {
+        let item = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            .filter(|v| pick(v));
+        if let Some(item) = item {
+            out.extend(crate::carried::pins_of(&item["args"]));
         }
     }
     Ok(out)

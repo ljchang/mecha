@@ -1,9 +1,11 @@
 <script>
+  import { pickRefusal, read as readFile, forRequest } from './compose-files.js';
+  import { sizeLabel } from './outbox-view.js';
   import { onDestroy, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { apiFetch as fetch } from './api.js';
   import { parseThread } from './mail-thread.js';
-  import { LANES, laneOf, sortRows, acceptVerb, keyOf, senderOf, sweepGroups, ageOf, tickedGroups, batchKeyVerb } from './mail-desk.js';
+  import { LANES, laneOf, sortRows, acceptVerb, keyOf, senderOf, sweepGroups, ageOf, tickedGroups, batchKeyVerb, askIsEmpty, askRefusal, askKey } from './mail-desk.js';
   import { MailQueue, HOLD_MS, VERB_PAST, VERB_LABEL, UNSEEN } from './mail-queue.svelte.js';
   import MailBody from './MailBody.svelte';
   import RecipientInput from './RecipientInput.svelte';
@@ -221,8 +223,11 @@
   function submitAsk() {
     const a = asking;
     if (!a) return;
-    if (a.wantTo && !askTo.trim()) return;
-    if (a.required && !askText.trim()) return;
+    const why = askRefusal(a, askText, askTo);
+    if (why) {
+      say(why);
+      return;
+    }
     const extra = {};
     if (askText.trim()) extra.text = askText.trim();
     if (a.wantTo) extra.to = addressList(askTo);
@@ -268,6 +273,11 @@
       anchor = i;
     }
     cursor = i;
+    // An empty reply/park bar gives way to any click on a thread, its own
+    // included: nothing was typed, so nothing is lost. Left open it swallowed every triage key
+    // while showing a different thread's name (owner, 2026-12-11). One with
+    // words in it stays, pinned to its own thread.
+    if (asking && askIsEmpty(askText, askTo)) asking = null;
   }
 
   function toggleRow(e, i) {
@@ -324,19 +334,36 @@
     }
   }
 
+  let cFiles = $state([]);
+  let cFileNote = $state('');
+  let cFilePicker = $state(null);
+  async function pickFiles(e) {
+    const picked = [...(e.target.files ?? [])];
+    e.target.value = '';
+    cFileNote = pickRefusal(cFiles, picked) ?? '';
+    if (cFileNote) return;
+    try {
+      cFiles = [...cFiles, ...(await Promise.all(picked.map(readFile)))];
+    } catch (err) {
+      cFileNote = `Could not read it: ${String(err?.message ?? err)}`;
+    }
+  }
+
   async function stageCompose() {
     if (!cTo.trim() || !cSubject.trim() || !cBody.trim()) return;
     try {
       const res = await fetch('/api/mail/compose', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ to: addressList(cTo), subject: cSubject.trim(), body: cBody, account: null }),
+        body: JSON.stringify({ to: addressList(cTo), subject: cSubject.trim(), body: cBody, account: null, files: forRequest(cFiles) }),
       });
       const text = await res.text();
       if (!res.ok) throw new Error(text.trim());
       composing = false;
       cTo = cSubject = cBody = cPrompt = writeNote = '';
       cNames = new Map();
+      cFiles = [];
+      cFileNote = '';
       say('Staged — review it in the Outbox before it sends');
     } catch (e) {
       q.error = String(e?.message ?? e);
@@ -429,6 +456,12 @@
   function onKey(e) {
     const t = e.target;
     const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
+    // **An empty bar that lost focus gives way before any key is read**
+    // (`askKey`, mail-desk.js), as it does to a click on another thread. Here
+    // and not beside the other bar keys below: ⌘A and the batch keys (⇧E,
+    // ⌘E, …) are decided first and stand down while a bar is open, so an
+    // empty one released any later still swallowed them (review of #989).
+    if (asking && !typing && askKey(e.key, askIsEmpty(askText, askTo)) === 'release') asking = null;
     // ⌘A / Ctrl-A selects the lane rather than the page's text — the one
     // modified key the desk takes, and only outside a text field.
     if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.key ?? '').toLowerCase() === 'a' && !typing && mode === 'list' && !composing && !asking && !help) {
@@ -480,13 +513,14 @@
     // The reply/park bar is open but lost focus (a click in the reader):
     // keys must not act on the thread underneath it.
     if (asking) {
-      if (e.key === 'Escape') {
-        asking = null;
-        e.preventDefault();
-      } else if (e.key === 'Enter') {
-        askEl?.focus();
-        e.preventDefault();
-      }
+      // Esc or Enter, or a bar holding words (an empty one was released
+      // above): the key is the bar's, never the thread's underneath, and a
+      // printable one says how to leave rather than vanishing.
+      const what = askKey(e.key, askIsEmpty(askText, askTo));
+      if (what === 'cancel') asking = null;
+      else if (what === 'focus') askEl?.focus();
+      else if (what === 'refuse') say('Finish the bar first — Enter returns to it, Esc cancels it');
+      if (what !== 'ignore') e.preventDefault();
       return;
     }
     if (help) {
@@ -922,6 +956,14 @@
       {#if writeNote}<p class="writenote">{writeNote}</p>{/if}
       <label>Subject<input bind:value={cSubject} disabled={writing} /></label>
       <label>Body<textarea bind:value={cBody} rows="10" disabled={writing}></textarea></label>
+      <div class="cfiles">
+        <button class="ghost filepick" type="button" onclick={() => cFilePicker?.click()}>Attach files</button>
+        <input type="file" multiple hidden bind:this={cFilePicker} onchange={pickFiles} />
+        {#each cFiles as f, i}
+          <span class="cfile">{f.name} · {sizeLabel(f.size)}<button type="button" aria-label={`Remove ${f.name}`} onclick={() => (cFiles = cFiles.filter((_, j) => j !== i))}>×</button></span>
+        {/each}
+      </div>
+      {#if cFileNote}<p class="writenote">{cFileNote}</p>{/if}
       <div class="composebar">
         <span class="grow">Staged in the outbox for review — nothing sends from here.</span>
         <button class="ghost" type="button" onclick={() => (composing = false)}>Cancel</button>
@@ -1094,5 +1136,9 @@
   .writerow { display: flex; gap: 8px; }
   .writerow input { flex: 1; min-width: 0; border-style: dashed; }
   .writenote { margin: -8px 0 0; font-size: 12px; color: var(--text-muted); }
+  .cfiles { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
+  .filepick { cursor: pointer; }
+  .cfile { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border: 1px solid var(--border); border-radius: 6px; color: var(--text-muted); }
+  .cfile button { border: 0; background: none; color: inherit; cursor: pointer; padding: 0 2px; font-size: 14px; line-height: 1; }
   .composebar { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--text-muted); }
 </style>

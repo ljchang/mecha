@@ -250,6 +250,8 @@ backlog.rs   what waits on the owner across six stores; one walk, three readers
 doctor.rs    every store's distress, read in one pass — no network, no model
 driven.rs    another agent's runs on real work: what the mark forces, refuses and
              records, and the home-side marker naming each task clone
+carried.rs   files a staged send carries: pinned by hash when the draft is staged, their
+             bytes attached only when the owner releases it — never by a direct call
 candidate.rs a proposed harness change, its falsifiable prediction, and the gate
 sample.rs    seeded uniform draws: the holdout that prioritised replay cannot bias
 diagnose.rs  the one place a model authors a change: counters in, a typed candidate out
@@ -268,6 +270,8 @@ trial_env.rs the world a trial home is built from: the environment's harness,
              charter and server stores, with the operator's machine facts —
              never the operator's servers or hooks
 config.rs    layered TOML config
+office.rs    a spreadsheet or Word file as text for `document_read`: a zip of XML read
+             in-process, every inflate bounded, a DOCTYPE refused, each cap said
 onboarding.rs what a new install still needs, and the one command that fixes each;
              never writes down a number the user merely believes
 feature.rs   which optional parts are on: a closed registry, five states, read
