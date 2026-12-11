@@ -62,8 +62,10 @@ different models live in different spaces, so an old vector compared with a
 new query gives a number that means nothing. Document search and persona
 file search drop their stored vectors when the vector length changes, and
 embed passages again as files are next read. Recall of earlier sessions
-keeps its own index and drops it the same way, but re-embeds all of it at
-once: the first recall after a switch waits for every passage. In each, the
+keeps its own index and drops it the same way, but re-embeds all of it in
+one pass, which the first recall after a switch starts. In the web chat that
+pass runs in the background and no turn waits for it, so recall finds
+nothing by meaning until it finishes; `mecha run` waits for it. In each, the
 length is the only sign of which model made a vector. Persona file search
 also records mecha's query instruction, but that changes only with mecha's
 code, never with the model served, so two models of the same length would
