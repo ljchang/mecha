@@ -1201,6 +1201,10 @@ struct ComfyUi {
     /// The server has been seen able to segment ([`ComfyUi::segments`]).
     /// Only a yes is kept: an install that adds SAM is seen on the next ask.
     segments: std::sync::atomic::AtomicBool,
+    /// Where each answer to that ask is written for `mecha doctor`
+    /// ([`segment_record`]). Unset (tests, a caller with no home), nothing
+    /// is written.
+    segment_record: std::sync::OnceLock<std::path::PathBuf>,
 }
 
 /// What the server holds of one job, as far as this call knows: the files it
@@ -1249,9 +1253,9 @@ fn read_held(path: &std::path::Path) -> std::collections::BTreeMap<String, Strin
 }
 
 /// Written whole beside itself and renamed over, so a reader never sees half.
-fn write_held(
+fn write_held<T: Serialize>(
     path: &std::path::Path,
-    held: &std::collections::BTreeMap<String, String>,
+    held: &std::collections::BTreeMap<String, T>,
 ) -> Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -1267,6 +1271,49 @@ fn write_held(
     std::fs::write(&tmp, serde_json::to_vec(held)?)?;
     std::fs::rename(&tmp, path)?;
     Ok(())
+}
+
+/// What an image server answered when it was last asked whether it can
+/// segment, kept for `mecha doctor`: a server that cannot counts no
+/// picture's people and makes no mask from words, and each picture drawn
+/// without them says nothing of it. Found 2026-12-12: the model paths
+/// written for a ComfyUI upgrade listed no checkpoints folder, and for four
+/// weeks no picture on that machine was counted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Segmenting {
+    pub can: bool,
+    /// Why not, as [`ComfyUi::can_segment`] said it. Empty for a server
+    /// that can.
+    #[serde(default)]
+    pub why: String,
+    /// When this answer was first given: the record is rewritten only when
+    /// the answer changes.
+    #[serde(default)]
+    pub since: String,
+}
+
+/// Where the answers are kept, one per server, beside the held-model record.
+pub fn segment_record(home: &std::path::Path) -> std::path::PathBuf {
+    home.join("image").join("segmentation.json")
+}
+
+/// The record at `path`, by server address: empty when there is none, and
+/// an error when it is there and does not read, which is a finding and
+/// never "every server can".
+pub fn read_segmenting(
+    path: &std::path::Path,
+) -> std::result::Result<std::collections::BTreeMap<String, Segmenting>, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => serde_json::from_str(&text).map_err(|e| format!("it does not parse: {e}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Default::default()),
+        Err(e) => Err(format!("it did not read: {e}")),
+    }
+}
+
+/// The address a server's answers are recorded under: the one `cfg` names,
+/// as the tool's own client spells it.
+pub fn server_key(cfg: &ImageConfig) -> Result<String> {
+    Ok(ComfyUi::for_config(cfg)?.wire.base().to_string())
 }
 
 /// How long a job waits after asking the server to unload, so the unload
@@ -1355,6 +1402,7 @@ impl ComfyUi {
             wire: crate::comfy::Client::new(loopback_url(&cfg.url)?, "the image server")?,
             model_record: std::sync::OnceLock::new(),
             segments: std::sync::atomic::AtomicBool::new(false),
+            segment_record: std::sync::OnceLock::new(),
         })
     }
 
@@ -1520,9 +1568,53 @@ impl ComfyUi {
         match self.can_segment().await {
             Ok(()) => {
                 self.segments.store(true, Ordering::SeqCst);
+                self.segment_said(true, "");
                 true
             }
-            Err(why) => why == SEGMENT_UNASKED,
+            // No answer is not recorded as one: the record keeps what the
+            // server last said.
+            Err(why) if why == SEGMENT_UNASKED => true,
+            Err(why) => {
+                self.segment_said(false, &why);
+                false
+            }
+        }
+    }
+
+    /// Keep the server's answer for `mecha doctor`, when it is not the one
+    /// already on file: `since` is when an answer was first given, and a
+    /// server asked before every picture does not rewrite the file each
+    /// time. A record that cannot be read is written over, the answer in
+    /// hand being newer than whatever it held; one that cannot be written
+    /// costs the finding, never the picture.
+    fn segment_said(&self, can: bool, why: &str) {
+        let Some(path) = self.segment_record.get() else {
+            return;
+        };
+        let server = self.wire.base().to_string();
+        let mut all = read_segmenting(path).unwrap_or_default();
+        if all
+            .get(&server)
+            .is_some_and(|s| s.can == can && s.why == why)
+        {
+            return;
+        }
+        if !can {
+            tracing::warn!(
+                "image_generate: {server} cannot segment, so no picture is counted and no \
+                 mask is made from words: {why}"
+            );
+        }
+        all.insert(
+            server,
+            Segmenting {
+                can,
+                why: why.to_string(),
+                since: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            },
+        );
+        if let Err(e) = write_held(path, &all) {
+            tracing::warn!("image_generate: the segmentation record: {e:#}");
         }
     }
 
@@ -3471,6 +3563,13 @@ impl ImageGenerate {
     /// draws, through the file at `path` (`ComfyUi::model_record`).
     pub fn with_model_record(self, path: std::path::PathBuf) -> Self {
         let _ = self.backend.model_record.set(path);
+        self
+    }
+
+    /// Keep what the server answers about segmenting in the file at `path`
+    /// ([`segment_record`]), where `mecha doctor` reads it.
+    pub fn with_segment_record(self, path: std::path::PathBuf) -> Self {
+        let _ = self.backend.segment_record.set(path);
         self
     }
 
@@ -12864,6 +12963,62 @@ mod tests {
         assert_eq!(asks, 1, "a yes is kept");
         let (url, _) = fake_with(Fake::default()).await;
         assert!(!tool(&url).backend.segments().await);
+    }
+
+    /// What the server answers is kept for `mecha doctor`: a server that
+    /// cannot segment is on file with why and since when, asking it again
+    /// does not rewrite the file, and a server that can clears it. One that
+    /// could not be asked changes nothing: no answer is not "it can".
+    #[tokio::test]
+    async fn what_a_server_says_about_segmenting_is_kept_for_the_doctor() {
+        let record = segment_record(&tempdir());
+        assert_eq!(read_segmenting(&record), Ok(Default::default()));
+
+        let (url, _) = fake_with(Fake::default()).await;
+        let cannot = tool(&url).with_segment_record(record.clone());
+        let key = server_key(&cannot.cfg).unwrap();
+        assert!(!cannot.backend.segments().await);
+        let first = read_segmenting(&record).unwrap();
+        let said = &first[&key];
+        assert!(!said.can && said.why.contains("SAM") && !said.since.is_empty());
+        // Asked before every picture: the answer on file stands as written.
+        let written = std::fs::metadata(&record).unwrap().modified().unwrap();
+        assert!(!cannot.backend.segments().await);
+        assert_eq!(read_segmenting(&record).unwrap(), first);
+        assert_eq!(
+            std::fs::metadata(&record).unwrap().modified().unwrap(),
+            written
+        );
+
+        // A server that cannot be asked is no answer, and the last one stands.
+        let silent = ImageGenerate::new(ImageConfig {
+            url: format!("http://{}", closed_port()),
+            ..ImageConfig::default()
+        })
+        .unwrap()
+        .with_segment_record(record.clone());
+        assert!(silent.backend.segments().await);
+        assert_eq!(read_segmenting(&record).unwrap(), first);
+
+        // Another server, one that can: its own entry, and the first kept.
+        let (url, _) = fake_with(Fake {
+            sam: true,
+            ..Fake::default()
+        })
+        .await;
+        let can = tool(&url).with_segment_record(record.clone());
+        assert!(can.backend.segments().await);
+        let both = read_segmenting(&record).unwrap();
+        assert_eq!(both.len(), 2);
+        assert!(both[&server_key(&can.cfg).unwrap()].can);
+        assert_eq!(both[&key], first[&key]);
+
+        // A record that does not parse is said, never read as empty.
+        std::fs::write(&record, "not json").unwrap();
+        assert!(read_segmenting(&record).unwrap_err().contains("parse"));
+        // And the next answer writes over it.
+        assert!(!cannot.backend.segments().await);
+        assert!(!read_segmenting(&record).unwrap()[&key].can);
     }
 
     /// A count's finds, one mask each: two apart are two people, the same

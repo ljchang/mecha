@@ -1378,6 +1378,16 @@ loop is what stops a picture loop (`IMAGE-DESIGN.md` §5.5).
   - **A count that cannot be made keeps the picture**: a failed job is
     `stopped` in the manifest, no SAM on the server or no memory for the
     count leaves `people_check` null, and none is a refusal. `[image] people_check = false` draws every picture once.
+  - **A server that cannot segment is said by the doctor, since no
+    picture says it.** Each answer `ComfyUi::can_segment` gives is kept per
+    server in `~/.mecha/image/segmentation.json` (`imagegen::Segmenting`),
+    rewritten only when the answer changes, and `mecha doctor` reports a
+    "cannot" for the server `[image]` names, with why and since when
+    (`check_image_segmentation`). A server that could not be asked writes
+    nothing. On 2026-12-12 a machine whose ComfyUI model paths listed no
+    checkpoints folder was found to have counted none of 579 pictures in
+    four weeks; of the 428 with one person in the scene, 64 counted over
+    when the count was run afterwards.
   - **The picture panel's "remove the copy" is another try.** A record
     holds each person once, so the reader can only answer by taking the
     one person out, which drew an empty room (`Extracted::removes_a_copy`:

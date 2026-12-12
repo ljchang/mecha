@@ -386,6 +386,50 @@ fn owner_setpoint(
     ))
 }
 
+/// An image server that said it cannot segment
+/// (`imagegen::Segmenting`): the picture tool asks before a picture it
+/// would count or mask and, told no, draws without, so every picture comes
+/// out and none says what it went without. Read from the record the tool
+/// keeps, never from the server: the answer is as old as the last picture
+/// that asked, and its date is said. A server other than `server`, the one
+/// `[image]` names now, is not reported; one that has never answered is not
+/// a finding, since nothing has asked it.
+///
+/// No remedy: where a server reads its checkpoints from is its own
+/// configuration, and no mecha command writes it for a server mecha did
+/// not install.
+pub fn check_image_segmentation(home: &Path, server: &str) -> Vec<Finding> {
+    let all = match crate::imagegen::read_segmenting(&crate::imagegen::segment_record(home)) {
+        Ok(all) => all,
+        Err(e) => {
+            return vec![Finding::unreadable(
+                "image",
+                "the image server's segmentation record",
+                e,
+            )]
+        }
+    };
+    let Some(said) = all.get(server).filter(|s| !s.can) else {
+        return Vec::new();
+    };
+    vec![Finding {
+        component: "image".to_string(),
+        severity: Severity::Attention,
+        summary: "the image server cannot segment, so no picture is counted for extra people"
+            .to_string(),
+        detail: format!(
+            "{server} said so on {}: {}. Until it can, a new picture's people are not counted \
+             or drawn again when there are too many, and a mask asked for by words is not \
+             made. The server must list `{}` among its checkpoints, from a folder it reads. \
+             The next picture asks again, and this clears when the answer changes.",
+            said.since,
+            said.why,
+            crate::imagegen::SEGMENT_MODEL,
+        ),
+        remedy: None,
+    }]
+}
+
 /// The owner's LoRA registry (`loras`, `docs/LORA-DESIGN.md` §3): every
 /// way an entry is left out, said, so a refused LoRA is never a silently
 /// refused one. A picture or clip the owner expects to carry one would
@@ -3756,6 +3800,68 @@ mod tests {
             assert!(found[0].detail.contains("mecha embedder use"), "{found:?}");
         }
         std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    /// A server that said it cannot segment is a finding with why and since
+    /// when; one that can, one never asked, and another server's answer are
+    /// silent; a record that does not read is said, never taken for "can".
+    #[test]
+    fn an_image_server_that_cannot_segment_is_said() {
+        use crate::imagegen::{segment_record, Segmenting, SEGMENT_MODEL};
+        let home = std::env::temp_dir().join(format!("mecha-doctor-{}", uuid::Uuid::new_v4()));
+        let record = segment_record(&home);
+        std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+        let here = "http://127.0.0.1:8188/";
+        assert!(
+            check_image_segmentation(&home, here).is_empty(),
+            "no record"
+        );
+        let write = |entries: &[(&str, bool)]| {
+            let all: std::collections::BTreeMap<String, Segmenting> = entries
+                .iter()
+                .map(|(server, can)| {
+                    (
+                        server.to_string(),
+                        Segmenting {
+                            can: *can,
+                            why: if *can { "" } else { "no such checkpoint" }.to_string(),
+                            since: "2026-12-12T14:00:00Z".to_string(),
+                        },
+                    )
+                })
+                .collect();
+            std::fs::write(&record, serde_json::to_vec(&all).unwrap()).unwrap();
+        };
+        write(&[(here, true)]);
+        assert!(check_image_segmentation(&home, here).is_empty(), "it can");
+        write(&[("http://127.0.0.1:9999/", false)]);
+        assert!(
+            check_image_segmentation(&home, here).is_empty(),
+            "another server"
+        );
+        write(&[(here, false), ("http://127.0.0.1:9999/", true)]);
+        let found = check_image_segmentation(&home, here);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].component, "image");
+        assert_eq!(found[0].severity, Severity::Attention);
+        assert!(found[0].remedy.is_none());
+        for part in [
+            here,
+            "2026-12-12T14:00:00Z",
+            "no such checkpoint",
+            SEGMENT_MODEL,
+        ] {
+            assert!(
+                found[0].detail.contains(part),
+                "{part}: {}",
+                found[0].detail
+            );
+        }
+        std::fs::write(&record, "not json").unwrap();
+        let found = check_image_segmentation(&home, here);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].summary.starts_with("store unreadable"));
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// No image-learning store is no verdicts and no finding; a line that
