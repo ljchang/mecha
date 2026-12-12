@@ -505,10 +505,11 @@ The `sign_in` step walks a ladder and stops at the first rung that works.
    vendor asks for one.
 3. **An emailed link or code.** The harness, not a model, asks the mail
    server, **meaning the operator's own global `mecha-mail` entry and no
-   other** (`from_operator`, as `carried.rs` picks its server), for the
-   newest message from the recipe's stated sender, received
-   after its own request and within a short window, and takes from it
-   either a link or a code. The value goes to the service and into no
+   other** (`from_operator`, as `carried.rs` picks its server), for
+   every message from the recipe's stated sender received after its own
+   request and within a short window. It asks for all of them and not the
+   newest, because the last bound below needs to see a second one. When
+   there is exactly one, it takes from it either a link or a code. The value goes to the service and into no
    transcript. This turns mail access into the key for any account that
    signs in by email, and the payoff of a forged message is a navigation
    inside a signed-in profile, so every one of seven bounds must hold:
@@ -574,6 +575,11 @@ The `sign_in` step walks a ladder and stops at the first rung that works.
    (V8). The view exists only while a sign-in is waiting and closes itself
    when the recipe's signed-in mark appears or a short time runs out.
 
+   **Nothing is downloaded and nothing uploaded while the owner drives.**
+   The view is for getting signed in and for nothing else, so §4's
+   refusals of an upload and of any download stay on; they are the
+   browser's own switches and not part of the rule suspended next.
+
    **Inside the view the host limit holds and the request rule does not.**
    A challenge's requests cannot be listed in advance, so while the owner
    is driving, §4's method-and-path rule is suspended and its host list is
@@ -619,8 +625,8 @@ background work while nothing decodes.
 | Leg | Declared | Why |
 |---|---|---|
 | `private_data` | yes | an invoice is the owner's |
-| `untrusted_input` | yes, and the result is `external` | the typed rows and the PDF came from outside |
-| `egress` | **`Blind`** | the model picks among destinations the owner installed and can add none; what it sends is a vendor and a month |
+| `untrusted_input` | yes, by the entry mecha writes, and the result is `external` in code | the typed rows and the PDF came from outside |
+| `egress` | **`Blind`, proposed; the owner's to rule (O8)** | the model picks among destinations the owner installed and can add none; what it sends is a vendor and a month |
 | `destructive` | **decided when the server lists its tools**, never claimed read-only | see below; this moves the capability the approver reads, not the effect class, which stays `Workspace` |
 
 **`destructive` cannot be a fixed no.** A recipe may name a request that is
@@ -635,10 +641,23 @@ The cost is honest and blunt: one such vendor makes the tool destructive
 for all of them. If that bites, those vendors get a tool of their own,
 designed then.
 
-**`Blind` is earned in code, as `TRIFECTA.md` channel 2b requires.** The
+**The class is not settled here; it is O8, the owner's.** What follows is
+the proposal and what rides on it. `Egress::Blind`'s own definition is a
+recipient that "appears nowhere in the tool's input schema", and `vendor`
+is in the schema and picks a host. So this tool does not meet the class as
+written, and the case below is an allowlist argument, the kind this
+repository refuses for `http_fetch`. The choice also decides whether the
+feature works where it is wanted: under `Chosen` the interlock refuses the
+tool in a conversation that has read mail, which the reconciliation has
+(§8). That is a reason to want `Blind` and no evidence that it fits. A
+structural class is not one a design document may stretch for itself.
+
+**As proposed, `Blind` is earned in code, as `TRIFECTA.md` channel 2b
+requires.** The
 vendor service becomes a `FirstParty` server and `invoice_fetch` an entry
 in mecha's own table beside `mail_message_pdf` (`effect::fetches_fixed`),
-with a schema test as the guard. What an armed conversation can leak
+with a test over the installed set as the guard, since a schema test can
+say only that `vendor` is a string. What an armed conversation can leak
 through it is which vendor and which month, to that vendor.
 
 Its footing is weaker than the three blind senders before it, and
@@ -815,6 +834,7 @@ V10.
 | O2 | **May the vault run as a system user of its own?** The owner's answer on 2026-12-12 was "yes I think", with a question: are there reasons not to. §3 lists them; the largest is `sudo` at every update of the vault's binary, not only at setup. The alternative is the same-user row of §3's table, which protects against confined tools only. Open until the owner has read the costs. |
 | O4 | **Which vendor is step 1's?** Step 0's count answers it; the owner confirms. |
 | O7 | **When does `gh`'s login move to the vault?** `GITHUB-DASHBOARD-DESIGN.md` G9 said "until the credential vault is designed", which this file's merging would satisfy. §10 here says later: after step 1 has held for a cycle. That narrows a ruling of the owner's and wants the owner's word, not this file's. |
+| O8 | **What is `invoice_fetch`'s send class?** §7 argues for `Blind` and says why that is a stretch: the model's `vendor` argument picks the host. Three ways to settle it. **(a) `Blind` as drafted:** the tool works after mail has been read; the class's written criterion ("no destination in the schema", in `Egress::Blind`'s comment and `TRIFECTA.md` 2b) is reworded to "a destination from a set only the owner installs", for every later tool too. **(b) `Chosen`:** nothing is stretched; once a conversation holds private and outside content the tool is refused, and its own first result is both, so a conversation gets one fetch unless each is staged in the outbox for the owner to release. **(c) Take `vendor` out of the schema:** `invoice_fetch { period }` fetches whatever is missing for that month from every approved vendor, skipping what it already holds. The model then names no destination at all, the class is met as written, `invoice_vendors` is not needed, and the cost is that a run cannot ask for one vendor alone. This file recommends (c) and has not been rewritten around it; §4's job and §7's schema change if the owner picks it. |
 
 ## Sources
 
