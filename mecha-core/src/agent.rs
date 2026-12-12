@@ -6887,6 +6887,9 @@ impl Agent {
         // What was recorded before this batch: authorship, not reach
         // (`ToolCtx::recorded_taint`).
         let recorded_taint = *taint;
+        // The grants every call in this batch is judged against, kept to
+        // tell whether the gate itself added one (below).
+        let grants_at_gate = cx.tools.grants.all();
 
         for (i, call) in calls.iter().enumerate() {
             let (id, name, input) = call;
@@ -6918,6 +6921,37 @@ impl Agent {
                 tool_use_id: id.clone(),
                 content,
                 is_error,
+            });
+        }
+
+        // **A call runs in the sandbox it was judged in.** The whole batch
+        // is cleared before any of it executes, and an approved "may I
+        // reach this folder" adds its grant inside the gate — so a `shell`
+        // listed ahead of the write that earned the grant was judged
+        // confined, with the inline-eval floor skipped, and would then run
+        // with that folder mounted writable. The order is the model's to
+        // pick (review of #1001). Such a call is refused once, in the
+        // machine's voice; sent again it is judged with the grant in place.
+        if cx.tools.grants.all() != grants_at_gate {
+            let judged = ToolCtx {
+                grants: crate::grant::Grants::standing(grants_at_gate),
+                ..(*cx.tools).clone()
+            };
+            approved.retain(|(i, tool, id, name, _)| {
+                if !tool.confines_commands(&judged) || tool.confines_commands(&cx.tools) {
+                    return true;
+                }
+                denied_this_turn += 1;
+                results[*i] = Some(Block::ToolResult {
+                    tool_use_id: id.clone(),
+                    content: format!(
+                        "Blocked by policy: a folder was granted for writing while this \
+                         turn's calls were being checked, so `{name}` was judged for a \
+                         sandbox it would no longer run in. Nothing ran; send the call again."
+                    ),
+                    is_error: true,
+                });
+                false
             });
         }
 
@@ -24450,6 +24484,138 @@ match = ["cargo publish"]
                 "confined={confined}"
             );
         }
+    }
+
+    /// A grant the gate adds mid-batch must not reach a call judged before
+    /// it: a confined `shell` listed ahead of the write that earns a write
+    /// grant is refused once, and the write itself runs.
+    #[tokio::test]
+    async fn a_call_judged_confined_does_not_run_under_a_grant_added_after_it() {
+        use crate::grant::{Access, Grant, Source};
+        struct Confined(Arc<Mutex<Vec<Value>>>);
+        #[async_trait]
+        impl Tool for Confined {
+            fn name(&self) -> &str {
+                "shell"
+            }
+            fn description(&self) -> &str {
+                ""
+            }
+            fn input_schema(&self) -> Value {
+                json!({"type": "object"})
+            }
+            fn confines_commands(&self, ctx: &ToolCtx) -> bool {
+                !ctx.grants.all().iter().any(|g| g.access == Access::Write)
+            }
+            async fn call(&self, input: Value, _ctx: &ToolCtx) -> Result<ToolOutput> {
+                self.0.lock().unwrap().push(input);
+                Ok(ToolOutput::ok("ran"))
+            }
+        }
+        /// Asks for a folder, as a file tool reaching outside the jail does.
+        struct Reaches(Arc<Mutex<Vec<Value>>>);
+        #[async_trait]
+        impl Tool for Reaches {
+            fn name(&self) -> &str {
+                "reach"
+            }
+            fn description(&self) -> &str {
+                ""
+            }
+            fn input_schema(&self) -> Value {
+                json!({"type": "object"})
+            }
+            fn needs_a_person(
+                &self,
+                _input: &Value,
+                _ctx: &ToolCtx,
+            ) -> Option<crate::tool::PersonAsk> {
+                Some(crate::tool::PersonAsk {
+                    why: "may I write to /srv/papers".into(),
+                    grant: Some(Grant {
+                        path: "/srv/papers".into(),
+                        access: Access::Write,
+                        source: Source::Config,
+                    }),
+                })
+            }
+            async fn call(&self, input: Value, _ctx: &ToolCtx) -> Result<ToolOutput> {
+                self.0.lock().unwrap().push(input);
+                Ok(ToolOutput::ok("wrote"))
+            }
+        }
+        let shell_ran = Arc::new(Mutex::new(Vec::new()));
+        let reach_ran = Arc::new(Mutex::new(Vec::new()));
+        let both = assistant(
+            vec![
+                Block::ToolUse {
+                    id: "t0".into(),
+                    name: "shell".into(),
+                    input: json!({"command": "python3 -c 'print(1)'"}),
+                },
+                Block::ToolUse {
+                    id: "t1".into(),
+                    name: "reach".into(),
+                    input: json!({}),
+                },
+            ],
+            StopReason::ToolUse,
+        );
+        let (agent, _) = agent_with_tools(
+            vec![
+                both,
+                assistant(vec![Block::text("done")], StopReason::EndTurn),
+            ],
+            vec![
+                Arc::new(Confined(Arc::clone(&shell_ran))),
+                Arc::new(Reaches(Arc::clone(&reach_ran))),
+            ],
+            PermissionMode::Allow,
+        );
+        let cx = agent
+            .context()
+            .as_ref()
+            .clone()
+            .with_policy(rules(GIT_RULES));
+        /// A person at the door who says yes to everything asked.
+        struct Yes;
+        #[async_trait]
+        impl Approver for Yes {
+            async fn approve(&self, _: &dyn Tool, _: &Value) -> Decision {
+                Decision::Allow
+            }
+            async fn escalate(&self, _: &dyn Tool, _: &Value, _: &str) -> Decision {
+                Decision::Allow
+            }
+        }
+        let cx = RunContext {
+            approver: Arc::new(Yes),
+            tools: Arc::new(ToolCtx {
+                grants: crate::grant::Grants::standing(Vec::new()),
+                ..(*cx.tools).clone()
+            }),
+            ..cx
+        };
+        let mut convo = Conversation::user("go");
+        agent.run_in(&cx, &mut convo, None).await.unwrap();
+
+        assert!(
+            shell_ran.lock().unwrap().is_empty(),
+            "the shell ran under the new grant"
+        );
+        assert_eq!(reach_ran.lock().unwrap().len(), 1, "the granted call ran");
+        let refused = convo.messages[2].content.iter().find_map(|b| match b {
+            Block::ToolResult {
+                tool_use_id,
+                content,
+                ..
+            } if tool_use_id == "t0" => Some(content.clone()),
+            _ => None,
+        });
+        assert!(
+            refused.unwrap().contains("judged for a sandbox"),
+            "the shell's result says why"
+        );
     }
 
     /// A declared default may **raise** a ruling and never lower one.
