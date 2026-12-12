@@ -2114,8 +2114,8 @@ impl MailTools {
                 // The pictures the body shows from inside the message, read
                 // from the mailbox. One that is not read is counted missing
                 // and the page is made without it.
-                let wanted = crate::pdf::inside_wanted(email);
-                let inside = if wanted.is_empty() {
+                let named = crate::pdf::inside_wanted(email);
+                let inside = if named.is_empty() {
                     Vec::new()
                 } else {
                     let ends = tokio::time::Instant::now() + INSIDE_PICTURES_TIMEOUT;
@@ -2123,14 +2123,14 @@ impl MailTools {
                     let read = tokio::time::timeout_at(
                         ends,
                         with_token(&account.manager, |t| {
-                            let (id, wanted) = (id.clone(), wanted.clone());
+                            let (id, named) = (id.clone(), named.clone());
                             async move {
                                 match account.provider {
                                     Provider::Google => {
                                         GmailProvider::new(t)
                                             .inline_pictures(
                                                 &id,
-                                                &wanted,
+                                                &named,
                                                 crate::pdf::MAX_PICTURE,
                                                 ends,
                                             )
@@ -2140,7 +2140,7 @@ impl MailTools {
                                         OutlookProvider::new(t)
                                             .inline_pictures(
                                                 &id,
-                                                &wanted,
+                                                &named,
                                                 crate::pdf::MAX_PICTURE,
                                                 crate::pdf::MAX_PICTURES,
                                                 ends,

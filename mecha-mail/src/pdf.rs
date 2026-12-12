@@ -562,7 +562,12 @@ where
 /// place. Each picture has its own clock and the pass has one over all of
 /// them; one that is slow, or still waiting its turn when the pass ends,
 /// is left out and costs no other.
-async fn fetched_pictures<F, Fut>(wanted: &[String], fetch: F) -> HashMap<String, String>
+async fn fetched_pictures<F, Fut>(
+    wanted: &[String],
+    most: usize,
+    most_bytes: usize,
+    fetch: F,
+) -> HashMap<String, String>
 where
     F: Fn(String) -> Fut,
     Fut: std::future::Future<Output = Option<(&'static str, Vec<u8>)>>,
@@ -570,7 +575,7 @@ where
     use base64::Engine;
     use futures::StreamExt;
     let ends = tokio::time::Instant::now() + PASS_TIMEOUT;
-    let asked: Vec<String> = wanted.iter().take(MAX_PICTURES).cloned().collect();
+    let asked: Vec<String> = wanted.iter().take(most).cloned().collect();
     let got: Vec<Option<(&'static str, Vec<u8>)>> =
         futures::stream::iter(asked.into_iter().map(|src| {
             let one = fetch(src);
@@ -588,7 +593,7 @@ where
     let mut written = HashMap::new();
     for (src, got) in wanted.iter().zip(got) {
         let Some((kind, bytes)) = got else { continue };
-        if total + bytes.len() > MAX_PICTURES_TOTAL {
+        if total + bytes.len() > most_bytes {
             continue;
         }
         total += bytes.len();
@@ -631,10 +636,11 @@ where
         .filter(|src| public_picture(src))
         .cloned()
         .collect();
-    let mut written = fetched_pictures(&wanted, fetch).await;
-    let fetched = written.len();
-    // The mailbox's pictures, under the kinds and sizes a fetched one is
-    // held to: the bytes are the sender's either way.
+    // The mailbox's pictures first, under the kinds and sizes a fetched one
+    // is held to (the bytes are the sender's either way), and out of the
+    // same count and the same total: they cost no request, and what they
+    // leave is what the web's pictures may use.
+    let mut written = HashMap::new();
     let mut total = 0usize;
     let mut placed = 0usize;
     for src in &attached {
@@ -649,7 +655,10 @@ where
         let Some(kind) = picture_type(&picture.mime_type) else {
             continue;
         };
-        if picture.bytes.len() > MAX_PICTURE || total + picture.bytes.len() > MAX_PICTURES_TOTAL {
+        if placed == MAX_PICTURES
+            || picture.bytes.len() > MAX_PICTURE
+            || total + picture.bytes.len() > MAX_PICTURES_TOTAL
+        {
             continue;
         }
         total += picture.bytes.len();
@@ -662,6 +671,15 @@ where
             ),
         );
     }
+    let from_the_web = fetched_pictures(
+        &wanted,
+        MAX_PICTURES - placed,
+        MAX_PICTURES_TOTAL - total,
+        fetch,
+    )
+    .await;
+    let fetched = from_the_web.len();
+    written.extend(from_the_web);
     let tally = Tally {
         fetched,
         missed: on_the_web.len() - fetched,
@@ -680,7 +698,10 @@ where
 /// asked for at all and every one is counted missing. `inside` is the
 /// pictures the mailbox gave for [`inside_wanted`].
 pub async fn page(email: &Email, domains: Option<&Domains>, inside: &[Inside]) -> (String, Tally) {
-    let budget = Budget::new(MAX_PICTURES_TOTAL);
+    // What arrives from the web is drawn from what the mailbox's pictures
+    // can have left of the page's total.
+    let held: usize = inside.iter().map(|p| p.bytes.len()).sum();
+    let budget = Budget::new(MAX_PICTURES_TOTAL.saturating_sub(held));
     let budget = &budget;
     let (body, tally) = body(email, inside, |src| async move {
         fetch_picture(&src, budget, domains?).await
@@ -1246,6 +1267,37 @@ mod tests {
         for alt in ["drawing", "huge", "absent"] {
             assert!(body.contains(&format!("alt=\"{alt}\"")), "{alt}: {body}");
         }
+    }
+
+    #[tokio::test]
+    async fn the_pictures_inside_and_on_the_web_share_one_count_and_one_total() {
+        let big = MAX_PICTURES_TOTAL / 4;
+        let html: String = (0..4)
+            .map(|n| {
+                format!(r#"<img src="cid:in{n}"><img src="https://img.shop.example/{n}.png">"#)
+            })
+            .collect();
+        let inside: Vec<Inside> = (0..3)
+            .map(|n| Inside {
+                content_id: format!("in{n}"),
+                mime_type: "image/png".into(),
+                bytes: vec![0; big],
+            })
+            .collect();
+        let (_, tally) = body(&email("s", &html, ""), &inside, |_| async move {
+            Some(("image/png", vec![0; big]))
+        })
+        .await;
+        assert_eq!(
+            tally,
+            Tally {
+                fetched: 1,
+                missed: 3,
+                inside: 3,
+                inside_missed: 1
+            },
+            "three quarters inside leaves one quarter for the web"
+        );
     }
 
     #[test]

@@ -1135,16 +1135,7 @@ fn attachments_of(payload: &Value) -> Vec<Attachment> {
                 .as_str()
                 .unwrap_or("application/octet-stream")
                 .to_ascii_lowercase();
-            let header = |wanted: &str| {
-                part["headers"].as_array().and_then(|hs| {
-                    hs.iter().find_map(|h| {
-                        h["name"]
-                            .as_str()
-                            .filter(|n| n.eq_ignore_ascii_case(wanted))
-                            .and(h["value"].as_str())
-                    })
-                })
-            };
+            let header = |wanted: &str| part_header(part, wanted);
             let offered = header("content-disposition").is_some_and(|d| {
                 d.trim_start()
                     .to_ascii_lowercase()
