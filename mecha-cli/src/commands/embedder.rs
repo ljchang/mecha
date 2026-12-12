@@ -89,10 +89,11 @@ fn list(home: &std::path::Path) -> Result<()> {
         // The switch too, where the config reads: with image learning on
         // and no picture half, "image learning switches it on" would send
         // the owner to a switch already thrown (review of #1007). A config
-        // that does not load is another command's to say.
+        // that does not load is another command's to say, and is not "off":
+        // the line then says what the record says and advises nothing.
         let wanted = mecha_core::config::Config::load_global()
             .map(|cfg| embedder::pictures_wanted(&cfg))
-            .unwrap_or(false);
+            .ok();
         println!("\n{}", picture_line(served, choice.pictures, wanted));
     }
     if let (false, Some(served)) = (recorded, served) {
@@ -195,25 +196,27 @@ async fn use_(home: &std::path::Path, id: &str, pictures: bool, no_reembed: bool
 }
 
 /// What `list` says of the served model's picture half: `pictures` from the
-/// record, `wanted` from the image learning switch.
-fn picture_line(served: &Entry, pictures: bool, wanted: bool) -> String {
+/// record, `wanted` from the image learning switch (`None` where the config
+/// did not load, and the switch is unknown).
+fn picture_line(served: &Entry, pictures: bool, wanted: Option<bool>) -> String {
     let id = served.id;
     match (served.projector.is_some(), pictures, wanted) {
-        (false, _, false) => format!("{id} has no picture half: the server is text only."),
-        (false, _, true) => format!(
+        (false, _, Some(true)) => format!(
             "{id} has no picture half: the server is text only, though image learning is on."
         ),
+        (false, _, _) => format!("{id} has no picture half: the server is text only."),
         (true, true, _) => {
             format!("{id}'s picture half is loaded with it (the record names its projector).")
         }
-        (true, false, true) => format!(
+        (true, false, Some(true)) => format!(
             "{id}'s picture half is not loaded, though image learning is on: `mecha embedder \
              use {id}` records it."
         ),
-        (true, false, false) => format!(
+        (true, false, Some(false)) => format!(
             "{id}'s picture half is not loaded: switching image learning on loads it, or \
              `mecha embedder use {id} --pictures`."
         ),
+        (true, false, None) => format!("{id}'s picture half is not loaded."),
     }
 }
 
@@ -230,19 +233,28 @@ mod tests {
     #[test]
     fn the_picture_line_reads_the_record_and_the_switch() {
         let gemma = &embedder::EMBEDDINGGEMMA_2;
-        assert!(picture_line(gemma, true, true).contains("is loaded"));
-        assert!(picture_line(gemma, true, false).contains("is loaded"));
-        let off = picture_line(gemma, false, false);
-        assert!(off.contains("switching image learning on") && off.contains("--pictures"));
-        let on = picture_line(gemma, false, true);
-        assert!(on.contains("though image learning is on"), "{on}");
-        assert!(on.contains("`mecha embedder use embeddinggemma-2`"), "{on}");
+        let (on, off) = (Some(true), Some(false));
+        assert!(picture_line(gemma, true, on).contains("is loaded"));
+        assert!(picture_line(gemma, true, off).contains("is loaded"));
+        let said = picture_line(gemma, false, off);
+        assert!(said.contains("switching image learning on") && said.contains("--pictures"));
+        let said = picture_line(gemma, false, on);
+        assert!(said.contains("though image learning is on"), "{said}");
         assert!(
-            !on.contains("--pictures") && !on.contains("switching"),
-            "{on}"
+            said.contains("`mecha embedder use embeddinggemma-2`"),
+            "{said}"
         );
+        assert!(
+            !said.contains("--pictures") && !said.contains("switching"),
+            "{said}"
+        );
+        // A config that did not load is not "off": no advice about a switch
+        // that may already be thrown.
+        let said = picture_line(gemma, false, None);
+        assert!(said.ends_with("is not loaded."), "{said}");
         let harrier = &embedder::HARRIER;
-        assert!(picture_line(harrier, false, false).ends_with("text only."));
-        assert!(picture_line(harrier, false, true).contains("though image learning is on"));
+        assert!(picture_line(harrier, false, off).ends_with("text only."));
+        assert!(picture_line(harrier, false, None).ends_with("text only."));
+        assert!(picture_line(harrier, false, on).contains("though image learning is on"));
     }
 }

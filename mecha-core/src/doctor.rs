@@ -210,7 +210,9 @@ pub fn check_image_learning(home: &Path) -> Vec<Finding> {
 /// The embedder's record (`embedder.choice`): whether this build can use
 /// it, and whether image learning is switched on over a server that could
 /// load its model's picture half and does not (`embedder::pictures_wanted`,
-/// handed in by the caller, who has the config).
+/// handed in by the caller, who has the config; `None` where the config did
+/// not load, which is not "off": the record is still read, and nothing is
+/// said about a switch nobody could read).
 ///
 /// `mecha features enable` keeps the switch and the record in step
 /// (`embedder::follow_image_learning`), and three ways lead here all the
@@ -225,7 +227,7 @@ pub fn check_image_learning(home: &Path) -> Vec<Finding> {
 /// is not a finding yet: nothing embeds a picture until the learning step
 /// that does, and the way out is a change of model, which re-embeds every
 /// store and is a decision, not a repair. That step makes both a finding.
-pub fn check_embedder(home: &Path, pictures_wanted: bool) -> Vec<Finding> {
+pub fn check_embedder(home: &Path, pictures_wanted: Option<bool>) -> Vec<Finding> {
     let choice = match crate::embedder::read_choice(home) {
         Ok(Some(c)) => c,
         Ok(None) => return Vec::new(),
@@ -243,7 +245,7 @@ pub fn check_embedder(home: &Path, pictures_wanted: bool) -> Vec<Finding> {
             }]
         }
     };
-    if !pictures_wanted || choice.pictures {
+    if pictures_wanted != Some(true) || choice.pictures {
         return Vec::new();
     }
     let Some(e) = crate::embedder::entry(&choice.id).filter(|e| e.projector.is_some()) else {
@@ -3721,10 +3723,14 @@ mod tests {
         use crate::embedder::{write_choice, EMBEDDINGGEMMA_2, HARRIER};
         let home = std::env::temp_dir().join(format!("mecha-doctor-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&home).unwrap();
-        assert!(check_embedder(&home, true).is_empty(), "no record");
+        assert!(check_embedder(&home, Some(true)).is_empty(), "no record");
         write_choice(&home, &EMBEDDINGGEMMA_2, false).unwrap();
-        assert!(check_embedder(&home, false).is_empty(), "off");
-        let found = check_embedder(&home, true);
+        assert!(check_embedder(&home, Some(false)).is_empty(), "off");
+        assert!(
+            check_embedder(&home, None).is_empty(),
+            "a switch nobody read"
+        );
+        let found = check_embedder(&home, Some(true));
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].component, "embeddings");
         assert_eq!(found[0].severity, Severity::Attention);
@@ -3733,13 +3739,17 @@ mod tests {
             ["mecha", "embedder", "use", "embeddinggemma-2"]
         );
         write_choice(&home, &EMBEDDINGGEMMA_2, true).unwrap();
-        assert!(check_embedder(&home, true).is_empty(), "loaded");
+        assert!(check_embedder(&home, Some(true)).is_empty(), "loaded");
         write_choice(&home, &HARRIER, false).unwrap();
-        assert!(check_embedder(&home, true).is_empty(), "no picture half");
+        assert!(
+            check_embedder(&home, Some(true)).is_empty(),
+            "no picture half"
+        );
         // A record naming no model this build knows: said with image
-        // learning on or off, since the launcher refuses it either way.
+        // learning on, off, or unread behind a config that did not load,
+        // since the launcher refuses it either way.
         std::fs::write(crate::embedder::record_path(&home), "EMBED_ID=retired\n").unwrap();
-        for wanted in [true, false] {
+        for wanted in [Some(true), Some(false), None] {
             let found = check_embedder(&home, wanted);
             assert_eq!(found.len(), 1, "{found:?}");
             assert_eq!(found[0].severity, Severity::Broken);

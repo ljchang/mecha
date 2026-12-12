@@ -73,7 +73,7 @@ pub async fn execute(args: Args) -> Result<()> {
             // learning switch: the switch is the config's, so it is read here.
             findings.extend(doctor::check_embedder(
                 &home,
-                mecha_core::embedder::pictures_wanted(&cfg),
+                Some(mecha_core::embedder::pictures_wanted(&cfg)),
             ));
             // The LoRA registry's files are checked against the folders
             // `[image]` and `[video]` name, so it reads the same config.
@@ -83,14 +83,22 @@ pub async fn execute(args: Args) -> Result<()> {
                 cfg.video.as_ref(),
             ));
         }
-        Err(e) => findings.push(Finding {
-            component: "sandbox".to_string(),
-            severity: Severity::Attention,
-            summary: "could not read the config to check shell confinement or the LoRA registry"
-                .to_string(),
-            detail: format!("{e:#}"),
-            remedy: None,
-        }),
+        Err(e) => {
+            findings.push(Finding {
+                component: "sandbox".to_string(),
+                severity: Severity::Attention,
+                summary: "could not read the config to check shell confinement, the LoRA \
+                          registry, or the switches the GitHub and embeddings checks read"
+                    .to_string(),
+                detail: format!("{e:#}"),
+                remedy: None,
+            });
+            // The embedder's record needs no config to be read: one this
+            // build cannot use is said here too, and only the half that
+            // compares it with the image learning switch is skipped (review
+            // of #1007).
+            findings.extend(doctor::check_embedder(&home, None));
+        }
     }
     doctor::sort(&mut findings);
 
