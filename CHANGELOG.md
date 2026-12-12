@@ -15,8 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   PDF itself with a bundled PDF.js; the server still serves only pictures
   with a type a browser renders, so nothing a stranger sent is opened as a
   document. A draft's file comes from the new
-  `GET /api/outbox/{id}/file?name=`, which serves the pinned copy a release
-  sends.
+  `GET /api/outbox/{id}/file?name=`, which serves the kept copy after the
+  check a release makes of it.
 - **An email can be saved as a PDF.** The new `mail_message_pdf` tool prints
   one message (its From, To, Date and Subject, then its body) into the
   chat's folder, so a receipt that arrived as an email with no file can be

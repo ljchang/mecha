@@ -208,52 +208,49 @@ pub async fn list(State(state): St) -> Response {
     Json(serde_json::json!({ "pending": pending, "resolved": resolved })).into_response()
 }
 
-/// GET /api/outbox/{id} — the whole reviewable object.
 #[derive(serde::Deserialize)]
 pub struct FileQuery {
     name: String,
 }
 
-/// The pinned copy a draft's arguments name `name`, in the outbox's own
-/// store: the entry's hash is the file's name there, and a hash is read
-/// only out of the draft, never out of the request.
-fn pinned_file(
-    outbox_root: &std::path::Path,
-    args: &serde_json::Value,
-    name: &str,
-) -> Option<PathBuf> {
-    let entry = args[mecha_core::carried::ARG]
+/// The entry of a draft's arguments that carries the file named `name`.
+/// The request names a file; which bytes that is comes out of the draft.
+fn carried_entry<'a>(args: &'a serde_json::Value, name: &str) -> Option<&'a serde_json::Value> {
+    args[mecha_core::carried::ARG]
         .as_array()?
         .iter()
-        .find(|e| e["name"].as_str() == Some(name))?;
-    let sha =
-        mecha_core::carried::pins_of(&serde_json::json!({ mecha_core::carried::ARG: [entry] }))
-            .into_iter()
-            .next()?;
-    Some(mecha_core::carried::store_dir(outbox_root).join(sha))
+        .find(|e| e["name"].as_str() == Some(name))
 }
 
 /// GET /api/outbox/{id}/file?name= — one file a draft carries, for the
-/// owner to look at before releasing it. The bytes are the pinned copy,
-/// which is what a release sends.
+/// owner to look at before releasing it: the kept copy, read and checked
+/// against its pin as a release checks it (`carried::kept`), so a copy a
+/// release would refuse is refused here and never shown as the file.
 pub async fn file(
     State(state): St,
     UrlPath(id): UrlPath<String>,
     Query(q): Query<FileQuery>,
 ) -> Response {
-    let missing = || (StatusCode::NOT_FOUND, "no such file\n").into_response();
-    let Ok(store) = OutboxStore::open(&state.review.outbox_root) else {
-        return missing();
+    let store = match OutboxStore::open(&state.review.outbox_root) {
+        Ok(s) => s,
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}\n")).into_response(),
     };
+    let missing = || (StatusCode::NOT_FOUND, "no such file\n").into_response();
     let Ok(item) = store.item(&id) else {
         return missing();
     };
-    match pinned_file(&state.review.outbox_root, &item.args, &q.name) {
-        Some(path) => super::files::stored(path, &q.name).await,
-        None => missing(),
+    let Some(entry) = carried_entry(&item.args, &q.name).cloned() else {
+        return missing();
+    };
+    let dir = mecha_core::carried::store_dir(&state.review.outbox_root);
+    match tokio::task::spawn_blocking(move || mecha_core::carried::kept(&dir, &entry)).await {
+        Ok(Ok(bytes)) => super::files::stored(bytes, &q.name),
+        Ok(Err(why)) => (StatusCode::CONFLICT, format!("{why}\n")).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{e}\n")).into_response(),
     }
 }
 
+/// GET /api/outbox/{id} — the whole reviewable object.
 pub async fn detail(State(state): St, UrlPath(id): UrlPath<String>) -> Response {
     let store = match OutboxStore::open(&state.review.outbox_root) {
         Ok(s) => s,
@@ -1227,24 +1224,41 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_drafts_file_is_found_by_its_name_and_only_by_a_pin() {
-        let root = std::path::Path::new("/outbox");
-        let sha = "ab".repeat(32);
+    fn a_drafts_file_is_its_entry_by_name_and_shown_only_if_it_is_the_pinned_bytes() {
+        use mecha_core::carried::kept;
+        let dir = std::env::temp_dir().join(format!("mecha-outbox-file-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // sha256 of "%PDF".
+        let sha = "315d429b7714cedb6ad04ac31240145257692630457f3c88253c5beceac76027";
+        std::fs::write(dir.join(sha), b"%PDF").unwrap();
         let args = json!({"attachments": [
             {"name": "receipt.pdf", "sha256": sha, "size": 4},
             {"name": "loose.pdf", "path": "attachments/loose.pdf"},
             {"name": "odd.pdf", "sha256": "../../etc/passwd", "size": 4},
+            {"name": "resized.pdf", "sha256": sha, "size": 5},
         ]});
-        assert_eq!(
-            pinned_file(root, &args, "receipt.pdf"),
-            Some(mecha_core::carried::store_dir(root).join(&sha))
-        );
-        // Not a pin, not a hash, not in the draft, and never the request's
-        // own text as a path.
-        for name in ["loose.pdf", "odd.pdf", "absent.pdf", &sha, "../files/x"] {
-            assert_eq!(pinned_file(root, &args, name), None, "{name}");
+        let entry = carried_entry(&args, "receipt.pdf").unwrap();
+        assert_eq!(kept(&dir, entry).unwrap(), b"%PDF");
+        // Not in the draft: the request's text is a name and nothing else.
+        for name in ["absent.pdf", sha, "../files/x"] {
+            assert!(carried_entry(&args, name).is_none(), "{name}");
         }
-        assert_eq!(pinned_file(root, &json!({}), "receipt.pdf"), None);
+        assert!(carried_entry(&json!({}), "receipt.pdf").is_none());
+        // In the draft and not a pin, or not the pinned bytes: refused.
+        for name in ["loose.pdf", "odd.pdf", "resized.pdf"] {
+            assert!(
+                kept(&dir, carried_entry(&args, name).unwrap()).is_err(),
+                "{name}"
+            );
+        }
+        std::fs::write(dir.join(sha), b"%PDX").unwrap();
+        let swapped = kept(&dir, entry).unwrap_err();
+        assert!(
+            swapped.contains("not the file that was reviewed"),
+            "{swapped}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     use mecha_core::agent::Taint;

@@ -3,9 +3,12 @@ import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { cpSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-// The fonts and character maps PDF.js reads for a PDF that embeds none
-// (`src/lib/pdf-pages.js`). Copied from the pinned package into the build,
-// so they are this app's own files and nothing is fetched from elsewhere.
+// What PDF.js reads beside its own script (`src/lib/pdf-pages.js`): the
+// fonts and character maps for a PDF that embeds none, and the plain-script
+// decoders for a scan's pictures (JBIG2, CCITT fax, JPEG 2000). Copied from
+// the pinned package into the build, so they are this app's own files and
+// nothing is fetched from elsewhere. The `.wasm` builds of those decoders
+// are left behind: the app's policy does not let WebAssembly compile.
 const pdfjsData = () => {
   let out = 'dist';
   return {
@@ -15,13 +18,18 @@ const pdfjsData = () => {
       out = config.build.outDir;
     },
     closeBundle() {
+      const from = (path) => fileURLToPath(new URL(`./node_modules/pdfjs-dist/${path}`, import.meta.url));
       for (const dir of ['standard_fonts', 'cmaps']) {
-        cpSync(
-          fileURLToPath(new URL(`./node_modules/pdfjs-dist/${dir}`, import.meta.url)),
-          `${out}/pdfjs/${dir}`,
-          { recursive: true },
-        );
+        cpSync(from(dir), `${out}/pdfjs/${dir}`, { recursive: true });
       }
+      // Only the two decoders and their licences: not the `.wasm` builds,
+      // and not the script engine PDF.js keeps there for a document's own
+      // script, which this app never runs.
+      const wasm = from('wasm');
+      cpSync(wasm, `${out}/pdfjs/wasm`, {
+        recursive: true,
+        filter: (path) => path === wasm || /(?:_nowasm_fallback\.js|LICENSE_[A-Z0-9_]+)$/.test(path),
+      });
     },
   };
 };
