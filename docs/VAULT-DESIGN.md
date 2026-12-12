@@ -393,7 +393,10 @@ thing that speaks to either.
 **mecha reaches it through a relay, because mecha's MCP client only spawns
 a child and speaks stdio.** The `[[mcp]]` entry names a small relay binary
 from the vault's crate; each session starts one, and it forwards calls to
-the service's socket and holds no state and no secret. Two things rest on
+the service's socket and holds no credential, no vendor session and nothing
+of a vendor's. It does keep one fact of its own, what it told its session
+about `destructive` (§7), which the service cannot keep since it sees no
+sessions. Two things rest on
 it and are stated here so they are not accidents. The relay's file name,
 in an entry from the operator's own global config (`from_operator`), is
 what makes the server first-party (`FirstParty::of`), so it is the relay
@@ -538,7 +541,10 @@ hostile recipe *can* do is click the wrong thing on the vendor's own site,
 which is §4's request rule and the next rule's job.
 
 **A recipe runs only at the hash that was approved.** A model may draft a
-recipe or a repair into a drafts folder; installing it is meant to be the
+recipe or a repair into a drafts folder in the chat's own workspace. It
+cannot be anywhere nearer: the vendor directory is a credential directory,
+and no tool can be granted a path in it (§3). Installing is the copy
+across, and it is meant to be the
 owner's act, and the service refuses a recipe whose files do not match the
 approved hash. The mechanism is `MAIL-RULES-DESIGN.md`'s approval bound to
 a hash, and the intent is the HUD's "a conversation drafts, the owner
@@ -853,9 +859,12 @@ Stated so nobody mistakes it for closed.
   host. It gains its caller nothing because a tool confined by `bwrap` or
   docker cannot reach the socket and an unconfined one has the network
   already. A later mount or grant that put the socket inside a sandbox
-  would turn adding into a way out, and is the change to refuse. Under
-  `landlock` nothing keeps a confined tool off the socket, which is why
-  the feature refuses to start there (§3).
+  would turn adding into a way out, and is the change to refuse.
+  `landlock` is a different case with a different reason. A landlocked
+  tool has the network already, so the socket is no new way out for it.
+  What it would gain there is *use*: a stored key attached to a request it
+  could not otherwise make. That is §3's reason for refusing to start
+  under `landlock`, and the one to test the refusal against.
 - **The passkey proves presence, not attention.** It is asked for beside
   §5's lists, and an owner who approves without reading them has approved.
 - **Typed rows are still someone else's text.** A pattern-matched
