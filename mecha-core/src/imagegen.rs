@@ -13013,6 +13013,25 @@ mod tests {
         assert!(both[&server_key(&can.cfg).unwrap()].can);
         assert_eq!(both[&key], first[&key]);
 
+        // A server that could not and now can: its "cannot" clears. A new
+        // tool, since a yes is kept for the process and never asked again.
+        let can_key = server_key(&can.cfg).unwrap();
+        let mut stale = read_segmenting(&record).unwrap();
+        stale.insert(
+            can_key.clone(),
+            Segmenting {
+                can: false,
+                why: "stale".into(),
+                since: "2026-01-01T00:00:00Z".into(),
+            },
+        );
+        std::fs::write(&record, serde_json::to_vec(&stale).unwrap()).unwrap();
+        let again = tool(&url).with_segment_record(record.clone());
+        assert!(again.backend.segments().await);
+        let cleared = &read_segmenting(&record).unwrap()[&can_key];
+        assert!(cleared.can && cleared.why.is_empty());
+        assert_ne!(cleared.since, "2026-01-01T00:00:00Z");
+
         // A record that does not parse is said, never read as empty.
         std::fs::write(&record, "not json").unwrap();
         assert!(read_segmenting(&record).unwrap_err().contains("parse"));
