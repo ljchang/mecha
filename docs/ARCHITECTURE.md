@@ -12224,7 +12224,10 @@ after its run in any case. What holds:
   holds fewer owner turns than it counted, or the record stood after no
   result in a session whose list was ever rewritten: each is stored as
   undetermined with `unplaced`, and never judged against events that may
-  have come before the point. A record from before the field is placed
+  have come before the point. "Ever rewritten" includes "cannot tell"
+  (`rewritten`): a transcript holding a line that is no JSON, which a
+  crash mid-append leaves and which may have been the rewrite. A record
+  of another name, known to this build or not, is no rewrite. A record from before the field is placed
   from its `DecisionPoint::messages` where that count is exact, which is
   a session whose list was never rewritten (it only grew, so the record
   saw the loaded list's first that-many messages), and nowhere else.
@@ -12250,7 +12253,9 @@ after its run in any case. What holds:
 - **A verdict is closed words and pointers, and no prose.** Held or failed
   must cite one event with a quote that is in what the judge was shown of
   it; one that does not is stored as undetermined with `ungrounded` and
-  counted. The same for each assumption said to be confirmed or refuted.
+  counted. The same for each assumption said to be confirmed or refuted,
+  and an answer about an assumption the record does not hold (an index
+  out of range, or one that is no index) is counted with them.
   The quote is checked and not kept, so `verdicts.jsonl` holds nothing a
   model wrote and nothing a session held.
 - **Provenance is read, never supplied.** The verdict carries the

@@ -175,19 +175,23 @@ fn compacted_head(message: &Message) -> bool {
     })
 }
 
-/// Whether a transcript's list was ever rewritten. Read as the session's
-/// own readers read a line, the lenient fallback included: a rewrite
-/// holding a block this build cannot name is still applied to the list,
-/// so it must still count here.
+/// Whether a transcript's list was ever rewritten, or may have been. Asked
+/// of the record's name alone, so a rewrite holding a block this build
+/// cannot name counts: the session's readers still apply it. And a line
+/// that is no JSON at all counts too. A crash mid-append leaves one, it may
+/// have been the rewrite, and a guard that exists to refuse does not read
+/// "cannot tell" as "never". A record of another name, known to this build
+/// or not, is no rewrite.
 fn rewritten(transcript: &str) -> bool {
-    transcript.lines().any(|line| {
-        matches!(
-            serde_json::from_str::<crate::session::Record>(line)
-                .ok()
-                .or_else(|| crate::session::lenient_record(line)),
-            Some(crate::session::Record::Rewrite { .. })
+    transcript
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .any(
+            |line| match serde_json::from_str::<serde_json::Value>(line) {
+                Ok(value) => value.get("record").and_then(|r| r.as_str()) == Some("rewrite"),
+                Err(_) => true,
+            },
         )
-    })
 }
 
 /// Where a conversation stands among what it has received: the last result
@@ -411,7 +415,9 @@ pub struct Verdict {
     pub assumptions: Vec<AssumptionVerdict>,
     /// Words the judge gave that cited nothing holding their quote, each
     /// stored as undetermined or unsettled: the expectation's, and each
-    /// assumption's.
+    /// assumption's. An answer about an assumption the record does not
+    /// hold is counted here too, once for each such answer, so this is not
+    /// bounded by the record's size.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub ungrounded: usize,
     /// How many events the judge was shown. Zero where it was not asked.
@@ -773,15 +779,21 @@ fn read_reply(
         .unwrap_or_default();
     let mut answered = BTreeSet::new();
     for entry in entries {
-        let Some(index) = entry
+        // An answer about an assumption the record does not hold, by an
+        // index out of range or by one that is no index, rests on nothing
+        // the judge was shown: counted, like a quote that is not there, so
+        // the readout can tell it from silence.
+        let index = entry
             .get("index")
             .and_then(|v| v.as_u64())
             .map(|n| n as usize)
-        else {
+            .filter(|index| *index < assumed);
+        let Some(index) = index else {
+            ungrounded += 1;
             continue;
         };
         // The first answer for an assumption is the one kept.
-        if index >= assumed || !answered.insert(index) {
+        if !answered.insert(index) {
             continue;
         }
         let said = match field(&entry, "outcome").as_deref().map(str::trim) {
@@ -1066,7 +1078,7 @@ pub struct Summary {
     pub assumptions: usize,
     pub assumptions_confirmed: usize,
     pub assumptions_refuted: usize,
-    /// Words the judge gave that cited nothing holding their quote.
+    /// The sum of each verdict's [`Verdict::ungrounded`].
     pub ungrounded: usize,
     /// Verdict lines that could not be read.
     pub skipped: usize,
@@ -1377,7 +1389,14 @@ mod tests {
         let message = serde_json::to_string(&Record::Message(Message::user("hello"))).unwrap();
         assert!(rewritten(&format!("{message}\n{strict}\n")));
         assert!(rewritten(&format!("{message}\n{lenient}\n")));
-        assert!(!rewritten(&format!("{message}\n{{torn\n")));
+        // A line that is no JSON may have been the rewrite.
+        assert!(rewritten(&format!("{message}\n{{torn\n")));
+        // A record of another name is not one, known here or not, and a
+        // blank line is nothing.
+        assert!(!rewritten(&format!(
+            "{message}\n\n{{\"record\":\"hologram\",\"frames\":2}}\n"
+        )));
+        assert!(!rewritten(&format!("{message}\n")));
     }
 
     struct Scripted {
@@ -1563,7 +1582,7 @@ mod tests {
         let provider = Scripted::new(&[
             // In the order asked: a session's records in ledger order,
             // sessions by id.
-            r#"{"expectation": "failed", "on": "result:c2", "quote": "no such file: oats.md", "assumed": [{"index": 0, "outcome": "refuted", "on": "result:c2", "quote": "error: no such file: oats.md in the pantry folder"}, {"index": 4, "outcome": "refuted", "on": "result:c2", "quote": "no such file: oats.md"}]}"#,
+            r#"{"expectation": "failed", "on": "result:c2", "quote": "no such file: oats.md", "assumed": [{"index": 0, "outcome": "refuted", "on": "result:c2", "quote": "error: no such file: oats.md in the pantry folder"}, {"index": 4, "outcome": "refuted", "on": "result:c2", "quote": "no such file: oats.md"}, {"index": "0", "outcome": "confirmed", "on": "result:c2", "quote": "no such file: oats.md"}]}"#,
             r#"Here it is: {"expectation": "held", "on": "result:c2", "quote": "the oats file was saved", "assumed": [{"index": 0, "outcome": "confirmed", "on": "turn:7", "quote": "the folder was listed"}]}"#,
             r#"{"expectation": "undetermined"}"#,
         ]);
@@ -1603,7 +1622,9 @@ mod tests {
             (refuted.outcome, refuted.why, refuted.rests_on.clone()),
             (Outcome::Failed, None, Some(Pointer::Result("c2".into())))
         );
-        // The out-of-range assumption index is dropped, not stored.
+        // The out-of-range assumption index is dropped, not stored, and
+        // counted.
+        assert_eq!(refuted.ungrounded, 2);
         assert_eq!(
             refuted.assumptions,
             vec![AssumptionVerdict {
@@ -1675,7 +1696,7 @@ mod tests {
         assert_eq!(s.held_rate, Some(0.0));
         assert_eq!(s.checkable, Some(0.2));
         assert_eq!((s.assumptions, s.assumptions_refuted), (3, 1));
-        assert_eq!(s.ungrounded, 2);
+        assert_eq!(s.ungrounded, 4);
     }
 
     /// With no local model what needs none is still written, and the rest

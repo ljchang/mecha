@@ -1694,7 +1694,7 @@ fn render_verdict(v: &mecha_core::expectation::Verdict) -> String {
     if v.ungrounded > 0 {
         let _ = write!(
             out,
-            " · {} word(s) cited nothing and were not kept",
+            " · {} answer(s) rested on nothing shown and were not kept",
             v.ungrounded
         );
     }
