@@ -39,7 +39,8 @@ const MAX_BESIDE: usize = 32;
 /// Why a verdicted picture was not kept, as the answer says it: the pin
 /// budget was full, or the line is a development run's and pins nothing.
 /// The page words each (`verdict.js`'s `UNKEPT`, read by a test here).
-const UNKEPT: [&str; 2] = ["budget", "not_owner_use"];
+const UNKEPT_BUDGET: &str = "budget";
+const UNKEPT_NOT_OWNER_USE: &str = "not_owner_use";
 
 /// The most pictures one question about standing taps may name.
 const MAX_ASKED: usize = 1000;
@@ -256,9 +257,9 @@ fn said(event: &Event) -> serde_json::Value {
     let unkept = if !event.carries_verdict() {
         None
     } else if !event.pins() {
-        Some(UNKEPT[1])
+        Some(UNKEPT_NOT_OWNER_USE)
     } else if !event.refused.is_empty() {
-        Some(UNKEPT[0])
+        Some(UNKEPT_BUDGET)
     } else {
         None
     };
@@ -656,7 +657,7 @@ mod tests {
             .map(|s| s.trim().trim_matches('\''))
             .filter(|s| !s.is_empty())
             .collect();
-        assert_eq!(worded, UNKEPT);
+        assert_eq!(worded, [UNKEPT_BUDGET, UNKEPT_NOT_OWNER_USE]);
     }
 
     /// A line that pinned nothing is never said to be kept: a development
