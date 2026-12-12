@@ -219,7 +219,19 @@ pub async fn execute(args: Args) -> Result<()> {
                 skipped += unread;
             }
             let (in_file, in_run_in_file) = (rows.len(), in_run.len());
-            let before = memory.appraisals_kept()?.appraisals.len();
+            let kept_before = memory.appraisals_kept()?;
+            let before = kept_before.appraisals.len();
+            // A kept record that was read again under a changed charter
+            // line is not written over with the file's row: the file keeps
+            // the record as first made, and the store's copy is the one
+            // that moved on (`reappraisal.rs`).
+            let reappraised: std::collections::BTreeSet<(String, String)> = kept_before
+                .appraisals
+                .iter()
+                .filter(|a| a.reappraised.is_some())
+                .map(|a| (a.session_id.trim().to_string(), a.id.clone()))
+                .collect();
+            let mut read_again = 0usize;
             let mut refused = Vec::new();
             // A row that names no session cannot be kept (its source id is
             // what a forget selects on) and never will be: counted, and not
@@ -262,6 +274,10 @@ pub async fn execute(args: Args) -> Result<()> {
                     forgotten += 1;
                     continue;
                 }
+                if reappraised.contains(&(session.to_string(), row.id.clone())) {
+                    read_again += 1;
+                    continue;
+                }
                 let kept = if during {
                     memory.retain_in_run_appraisal(row)
                 } else {
@@ -284,6 +300,7 @@ pub async fn execute(args: Args) -> Result<()> {
                 "no_session": no_session,
                 "in_run_no_id": no_id,
                 "forgotten": forgotten,
+                "reappraised_left_as_kept": read_again,
                 "kept_before": before,
                 "kept": kept.appraisals.len(),
                 "kept_in_run": kept.in_run,

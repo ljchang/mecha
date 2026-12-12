@@ -61,6 +61,27 @@ pub struct KeptAppraisals {
     /// are under, not by a `point` this build may not have read.
     pub in_run: usize,
     pub unreadable: usize,
+    /// For each of `appraisals`, in order, whether it is kept as made
+    /// during a run: the key a changed copy of it is kept back under.
+    pub during: Vec<bool>,
+}
+
+/// The store as the place a reappraisal reads records from and keeps them
+/// back to (`reappraisal.rs`). A forgotten session's record is not
+/// served, and a write back to one is refused as any write is.
+impl crate::reappraisal::Shelf for SessionMemory {
+    fn kept(&self) -> Result<Vec<(bool, TextAppraisal)>> {
+        let kept = self.appraisals_kept()?;
+        Ok(kept.during.into_iter().zip(kept.appraisals).collect())
+    }
+
+    fn keep(&self, during: bool, row: &TextAppraisal) -> Result<()> {
+        if during {
+            self.retain_in_run_appraisal(row)
+        } else {
+            self.retain_appraisal(row)
+        }
+    }
 }
 
 impl SessionMemory {
@@ -250,7 +271,9 @@ impl SessionMemory {
                 Ok(appraisal) => {
                     // `<session>:appraisal` is the session's own; anything
                     // longer is one made during it.
-                    kept.in_run += usize::from(!capture.source.id.ends_with(":appraisal"));
+                    let during = !capture.source.id.ends_with(":appraisal");
+                    kept.in_run += usize::from(during);
+                    kept.during.push(during);
                     kept.appraisals.push(appraisal)
                 }
                 Err(_) => kept.unreadable += 1,

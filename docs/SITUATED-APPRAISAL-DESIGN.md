@@ -375,6 +375,13 @@ The owner's, 2026-12-10, each as proposed and the first revised:
    often a checkable expectation held, beside how many were checkable,
    and how many named assumptions a later result refuted.
 5. **Reappraisal** as a store operation, run nightly on a changed goal.
+   Built as the last leg of `mecha distill` (`reappraisal.rs`), over the
+   memory store's copies. A changed goal is a charter line that is new or
+   reworded; only those lines are asked, and the answer is closed words
+   and claim indices kept as a new revision of the record. Narrower than
+   §4 in one respect: the expectation is not made again, because one
+   written after the fact is a postdiction and the verdict on record is
+   of the original.
 
 Steps 3 and 4 of §6 are not scheduled.
 

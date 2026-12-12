@@ -54,6 +54,11 @@ pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
     let dry_run = args.dry_run;
     let server = args.server.clone();
     let sessions_dir = args.sessions_dir.clone();
+    // What the charter says tonight, written down before any appraisal is
+    // made, so a record made on this pass is dated after the charter it
+    // was made under (`reappraisal.rs`).
+    #[cfg(feature = "memory-prototype")]
+    let charter_noted = if dry_run { None } else { note_charter() };
     let distilled = distill_sessions(global, args).await;
     // Row 2b-2's scoring runs on every pass that writes, whatever the
     // distillation did: it needs no model, and a prediction resolves
@@ -76,8 +81,140 @@ pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
         // evidence arrives after the record, and a session going quiet is
         // itself an answer.
         judge_expectations(global, sessions_dir).await;
+        // Step 5 of the same design's §9: the kept appraisals that stand
+        // under a charter line the owner has since added or reworded,
+        // read again under it. Last, so the appraisals and the verdicts
+        // of the night are not kept waiting behind it for a seat.
+        #[cfg(feature = "memory-prototype")]
+        if let Some((seen, lines)) = charter_noted {
+            reappraise(global, &seen, &lines).await;
+        }
     }
     distilled
+}
+
+/// The charter as the reappraisal reads it, noted in the appraisal store's
+/// ledger. `None` where there is nothing to read again against: a home
+/// that never appraised anything (it gains no directory here), or a
+/// charter or ledger that cannot be read, which is said. A missing charter
+/// file is an empty charter, and is noted as one.
+#[cfg(feature = "memory-prototype")]
+fn note_charter() -> Option<(
+    Vec<mecha_core::reappraisal::Seen>,
+    Vec<mecha_core::reappraisal::Line>,
+)> {
+    let store = AppraisalStore::open_existing_default()?;
+    let (charter, unreadable) = mecha_core::appraisal::load_charter();
+    let Some(charter) = charter.filter(|_| !unreadable) else {
+        eprintln!(
+            "mecha: the charter could not be read; no appraisal is read again against it tonight"
+        );
+        return None;
+    };
+    let lines: Vec<mecha_core::reappraisal::Line> = charter
+        .lines()
+        .iter()
+        .map(|l| mecha_core::reappraisal::Line {
+            id: l.id.clone(),
+            text: l.text.clone(),
+        })
+        .collect();
+    match store.note_charter(&lines, chrono::Utc::now()) {
+        Ok(seen) => Some((seen, lines)),
+        Err(e) => {
+            eprintln!("mecha: the charter's ledger could not be read or written ({e:#}); no appraisal is read again tonight");
+            None
+        }
+    }
+}
+
+/// The provider and model this command was started with, for a pass that
+/// asks a local model after the distillation is done.
+fn configured_model(
+    global: &GlobalOpts,
+) -> Result<(Box<dyn mecha_core::provider::Provider>, String)> {
+    let cwd = std::env::current_dir().context("cannot determine the working directory")?;
+    let cfg = Config::load(&cwd)?;
+    let (_, provider_cfg) = cfg.provider(global.provider.as_deref())?;
+    let provider = mecha_core::provider::build(provider_cfg)?;
+    let model = global
+        .model
+        .clone()
+        .or_else(|| provider_cfg.model.clone())
+        .unwrap_or_else(|| provider.default_model().to_string());
+    Ok((provider, model))
+}
+
+/// Read again each kept appraisal that stands under a changed charter line
+/// (`mecha_core::reappraisal`). What needs no model is settled first with
+/// no seat taken; only a local model is asked, a seat a call. Nothing here
+/// can stop distill.
+#[cfg(feature = "memory-prototype")]
+async fn reappraise(
+    global: &GlobalOpts,
+    seen: &[mecha_core::reappraisal::Seen],
+    lines: &[mecha_core::reappraisal::Line],
+) {
+    use mecha_core::reappraisal;
+    let (Some(store), Some(memory)) = (AppraisalStore::open_existing_default(), appraisal_memory())
+    else {
+        return;
+    };
+    let now = chrono::Utc::now();
+    let said = |tally: &reappraisal::Tally| {
+        if let Some(line) = tally.line() {
+            println!("{line}");
+        }
+    };
+    let first =
+        match reappraisal::reappraise_due(&store, &memory, seen, lines, None, now, 0, async || ())
+            .await
+        {
+            Ok(tally) => tally,
+            Err(e) => {
+                eprintln!("mecha: no appraisal was read again: {e:#}");
+                return;
+            }
+        };
+    if first.no_judge == 0 {
+        said(&first);
+        return;
+    }
+    let (provider, model) = match configured_model(global) {
+        Ok(found) => found,
+        Err(e) => {
+            eprintln!("mecha: no model to read appraisals again with: {e:#}");
+            said(&first);
+            return;
+        }
+    };
+    let Some(judge) = mecha_core::expectation::Judge::new(provider.as_ref(), model) else {
+        eprintln!(
+            "mecha: {} appraisal(s) wait for a local model to be read again: the pass reads              what the run read, and this provider is not local",
+            first.no_judge
+        );
+        said(&first);
+        return;
+    };
+    let seat = async || take_seat("a reappraisal").await;
+    match reappraisal::reappraise_due(
+        &store,
+        &memory,
+        seen,
+        lines,
+        Some(&judge),
+        now,
+        reappraisal::MAX_PER_PASS,
+        seat,
+    )
+    .await
+    {
+        Ok(second) => said(&second.after(&first)),
+        Err(e) => {
+            eprintln!("mecha: no appraisal was read again: {e:#}");
+            said(&first);
+        }
+    }
 }
 
 /// Judge each in-run appraisal's expectation whose evidence has arrived
@@ -111,20 +248,7 @@ async fn judge_expectations(global: &GlobalOpts, sessions_dir: Option<PathBuf>) 
         }
         return;
     }
-    let provider = std::env::current_dir()
-        .context("cannot determine the working directory")
-        .and_then(|cwd| Config::load(&cwd))
-        .and_then(|cfg| {
-            let (_, provider_cfg) = cfg.provider(global.provider.as_deref())?;
-            let provider = mecha_core::provider::build(provider_cfg)?;
-            let model = global
-                .model
-                .clone()
-                .or_else(|| provider_cfg.model.clone())
-                .unwrap_or_else(|| provider.default_model().to_string());
-            Ok((provider, model))
-        });
-    let (provider, model) = match provider {
+    let (provider, model) = match configured_model(global) {
         Ok(found) => found,
         Err(e) => {
             eprintln!("mecha: no model to judge in-run expectations with: {e:#}");
