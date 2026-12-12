@@ -7,23 +7,32 @@
 //! attachment: bytes for mecha to save in the chat's folder.
 //!
 //! **The message is outside content, and it is being run through a browser.**
-//! Three things hold that:
+//! Two things hold that:
 //!
 //! - **The markup is cut to a list** ([`page`], through `ammonia`): no
 //!   script, no frame, no form, no `meta` (a refresh is a navigation, and a
 //!   navigation to `file:` would print a local file into something about to
-//!   be mailed out), no `link`, no `style` element. `src` survives only as a
-//!   `data:` URL, so no picture is fetched and none is read off this disk.
+//!   be mailed out), no `link`, no `style` element, and no inline style
+//!   that names a URL. A picture's `src` survives as a `data:` URL or as
+//!   `https` to a public host name ([`public_picture`]), never a `file:`.
 //! - **The page forbids the rest itself**: a `Content-Security-Policy` in
 //!   the head mecha writes, ahead of anything of the sender's, allows inline
-//!   style and `data:` pictures and nothing else.
-//! - **The browser has no route out** ([`browser_args`]): every name
-//!   resolves to nothing and every request is sent to a proxy on a port
-//!   nothing listens on. A remote picture is how a sender learns a message
-//!   was opened, and from where.
+//!   style, and pictures over `https` or carried as `data:`, and nothing
+//!   else. No script runs and no frame, font or stylesheet loads.
 //!
-//! So the PDF holds the message's words, its layout and its inline
-//! pictures, under a From / To / Date / Subject head, and no remote logo.
+//! **Pictures are loaded, and that is a choice with a cost** (the owner,
+//! 2026-12-12): a receipt that is a picture, or one whose logo is missing,
+//! is not a document to hand a finance office. Loading one tells the sender
+//! the message was opened, when, and from what address, as opening it in a
+//! mail program with pictures on does. Nothing else is sent: the browser's
+//! profile is new for each render, so it holds no cookie, and the address
+//! is the sender's own, fixed before any model saw the message.
+//!
+//! A picture is never asked of this machine or its network: the host must
+//! be a name with a dot in it, not an address written as numbers, not
+//! `localhost`, not a name under a private suffix, and the port must be
+//! 443. What that leaves open is a public name that resolves to a private
+//! address; the request is then a `GET` for a picture, with no credential.
 //!
 //! The browser is found, never installed ([`find_browser`]); with none the
 //! tool refuses and names what to install.
@@ -71,10 +80,11 @@ pub fn find_browser() -> Option<PathBuf> {
     })
 }
 
-/// What the page lets load: inline style and `data:` pictures. Written in
+/// What the page lets load: inline style, and pictures over `https` or
+/// carried as `data:`. Written in
 /// the head ahead of the sender's markup, so nothing of theirs precedes it.
-const POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; \
-                      font-src data:; base-uri 'none'; form-action 'none'";
+const POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; \
+                      base-uri 'none'; form-action 'none'";
 
 /// Text as text: the five characters markup is made of, replaced.
 fn escape(text: &str) -> String {
@@ -116,18 +126,73 @@ fn cleaned(html: &str) -> String {
         // link's, which is text in a PDF until a reader chooses to follow it.
         .url_schemes(HashSet::from(["data", "http", "https", "mailto"]))
         .attribute_filter(|element, attribute, value| {
-            // A picture is shown only from the message itself. Anything
-            // else is dropped, so its `alt` text stands in for it.
-            if attribute == "src" || (element == "img" && attribute == "srcset") {
-                return value
+            // A picture comes from the message itself or from a public
+            // host over https. Anything else is dropped, so its `alt` text
+            // stands in for it. `srcset` goes: one list of many addresses
+            // is not worth parsing for a printed page.
+            if attribute == "src" {
+                let carried = value
                     .trim_start()
                     .to_ascii_lowercase()
-                    .starts_with("data:image/")
-                    .then(|| value.into());
+                    .starts_with("data:image/");
+                return (carried || public_picture(value)).then(|| value.into());
+            }
+            if element == "img" && attribute == "srcset" {
+                return None;
+            }
+            // Inline style is the layout, kept unless it names an address:
+            // `url(...)` is a fetch this filter does not read, and a
+            // backslash is how CSS spells one without the letters.
+            if attribute == "style" {
+                let lower = value.to_ascii_lowercase();
+                return (!lower.contains("url")
+                    && !lower.contains('\\')
+                    && !lower.contains("image"))
+                .then(|| value.into());
             }
             Some(value.into())
         });
     builder.clean(html).to_string()
+}
+
+/// Whether `src` is a picture this machine may fetch: `https`, port 443,
+/// no user or password, and a host that is a public-looking name. An
+/// address written as numbers, `localhost`, a one-word name and a name
+/// under a private suffix are all this machine's own network or one beside
+/// it, and a message must not be able to make a request there.
+pub fn public_picture(src: &str) -> bool {
+    const PRIVATE: &[&str] = &[
+        "localhost",
+        "local",
+        "internal",
+        "intranet",
+        "lan",
+        "home",
+        "corp",
+        "test",
+        "invalid",
+        "arpa",
+        "onion",
+        "ts.net",
+    ];
+    let Ok(url) = url::Url::parse(src.trim()) else {
+        return false;
+    };
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some_and(|p| p != 443)
+    {
+        return false;
+    }
+    let Some(url::Host::Domain(host)) = url.host() else {
+        return false;
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    host.contains('.')
+        && !PRIVATE
+            .iter()
+            .any(|suffix| host == *suffix || host.ends_with(&format!(".{suffix}")))
 }
 
 /// The page the browser prints: mecha's head and policy, the message's
@@ -188,8 +253,8 @@ pub fn file_name(email: &Email) -> String {
     format!("{}.pdf", if name.is_empty() { "message" } else { name })
 }
 
-/// The browser's arguments: headless, a profile of its own, no route to
-/// any network, one page printed to one file.
+/// The browser's arguments: headless, a profile made for this render (so
+/// no cookie goes with a picture's request), one page printed to one file.
 fn browser_args(profile: &Path, page: &Path, out: &Path) -> Vec<String> {
     vec![
         "--headless=new".into(),
@@ -199,12 +264,11 @@ fn browser_args(profile: &Path, page: &Path, out: &Path) -> Vec<String> {
         "--disable-extensions".into(),
         "--disable-background-networking".into(),
         "--disable-sync".into(),
-        // No name resolves, and every request goes to a port nothing
-        // listens on: with either alone an address written as numbers, or
-        // a name the proxy would have resolved, still had a way out.
-        "--host-resolver-rules=MAP * ~NOTFOUND".into(),
-        "--proxy-server=127.0.0.1:9".into(),
-        "--proxy-bypass-list=<-loopback>".into(),
+        // The names this machine answers to resolve to nothing, beside
+        // the cut that already refused them in a picture's address.
+        "--host-resolver-rules=MAP localhost ~NOTFOUND, MAP *.localhost ~NOTFOUND, \
+         MAP *.local ~NOTFOUND, MAP *.ts.net ~NOTFOUND"
+            .into(),
         format!("--user-data-dir={}", profile.display()),
         "--no-pdf-header-footer".into(),
         format!("--print-to-pdf={}", out.display()),
@@ -281,7 +345,7 @@ async fn render_in(
     if bytes.len() > max_bytes {
         return Err(format!(
             "the PDF is {} MB, over the {} MB a file may be",
-            bytes.len() >> 20,
+            bytes.len().div_ceil(1 << 20),
             max_bytes >> 20
         ));
     }
@@ -292,7 +356,8 @@ async fn render_in(
 pub fn no_browser() -> String {
     format!(
         "no browser was found to make the PDF with: install Google Chrome or Chromium, or \
-         name one in `{BROWSER_ENV}`. Nothing was fetched or written"
+         name one as `{BROWSER_ENV}` in this server's `env` in mecha's config (a shell export \
+         does not reach it). Nothing was fetched or written"
     )
 }
 
@@ -327,7 +392,13 @@ mod tests {
             <script>fetch('https://t.example/x')</script></head>
             <body onload="steal()">
             <table width="600" bgcolor="#eeeeee"><tr><td style="color:#c00" align="right">Total $871.80</td></tr></table>
-            <img src="https://t.example/pixel.gif" alt="Air Example">
+            <img src="http://t.example/pixel.gif" alt="Air Example">
+            <img src="https://img.air.example/logo.png" srcset="https://t.example/2x.png 2x" alt="mark">
+            <img src="https://127.0.0.1/admin" alt="n">
+            <img src="https://localhost/x.png" alt="l">
+            <img src="https://box.tail1234.ts.net:8443/x.png" alt="t">
+            <td style="background:url(https://t.example/bg.png)">bg</td>
+            <td style="background:u\72l(https://t.example/bg2.png)">bg2</td>
             <img src="file:///home/ines/.ssh/id_ed25519" alt="key">
             <img src="data:image/png;base64,iVBORw0KGgo=" alt="logo">
             <iframe src="file:///etc/hosts"></iframe>
@@ -346,6 +417,11 @@ mod tests {
             "<link",
             "onload",
             "t.example",
+            "127.0.0.1",
+            "localhost",
+            "ts.net",
+            "srcset",
+            "background",
             "<iframe",
             "<object",
             "<form",
@@ -361,6 +437,7 @@ mod tests {
             "style=\"color:#c00\"",
             "alt=\"Air Example\"",
             "data:image/png;base64,iVBORw0KGgo=",
+            "src=\"https://img.air.example/logo.png\"",
             "href=\"https://air.example/r\"",
         ] {
             assert!(page.contains(kept), "{kept} was lost: {page}");
@@ -369,6 +446,40 @@ mod tests {
         let policy = page.find("Content-Security-Policy").unwrap();
         assert!(policy < page.find("Total $871.80").unwrap());
         assert!(page.contains("default-src 'none'"));
+        assert!(page.contains("img-src https: data:"));
+    }
+
+    /// A picture is fetched from a public name over https, and from
+    /// nowhere that could be this machine or its network.
+    #[test]
+    fn a_picture_is_fetched_only_from_a_public_host_over_https() {
+        for yes in [
+            "https://img.air.example/logo.png",
+            " https://cdn.air.example:443/a/b.png?x=1",
+            "https://IMG.Air.Example./logo.png",
+        ] {
+            assert!(public_picture(yes), "{yes}");
+        }
+        for no in [
+            "http://img.air.example/logo.png",
+            "https://127.0.0.1/x.png",
+            "https://2130706433/x.png",
+            "https://[::1]/x.png",
+            "https://10.0.0.5/x.png",
+            "https://localhost/x.png",
+            "https://printer/x.png",
+            "https://nas.local/x.png",
+            "https://box.tail1234.ts.net/x.png",
+            "https://svc.internal/x.png",
+            "https://img.air.example:8443/x.png",
+            "https://user:pw@img.air.example/x.png",
+            "file:///etc/passwd",
+            "//img.air.example/x.png",
+            "cid:part1",
+            "not a url",
+        ] {
+            assert!(!public_picture(no), "{no}");
+        }
     }
 
     /// The envelope is text: a display name cannot write markup into it.
@@ -398,23 +509,22 @@ mod tests {
         assert!(named(&"long ".repeat(60)).len() <= 85);
     }
 
-    /// The route out is closed by the arguments themselves.
+    /// A profile of its own, one page in, one file out.
     #[test]
-    fn the_browser_is_given_no_network() {
+    fn the_browser_prints_one_page_from_a_fresh_profile() {
         let args = browser_args(
             Path::new("/p"),
             Path::new("/d/m.html"),
             Path::new("/d/m.pdf"),
         );
         for wanted in [
-            "--host-resolver-rules=MAP * ~NOTFOUND",
-            "--proxy-server=127.0.0.1:9",
-            "--proxy-bypass-list=<-loopback>",
             "--print-to-pdf=/d/m.pdf",
             "--user-data-dir=/p",
+            "--headless=new",
         ] {
             assert!(args.iter().any(|a| a == wanted), "{wanted}: {args:?}");
         }
+        assert!(args.iter().any(|a| a.contains("MAP localhost ~NOTFOUND")));
         assert_eq!(args.last().unwrap(), "file:///d/m.html");
     }
 
@@ -424,6 +534,7 @@ mod tests {
     /// when the run requires its backends.
     #[tokio::test]
     async fn a_message_is_printed_by_a_real_browser() {
+        let _one_at_a_time = RENDERS.lock().await;
         let Some(browser) = find_browser() else {
             if std::env::var("MECHA_TEST_REQUIRE_BROWSER").as_deref() == Ok("1") {
                 panic!("no browser, and MECHA_TEST_REQUIRE_BROWSER=1");
@@ -447,6 +558,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_browser_that_makes_nothing_is_an_error_and_leaves_nothing() {
+        let _one_at_a_time = RENDERS.lock().await;
         let before = leftovers();
         let err = render(Path::new("/bin/true"), "<p>x</p>", 1 << 20)
             .await
@@ -458,6 +570,10 @@ mod tests {
         assert!(err.contains("could not be started"), "{err}");
         assert_eq!(leftovers(), before, "the render's folder is removed");
     }
+
+    /// The tests that render count this process's folders in the temp
+    /// directory, so they take turns.
+    static RENDERS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     fn leftovers() -> usize {
         let mine = format!("mecha-mail-pdf-{}-", std::process::id());

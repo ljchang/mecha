@@ -4865,15 +4865,21 @@ of a reconciliation). The server renders the message with a headless Chrome
 or Chromium it finds on the machine and hands the PDF back as the same
 embedded `resource`, and it is `Workspace` in the effect table beside
 `mail_attachment_get`. The message is outside content going through a
-browser, so three things hold it, each alone enough for the case that named
-it: the markup is cut to a list (`pdf::page`, through `ammonia`: no script,
-frame, form, `link`, `style` element or `meta`, since a `meta` refresh to
-`file:` would print a local file into something about to be mailed, and a
-`src` survives only as a `data:` picture); the page's own
-`Content-Security-Policy`, written ahead of the sender's markup, allows
-inline style and `data:` pictures and nothing else; and the browser has no
-route out (every name resolves to nothing, every request goes to a proxy on
-a closed port). The file, not the exit status, is the answer: a browser that
+browser, so two things hold it: the markup is cut to a list (`pdf::page`,
+through `ammonia`: no script, frame, form, `link`, `style` element or
+`meta`, since a `meta` refresh to `file:` would print a local file into
+something about to be mailed, and no inline style naming a URL); and the
+page's own `Content-Security-Policy`, written ahead of the sender's markup,
+allows inline style and pictures and nothing else. **Pictures load, which
+the owner chose on 2026-12-12**: a receipt with no logo, or one that is a
+picture, is not a document for a finance office. A `src` survives as `data:`
+or as `https` on port 443 to a public host name (`pdf::public_picture`:
+never an address written as numbers, `localhost`, a one-word name or a
+private suffix), fetched from a profile made for that render, so with no
+cookie. The cost is that the sender learns the message was opened; the
+tool still declares no egress, because no address is the model's to name.
+A picture attached inside the message (`cid:`) is not resolved yet and
+prints as its caption. The file, not the exit status, is the answer: a browser that
 exits zero with no PDF made nothing. No browser is a refusal that names what
 to install, never a fallback to text.
 
@@ -7254,9 +7260,10 @@ gate", and `message_send`, `image_generate`, `persona_propose`,
   `command`'s file name (`feature::server_feature`'s match), and only for an
   entry from the operator's global file (`McpServerConfig::from_operator`,
   never written by any file), so a project's `./tools/mecha-mail` buys
-  nothing. A tool the table does not list is undeclared. One first-party
-  tool is `Workspace`, `mail_attachment_get`, because mecha rather than the
-  server writes its file (§mecha-mail, *an attachment is saved by mecha*):
+  nothing. A tool the table does not list is undeclared. Two first-party
+  tools are `Workspace`, `mail_attachment_get` and `mail_message_pdf`,
+  because mecha rather than the server writes the file (§mecha-mail, *an
+  attachment is saved by mecha*):
   the table's word is the switch for that write.
 - **A third-party tool is undeclared until the operator says.** `[[mcp]]
   effects` names a class per tool; it is stripped from project and
