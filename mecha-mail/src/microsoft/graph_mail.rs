@@ -995,13 +995,15 @@ impl OutlookProvider {
     /// `max_count` of them and none Graph sizes over `max_each`; the ones
     /// the body does not name are dropped. Asked whatever `hasAttachments`
     /// says: Graph leaves a message of inline pictures alone out of it.
-    /// Every one still to read when `ends` passes is left out; what was
-    /// read by then stands.
+    /// One that would take the pictures kept past `max_total` is dropped,
+    /// and every one still to read when `ends` passes is left out; what
+    /// was read by then stands.
     pub async fn inline_pictures(
         &self,
         message_id: &str,
         wanted: &[String],
         max_each: usize,
+        max_total: usize,
         max_count: usize,
         ends: tokio::time::Instant,
     ) -> Result<Vec<crate::pdf::Inside>, MailError> {
@@ -1012,11 +1014,12 @@ impl OutlookProvider {
         );
         let listed = message_pages(url, |url| async move { self.get_json(&url).await }).await?;
         let mut out: Vec<crate::pdf::Inside> = Vec::new();
+        let mut held = 0usize;
         for id in inline_image_ids(&listed, max_each)
             .into_iter()
             .take(max_count)
         {
-            if out.len() == wanted.len() {
+            if out.len() == wanted.len() || held >= max_total {
                 break;
             }
             let url = format!(
@@ -1043,7 +1046,8 @@ impl OutlookProvider {
             }) else {
                 continue;
             };
-            if bytes.len() <= max_each {
+            if bytes.len() <= max_each.min(max_total - held) {
+                held += bytes.len();
                 out.push(crate::pdf::Inside {
                     content_id,
                     mime_type: json["contentType"]
@@ -3665,6 +3669,55 @@ mod attachment_tests {
                 ("x", AttachmentKind::Unknown, None),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn the_inline_pictures_the_body_names_are_read_within_the_caps() {
+        let file = "#microsoft.graph.fileAttachment";
+        let listed = |id: &str| json!({"@odata.type": file, "id": id, "contentType": "image/png", "size": 4, "isInline": true});
+        let read = |cid: &str, data: &str| json!({"contentId": cid, "contentType": "IMAGE/PNG", "contentBytes": data});
+        let provider = scripted(vec![
+            json!({"value": [listed("a"), listed("b"), listed("c"), listed("d"), listed("e"), listed("f")]}),
+            read("<logo@shop.example>", "AAAAAA=="),
+            read("unasked", "AQEBAQ=="),
+            read("logo@shop.example", "AgICAg=="),
+            read("understated", "AwMDAwMDAwM="),
+            read("scan", "BAQEBA=="),
+        ]);
+        let wanted: Vec<String> = ["logo@shop.example", "understated", "scan", "never-there"]
+            .map(String::from)
+            .into();
+        let ends = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        let got = provider
+            .inline_pictures("m1", &wanted, 4, 8, 60, ends)
+            .await
+            .unwrap();
+        let seen: Vec<(&str, &str, &[u8])> = got
+            .iter()
+            .map(|p| {
+                (
+                    p.content_id.as_str(),
+                    p.mime_type.as_str(),
+                    p.bytes.as_slice(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("logo@shop.example", "image/png", &[0u8; 4][..]),
+                ("scan", "image/png", &[4u8; 4][..])
+            ],
+            "not the unasked one, a second of the same id, or one larger than it said"
+        );
+        let script = provider.scripted_reads.as_ref().unwrap().lock().unwrap();
+        assert_eq!(
+            script.urls.len(),
+            6,
+            "the sixth is not read: the total is met"
+        );
+        assert!(script.urls[0].contains("/me/messages/m1/attachments?$select="));
+        assert!(script.urls[5].ends_with("/me/messages/m1/attachments/e"));
     }
 
     #[tokio::test]

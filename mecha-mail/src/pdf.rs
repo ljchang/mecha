@@ -332,7 +332,7 @@ pub fn inside_wanted(email: &Email) -> Vec<String> {
 /// for all of them, and the time one hop and the whole pass may take.
 pub const MAX_PICTURES: usize = 60;
 pub const MAX_PICTURE: usize = 4 << 20;
-const MAX_PICTURES_TOTAL: usize = 16 << 20;
+pub const MAX_PICTURES_TOTAL: usize = 16 << 20;
 const MAX_HOPS: usize = 4;
 /// How many pictures are being fetched at one moment.
 const PICTURES_AT_ONCE: usize = 8;

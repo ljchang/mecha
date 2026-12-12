@@ -108,17 +108,20 @@ impl GmailProvider {
     /// The pictures of one message that its body shows by `Content-ID`,
     /// for the ids in `wanted` and no other part: one read of the message,
     /// then one fetch for each picture Gmail did not send with it. A
-    /// picture over `max_each` bytes is left out unfetched, and so is every
-    /// one still to fetch when `ends` passes; what was read by then stands.
+    /// picture over `max_each` bytes is left out unfetched, as is one that
+    /// would take the pictures read past `max_total`, and so is every one
+    /// still to fetch when `ends` passes; what was read by then stands.
     pub async fn inline_pictures(
         &self,
         message_id: &str,
         wanted: &[String],
         max_each: usize,
+        max_total: usize,
         ends: tokio::time::Instant,
     ) -> Result<Vec<crate::pdf::Inside>, MailError> {
         let message = self.get_message(&urlencode(message_id)).await?;
         let mut out = Vec::new();
+        let mut held = 0usize;
         for picture in embedded_pictures(&message["payload"]) {
             if !wanted.contains(&picture.content_id)
                 || out
@@ -126,7 +129,7 @@ impl GmailProvider {
                     .any(|p: &crate::pdf::Inside| p.content_id == picture.content_id)
                 || picture.part["body"]["size"]
                     .as_u64()
-                    .is_some_and(|size| size > max_each as u64)
+                    .is_some_and(|size| size > max_each.min(max_total - held) as u64)
             {
                 continue;
             }
@@ -154,7 +157,8 @@ impl GmailProvider {
             let Ok(bytes) = decode_base64url(&data) else {
                 continue;
             };
-            if bytes.len() <= max_each {
+            if bytes.len() <= max_each.min(max_total - held) {
+                held += bytes.len();
                 out.push(crate::pdf::Inside {
                     content_id: picture.content_id,
                     mime_type: picture.mime_type,
@@ -1990,6 +1994,61 @@ mod attachment_tests {
              "body": {"size": 5, "data": "YSxiLGM"}},
             {"partId": "4", "mimeType": "message/rfc822", "filename": "Fwd.eml",
              "body": {"size": 300, "attachmentId": "eml-id"}}]})
+    }
+
+    #[tokio::test]
+    async fn only_the_pictures_the_body_names_are_read_and_within_the_caps() {
+        let part = |n: &str, id: &str, size: u64, body: Value| {
+            let mut body = body;
+            body["size"] = json!(size);
+            json!({"partId": n, "mimeType": "image/png", "filename": "p.png",
+                   "headers": [{"name": "Content-ID", "value": format!("<{id}>")}],
+                   "body": body})
+        };
+        let mut provider = GmailProvider::new("fixture-token".into());
+        provider.scripted_reads = Some(std::sync::Arc::new(std::sync::Mutex::new(
+            [
+                json!({"payload": {"mimeType": "multipart/related", "parts": [
+                    part("1", "sent-along", 4, json!({"data": "AAAAAA"})),
+                    part("2", "understated", 1, json!({"attachmentId": "att-2"})),
+                    part("3", "fetched", 4, json!({"attachmentId": "att-3"})),
+                    part("4", "unasked", 4, json!({"attachmentId": "att-4"})),
+                    part("5", "large", 5, json!({"attachmentId": "att-5"})),
+                    part("6", "fetched", 4, json!({"attachmentId": "att-6"})),
+                    part("7", "past-the-total", 4, json!({"attachmentId": "att-7"}))]}}),
+                json!({"data": "AgICAgICAgI"}),
+                json!({"data": "AQEBAQ"}),
+            ]
+            .into(),
+        )));
+        let wanted: Vec<String> = [
+            "sent-along",
+            "fetched",
+            "large",
+            "understated",
+            "past-the-total",
+        ]
+        .map(String::from)
+        .into();
+        let ends = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        let got = provider
+            .inline_pictures("m1", &wanted, 4, 8, ends)
+            .await
+            .unwrap();
+        let seen: Vec<(&str, &[u8])> = got
+            .iter()
+            .map(|p| (p.content_id.as_str(), p.bytes.as_slice()))
+            .collect();
+        assert_eq!(
+            seen,
+            [("sent-along", &[0u8; 4][..]), ("fetched", &[1u8; 4][..])],
+            "not the unasked one, the large one, a second of the same id, one \
+             larger than it said, or one past the total"
+        );
+        let urls = provider.read_urls.lock().unwrap().clone();
+        assert_eq!(urls.len(), 3, "{urls:?}");
+        assert!(urls[1].ends_with("/attachments/att-2"));
+        assert!(urls[2].ends_with("/attachments/att-3"));
     }
 
     #[test]

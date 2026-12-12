@@ -2115,6 +2115,7 @@ impl MailTools {
                 // from the mailbox. One that is not read is counted missing
                 // and the page is made without it.
                 let named = crate::pdf::inside_wanted(email);
+                let mut unread = String::new();
                 let inside = if named.is_empty() {
                     Vec::new()
                 } else {
@@ -2132,6 +2133,7 @@ impl MailTools {
                                                 &id,
                                                 &named,
                                                 crate::pdf::MAX_PICTURE,
+                                                crate::pdf::MAX_PICTURES_TOTAL,
                                                 ends,
                                             )
                                             .await
@@ -2142,6 +2144,7 @@ impl MailTools {
                                                 &id,
                                                 &named,
                                                 crate::pdf::MAX_PICTURE,
+                                                crate::pdf::MAX_PICTURES_TOTAL,
                                                 crate::pdf::MAX_PICTURES,
                                                 ends,
                                             )
@@ -2152,10 +2155,17 @@ impl MailTools {
                         }),
                     )
                     .await;
-                    match read {
-                        Ok(Ok(inside)) => inside,
-                        _ => Vec::new(),
-                    }
+                    // Said, never passed over: "none were read" and "it has
+                    // none" are different answers.
+                    let read = match read {
+                        Ok(read) => read.map_err(|e| e.to_string()),
+                        Err(_) => Err("the mailbox did not answer in time".to_string()),
+                    };
+                    read.unwrap_or_else(|why| {
+                        tracing::warn!(thread = %thread_id, %why, "a message's inside pictures were not read");
+                        unread = format!(" The mailbox could not be asked for them: {why}.");
+                        Vec::new()
+                    })
                 };
                 let (page, pictures) = crate::pdf::page(email, domains.as_ref(), &inside).await;
                 let bytes = match crate::pdf::render(&browser, &page, MAX_ATTACHMENT).await {
@@ -2166,7 +2176,7 @@ impl MailTools {
                 let text = format!(
                     "Message of thread {thread_id} (account `{}`) as a PDF: {} · {}, from {} \
                      <{}> · {}. {} of its {} web pictures were fetched from the sender and \
-                     are in it, and {} of the {} pictures attached inside the message.",
+                     are in it, and {} of the {} pictures attached inside the message.{unread}",
                     account.name,
                     display_name(&name),
                     human_size(bytes.len() as u64),
