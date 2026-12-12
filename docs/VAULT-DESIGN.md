@@ -194,6 +194,16 @@ address on this machine or its tailnet, would have the token delivered to
 a local service. §4 applies the same rule to the browser's proxy;
 `pdf::fetch_vetted` is the precedent for both.
 
+**Precedent, not reuse, and that is a cost to settle here.** The vault
+can link neither function: `mecha-mail` depends on `mecha-core`, which
+the vault must not. Left alone that is a third copy of the list of
+internal addresses, in the process that holds every secret, and the two
+copies that exist already differ (the mail one adds multicast and the
+NAT64 prefix). So step 1 moves the list into a leaf crate with no
+dependency on mecha, at its widest, and `http_fetch`, the mail renderer
+and the vault all take it from there. A list that can only be the same
+needs no test that three agree.
+
 **For a token, use is most of the value, so the entry bounds the use.**
 Nothing tells two processes of the same user apart at a socket, and the
 vault's clients are ordinary processes of the owner's, so an unconfined
@@ -273,7 +283,13 @@ recall. There are two surfaces:
   to the web app's, and the vault refuses any signature from an origin
   other than the one setup recorded, so a later remapping breaks approval
   instead of merging the two. The vault's pages also refuse to be framed
-  and check where each write came from. An earlier draft had `mecha serve` relay a sealed value; that left
+  and check where each write came from. **The port separates scripts and
+  signatures, and does not separate cookies**: a cookie belongs to a host
+  whatever the port, so a page `mecha serve` served can read and
+  overwrite the vault's. The vault therefore keeps nothing in one. What a
+  passkey opens (the live view, a screenshot) is held on the vault's side
+  against that one signature, and the page carries its short-lived token
+  in memory and sends it as a header. An earlier draft had `mecha serve` relay a sealed value; that left
   a taken-over `mecha serve` free to serve a page that leaked what was
   typed, and this does not.
 
@@ -287,18 +303,7 @@ uses**, and the vault enforces the edge. An approval covers the entries
 the recipe names, as they were when it was signed: each one's handle,
 account name and origins, never its value. An entry that appears or
 changes afterwards is not the approved one, and neither fill nor attach
-will use it until the owner approves again.
-
-**Step 1 has no recipes and no passkey, and has the edge anyway.** What
-step 1 fetches from is a vendor definition compiled into the vault: the
-host, the two reads, the handle. The owner approves the entry it names at
-the terminal, `sudo mecha-vault approve`, which shows the handle, the
-account name and the host. `sudo` is the proof a step-1 machine has: a
-process of the owner's cannot pass it without the owner's password. Setup
-checks that `sudo` does ask for one, as it does on this machine, and says
-so plainly where it does not, since there the approval proves nothing.
-The command stays after step 2, as the way back in when a passkey is
-lost. Without this an add would be a
+will use it until the owner approves again. Without this an add would be a
 replace in all but name: a recipe approved today, its entry not yet made,
 and any process of the owner's could make that entry with a stranger's
 password and account name, which §6's check of whose account it is would
@@ -315,6 +320,25 @@ signature against a key enrolled once at setup. Nothing on the server
 holds that key, so nothing on the server can approve. The web app's own
 guard could not be the proof: it trusts a header, and a process on the
 machine can write that header.
+
+**Step 1 has no recipes and no passkey, and has the edge anyway.** What
+step 1 fetches from is a vendor definition compiled into the vault: the
+host, the two reads, the handle. The owner approves the entry it names at
+the terminal, `sudo mecha-vault approve`, which shows the handle, the
+account name and the host. `sudo` is the proof a step-1 machine has: a
+process of the owner's cannot pass it without the owner's password.
+**That holds only if it asks every time.** `sudo` remembers a password
+for some minutes on a terminal, and inside that window a `shell` call
+from the same session would pass with none. So the rule the installer
+writes for this one command sets that memory to nothing
+(`timestamp_timeout=0` on the command), and step 1's gate runs `approve`
+seconds after another `sudo` on the same terminal and requires the
+prompt. Should the gate fail, `approve` reads the password itself. Setup
+also checks that `sudo` asks for a password at all, as it does on this
+machine, and says so plainly where it does not, since there the approval
+proves nothing.
+The command stays after step 2, as the way back in when a passkey is
+lost.
 
 **The vault renders what is being approved, on its own page, and checks
 that the signature was made there.** A passkey signs the challenge it is
@@ -490,9 +514,12 @@ records is a signature over that hash.
 the service keeps a screenshot. **The vault serves it, on its own page,
 opened with the passkey**, as it serves the live view: it is a picture of
 a signed-in billing page and may show the account, a card's last digits,
-or a code in transit. It is never written anywhere `mecha serve` or a tool
-can read, so "no model is shown it" rests on who can reach the file and
-not on where a folder happens to be. Repair is by hand until step 4
+or a code in transit. Under O2's layout it is in no file `mecha serve`
+or a tool can read, so "no model is shown it" rests on who can reach the
+file and not on where a folder happens to be. In the same-user fallback
+that is not true: the file is the owner's, an unconfined process of the
+owner's can read it, and the jail and the sandbox are what is left (§3's
+table, §8). The same goes for the live view's process. Repair is by hand until step 4
 (§9).
 
 ## 6. Signing in
@@ -759,8 +786,9 @@ Stated so nobody mistakes it for closed.
   holds the passkey and the vault's page in that window has the session.
 - **The vault now has a web surface, and that is more to get right.** It
   is small, it is on loopback behind `tailscale serve` like the web app,
-  and nothing on it returns a secret. It is still a listener in the one
-  process that holds every secret.
+  and nothing on it returns a secret. It shares a host with the web app,
+  so it can use no cookie (§3). It is still a listener in the one process
+  that holds every secret.
 - **Adding an entry is harmless only while the socket stays out of every
   sandbox.** With attach a general proxy, an entry is also a route to a
   host. It gains its caller nothing because a tool confined by `bwrap` or
@@ -780,8 +808,8 @@ Stated so nobody mistakes it for closed.
 | Step | What | Gate |
 |---|---|---|
 | 0 | From the last cycle's list, count the missing receipts each route would have covered. Kept in the chat's folder, not here. | The count exists before step 1's vendor is chosen. |
-| 1 | The vault at rest, `mecha-vault add` and `approve`, the relay, the API route, `invoice_fetch` and `invoice_vendors` for one built-in API vendor. `TRIFECTA.md` channel 2b gains the fourth blind sender, with §7's argument, and `EGRESS-DESIGN.md`'s table of senders gains its row (and `mail_message_pdf`'s, which it lacks). | A real invoice lands in a chat folder and matches its charge to the cent. A canary token appears in no transcript, log, or session record. With `block_sends_after_private` on, the call is refused and the refusal says why. A request the entry does not list is refused, and a redirect to an unlisted host is refused with nothing sent to it. An entry whose host resolves to a loopback, private or tailnet address is refused with nothing sent. An entry added or changed after its approval is not attached to, and `approve` without `sudo` is refused. A confined child's connection to the socket fails, measured on each backend the feature allows, and with `landlock` configured the feature refuses to start. Under O2's layout the vault's files cannot be read as the owner; in the same-user fallback they cannot be read by a confined tool, which is all that row buys. |
-| 2 | The browser service, recipes, vault fill, live view, for the password vendors. The vault's own pages: the add form (V9), passkey enrolment and approval (V8), the live view. | From an empty profile, sign-in and fetch succeed unattended on three separate days. A canary password appears in no transcript, log, screenshot, or recall index. A request to a host off the recipe's list is refused, by name, by number and by loopback address, and a listed host whose name resolves to a loopback, private or tailnet address is refused too. A scripted `POST` the recipe does not name is refused, and the result names it, sent in turn from the page, from a cross-origin frame and from a worker. A recipe whose files were edited after approval is refused by name. An upload, a download that is not a PDF, and a download over the size cap are each refused under a recipe that would have allowed them. An install with no signature, with a signature over another hash, or with one from a key that was not enrolled, is refused. An entry added or changed after its recipe's approval is neither filled nor attached to, and the refusal says an approval is needed. The vault's pages answer on their own port only: setup with the web app's origin is refused. A signature made from the web app's origin is refused. The live view: opening it with no signature, or one from a key not enrolled, is refused; while the owner drives, a request to a host off the recipe's list is still refused; it closes when the signed-in mark appears, and, driven as its own case, when the time runs out with no sign-in. A sign-in that lands in an account other than the entry's ends signed out with a refusal. A failure's screenshot opens only on the vault's page with a signature, and is in no file a process of the owner's can read. A canary typed into the add form appears in nothing `mecha serve` wrote, and no request for it reached `mecha serve`. |
+| 1 | The vault at rest, `mecha-vault add` and `approve`, the relay, the API route, `invoice_fetch` and `invoice_vendors` for one built-in API vendor. `TRIFECTA.md` channel 2b gains the fourth blind sender, with §7's argument, and `EGRESS-DESIGN.md`'s table of senders gains its row (and `mail_message_pdf`'s, which it lacks). | A real invoice lands in a chat folder and matches its charge to the cent. A canary token appears in no transcript, log, or session record. With `block_sends_after_private` on, the call is refused and the refusal says why. A request the entry does not list is refused, and a redirect to an unlisted host is refused with nothing sent to it. An entry whose host resolves to a loopback, private or tailnet address is refused with nothing sent. An entry added or changed after its approval is not attached to, and `approve` without `sudo` is refused; run seconds after another `sudo` on the same terminal, it still asks for the password. The internal-address list is one crate's, taken by `http_fetch`, the mail renderer and the vault, and what the first two refused before they still refuse. A confined child's connection to the socket fails, measured on each backend the feature allows, and with `landlock` configured the feature refuses to start. Under O2's layout the vault's files cannot be read as the owner; in the same-user fallback they cannot be read by a confined tool, which is all that row buys. |
+| 2 | The browser service, recipes, vault fill, live view, for the password vendors. The vault's own pages: the add form (V9), passkey enrolment and approval (V8), the live view. | From an empty profile, sign-in and fetch succeed unattended on three separate days. A canary password appears in no transcript, log, screenshot, or recall index. A request to a host off the recipe's list is refused, by name, by number and by loopback address, and a listed host whose name resolves to a loopback, private or tailnet address is refused too. A scripted `POST` the recipe does not name is refused, and the result names it, sent in turn from the page, from a cross-origin frame and from a worker. A recipe whose files were edited after approval is refused by name. An upload, a download that is not a PDF, and a download over the size cap are each refused under a recipe that would have allowed them. An install with no signature, with a signature over another hash, or with one from a key that was not enrolled, is refused. An entry added or changed after its recipe's approval is neither filled nor attached to, and the refusal says an approval is needed. The vault's pages answer on their own port only: setup with the web app's origin is refused. A signature made from the web app's origin is refused. The live view: opening it with no signature, or one from a key not enrolled, is refused; while the owner drives, a request to a host off the recipe's list is still refused; it closes when the signed-in mark appears, and, driven as its own case, when the time runs out with no sign-in. A sign-in that lands in an account other than the entry's ends signed out with a refusal. A failure's screenshot opens only on the vault's page with a signature; under O2's layout it is in no file a process of the owner's can read, and in the same-user fallback in none a confined tool can. No cookie is set by any of the vault's pages. A canary typed into the add form appears in nothing `mecha serve` wrote, and no request for it reached `mecha serve`. |
 | 3 | The emailed link and code rung. | The same three-day gate for a vendor with no password. The link appears in no transcript. A message from another sender, one that fails DMARC, one with a link off the stated path, or one older than the request, is not used. Nor is one addressed to an alias of the entry's address, nor any of two that arrive in one window. The gate names the mail provider it was measured on. |
 | 4 | Recipe repair drafted by a quarantined pass over an outline of the page (roles and names, no text), installed by the owner. The reconciliation skill calls `invoice_fetch` before it asks the owner for anything. | One full monthly cycle: the count of receipts the owner had to fetch by hand, against step 0's. |
 
