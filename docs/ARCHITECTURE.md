@@ -1477,11 +1477,15 @@ as a missing file. And what the page may say is the closed `Pressed`, which
 sets a pick's share itself: a page's pick is the owner's own, never the
 holdout's. The page reports the act and no model can: there is no tool
 behind these routes. **A Redraw is one of those acts, and the door draws
-nothing.** With image learning on, the card's Regenerate is Redraw
-(`PictureRedraw.svelte`): it asks the reason, sends the same redraw turn
-Regenerate sends, and reports `redraw` only once the chat took that turn,
-into the chat it was pressed in, so a redraw the server refused is no
-verdict. A fault or no reason is the version showing losing to the next, and
+nothing.** With image learning on, the card's Regenerate is Redraw.
+`PictureRedraw.svelte` only asks the reason, on the version it was opened
+on; the page's `regenerate` sends the same redraw turn Regenerate sends and
+reports `redraw` only once the chat took that turn, and never into a chat
+arrived at meanwhile, so a card's redraw the server refused is no verdict
+(one whose chat was left during the send is drawn and not recorded). The
+call screen's button reports once its line is said into the call, which is
+as far as the page sees: a line the call then refuses still left a line
+here. A fault or no reason is the version showing losing to the next, and
 its picture is pinned; `another` is written and is no verdict
 (`Event::carries_verdict`). It is never a tap, so the thumbs stand as they
 were. The reason does not change what is drawn yet

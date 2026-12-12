@@ -2754,7 +2754,7 @@
           {#if !memoryIntent}<button class="genedit" class:on={continuingHere === shown} disabled={running} title={running ? 'A reply is running' : 'Build the next picture on this one'} onclick={() => (continuing = { key, path: shown })}>Continue</button>{/if}
           <!-- Redraw is Regenerate with its reason asked (IL10), while image
                learning is on; off, Regenerate is as it was. -->
-          {#if redrawable(entry) && learning}<PictureRedraw disabled={running} title={running ? 'A reply is running' : 'Draw this picture again, and say why if you like'} onredraw={(reason) => regenerate(picture, shown, reason)} />
+          {#if redrawable(entry) && learning}<PictureRedraw of={shown} disabled={running} title={running ? 'A reply is running' : 'Draw this picture again, and say why if you like'} onredraw={(reason) => regenerate(picture, shown, reason)} />
           {:else if redrawable(entry)}<button class="genedit" disabled={running} title={running ? 'A reply is running' : 'Draw this picture again at a new seed'} onclick={() => regenerate(picture, shown)}>Regenerate</button>{/if}
           <button class="genedit" onclick={() => savePicture(shown)}>Download</button>
           {#if pictureNote?.path === shown}<span class="genfail">not downloaded: {pictureNote.why}</span>{/if}

@@ -189,8 +189,9 @@ Under each picture:
   picture again exactly as Regenerate does. The reason is recorded and does
   not change what is drawn yet. A reason, or none, counts against the
   version you were looking at; "nothing wrong, another" counts against
-  nothing. On a call the button redraws at once and records no reason. An
-  incognito chat keeps Regenerate.
+  nothing. On a call the button redraws at once with no reason asked, which
+  counts against the picture as "no reason" does. An incognito chat keeps
+  Regenerate.
 
 **One picture draws at a time, and up to three more wait their turn.** A
 picture asked for while another is drawing joins the line instead of
@@ -403,7 +404,8 @@ stay in its cache until you clear the site's data.
   Redraw, Continue, Edit, download or save to the library, adds one line to
   `~/.mecha/imagelearn/events.jsonl`: the picture's fingerprint, which chat
   it was in, and what you did. It holds no prompt and none of the chat's
-  words. The picture itself is copied into `~/.mecha/imagelearn/blobs/`, up
+  words. The picture itself is copied into `~/.mecha/imagelearn/blobs/`
+  (not for a Redraw you marked "nothing wrong, another"), up
   to [`pin_budget_mb`](../../reference/configuration.md#image_learning);
   past that the verdict is still recorded and the card says the picture was
   not kept. Deleting an assistant chat removes its lines and pictures, and

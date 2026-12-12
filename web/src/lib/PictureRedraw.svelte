@@ -7,29 +7,30 @@
   // (`verdicts.redrew`); this only asks.
   import { REDRAW_REASONS } from './verdict.js';
 
-  let { disabled = false, title = '', onredraw } = $props();
+  // `of` is the version showing: the row is open only on the version it
+  // was opened on, so a chip never faults a picture that came into view
+  // after the question was asked (a step between versions, or a new one
+  // landing).
+  let { of, disabled = false, title = '', onredraw } = $props();
 
-  let asking = $state(false);
-  // A reply started under the open row: the redraw would be refused, so
-  // the row closes with the button.
-  $effect(() => {
-    if (disabled) asking = false;
-  });
+  let askedOf = $state(null);
+  // Closed too while a reply runs: the redraw would be refused.
+  const asking = $derived(askedOf !== null && askedOf === of && !disabled);
 
   function draw(reason) {
-    asking = false;
+    askedOf = null;
     onredraw(reason);
   }
 </script>
 
-<button class="redraw" class:on={asking} aria-expanded={asking} {disabled} {title} onclick={() => (asking = !asking)}>Redraw</button>
+<button class="redraw" class:on={asking} aria-expanded={asking} {disabled} {title} onclick={() => (askedOf = asking ? null : of)}>Redraw</button>
 {#if asking}
   <span class="reasons" role="group" aria-label="Why draw it again">
     {#each REDRAW_REASONS as [id, label] (id)}
       <button class="reason" onclick={() => draw(id)}>{label}</button>
     {/each}
     <button class="reason" title="Draw it again without saying why" onclick={() => draw(null)}>no reason</button>
-    <button class="reason skip" aria-label="Do not redraw" title="Do not redraw" onclick={() => (asking = false)}><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
+    <button class="reason skip" aria-label="Do not redraw" title="Do not redraw" onclick={() => (askedOf = null)}><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
   </span>
 {/if}
 

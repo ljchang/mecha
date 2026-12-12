@@ -135,9 +135,23 @@ is(generatedImage(mcp(mossLine, { blocked: true })), null, 'nor on a refused def
     is((s.match(/>Regenerate<\/button>/g) ?? []).length, 1, `${f}: no other Regenerate button on a card`);
     is(/\{#if redrawable\(entry\) && learning\}<PictureRedraw /.test(s), true, `${f}: the card's Redraw is gated the same way`);
     is((s.match(/<PictureRedraw /g) ?? []).length, 1, `${f}: no other Redraw on a card`);
+    // The wiring nothing else drives: the reason reaches `regenerate`, on
+    // the version showing, and the row is bound to that version.
+    is(/<PictureRedraw of=\{shown\} [^\n]*onredraw=\{\(reason\) => regenerate\(picture, shown, reason\)\} \/>/.test(s), true, `${f}: a Redraw's reason goes out with the version showing`);
   }
   is(/\{#if onregenerate && \(!redrawable \|\| redrawable\.has\(viewing\)\)\}/.test(src('PersonaCall.svelte')), true, "the call screen's Regenerate is gated");
   is(/redrawable=\{callRedrawable\}/.test(src('Personas.svelte')), true, 'and the persona chat hands it the set');
+  is(/redrawWord=\{learning \? 'Redraw' : 'Regenerate'\}/.test(src('Personas.svelte')), true, "the call's button is named as the card's is");
+  is(/onclick=\{regenerate\} disabled=\{!linked\}>\{redrawWord\}<\/button>/.test(src('PersonaCall.svelte')), true, 'and says the word it was handed');
+  // The Redraw row (PictureRedraw.svelte): each chip draws with its own
+  // reason, "no reason" with none and never as `another`, the ✕ draws
+  // nothing, and the row is open only on the version it was opened on.
+  const row = src('PictureRedraw.svelte');
+  is(/\{#each REDRAW_REASONS as \[id, label\] \(id\)\}\s*<button class="reason" onclick=\{\(\) => draw\(id\)\}>\{label\}<\/button>/.test(row), true, 'a chip draws with its reason');
+  is(/onclick=\{\(\) => draw\(null\)\}>no reason<\/button>/.test(row), true, '"no reason" draws with none');
+  is(/aria-label="Do not redraw"[^\n]*onclick=\{\(\) => \(askedOf = null\)\}/.test(row), true, 'the ✕ closes the row and draws nothing');
+  is((row.match(/\bdraw\(/g) ?? []).length, 3, 'nothing else draws: the function, the chips, and "no reason"');
+  is(/const asking = \$derived\(askedOf !== null && askedOf === of && !disabled\);/.test(row), true, 'the row is open only on the version it was opened on, and never under a running reply');
 }
 
 // A picture drawn once is not drawn inline again: the `image_view` of the file

@@ -2188,7 +2188,7 @@
               <button class="genedit" disabled={run.running} title={run.running ? `${chosen.display} is answering` : 'Change this picture'} onclick={() => editImage(shown)}>Edit</button>
               <!-- Redraw is Regenerate with its reason asked (IL10), while
                    image learning is on; off, Regenerate is as it was. -->
-              {#if redrawable(entry) && learning}<PictureRedraw --pill-margin="-4px 0 0 0" disabled={run.running} title={run.running ? `${chosen.display} is answering` : 'Draw this picture again, and say why if you like'} onredraw={(reason) => regenerate(picture, shown, reason)} />
+              {#if redrawable(entry) && learning}<PictureRedraw of={shown} --pill-margin="-4px 0 0 0" disabled={run.running} title={run.running ? `${chosen.display} is answering` : 'Draw this picture again, and say why if you like'} onredraw={(reason) => regenerate(picture, shown, reason)} />
               {:else if redrawable(entry)}<button class="genedit" disabled={run.running} title={run.running ? `${chosen.display} is answering` : 'Draw this picture again at a new seed'} onclick={() => regenerate(picture, shown)}>Regenerate</button>{/if}
               <button class="genedit" onclick={() => savePicture(shown)}>Download</button>
               {#if pictureNote?.path === shown}<span class="genfail">not downloaded: {pictureNote.why}</span>{/if}
