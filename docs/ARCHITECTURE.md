@@ -4974,6 +4974,23 @@ to install, never a fallback to text.
   listing with no `@odata.type` at all (which `$select` is not documented to
   keep), is listed as a kind mecha cannot fetch rather than dropped. A message
   with `hasAttachments` must not read as having none.
+- **The owner's reader shows a message's files without a model**
+  (the owner, 2026-12-12). The web Mail tab lists a thread's files through
+  `GET /api/mail/files` and reads one through `GET /api/mail/file`, which
+  run `mecha-mail files` and `mecha-mail file` (`MailTools::thread_files`,
+  `thread_file`): the mail program, never a tool, so nothing here is on the
+  model's surface or in the cached tool list, and nothing is saved to a
+  chat's folder. The pictures a body shows from inside the message
+  (`Email::pictures`: Gmail's image parts with a `Content-ID` that the file
+  list leaves out, Graph's inline image files) are drawn under the message
+  without asking, since reading one's own mailbox tells the sender nothing;
+  a picture on the web is still never fetched by the reader. A file is named
+  by place (an attachment's thread number, or message and picture index),
+  never by a provider handle, because a handle is good for one read. The
+  route serves a picture as one by what the mailbox calls it (PNG, JPEG,
+  GIF, WebP; not SVG) and everything else as inert bytes, `nosniff` on both.
+  Outlook pays one listing per message for this, since `hasAttachments` is
+  false for a message of inline pictures alone.
 - **Read-only, in the approval gate's sense.** It is `readOnlyHint` on the
   footing of a generated picture (the owner's ruling of 2026-09-25): it changes
   nothing in the mailbox and makes only a new file in the chat's own folder.
