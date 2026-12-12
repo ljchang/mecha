@@ -31,7 +31,6 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::Mutex;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -242,42 +241,10 @@ pub struct TodoTool {
     lists: Mutex<HashMap<PlanKey, Tracked>>,
 }
 
-/// Which conversation a plan belongs to.
-///
-/// **The conversation the turn was stamped with, where a front end stamps
-/// one; the workspace only where none does.** A workspace is not a
-/// conversation: a resumed conversation keeps its recorded workspace under a
-/// new key, so two live web chats — a reopened `main` transcript and the new
-/// `main` — shared `~/.mecha/work/web/main` and one plan, and the reopened
-/// chat's plan showed in main (2026-10-19). The same keying, for the same
-/// reason, as `ask_user`'s routing (2026-10-18).
-///
-/// The workspace stays the key for a front end that serves one conversation
-/// (the TUI, `run`, `chat`) and for a delegated task run, which gets a
-/// workspace of its own (`work::ensure(task_id)`, D14).
-///
-/// Readers derive the key from the same place the writer does: from the
-/// run's [`ToolCtx`] ([`PlanKey::of`]), or, in `serve`, from the session key
-/// it stamps into that context. Reading by the workspace a stamped run wrote
-/// under its conversation finds nothing — and the reverse is the bug above.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum PlanKey {
-    /// The front end's own name for the conversation
-    /// ([`ToolCtx::conversation`]): the web chat's session key.
-    Conversation(String),
-    /// The run's workspace, where nothing stamped a conversation.
-    Workspace(PathBuf),
-}
-
-impl PlanKey {
-    /// The key a run in `ctx` writes its plan under.
-    pub fn of(ctx: &ToolCtx) -> Self {
-        match &ctx.conversation {
-            Some(key) => Self::Conversation(key.clone()),
-            None => Self::Workspace(ctx.workspace.clone()),
-        }
-    }
-}
+/// Which conversation a plan belongs to: the key every tool with
+/// per-conversation state shares ([`ConversationKey`], where the rule and its
+/// incident are written down).
+pub type PlanKey = super::ConversationKey;
 
 /// One conversation's plan, and what the harness knows about how its steps
 /// went.
@@ -1786,6 +1753,11 @@ impl Tool for TodoTool {
         self.lists.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
+    /// One conversation's plan, for a process whose agent serves many.
+    fn forget_conversation(&self, key: &PlanKey) {
+        self.forget_in(key);
+    }
+
     async fn call(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput> {
         #[cfg(feature = "memory-prototype")]
         if let Some(memory) = &self.memory {
@@ -1905,6 +1877,7 @@ impl Tool for TodoTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     #[tokio::test]
     async fn writing_the_list_echoes_it_back_with_progress() {

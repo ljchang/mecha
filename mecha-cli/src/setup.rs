@@ -212,11 +212,39 @@ pub fn front_end_interactive(
 /// Build an agent. `interactive` decides whether an un-approved tool call can
 /// prompt a human or must fall back to the configured [`PermissionMode`].
 pub async fn prepare(opts: &GlobalOpts, interactive: bool) -> Result<Prepared> {
-    prepare_carrying(opts, interactive, None).await
+    prepare_carrying(opts, interactive, Carried::default()).await
 }
 
-/// [`prepare`], registering `todo` — a handle from a previous build — where a
-/// fresh one would go. A long-lived surface rebuilding for a model switch
+/// What a rebuild keeps of the build before it: the tools whose state
+/// belongs to the open conversations, not to the agent.
+#[derive(Default, Clone)]
+pub struct Carried {
+    /// The old `todo` handle, registered where a fresh one would go.
+    pub todo: Option<Arc<mecha_core::tool::todo::TodoTool>>,
+    /// The old `skill` tool. Not registered again — the new build has its
+    /// own enabled set and prompt block — but the new tool shares what each
+    /// conversation loaded (`SkillTool::carrying`), or a model switch would
+    /// unload every open chat's skills and lift their `tools:` narrowing.
+    pub skill: Option<Arc<mecha_core::tool::skill::SkillTool>>,
+}
+
+impl Prepared {
+    /// Put back the skills a resumed conversation had loaded, read from its
+    /// transcript (`SkillTool::rehydrate`), under the key this agent's own
+    /// runs load by. How many came back; 0 when the run carries no skills.
+    pub fn restore_loaded_skills(&self, messages: &[mecha_core::message::Message]) -> usize {
+        self.skill.as_ref().map_or(0, |skill| {
+            skill.rehydrate(
+                &mecha_core::tool::ConversationKey::of(&self.agent.context().tools),
+                messages,
+            )
+        })
+    }
+}
+
+/// [`prepare`], keeping what `carried` holds of a previous build: its `todo`
+/// handle is registered where a fresh one would go, and its `skill` tool's
+/// loaded skills are shared with the new one ([`Carried`]). A long-lived surface rebuilding for a model switch
 /// (`crate::follow`) passes its old one, so the plan every open conversation
 /// holds survives the switch — and it has to be passed *in*, not swapped in
 /// afterwards: subagents are built from the registry as it stands at that
@@ -225,9 +253,9 @@ pub async fn prepare(opts: &GlobalOpts, interactive: bool) -> Result<Prepared> {
 pub async fn prepare_carrying(
     opts: &GlobalOpts,
     interactive: bool,
-    todo: Option<Arc<mecha_core::tool::todo::TodoTool>>,
+    carried: Carried,
 ) -> Result<Prepared> {
-    let tools = prepare_tools_carrying(opts, interactive, todo).await?;
+    let tools = prepare_tools_carrying(opts, interactive, carried).await?;
     finish_prepared_tools(tools, opts).await
 }
 
@@ -1589,7 +1617,7 @@ fn load_config(opts: &GlobalOpts) -> Result<Config> {
 
 /// Resolve config, workspace, tools, and the approval policy.
 pub async fn prepare_tools(opts: &GlobalOpts, interactive: bool) -> Result<PreparedTools> {
-    prepare_tools_carrying(opts, interactive, None).await
+    prepare_tools_carrying(opts, interactive, Carried::default()).await
 }
 
 /// Staged tools plus a frozen selected launch. No MCP child or provider has
@@ -1695,12 +1723,16 @@ pub async fn finish_prepared_tools(tools: PreparedTools, opts: &GlobalOpts) -> R
     build(tools, code, opts)
 }
 
-/// [`prepare_tools`], with the todo handle a rebuild carries ([`prepare_carrying`]).
+/// [`prepare_tools`], with what a rebuild carries ([`prepare_carrying`]).
 async fn prepare_tools_carrying(
     opts: &GlobalOpts,
     interactive: bool,
-    carried_todo: Option<Arc<mecha_core::tool::todo::TodoTool>>,
+    carried: Carried,
 ) -> Result<PreparedTools> {
+    let Carried {
+        todo: carried_todo,
+        skill: carried_skill,
+    } = carried;
     let cwd = std::env::current_dir().context("cannot determine the working directory")?;
     // A driven run is honoured through one door: a fresh one-shot `mecha
     // run`, which forces its switches (`force_driven`) before it gets here
@@ -2118,7 +2150,14 @@ async fn prepare_tools_carrying(
     // Mutex, and the carried set has already had `--skill` applied — neither is
     // recoverable from config and the store.
     let skill = (!skills.is_empty()).then(|| {
-        let handle = Arc::new(mecha_core::tool::skill::SkillTool::new(skills.clone()));
+        // A rebuild's tool shares what each open conversation loaded with
+        // the one before it; the enabled set is this build's own.
+        let handle = Arc::new(match &carried_skill {
+            Some(previous) => {
+                mecha_core::tool::skill::SkillTool::carrying(skills.clone(), previous)
+            }
+            None => mecha_core::tool::skill::SkillTool::new(skills.clone()),
+        });
         registry.insert(Arc::clone(&handle) as Arc<dyn mecha_core::tool::Tool>);
         handle
     });
@@ -4338,9 +4377,16 @@ mod tests {
             ..GlobalOpts::default()
         };
         let carried = Arc::new(mecha_core::tool::todo::TodoTool::new());
-        let tools = prepare_tools_carrying(&opts, false, Some(Arc::clone(&carried)))
-            .await
-            .unwrap();
+        let tools = prepare_tools_carrying(
+            &opts,
+            false,
+            super::Carried {
+                todo: Some(Arc::clone(&carried)),
+                skill: None,
+            },
+        )
+        .await
+        .unwrap();
         let held = tools.todo.as_ref().expect("the todo tool is on by default");
         assert!(
             Arc::ptr_eq(held, &carried),
@@ -4354,6 +4400,89 @@ mod tests {
             ),
             "the registry subagents are built from holds a different todo list"
         );
+        let _ = std::fs::remove_dir_all(&workspace);
+    }
+
+    /// A rebuild's `skill` tool keeps what each open conversation loaded —
+    /// a fresh one, which is what a rebuild made before, unloaded every
+    /// chat's skills at a model switch and lifted their `tools:` narrowing.
+    /// The enabled set is the new build's: a skill gone from the store is
+    /// not loaded there, and nothing fails.
+    #[tokio::test]
+    async fn a_rebuild_keeps_each_conversations_loaded_skills() {
+        use super::{prepare_tools_carrying, Carried};
+        use mecha_core::tool::{Tool, ToolCtx};
+        let home = crate::testenv::HomeGuard::new("carried-skill");
+        let workspace = home.dir.parent().unwrap().join(format!(
+            "carried-skill-ws-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&workspace).unwrap();
+        for name in ["audit", "brief"] {
+            let dir = home.dir.join("skills").join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join("SKILL.md"),
+                format!(
+                    "---\nname: {name}\ndescription: A made-up procedure.\n\
+                     tools:\n  - fs_read\n---\nthe {name} steps\n"
+                ),
+            )
+            .unwrap();
+        }
+        let opts = GlobalOpts {
+            global_config_only: true,
+            workspace: Some(workspace.clone()),
+            ..GlobalOpts::default()
+        };
+        let chat = |key: &str| ToolCtx {
+            conversation: Some(key.to_string()),
+            ..ToolCtx::default()
+        };
+        let (a, b) = (chat("chat-a"), chat("chat-b"));
+
+        let first = prepare_tools_carrying(&opts, false, Carried::default())
+            .await
+            .unwrap();
+        let old = first.skill.clone().expect("two skills are enabled");
+        for (name, ctx) in [("audit", &a), ("brief", &b)] {
+            let out = old
+                .call(serde_json::json!({ "name": name }), ctx)
+                .await
+                .unwrap();
+            assert!(!out.is_error, "{}", out.content);
+        }
+        assert!(first.registry.surface_restriction(&a).is_some());
+
+        // `brief` leaves the store before the switch.
+        std::fs::remove_dir_all(home.dir.join("skills").join("brief")).unwrap();
+        let rebuilt = prepare_tools_carrying(
+            &opts,
+            false,
+            Carried {
+                todo: None,
+                skill: Some(old),
+            },
+        )
+        .await
+        .unwrap();
+        let new = rebuilt.skill.as_ref().expect("one skill is still enabled");
+        assert_eq!(new.loaded(&a), vec!["audit"], "the rebuild unloaded it");
+        let narrowed = rebuilt
+            .registry
+            .surface_restriction(&a)
+            .expect("and its narrowing is the new registry's");
+        assert!(narrowed.contains("fs_read") && !narrowed.contains("fs_write"));
+        assert!(!rebuilt.registry.carried_state(&a).is_empty());
+        // Gone from the enabled set: not loaded, not narrowing, no error.
+        assert!(new.loaded(&b).is_empty());
+        assert!(rebuilt.registry.surface_restriction(&b).is_none());
+
+        // The control: a build that carries nothing starts every chat empty.
+        let fresh = prepare_tools_carrying(&opts, false, Carried::default())
+            .await
+            .unwrap();
+        assert!(fresh.skill.as_ref().unwrap().loaded(&a).is_empty());
         let _ = std::fs::remove_dir_all(&workspace);
     }
 

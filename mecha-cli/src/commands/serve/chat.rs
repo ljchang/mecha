@@ -2,8 +2,8 @@
 //!
 //! The shape is the Slack connector's, because the problem is the same: **one
 //! agent, many conversations.** The agent is built once (`global_config_only`,
-//! MCP servers rooted at the `web` producer directory, no skills — the
-//! registry is shared state); everything per-conversation rides on a
+//! MCP servers rooted at the `web` producer directory, no skills yet — see
+//! [`web_agent_opts`]); everything per-conversation rides on a
 //! [`RunContext`]: jail, approver, budget, cancel token, steering queue, and
 //! an outbox route stamped with this run's session id. A conversation is
 //! *moved into* the spawned run task and handed back at the end, so the map
@@ -409,8 +409,14 @@ pub(crate) fn web_agent_opts(dynamic_goals: bool) -> Result<GlobalOpts> {
         // servers already point (the limitation is real and written
         // down in the Slack section of docs/ARCHITECTURE.md).
         workspace: Some(producer_root()?),
-        // The registry belongs to the agent and one agent serves every
-        // session — a loaded skill would be shared state across them.
+        // Still off, and no longer for the registry's sake: a loaded skill
+        // is kept per conversation now (`ConversationKey`), so one chat's
+        // does not narrow or ride into another's. What holds the switch is
+        // the incognito chat, which runs on this same agent: with skills on,
+        // every enabled skill's name and description would sit in its
+        // system prompt while `skill` itself is withheld there
+        // (`incognito::withheld`). Whether that is wanted is the owner's
+        // call, not this line's.
         no_skills: true,
         // The surface every session on this agent is matched as —
         // the board's task door too, whose session is recorded as a
@@ -729,9 +735,7 @@ impl ChatState {
             if let Some(room) = ws.session.room() {
                 // The same close as End's (`close_incognito_locked`), in the
                 // same order — plan, then room — so the two paths do not drift.
-                if let Some(todo) = &self.follower.current().todo {
-                    todo.forget_in(&mecha_core::tool::todo::PlanKey::Conversation(key.clone()));
-                }
+                forget_chat_state(&self.follower.current(), key);
                 if ws.live.is_none() {
                     if let Err(e) = room.remove() {
                         tracing::warn!("an incognito room was not removed at shutdown: {e:#}");
@@ -876,9 +880,7 @@ impl ChatState {
         if let Ok(mut routes) = self.routes.lock() {
             routes.remove(&key);
         }
-        if let Some(todo) = &self.follower.current().todo {
-            todo.forget_in(&mecha_core::tool::todo::PlanKey::Conversation(key.clone()));
-        }
+        forget_chat_state(&self.follower.current(), &key);
         Ok(Some(key))
     }
 
@@ -3054,6 +3056,13 @@ fn ensure_session_as<'a>(
                         &convo.messages,
                     );
                 }
+                // And its loaded skills, on an agent that carries skills.
+                if let Some(skill) = &bound.skill {
+                    skill.rehydrate(
+                        &mecha_core::tool::ConversationKey::Conversation(key.to_string()),
+                        &convo.messages,
+                    );
+                }
                 // Picked back up: out of the archive, as every resume is.
                 mecha_core::archive::reopened(&path, &meta.id);
                 (Session { meta, path }, convo)
@@ -3220,6 +3229,23 @@ fn incognito_gates(bound: &crate::follow::Bound) -> std::result::Result<Vec<Stri
     ))
 }
 
+/// Drop what the shared agent's tools keep for the chat under `key`: its
+/// plan, and whatever else a tool keys by conversation (a loaded skill, on an
+/// agent that carries skills).
+///
+/// One agent serves every chat, so a closed or deleted chat is named, never
+/// "everything" (`Registry::forget_conversation_state`, the one-conversation
+/// front ends' verb, would unload every open chat's). The plan is dropped
+/// through its handle as well as through the registry, because the handle is
+/// carried across a rebuild that follows the router and the registry is not.
+fn forget_chat_state(bound: &crate::follow::Bound, key: &str) {
+    let key = mecha_core::tool::ConversationKey::Conversation(key.to_string());
+    if let Some(todo) = &bound.todo {
+        todo.forget_in(&key);
+    }
+    bound.agent.registry().forget_conversation(&key);
+}
+
 /// Close the incognito chat under `key`, with the sessions lock held.
 fn close_incognito_locked(
     chat: &ChatState,
@@ -3244,11 +3270,7 @@ fn close_incognito_locked(
     if let Ok(mut routes) = chat.routes.lock() {
         routes.remove(key);
     }
-    if let Some(todo) = &chat.follower.current().todo {
-        todo.forget_in(&mecha_core::tool::todo::PlanKey::Conversation(
-            key.to_string(),
-        ));
-    }
+    forget_chat_state(&chat.follower.current(), key);
     if let Some(room) = ws.session.room() {
         if let Err(e) = room.remove() {
             tracing::warn!("an incognito room was not removed: {e:#}");
@@ -5731,11 +5753,7 @@ fn begin_turn(
                     tracing::warn!("a closed incognito room was not removed: {e:#}");
                 }
                 // And its plan, which a late `todo` call re-inserted the same way.
-                if let Some(todo) = &bound_for_task.todo {
-                    todo.forget_in(&mecha_core::tool::todo::PlanKey::Conversation(
-                        key_for_task.clone(),
-                    ));
-                }
+                forget_chat_state(&bound_for_task, &key_for_task);
             }
         }
         let mut next_waits = false;
@@ -7444,6 +7462,17 @@ fn resume_locked(
         let plan = mecha_core::tool::todo::PlanKey::Conversation(key.clone());
         if let Some(n) = todo.rehydrate(&plan, &conversation.messages) {
             tracing::debug!(items = n, "restored the resumed session's todo list");
+        }
+    }
+    // Its loaded skills the same way, and under the same key, on an agent
+    // that carries skills: read from the transcript, never kept beside it.
+    if let Some(skill) = &bound.skill {
+        let n = skill.rehydrate(
+            &mecha_core::tool::ConversationKey::Conversation(key.clone()),
+            &conversation.messages,
+        );
+        if n > 0 {
+            tracing::debug!(skills = n, "restored the resumed session's loaded skills");
         }
     }
     let mut conversation = conversation;

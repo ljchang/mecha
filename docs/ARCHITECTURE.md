@@ -6310,6 +6310,58 @@ Decisions, each a bug if undone:
   shortened tool list alone is advisory, and measurably so — a real run
   reasoned *"let me just try calling it"* about a tool that had been narrowed
   away.
+- **A loaded skill belongs to one conversation.** `SkillTool` keeps what is
+  loaded per `ConversationKey` — the conversation a front end stamped
+  (`ToolCtx::conversation`), else the workspace, the `todo` plan's keying
+  under one type — and the restriction is asked *for a run*:
+  `Tool::narrows_surface_to`, `Registry::surface_restriction`, `specs_for`,
+  `available`, `available_names` and `blind_senders` all take the asking
+  run's `ToolCtx`. The registry belongs to the agent and one agent can serve
+  many conversations, so one list per agent would let a skill loaded in one
+  chat narrow every other chat's tools and ride into their compactions.
+  `Tool::forget_conversation_state` still clears everything, for a front end
+  with one conversation (`/clear`, the next batch item);
+  `Tool::forget_conversation` drops one key, for a process that closes or
+  deletes one chat among many.
+- **A rebuilt agent's `skill` tool shares what the last one's had loaded.**
+  `setup::Carried` hands the old tool to `prepare_carrying` beside the `todo`
+  handle, and `SkillTool::carrying` builds the new one over the same map
+  with the new build's own enabled set. A fresh tool would unload every open
+  chat's skills when a surface follows the router to another model, and lift
+  each `tools:` narrowing mid-conversation. A name the new set does not hold
+  is not loaded there: it neither narrows nor is carried.
+- **A reopened conversation's loaded skills are read back from its
+  transcript** (`SkillTool::rehydrate`, called wherever the plan is
+  rehydrated), never from a copy kept beside it, in the order they were
+  loaded and only for names in the current enabled set. Two records count:
+  a `skill` call in the conversation as it now stands, with no `file`
+  argument and a recorded result that is not an error; and, for a load a
+  compaction cut, the `[loaded: …]` line `carried_state` writes directly
+  under its section's intro, which names every loaded skill, the ones too
+  long to carry included.
+- **That line is the only thing read of a carried block, at one position,
+  because a restore is not narrow-only.** The restriction is the union of
+  what the loaded skills declare, so restoring a skill the conversation
+  never loaded *widens* a narrowed surface and carries its body as live
+  state. A procedure body, a summary and another tool's section can all hold
+  text shaped like a skill's heading, so none of them is read: the line
+  counts only in the head message, in the block that opens with
+  `CARRIED_HEADER` after a `SUMMARY_HEADER` block, with `skill` as that
+  block's first section. A skill name is lowercase letters, digits and
+  hyphens (`skill::validate_name`), so the list needs no escaping.
+- **A load made before a compaction is lost** when that compaction's block
+  does not open with that section and line: `[agent] carried_state` was off,
+  the agent that compacted had no `skill` tool, a tool whose name sorts
+  before `skill` carried state ahead of it (none does today), or the block
+  was written before the line existed. A load in a turn a rewrite removed is
+  not restored either. Losing one leaves the surface as wide as if the skill
+  had never been loaded.
+- **The web chat and Slack still carry no skills** (`no_skills` in
+  `serve::chat::web_agent_opts` and the Slack connector). Shared state is no
+  longer the reason. The web switch waits on a ruling about incognito chats,
+  which run on the web agent and would get the level-1 list in their system
+  prompt with `skill` withheld; Slack stamps no conversation and forgets no
+  thread.
 - **A loaded skill crosses a compaction verbatim**, via `carried_state`. A
   summariser preserves what is true and drops how far you got, and for a
   procedure it does something worse: a paraphrased procedure is a *different*

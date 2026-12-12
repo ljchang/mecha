@@ -47,6 +47,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its first writing in the appraisal file are left as they were. Builds
   with `memory-prototype` only; up to 40 records a night, newest first.
 
+### Changed
+
+- **A loaded skill belongs to the conversation that loaded it.** The `skill`
+  tool kept one list of loaded skills per agent, so where one agent serves
+  several conversations a skill's `tools:` list would have narrowed all of
+  them and its procedure would have been carried into each one's compaction.
+  It is now kept per conversation, and the tool surface is worked out for
+  the run that asks. `mecha chat`, `mecha tui` and `mecha batch` behave as
+  before. Web chat and Slack still load no skills.
+- **A resumed conversation gets its loaded skills back.** `mecha chat
+  --resume`, `mecha tui`, `mecha run` and a resumed question now read which
+  skills the conversation had loaded from its transcript, so a skill's
+  `tools:` list applies again and its procedure is carried across the next
+  compaction. Before, a resumed conversation kept the procedure's text and
+  lost the restriction. A skill since disabled or removed is not restored.
+
 ## [0.1.25] - 2026-12-11
 
 ### Changed

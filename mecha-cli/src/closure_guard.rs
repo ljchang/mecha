@@ -213,8 +213,8 @@ impl Tool for ClosedStatusGuard {
     fn defers(&self) -> bool {
         self.inner.defers()
     }
-    fn narrows_surface_to(&self) -> Option<Vec<String>> {
-        self.inner.narrows_surface_to()
+    fn narrows_surface_to(&self, ctx: &ToolCtx) -> Option<Vec<String>> {
+        self.inner.narrows_surface_to(ctx)
     }
     fn runs_a_fresh_conversation(&self) -> bool {
         self.inner.runs_a_fresh_conversation()
@@ -224,6 +224,9 @@ impl Tool for ClosedStatusGuard {
     }
     fn forget_conversation_state(&self) {
         self.inner.forget_conversation_state()
+    }
+    fn forget_conversation(&self, key: &mecha_core::tool::ConversationKey) {
+        self.inner.forget_conversation(key)
     }
     /// The one method NOT delegated — this override is what `wrap` and
     /// `verify` key on, and delegating it would make the wrapper invisible
