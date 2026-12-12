@@ -1368,6 +1368,23 @@ loop is what stops a picture loop (`IMAGE-DESIGN.md` §5.5).
     themselves, against 16 of the 126 that followed one counted right
     (2026-12-12, counted afterwards with `people_graph`'s graph). Until
     then a restage was counted and said, never drawn again.
+  - **A fresh seed fixes fewer than half, and moves the room** (replayed
+    2026-12-12). The 33 one-person restages on record that had counted
+    over were drawn again from their recorded calls on this rule's build
+    (`mecha replay --run-call 1`, at the recorded sampling; a replay draws
+    with no LoRA, and each of the 33 was drawn with one). 3 were not
+    counted and 3 were far over. Of the other 27 the first render, at the
+    scene's seed, counted right in 18: without the LoRA the extra person
+    mostly did not come back. The 9 that counted one over were drawn again:
+    4 were fixed (2 on the second render, 2 on the third) and 5 stayed over
+    through both redraws. Of the 16 fresh-seed renders counted, 4 were
+    right, where a first picture at a seed of its own is right in 244 of
+    277 on record: such a scene draws its second figure at most seeds, not
+    only its own. `layout_similarity` to the picture restaged from was 0.66
+    at the median for the 9 renders at the scene's seed and 0.35 for the 16
+    at fresh seeds. So the rule is worth two renders' wait for under half
+    the pictures it draws again, and the room it then shows is a new one;
+    the manifest's `layout` is there to read real use, with the LoRA, by.
   - **What the result says:** nothing when the first render counted right;
     that it was drawn again when a redraw fixed it, and for a restage that
     its place may look different from the picture it was restaged from;

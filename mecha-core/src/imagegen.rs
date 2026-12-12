@@ -2216,8 +2216,9 @@ impl PeopleCheck {
             // The first render is the one kept: no later one counted right.
             Again::IfRight if renders > 1 => format!(
                 "The picture seems to show {} where the scene has {}. It was drawn again at \
-                 other seeds ({renders} renders in all) and none that was counted showed \
-                 fewer, so the first is kept, at the seed that drew the scene before.",
+                 other seeds ({renders} renders in all) and each one counted still showed \
+                 more than the scene has, so the first is kept, at the seed that drew the \
+                 scene before.",
                 people(kept),
                 self.expected
             ),
@@ -4202,7 +4203,7 @@ impl ImageGenerate {
                 break;
             }
             req.seed = draw_seed(ctx);
-            let again = self
+            let redrawn = self
                 .backend
                 .generate(
                     &self.cfg,
@@ -4212,8 +4213,8 @@ impl ImageGenerate {
                     ctx.image_trail.as_deref(),
                 )
                 .await;
-            left.extend(again.left);
-            match again.image {
+            left.extend(redrawn.left);
+            match redrawn.image {
                 Ok(bytes) => renders.push((bytes, req.seed)),
                 // Stopped while counting or drawing again: a finished render
                 // is in hand, and it is kept, not thrown away with the stop.
