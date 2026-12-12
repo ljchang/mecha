@@ -20,13 +20,21 @@
 const ID_LINE = 'Message id (for mail_reply): ';
 const FOOTER = /^--- end of thread · \d+ messages?$/;
 
-/** The id on a `--- ` chunk's header lines, or null when it has none. */
+/**
+ * The id line on a `--- ` chunk's header lines: `undefined` when there is
+ * no such line, `null` when the line is there and says nothing, else the
+ * id. **The line is what makes a chunk a message; its value is only what
+ * files are joined by.** A sender's empty `Message-ID` is printed as a bare
+ * line, and reading that as "no line" dropped the message from the reader
+ * (review of #1018).
+ */
+const ID_STEM = ID_LINE.trimEnd();
 function headerId(chunk) {
   const ls = chunk.split('\n');
   for (let j = 1; j < ls.length && ls[j].trim() !== ''; j++) {
-    if (ls[j].startsWith(ID_LINE)) return ls[j].slice(ID_LINE.length).trim() || null;
+    if (ls[j].startsWith(ID_STEM)) return ls[j].slice(ID_STEM.length).trim() || null;
   }
-  return null;
+  return undefined;
 }
 
 export function parseThread(text) {
@@ -44,10 +52,11 @@ export function parseThread(text) {
   const whole = [];
   for (const piece of lines.slice(i).join('\n').split(/\n(?=--- )/)) {
     const c = piece.trim();
-    if (c.startsWith('--- ') && (headerId(c) !== null || FOOTER.test(c))) whole.push(piece);
+    if (c.startsWith('--- ') && (headerId(c) !== undefined || FOOTER.test(c))) whole.push(piece);
     else if (whole.length) whole[whole.length - 1] += `\n${piece}`;
   }
   const messages = [];
+  let lined = false;
   for (const piece of whole) {
     const c = piece.trim();
     const ls = c.split('\n');
@@ -61,11 +70,13 @@ export function parseThread(text) {
       j++;
     }
     const body = ls.slice(j).join('\n').trim();
-    messages.push({ meta, subject, id: headerId(c), body });
+    const id = headerId(c);
+    if (id !== undefined) lined = true;
+    messages.push({ meta, subject, id: id ?? null, body });
   }
   // No piece with an id line is not this format (or an older one's): the
   // caller shows the text as it came, never the closing count alone.
-  if (!messages.some((m) => m.id !== null)) return null;
+  if (!lined) return null;
   const claimed = new Map();
   for (const m of messages) if (m.id !== null) claimed.set(m.id, (claimed.get(m.id) ?? 0) + 1);
   for (const m of messages) if (m.id !== null && claimed.get(m.id) > 1) m.id = null;

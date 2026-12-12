@@ -212,4 +212,14 @@ await test('every URL built here is a path the demo check is told about', async 
   assert.equal(seen.length, 3);
 });
 
+await test('a message whose id line says nothing is still a message, with no files', async () => {
+  const parsed = parseThread(`account: work\n\n${head('Ada', '')}\n\nfirst body\n\n${head('Bo', 'm2')}\n\nsecond body\n\n--- end of thread · 2 messages`);
+  assert.deepEqual(parsed.messages.slice(0, 2).map((m) => [m.id, m.body]), [[null, 'first body'], ['m2', 'second body']]);
+  // Every id empty: still this format, each message drawn, none joined.
+  const bare = parseThread(`account: work\n\n${head('Ada', '')}\n\nonly body\n`);
+  assert.equal(bare.messages[0].body, 'only body');
+  assert.equal(bare.messages[0].id, null);
+  assert.deepEqual(messageFiles({ messages: [{ id: '', pictures: [{ picture: 0, name: 'p.png', mime_type: 'image/png' }], attachments: [] }] }, null, 'a', 't').pictures, []);
+});
+
 console.log(`mail-files: ${passed} passed`);
