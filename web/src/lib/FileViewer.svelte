@@ -2,6 +2,12 @@
   // One file, shown in the page: a picture, a PDF's pages, or text. See
   // `file-view.js` for what is shown how, and why nothing is opened by the
   // browser as a document.
+  //
+  // A native modal dialog: while it is open the browser itself makes the
+  // rest of the page inert and keeps focus inside, so nothing behind it can
+  // be reached to open a second file under this one's name. One mount shows
+  // one file; the pages that mount this key it on the file's address, so
+  // another file is another viewer.
   import { onMount } from 'svelte';
   import { apiFetch as fetch } from './api.js';
   import { viewKind, pageScale, MAX_VIEW_BYTES, MAX_TEXT_CHARS, MAX_PAGES } from './file-view.js';
@@ -84,7 +90,7 @@
   }
 
   onMount(() => {
-    sheet?.focus();
+    sheet?.showModal();
     const show = kind === 'pdf' ? showPdf : kind === 'text' ? showText : null;
     if (!show) {
       state = 'shown';
@@ -106,9 +112,20 @@
 
 <svelte:window onkeydowncapture={onkey} />
 
-<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="veil" onclick={(e) => e.target === e.currentTarget && close()}>
-  <div class="viewer" role="dialog" aria-modal="true" aria-label={name} tabindex="-1" bind:this={sheet}>
+<!-- A click on the dialog itself is a click on its backdrop: the frame
+     inside covers all of it. `cancel` is Escape and a phone's back. -->
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+<dialog
+  class="viewer"
+  aria-label={name}
+  bind:this={sheet}
+  onclick={(e) => e.target === sheet && close()}
+  oncancel={(e) => {
+    e.preventDefault();
+    close();
+  }}
+>
+  <div class="frame">
     <header>
       <span class="name">{name}</span>
       {#if kind === 'pdf' && pages}<span class="count">{pages === 1 ? '1 page' : pages > MAX_PAGES ? `first ${MAX_PAGES} of ${pages} pages` : `${pages} pages`}</span>{/if}
@@ -129,28 +146,31 @@
       {/if}
     </div>
   </div>
-</div>
+</dialog>
 
 <style>
-  .veil {
-    position: fixed;
-    inset: 0;
-    z-index: 60;
-    background: rgba(8, 9, 16, 0.78);
-    display: flex;
-    justify-content: center;
-    align-items: stretch;
-    padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
-  }
   .viewer {
-    display: flex;
-    flex-direction: column;
-    width: min(920px, 100%);
+    width: min(920px, calc(100% - 24px));
+    height: calc(100% - max(12px, env(safe-area-inset-top)) - max(12px, env(safe-area-inset-bottom)));
+    max-width: none;
+    max-height: none;
+    margin: auto;
+    padding: 0;
+    color: inherit;
     background: var(--bg);
     border: 1px solid var(--accent-900);
     border-radius: 10px;
     overflow: hidden;
     outline: none;
+  }
+  .viewer::backdrop {
+    background: rgba(8, 9, 16, 0.78);
+  }
+  .frame {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
   }
   header {
     display: flex;

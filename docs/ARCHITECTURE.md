@@ -2519,9 +2519,12 @@ module.
     is an `<img>`, text is a text node, and a PDF's bytes are fetched as
     inert bytes and painted to canvases by a bundled PDF.js
     (`pdf-pages.js`: no XFA, no wasm, no fetch of its own; the pinned build
-    has no path that compiles code from a document, which a pin bump is
-    checked against; its fonts and the plain-script decoders a scan needs
-    are copied into the build). The cost is a parser of a stranger's file
+    has no path that compiles code from a document, which whoever bumps
+    the pin re-checks by hand; its fonts and the plain-script decoders a
+    scan needs are copied into the build, and the build fails if a bump
+    drops one). The viewer is a native modal dialog, so the page behind it
+    is inert while a file is open, and it is keyed on the file's address:
+    another file is another viewer. The cost is a parser of a stranger's file
     running in the page that holds the approval buttons, which the owner
     chose over page pictures made on the server; what holds it is the CSP
     (`script-src 'self'`, no `unsafe-eval`) and that nothing a PDF draws is

@@ -1243,7 +1243,10 @@
 </div>
 
 {#if viewing}
-  <FileViewer url={viewing.url} name={viewing.name} onclose={() => (viewing = null)} />
+  <!-- Keyed: another file is another viewer, never this one re-labelled. -->
+  {#key viewing.url}
+    <FileViewer url={viewing.url} name={viewing.name} onclose={() => (viewing = null)} />
+  {/key}
 {/if}
 
 <style>
