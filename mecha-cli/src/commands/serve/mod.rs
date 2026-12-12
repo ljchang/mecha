@@ -8612,7 +8612,7 @@ mod boundary_tests {
             .map(|p| {
                 let kind = p.extension().unwrap().to_string_lossy().into_owned();
                 if kind == "mode" {
-                    assert_eq!(std::fs::read_to_string(&p).unwrap(), "ask");
+                    assert_eq!(std::fs::read_to_string(&p).unwrap(), "ask started");
                 }
                 kind
             })
@@ -8632,6 +8632,87 @@ mod boundary_tests {
         }
         // The reads made nothing more: still the transcript and its setting.
         assert_eq!(std::fs::read_dir(chat.sessions_dir()).unwrap().count(), 2);
+        // The page opens a chat before it reads it (`Chat.svelte`
+        // `connect`), so its chip has the server's word for a new chat from
+        // the first read, never its own default.
+        let read = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/chat/new")
+                    .header(TAILSCALE_LOGIN, "owner@example.com")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(body(read).await["mode"], "ask");
+    }
+
+    /// Settings → Chats reads and writes where a new chat starts, through
+    /// its own route and nothing else: a word that is not a mode changes
+    /// nothing, a forged request is refused before the handler, and the
+    /// chat opened after a change starts there.
+    #[tokio::test]
+    async fn the_new_chat_setting_is_read_and_written_through_its_route() {
+        let _home = crate::testenv::HomeGuard::new("web-start-mode");
+        let chat = chat::test_chat();
+        let app = app(Arc::clone(&chat));
+        let read = |uri: &str| {
+            Request::builder()
+                .uri(uri)
+                .header(TAILSCALE_LOGIN, "owner@example.com")
+                .body(Body::empty())
+                .unwrap()
+        };
+        let choose = |mode: &str| {
+            Request::builder()
+                .method("POST")
+                .uri("/api/settings/chats")
+                .header(TAILSCALE_LOGIN, "owner@example.com")
+                .header("x-mecha-request", "1")
+                .header("content-type", "application/json")
+                .body(Body::from(serde_json::json!({ "mode": mode }).to_string()))
+                .unwrap()
+        };
+        let setting = |app: Router| async move {
+            body(app.oneshot(read("/api/settings/chats")).await.unwrap()).await
+        };
+
+        let unset = setting(app.clone()).await;
+        assert_eq!(unset["new_chat_mode"], "ask");
+        assert_eq!(unset["default"], "ask");
+        assert!(unset["error"].is_null());
+
+        let odd = app.clone().oneshot(choose("everything")).await.unwrap();
+        assert_eq!(odd.status(), StatusCode::BAD_REQUEST);
+        let mut forged = choose("allow");
+        forged.headers_mut().remove("x-mecha-request");
+        assert_eq!(
+            app.clone().oneshot(forged).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(setting(app.clone()).await["new_chat_mode"], "ask");
+
+        let chosen = app.clone().oneshot(choose("allow")).await.unwrap();
+        assert_eq!(chosen.status(), StatusCode::OK);
+        assert_eq!(setting(app.clone()).await["new_chat_mode"], "allow");
+        assert_eq!(
+            app.clone()
+                .oneshot(post("/api/chat/fresh", ""))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::NO_CONTENT
+        );
+        let opened = body(app.clone().oneshot(read("/api/chat/fresh")).await.unwrap()).await;
+        assert_eq!(opened["mode"], "allow");
+
+        // A word this build does not know is said as unknown, with why.
+        std::fs::write(chat.sessions_dir().join("new-chat.mode"), "plan").unwrap();
+        let damaged = setting(app.clone()).await;
+        assert!(damaged["new_chat_mode"].is_null());
+        assert!(damaged["error"].as_str().unwrap().contains("plan"));
     }
 
     /// Point the graph redactor at nothing for the guard's lifetime: a test

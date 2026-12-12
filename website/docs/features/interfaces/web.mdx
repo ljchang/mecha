@@ -288,10 +288,19 @@ not. `allow` runs them without asking.
 under **Settings → Chats**: read-only, ask or allow. The choice is kept on
 the server, so it holds on every device, and that page is the only thing
 that writes it: nothing a model or a message says can. It applies to the
-next chat you start. A chat you already have keeps its own mode, a task's
-conversation still starts read-only, and a chat that wakes with nobody
-there is narrowed as before. If the choice cannot be read, a new chat
-starts read-only and the Settings page says so.
+next chat you start at the page. A chat you already have keeps its own
+mode, and a task's conversation or a chat a voice call makes still starts
+read-only. If the choice cannot be read, a new chat starts read-only and
+the Settings page says so.
+
+A chat can wake with nobody there, to run a follow-up it proposed. Such a
+turn never shows a card and never runs anything that would need one. What
+it may do beyond reading depends on whether **you** set the chat's mode: in
+a chat you switched to `ask` or `allow` with the chip, it runs a call that
+one of your own
+[approval rules](/docs/reference/configuration#rule-and-approval) marks
+`allow`. In a chat still on the mode it started with, it runs read-only,
+as it always did, whatever that starting mode is.
 
 The chip in the header is the control and the display, and it cycles in
 ascending order of what runs unasked. **Entering `allow` asks first; leaving
@@ -328,9 +337,9 @@ approve or deny it, on any device, or until you stop the run, which ends
 the card as *blocked by policy*, not as a user denial. Machine refusals and
 human corrections are different facts and only one of them should teach the
 learner anything. Cards used to lapse after two minutes, which ended a run
-whose owner was still reading what it asked. The one card that still has a
-limit is a folder request during a voice call (two minutes), since nobody
-on a call is looking at the page.
+whose owner was still reading what it asked. The one place a card still
+has a limit is a voice call (two minutes), since nobody on a call is
+looking at the page.
 
 ### Files
 

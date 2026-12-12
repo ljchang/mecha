@@ -30,10 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   chip was changed. It now starts in `ask`, or in the mode chosen under the
   new **Settings → Chats** (read-only, ask or allow; kept on the server in
   `~/.mecha/sessions/new-chat.mode`, written only by that page). Existing
-  chats keep their mode, a task's conversation still starts read-only, and
-  a chat that wakes with nobody there is narrowed as before. An approval
-  card no longer expires after two minutes: it waits until you answer it or
-  stop the run. A voice call's folder request keeps the two-minute limit.
+  chats keep their mode, and a task's conversation or a chat a voice call
+  makes still starts read-only. A chat that wakes with nobody there is
+  unchanged: it acts on a wider mode only if you set that mode yourself
+  with the chip, and otherwise runs read-only. An approval card no longer expires after two minutes: it waits
+  until you answer it or stop the run. A voice call's cards keep the
+  two-minute limit.
 
 - **The embeddings server's model is a choice from a catalog, and a new
   install serves EmbeddingGemma 2.** `mecha embedder list` shows the three

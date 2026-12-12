@@ -7067,11 +7067,19 @@ now makes the move one recorded event:
   are: a cloned repo must not bring a wider start into a trusted session.
   Its one writer is `POST /api/settings/chats`; a choice that cannot be
   read, or cannot be kept for the new chat, starts that chat read-only. A
-  task's conversation does not take it, and an unattended turn is narrowed
-  from whatever the chat holds, as before. **A typed turn's approval card
-  has no expiry** (`WebApprover::timeout` is `None`): it stands until it is
-  answered or the run is stopped, which drains it as `Blocked`. The
-  two-minute limit stays on a spoken turn's grant card. **Why the registry and
+  task's conversation does not take it, and neither does a chat a voice
+  call makes (`SessionInit::from_call`): nobody on a call sees a card, so
+  its first write is refused at once as it always was. **An unattended turn
+  is narrowed only from a mode the owner set** (`chat::unattended_mode`):
+  the start is written as `ask started`, the chip's tap as `ask`, and a
+  woken turn in a chat still on its start runs read-only, as a chat nobody
+  widened always did. Without the mark, starting in `ask` would have
+  handed every woken turn whatever the owner's `allow` rules cover
+  (`ModeApprover::permit`), with nobody having chosen that (review of
+  #1014). **A typed turn's approval card has no expiry**
+  (`chat::card_limit`): it stands until it is answered or the run is
+  stopped, which drains it as `Blocked`. A spoken turn's cards keep the
+  two-minute limit, with or without `--voice-yes`. **Why the registry and
   not the variable:** the command string can set the variable
   (`MECHA_RUN_POSTURE=interactive mecha tasks set …`), which on #293 was
   allowed and recorded `owner-approved` wherever a run held no marker.
