@@ -612,7 +612,11 @@ fn build(
                  becomes a draft a person can release; it is the gate `--no-outbox` runs against"
             );
         }
-        mecha_core::policy::ExecPolicy::from_config(&live.rules, cfg.approval.strict_inline_eval)?
+        policy_for(
+            &live.rules,
+            cfg.approval.strict_inline_eval,
+            driven.is_some(),
+        )?
     });
 
     // Subagents are built from the same tool pool but get their own registry —
@@ -1302,6 +1306,23 @@ pub fn switch_off(opts: &mut GlobalOpts, lever: Lever) {
         Lever::SuccessExamples => opts.no_success_examples = true,
         Lever::InRunAppraisal => opts.no_in_run_appraisal = true,
     }
+}
+
+/// The approval rules a run is judged by. A driven run keeps the
+/// inline-eval floor behind its sandbox too: the owner's ruling
+/// (`docs/DRIVER-DESIGN.md` R11), and its refusals are a count the run's
+/// record is read by.
+fn policy_for(
+    rules: &[mecha_core::policy::RuleConfig],
+    strict_inline_eval: bool,
+    driven: bool,
+) -> Result<mecha_core::policy::ExecPolicy> {
+    let policy = mecha_core::policy::ExecPolicy::from_config(rules, strict_inline_eval)?;
+    Ok(if driven {
+        policy.keeping_the_floor()
+    } else {
+        policy
+    })
 }
 
 /// The surfaces a driven run drops (`docs/DRIVER-DESIGN.md` D1b), as levers:
@@ -4994,6 +5015,36 @@ mod live_rules_tests {
     }
     fn nothing(_: &str) -> bool {
         false
+    }
+
+    /// Inline code behind a closed sandbox is asked about in a driven run
+    /// and nowhere else (DRIVER-DESIGN R11).
+    #[test]
+    fn a_driven_run_keeps_the_inline_eval_floor_behind_its_sandbox() {
+        #[derive(serde::Deserialize)]
+        struct File {
+            rule: Vec<RuleConfig>,
+        }
+        let rules = toml::from_str::<File>(
+            r#"
+[[rule]]
+tool = "shell"
+pattern = ["rm", "-rf"]
+decision = "forbid"
+match = ["rm -rf build"]
+"#,
+        )
+        .unwrap()
+        .rule;
+        let inline = serde_json::json!({"command": "python3 -c 'print(1)'"});
+        let ruling = |driven: bool| {
+            policy_for(&rules, true, driven)
+                .unwrap()
+                .decide_for("shell", &inline, true)
+                .map(|r| r.decision)
+        };
+        assert_eq!(ruling(true), Some(RuleDecision::Prompt));
+        assert_ne!(ruling(false), Some(RuleDecision::Prompt));
     }
 
     /// The table the glue is measured against: each row is one thing a

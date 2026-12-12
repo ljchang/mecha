@@ -645,6 +645,22 @@ impl Tool for Shell {
         })
     }
 
+    /// Two facts, both the sandbox's: what a command writes stays in the
+    /// workspace (bwrap or docker with no `writable` mount — and
+    /// `Sandbox::preflight` stops a run whose sandbox does not work), and
+    /// nothing in it reaches the network. A `writable` mount lets code
+    /// delete outside the workspace, where a `forbid` on `rm` cannot see
+    /// it (review of #1001), and a backend that only narrows the network
+    /// does not close it; neither earns this. A `readable` mount does not
+    /// lose it: what is read there has no way out. Asked of the sandbox
+    /// the call will run in, grants mounted, as `call` builds it: a write
+    /// grant is a `writable` mount by another door, and keeps the floor;
+    /// a read grant does not.
+    fn confines_commands(&self, ctx: &ToolCtx) -> bool {
+        let sandbox = self.sandbox.with_grants(&ctx.grants.all());
+        sandbox.writes_stay_in_workspace() && !sandbox.can_reach_network()
+    }
+
     fn capabilities(&self) -> Capabilities {
         // Unconfined, `shell` is universal: it reads your machine, it can
         // `curl` data out, and it can delete things. Taint tracking cannot see
@@ -1363,6 +1379,45 @@ mod tests {
             network,
             ..SandboxConfig::default()
         })))
+    }
+
+    /// Only a sandbox that is on and closes the network lets `shell` say
+    /// its commands are confined, which is what lifts the approval rules'
+    /// inline-eval floor. Landlock narrows the network without closing it.
+    #[test]
+    fn shell_says_its_commands_are_confined_only_behind_a_closed_sandbox() {
+        assert!(shell_with(Backend::Bwrap, false).confines_commands(&ToolCtx::default()));
+        assert!(shell_with(Backend::Docker, false).confines_commands(&ToolCtx::default()));
+        assert!(!shell_with(Backend::Bwrap, true).confines_commands(&ToolCtx::default()));
+        assert!(!shell_with(Backend::None, false).confines_commands(&ToolCtx::default()));
+        assert!(!shell_with(Backend::Landlock, false).confines_commands(&ToolCtx::default()));
+        let mounting = |writable: &[&str], readable: &[&str]| {
+            Shell::new(Arc::new(Sandbox::new(SandboxConfig {
+                kind: Backend::Bwrap,
+                network: false,
+                writable: writable.iter().map(std::path::PathBuf::from).collect(),
+                readable: readable.iter().map(std::path::PathBuf::from).collect(),
+                ..SandboxConfig::default()
+            })))
+        };
+        // Code that can write outside the workspace can delete there.
+        assert!(!mounting(&["/srv/projects"], &[]).confines_commands(&ToolCtx::default()));
+        // The owner's grants are mounts made per call: a write grant is a
+        // place outside the workspace, a read grant is not.
+        use crate::grant::{Access, Grant, Grants, Source};
+        let granting = |access| ToolCtx {
+            grants: Grants::standing(vec![Grant {
+                path: "/srv/papers".into(),
+                access,
+                source: Source::Config,
+            }]),
+            ..ToolCtx::default()
+        };
+        let shell = shell_with(Backend::Bwrap, false);
+        assert!(!shell.confines_commands(&granting(Access::Write)));
+        assert!(shell.confines_commands(&granting(Access::Read)));
+        // A toolchain mounted read-only changes nothing it can do.
+        assert!(mounting(&[], &["/opt/toolchain"]).confines_commands(&ToolCtx::default()));
     }
 
     /// The built-ins' effect classes (`tool::effect`, ROLLOUT-DESIGN.md

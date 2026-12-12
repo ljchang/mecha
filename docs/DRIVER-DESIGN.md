@@ -1017,6 +1017,10 @@ and, **once any `[[rule]]` rule names `shell`**, `[approval]
 strict_inline_eval`, on by default, which floors any segment whose head
 runs its arguments (`timeout`, `env`, `make`, `xargs`, `find -exec`,
 `sh -c`, `bash -c`) at `prompt`. Then `timeout 600 cargo test` is refused.
+**#1001 (2026-12-12) lifts the floor for a confined shell everywhere else, and
+not here:** a driven run's rule set is built with
+`ExecPolicy::keeping_the_floor`, so the floor is reachable exactly as R11
+ruled and the approval-floor count reads as before.
 **With no `shell` rule loaded at all, the floor is unreachable:**
 `ExecPolicy::decide` returns `None` before either floor site when no rule
 names the tool (pinned by `no_rules_means_no_opinion_and_todays_behaviour`),

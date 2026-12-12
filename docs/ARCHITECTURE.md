@@ -7488,6 +7488,19 @@ refusal. The specification and the survey behind it are
   `prompt` floor: the wrapper's argv is judged against the rules whatever the
   setting, because that lookup only ever raises the decision, and gating it
   once made turning the knob off silently disable the `timeout 5 rm -rf` rule.
+  **The floor is for a command nothing else bounds**: a tool that says its
+  commands are confined (`Tool::confines_commands` — `shell` behind bwrap or
+  docker with no network, no `writable` mount and no write grant on the call;
+  a `readable` mount or a read grant keeps it) is
+  judged by `ExecPolicy::decide_for` without it, word lookups untouched. The
+  lookups read commands, not source: a `forbid` still fires on what a wrapper
+  or a shell runs, and inline `python3 -c` code that does the same thing
+  through a library call names no forbidden word, so there the sandbox is the
+  only bound. A driven run keeps the floor behind its sandbox
+  (`ExecPolicy::keeping_the_floor`; `DRIVER-DESIGN.md` R11). On
+  2026-12-11 a chat set to `allow` asked about every `python3 -c` a bwrap-
+  confined run wrote, where the code could reach the chat's folder and nothing
+  else.
   A quoted argument the splitter finds opaque (`bash -ec 'cd /tmp; rm -rf
   x'`) gets the same forbidden-word search an opaque outer command gets. The
   floor is about inline source and wrappers, **not about an interpreter

@@ -45,6 +45,23 @@
 //! `timeout 5 rm -rf`. `[approval] strict_inline_eval` is on by default;
 //! turning it off is a decision someone makes on purpose.
 //!
+//! **The floor is for a command nothing else bounds.** It exists because
+//! words cannot see inside code. A tool that says its commands run inside
+//! a working sandbox with no network and no write outside the workspace
+//! ([`crate::tool::Tool::confines_commands`]) is bounded by that instead,
+//! and the floor does not apply to it ([`ExecPolicy::decide_for`]): the code
+//! can change the run's own folder and what the owner granted, and send
+//! nothing, which is what any plain command there can already do. The
+//! word lookups are untouched, so a `forbid` still fires on a command a
+//! wrapper or a shell runs (`timeout 5 rm -rf x`, `bash -ec 'rm -rf x'`).
+//! They read commands, not source: `python3 -c` code that removes a file
+//! by its own library call names no forbidden word, and where the floor
+//! is lifted nothing asks about it. The sandbox is what bounds that.
+//! A driven run keeps the floor confined or not
+//! ([`ExecPolicy::keeping_the_floor`]), as the owner ruled for it.
+//! Before this, a chat the owner had set to `allow`
+//! asked about every `python3 -c` a confined run wrote (2026-12-11).
+//!
 //! **Examples are checked at load.** An `allow` rule and every patterned
 //! rule must carry `match` examples, every `match` example must match the
 //! rule and every `not_match` must not — so a rule that does not do what its
@@ -239,6 +256,8 @@ pub struct Ruling {
 pub struct ExecPolicy {
     rules: Vec<RuleConfig>,
     strict_inline_eval: bool,
+    /// Keep the floor for a confined command too ([`Self::keeping_the_floor`]).
+    floor_when_confined: bool,
 }
 
 impl Default for ExecPolicy {
@@ -255,6 +274,7 @@ impl ExecPolicy {
         ExecPolicy {
             rules: Vec::new(),
             strict_inline_eval: true,
+            floor_when_confined: false,
         }
     }
 
@@ -348,7 +368,8 @@ impl ExecPolicy {
                                 anyhow::bail!(
                                     "{name}: `match` example {ex:?} would be asked about at run \
                                      time, not allowed — {:?} runs its arguments and \
-                                     `strict_inline_eval` never allows that; pick an example \
+                                     `strict_inline_eval` asks about that wherever the \
+                                     command is not confined; pick an example \
                                      the rule really allows",
                                     seg.join(" ")
                                 );
@@ -381,7 +402,17 @@ impl ExecPolicy {
         Ok(ExecPolicy {
             rules: rules.to_vec(),
             strict_inline_eval,
+            floor_when_confined: false,
         })
+    }
+
+    /// This rule set with the inline-eval floor applied to a confined
+    /// command as well. A driven run asks for it: the owner ruled that the
+    /// floor stays on there, and its refusals are a count the run's record
+    /// is read by (`docs/DRIVER-DESIGN.md` R11).
+    pub fn keeping_the_floor(mut self) -> Self {
+        self.floor_when_confined = true;
+        self
     }
 
     pub fn is_empty(&self) -> bool {
@@ -406,6 +437,17 @@ impl ExecPolicy {
     /// Judge one call. `None` means no rule spoke, and the approver decides
     /// as it always has.
     pub fn decide(&self, tool: &str, input: &Value) -> Option<Ruling> {
+        self.decide_for(tool, input, false)
+    }
+
+    /// [`Self::decide`] for a tool that may confine what it runs. `confined`
+    /// is the tool's own word that this command runs inside a sandbox with
+    /// no network: the inline-eval floor is then not applied, and nothing
+    /// else changes — every `forbid` and `prompt` rule, by pattern or by
+    /// words, is asked exactly as for an unconfined command. A rule set
+    /// built with [`Self::keeping_the_floor`] applies the floor regardless.
+    pub fn decide_for(&self, tool: &str, input: &Value, confined: bool) -> Option<Ruling> {
+        let strict_inline_eval = self.strict_inline_eval && (!confined || self.floor_when_confined);
         let rules: Vec<&RuleConfig> = self.rules_for(tool).collect();
         if rules.is_empty() {
             return None;
@@ -491,7 +533,7 @@ impl ExecPolicy {
             // (PR #148's review). Over-approximate like `narrowing_words`,
             // and only at segment heads, so `ls *.txt | grep make` is not a
             // wrapper because a wrapper's name appears in it.
-            if self.strict_inline_eval
+            if strict_inline_eval
                 && opaque_segments(command).iter().any(|seg| {
                     runs_its_arguments(seg)
                         // A head the shell will expand is a program this
@@ -575,7 +617,7 @@ impl ExecPolicy {
                 }
                 // Under the strict check, never below Prompt: an allowlisted
                 // interpreter is not an allowlisted command.
-                if self.strict_inline_eval {
+                if strict_inline_eval {
                     decision = Some(
                         decision
                             .unwrap_or(RuleDecision::Prompt)
@@ -1155,6 +1197,7 @@ mod tests {
         ExecPolicy {
             rules,
             strict_inline_eval: true,
+            floor_when_confined: false,
         }
     }
 
@@ -1386,6 +1429,7 @@ mod tests {
         let loose = ExecPolicy {
             rules: vec![rule("shell", &[&["python3"]], RuleDecision::Allow)],
             strict_inline_eval: false,
+            floor_when_confined: false,
         };
         assert_eq!(
             loose.decide("shell", &cmd("python3 -c 'import os' > /tmp/x")),
@@ -1485,6 +1529,7 @@ mod tests {
         // With the strict check off, the interpreter rule is taken at its word.
         let loose = ExecPolicy {
             strict_inline_eval: false,
+            floor_when_confined: false,
             ..p.clone()
         };
         assert_eq!(
@@ -1786,6 +1831,51 @@ mod tests {
         assert_eq!(p.decide("shell", &cmd("git status > out")), None);
     }
 
+    /// A confined command is not asked about for running code from its
+    /// arguments, split or opaque, and is still forbidden by what that code
+    /// is seen to wrap. Unconfined, the same commands ask.
+    #[test]
+    fn the_inline_eval_floor_is_for_an_unconfined_command() {
+        let p = ExecPolicy {
+            rules: vec![
+                rule("shell", &[&["rm"], &["-rf"]], RuleDecision::Forbid),
+                rule("shell", &[&["ls"]], RuleDecision::Allow),
+            ],
+            strict_inline_eval: true,
+            floor_when_confined: false,
+        };
+        let ask =
+            |c: &str, confined: bool| p.decide_for("shell", &cmd(c), confined).map(|r| r.decision);
+        for inline in [
+            "python3 -c 'print(1)'",
+            "python3 -c 'print(1)' > out.txt",
+            "python3 <<< 'print(1)'",
+        ] {
+            assert_eq!(ask(inline, false), Some(RuleDecision::Prompt), "{inline}");
+            assert_eq!(ask(inline, true), None, "{inline}");
+        }
+        // A rule set that keeps the floor asks confined or not.
+        let kept = p.clone().keeping_the_floor();
+        for confined in [false, true] {
+            assert_eq!(
+                kept.decide_for("shell", &cmd("python3 -c 'print(1)'"), confined)
+                    .map(|r| r.decision),
+                Some(RuleDecision::Prompt),
+                "confined={confined}"
+            );
+        }
+        // The word lookups do not depend on confinement.
+        for wrapped in ["timeout 5 rm -rf x", "bash -ec 'cd /tmp; rm -rf x'"] {
+            assert_eq!(ask(wrapped, true), Some(RuleDecision::Forbid), "{wrapped}");
+        }
+        // And `decide` is the unconfined answer.
+        assert_eq!(
+            p.decide("shell", &cmd("python3 -c 'print(1)'"))
+                .map(|r| r.decision),
+            Some(RuleDecision::Prompt)
+        );
+    }
+
     /// Turning the inline-eval strictness off does not switch off the wrapper
     /// lookup: `timeout 5 rm -rf x` is forbidden under either setting,
     /// because the lookup only ever raises the decision.
@@ -1797,6 +1887,7 @@ mod tests {
                 rule("shell", &[&["ls"]], RuleDecision::Allow),
             ],
             strict_inline_eval: false,
+            floor_when_confined: false,
         };
         for laundered in [
             "timeout 5 rm -rf x",
