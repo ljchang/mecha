@@ -2530,7 +2530,8 @@ module.
     (`script-src 'self'`, no `unsafe-eval`) and that nothing a PDF draws is
     markup. The server's rule above is unchanged. All of a PDF's pages share one canvas
     allowance (`file-view.js` `pageArea`), since each stays painted until
-    the viewer closes. A waiting draft's carried file is
+    the viewer closes. While it is open no key reaches the page's own shortcuts. The
+    page offers a file only on a waiting draft; a carried file is
     served by `review::file` through `carried::kept`, the read a release
     makes: the hash comes out of the draft, never the request, and a kept
     copy that is not the pinned bytes is refused, not shown.

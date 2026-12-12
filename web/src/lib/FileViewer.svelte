@@ -85,11 +85,15 @@
     onclose?.();
   }
 
+  // Every key ends here while the viewer is open. A modal dialog makes the
+  // page behind it inert for the pointer and for focus, not for the page's
+  // own window key listeners: the Outbox's would still send the draft on
+  // Enter, and the mail desk's archive on `a`, under a file being read.
+  // Stopping the event keeps a key's own effect (Tab, a button's Enter,
+  // scrolling) and only keeps it from those listeners.
   function onkey(e) {
-    if (e.key === 'Escape') {
-      e.stopPropagation();
-      close();
-    }
+    e.stopPropagation();
+    if (e.key === 'Escape') close();
   }
 
   onMount(() => {
@@ -113,7 +117,7 @@
   });
 </script>
 
-<svelte:window onkeydowncapture={onkey} />
+<svelte:window onkeydowncapture={onkey} onkeyupcapture={(e) => e.stopPropagation()} onkeypresscapture={(e) => e.stopPropagation()} />
 
 <!-- A click on the dialog itself is a click on its backdrop: the frame
      inside covers all of it. `cancel` is Escape and a phone's back. -->
