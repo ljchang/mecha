@@ -151,7 +151,14 @@ impl AppraisalStore {
             .append(true)
             .open(&path)
             .with_context(|| format!("opening {}", path.display()))?;
-        writeln!(file, "{}", serde_json::to_string(&row)?)?;
+        // One buffer, one write, synced: this ledger is read whole or not
+        // at all, so a line cut short would stop every later pass.
+        let mut entry = serde_json::to_string(&row)?;
+        entry.push('\n');
+        file.write_all(entry.as_bytes())
+            .with_context(|| format!("writing {}", path.display()))?;
+        file.sync_data()
+            .with_context(|| format!("syncing {}", path.display()))?;
         seen.push(row);
         Ok(seen)
     }
@@ -464,6 +471,9 @@ impl Tally {
     /// count.
     pub fn after(mut self, first: &Tally) -> Tally {
         self.due = first.due;
+        // What the first pass stamped is no longer due, so this pass
+        // never saw it. What it failed to keep still is: this pass tried
+        // it again and counts it, so `failed` is not added.
         self.nothing_to_read += first.nothing_to_read;
         self
     }

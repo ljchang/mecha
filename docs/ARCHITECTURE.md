@@ -12302,9 +12302,12 @@ records it reads and writes are the memory store's copies.
   not asked (`strays`). The record's origin and taint are untouched.
 - **The expectation is not re-made.** A prediction written after the fact
   is a postdiction, which the backfill refuses for the same reason, and
-  the verdict and score on record are of the one made at the time. This
-  narrows §4 of the design, which names the expectation among what is
-  made again.
+  the verdict and score on record are of the one made at the time (a
+  second verdict for a record is refused, so a new prediction could never
+  be judged). This narrows §4 of the design, which names the expectation
+  among what is made again; the owner's ruling of 2026-12-12 (§8,
+  ruling 5). The implication is made again, except on a record written
+  after the fact (`TextAppraisal::backfilled`), which carries none.
 - **Which charter a record was read under is recorded.** A reappraised
   record carries it (`Reappraised::under`: line ids and digests of their
   words, never the words). One that was not is read against
@@ -12321,6 +12324,12 @@ records it reads and writes are the memory store's copies.
   `memory-session appraisals-backfill` leaves a reappraised copy as kept.
   A forgotten session's record is not served to the pass and a write back
   to one is refused.
+- **A bearing on a reworded line does not outlive the wording.** Once a
+  record is read again, its old bearing on each asked line is gone,
+  whether or not the reply gave a new one: it was made under words the
+  line no longer has. A line left without one is counted
+  (`Reappraised::unjudged`). That includes a record stamped with no call.
+  The appraisal file still holds the bearing as first written.
 - **Bounded, and a reply that says nothing writes nothing.** At most
   `reappraisal::MAX_PER_PASS` calls a pass, newest record first, a seat
   for each. A record with no claim and no assumption is stamped with no

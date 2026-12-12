@@ -346,6 +346,19 @@ The owner's, 2026-12-10, each as proposed and the first revised:
 4. **The goals supplied are the run's goal chain (`SituationBrief`) and
    every charter line**, as the nightly appraiser lists them today.
 
+And one of 2026-12-12, on step 5 of §9 as built:
+
+5. **A reappraisal makes the bearings and the implication again, and
+   leaves the expectation as it was.** §4 names all three. A prediction
+   written after the fact is a postdiction, the verdict and score on
+   record are of the one made at the time, and it would be the only prose
+   a reappraisal stored. The implication is made again because it is
+   where a changed goal shows, and the pass is shown what the record
+   claimed at the time and nothing that happened after; a record written
+   after the fact carries no implication and gains none. Changing the
+   implication only where a changed line is worked against was offered
+   and not taken up.
+
 ## 9. As pull requests
 
 1. **One reply, and the nightly record.** `interpretation::parse_reply`

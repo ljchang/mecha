@@ -294,6 +294,12 @@ impl SessionMemory {
                 Err(_) => kept.unreadable += 1,
             }
         }
+        // The two are read together by position: a record kept back under
+        // the other kind's key is a wrong write, not a missing one.
+        ensure!(
+            kept.during.len() == kept.appraisals.len(),
+            "the kept appraisals and their kinds fell out of step"
+        );
         Ok(kept)
     }
 }
