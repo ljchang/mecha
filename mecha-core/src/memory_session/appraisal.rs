@@ -66,6 +66,21 @@ pub struct KeptAppraisals {
     pub during: Vec<bool>,
 }
 
+impl KeptAppraisals {
+    /// The kept records that were read again under a changed charter line
+    /// (`reappraisal.rs`), by the key each is kept under: whether it was
+    /// made during a run, its session and its id. What a copy of the
+    /// appraisal file into the store must leave as kept.
+    pub fn reappraised(&self) -> std::collections::BTreeSet<(bool, String, String)> {
+        self.during
+            .iter()
+            .zip(&self.appraisals)
+            .filter(|(_, a)| a.reappraised.is_some())
+            .map(|(during, a)| (*during, a.session_id.trim().to_string(), a.id.clone()))
+            .collect()
+    }
+}
+
 /// The store as the place a reappraisal reads records from and keeps them
 /// back to (`reappraisal.rs`). A forgotten session's record is not
 /// served, and a write back to one is refused as any write is.

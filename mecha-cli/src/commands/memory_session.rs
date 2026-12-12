@@ -225,12 +225,7 @@ pub async fn execute(args: Args) -> Result<()> {
             // line is not written over with the file's row: the file keeps
             // the record as first made, and the store's copy is the one
             // that moved on (`reappraisal.rs`).
-            let reappraised: std::collections::BTreeSet<(String, String)> = kept_before
-                .appraisals
-                .iter()
-                .filter(|a| a.reappraised.is_some())
-                .map(|a| (a.session_id.trim().to_string(), a.id.clone()))
-                .collect();
+            let reappraised = kept_before.reappraised();
             let mut read_again = 0usize;
             let mut refused = Vec::new();
             // A row that names no session cannot be kept (its source id is
@@ -274,7 +269,7 @@ pub async fn execute(args: Args) -> Result<()> {
                     forgotten += 1;
                     continue;
                 }
-                if reappraised.contains(&(session.to_string(), row.id.clone())) {
+                if reappraised.contains(&(during, session.to_string(), row.id.clone())) {
                     read_again += 1;
                     continue;
                 }

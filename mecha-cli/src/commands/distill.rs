@@ -190,7 +190,8 @@ async fn reappraise(
     };
     let Some(judge) = mecha_core::expectation::Judge::new(provider.as_ref(), model) else {
         eprintln!(
-            "mecha: {} appraisal(s) wait for a local model to be read again: the pass reads              what the run read, and this provider is not local",
+            "mecha: {} appraisal(s) wait for a local model to be read again: the pass reads \
+             what the run read, and this provider is not local",
             first.no_judge
         );
         said(&first);

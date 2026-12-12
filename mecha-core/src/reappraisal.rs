@@ -378,7 +378,11 @@ fn apply(
             }
         }
     }
-    if let Some(implication) = reply.implication {
+    // A record written after the fact carries no implication, and gains
+    // none here: the store's write door refuses it one for the reason it
+    // refuses it a prediction (`TextAppraisal::backfilled`), and this
+    // write does not go through that door.
+    if let Some(implication) = reply.implication.filter(|_| !row.backfilled) {
         differs |= row.implication != Some(implication);
         row.implication = Some(implication);
     }
@@ -909,7 +913,26 @@ mod tests {
     /// stamped with no call, and a withdrawn session's is left alone.
     #[tokio::test]
     async fn what_is_not_read_again_is_counted_and_left_as_it_was() {
+        use crate::session::{Mark, MarkAction, Marks};
         let store = store("counted");
+        // The owner's marks are read from beside the sessions, and one
+        // session here is withdrawn after its record was kept.
+        let sessions = store.root().join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        Marks::append(
+            &sessions,
+            &Mark {
+                session_id: "s-w".into(),
+                action: MarkAction::Experiment,
+                at: Utc::now(),
+                reason: None,
+            },
+        )
+        .unwrap();
+        let store = AppraisalStore::open(store.root().to_path_buf())
+            .unwrap()
+            .with_marks_from(&sessions);
+        assert!(store.is_withdrawn("s-w").unwrap());
         let before = [line("inbox", "Keep the inbox clear.")];
         store
             .note_charter(&before, at("2026-12-01T00:00:00Z"))
@@ -929,6 +952,7 @@ mod tests {
             (false, record("apr-c", "s-c", "2026-11-02T00:00:00Z")),
             (false, bare),
             (false, fresh.clone()),
+            (false, record("apr-w", "s-w", "2026-11-06T00:00:00Z")),
         ]);
         shelf.refuse = Some("apr-b");
         let now = at("2026-12-07T00:00:00Z");
@@ -972,6 +996,8 @@ mod tests {
             );
         }
         assert_eq!(shelf.row("apr-fresh"), fresh);
+        // The withdrawn session's record was never due and never shown.
+        assert_eq!(shelf.row("apr-w").reappraised, None);
         assert!(tally.after(&none).line().unwrap().contains("4 record(s)"));
     }
 
@@ -1056,11 +1082,55 @@ mod tests {
         assert_eq!((tally.due, tally.reappraised, tally.failed), (3, 2, 1));
         let kept = memory.appraisals_kept().unwrap();
         assert_eq!((kept.appraisals.len(), kept.in_run), (2, 1));
+        // What a copy of the file into the store leaves as kept, by the
+        // key each record is under.
+        assert_eq!(
+            kept.reappraised(),
+            [
+                (false, "s-night".to_string(), "apr-night".to_string()),
+                (true, "s-run".to_string(), "apr-run".to_string()),
+            ]
+            .into_iter()
+            .collect()
+        );
         for row in &kept.appraisals {
             assert_eq!(row.reappraised.as_ref().unwrap().times, 1, "{}", row.id);
             assert_eq!(row.implication, Some(Implication::Ask));
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A record written after the fact carries no implication, and a
+    /// reappraisal gives it none: its bearings are made again, the word
+    /// for what to do next is not.
+    #[test]
+    fn a_backfilled_record_gains_no_implication() {
+        let current = [line("inbox", "Answer the inbox the same day.")];
+        let reply = || {
+            read_reply(
+                r#"{"judgments": [{"goal": "charter:inbox", "bearing": "obstructs"}], "implication": "ask"}"#,
+                &[&current[0]],
+                2,
+            )
+            .unwrap()
+        };
+        let now = at("2026-12-07T00:00:00Z");
+        let mut backfilled = record("apr-b", "s-b", "2026-11-01T00:00:00Z");
+        backfilled.backfilled = true;
+        backfilled.implication = None;
+        assert!(apply(
+            &mut backfilled,
+            &[&current[0]],
+            reply(),
+            &current,
+            "m",
+            now
+        ));
+        assert_eq!(backfilled.implication, None);
+        assert_eq!(backfilled.judgments.last().unwrap().bearing, Bearing::Bad);
+        let mut made_then = record("apr-t", "s-t", "2026-11-01T00:00:00Z");
+        apply(&mut made_then, &[&current[0]], reply(), &current, "m", now);
+        assert_eq!(made_then.implication, Some(Implication::Ask));
     }
 
     /// A stamp this build cannot read is no stamp, and the ledger is read
