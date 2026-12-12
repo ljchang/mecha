@@ -1467,6 +1467,58 @@ mod tests {
         assert_eq!(class_of(&CompactTool, false), EffectClass::Undeclared);
     }
 
+    /// A background run's approver in its own folder (the owner's ruling,
+    /// 2026-12-12): what stays inside the folder goes ahead, and every other
+    /// call that would have asked is the machine's no.
+    #[tokio::test]
+    async fn a_work_folder_approver_passes_what_stays_in_the_folder_and_nothing_else() {
+        use crate::tool::{Approver, Decision, WorkFolderApprover};
+        let input = serde_json::json!({});
+        let approver = WorkFolderApprover { routed: Vec::new() };
+        let passes: [&dyn Tool; 3] = [&FsWrite, &FsEdit, &shell_with(Backend::Bwrap, false)];
+        for tool in passes {
+            assert_eq!(
+                approver.approve(tool, &input).await,
+                Decision::Allow,
+                "{}",
+                tool.name()
+            );
+        }
+        // A shell the sandbox does not hold, one with a network, and tools
+        // nobody has classified: refused, and as policy, never as the owner.
+        let refused: [&dyn Tool; 4] = [
+            &shell_with(Backend::None, false),
+            &shell_with(Backend::Bwrap, true),
+            &super::super::todo::TodoTool::new(),
+            &CompactTool,
+        ];
+        for tool in refused {
+            match approver.approve(tool, &input).await {
+                Decision::Blocked(why) => assert!(why.contains("nobody is at this run"), "{why}"),
+                other => panic!("{} was not refused: {other:?}", tool.name()),
+            }
+        }
+        // A name the operator routed is the outbox's, whatever it declares.
+        let routing = WorkFolderApprover {
+            routed: vec!["fs_write".into()],
+        };
+        assert!(matches!(
+            routing.approve(&FsWrite, &input).await,
+            Decision::Blocked(_)
+        ));
+        // An approval rule's allow is still the yes nobody is here to give.
+        assert_eq!(approver.permit(&CompactTool, &input).await, Decision::Allow);
+        // And every question for a person is refused, a grant among them.
+        assert!(matches!(
+            approver.escalate_access(&FsWrite, &input, "outside").await,
+            Decision::Blocked(_)
+        ));
+        assert!(matches!(
+            approver.consult(&FsWrite, &input, "a rule asks").await,
+            Decision::Blocked(_)
+        ));
+    }
+
     /// `shell` may stand in a granted directory, as the file tools may read
     /// it: the call mounts the grant, and a `cwd` the same call refused
     /// would leave the mount unreachable (review of #711). Without the grant

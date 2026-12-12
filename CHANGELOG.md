@@ -49,6 +49,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A background task run can write in its own work folder.** A task handed
+  to a background run (`mecha tasks work --unattended`, the board's *run in
+  background*) used to have every write refused, so it could read and draft
+  and nothing else. In the task's own work directory, `fs_write`, `fs_edit`
+  and a sandboxed `shell` now run without asking. Everything else is as it
+  was: sends are staged, a tool an approval rule allows runs, and any other
+  call that needs approval is refused. A folder you granted is read-only to
+  such a run even where the grant says `write`, and a directory you name
+  with `-w` stays behind approval. `permission_mode = "read-only"` still
+  refuses every write.
 - **A picture that continues an earlier one is drawn again when it shows a
   person too many.** Such a picture is drawn at the earlier one's seed,
   which keeps its room, and until now it was counted but never drawn again:

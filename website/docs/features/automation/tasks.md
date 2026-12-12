@@ -74,9 +74,23 @@ drafts it staged in the outbox. Nothing is sent. If the run fails, the task goes
 back to the status it had before.
 
 A terminal run is attended: it asks you before any tool call that needs
-approval. `--unattended` uses the trigger posture instead. Reads run, sends
-stage, and anything that needs approval is refused rather than left waiting for
-nobody.
+approval. `--unattended` has nobody to ask, so it works within fixed limits:
+
+- Reads run, and sends are staged in the outbox.
+- **In the task's own work directory, the run writes without asking.**
+  `fs_write`, `fs_edit` and `shell` go ahead there. `shell` is included only
+  when your [sandbox](/docs/features/security) confines it to that directory
+  with no network; otherwise it is refused.
+- A tool one of your [approval rules](/docs/reference/configuration#rule-and-approval)
+  marks `allow` runs.
+- Everything else that needs approval is refused rather than left waiting for
+  nobody: a tool that changes something outside, and a write outside the work
+  directory. A folder you [granted](/docs/features/security) is read-only to
+  such a run, even where the grant says `write`.
+
+The limits apply when `permission_mode` is `ask`. Under `read-only` every write
+is still refused. If you pass `-w` to name a directory yourself, writes there
+are refused as well, since the directory holds your files and not the run's.
 
 To take over a conversation you started elsewhere, such as a task planned in
 the web chat, pass `--resume <session>`. The run continues that transcript,
@@ -135,8 +149,9 @@ question with ⚠, and `show` and `answer` warn you before continuing. An inject
 model can ask a well-formed question too. The question will not resume if
 another run is already working the task, so stop that run first.
 
-`answer --unattended` resumes without terminal prompts. Use it when nothing is
-reading a terminal. Anything that needs approval is then refused by policy
+`answer --unattended` resumes without terminal prompts, within the same limits
+as `tasks work --unattended` above. Use it when nothing is
+reading a terminal. Anything else that needs approval is then refused by policy
 instead of being recorded as a denial from you. See the
 [CLI reference](/docs/reference/cli#questions).
 

@@ -361,7 +361,8 @@ pub struct TaskWorkBody {
 /// process: the web approval cards belong to a chat session's `RunContext`,
 /// and a spawned `mecha tasks work` builds its own agent. So the run takes
 /// the trigger posture — reads run, sends stage, anything needing approval is
-/// refused — which is D3's rule exactly: *a run gets more permission by
+/// refused, apart from work inside the task's own folder
+/// (`setup::works_unasked`) — which is D3's rule exactly: *a run gets more permission by
 /// acquiring a human, never by asking for one*. The way to give this run more
 /// is to open its conversation, where `ask` mode's cards already work.
 ///

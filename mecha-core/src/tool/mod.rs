@@ -2270,6 +2270,58 @@ impl Approver for FileDenyApprover {
     }
 }
 
+/// The approver of a background run working in a folder of its own, with
+/// nobody to ask: a call whose whole effect is inside that folder goes
+/// ahead, an approval rule's `allow` goes ahead as it does under
+/// [`ModeApprover`], and every other call that would have asked is refused.
+///
+/// The owner's ruling (2026-12-12), for `mecha tasks work --unattended`: a
+/// task run is handed work to do, and under `ModeApprover { Ask }` its first
+/// `fs_write` was refused, so it could read and draft and nothing else.
+///
+/// **What "inside that folder" means is [`effect::class_of`]'s
+/// `Workspace`, and nothing looser.** That class is earned in code (a
+/// built-in's own declaration, or mecha's first-party table), an `[[mcp]]
+/// effects` line cannot claim it, and a tool whose recipient the model
+/// names resolves `Irreversible` ahead of it, which is where an unconfined
+/// `shell` lands. A routed name is `Staged`. So what this lets through is
+/// `fs_write`, `fs_edit` and a sandboxed `shell`, and a new tool joins them
+/// only by declaring the class. The jail still bounds each call: a path
+/// outside it is the tool's own question for a person, which reaches
+/// `escalate_access` and is refused here by the default.
+///
+/// Build it only for a run whose workspace is a folder the harness made for
+/// it. Rooted at a directory a person named, the same class would be
+/// writes to their files with nobody asked.
+pub struct WorkFolderApprover {
+    /// The operator's outbox routing (`[outbox] tools`): a routed call is
+    /// staged, never this approver's to pass.
+    pub routed: Vec<String>,
+}
+
+#[async_trait]
+impl Approver for WorkFolderApprover {
+    /// As [`ModeApprover`] in `ask`: the rule is the yes nobody is here to
+    /// give.
+    async fn permit(&self, _tool: &dyn Tool, _input: &Value) -> Decision {
+        Decision::Allow
+    }
+
+    async fn approve(&self, tool: &dyn Tool, _input: &Value) -> Decision {
+        let routed = self.routed.iter().any(|r| r == tool.name());
+        if effect::class_of(tool, routed) == effect::EffectClass::Workspace {
+            return Decision::Allow;
+        }
+        // `Blocked`, not `Deny`: nobody was asked.
+        Decision::Blocked(format!(
+            "`{}` needs approval and nobody is at this run. A background run works in its \
+             own folder and runs what an approval rule allows; anything else waits for a \
+             person",
+            tool.name()
+        ))
+    }
+}
+
 #[async_trait]
 impl Approver for ModeApprover {
     /// A rule's `allow` is the yes a headless run has no person to give —
