@@ -4858,6 +4858,25 @@ for a confined server too, and the write goes through the jail's held
 descriptors (`WorkspaceFiles::save_new`: `O_NOFOLLOW`, `O_EXCL`, a numbered
 sibling on a collision, never an overwrite). The rules that hold it up:
 
+**A message is printed to a PDF the same way** (`mail_message_pdf`,
+`pdf.rs`; the owner, 2026-12-12, after a flight receipt that was an email's
+body could not be attached to a reply, and five such receipts were left out
+of a reconciliation). The server renders the message with a headless Chrome
+or Chromium it finds on the machine and hands the PDF back as the same
+embedded `resource`, and it is `Workspace` in the effect table beside
+`mail_attachment_get`. The message is outside content going through a
+browser, so three things hold it, each alone enough for the case that named
+it: the markup is cut to a list (`pdf::page`, through `ammonia`: no script,
+frame, form, `link`, `style` element or `meta`, since a `meta` refresh to
+`file:` would print a local file into something about to be mailed, and a
+`src` survives only as a `data:` picture); the page's own
+`Content-Security-Policy`, written ahead of the sender's markup, allows
+inline style and `data:` pictures and nothing else; and the browser has no
+route out (every name resolves to nothing, every request goes to a proxy on
+a closed port). The file, not the exit status, is the answer: a browser that
+exits zero with no PDF made nothing. No browser is a refusal that names what
+to install, never a fallback to text.
+
 - **The switch is mecha's effect table.** Only a tool `effect::first_party`
   declares `Workspace` has its files saved; for every other server a `blob`
   is still `[resource content omitted]`. An operator's `[[mcp]] effects` cannot

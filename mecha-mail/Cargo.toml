@@ -32,6 +32,9 @@ name = "mecha-docs"
 path = "src/bin/mecha-docs.rs"
 
 [dependencies]
+# Cuts an email's own HTML to a list of harmless tags before a browser
+# prints it (`pdf.rs`).
+ammonia = "4"
 mecha-core = { path = "../mecha-core", version = "0.1.1", default-features = false }
 anyhow.workspace = true
 async-trait.workspace = true

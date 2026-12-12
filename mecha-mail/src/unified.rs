@@ -347,6 +347,24 @@ pub fn tool_definitions(names: &[String], file: &crate::accounts::AccountsFile) 
             "annotations": {"readOnlyHint": true, "openWorldHint": false}
         },
         {
+            "name": "mail_message_pdf",
+            "description": "Save one email message as a PDF in this chat's folder, the way printing it would: its From, To, Date and Subject, then its body as laid out. For a receipt, invoice or confirmation that arrived as the email itself with no file attached, so it can be attached to a reply (mail_send and mail_reply take the saved path) or kept. Pictures the message links to on the web are left out; ones it carries are kept. With more than one message in the thread, pass `message_id` as mail_get_thread shows it. thread_ids are account-scoped: pass the `account` from the row the id came from.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "thread_id": {"type": "string"},
+                    "message_id": {"type": "string", "description": "Which message, by the id mail_get_thread shows beside it. Omit it for a thread of one message."},
+                    "account": item_account("The account the thread_id came from. Omit it and the account holding this thread_id is looked up.")
+                },
+                "required": ["thread_id"]
+            },
+            // Read-only as `mail_attachment_get` is: nothing in the mailbox
+            // changes, nothing leaves this machine (the browser that prints
+            // the page has no network), and the file is a new one in the
+            // chat's own folder, written by mecha.
+            "annotations": {"readOnlyHint": true, "openWorldHint": false}
+        },
+        {
             "name": "mail_send",
             "description": "Send a NEW email. body_markdown is converted to HTML. To answer an existing message use mail_reply instead, so it threads. With no `account` the default account is used; if none is set, the call fails and you should ask the user which account to send from.",
             "inputSchema": {
@@ -1253,6 +1271,45 @@ fn render_thread(provider: Provider, account: &str, emails: &[Email]) -> String 
 /// carry, and mecha's on the file it saves (`mcp::MAX_SAVED_FILE`).
 const MAX_ATTACHMENT: usize = 25 * 1024 * 1024;
 
+/// The message `mail_message_pdf` was asked for: the one whose id matches,
+/// or the only one. More than one and none named is a refusal that lists
+/// them, since which receipt is meant is not this server's to guess.
+fn pick_message<'a>(
+    provider: Provider,
+    emails: &'a [Email],
+    wanted: Option<&str>,
+) -> Result<&'a Email, String> {
+    let listed = || {
+        emails
+            .iter()
+            .map(|e| {
+                format!(
+                    "  {} · {} <{}> · {} · {}",
+                    reply_id(provider, e),
+                    e.from_name,
+                    e.from_address,
+                    e.date_received,
+                    e.subject
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    match (wanted, emails) {
+        (_, []) => Err("it has no messages".into()),
+        (None, [only]) => Ok(only),
+        (None, _) => Err(format!(
+            "it has {} messages; pass `message_id` for the one to save:\n{}",
+            emails.len(),
+            listed()
+        )),
+        (Some(id), _) => emails
+            .iter()
+            .find(|e| reply_id(provider, e) == id)
+            .ok_or_else(|| format!("no message has the id `{id}`; it holds:\n{}", listed())),
+    }
+}
+
 /// Every attachment in the thread, in the order its number counts:
 /// messages oldest first, each message's in its provider's listing order.
 fn numbered(emails: &[Email]) -> Vec<(&Email, &Attachment)> {
@@ -2013,6 +2070,50 @@ impl MailTools {
                     vec![ReplyFile {
                         name,
                         mime_type,
+                        bytes,
+                    }],
+                ))
+            }
+            "mail_message_pdf" => {
+                let Some(thread_id) = str_arg("thread_id") else {
+                    return missing("thread_id");
+                };
+                let wanted = str_arg("message_id");
+                let (account, emails) =
+                    match self.locate_thread(account_arg.as_deref(), &thread_id).await {
+                        Ok(found) => found,
+                        Err(e) => return refuse(e),
+                    };
+                let email = match pick_message(account.provider, &emails, wanted.as_deref()) {
+                    Ok(email) => email,
+                    Err(why) => return refuse(format!("thread {thread_id}: {why}")),
+                };
+                // Asked before anything is rendered: with no browser the
+                // answer is what to install, not a half-made file.
+                let Some(browser) = crate::pdf::find_browser() else {
+                    return fail(crate::pdf::no_browser());
+                };
+                let page = crate::pdf::page(email);
+                let bytes = match crate::pdf::render(&browser, &page, MAX_ATTACHMENT).await {
+                    Ok(bytes) => bytes,
+                    Err(e) => return fail(format!("the message was not made into a PDF: {e}")),
+                };
+                let name = crate::pdf::file_name(email);
+                let text = format!(
+                    "Message of thread {thread_id} (account `{}`) as a PDF: {} · {}, from {} \
+                     <{}> · {}. Pictures the message links to on the web are not in it.",
+                    account.name,
+                    display_name(&name),
+                    human_size(bytes.len() as u64),
+                    email.from_name,
+                    email.from_address,
+                    email.date_received,
+                );
+                Some(Reply::with_files(
+                    text,
+                    vec![ReplyFile {
+                        name,
+                        mime_type: "application/pdf".to_string(),
                         bytes,
                     }],
                 ))
@@ -3077,6 +3178,7 @@ mod tests {
                 "mail_recent",
                 "mail_get_thread",
                 "mail_attachment_get",
+                "mail_message_pdf",
                 "calendar_list",
                 "calendar_list_events",
                 "calendar_freebusy",
@@ -3394,6 +3496,46 @@ mod tests {
         assert_eq!(listed[0].0.subject, "PO", "each number keeps its message");
     }
 
+    /// Which message is printed: the only one, or the one named by the id
+    /// the thread shows; anything else is a refusal that lists them.
+    #[test]
+    fn a_pdf_is_made_of_the_one_message_named() {
+        let mut first = email(
+            "billing@air.example",
+            &["ines@example.edu"],
+            &[],
+            "Your receipt",
+        );
+        first.provider_id = "m1".into();
+        let mut second = email(
+            "billing@air.example",
+            &["ines@example.edu"],
+            &[],
+            "Check in",
+        );
+        second.provider_id = "m2".into();
+        let one = [first.clone()];
+        let two = [first, second];
+        assert_eq!(
+            pick_message(Provider::Outlook, &one, None)
+                .unwrap()
+                .provider_id,
+            "m1"
+        );
+        assert_eq!(
+            pick_message(Provider::Outlook, &two, Some("m2"))
+                .unwrap()
+                .provider_id,
+            "m2"
+        );
+        let unnamed = pick_message(Provider::Outlook, &two, None).unwrap_err();
+        assert!(unnamed.contains("2 messages") && unnamed.contains("m1") && unnamed.contains("m2"));
+        assert!(unnamed.contains("Your receipt"), "{unnamed}");
+        let wrong = pick_message(Provider::Outlook, &two, Some("m9")).unwrap_err();
+        assert!(wrong.contains("no message has the id `m9`"), "{wrong}");
+        assert!(pick_message(Provider::Outlook, &[], None).is_err());
+    }
+
     /// The tool that hands back a file is the one mecha-core's own table
     /// declares `Workspace`: that declaration is what has mecha save the
     /// file, and without it the file is dropped as "[resource content
@@ -3410,8 +3552,13 @@ mod tests {
             src.contains(r#"(FirstParty::Mail, "mail_attachment_get") => Workspace"#),
             "effect::first_party must declare mail_attachment_get Workspace"
         );
+        assert!(
+            src.contains(r#"(FirstParty::Mail, "mail_message_pdf") => Workspace"#),
+            "effect::first_party must declare mail_message_pdf Workspace"
+        );
         let tools = tool_definitions(&names(&["campus"]), &conf(Some("campus"), None, None));
         assert!(tools.iter().any(|t| t["name"] == "mail_attachment_get"));
+        assert!(tools.iter().any(|t| t["name"] == "mail_message_pdf"));
     }
 
     #[test]
@@ -3752,12 +3899,13 @@ mod tests {
             defs.iter().find(|d| d["name"] == tool).unwrap()["inputSchema"]["properties"]["account"]
                 .clone()
         };
-        const ITEM_OPS: [&str; 7] = [
+        const ITEM_OPS: [&str; 8] = [
             "mail_reply",
             "mail_forward",
             "mail_triage",
             "mail_get_thread",
             "mail_attachment_get",
+            "mail_message_pdf",
             "calendar_update_event",
             "calendar_delete_event",
         ];

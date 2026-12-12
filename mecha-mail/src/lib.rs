@@ -20,6 +20,7 @@ pub mod google;
 pub mod http;
 pub mod mcp;
 pub mod microsoft;
+pub mod pdf;
 pub mod polls;
 pub mod rules;
 pub mod text;

@@ -299,6 +299,9 @@ pub fn first_party(server: FirstParty, tool: &str) -> Option<Effect> {
         // whose file is written here rather than where the server runs, and
         // the declaration is what turns that on.
         (FirstParty::Mail, "mail_attachment_get") => Workspace,
+        // The same road for a message printed to a PDF: the server hands
+        // back the bytes, the harness writes the file.
+        (FirstParty::Mail, "mail_message_pdf") => Workspace,
         (
             FirstParty::Mail,
             "mail_send"
@@ -608,6 +611,7 @@ mod tests {
         // The harness saves its file into the run's workspace; nothing else
         // a mail server offers is declared that.
         assert_eq!(mail("mail_attachment_get"), Some(Effect::Workspace));
+        assert_eq!(mail("mail_message_pdf"), Some(Effect::Workspace));
         assert_eq!(
             first_party(FirstParty::Docs, "docs_read"),
             Some(Effect::Read)

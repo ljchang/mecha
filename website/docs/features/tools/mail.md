@@ -128,8 +128,8 @@ account `campus`: run `mecha-mail auth campus --provider outlook`
 
 ## Resolution: the rule that shapes the surface
 
-Fifteen tools — `mail_search`, `mail_recent`, `mail_get_thread`,
-`mail_attachment_get`, `mail_send`,
+Sixteen tools — `mail_search`, `mail_recent`, `mail_get_thread`,
+`mail_attachment_get`, `mail_message_pdf`, `mail_send`,
 `mail_reply`, `mail_forward`, `mail_triage`, `calendar_list`, `calendar_list_events`, `calendar_freebusy`,
 `calendar_create_event`, `calendar_hold`, `calendar_update_event`,
 `calendar_delete_event` — and three resolution modes.
@@ -345,6 +345,21 @@ lands as a new file in the chat's own folder, under `attachments/`. In the web
 chat, a **Download** link appears on the call's row. The model gets the path,
 size and type, never the bytes. To read what a PDF says, it opens the file
 with `document_read`, which marks the text as outside content.
+
+A receipt or confirmation often arrives as the email itself, with no file
+attached. `mail_message_pdf` saves one message as a PDF in the same folder,
+the way printing it would: From, To, Date and Subject, then the body as laid
+out. The saved path can then go on a reply (`mail_send` and `mail_reply` take
+it under `attachments`). Three things to know:
+
+- **It needs Google Chrome or Chromium on the machine.** mecha finds one and
+  never installs one; with none, the tool says so. `MECHA_PDF_BROWSER` names
+  one outright.
+- **Pictures the message links to on the web are left out.** The browser that
+  prints the page has no network, because a remote picture is how a sender
+  learns a message was opened. Pictures carried inside the message are kept.
+- **In a thread of several messages, the tool asks which.** Pass the message
+  id the thread read shows.
 
 - **mecha writes the file, not the mail server.** The server hands the file
   back over MCP, and mecha saves it inside the chat's folder. It never

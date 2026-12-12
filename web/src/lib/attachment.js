@@ -1,11 +1,12 @@
-// A file a mail tool saved into this chat's folder (`mail_attachment_get`),
+// A file a mail tool saved into this chat's folder (`mail_attachment_get`,
+// or a message printed to a PDF by `mail_message_pdf`),
 // offered as a download on the tool's row.
 //
 // Read off the first line of the tool's own result, inside the envelope
 // every outside result wears (`picture.js` ENVELOPE), and held to the line
 // mecha-core writes there (`mcp::saved_files`): `saved: ` and a path under
 // `attachments/` whose name was tamed to `[A-Za-z0-9._-]`, never dot-led.
-// Only on a row whose tool is named `mail_attachment_get`, and never on a
+// Only on a row whose tool is named for one of those two, and never on a
 // failed, blocked or running one.
 //
 // What the match proves, and what it does not: on mecha's own mail server
@@ -19,7 +20,7 @@
 import { ENVELOPE } from './picture.js';
 
 const SAVED = /^saved: (attachments\/[A-Za-z0-9_-][A-Za-z0-9._-]*)$/;
-const TOOL = /(?:^|__)mail_attachment_get$/;
+const TOOL = /(?:^|__)mail_(?:attachment_get|message_pdf)$/;
 
 export function attachmentOf(entry) {
   if (entry?.kind !== 'tool' || !TOOL.test(String(entry.name ?? ''))) return null;
