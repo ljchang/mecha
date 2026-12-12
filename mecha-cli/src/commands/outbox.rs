@@ -1538,24 +1538,8 @@ async fn send(
                 // just wrote, and only the owner's edit released by the owner
                 // is mined (ruling D3 carried to edits).
                 let resolved = store.item(&item.id).ok();
-                if resolved.as_ref().is_some_and(|i| i.mineable_as_writing()) {
-                    println!(
-                        "  the draft was edited before sending — `mecha reflect` will \
-                         mine the diff as a writing lesson"
-                    );
-                } else if let Some(i) = resolved
-                    .as_ref()
-                    .filter(|i| i.edited() && i.author() == mecha_core::outbox::Author::Model)
-                {
-                    // The edit prefix, so the web review finds it in the
-                    // approve response as it does in the edit's (review of
-                    // #348).
-                    println!(
-                        "{EDIT_DEMOTION_PREFIX} {} and the send as {}, so the edit will not \
-                         be read as your correction",
-                        i.edited_by().unwrap_or(Actor::Unknown).as_str(),
-                        i.resolved_by().as_str()
-                    );
+                if let Some(note) = resolved.as_ref().and_then(release_note) {
+                    println!("{note}");
                 }
             }
             Err(e) => {
@@ -1750,6 +1734,32 @@ fn indent(s: &str) -> String {
         .join("\n")
 }
 
+/// What a release says about the edit it carried, if anything. The
+/// owner's own edit released by the owner is mined when it changed the
+/// words, and says nothing when it only changed the files; anyone else's
+/// edit of a model's draft is named, so the owner knows it will not be
+/// read as their correction.
+fn release_note(item: &mecha_core::outbox::OutboxItem) -> Option<String> {
+    if item.mineable_as_writing() {
+        return Some(
+            "  the draft was edited before sending — `mecha reflect` will mine the diff as a \
+             writing lesson"
+                .to_string(),
+        );
+    }
+    if !item.edited() || item.owners_edit() || item.author() != mecha_core::outbox::Author::Model {
+        return None;
+    }
+    // The edit prefix, so the web review finds it in the approve response
+    // as it does in the edit's (review of #348).
+    Some(format!(
+        "{EDIT_DEMOTION_PREFIX} {} and the send as {}, so the edit will not be read as your \
+         correction",
+        item.edited_by().unwrap_or(Actor::Unknown).as_str(),
+        item.resolved_by().as_str()
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     /// The terminal review of a dashboard carries the web outbox's marks,
@@ -1884,6 +1894,33 @@ mod tests {
             resolved_by: None,
             error: None,
         }
+    }
+
+    /// A release names an edit that was not the owner's, mines the owner's
+    /// rewording, and says nothing when the owner only changed the files.
+    #[test]
+    fn a_release_says_nothing_about_a_file_the_owner_attached() {
+        let sent = |args: serde_json::Value, by: Actor| {
+            let mut it = item("a", "sent", OutboxKind::Message, "mail_send");
+            it.author = serde_json::from_value(json!("model")).unwrap();
+            it.args_before = json!({"to": "a@example.com", "body": "hi"});
+            it.args = args;
+            it.edited_by = Some(by);
+            it.resolved_by = Some(Actor::Owner);
+            it
+        };
+        let pin = json!([{
+            "name": "r.pdf", "path": "/home/ines/r.pdf", "size": 4, "sha256": "ab".repeat(32),
+        }]);
+        let filed = json!({"to": "a@example.com", "body": "hi", "attachments": pin});
+        let reworded = json!({"to": "a@example.com", "body": "hello"});
+        assert_eq!(release_note(&sent(filed.clone(), Actor::Owner)), None);
+        assert!(release_note(&sent(reworded, Actor::Owner))
+            .unwrap()
+            .contains("writing lesson"));
+        assert!(release_note(&sent(filed, Actor::OwnerApproved))
+            .unwrap()
+            .starts_with(EDIT_DEMOTION_PREFIX));
     }
 
     fn queue() -> Vec<OutboxItem> {
