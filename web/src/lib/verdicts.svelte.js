@@ -117,6 +117,14 @@ export class PictureVerdicts {
     return this.#act(path, kind);
   }
 
+  // A Redraw the server took (IL10): the version showing lost to the one
+  // being drawn, unless the reason is `another`. No reason is still a
+  // redraw, and reads as a fault nobody named. Never a tap: the thumbs on
+  // the card stay as they were.
+  redrew(path, reason = null) {
+    return this.#act(path, 'redraw', reason ? { reason } : {});
+  }
+
   // A Continue or an Edit the server took: the version was good enough to
   // build on, and it was picked over the versions shown beside it (§4.2).
   async builtOn(path, kind, groups) {

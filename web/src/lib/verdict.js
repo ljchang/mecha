@@ -24,7 +24,7 @@ export function verdictUrl(key, suffix) {
 
 // The fault chips a 👎 offers (§4.1), the server's closed set in its order
 // (`imagelearn::Reason::FAULTS`; a test there reads this list). `another`
-// is not a fault: it is Redraw's chip, and Redraw is step 2.
+// is not a fault: it is Redraw's chip alone (`REDRAW_REASONS`).
 export const FAULTS = [
   ['not_asked', 'not what I asked'],
   ['not_them', "doesn't look like them"],
@@ -33,6 +33,11 @@ export const FAULTS = [
   ['clothes', 'wrong clothes'],
   ['look', 'light, style, framing'],
 ];
+
+// What a Redraw offers (IL10): the faults, then the one reason that is no
+// verdict. A Redraw with none of them is a redraw with no reason, which
+// reads as a fault nobody named.
+export const REDRAW_REASONS = [...FAULTS, ['another', 'nothing wrong, another']];
 
 export function faultLabel(reason) {
   return FAULTS.find(([id]) => id === reason)?.[1] ?? null;

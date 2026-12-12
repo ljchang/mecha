@@ -1474,9 +1474,18 @@ recorded is an `imagelearn::Picture`, built only through
 `WorkspaceFiles::read`, so a path the page names is resolved inside the
 chat's workspace before a byte is read and a path out of it is the same 404
 as a missing file. And what the page may say is the closed `Pressed`, which
-leaves out Redraw and sets a pick's share itself: a page's pick is the
-owner's own, never the holdout's. The page reports the act and no model can:
-there is no tool behind these routes. A tap can be taken back
+sets a pick's share itself: a page's pick is the owner's own, never the
+holdout's. The page reports the act and no model can: there is no tool
+behind these routes. **A Redraw is one of those acts, and the door draws
+nothing.** With image learning on, the card's Regenerate is Redraw
+(`PictureRedraw.svelte`): it asks the reason, sends the same redraw turn
+Regenerate sends, and reports `redraw` only once the chat took that turn,
+into the chat it was pressed in, so a redraw the server refused is no
+verdict. A fault or no reason is the version showing losing to the next, and
+its picture is pinned; `another` is written and is no verdict
+(`Event::carries_verdict`). It is never a tap, so the thumbs stand as they
+were. The reason does not change what is drawn yet
+(`IMAGE-LEARNING-DESIGN.md` §9 step 2). A tap can be taken back
 (`Kind::Clear`), and the tap that stands is the last one in file order
 (`Read::taps`), which is the one reading every surface shares. A take-back
 gives the picture's bytes back too, when no other line that kept them

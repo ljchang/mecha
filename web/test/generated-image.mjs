@@ -129,8 +129,12 @@ is(generatedImage(mcp(mossLine, { blocked: true })), null, 'nor on a refused def
   const src = (f) => readFileSync(new URL(`../src/lib/${f}`, import.meta.url), 'utf8');
   for (const f of ['Chat.svelte', 'Personas.svelte']) {
     const s = src(f);
-    is(/\{#if redrawable\(entry\)\}<button class="genedit"[^\n]*>Regenerate<\/button>\{\/if\}/.test(s), true, `${f}: the card's Regenerate is gated`);
+    // Redraw (image learning on) and Regenerate (off) are the one button in
+    // two forms, each behind the same gate.
+    is(/\{:else if redrawable\(entry\)\}<button class="genedit"[^\n]*>Regenerate<\/button>\{\/if\}/.test(s), true, `${f}: the card's Regenerate is gated`);
     is((s.match(/>Regenerate<\/button>/g) ?? []).length, 1, `${f}: no other Regenerate button on a card`);
+    is(/\{#if redrawable\(entry\) && learning\}<PictureRedraw /.test(s), true, `${f}: the card's Redraw is gated the same way`);
+    is((s.match(/<PictureRedraw /g) ?? []).length, 1, `${f}: no other Redraw on a card`);
   }
   is(/\{#if onregenerate && \(!redrawable \|\| redrawable\.has\(viewing\)\)\}/.test(src('PersonaCall.svelte')), true, "the call screen's Regenerate is gated");
   is(/redrawable=\{callRedrawable\}/.test(src('Personas.svelte')), true, 'and the persona chat hands it the set');

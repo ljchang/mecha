@@ -2,8 +2,9 @@
 
 **Status: proposal, 2026-12-10; rulings through 2026-12-11. Step 1
 (signals) is built, behind `[features] image_learning`, off by default:
-the store, and the web cards that write it. Nothing reads a verdict back
-into a picture yet.** The owner ruled IL1–IL8,
+the store, and the web cards that write it. Of step 2, Redraw asks its
+reason and records it; the reason does not change the redraw yet (§9).
+Nothing reads a verdict back into a picture yet.** The owner ruled IL1–IL8,
 IL10 and IL11 on 2026-12-10, and IL9 in two parts (on demand, 2026-12-10;
 the model, EmbeddingGemma 2, 2026-12-11). IL12–IL14 are open (§10).
 
@@ -149,7 +150,7 @@ have to be learned again in every chat the character appears in.
 
 | Act | Reads as | Notes |
 |---|---|---|
-| Redraw (replaces Regenerate, IL10) | The version showing lost to the next, unless the reason was `another` | Only against the versions the owner was shown, never a render the harness redrew before the owner saw it (`PEOPLE_REDRAWS`). Until step 2 replaces it, a Regenerate records nothing: with no chips, a redraw cannot be told from "show me another" |
+| Redraw (replaces Regenerate, IL10) | The version showing lost to the next, unless the reason was `another` | Only against the versions the owner was shown, never a render the harness redrew before the owner saw it (`PEOPLE_REDRAWS`). With image learning off the button is still Regenerate and records nothing: with no chips, a redraw cannot be told from "show me another". The card reports a Redraw only once the chat has taken the redraw's turn |
 | Continue or Edit built on a version | That version was good enough to build on | Edit also says something in it was wrong, and its words say what |
 | Download | Strong positive | |
 | Save to library | Strong positive, and a bank candidate (§6.2) | |
@@ -552,6 +553,20 @@ Each step is useful on its own, and each has a gate before the next.
    so it ships as soon as step 1 has collected marked pictures to measure on.
    **This is the one exception to step order:** it may ship before step 1's
    three-week gate, because its own measurement is its gate.
+
+   **Built so far: the asking and the record, not the acting.** With image
+   learning on, the card's Regenerate is Redraw: one press offers the six
+   faults, `another` and "no reason", the second tap draws exactly what
+   Regenerate drew, and the act is recorded with its reason once the chat
+   has taken the turn (`serve/verdicts.rs`, `PictureRedraw.svelte`). The
+   call screen's button records the same act with no reason. This half
+   needs no measurement, and it is what collects the marked pictures the
+   other half is measured on: a 👎 never redraws, so before it a reason and
+   a redraw of the same picture were never on one line. **Not built:** the
+   per-reason actions, each still owed its replay against a plain
+   Regenerate, and IL11's variation. Until they are, a Redraw with any
+   reason draws as `another` does, and the page does not say otherwise. The
+   two measures of §7 count from the first `redraw` line in the store.
 3. **Judge calibration.** The replay judges run over verdicted pictures, and
    their agreement with the owner is measured. This decides which judges can
    gate.

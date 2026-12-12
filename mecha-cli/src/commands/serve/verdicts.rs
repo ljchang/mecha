@@ -13,12 +13,13 @@
 //!
 //! **The page reports the act; no model can.** There is no tool behind
 //! these routes, and they sit behind the owner guard like every route here.
-//! What the page may write is a closed set ([`Pressed`]) that leaves out
-//! Redraw: that is step 2's, and until it lands a Regenerate records
-//! nothing, because without its reason chips a redraw cannot be told from
-//! "show me another". A pick's share is set here, never read from the
-//! page: a page's pick is the owner's own, and the uniform holdout is drawn
-//! by the harness (§6.1).
+//! What the page may write is a closed set ([`Pressed`]). A Redraw is in
+//! it since step 2 (IL10): the card asks the reason before it draws, so a
+//! redraw can be told from "show me another", which it could not while the
+//! button was Regenerate and recorded nothing. The page reports a redraw
+//! once the chat took its turn; nothing here draws. A pick's share is set
+//! here, never read from the page: a page's pick is the owner's own, and
+//! the uniform holdout is drawn by the harness (§6.1).
 
 use axum::extract::{Path as UrlPath, State};
 use axum::http::StatusCode;
@@ -45,8 +46,8 @@ const UNKEPT_NOT_OWNER_USE: &str = "not_owner_use";
 /// The most pictures one question about standing taps may name.
 const MAX_ASKED: usize = 1000;
 
-/// What a page may record. Closed, and narrower than [`Kind`]: no Redraw
-/// (see the module header) and nothing unknown.
+/// What a page may record. Closed, and narrower than [`Kind`]: nothing
+/// unknown, and nothing the harness alone decides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Pressed {
@@ -58,6 +59,9 @@ enum Pressed {
     Download,
     Save,
     Pick,
+    /// Redraw: the version showing, drawn again. With a fault or no reason
+    /// it lost to the next; with `another` it is no verdict.
+    Redraw,
 }
 
 impl Pressed {
@@ -71,6 +75,7 @@ impl Pressed {
             Pressed::Download => Kind::Download,
             Pressed::Save => Kind::Save,
             Pressed::Pick => Kind::Pick,
+            Pressed::Redraw => Kind::Redraw,
         }
     }
 }
@@ -81,7 +86,8 @@ pub struct ActBody {
     /// The picture, workspace-relative, as the card names it.
     path: String,
     kind: Pressed,
-    /// The fault chip, after a 👎.
+    /// The fault chip after a 👎, or a Redraw's reason (a fault, or
+    /// `another`).
     #[serde(default)]
     reason: Option<Reason>,
     /// For a pick: the versions the card showed beside this one.
@@ -489,6 +495,81 @@ mod tests {
         assert!(pin(b"the second picture").exists());
     }
 
+    /// A Redraw (IL10) is the version showing losing to the next: recorded
+    /// with its reason or with none, its picture kept to learn from, and no
+    /// tap on the card. With `another` nothing was wrong: the line is
+    /// written, it is no verdict, and it keeps no picture. A reason that is
+    /// no chip is refused.
+    #[tokio::test]
+    async fn a_redraw_is_a_verdict_unless_nothing_was_wrong() {
+        let c = chat("verdict-redraw").await;
+        let pin = |bytes: &[u8]| {
+            c.home
+                .dir
+                .join("imagelearn")
+                .join(mecha_core::imagelearn::BLOBS)
+                .join(format!("{}.png", mecha_core::imagelearn::sha_of(bytes)))
+        };
+        // `another` first, on its own picture: no verdict, no pin.
+        let (status, said) = c
+            .act(serde_json::json!({ "path": "images/b.png", "kind": "redraw", "reason": "another" }))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{said}");
+        assert_eq!(said, serde_json::json!({ "recorded": true, "kept": true }));
+        assert!(
+            !pin(b"the second picture").exists(),
+            "`another` keeps nothing"
+        );
+        // A fault, and no reason at all: each a verdict, the picture kept.
+        for body in [
+            serde_json::json!({ "path": "images/a.png", "kind": "redraw", "reason": "extra_person" }),
+            serde_json::json!({ "path": "images/a.png", "kind": "redraw" }),
+        ] {
+            let (status, said) = c.act(body.clone()).await;
+            assert_eq!(status, StatusCode::OK, "{body}: {said}");
+            assert_eq!(said, serde_json::json!({ "recorded": true, "kept": true }));
+        }
+        let lines = c.lines();
+        assert_eq!(
+            lines
+                .iter()
+                .map(|e| (e.kind, e.reason, e.carries_verdict()))
+                .collect::<Vec<_>>(),
+            [
+                (Kind::Redraw, Some(Reason::Another), false),
+                (Kind::Redraw, Some(Reason::ExtraPerson), true),
+                (Kind::Redraw, None, true),
+            ]
+        );
+        assert!(lines
+            .iter()
+            .all(|e| e.losers.is_empty() && e.share.is_none()));
+        let a = lines[1].sha.clone();
+        assert!(
+            c.home
+                .dir
+                .join("imagelearn")
+                .join(mecha_core::imagelearn::BLOBS)
+                .join(format!("{a}.png"))
+                .exists(),
+            "a fault redraw keeps the picture it faulted"
+        );
+        // Never a tap: the card's thumbs stay as they were.
+        assert_eq!(
+            c.taps(&["images/a.png", "images/b.png"]).await,
+            serde_json::json!({})
+        );
+        // A reason that is no chip, and losers a redraw does not name.
+        for body in [
+            serde_json::json!({ "path": "images/a.png", "kind": "redraw", "reason": "a new one" }),
+            serde_json::json!({ "path": "images/a.png", "kind": "redraw", "beside": ["images/b.png"] }),
+        ] {
+            let (status, said) = c.act(body.clone()).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {said}");
+        }
+        assert_eq!(c.lines().len(), 3);
+    }
+
     /// The acts a card reports beside its taps, and a pick: the version
     /// built on over the ones shown beside it, its share the owner's
     /// whatever the page says. None of them is a tap.
@@ -540,7 +621,6 @@ mod tests {
     /// What the door refuses writes nothing: a path out of the chat's
     /// workspace (a real picture sits there, so the 404 is containment),
     /// a file that is not a picture, and each act the closed rules refuse.
-    /// A Redraw is not the page's to write at all until step 2.
     #[tokio::test]
     async fn what_the_door_refuses_writes_nothing() {
         let c = chat("verdict-refused").await;
@@ -590,7 +670,7 @@ mod tests {
             let (got, said) = c.act(body.clone()).await;
             assert_eq!(got, status, "{body}: {said}");
         }
-        for kind in ["redraw", "unknown", "sheet_pick"] {
+        for kind in ["unknown", "sheet_pick"] {
             assert!(
                 serde_json::from_value::<ActBody>(
                     serde_json::json!({ "path": "images/a.png", "kind": kind })
