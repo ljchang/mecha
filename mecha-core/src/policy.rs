@@ -57,6 +57,8 @@
 //! They read commands, not source: `python3 -c` code that removes a file
 //! by its own library call names no forbidden word, and where the floor
 //! is lifted nothing asks about it. The sandbox is what bounds that.
+//! A driven run keeps the floor confined or not
+//! ([`ExecPolicy::keeping_the_floor`]), as the owner ruled for it.
 //! Before this, a chat the owner had set to `allow`
 //! asked about every `python3 -c` a confined run wrote (2026-12-11).
 //!
@@ -254,6 +256,8 @@ pub struct Ruling {
 pub struct ExecPolicy {
     rules: Vec<RuleConfig>,
     strict_inline_eval: bool,
+    /// Keep the floor for a confined command too ([`Self::keeping_the_floor`]).
+    floor_when_confined: bool,
 }
 
 impl Default for ExecPolicy {
@@ -270,6 +274,7 @@ impl ExecPolicy {
         ExecPolicy {
             rules: Vec::new(),
             strict_inline_eval: true,
+            floor_when_confined: false,
         }
     }
 
@@ -397,7 +402,17 @@ impl ExecPolicy {
         Ok(ExecPolicy {
             rules: rules.to_vec(),
             strict_inline_eval,
+            floor_when_confined: false,
         })
+    }
+
+    /// This rule set with the inline-eval floor applied to a confined
+    /// command as well. A driven run asks for it: the owner ruled that the
+    /// floor stays on there, and its refusals are a count the run's record
+    /// is read by (`docs/DRIVER-DESIGN.md` R11).
+    pub fn keeping_the_floor(mut self) -> Self {
+        self.floor_when_confined = true;
+        self
     }
 
     pub fn is_empty(&self) -> bool {
@@ -429,9 +444,10 @@ impl ExecPolicy {
     /// is the tool's own word that this command runs inside a sandbox with
     /// no network: the inline-eval floor is then not applied, and nothing
     /// else changes — every `forbid` and `prompt` rule, by pattern or by
-    /// words, is asked exactly as for an unconfined command.
+    /// words, is asked exactly as for an unconfined command. A rule set
+    /// built with [`Self::keeping_the_floor`] applies the floor regardless.
     pub fn decide_for(&self, tool: &str, input: &Value, confined: bool) -> Option<Ruling> {
-        let strict_inline_eval = self.strict_inline_eval && !confined;
+        let strict_inline_eval = self.strict_inline_eval && (!confined || self.floor_when_confined);
         let rules: Vec<&RuleConfig> = self.rules_for(tool).collect();
         if rules.is_empty() {
             return None;
@@ -1181,6 +1197,7 @@ mod tests {
         ExecPolicy {
             rules,
             strict_inline_eval: true,
+            floor_when_confined: false,
         }
     }
 
@@ -1412,6 +1429,7 @@ mod tests {
         let loose = ExecPolicy {
             rules: vec![rule("shell", &[&["python3"]], RuleDecision::Allow)],
             strict_inline_eval: false,
+            floor_when_confined: false,
         };
         assert_eq!(
             loose.decide("shell", &cmd("python3 -c 'import os' > /tmp/x")),
@@ -1511,6 +1529,7 @@ mod tests {
         // With the strict check off, the interpreter rule is taken at its word.
         let loose = ExecPolicy {
             strict_inline_eval: false,
+            floor_when_confined: false,
             ..p.clone()
         };
         assert_eq!(
@@ -1823,6 +1842,7 @@ mod tests {
                 rule("shell", &[&["ls"]], RuleDecision::Allow),
             ],
             strict_inline_eval: true,
+            floor_when_confined: false,
         };
         let ask =
             |c: &str, confined: bool| p.decide_for("shell", &cmd(c), confined).map(|r| r.decision);
@@ -1833,6 +1853,16 @@ mod tests {
         ] {
             assert_eq!(ask(inline, false), Some(RuleDecision::Prompt), "{inline}");
             assert_eq!(ask(inline, true), None, "{inline}");
+        }
+        // A rule set that keeps the floor asks confined or not.
+        let kept = p.clone().keeping_the_floor();
+        for confined in [false, true] {
+            assert_eq!(
+                kept.decide_for("shell", &cmd("python3 -c 'print(1)'"), confined)
+                    .map(|r| r.decision),
+                Some(RuleDecision::Prompt),
+                "confined={confined}"
+            );
         }
         // The word lookups do not depend on confinement.
         for wrapped in ["timeout 5 rm -rf x", "bash -ec 'cd /tmp; rm -rf x'"] {
@@ -1857,6 +1887,7 @@ mod tests {
                 rule("shell", &[&["ls"]], RuleDecision::Allow),
             ],
             strict_inline_eval: false,
+            floor_when_confined: false,
         };
         for laundered in [
             "timeout 5 rm -rf x",

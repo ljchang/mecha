@@ -24529,6 +24529,46 @@ match = ["cargo publish"]
                 "confined={confined}"
             );
         }
+
+        // Where nobody can be asked (the mode's own approver, as `--yes`,
+        // a trigger or a woken chat has), the floor's prompt is a refusal:
+        // unconfined the code never runs, confined it runs, and a rule set
+        // that keeps the floor (a driven run's) refuses it confined too.
+        for (confined, kept) in [(false, false), (true, false), (true, true)] {
+            let ran = Arc::new(Mutex::new(Vec::new()));
+            let (agent, _) = agent_with_tools(
+                vec![
+                    shell_call("t0", "python3 -c 'print(1)' > out.txt"),
+                    assistant(vec![Block::text("done")], StopReason::EndTurn),
+                ],
+                vec![Arc::new(Shell {
+                    ran: Arc::clone(&ran),
+                    confined,
+                })],
+                PermissionMode::Allow,
+            );
+            let policy = rules(GIT_RULES);
+            let policy = if kept {
+                Arc::new((*policy).clone().keeping_the_floor())
+            } else {
+                policy
+            };
+            let cx = agent.context().as_ref().clone().with_policy(policy);
+            let mut convo = Conversation::user("go");
+            agent.run_in(&cx, &mut convo, None).await.unwrap();
+            let refused = convo.messages.iter().any(|m| {
+                m.content.iter().any(|b| {
+                    matches!(b, Block::ToolResult { content, is_error: true, .. }
+                        if content.starts_with("Blocked by policy:"))
+                })
+            });
+            let runs = confined && !kept;
+            assert_eq!(
+                (ran.lock().unwrap().len(), refused),
+                if runs { (1, false) } else { (0, true) },
+                "confined={confined} kept={kept}"
+            );
+        }
     }
 
     /// A grant the gate adds mid-batch must not reach a call judged before

@@ -7488,7 +7488,8 @@ refusal. The specification and the survey behind it are
   lookups read commands, not source: a `forbid` still fires on what a wrapper
   or a shell runs, and inline `python3 -c` code that does the same thing
   through a library call names no forbidden word, so there the sandbox is the
-  only bound. On
+  only bound. A driven run keeps the floor behind its sandbox
+  (`ExecPolicy::keeping_the_floor`; `DRIVER-DESIGN.md` R11). On
   2026-12-11 a chat set to `allow` asked about every `python3 -c` a bwrap-
   confined run wrote, where the code could reach the chat's folder and nothing
   else.

@@ -1017,14 +1017,10 @@ and, **once any `[[rule]]` rule names `shell`**, `[approval]
 strict_inline_eval`, on by default, which floors any segment whose head
 runs its arguments (`timeout`, `env`, `make`, `xargs`, `find -exec`,
 `sh -c`, `bash -c`) at `prompt`. Then `timeout 600 cargo test` is refused.
-**Superseded for the floor by #1001 (2026-12-12):** a driven start requires a
-sandbox that closes the network, and a shell confined that way with no
-`[sandbox] writable` path is not floored (`Tool::confines_commands`,
-`ExecPolicy::decide_for`), so the second route is closed in every such driven
-run (one with a `writable` path keeps it): `timeout 600 cargo test` runs, and only an owner
-`prompt` or `forbid` rule it matches by its words still refuses. The
-approval-floor count's floor share is a dash there from that commit on, and driven
-rows on either side of it are not comparable on that count.
+**#1001 (2026-12-12) lifts the floor for a confined shell everywhere else, and
+not here:** a driven run's rule set is built with
+`ExecPolicy::keeping_the_floor`, so the floor is reachable exactly as R11
+ruled and the approval-floor count reads as before.
 **With no `shell` rule loaded at all, the floor is unreachable:**
 `ExecPolicy::decide` returns `None` before either floor site when no rule
 names the tool (pinned by `no_rules_means_no_opinion_and_todays_behaviour`),
