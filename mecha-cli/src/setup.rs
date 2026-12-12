@@ -2207,6 +2207,11 @@ async fn prepare_tools_carrying(
                         Ok(home) => {
                             let tool =
                                 tool.with_model_record(home.join("image").join("held-model.json"));
+                            // What the server says about segmenting, kept
+                            // where `mecha doctor` reads it: a server that
+                            // cannot counts no picture, and says nothing.
+                            let tool = tool
+                                .with_segment_record(mecha_core::imagegen::segment_record(&home));
                             // The chat's picture settings, under every surface
                             // that names itself — a chat, `mecha run`, a
                             // trigger, a persona's chat over it. Not under the

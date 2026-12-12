@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`mecha doctor` says when the image server cannot segment.** A server
+  without the SAM 3.1 checkpoint draws every picture and counts none: an
+  extra person is never drawn again, and a mask asked for by words is not
+  made. The picture tool now keeps the server's answer in
+  `~/.mecha/image/segmentation.json`, and the doctor reports a "cannot"
+  with the server's reason and the date it was first given. It clears on
+  the next picture after the server can.
 - **An email can be saved as a PDF.** The new `mail_message_pdf` tool prints
   one message (its From, To, Date and Subject, then its body) into the
   chat's folder, so a receipt that arrived as an email with no file can be
