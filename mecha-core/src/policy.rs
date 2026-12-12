@@ -52,8 +52,12 @@
 //! and the floor does not apply to it ([`ExecPolicy::decide_for`]): the code
 //! can change the run's own folder and what the owner granted, and send
 //! nothing, which is what any plain command there can already do. The
-//! word lookups are untouched, so a `forbid` still fires on what an
-//! interpreter wraps. Before this, a chat the owner had set to `allow`
+//! word lookups are untouched, so a `forbid` still fires on a command a
+//! wrapper or a shell runs (`timeout 5 rm -rf x`, `bash -ec 'rm -rf x'`).
+//! They read commands, not source: `python3 -c` code that removes a file
+//! by its own library call names no forbidden word, and where the floor
+//! is lifted nothing asks about it. The sandbox is what bounds that.
+//! Before this, a chat the owner had set to `allow`
 //! asked about every `python3 -c` a confined run wrote (2026-12-11).
 //!
 //! **Examples are checked at load.** An `allow` rule and every patterned

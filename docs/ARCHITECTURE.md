@@ -7484,7 +7484,11 @@ refusal. The specification and the survey behind it are
   commands are confined (`Tool::confines_commands` — `shell` behind bwrap or
   docker with no network, no `writable` mount and no write grant on the call;
   a `readable` mount or a read grant keeps it) is
-  judged by `ExecPolicy::decide_for` without it, word lookups untouched. On
+  judged by `ExecPolicy::decide_for` without it, word lookups untouched. The
+  lookups read commands, not source: a `forbid` still fires on what a wrapper
+  or a shell runs, and inline `python3 -c` code that does the same thing
+  through a library call names no forbidden word, so there the sandbox is the
+  only bound. On
   2026-12-11 a chat set to `allow` asked about every `python3 -c` a bwrap-
   confined run wrote, where the code could reach the chat's folder and nothing
   else.
