@@ -13,10 +13,16 @@
 // the harness writes that line above anything the server said, so a server
 // line imitating it is never the first. The name alone does not say which
 // server a row came from, so a third-party server's tool of the same name
-// could put its own `saved:` line first. What that buys it is a link to a
-// file already in this chat's folder: the file route jails the path again
-// and serves it as inert bytes with an attachment disposition — the trust
-// `clipOf` already gives a deferred row.
+// could put its own `saved:` line first. What that buys it is a row for a
+// file already in this chat's `attachments/` folder (the pattern below
+// allows no other place): the file route jails the path again and serves
+// anything but a picture as inert bytes with an attachment disposition.
+// Since 2026-12-12 the row also has **View**, so the file it names can be
+// handed to the page's viewer (`FileViewer.svelte`). What bounds that is
+// the viewer and the page's policy, not this match: a PDF is parsed in a
+// worker and painted, text is shown as text, and nothing in either runs
+// (`pdf-pages.js`). The imitating server chooses which of this chat's own
+// files is parsed, and nothing more.
 import { ENVELOPE } from './picture.js';
 
 const SAVED = /^saved: (attachments\/[A-Za-z0-9_-][A-Za-z0-9._-]*)$/;

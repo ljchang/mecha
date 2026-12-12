@@ -1,6 +1,6 @@
 // What the in-page viewer shows of a file, and at what size a page is painted.
 import assert from 'node:assert/strict';
-import { viewKind, pageScale, MAX_PAGES } from '../src/lib/file-view.js';
+import { viewKind, pageScale, pageArea, MAX_AREA, MAX_TOTAL_AREA, MAX_PAGES } from '../src/lib/file-view.js';
 
 let passed = 0;
 const test = (name, fn) => {
@@ -31,6 +31,27 @@ test('a huge page is scaled down to a canvas a phone can hold', () => {
   const scale = pageScale(5000, 5000, 5000, 3);
   assert.ok(5000 * 5000 * scale * scale <= 12_000_000 + 1, String(scale));
   for (const bad of [[0, 792, 800, 2], [612, NaN, 800, 2], [612, 792, 0, 2]]) assert.equal(pageScale(...bad), 1);
+});
+
+test('all the pages together stay inside one allowance, however many there are', () => {
+  // A short PDF keeps the full allowance for each page.
+  assert.equal(pageArea(1), MAX_AREA);
+  assert.equal(pageArea(3), MAX_AREA);
+  // Every count up to the page limit, each page painted as large as it may be.
+  for (let pages = 1; pages <= MAX_PAGES + 40; pages++) {
+    const shown = Math.min(pages, MAX_PAGES);
+    let total = 0;
+    for (let n = 0; n < shown; n++) {
+      const scale = pageScale(612, 792, 1200, 3, pageArea(pages));
+      total += 612 * 792 * scale * scale;
+    }
+    assert.ok(total <= MAX_TOTAL_AREA + shown, `${pages} pages: ${total}`);
+  }
+  // A long PDF on a wide sharp screen is softened, not left at full size.
+  assert.ok(pageScale(612, 792, 1200, 3, pageArea(60)) < pageScale(612, 792, 1200, 3));
+  // A phone-width page of a long PDF still gets more than one screen pixel a point.
+  assert.ok(pageScale(612, 792, 350, 3, pageArea(60)) > 350 / 612);
+  for (const bad of [0, -1, NaN, undefined]) assert.equal(pageArea(bad), MAX_AREA);
 });
 
 test('the page limit is a positive number', () => assert.ok(MAX_PAGES > 0));

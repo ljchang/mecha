@@ -1075,10 +1075,12 @@
           {#if carried}
             <!-- Files from the chat's folder: copied and hashed when the
                  draft was staged, so these are the bytes that leave, whatever
-                 the folder holds now. -->
+                 the folder holds now. A waiting draft's file opens in the
+                 viewer; once the draft is sent or rejected its kept copy is
+                 gone (`carried::settled`), so the name is only a name. -->
             <div class="card pad col">
               <div class="kicker">{carried.length === 1 ? 'sent with this file, as it was when the draft was written' : `sent with these ${carried.length} files, as they were when the draft was written`}</div>
-              {#each carried as f}<div class="hrow"><span class="hkey">{f.size}</span><span class="hval"><button class="openfile" type="button" onclick={() => (viewing = { url: `/api/outbox/${encodeURIComponent(detail.id)}/file?name=${encodeURIComponent(f.name)}`, name: f.name })}>{f.name}</button>{#if f.path && f.path !== f.name}<span class="muted"> · from {f.path}</span>{/if}{#if isPending}<button class="unfile" type="button" disabled={busy} aria-label={`Remove ${f.name}`} onclick={() => removeFile(f.name)}>×</button>{/if}</span></div>{/each}
+              {#each carried as f}<div class="hrow"><span class="hkey">{f.size}</span><span class="hval">{#if isPending}<button class="openfile" type="button" onclick={() => (viewing = { url: `/api/outbox/${encodeURIComponent(detail.id)}/file?name=${encodeURIComponent(f.name)}`, name: f.name })}>{f.name}</button>{:else}{f.name}{/if}{#if f.path && f.path !== f.name}<span class="muted"> · from {f.path}</span>{/if}{#if isPending}<button class="unfile" type="button" disabled={busy} aria-label={`Remove ${f.name}`} onclick={() => removeFile(f.name)}>×</button>{/if}</span></div>{/each}
             </div>
           {/if}
           {#if isPending && unpinnedFiles(detail.tool, detail.args)}
@@ -1243,7 +1245,10 @@
 </div>
 
 {#if viewing}
-  <FileViewer url={viewing.url} name={viewing.name} onclose={() => (viewing = null)} />
+  <!-- Keyed: another file is another viewer, never this one re-labelled. -->
+  {#key viewing.url}
+    <FileViewer url={viewing.url} name={viewing.name} onclose={() => (viewing = null)} />
+  {/key}
 {/if}
 
 <style>
