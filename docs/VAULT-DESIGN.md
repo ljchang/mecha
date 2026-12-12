@@ -46,6 +46,7 @@ And three more, to questions the review and the research raised:
 | V9 | **Secrets can be added from a page in the browser.** "Adding keys via web service would be nice." Read as: build §3's add page, which the vault itself serves and the web app links to, in the step that builds the settings page, with the terminal command kept. |
 | V10 | **A vendor whose only sign-in is a Google account is left to the owner, at first.** Asked as O6; the owner's answer was "Leave Google to me at first then." §10's rule stands without an exception, and "at first" is read as: revisit after the browser route has held for the simpler vendors. |
 | V11 | **mecha signs in only when an invoice is needed.** Said on 2026-12-12 in answer to O8: "Well I would prefer to only logon to fetch invoice when needed." Read as: no sign-in to a vendor that has nothing to fetch, which rules out O8's option (c) as first written (every approved vendor, each call). It does not by itself pick among what is left; O8 is rewritten around it and still open. |
+| V12 | **The owner's card statement chooses which vendors are signed in to.** Asked as O8, with three options spelled out; the owner's answer was "C is fine for now". Read as: §7's tool takes a month and no vendor, and the need comes from a statement the owner marked. "For now" is read as: revisit when a one-off fetch with no statement is wanted (§10). |
 
 The 2026-11-18 ruling was that vault research waits until autonomous work
 has a shape, so its use cases are known. The owner asking for it with a use
@@ -78,9 +79,11 @@ Two properties carry the design, and everything in §3 to §7 is one of them
 applied:
 
 - **No model reads a secret, a sign-in page, or a vendor page.** The model
-  names a vendor and a month. What comes back is files and typed values.
-- **No model chooses a destination.** The hosts a vendor's session may
-  reach are in the recipe the owner installed.
+  names a month. What comes back is files and typed values.
+- **No model chooses a destination.** Which vendors are signed in to comes
+  from the card statement the owner marked for that month (V12), and the
+  hosts a vendor's session may reach are in the recipe the owner
+  installed.
 
 ## 2. What was checked first
 
@@ -405,12 +408,16 @@ off, and mounting the socket into a sandbox to fix that is the change §8
 says to refuse.
 
 **One fetch per vendor at a time, and a call that gives up does not stop
-it.** The service runs a fetch as a job of its own, keyed by vendor and
-month, under a lock on that vendor's profile. A call waits for the job up
+it.** A call for a month starts one fetch for each vendor that month's
+need list names (§7) and that is not already fetched. The service runs
+each as a job of its own, keyed by vendor and month, under a lock on that
+vendor's profile. A call waits for the job up
 to a cap well under mecha's two-minute limit on an MCP request
 (`REQUEST_TIMEOUT`), which a file-saving tool can never trade for the
-longer one. If the job is not done the call answers `in_progress`, and the
-same call again joins the job, never starting a second. A different month
+longer one. The call answers with a row per vendor: fetched, with its
+files; `in_progress`; waiting on the owner (§6, rung 4); or broken (§5).
+The same call again joins the jobs still running, never starting a second,
+and collects what finished. A different month
 for the same vendor waits its turn behind the lock. So a timed-out call, a
 repeated call, and a chat turn meeting a scheduled run all land on one
 browser doing one thing.
@@ -494,6 +501,13 @@ sign-in often fronts two sites with separate billing pages, a subscription
 and an API console for instance. They share one profile and one vault
 entry, whose origins already list more than one, and `invoice_fetch`
 returns what every recipe of that vendor finds for the month.
+
+**A recipe states the card descriptors its charges appear under**, the
+text a statement line carries for that vendor. They are part of what the
+owner approves, and they are what a marked statement is matched against
+(§7). A descriptor is a fixed string or a simple pattern, written by a
+person; one that is too wide adds a sign-in to that vendor and nothing
+else.
 
 **Recipes live in the vendor directory, never in layered config**, for the
 reason triggers and skills do: a cloned repository must not bring a
@@ -648,7 +662,36 @@ one vendor's invoice (§10).
 
 ## 7. The tool, and where it sits in the trifecta
 
-`invoice_fetch { vendor, period }` — a vendor name and a year and month.
+`invoice_fetch { period }` — a year and month, and nothing else (V12).
+
+**The owner's statement says which vendors, and no model does.** A
+reconciliation starts from the month's card statement, and a charge on it
+is what "an invoice is needed" means (V11). So:
+
+- *The owner marks a file as the statement for a month*, in the web app's
+  file list. Marking is an owner route behind the web app's guard, the
+  one that releases an outbox draft; no tool reaches it. The mark pins the
+  file by its hash, with a copy under the mecha home, as `carried.rs` pins
+  what a draft carries. **Where a file sits is not who put it there**: an
+  upload lands in the chat folder's `inbox/`, which is inside the jail and
+  which a tool can write to, and nothing records an upload beside the file
+  itself. So the folder proves nothing, and the mark is the proof.
+- *mecha's own code reads the pinned file and matches it*, with no model:
+  a spreadsheet in-process (`office.rs`), a CSV as the text it is, a PDF by
+  its text layer.
+  A statement that is only a picture is refused, since reading it would
+  take a model. Each line is matched against the card descriptors that
+  each approved recipe states, which are part of what the owner approved.
+- *The result is the month's need list*, the vendors with a charge, and
+  **the owner sees it when marking**: "this statement shows charges from
+  these vendors, and mecha will sign in to them". That is the object under
+  review, shown as itself. The list goes to the service by a method the
+  relay forwards and no model's registry holds, as rung 3's hand-off does.
+
+A month with no marked statement is a typed refusal that tells the run to
+ask the owner to mark one. A vendor with no charge that month is not
+signed in to. A charge that matches no approved recipe is not the tool's
+to act on.
 
 **The call stays on the turn, and the harness writes the files.** The
 service hands back the PDF bytes and mecha saves them into the chat's
@@ -674,7 +717,7 @@ background work while nothing decodes.
 |---|---|---|
 | `private_data` | yes | an invoice is the owner's |
 | `untrusted_input` | yes, by the entry mecha writes, and the result is `external` in code | the typed rows and the PDF came from outside |
-| `egress` | **`Blind`, proposed; the owner's to rule (O8)** | the model picks among destinations the owner installed and can add none; what it sends is a vendor and a month |
+| `egress` | **`Blind`** (V12) | the schema has no destination: the model sends a month, and the vendors come from the owner's marked statement and installed recipes |
 | `destructive` | **decided when the server lists its tools**, never claimed read-only | see below; this moves the capability the approver reads, not the effect class, which stays `Workspace` |
 
 **`destructive` cannot be a fixed no.** A recipe may name a request that is
@@ -683,53 +726,36 @@ every vendor, so a fixed value would be earned against a file. The server
 therefore answers from what is installed: not destructive only while every
 approved recipe's non-`GET` requests are its sign-in's own, and destructive
 as soon as one recipe names any other, a read sent as a `POST` included.
-A session reads this once, when it lists the server's tools, so a recipe
-installed mid-session moves it from the next session on.
+A session reads this once, when it lists the server's tools. The relay is
+one per session and knows what it answered, so a recipe installed later
+that would have changed the answer is not run for that session: its row
+says a new session is needed.
 The cost is honest and blunt: one such vendor makes the tool destructive
 for all of them. If that bites, those vendors get a tool of their own,
 designed then.
 
-**The class is not settled here; it is O8, the owner's.** What follows is
-the proposal and what rides on it. `Egress::Blind`'s own definition is a
-recipient that "appears nowhere in the tool's input schema", and `vendor`
-is in the schema and picks a host. So this tool does not meet the class as
-written, and the case below is an allowlist argument, the kind this
-repository refuses for `http_fetch`. The choice also decides whether the
-feature works where it is wanted: under `Chosen` the interlock refuses the
-tool in a conversation that has read mail, which the reconciliation has
-(§8). That is a reason to want `Blind` and no evidence that it fits. A
-structural class is not one a design document may stretch for itself.
+**`Blind` is earned in code, as `TRIFECTA.md` channel 2b requires, and
+met as the class is written.** `Egress::Blind` is a recipient that
+"appears nowhere in the tool's input schema". The schema is one field, a
+month. The vendor service becomes a `FirstParty` server and
+`invoice_fetch` an entry in mecha's own table beside `mail_message_pdf`
+(`effect::fetches_fixed`), with a schema test as the guard: a second
+field is a failing test. What an armed conversation can do through it is
+cause the sign-ins the owner's statement already called for, in a month
+that has one, and what it can send is that month.
 
-**As proposed, `Blind` is earned in code, as `TRIFECTA.md` channel 2b
-requires.** The
-vendor service becomes a `FirstParty` server and `invoice_fetch` an entry
-in mecha's own table beside `mail_message_pdf` (`effect::fetches_fixed`),
-with a test over the installed set as the guard, since a schema test can
-say only that `vendor` is a string. What an armed conversation can leak
-through it is which vendor and which month, to that vendor.
+An earlier draft had a `vendor` argument and argued `Blind` from the set
+of installed recipes. That was an allowlist argument, the kind this
+repository refuses for `http_fetch`, and it would have needed the class's
+criterion reworded for every later tool. The owner chose this shape in
+its place (V12). One mechanical trap remains: the class is reachable only
+while the server does not set `openWorldHint`, which takes the `Chosen`
+branch first, so the relay must not add that hint "for honesty".
 
-Its footing is weaker than the three blind senders before it, and
-`TRIFECTA.md` should say so when step 1 adds the paragraph there (§9). In
-those three the model cannot pick a host at all. Here `vendor` names one,
-out of a set the owner installed: an attacker's host is not in the set,
-which is why the class holds, and the reason is that set, not the schema.
-One mechanical trap beside it: the class is reachable only while the server
-does not set `openWorldHint`, which takes the `Chosen` branch first, so the
-relay must not add that hint "for honesty".
-
-**`vendor` is a string checked against the vendors the owner has approved,
-not an enum in the schema.** Those are the installed recipes, and at step
-1 the built-in definitions whose entry is approved (§3). An enum would put the names of everyone the owner pays
-into every conversation's cached prefix, readable before anything is armed,
-and would change the prefix each time a vendor is added. A second tool,
-`invoice_vendors`, lists them. **Listing arms both legs**, though the list
-is the owner's own: every MCP tool is `private_data` and every result of
-an MCP server is `external` (`McpClient::output_of`), and a feature's
-server's entry is written `untrusted_input`, and reported when an owner's
-hand edit drops it (`feature::write_mcp_entries`).
-A run that learned the name from the owner's skill need not call it, which
-is the designed path for work that repeats. An unknown name is a refusal
-that names the tool and lists nothing.
+**No vendor's name is in the schema or the tool list**, so the names of
+everyone the owner pays are in no conversation's cached prefix. A result's
+rows do name them, after the call. There is no tool that lists vendors;
+the earlier draft's `invoice_vendors` is gone with the argument it served.
 
 It is a new optional feature, so its build starts at `ARCHITECTURE.md`
 §Features → *Adding a feature*.
@@ -749,16 +775,22 @@ Stated so nobody mistakes it for closed.
   can be too wide. And a console that writes over a websocket is outside
   request interception altogether: step 2 checks each vendor for one, and
   a vendor that needs it has no recipe until that is designed.
-- **Either tool arms both legs, on a default install.** `invoice_fetch`
-  is `private_data` and its result is `external`; `invoice_vendors` arms
-  the same two by being an MCP server's tool (§7). So after one call to
-  either, asking which vendors exist included, the interlock refuses every
-  unrouted `Egress::Chosen` tool for the rest of that conversation:
-  `http_fetch`, a send that `[outbox] tools` does not name. A routed send
-  still stages, since a routed call skips the interlock. The
-  reconciliation that asked for this has read mail before its first fetch
-  and is armed already, so nothing changes for it; a chat that only asked
-  what could be fetched has paid the same price.
+- **The tool arms both legs, on a default install.** `invoice_fetch` is
+  `private_data` and its result is `external` (§7). So after one call the
+  interlock refuses every unrouted `Egress::Chosen` tool for the rest of
+  that conversation: `http_fetch`, a send that `[outbox] tools` does not
+  name. A routed send still stages, since a routed call skips the
+  interlock. The reconciliation that asked for this has read mail before
+  its first fetch and is armed already, so nothing changes for it.
+- **The need list is as good as the statement and the match.** A file the
+  owner marks is not always one the owner wrote, and a line can match a
+  descriptor it should not. Either can add a sign-in to an approved
+  vendor the month did not call for, and neither can add a vendor. The
+  owner sees the list when marking. An unconfined process of the owner's
+  can also hand the service a list, as it can do anything else at the
+  socket (§3).
+- **No statement, no fetch.** A one-off request for one vendor's invoice
+  has no path here (V12, §10).
 - **With the leak guard on, the tool cannot be called at all.** `Blind`
   keeps a sender inside `block_sends_after_private`
   (`effect::fetches_fixed`), and the guard counts what the turn's own
@@ -828,8 +860,8 @@ Stated so nobody mistakes it for closed.
 
 | Step | What | Gate |
 |---|---|---|
-| 0 | From the last cycle's list, count the missing receipts each route would have covered. Kept in the chat's folder, not here. | The count exists before step 1's vendor is chosen. |
-| 1 | The vault at rest, `mecha-vault add` and `approve`, the relay, the API route, `invoice_fetch` and `invoice_vendors` for one built-in API vendor. `TRIFECTA.md` channel 2b gains the fourth blind sender, with §7's argument, and `EGRESS-DESIGN.md`'s table of senders gains its row (and `mail_message_pdf`'s, which it lacks). | A real invoice lands in a chat folder and matches its charge to the cent. A canary token appears in no transcript, log, or session record. With `block_sends_after_private` on, the call is refused and the refusal says why. A request the entry does not list is refused, and a redirect to an unlisted host is refused with nothing sent to it. An entry whose host resolves to a loopback, private or tailnet address is refused with nothing sent. An entry added or changed after its approval is not attached to, and `approve` without `sudo` is refused; run seconds after another `sudo` on the same terminal, it still asks for the password. The internal-address list is one crate's, taken by `http_fetch`, the mail renderer and the vault, and what the first two refused before they still refuse. A confined child's connection to the socket fails, measured on each backend the feature allows, and with `landlock` configured the feature refuses to start. Under O2's layout the vault's files cannot be read as the owner; in the same-user fallback they cannot be read by a confined tool, which is all that row buys. |
+| 0 | From the last cycle's list, count the missing receipts each route would have covered. Read the last cycle's statement with a program and no model, and count the charges it matches to a vendor. Kept in the chat's folder, not here. | The count exists before step 1's vendor is chosen. The statement's lines can be read and matched without a model, or V12 goes back to the owner. |
+| 1 | The vault at rest, `mecha-vault add` and `approve`, the relay, the API route, the statement mark and the need list, `invoice_fetch` for one built-in API vendor. `TRIFECTA.md` channel 2b gains the fourth blind sender, with §7's argument, and `EGRESS-DESIGN.md`'s table of senders gains its row (and `mail_message_pdf`'s, which it lacks). | A real invoice lands in a chat folder and matches its charge to the cent. A canary token appears in no transcript, log, or session record. With `block_sends_after_private` on, the call is refused and the refusal says why. The tool's schema has one field. A month with no marked statement is refused; a vendor with no charge on the marked statement is not signed in to; a file a tool wrote into the upload folder is not a statement until the owner marks it, and no tool can mark; a statement that is only a picture is refused. A request the entry does not list is refused, and a redirect to an unlisted host is refused with nothing sent to it. An entry whose host resolves to a loopback, private or tailnet address is refused with nothing sent. An entry added or changed after its approval is not attached to, and `approve` without `sudo` is refused; run seconds after another `sudo` on the same terminal, it still asks for the password. The internal-address list is one crate's, taken by `http_fetch`, the mail renderer and the vault, and what the first two refused before they still refuse. A confined child's connection to the socket fails, measured on each backend the feature allows, and with `landlock` configured the feature refuses to start. Under O2's layout the vault's files cannot be read as the owner; in the same-user fallback they cannot be read by a confined tool, which is all that row buys. |
 | 2 | The browser service, recipes, vault fill, live view, for the password vendors. The vault's own pages: the add form (V9), passkey enrolment and approval (V8), the live view. | From an empty profile, sign-in and fetch succeed unattended on three separate days. A canary password appears in no transcript, log, screenshot, or recall index, the last checked by a query for it against each store recall reads, named in the gate. A request to a host off the recipe's list is refused, by name, by number and by loopback address; a page that opens a data channel to an unlisted address gets nothing out; and a listed host whose name resolves to a loopback, private or tailnet address is refused too. A scripted `POST` the recipe does not name is refused, and the result names it, sent in turn from the page, from a cross-origin frame and from a worker. A recipe whose files were edited after approval is refused by name. An upload, a download that is not a PDF, and a download over the size cap are each refused under a recipe that would have allowed them. An install with no signature, with a signature over another hash, or with one from a key that was not enrolled, is refused. An entry added or changed after its recipe's approval is neither filled nor attached to, and the refusal says an approval is needed. The vault's pages answer on their own port only: setup with the web app's origin is refused. A signature made from the web app's origin is refused. The live view: opening it with no signature, or one from a key not enrolled, is refused; while the owner drives, a request to a host off the recipe's list is still refused; it closes when the signed-in mark appears, and, driven as its own case, when the time runs out with no sign-in. A sign-in that lands in an account other than the entry's ends signed out with a refusal. A failure's screenshot opens only on the vault's page with a signature; under O2's layout it is in no file a process of the owner's can read, and in the same-user fallback in none a confined tool can. No response from the vault's web surface sets a cookie, checked over every route it serves and not one case. A canary typed into the add form appears in nothing `mecha serve` wrote, and no request for it reached `mecha serve`. |
 | 3 | The emailed link and code rung. | The same three-day gate for a vendor with no password. The link appears in no transcript. A message from another sender, one that fails DMARC, one with a link off the stated path, or one older than the request, is not used. Nor is one addressed to an alias of the entry's address, nor any of two that arrive in one window. The gate names the mail provider it was measured on. |
 | 4 | Recipe repair drafted by a quarantined pass over an outline of the page (roles and names, no text), installed by the owner. The reconciliation skill calls `invoice_fetch` before it asks the owner for anything. | One full monthly cycle: the count of receipts the owner had to fetch by hand, against step 0's. |
@@ -845,6 +877,10 @@ Stated so nobody mistakes it for closed.
 - **Google or single sign-on sessions on the server** (V10), and a
   vendor's own passkey prompt.
 - **Solving or evading a bot check.**
+- **A one-off fetch with no statement** (V12). Asking for one vendor's
+  invoice by name needs a destination in the schema, which is a `Chosen`
+  tool whose calls are staged for the owner to release. Designed when it
+  is wanted.
 - **The GitHub collector moving to the vault.** `gh` keeps its login until
   step 1 has held for a cycle; then it is the change to one function that
   `GITHUB-DASHBOARD-DESIGN.md` §8 describes.
@@ -883,7 +919,6 @@ V10.
 | O2 | **May the vault run as a system user of its own?** The owner's answer on 2026-12-12 was "yes I think", with a question: are there reasons not to. §3 lists them; the largest is `sudo` at every update of the vault's binary, not only at setup. The alternative is the same-user row of §3's table, which protects against confined tools only. Open until the owner has read the costs. |
 | O4 | **Which vendor is step 1's?** Step 0's count answers it; the owner confirms. |
 | O7 | **When does `gh`'s login move to the vault?** `GITHUB-DASHBOARD-DESIGN.md` G9 said "until the credential vault is designed", which this file's merging would satisfy. §10 here says later: after step 1 has held for a cycle. That narrows a ruling of the owner's and wants the owner's word, not this file's. |
-| O8 | **What is `invoice_fetch`'s send class, and who decides which vendor is signed in to?** §7 argues for `Blind` and says why that is a stretch: the model's `vendor` argument picks the host. V11 rules out fetching from every approved vendor on each call, so something must choose, and the three candidates differ in who. **(a) The model chooses, `Blind` as drafted:** the tool works after mail has been read; the class's written criterion ("no destination in the schema", in `Egress::Blind`'s comment and `TRIFECTA.md` 2b) is reworded to "a destination from a set only the owner installs", for every later tool too. **(b) The model proposes and the owner releases, `Chosen`:** nothing is stretched; in a conversation that has read mail each fetch is staged in the outbox and runs when the owner releases it. To check before choosing it: how a released call's files and rows get back to the run that asked. **(c) The owner's statement chooses, no `vendor` in the schema:** `invoice_fetch { period }` signs in only to approved vendors that have a charge on the card statement the owner uploaded for that month, matched by the harness against each recipe's stated card descriptor, with no model in the match. The class is met as written and `invoice_vendors` is not needed. To check before choosing it: that the harness can tell a file the owner uploaded from one a model wrote, and that a statement's lines name their vendors reliably. A one-off request with no statement falls to (b). This file recommends (c) and has not been rewritten around it; §4's job, §7's schema and §9's step 1 change with the answer. |
 
 ## Sources
 
