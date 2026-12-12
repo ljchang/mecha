@@ -6275,17 +6275,30 @@ Decisions, each a bug if undone:
   is not loaded there: it neither narrows nor is carried.
 - **A reopened conversation's loaded skills are read back from its
   transcript** (`SkillTool::rehydrate`, called wherever the plan is
-  rehydrated), never from a copy kept beside it. A skill counts as loaded
-  when the conversation as it now stands holds a `skill` call for it with no
-  `file` argument and a recorded result that is not an error, or when the
-  carried-state block's `skill` section reproduces it or names it as too
-  long to carry; only names in the current enabled set come back. A load
-  made before a compaction that carried no `skill` section is lost —
-  `[agent] carried_state` was off, or the agent that compacted had no
-  `skill` tool — and so is one in a turn a rewrite removed. Losing one
-  leaves the surface as wide as if the skill had never been loaded, so the
-  reader restores only the two shapes `carried_state` writes and guesses
-  nothing from a summary.
+  rehydrated), never from a copy kept beside it, in the order they were
+  loaded and only for names in the current enabled set. Two records count:
+  a `skill` call in the conversation as it now stands, with no `file`
+  argument and a recorded result that is not an error; and, for a load a
+  compaction cut, the `[loaded: …]` line `carried_state` writes directly
+  under its section's intro, which names every loaded skill, the ones too
+  long to carry included.
+- **That line is the only thing read of a carried block, at one position,
+  because a restore is not narrow-only.** The restriction is the union of
+  what the loaded skills declare, so restoring a skill the conversation
+  never loaded *widens* a narrowed surface and carries its body as live
+  state. A procedure body, a summary and another tool's section can all hold
+  text shaped like a skill's heading, so none of them is read: the line
+  counts only in the head message, in the block that opens with
+  `CARRIED_HEADER` after a `SUMMARY_HEADER` block, with `skill` as that
+  block's first section. A skill name is lowercase letters, digits and
+  hyphens (`skill::validate_name`), so the list needs no escaping.
+- **A load made before a compaction is lost** when that compaction's block
+  does not open with that section and line: `[agent] carried_state` was off,
+  the agent that compacted had no `skill` tool, a tool whose name sorts
+  before `skill` carried state ahead of it (none does today), or the block
+  was written before the line existed. A load in a turn a rewrite removed is
+  not restored either. Losing one leaves the surface as wide as if the skill
+  had never been loaded.
 - **The web chat and Slack still carry no skills** (`no_skills` in
   `serve::chat::web_agent_opts` and the Slack connector). Shared state is no
   longer the reason. The web switch waits on a ruling about incognito chats,

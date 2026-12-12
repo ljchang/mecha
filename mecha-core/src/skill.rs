@@ -245,10 +245,18 @@ struct NeedsFm {
 #[serde(untagged)]
 enum FolderFm {
     Path(String),
-    Full {
-        path: String,
-        access: Option<String>,
-    },
+    Full(FolderFull),
+}
+
+/// A folder written as a mapping. Its own struct so `deny_unknown_fields`
+/// has a container to sit on: a misspelled `access` was dropped in silence
+/// and the folder read as the default, read — a card that says less than
+/// the skill's author wrote.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FolderFull {
+    path: String,
+    access: Option<String>,
 }
 
 /// A `needs:` that says something this build cannot show exactly is
@@ -271,13 +279,15 @@ fn validate_needs(fm: NeedsFm) -> Result<Needs> {
     for folder in listed {
         let (path, access) = match folder {
             FolderFm::Path(path) => (path, None),
-            FolderFm::Full { path, access } => (path, access),
+            FolderFm::Full(FolderFull { path, access }) => (path, access),
         };
+        // The two words the message names and no others. `Access::parse`
+        // also takes `r`, `ro`, `w` and `rw`, for a `/grant` typed by hand;
+        // a file somebody else may read says the whole word.
         let access = match access.as_deref() {
-            None => crate::grant::Access::Read,
-            Some(word) => crate::grant::Access::parse(word).with_context(|| {
-                format!("`needs.folders` access is read or write: got `{word}`")
-            })?,
+            None | Some("read") => crate::grant::Access::Read,
+            Some("write") => crate::grant::Access::Write,
+            Some(word) => bail!("`needs.folders` access is read or write: got `{word}`"),
         };
         if !(path.starts_with('/') || path.starts_with("~/")) {
             bail!("`needs.folders` takes a whole path, from `/` or `~/`: got `{path}`");
@@ -697,6 +707,48 @@ mod tests {
             let raw = format!("---\nname: a\ndescription: d\nneeds: {needs}\n---\nbody\n");
             let err = format!("{:#}", Skill::parse(&raw, &dir()).unwrap_err());
             assert!(err.contains(why), "{needs}: {err}");
+        }
+    }
+
+    /// A folder's misspelled key refuses the skill. It was dropped in
+    /// silence, so `acces: write` asked for read; and the short spellings
+    /// the message does not name (`rw`, `ro`, `w`, `r`) were taken.
+    #[test]
+    fn a_folder_says_exactly_what_it_asks_for_or_the_skill_is_refused() {
+        for folder in [
+            "{path: /srv/reports, acces: write}",
+            "{path: /srv/reports, access: write, recursive: true}",
+            "{path: /srv/reports, access: rw}",
+            "{path: /srv/reports, access: ro}",
+            "{path: /srv/reports, access: w}",
+            "{path: /srv/reports, access: r}",
+            "{access: write}",
+        ] {
+            let raw = format!(
+                "---\nname: a\ndescription: d\nneeds: {{folders: [{folder}]}}\n---\nbody\n"
+            );
+            assert!(
+                Skill::parse(&raw, &dir()).is_err(),
+                "{folder} was read as something"
+            );
+        }
+        // The control: the two whole words, and the default.
+        for (folder, access) in [
+            (
+                "{path: /srv/reports, access: write}",
+                crate::grant::Access::Write,
+            ),
+            (
+                "{path: /srv/reports, access: read}",
+                crate::grant::Access::Read,
+            ),
+            ("{path: /srv/reports}", crate::grant::Access::Read),
+        ] {
+            let raw = format!(
+                "---\nname: a\ndescription: d\nneeds: {{folders: [{folder}]}}\n---\nbody\n"
+            );
+            let needs = Skill::parse(&raw, &dir()).unwrap().needs.unwrap();
+            assert_eq!(needs.folders[0].access, access, "{folder}");
         }
     }
 
