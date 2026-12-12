@@ -30,6 +30,12 @@ fn dir(sessions: &Path) -> PathBuf {
 /// [`crate::session::Session::new_id`] mints, and nothing that could walk out
 /// of the directory.
 fn marker(sessions: &Path, id: &str) -> Result<PathBuf> {
+    ensure_id(id)?;
+    Ok(dir(sessions).join(id))
+}
+
+/// The id rule, for every path this module builds from one.
+fn ensure_id(id: &str) -> Result<()> {
     anyhow::ensure!(
         !id.is_empty()
             && id.len() <= 128
@@ -38,7 +44,45 @@ fn marker(sessions: &Path, id: &str) -> Result<PathBuf> {
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
         "invalid session id {id:?}"
     );
-    Ok(dir(sessions).join(id))
+    Ok(())
+}
+
+/// Where a recorded web chat's permission mode is kept: beside its
+/// transcript, under the same id. Written by `mecha serve` when the owner
+/// changes the mode; read-only is the file's absence. The one place the
+/// name is spelled: the writer, the reader and both clears come here.
+pub fn mode_file(sessions: &Path, id: &str) -> Result<PathBuf> {
+    ensure_id(id)?;
+    Ok(sessions.join(format!("{id}.mode")))
+}
+
+/// Forget the mode `id` was set to, and any half-written copy a crash left
+/// beside it. Closing a chat and deleting one both pass through here, so a
+/// chat reopened later starts read-only whichever door closed it.
+pub fn clear_mode(sessions: &Path, id: &str) -> Result<()> {
+    let gone = |path: PathBuf| match std::fs::remove_file(&path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(e).with_context(|| format!("removing {}", path.display()))
+        }
+        _ => Ok(()),
+    };
+    gone(mode_file(sessions, id)?)?;
+    let stray = format!("{id}.mode.");
+    // The file that decides anything is gone by here; a stray is read by
+    // nobody, so a directory that cannot be listed is not a failure.
+    let Ok(read) = std::fs::read_dir(sessions) else {
+        return Ok(());
+    };
+    for entry in read.flatten() {
+        if entry
+            .file_name()
+            .to_str()
+            .is_some_and(|n| n.starts_with(&stray))
+        {
+            gone(entry.path())?;
+        }
+    }
+    Ok(())
 }
 
 /// Archive `id`. Idempotent: archiving an archived session keeps the first
@@ -49,6 +93,9 @@ pub fn archive(sessions: &Path, id: &str, now: DateTime<Utc>) -> Result<()> {
         sessions.join(format!("{id}.jsonl")).is_file(),
         "no session {id}"
     );
+    // Before the mark, and after the id is known to be one: a failure
+    // leaves the chat open and still narrowable from the page.
+    clear_mode(sessions, id)?;
     if path.exists() {
         return Ok(());
     }

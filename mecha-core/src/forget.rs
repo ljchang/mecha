@@ -232,6 +232,11 @@ pub fn forget(roots: &Roots, id: &str, graph: &dyn GraphRedactor) -> Result<Repo
         id: id.to_string(),
         ..Report::default()
     };
+    // The web chat's permission mode, kept beside the transcript
+    // (`archive::mode_file`): it says nothing once the chat is gone.
+    if let Err(e) = crate::archive::clear_mode(&roots.sessions, id) {
+        report.errors.push(format!("permission mode: {e:#}"));
+    }
 
     // **A key is removed after everything keyed by it.** The outbox items'
     // ids key the learning store's mined-drafts ledger and the front door's

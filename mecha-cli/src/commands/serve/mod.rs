@@ -7094,9 +7094,11 @@ mod boundary_tests {
     }
 
     /// F7's switch: off by default, set by the owner's endpoint and by
-    /// nothing a turn says, per chat, and — like the mode — held in memory
-    /// with the conversation, so a resume starts it off again as it starts
-    /// the mode at read-only. An incognito chat has none.
+    /// nothing a turn says, per chat, and held in memory with the
+    /// conversation, so a resume starts it off again. The mode is kept
+    /// across a restart and cleared when the chat is closed, so a chat
+    /// reopened from the archive starts at read-only. An incognito chat
+    /// has none.
     #[tokio::test]
     async fn chat_auto_is_the_owners_switch_per_chat_and_starts_off_like_the_mode() {
         let home = crate::testenv::HomeGuard::new("web-chat-auto");
@@ -7151,7 +7153,7 @@ mod boundary_tests {
         let r = set("incognito-0123456789abcdef012345", true).await;
         assert_eq!(r.status(), StatusCode::BAD_REQUEST);
 
-        // Persistence is the mode's: both start over on a resume.
+        // Closed and reopened, both start over: closing clears the mode.
         let r = app
             .clone()
             .oneshot(json_post(
@@ -7170,6 +7172,10 @@ mod boundary_tests {
             .and_then(|r| r["id"].as_str())
             .unwrap()
             .to_string();
+        // The endpoint's own write is what a restart reads back, and
+        // closing the chat is what removes it.
+        let kept = mecha_core::archive::mode_file(chat.sessions_dir(), &id).unwrap();
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), "ask");
         let r = app
             .clone()
             .oneshot(post(&format!("/api/sessions/{id}/archive"), ""))
@@ -7188,11 +7194,9 @@ mod boundary_tests {
         let key = body(r).await["key"].as_str().unwrap().to_string();
         let resumed = page(&key).await;
         assert_eq!(resumed["session"], id.as_str());
+        assert!(!kept.exists(), "closing the chat cleared its mode");
         assert_eq!(resumed["mode"], "read_only");
-        assert_eq!(
-            resumed["auto"], false,
-            "auto is not persisted, as the mode is not"
-        );
+        assert_eq!(resumed["auto"], false, "auto is not persisted");
     }
 
     /// F7 end to end: with auto on, the follow-up a run proposes (here in
