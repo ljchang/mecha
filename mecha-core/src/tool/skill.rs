@@ -372,6 +372,7 @@ mod tests {
             description: "d".into(),
             triggers: Vec::new(),
             tools: tools.map(|t| t.into_iter().map(String::from).collect()),
+            needs: None,
             body: format!("the {name} procedure"),
             dir: PathBuf::from("/tmp/skills").join(name),
         }
