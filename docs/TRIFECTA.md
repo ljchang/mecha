@@ -128,6 +128,16 @@ argument is the handle `web_search` printed beside a result, so the page it
 fetches is one the backend returned and the model never writes a URL
 (`PROVENANCE-DESIGN.md` §4). What it leaks is which result was chosen.
 
+`mail_message_pdf` is the third blind sender (2026-12-12). Printing a
+message to a PDF fetches the pictures the message names, from the mail
+server, a hop at a time with every address checked (`mecha-mail`
+`pdf::fetch_picture`). Every address is the sender's, written before any
+model read the message, and the tool's arguments are a thread and a
+message: what leaks is which message was opened, to that message's own
+sender. The class comes from mecha's table (`effect::fetches_fixed`), never
+from the server's annotations, so only the mail server the operator named
+has it.
+
 An armed conversation is served by the blind backends only, at quick depth
 (`SearchChain::search_blind`), and the result says so rather than silently
 answering shallower. With no blind backend configured there is no armed path

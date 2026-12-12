@@ -348,7 +348,7 @@ pub fn tool_definitions(names: &[String], file: &crate::accounts::AccountsFile) 
         },
         {
             "name": "mail_message_pdf",
-            "description": "Save one email message as a PDF in this chat's folder, the way printing it would: its From, To, Date and Subject, then its body as laid out. For a receipt, invoice or confirmation that arrived as the email itself with no file attached, so it can be attached to a reply (mail_send and mail_reply take the saved path) or kept. Pictures it loads from the web over https are fetched, which tells the sender the message was opened; a picture attached inside the message is not shown yet. With more than one message in the thread, pass `message_id` as mail_get_thread shows it. thread_ids are account-scoped: pass the `account` from the row the id came from.",
+            "description": "Save one email message as a PDF in this chat's folder, the way printing it would: its From, To, Date and Subject, then its body as laid out. For a receipt, invoice or confirmation that arrived as the email itself with no file attached, so it can be attached to a reply (mail_send and mail_reply take the saved path) or kept. Its web pictures are fetched from the sender to put in the PDF, which tells the sender the message was opened; a picture attached inside the message is not shown yet. With more than one message in the thread, pass `message_id` as mail_get_thread shows it. thread_ids are account-scoped: pass the `account` from the row the id came from.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -359,13 +359,14 @@ pub fn tool_definitions(names: &[String], file: &crate::accounts::AccountsFile) 
                 "required": ["thread_id"]
             },
             // Nothing in the mailbox changes and the file is a new one in the
-            // chat's own folder, written by mecha. The browser does fetch
+            // chat's own folder, written by mecha. This server does fetch
             // the message's pictures, and `openWorldHint` stays false on
             // purpose: mecha reads that hint as a destination the model
             // names (`Egress::Chosen`), and here every address is the
             // sender's, fixed before any model read the message. What the
             // model chooses is which message is opened, which is what the
-            // sender learns (the owner, 2026-12-12).
+            // sender learns; mecha's own table says so, as a blind sender
+            // (`effect::fetches_fixed`; the owner, 2026-12-12).
             "annotations": {"readOnlyHint": true, "openWorldHint": false}
         },
         {
@@ -2097,7 +2098,7 @@ impl MailTools {
                 let Some(browser) = crate::pdf::find_browser() else {
                     return fail(crate::pdf::no_browser());
                 };
-                let page = crate::pdf::page(email);
+                let (page, pictures) = crate::pdf::page(email).await;
                 let bytes = match crate::pdf::render(&browser, &page, MAX_ATTACHMENT).await {
                     Ok(bytes) => bytes,
                     Err(e) => return fail(format!("the message was not made into a PDF: {e}")),
@@ -2105,13 +2106,16 @@ impl MailTools {
                 let name = crate::pdf::file_name(email);
                 let text = format!(
                     "Message of thread {thread_id} (account `{}`) as a PDF: {} · {}, from {} \
-                     <{}> · {}. Web pictures were fetched from the sender; a picture attached inside the message is not shown.",
+                     <{}> · {}. {} of its {} web pictures were fetched from the sender and \
+                     are in it; a picture attached inside the message is not shown.",
                     account.name,
                     display_name(&name),
                     human_size(bytes.len() as u64),
                     email.from_name,
                     email.from_address,
                     email.date_received,
+                    pictures.fetched,
+                    pictures.fetched + pictures.missed,
                 );
                 Some(Reply::with_files(
                     text,

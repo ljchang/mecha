@@ -358,12 +358,15 @@ it under `attachments`). Three things to know:
   (`env = { MECHA_PDF_BROWSER = "/path/to/chrome" }`); a shell export does
   not reach the server. A mail server run with `sandbox = true` cannot start
   a browser, and the tool refuses.
-- **Making the PDF loads the message's pictures, and the sender can see
+- **Making the PDF fetches the message's pictures, and the sender can see
   that.** A logo or a receipt image is fetched over https from the address
   the sender wrote, as it is when you open the message with pictures on. The
-  sender learns it was opened, when, and from what network address. Nothing
-  else loads: no script runs, no cookie is sent, and an address on this
-  machine or its network is never asked.
+  sender learns it was opened, when, and from what network address. mecha
+  fetches each picture itself and checks every step, redirects included: a
+  name that leads to this machine or its network is not asked. The browser
+  that prints the page has no network at all, no script runs and no cookie
+  is sent. With `block_sends_after_private` on, the tool is refused once
+  private data is in the chat, as any sender is.
 - **A picture attached inside the message is not shown yet.** Its caption
   stands in for it. A receipt that is only such a picture comes out blank;
   fetch that picture with `mail_attachment_get` instead.

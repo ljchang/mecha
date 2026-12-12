@@ -14,8 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   chat's folder, so a receipt that arrived as an email with no file can be
   attached to a reply. It needs Google Chrome or Chromium on the machine and
   refuses with a sentence when there is none. The message's markup is cut to
-  a list of harmless tags first, and only its pictures load, over https
-  from public hosts: the sender can tell the message was opened. A picture
+  a list of harmless tags first. mecha fetches the message's pictures
+  itself, over https from public hosts with every redirect checked, and
+  the browser that prints the page has no network. The sender can tell the
+  message was opened, so the tool counts as a sender for
+  `block_sends_after_private`. A picture
   attached inside the message is not shown yet.
 
 ## [0.1.25] - 2026-12-11

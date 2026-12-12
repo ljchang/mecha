@@ -7,37 +7,49 @@
 //! attachment: bytes for mecha to save in the chat's folder.
 //!
 //! **The message is outside content, and it is being run through a browser.**
-//! Two things hold that:
+//! Three things hold that:
 //!
 //! - **The markup is cut to a list** ([`page`], through `ammonia`): no
 //!   script, no frame, no form, no `meta` (a refresh is a navigation, and a
 //!   navigation to `file:` would print a local file into something about to
-//!   be mailed out), no `link`, no `style` element, and no inline style
-//!   that names a URL. A picture's `src` survives as a `data:` URL or as
-//!   `https` to a public host name ([`public_picture`]), never a `file:`.
+//!   be mailed out), no `link`, no `style` element, no inline style that
+//!   names a URL. In the page the browser gets, a `src` is a `data:`
+//!   picture or it is gone.
 //! - **The page forbids the rest itself**: a `Content-Security-Policy` in
 //!   the head mecha writes, ahead of anything of the sender's, allows inline
-//!   style, and pictures over `https` or carried as `data:`, and nothing
-//!   else. No script runs and no frame, font or stylesheet loads.
+//!   style and `data:` pictures and nothing else.
+//! - **The browser has no route out** ([`browser_args`]): every name
+//!   resolves to nothing and every request is sent to a proxy on a port
+//!   nothing listens on.
 //!
-//! **Pictures are loaded, and that is a choice with a cost** (the owner,
-//! 2026-12-12): a receipt that is a picture, or one whose logo is missing,
-//! is not a document to hand a finance office. Loading one tells the sender
-//! the message was opened, when, and from what address, as opening it in a
-//! mail program with pictures on does. Nothing else is sent: the browser's
-//! profile is new for each render, so it holds no cookie, and the address
-//! is the sender's own, fixed before any model saw the message.
+//! **Pictures are in the PDF because this server fetches them first**
+//! ([`inline_pictures`], [`fetch_picture`]; the owner, 2026-12-12: a
+//! receipt that is a picture, or one whose logo is missing, is not a
+//! document to hand a finance office). A browser left to fetch them looks
+//! each name up again and follows redirects nobody vetted, which is the
+//! road to an address on this machine's own network. So each picture is
+//! asked for here, one hop at a time: `https` to a public-looking name
+//! ([`public_picture`]), the name resolved once, every address it resolved
+//! to checked ([`is_internal`]), the connection pinned to those addresses,
+//! and a redirect is a new hop put through the same checks. What comes
+//! back must call itself a picture and fit the caps, and it is written into
+//! the page as `data:`.
 //!
-//! A picture is never asked of this machine or its network: the host must
-//! be a name with a dot in it, not an address written as numbers, not
-//! `localhost`, not a name under a private suffix, and the port must be
-//! 443. What that leaves open is a public name that resolves to a private
-//! address; the request is then a `GET` for a picture, with no credential.
+//! The cost is the one opening the message in a mail program with pictures
+//! on has: the sender learns it was opened, when, and from what address. No
+//! cookie goes with the request, and every address is the sender's, fixed
+//! before any model saw the message; what a model chooses is which message
+//! is opened. That is why mecha declares the tool a blind sender
+//! (`effect::fetches_fixed`), not a silent one.
+//!
+//! A picture attached inside the message (`cid:`) is not resolved yet and
+//! prints as its caption.
 //!
 //! The browser is found, never installed ([`find_browser`]); with none the
 //! tool refuses and names what to install.
 
 use std::collections::HashSet;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -80,10 +92,9 @@ pub fn find_browser() -> Option<PathBuf> {
     })
 }
 
-/// What the page lets load: inline style, and pictures over `https` or
-/// carried as `data:`. Written in
+/// What the page lets load: inline style and `data:` pictures. Written in
 /// the head ahead of the sender's markup, so nothing of theirs precedes it.
-const POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; \
+const POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; \
                       base-uri 'none'; form-action 'none'";
 
 /// Text as text: the five characters markup is made of, replaced.
@@ -102,8 +113,17 @@ fn escape(text: &str) -> String {
     out
 }
 
+/// Which pictures a pass of [`cleaned`] lets stand.
+#[derive(Clone, Copy, PartialEq)]
+enum Pictures {
+    /// `data:` ones, and addresses [`inline_pictures`] may go and fetch.
+    ToFetch,
+    /// `data:` ones only: the page a browser is given.
+    Carried,
+}
+
 /// The sender's markup, cut to what a printed message needs.
-fn cleaned(html: &str) -> String {
+fn cleaned(html: &str, pictures: Pictures) -> String {
     let mut builder = ammonia::Builder::default();
     builder
         .add_tags(["center", "font"])
@@ -125,17 +145,23 @@ fn cleaned(html: &str) -> String {
         // `data:` for a picture carried in the message; the rest are a
         // link's, which is text in a PDF until a reader chooses to follow it.
         .url_schemes(HashSet::from(["data", "http", "https", "mailto"]))
-        .attribute_filter(|element, attribute, value| {
-            // A picture comes from the message itself or from a public
-            // host over https. Anything else is dropped, so its `alt` text
-            // stands in for it. `srcset` goes: one list of many addresses
-            // is not worth parsing for a printed page.
+        .attribute_filter(move |element, attribute, value| {
+            // A picture is a `data:` one, or (on the first pass only) an
+            // address this server may fetch. Anything else is dropped, so
+            // its `alt` text stands in for it. `srcset` goes: one list of
+            // many addresses is not worth parsing for a printed page.
             if attribute == "src" {
                 let carried = value
                     .trim_start()
                     .to_ascii_lowercase()
                     .starts_with("data:image/");
-                return (carried || public_picture(value)).then(|| value.into());
+                let fetchable = pictures == Pictures::ToFetch && public_picture(value);
+                return (carried || fetchable).then(|| value.into());
+            }
+            // `data:` is for a picture. As a link it is a page of the
+            // sender's writing, opened from the PDF.
+            if attribute == "href" && value.trim_start().to_ascii_lowercase().starts_with("data:") {
+                return None;
             }
             if element == "img" && attribute == "srcset" {
                 return None;
@@ -155,7 +181,8 @@ fn cleaned(html: &str) -> String {
     builder.clean(html).to_string()
 }
 
-/// Whether `src` is a picture this machine may fetch: `https`, port 443,
+/// Whether `src` is an address this server may ask a picture of (the
+/// first of [`fetch_picture`]'s checks, and the cheap one): `https`, port 443,
 /// no user or password, and a host that is a public-looking name. An
 /// address written as numbers, `localhost`, a one-word name and a name
 /// under a private suffix are all this machine's own network or one beside
@@ -195,18 +222,234 @@ pub fn public_picture(src: &str) -> bool {
             .any(|suffix| host == *suffix || host.ends_with(&format!(".{suffix}")))
 }
 
-/// The page the browser prints: mecha's head and policy, the message's
-/// envelope, then the message, cleaned. A message with no HTML body is
-/// its text, set as written.
-pub fn page(email: &Email) -> String {
-    let body = if email.body_html.trim().is_empty() {
-        format!(
-            "<pre style=\"white-space:pre-wrap;font-family:inherit\">{}</pre>",
-            escape(&email.body_text)
-        )
-    } else {
-        cleaned(&email.body_html)
-    };
+/// How many of a message's web pictures are in the page.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Tally {
+    pub fetched: usize,
+    pub missed: usize,
+}
+
+/// The most pictures fetched for one message, the most bytes for one and
+/// for all of them, and the time one hop and the whole pass may take.
+const MAX_PICTURES: usize = 60;
+const MAX_PICTURE: usize = 4 << 20;
+const MAX_PICTURES_TOTAL: usize = 16 << 20;
+const MAX_HOPS: usize = 4;
+const HOP_TIMEOUT: Duration = Duration::from_secs(10);
+const FETCH_TIMEOUT: Duration = Duration::from_secs(40);
+
+/// Addresses a message has no business making this machine ask. The same
+/// list `http_fetch` holds in mecha-core (`tool::builtin::is_internal`).
+pub fn is_internal(ip: &IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            v4.is_loopback()
+                || v4.is_private()
+                // 169.254.0.0/16, which includes the cloud metadata endpoint.
+                || v4.is_link_local()
+                || v4.is_broadcast()
+                || v4.is_documentation()
+                || v4.is_unspecified()
+                || v4.is_multicast()
+                // 100.64.0.0/10, carrier-grade NAT and tailnets.
+                || (v4.octets()[0] == 100 && (64..128).contains(&v4.octets()[1]))
+                || v4.octets()[0] == 0
+        }
+        IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                // fc00::/7 unique-local, fe80::/10 link-local.
+                || (v6.segments()[0] & 0xfe00) == 0xfc00
+                || (v6.segments()[0] & 0xffc0) == 0xfe80
+                // An IPv4 address in IPv6 clothes is checked as IPv4:
+                // mapped (::ffff:a.b.c.d) and NAT64 (64:ff9b::/96).
+                || v6.to_ipv4_mapped().is_some_and(|v4| is_internal(&IpAddr::V4(v4)))
+                || (v6.segments()[..6] == [0x64, 0xff9b, 0, 0, 0, 0]
+                    && is_internal(&IpAddr::V4(std::net::Ipv4Addr::new(
+                        (v6.segments()[6] >> 8) as u8,
+                        v6.segments()[6] as u8,
+                        (v6.segments()[7] >> 8) as u8,
+                        v6.segments()[7] as u8,
+                    ))))
+        }
+    }
+}
+
+/// The kinds of picture written into the page. Not SVG: it is markup, and
+/// this is the one place the sender's bytes go in without being cut.
+fn picture_type(content_type: &str) -> Option<&'static str> {
+    match content_type
+        .split(';')
+        .next()?
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "image/png" => Some("image/png"),
+        "image/jpeg" | "image/jpg" => Some("image/jpeg"),
+        "image/gif" => Some("image/gif"),
+        "image/webp" => Some("image/webp"),
+        _ => None,
+    }
+}
+
+/// Fetch one picture, a hop at a time. Each hop is vetted as the first
+/// was: the address by [`public_picture`], the name resolved once here,
+/// every address it resolved to by [`is_internal`], and the connection
+/// pinned to those addresses so nothing resolves the name a second time.
+/// A redirect is followed by hand, as a new hop. `None` for anything
+/// else; the caller leaves the picture out.
+pub async fn fetch_picture(src: &str) -> Option<(&'static str, Vec<u8>)> {
+    let mut at = url::Url::parse(src.trim()).ok()?;
+    for _ in 0..MAX_HOPS {
+        if !public_picture(at.as_str()) {
+            return None;
+        }
+        let host = at.host_str()?.to_string();
+        let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 443))
+            .await
+            .ok()?
+            .collect();
+        if addrs.is_empty() || addrs.iter().any(|a| is_internal(&a.ip())) {
+            return None;
+        }
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .resolve_to_addrs(&host, &addrs)
+            .no_proxy()
+            .timeout(HOP_TIMEOUT)
+            .build()
+            .ok()?;
+        let mut response = client
+            .get(at.clone())
+            .header(reqwest::header::ACCEPT, "image/*")
+            .send()
+            .await
+            .ok()?;
+        if response.status().is_redirection() {
+            let to = response
+                .headers()
+                .get(reqwest::header::LOCATION)?
+                .to_str()
+                .ok()?;
+            at = at.join(to).ok()?;
+            continue;
+        }
+        if !response.status().is_success() {
+            return None;
+        }
+        let kind = picture_type(
+            response
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)?
+                .to_str()
+                .ok()?,
+        )?;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.ok()? {
+            if bytes.len() + chunk.len() > MAX_PICTURE {
+                return None;
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        return (!bytes.is_empty()).then_some((kind, bytes));
+    }
+    None
+}
+
+/// The addresses of the pictures a cleaned page still asks the web for,
+/// each once, in the order they appear. The markup is ammonia's own
+/// output, so an attribute is always ` src="…"` with `&` written `&amp;`.
+fn web_pictures(cleaned: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    let mut rest = cleaned;
+    while let Some(at) = rest.find(" src=\"") {
+        rest = &rest[at + 6..];
+        let Some(end) = rest.find('"') else { break };
+        let written = &rest[..end];
+        rest = &rest[end..];
+        if written.starts_with("https://") && !found.iter().any(|f| f == written) {
+            found.push(written.to_string());
+        }
+    }
+    found
+}
+
+/// Write each web picture into the markup as `data:`, fetched by `fetch`.
+/// One that does not come back, or would break a cap, is left as it was;
+/// the second cut ([`Pictures::Carried`]) then takes it out.
+async fn inline_pictures<F, Fut>(cleaned: String, fetch: F) -> (String, Tally)
+where
+    F: Fn(String) -> Fut,
+    Fut: std::future::Future<Output = Option<(&'static str, Vec<u8>)>>,
+{
+    use base64::Engine;
+    let wanted = web_pictures(&cleaned);
+    let asked: Vec<&String> = wanted.iter().take(MAX_PICTURES).collect();
+    let fetched = tokio::time::timeout(
+        FETCH_TIMEOUT,
+        futures::future::join_all(asked.iter().map(|written| {
+            // The address as the sender wrote it: `&amp;` is the markup's
+            // spelling of `&`, and ammonia wrote no other entity into a URL
+            // that passed `public_picture`.
+            fetch(written.replace("&amp;", "&"))
+        })),
+    )
+    .await
+    .unwrap_or_default();
+    let mut out = cleaned;
+    let mut tally = Tally::default();
+    let mut total = 0usize;
+    for (written, got) in asked.iter().zip(fetched) {
+        let Some((kind, bytes)) = got else { continue };
+        if total + bytes.len() > MAX_PICTURES_TOTAL {
+            continue;
+        }
+        total += bytes.len();
+        tally.fetched += 1;
+        let data = format!(
+            "data:{kind};base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(&bytes)
+        );
+        out = out.replace(&format!(" src=\"{written}\""), &format!(" src=\"{data}\""));
+    }
+    tally.missed = wanted.len() - tally.fetched;
+    (out, tally)
+}
+
+/// The message's body as the browser gets it: cut, its web pictures
+/// fetched by `fetch` and written in, then cut again so that no address
+/// is left for a browser to ask. A message with no HTML body is its text,
+/// set as written.
+async fn body<F, Fut>(email: &Email, fetch: F) -> (String, Tally)
+where
+    F: Fn(String) -> Fut,
+    Fut: std::future::Future<Output = Option<(&'static str, Vec<u8>)>>,
+{
+    if email.body_html.trim().is_empty() {
+        return (
+            format!(
+                "<pre style=\"white-space:pre-wrap;font-family:inherit\">{}</pre>",
+                escape(&email.body_text)
+            ),
+            Tally::default(),
+        );
+    }
+    let (with_pictures, tally) =
+        inline_pictures(cleaned(&email.body_html, Pictures::ToFetch), fetch).await;
+    (cleaned(&with_pictures, Pictures::Carried), tally)
+}
+
+/// The page the browser prints, with the message's web pictures fetched
+/// ([`fetch_picture`]) and written into it.
+pub async fn page(email: &Email) -> (String, Tally) {
+    let (body, tally) = body(email, |src| async move { fetch_picture(&src).await }).await;
+    (framed(email, &body), tally)
+}
+
+/// mecha's head and policy, the message's envelope, then the body.
+fn framed(email: &Email, body: &str) -> String {
     let from = if email.from_name.trim().is_empty() {
         email.from_address.clone()
     } else {
@@ -253,8 +496,8 @@ pub fn file_name(email: &Email) -> String {
     format!("{}.pdf", if name.is_empty() { "message" } else { name })
 }
 
-/// The browser's arguments: headless, a profile made for this render (so
-/// no cookie goes with a picture's request), one page printed to one file.
+/// The browser's arguments: headless, a profile of its own, no route to
+/// any network, one page printed to one file.
 fn browser_args(profile: &Path, page: &Path, out: &Path) -> Vec<String> {
     vec![
         "--headless=new".into(),
@@ -264,11 +507,12 @@ fn browser_args(profile: &Path, page: &Path, out: &Path) -> Vec<String> {
         "--disable-extensions".into(),
         "--disable-background-networking".into(),
         "--disable-sync".into(),
-        // The names this machine answers to resolve to nothing, beside
-        // the cut that already refused them in a picture's address.
-        "--host-resolver-rules=MAP localhost ~NOTFOUND, MAP *.localhost ~NOTFOUND, \
-         MAP *.local ~NOTFOUND, MAP *.ts.net ~NOTFOUND"
-            .into(),
+        // No name resolves, and every request goes to a port nothing
+        // listens on: with either alone an address written as numbers, or
+        // a name the proxy would have resolved, still had a way out.
+        "--host-resolver-rules=MAP * ~NOTFOUND".into(),
+        "--proxy-server=127.0.0.1:9".into(),
+        "--proxy-bypass-list=<-loopback>".into(),
         format!("--user-data-dir={}", profile.display()),
         "--no-pdf-header-footer".into(),
         format!("--print-to-pdf={}", out.display()),
@@ -354,6 +598,13 @@ async fn render_in(
 
 /// What to say when there is no browser.
 pub fn no_browser() -> String {
+    if let Some(named) = std::env::var_os(BROWSER_ENV).filter(|v| !v.is_empty()) {
+        return format!(
+            "`{BROWSER_ENV}` names {}, which is not a file, so no PDF was made. Nothing was \
+             fetched or written",
+            Path::new(&named).display()
+        );
+    }
     format!(
         "no browser was found to make the PDF with: install Google Chrome or Chromium, or \
          name one as `{BROWSER_ENV}` in this server's `env` in mecha's config (a shell export \
@@ -381,10 +632,32 @@ mod tests {
         .unwrap()
     }
 
+    /// A fetcher that answers for one address and records every one it
+    /// was asked for.
+    fn one_picture(
+        asked: &std::sync::Mutex<Vec<String>>,
+    ) -> impl Fn(String) -> std::future::Ready<Option<(&'static str, Vec<u8>)>> + '_ {
+        move |src| {
+            asked.lock().unwrap().push(src.clone());
+            std::future::ready(
+                (src == "https://img.air.example/logo.png?a=1&b=2")
+                    .then(|| ("image/png", b"\x89PNG-bytes".to_vec())),
+            )
+        }
+    }
+
+    /// The page for `email` with no picture fetched at all.
+    async fn offline(email: &Email) -> String {
+        let (body, _) = body(email, |_| std::future::ready(None)).await;
+        framed(email, &body)
+    }
+
     /// Everything that could run, navigate or fetch is gone, and what a
-    /// receipt needs to read as one stays.
-    #[test]
-    fn the_page_keeps_the_layout_and_nothing_that_runs_or_fetches() {
+    /// receipt needs to read as one stays. The one web picture that passes
+    /// is fetched by this server and written in; the browser's page asks
+    /// the web for nothing.
+    #[tokio::test]
+    async fn the_page_keeps_the_layout_and_nothing_that_runs_or_fetches() {
         let html = r##"<html><head>
             <meta http-equiv="refresh" content="0;url=file:///etc/passwd">
             <link rel="stylesheet" href="https://t.example/s.css">
@@ -393,7 +666,10 @@ mod tests {
             <body onload="steal()">
             <table width="600" bgcolor="#eeeeee"><tr><td style="color:#c00" align="right">Total $871.80</td></tr></table>
             <img src="http://t.example/pixel.gif" alt="Air Example">
-            <img src="https://img.air.example/logo.png" srcset="https://t.example/2x.png 2x" alt="mark">
+            <img src="https://img.air.example/logo.png?a=1&amp;b=2" srcset="https://t.example/2x.png 2x" alt="mark">
+            <img src="https://img.air.example/logo.png?a=1&amp;b=2" alt="again">
+            <img src="https://img.air.example/gone.png" alt="gone">
+            <a href="data:text/html,hello">page</a>
             <img src="https://127.0.0.1/admin" alt="n">
             <img src="https://localhost/x.png" alt="l">
             <img src="https://box.tail1234.ts.net:8443/x.png" alt="t">
@@ -406,8 +682,38 @@ mod tests {
             <form action="https://t.example/f"><input name="a"></form>
             <a href="javascript:alert(1)">bad</a> <a href="https://air.example/r">receipt</a>
             </body></html>"##;
-        let page = page(&email("Your Flight Receipt", html, ""));
+        let asked = std::sync::Mutex::new(Vec::new());
+        let message = email("Your Flight Receipt", html, "");
+        let (body, tally) = body(&message, one_picture(&asked)).await;
+        let page = framed(&message, &body);
+        // Asked once each, as the sender wrote them, and nothing else:
+        // not the http pixel, not an address on this machine, not a file.
+        assert_eq!(
+            *asked.lock().unwrap(),
+            [
+                "https://img.air.example/logo.png?a=1&b=2",
+                "https://img.air.example/gone.png"
+            ]
+        );
+        assert_eq!(
+            tally,
+            Tally {
+                fetched: 1,
+                missed: 1
+            }
+        );
+        assert_eq!(
+            page.matches("data:image/png;base64,iVBORw0KGgo=").count(),
+            1
+        );
+        let written = format!("src=\"data:image/png;base64,{}\"", {
+            use base64::Engine;
+            base64::engine::general_purpose::STANDARD.encode(b"\x89PNG-bytes")
+        });
+        assert_eq!(page.matches(&written).count(), 2, "both uses: {page}");
         for gone in [
+            "https://img",
+            "data:text",
             "refresh",
             "file:",
             "<script",
@@ -437,7 +743,7 @@ mod tests {
             "style=\"color:#c00\"",
             "alt=\"Air Example\"",
             "data:image/png;base64,iVBORw0KGgo=",
-            "src=\"https://img.air.example/logo.png\"",
+            "alt=\"gone\"",
             "href=\"https://air.example/r\"",
         ] {
             assert!(page.contains(kept), "{kept} was lost: {page}");
@@ -446,13 +752,99 @@ mod tests {
         let policy = page.find("Content-Security-Policy").unwrap();
         assert!(policy < page.find("Total $871.80").unwrap());
         assert!(page.contains("default-src 'none'"));
-        assert!(page.contains("img-src https: data:"));
+        assert!(page.contains("img-src data:;"));
     }
 
-    /// A picture is fetched from a public name over https, and from
-    /// nowhere that could be this machine or its network.
+    /// The caps hold: past the count nothing is asked for, and a picture
+    /// that would take the page past its size is left out.
+    #[tokio::test]
+    async fn pictures_are_fetched_up_to_the_caps() {
+        let many: String = (0..MAX_PICTURES + 5)
+            .map(|n| format!("<img src=\"https://img.air.example/{n}.png\">"))
+            .collect();
+        let asked = std::sync::atomic::AtomicUsize::new(0);
+        let (body, tally) = body(&email("s", &many, ""), |_| {
+            asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            std::future::ready(Some(("image/png", vec![0u8; MAX_PICTURES_TOTAL / 10])))
+        })
+        .await;
+        assert_eq!(
+            asked.load(std::sync::atomic::Ordering::SeqCst),
+            MAX_PICTURES
+        );
+        assert_eq!(tally.fetched, 10);
+        assert_eq!(tally.missed, MAX_PICTURES + 5 - 10);
+        assert_eq!(body.matches("data:image/png").count(), 10);
+        assert!(!body.contains("https://"), "nothing is left to ask for");
+    }
+
+    /// What comes back must call itself a picture of a kind written in.
     #[test]
-    fn a_picture_is_fetched_only_from_a_public_host_over_https() {
+    fn only_a_picture_is_written_into_the_page() {
+        assert_eq!(picture_type("image/png"), Some("image/png"));
+        assert_eq!(picture_type("IMAGE/JPEG; charset=x"), Some("image/jpeg"));
+        for no in [
+            "image/svg+xml",
+            "text/html",
+            "application/pdf",
+            "",
+            "image/",
+        ] {
+            assert_eq!(picture_type(no), None, "{no}");
+        }
+    }
+
+    /// The addresses a picture is never asked of, however the name that
+    /// led there was spelled.
+    #[test]
+    fn an_address_on_this_machine_or_its_network_is_internal() {
+        for inside in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "172.16.0.9",
+            "192.168.1.1",
+            "169.254.169.254",
+            "100.100.100.100",
+            "0.0.0.0",
+            "224.0.0.1",
+            "::1",
+            "::",
+            "fc00::1",
+            "fe80::1",
+            "::ffff:10.0.0.1",
+            "64:ff9b::a00:1",
+            "ff02::1",
+        ] {
+            assert!(is_internal(&inside.parse().unwrap()), "{inside}");
+        }
+        for outside in [
+            "93.184.216.34",
+            "2606:2800:220:1:248:1893:25c8:1946",
+            "64:ff9b::5db8:d822",
+        ] {
+            assert!(!is_internal(&outside.parse().unwrap()), "{outside}");
+        }
+    }
+
+    /// A hop that is not `https` to a public name ends the fetch before
+    /// any name is looked up, the first hop included.
+    #[tokio::test]
+    async fn a_picture_is_not_asked_of_an_address_that_fails_the_first_check() {
+        for no in [
+            "https://127.0.0.1/x.png",
+            "https://localhost/x.png",
+            "http://img.air.example/x.png",
+            "https://nas.local/x.png",
+            "not a url",
+        ] {
+            assert!(fetch_picture(no).await.is_none(), "{no}");
+        }
+    }
+
+    /// A picture is asked for from a public name over https, and from
+    /// nowhere that names this machine or its network.
+    #[test]
+    fn a_picture_is_asked_for_only_from_a_public_host_over_https() {
         for yes in [
             "https://img.air.example/logo.png",
             " https://cdn.air.example:443/a/b.png?x=1",
@@ -483,13 +875,14 @@ mod tests {
     }
 
     /// The envelope is text: a display name cannot write markup into it.
-    #[test]
-    fn the_envelope_is_escaped_and_a_text_message_is_set_as_written() {
-        let page = page(&email(
+    #[tokio::test]
+    async fn the_envelope_is_escaped_and_a_text_message_is_set_as_written() {
+        let page = offline(&email(
             "Re: <img src=x onerror=1>",
             "",
             "Paid <b>in full</b>\n  two spaces",
-        ));
+        ))
+        .await;
         assert!(page.contains("Air &lt;b&gt;Example&lt;/b&gt; &lt;billing@air.example&gt;"));
         assert!(!page.contains("<img"));
         assert!(page.contains("Paid &lt;b&gt;in full&lt;/b&gt;"));
@@ -509,29 +902,31 @@ mod tests {
         assert!(named(&"long ".repeat(60)).len() <= 85);
     }
 
-    /// A profile of its own, one page in, one file out.
+    /// The route out is closed by the arguments themselves.
     #[test]
-    fn the_browser_prints_one_page_from_a_fresh_profile() {
+    fn the_browser_is_given_no_network() {
         let args = browser_args(
             Path::new("/p"),
             Path::new("/d/m.html"),
             Path::new("/d/m.pdf"),
         );
         for wanted in [
+            "--host-resolver-rules=MAP * ~NOTFOUND",
+            "--proxy-server=127.0.0.1:9",
+            "--proxy-bypass-list=<-loopback>",
             "--print-to-pdf=/d/m.pdf",
             "--user-data-dir=/p",
-            "--headless=new",
         ] {
             assert!(args.iter().any(|a| a == wanted), "{wanted}: {args:?}");
         }
-        assert!(args.iter().any(|a| a.contains("MAP localhost ~NOTFOUND")));
         assert_eq!(args.last().unwrap(), "file:///d/m.html");
     }
 
-    /// A real browser, where this machine has one: the PDF is a PDF, and a
-    /// page that tries to pull in a local file and a remote one prints
-    /// neither. Skipped with a line when there is no browser, and a failure
-    /// when the run requires its backends.
+    /// A real browser, where this machine has one: the PDF is a PDF. And
+    /// the browser's own confinement is measured, on markup that skipped
+    /// the cut and carries no policy: a picture on a listener on this
+    /// machine is never asked for. Skipped with a line when there is no
+    /// browser, and a failure when the run requires its backends.
     #[tokio::test]
     async fn a_message_is_printed_by_a_real_browser() {
         let _one_at_a_time = RENDERS.lock().await;
@@ -542,13 +937,24 @@ mod tests {
             eprintln!("skipped: no Chrome or Chromium on this machine");
             return;
         };
-        let html = page(&email(
+        let html = offline(&email(
             "Your Flight Receipt",
-            "<table><tr><td>Total $871.80</td></tr></table>\
-             <meta http-equiv=\"refresh\" content=\"0;url=file:///etc/hostname\">\
-             <iframe src=\"file:///etc/hostname\"></iframe>",
+            "<table><tr><td>Total $871.80</td></tr></table>",
             "",
-        ));
+        ))
+        .await;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let raw = format!(
+            "<html><body><p>x</p><img src=\"http://127.0.0.1:{port}/a.png\">\
+             <img src=\"http://localhost:{port}/b.png\"></body></html>"
+        );
+        render(&browser, &raw, 25 << 20).await.unwrap();
+        assert!(
+            matches!(listener.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
+            "the browser reached a listener on this machine"
+        );
         let bytes = render(&browser, &html, 25 << 20).await.unwrap();
         assert!(bytes.starts_with(b"%PDF-"));
         assert!(bytes.len() > 1000, "{} bytes", bytes.len());
