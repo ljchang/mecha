@@ -200,10 +200,29 @@ the key to the chip, and nothing else changes.
 
 **Secrets enter from an owner surface, never through a conversation.** A
 chat turn is written to the transcript, read by a model and indexed for
-recall. So the first surface is `mecha-vault add`, which reads the value
-from the terminal with echo off. A web form is step 2's, and it is held to
-a test: a canary value typed into it appears in no log, transcript, or
-recall index.
+recall. There are two surfaces:
+
+- *The terminal.* `mecha-vault add` reads the value with echo off. The
+  value touches nothing but the vault.
+- *The web app's settings page*, which the owner asked for (§11, O5). **The
+  page seals the value in the browser to the vault's public key, and
+  `mecha serve` relays an envelope it cannot open.** So the value is never
+  in clear in the agent's process, its logs, or anything between. The web
+  app is reached over `tailscale serve`, which gives the secure context the
+  browser's own cryptography needs. One limit, stated: the page's script is
+  served by `mecha serve`, so a `mecha serve` that had been taken over could
+  serve a page that leaks what is typed. The terminal is the surface that
+  does not depend on it.
+
+Either way the test is the same: a canary value appears in no log,
+transcript, session record or recall index.
+
+**Adding an entry needs no more than that, and three other acts do.** A new
+entry gives whoever adds it nothing: the value is theirs already, and it
+can never be read back. Replacing or removing an entry, and installing a
+recipe, are different: the first two can point a sign-in at another account
+or break it, and a recipe acts inside a signed-in session. For those the
+vault wants proof that the owner is present, and §11 (O5) is which proof.
 
 **The vault's directory and the browser profiles are credential
 directories.** A signed-in profile is a session, which is as good as the
@@ -470,7 +489,8 @@ Stated so nobody mistakes it for closed.
   section's first bullet with no person in the path. A tool confined by
   the sandbox or the jail cannot reach the socket or the files; an
   unconfined `shell` can, as it can reach everything else of the owner's.
-  O5 is the stronger answer, at a price.
+  O5's passkey or `sudo` is what closes this, and until one is ruled it is
+  open.
 - **Typed rows are still someone else's text.** A pattern-matched
   identifier is narrow but not nothing, which is why the result is
   `external`.
@@ -530,7 +550,7 @@ O1 and O3 were ruled the same day and are V5 and V6.
 | # | For the owner |
 |---|---|
 | O2 | **May the vault run as a system user of its own?** The owner's answer on 2026-12-12 was "yes I think", with a question: are there reasons not to. §3 lists them; the largest is `sudo` at every update of the vault's binary, not only at setup. The alternative is the same-user row of §3's table, which protects against confined tools only. Open until the owner has read the costs. |
-| O5 | **Should installing a recipe or adding an entry need `sudo`?** Under O2's layout the vault's own user could be the only one able to approve, so that no process of the owner's can install a recipe by itself (§8). The price is a password prompt for every new vendor, every recipe repair and every secret added, from a terminal, with no install from the web app. Without it, installs have the standing triggers and skills have today: protected from confined tools, not from an unconfined one. |
+| O5 | **What proves the owner approved a recipe, or a replaced or removed entry?** The web app's own guard does not: it trusts a header, and a process on the machine can write that header. Three answers. *A passkey, from the web app* (proposed): the owner approves with a fingerprint or their phone, the browser signs the recipe's hash, and the vault checks the signature against a key enrolled once at setup. Nothing on the server holds that key, so nothing on the server can approve. *`sudo`, from a terminal*: as strong, with a password prompt for every new vendor and every repair, and no approval from the web. *Neither*: installs have the standing triggers and skills have today, protected from confined tools and not from an unconfined one (§8). |
 | O4 | **Which vendor is step 1's?** Step 0's count answers it; the owner confirms. |
 
 ## Sources
