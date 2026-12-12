@@ -158,9 +158,20 @@ Both report success or a typed refusal, and nothing else.
 second API vendor was read (§2). Some APIs take no header key: the request
 is signed with a secret, so the vault signs, which is a fourth kind of
 entry (`signing_key`) and still a use that returns nothing. And the answer
-can be a link to the file on a different host, good for minutes. The entry
-therefore lists a second host pattern the vault may follow one such link
-to, with a `GET`, once, attaching nothing.
+can be a link to the file on a different host, good for minutes, which the
+next rule covers.
+
+**A redirect or a returned link is a new hop, put through the checks
+again, and the key never follows it off the entry's host.** This is the
+one way a key could leave: an invoice endpoint commonly answers with a
+redirect to a signed address at a file store, and an HTTP client left to
+its defaults would send the header there. So the vault follows nothing by
+default. A hop back to the entry's own host is checked against the entry's
+methods and paths like a first request. A hop to another host is taken
+only when the entry lists that host pattern, only as a `GET`, only once,
+and with nothing attached. Any other is a refusal that names the host.
+`pdf::fetch_picture` is the precedent: a redirect is a new hop through the
+same checks.
 
 **For a token, use is most of the value, so the entry bounds the use.**
 Nothing tells two processes of the same user apart at a socket, and the
@@ -238,8 +249,8 @@ vault wants proof that the owner is present, and §11 (O5) is which proof.
 directories.** A signed-in profile is a session, which is as good as the
 password while it lasts. Under the proposed layout they belong to the
 vault's user and no grant can reach them. In the same-user fallback they
-sit inside the mecha home, which no grant may overlap already
-(`grant::protected`), and need no entry of their own.
+sit inside the mecha home, which `grant::admit` already refuses any grant
+that overlaps, and need no entry of their own.
 
 **No edge between the vault's crate and the agent's, in either
 direction**, checkable in `Cargo.toml`: `mecha-core` and `mecha-cli` do not
@@ -371,9 +382,9 @@ The `sign_in` step walks a ladder and stops at the first rung that works.
      aligned with that `From`**, read from the topmost
      `Authentication-Results` and only when that header is the account's
      own provider's. Absent or unreadable is a failure. This is
-     `MAIL-RULES-DESIGN.md` §5.2's condition for an unattended act, and
-     that section, not this one, holds each provider's shape, Outlook's
-     exception among them. `From` alone is a header anyone writes;
+     `MAIL-RULES-DESIGN.md`'s condition for an unattended act (§5.2), and
+     its §5.4, not this section, holds the rule in full: the topmost
+     instance, the provider pinned, and Outlook's exception. `From` alone is a header anyone writes;
    - a link is on the recipe's stated host **and under its stated path**,
      since a vendor's own host can serve a redirect or a stranger's
      upload; a code matches the recipe's pattern;
@@ -510,8 +521,8 @@ Stated so nobody mistakes it for closed.
 | Step | What | Gate |
 |---|---|---|
 | 0 | From the last cycle's list, count the missing receipts each route would have covered. Kept in the chat's folder, not here. | The count exists before step 1's vendor is chosen. |
-| 1 | The vault at rest, `mecha-vault add`, the API route, `invoice_fetch` for one API vendor. | A real invoice lands in a chat folder and matches its charge to the cent. A canary token appears in no transcript, log, or session record. The vault's files cannot be read as the owner. |
-| 2 | The browser service, recipes, vault fill, live view, for the password vendors. | From an empty profile, sign-in and fetch succeed unattended on three separate days. A canary password appears in no transcript, log, screenshot, or recall index. A request to a host off the recipe's list is refused, by name, by number and by loopback address. A scripted `POST` the recipe does not name is refused, and the result names it. |
+| 1 | The vault at rest, `mecha-vault add`, the API route, `invoice_fetch` for one API vendor. | A real invoice lands in a chat folder and matches its charge to the cent. A canary token appears in no transcript, log, or session record. A request the entry does not list is refused, and a redirect to an unlisted host is refused with nothing sent to it. Under O2's layout the vault's files cannot be read as the owner; in the same-user fallback they cannot be read by a confined tool, which is all that row buys. |
+| 2 | The browser service, recipes, vault fill, live view, for the password vendors. | From an empty profile, sign-in and fetch succeed unattended on three separate days. A canary password appears in no transcript, log, screenshot, or recall index. A request to a host off the recipe's list is refused, by name, by number and by loopback address. A scripted `POST` the recipe does not name is refused, and the result names it. A recipe whose files were edited after approval is refused by name. An upload, a download that is not a PDF, and a download over the size cap are each refused under a recipe that would have allowed them. |
 | 3 | The emailed link and code rung. | The same three-day gate for a vendor with no password. The link appears in no transcript. A message from another sender, one that fails DMARC, one with a link off the stated path, or one older than the request, is not used. The gate names the mail provider it was measured on. |
 | 4 | Recipe repair drafted by a quarantined pass over an outline of the page (roles and names, no text), installed by the owner. The reconciliation skill calls `invoice_fetch` before it asks the owner for anything. | One full monthly cycle: the count of receipts the owner had to fetch by hand, against step 0's. |
 
@@ -561,9 +572,9 @@ O1 and O3 were ruled the same day and are V5 and V6.
 | # | For the owner |
 |---|---|
 | O2 | **May the vault run as a system user of its own?** The owner's answer on 2026-12-12 was "yes I think", with a question: are there reasons not to. §3 lists them; the largest is `sudo` at every update of the vault's binary, not only at setup. The alternative is the same-user row of §3's table, which protects against confined tools only. Open until the owner has read the costs. |
+| O4 | **Which vendor is step 1's?** Step 0's count answers it; the owner confirms. |
 | O5 | **What proves the owner approved a recipe, or a replaced or removed entry?** The web app's own guard does not: it trusts a header, and a process on the machine can write that header. Three answers. *A passkey, from the web app* (proposed): the owner approves with a fingerprint or their phone, the browser signs the recipe's hash, and the vault checks the signature against a key enrolled once at setup. Nothing on the server holds that key, so nothing on the server can approve. *`sudo`, from a terminal*: as strong, with a password prompt for every new vendor and every repair, and no approval from the web. *Neither*: installs have the standing triggers and skills have today, protected from confined tools and not from an unconfined one (§8). |
 | O6 | **A vendor whose only sign-in is a Google account** (Google Cloud's console). §10 keeps Google sessions off the server, since one session is the owner's whole account. The choices: leave that vendor to the owner; or a second Google account that holds nothing but a billing-viewer role on that one billing account, signed in on the server. The second is a real Google session on the server, for an identity made to be worth nothing else, and Google's sign-in is the one most likely to stop a server's browser at a check. |
-| O4 | **Which vendor is step 1's?** Step 0's count answers it; the owner confirms. |
 
 ## Sources
 
