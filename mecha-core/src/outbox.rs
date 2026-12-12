@@ -2763,14 +2763,25 @@ mod tests {
         // not the model drafting well) and is never mined.
         let mut carried = stage(OutboxKind::Message);
         carried.status = "sent".into();
-        carried.args["attachments"] =
-            json!([{"name": "receipt.pdf", "path": "/home/ines/receipt.pdf", "size": 4}]);
+        carried.args["attachments"] = json!([{"name": "receipt.pdf", "path": "/home/ines/receipt.pdf", "size": 4, "sha256": "ab".repeat(32)}]);
         carried.edited_by = Some(Actor::Owner);
         carried.resolved_by = Some(Actor::Owner);
         assert!(carried.edited());
         assert_eq!(carried.writing_outcome(), Some(WritingOutcome::SentEdited));
         assert!(!carried.owners_unchanged_release());
         assert!(!carried.mineable_as_writing());
+
+        // A forward's `attachments` names which of the message's files
+        // go: no pins, and the owner cutting that set is mined as before.
+        let mut forward = stage(OutboxKind::Message);
+        forward.status = "sent".into();
+        forward.args_before["attachments"] =
+            json!([{"number": 1, "name": "a.pdf"}, {"number": 2, "name": "b.pdf"}]);
+        forward.args = forward.args_before.clone();
+        forward.args["attachments"] = json!([{"number": 1, "name": "a.pdf"}]);
+        forward.edited_by = Some(Actor::Owner);
+        forward.resolved_by = Some(Actor::Owner);
+        assert!(forward.mineable_as_writing());
 
         // Says nothing about drafting: undecided, never went out, or not prose.
         let pending = stage(OutboxKind::Message);

@@ -319,9 +319,17 @@ pub fn pins_of(args: &Value) -> Vec<String> {
 /// or removing a file changed what is carried, never how the draft reads
 /// (review of #1000).
 pub fn without_files(args: &Value) -> Value {
+    // By shape, not by key: a forward's `attachments` names which of the
+    // message's files go, the owner cutting that set is a real edit to the
+    // draft, and it holds no pin.
     let mut words = args.clone();
-    if let Some(map) = words.as_object_mut() {
-        map.remove(ARG);
+    let pins = args[ARG]
+        .as_array()
+        .is_some_and(|list| !list.is_empty() && list.iter().all(is_pin));
+    if pins {
+        if let Some(map) = words.as_object_mut() {
+            map.remove(ARG);
+        }
     }
     words
 }

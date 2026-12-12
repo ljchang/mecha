@@ -1078,7 +1078,7 @@
             </div>
           {/if}
           {#if isPending && unpinnedFiles(detail.tool, detail.args)}
-            <p class="muted">This draft names a file that was never copied for review, so it cannot be sent as it is. Remove the <code>attachments</code> entry (edit the draft's arguments), then attach the file here.</p>
+            <p class="muted">This draft names a file that was never copied for review, so it cannot be sent as it is. Remove the <code>attachments</code> entry with <code>mecha outbox edit --json</code>, then attach the file here.</p>
           {:else if isPending && takesFiles(detail.tool)}
             <!-- The owner's own files: copied into the outbox as they are
                  picked, so the card above then shows what will leave. -->
