@@ -69,6 +69,12 @@ pub async fn execute(args: Args) -> Result<()> {
                 ));
             }
             findings.extend(doctor::check_github_never_ran(&home, github));
+            // The embedder's picture half against the image learning switch:
+            // the switch is the config's, so it is read here.
+            findings.extend(doctor::check_embedder_pictures(
+                &home,
+                mecha_core::embedder::pictures_wanted(&cfg),
+            ));
             // The LoRA registry's files are checked against the folders
             // `[image]` and `[video]` name, so it reads the same config.
             findings.extend(doctor::check_loras(

@@ -33,7 +33,8 @@ every store.
 
 ## Switching
 
-`mecha embedder list` shows the three and which one this machine serves.
+`mecha embedder list` shows the three, which one this machine serves, and
+whether its picture half is loaded.
 `mecha embedder use <id>` switches (`embeddinggemma-2`, `wemm-omni-5b` or
 `harrier`). It fetches the pinned files, records the choice in
 `~/.mecha/embedder.choice`, stops the
@@ -55,7 +56,7 @@ again. `mecha embedder use <id>` reads the same switch, and
 learning off (switching image learning on and off again later takes it out).
 Text vectors are the same either way, so nothing is re-embedded.
 A switch set by editing `config.toml` by hand moves nothing until one of
-these commands runs, and a model with no picture half (`harrier`) stays text
+these commands runs (`mecha doctor` reports it, with the command), and a model with no picture half (`harrier`) stays text
 only: switching image learning on says so.
 
 The launcher on `:8081` reads that record and nothing else, so the model and

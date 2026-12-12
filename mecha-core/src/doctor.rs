@@ -207,6 +207,67 @@ pub fn check_image_learning(home: &Path) -> Vec<Finding> {
     out
 }
 
+/// Image learning switched on over an embeddings server that could load its
+/// model's picture half and does not (`embedder::pictures_wanted`, handed in
+/// by the caller, who has the config). `mecha features enable` keeps the two
+/// in step (`embedder::follow_image_learning`); a switch set by editing
+/// `config.toml` goes through no command, and this is where it is said.
+///
+/// Only the state one command repairs. A machine with no embedder record, or
+/// one serving a model with no picture half, is not a finding yet: nothing
+/// embeds a picture until the learning step that does, and a finding no
+/// command of this build can clear would keep `doctor` exiting 1 on a sound
+/// install. That step makes both a finding.
+pub fn check_embedder_pictures(home: &Path, wanted: bool) -> Vec<Finding> {
+    if !wanted {
+        return Vec::new();
+    }
+    let choice = match crate::embedder::read_choice(home) {
+        Ok(Some(c)) => c,
+        Ok(None) => return Vec::new(),
+        Err(e) => {
+            return vec![Finding::unreadable(
+                "embeddings",
+                "the embedder's record",
+                format!("{e:#}"),
+            )]
+        }
+    };
+    let Some(e) = crate::embedder::entry(&choice.id).filter(|e| e.projector.is_some()) else {
+        return Vec::new();
+    };
+    if choice.pictures {
+        return Vec::new();
+    }
+    vec![Finding {
+        component: "embeddings".to_string(),
+        severity: Severity::Attention,
+        summary: "image learning is on, and the embeddings server loads no picture half"
+            .to_string(),
+        detail: format!(
+            "{} records {} without its projector, so the server refuses a picture. Switching \
+             image learning on with `mecha features enable` records it; a switch edited into \
+             config.toml by hand does not.",
+            crate::embedder::record_path(home).display(),
+            e.id
+        ),
+        remedy: Some(Remedy {
+            description: format!(
+                "record {}'s picture half and restart the embeddings server (fetches the \
+                 projector first if it is not downloaded)",
+                e.id
+            ),
+            argv: vec![
+                "mecha".to_string(),
+                "embedder".to_string(),
+                "use".to_string(),
+                e.id.to_string(),
+            ],
+            needs_terminal: false,
+        }),
+    }]
+}
+
 /// A pending draft older than this with no error has most likely been
 /// forgotten rather than deliberately parked — unless the owner's charter
 /// says otherwise; see [`Patience`].
@@ -3638,6 +3699,38 @@ mod tests {
             found[0].summary
         );
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    /// Image learning on over a record that could name its model's picture
+    /// half and does not is said, with the command that repairs it; every
+    /// state no command repairs, and image learning off, is silent.
+    #[test]
+    fn image_learning_over_a_text_only_embedder_is_said_where_one_command_repairs_it() {
+        use crate::embedder::{write_choice, EMBEDDINGGEMMA_2, HARRIER};
+        let home = std::env::temp_dir().join(format!("mecha-doctor-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&home).unwrap();
+        assert!(check_embedder_pictures(&home, true).is_empty(), "no record");
+        write_choice(&home, &EMBEDDINGGEMMA_2, false).unwrap();
+        assert!(check_embedder_pictures(&home, false).is_empty(), "off");
+        let found = check_embedder_pictures(&home, true);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].component, "embeddings");
+        assert_eq!(
+            found[0].remedy.as_ref().unwrap().argv,
+            ["mecha", "embedder", "use", "embeddinggemma-2"]
+        );
+        write_choice(&home, &EMBEDDINGGEMMA_2, true).unwrap();
+        assert!(check_embedder_pictures(&home, true).is_empty(), "loaded");
+        write_choice(&home, &HARRIER, false).unwrap();
+        assert!(
+            check_embedder_pictures(&home, true).is_empty(),
+            "no picture half"
+        );
+        // A record naming no model this build knows is a finding of its own.
+        std::fs::write(crate::embedder::record_path(&home), "EMBED_ID=retired\n").unwrap();
+        let found = check_embedder_pictures(&home, true);
+        assert!(found[0].summary.contains("unreadable"), "{found:?}");
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     /// No image-learning store is no verdicts and no finding; a line that

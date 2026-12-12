@@ -50,13 +50,17 @@ fn list(home: &std::path::Path) -> Result<()> {
     // A record this mecha cannot read (an entry since retired) is said, not
     // fatal: `list` is how the owner finds what to `use` instead (review of
     // #987).
-    let (served, recorded) = match embedder::chosen(home) {
-        Ok(e) => (Some(e), embedder::read_choice(home)?.is_some()),
+    // The record's picture half too: what the server loads now, which each
+    // row's "with pictures" figure does not say (review of #1004 — a text-only
+    // record under image learning showed nowhere for a day).
+    let (served, choice) = match embedder::chosen(home) {
+        Ok(e) => (Some(e), embedder::read_choice(home)?),
         Err(err) => {
             println!("{err:#}\n");
-            (None, true)
+            (None, None)
         }
     };
+    let recorded = served.is_none() || choice.is_some();
     for e in embedder::ENTRIES {
         let mark = if served.is_some_and(|s| s.id == e.id) {
             "*"
@@ -80,6 +84,9 @@ fn list(home: &std::path::Path) -> Result<()> {
             e.dims,
             e.licence
         );
+    }
+    if let (Some(served), Some(choice)) = (served, &choice) {
+        println!("\n{}", picture_line(served, choice.pictures));
     }
     if let (false, Some(served)) = (recorded, served) {
         println!(
@@ -107,11 +114,19 @@ async fn use_(home: &std::path::Path, id: &str, pictures: bool, no_reembed: bool
     // The picture half follows image learning (`embedder::pictures_wanted`):
     // a switch of models with the feature on must not drop it by leaving a
     // flag out.
-    let followed = !pictures
-        && e.projector.is_some()
-        && embedder::pictures_wanted(&mecha_core::config::Config::load_global()?);
+    let wanted = embedder::pictures_wanted(&mecha_core::config::Config::load_global()?);
+    let followed = !pictures && wanted && e.projector.is_some();
     if followed {
         eprintln!("image learning is on, so the picture half is loaded too");
+    }
+    // Said here as `features enable` says it: the switch stays on over a
+    // server that will refuse a picture (review of #1004).
+    if wanted && e.projector.is_none() {
+        eprintln!(
+            "image learning is on, and {} has no picture half: the embeddings server will be \
+             text only",
+            e.id
+        );
     }
     let pictures = pictures || followed;
     let hub = mecha_core::fetch::hub_dir()?;
@@ -170,6 +185,25 @@ async fn use_(home: &std::path::Path, id: &str, pictures: bool, no_reembed: bool
         ),
     }
     Ok(())
+}
+
+/// What `list` says of the served model's picture half, from the record.
+fn picture_line(served: &Entry, pictures: bool) -> String {
+    match (served.projector.is_some(), pictures) {
+        (false, _) => format!(
+            "{} has no picture half: the server is text only.",
+            served.id
+        ),
+        (true, true) => format!(
+            "{}'s picture half is loaded with it (the record names its projector).",
+            served.id
+        ),
+        (true, false) => format!(
+            "{}'s picture half is not loaded: image learning switches it on, or `mecha embedder \
+             use {} --pictures`.",
+            served.id, served.id
+        ),
+    }
 }
 
 fn dirs_home() -> Option<PathBuf> {
