@@ -42,7 +42,7 @@ And three more, to questions the review and the research raised:
 
 | # | Ruling |
 |---|---|
-| V8 | **A passkey is the owner's proof for an install.** Asked as O5; the owner's answer was "Passkeys sound good." It covers installing a recipe and replacing or removing an entry (§3). This file asks for it in a fourth place the question did not name, opening the live view (§6, rung 4); the owner was told and has not ruled on that separately. It rests on O2: with the vault under the owner's own user, a process could change the enrolled key or the recipe files directly and no proof would be asked for. |
+| V8 | **A passkey is the owner's proof for an install.** Asked as O5; the owner's answer was "Passkeys sound good." It covers installing a recipe and replacing or removing an entry (§3). This file asks for it in a fourth place the question did not name, looking into a vendor's session: the live view (§6, rung 4) and a failure's screenshot (§5). The owner was told of the first and has not ruled on either separately. It rests on O2: with the vault under the owner's own user, a process could change the enrolled key or the recipe files directly and no proof would be asked for. |
 | V9 | **Secrets can be added from a page in the browser.** "Adding keys via web service would be nice." Read as: build §3's add page, which the vault itself serves and the web app links to, in the step that builds the settings page, with the terminal command kept. |
 | V10 | **A vendor whose only sign-in is a Google account is left to the owner, at first.** Asked as O6; the owner's answer was "Leave Google to me at first then." §10's rule stands without an exception, and "at first" is read as: revisit after the browser route has held for the simpler vendors. |
 
@@ -252,10 +252,11 @@ transcript, session record or recall index.
 **Adding an entry needs no more than that, and four other acts do.** A new
 entry gives whoever adds it nothing: the value is theirs already, and it
 can never be read back. Replacing or removing an entry, installing a
-recipe, and opening the live view (§6, rung 4) are different: the first
-two can point a sign-in at another account or break it, a recipe acts
-inside a signed-in session, and the live view *is* one, with the request
-rule off. For those the
+recipe, and looking into a vendor's session are different. The first two
+can point a sign-in at another account or break it. A recipe acts inside a
+signed-in session. And looking in means the live view (§6, rung 4), which
+*is* that session with the request rule off, or a failure's screenshot
+(§5), which is a picture of it. For those the
 vault wants proof that the owner is present, and the proof is a passkey
 (V8): the owner approves with a fingerprint or their phone, the browser
 signs the hash of exactly what is being approved, and the vault checks the
@@ -300,13 +301,19 @@ thing that speaks to either.
 a child and speaks stdio.** The `[[mcp]]` entry names a small relay binary
 from the vault's crate; each session starts one, and it forwards calls to
 the service's socket and holds no state and no secret. Two things rest on
-it and are stated here so they are not accidents. The relay's file name is
-what makes the server first-party (`FirstParty::of` reads the entry's
-`command`), so it is the relay that earns `invoice_fetch` its row in
-mecha's table. And the relay is the only thing of mecha's that reaches the
+it and are stated here so they are not accidents. The relay's file name,
+in an entry from the operator's own global config (`from_operator`), is
+what makes the server first-party (`FirstParty::of`), so it is the relay
+that earns `invoice_fetch` its row in mecha's table, and a project's
+config naming the same binary earns nothing. And the relay is the only thing of mecha's that reaches the
 socket: rung 3's hand-off (§6) is a method the relay forwards and no
 model's registry holds, and the owner's own command is the vault's binary,
-not mecha's. So the relay's entry must stay unconfined. That is an MCP entry's default
+not mecha's. So the relay's entry must stay unconfined. **It finds the
+socket at a fixed path, never through the environment**: mecha clears a
+server's environment down to a short base that leaves out the runtime
+directory on purpose (`Sandbox::child_env`), so a path built from a
+variable would be there on one start and not the next, and the feature
+would read as broken when it was only unconfigured. That is an MCP entry's default
 and no line of TOML carries it, which is why it is said here: confining
 the relay later would look like a tightening and would cut the feature
 off, and mounting the socket into a sandbox to fix that is the change §8
@@ -428,9 +435,14 @@ What the hash proves is that the recipe has not changed since approval.
 Who approved it is the passkey's to prove (V8, §3): the approval the vault
 records is a signature over that hash.
 
-**When a step fails**, the result is `recipe_broken` naming the step, and a
-screenshot is kept for the owner alone, shown on the vendor's page in the
-web settings. No model is shown it. Repair is by hand until step 4 (§9).
+**When a step fails**, the result is `recipe_broken` naming the step, and
+the service keeps a screenshot. **The vault serves it, on its own page,
+opened with the passkey**, as it serves the live view: it is a picture of
+a signed-in billing page and may show the account, a card's last digits,
+or a code in transit. It is never written anywhere `mecha serve` or a tool
+can read, so "no model is shown it" rests on who can reach the file and
+not on where a folder happens to be. Repair is by hand until step 4
+(§9).
 
 ## 6. Signing in
 
@@ -441,7 +453,9 @@ The `sign_in` step walks a ladder and stops at the first rung that works.
 2. **The vault fills a password**, and a code from a stored seed if the
    vendor asks for one.
 3. **An emailed link or code.** The harness, not a model, asks the mail
-   server for the newest message from the recipe's stated sender, received
+   server, **meaning the operator's own global `mecha-mail` entry and no
+   other** (`from_operator`, as `carried.rs` picks its server), for the
+   newest message from the recipe's stated sender, received
    after its own request and within a short window, and takes from it
    either a link or a code. The value goes to the service and into no
    transcript. This turns mail access into the key for any account that
@@ -477,7 +491,9 @@ The `sign_in` step walks a ladder and stops at the first rung that works.
    nothing.
 
    A message that fails any of them is not used, and the ladder falls to
-   rung 4.
+   rung 4. So does a lookup with no operator's mail server to ask: a
+   server a project's config named could write a message that passes every
+   bound, since every bound is read from what the server returns.
 
    *How the value travels*, since the sign-in is happening inside a call
    mecha made to the service and the mail is on mecha's side of it. The
@@ -486,7 +502,9 @@ The `sign_in` step walks a ladder and stops at the first rung that works.
    the file-saving already lives, does the mail lookup, checks the bounds,
    hands the value to the service through a call that is in no model's
    registry, and asks for the fetch again. The model sees one call and one
-   result. The value is in the agent's process for a moment, as the mail
+   result. The wait for the mail has a cap of its own, inside the call's,
+   and ends at once on Stop: a run is never left blocked on someone else's
+   message arriving. The value is in the agent's process for a moment, as the mail
    it came from already was, and in no transcript. DMARC is authentication, not authorisation: it says the vendor's
    domain sent the message, which is what this rung needs and no more.
 4. **The owner, by live view.** For a CAPTCHA, a new-device check or a
@@ -683,8 +701,8 @@ Stated so nobody mistakes it for closed.
 | Step | What | Gate |
 |---|---|---|
 | 0 | From the last cycle's list, count the missing receipts each route would have covered. Kept in the chat's folder, not here. | The count exists before step 1's vendor is chosen. |
-| 1 | The vault at rest, `mecha-vault add`, the relay, the API route, `invoice_fetch` for one API vendor. `TRIFECTA.md` channel 2b gains the fourth blind sender, with §7's argument. | A real invoice lands in a chat folder and matches its charge to the cent. A canary token appears in no transcript, log, or session record. A request the entry does not list is refused, and a redirect to an unlisted host is refused with nothing sent to it. Under O2's layout the vault's files cannot be read as the owner; in the same-user fallback they cannot be read by a confined tool, which is all that row buys. |
-| 2 | The browser service, recipes, vault fill, live view, for the password vendors. The vault's own pages: the add form (V9), passkey enrolment and approval (V8), the live view. | From an empty profile, sign-in and fetch succeed unattended on three separate days. A canary password appears in no transcript, log, screenshot, or recall index. A request to a host off the recipe's list is refused, by name, by number and by loopback address, and a listed host whose name resolves to a loopback, private or tailnet address is refused too. A scripted `POST` the recipe does not name is refused, and the result names it, sent in turn from the page, from a cross-origin frame and from a worker. A recipe whose files were edited after approval is refused by name. An upload, a download that is not a PDF, and a download over the size cap are each refused under a recipe that would have allowed them. An install with no signature, with a signature over another hash, or with one from a key that was not enrolled, is refused. A signature made from the web app's origin is refused. The live view: opening it with no signature, or one from a key not enrolled, is refused; while the owner drives, a request to a host off the recipe's list is still refused; it closes when the signed-in mark appears, and, driven as its own case, when the time runs out with no sign-in. A sign-in that lands in an account other than the entry's ends signed out with a refusal. A canary typed into the add form appears in nothing `mecha serve` wrote, and no request for it reached `mecha serve`. |
+| 1 | The vault at rest, `mecha-vault add`, the relay, the API route, `invoice_fetch` for one API vendor. `TRIFECTA.md` channel 2b gains the fourth blind sender, with §7's argument, and `EGRESS-DESIGN.md`'s table of senders gains its row (and `mail_message_pdf`'s, which it lacks). | A real invoice lands in a chat folder and matches its charge to the cent. A canary token appears in no transcript, log, or session record. A request the entry does not list is refused, and a redirect to an unlisted host is refused with nothing sent to it. Under O2's layout the vault's files cannot be read as the owner; in the same-user fallback they cannot be read by a confined tool, which is all that row buys. |
+| 2 | The browser service, recipes, vault fill, live view, for the password vendors. The vault's own pages: the add form (V9), passkey enrolment and approval (V8), the live view. | From an empty profile, sign-in and fetch succeed unattended on three separate days. A canary password appears in no transcript, log, screenshot, or recall index. A request to a host off the recipe's list is refused, by name, by number and by loopback address, and a listed host whose name resolves to a loopback, private or tailnet address is refused too. A scripted `POST` the recipe does not name is refused, and the result names it, sent in turn from the page, from a cross-origin frame and from a worker. A recipe whose files were edited after approval is refused by name. An upload, a download that is not a PDF, and a download over the size cap are each refused under a recipe that would have allowed them. An install with no signature, with a signature over another hash, or with one from a key that was not enrolled, is refused. A signature made from the web app's origin is refused. The live view: opening it with no signature, or one from a key not enrolled, is refused; while the owner drives, a request to a host off the recipe's list is still refused; it closes when the signed-in mark appears, and, driven as its own case, when the time runs out with no sign-in. A sign-in that lands in an account other than the entry's ends signed out with a refusal. A failure's screenshot opens only on the vault's page with a signature, and is in no file a process of the owner's can read. A canary typed into the add form appears in nothing `mecha serve` wrote, and no request for it reached `mecha serve`. |
 | 3 | The emailed link and code rung. | The same three-day gate for a vendor with no password. The link appears in no transcript. A message from another sender, one that fails DMARC, one with a link off the stated path, or one older than the request, is not used. Nor is one addressed to an alias of the entry's address, nor any of two that arrive in one window. The gate names the mail provider it was measured on. |
 | 4 | Recipe repair drafted by a quarantined pass over an outline of the page (roles and names, no text), installed by the owner. The reconciliation skill calls `invoice_fetch` before it asks the owner for anything. | One full monthly cycle: the count of receipts the owner had to fetch by hand, against step 0's. |
 
