@@ -3,10 +3,12 @@
 **Status: proposal, 2026-12-10; rulings through 2026-12-11. Step 1
 (signals) is built, behind `[features] image_learning`, off by default:
 the store, and the web cards that write it. Of step 2, Redraw asks its
-reason and records it; the reason does not change the redraw yet (§9).
+reason and records it; the reason does not change the redraw, and for
+`extra_person` the 12-12 measurement found it need not where the scene is
+on record with its setting in words, as every marked one was (§9).
 Nothing reads a verdict back into a picture yet.** The owner ruled IL1–IL8,
 IL10 and IL11 on 2026-12-10, and IL9 in two parts (on demand, 2026-12-10;
-the model, EmbeddingGemma 2, 2026-12-11). IL12–IL14 are open (§10).
+the model, EmbeddingGemma 2, 2026-12-11). IL12–IL15 are open (§10).
 
 This document designs how mecha's pictures get better from use. Today they
 get better only when the owner notices a failure, a session studies it,
@@ -564,9 +566,59 @@ Each step is useful on its own, and each has a gate before the next.
    other half is measured on: a 👎 never redraws, so before it a reason and
    a redraw of the same picture were never on one line. **Not built:** the
    per-reason actions, each still owed its replay against a plain
-   Regenerate, and IL11's variation. Until they are, a Redraw with any
+   Regenerate (all but `extra_person`'s, which the measurement below
+   retires), and IL11's variation. Until they are, a Redraw with any
    reason draws as `another` does, and the page does not say otherwise. The
    two measures of §7 count from the first `redraw` line in the store.
+
+   **Measured 2026-12-12, on the first day's marks: `extra_person` needs no
+   action of its own.** The store held 86 taps: 58 👍 and 28 👎, every 👎
+   with a reason, 21 `extra_person` and 7 `body`. No other reason has a
+   marked picture yet, so none of them can be measured.
+   - **The 21 are one-person scenes**, each a second figure beside the one
+     the scene lists, not the cast-of-two doubling of the 10-17 study
+     (`IMAGE-COMPILER-RESEARCH.md` E14). By
+     route: 10 restaged, 5 redrawn, 4 new, 2 retouched.
+   - **The count that already exists sees them.** `imagegen::PeopleCheck`
+     (`ARCHITECTURE.md`, "counted after it is drawn") was run over the
+     marked pictures afterwards, with the harness's own graph and a port of
+     `people_in`: over the scene in 19 of the 21, in 3 of the 53 liked
+     one-person pictures, and in 1 of the 7 marked `body`. The chat model,
+     asked to count, agreed on 18 of the 19.
+   - **It had never run.** The image server on this machine listed no SAM
+     checkpoint, so no picture was counted before it was shown; that was
+     repaired the same day, and #1015 has `mecha doctor` say it. Run over every
+     recorded picture with a scene record, whatever its render (so also on
+     edits, which production does not count), it is over in 64 of 428
+     one-person scenes: 15 of 144 new, 33 of 179 restaged, 5 of 20 redrawn,
+     6 of 16 placed, 4 of 30 retouched, 1 of 25 edited, 0 of 14 reshot. It
+     is over in 15 of 83 two-person scenes and in 23 of 26 three-person
+     ones, which nobody has looked at.
+   - **So a Redraw of these is already the counted draw.** All 21 are
+     scenes on record with their setting in words, and a Redraw of such a
+     picture is drawn new at a fresh seed (`Render::New`), which the count
+     covers: counted, and drawn again while it is over. For that shape, the
+     action this step named for `extra_person` is what a plain Regenerate
+     does on a server that can segment, and there is no second arm to
+     measure it against. It is not every Redraw. On a room photo, or with
+     no scene record, a Redraw is an edit of the picture shown and is not
+     counted; nor is a first-person view, a picture with someone named out
+     of frame, or a scene whose words name a crowd. Whether any of the 21
+     was one of those last three is not in the records this was read from.
+     What the reason is still good for is the readout: a counted
+     picture's manifest holds its counts (`people_check`), and on this
+     machine pictures are counted from 2026-12-12, so the share of
+     `extra_person` marks on pictures the count passed is the count's miss
+     rate in use. A row that says why it was not counted (a crowd in the
+     words, far over the cast) is not a pass.
+   - **What the count does not reach** is where most of the marks are. A
+     restage with its setting in words keeps the scene's seed unless it
+     names a size, so it is counted and said, never drawn again: 10 of the
+     21, and of the 152 such one-person restages on record, 32 count over.
+     A restage onto a room photo is an edit and is not counted at all (run
+     here anyway, 1 of 27 is over), like a picture placed in a room, a
+     retouch and an edit. IL15 is the first of these.
+
 3. **Judge calibration.** The replay judges run over verdicted pictures, and
    their agreement with the owner is measured. This decides which judges can
    gate.
@@ -720,6 +772,23 @@ Each step is useful on its own, and each has a gate before the next.
   several renders with the best shown, how many, and when. *Proposed:* off
   by default; when on, only where a judge flagged the first render, with
   the count set by the owner.
+- **IL15. A restage at its scene's seed that counts over (added
+  2026-12-12).** A restage with its setting in words is drawn at the
+  scene's seed, which keeps the room, unless it names a size. Today such a
+  picture is kept when it counts over, and the result says how many people
+  it seems to show (§9 step 2, the 12-12 measurement: 32 of 152 one-person
+  restages with a words setting count over). *Proposed:* draw it again at
+  fresh seeds as a new picture is, keeping the first render unless a later
+  one counts right, so the room is given up only for a picture without
+  the extra person. **The extra person is inherited through the kept seed:** among
+  one-person restages on record, 15 of the 25 that followed a picture
+  counting over at the same seed count over themselves, against 16 of the
+  126 that followed one counting right. So a fresh seed should clear most
+  of them, and with new pictures now counted, fewer restages will start
+  from a picture that is over. Unmeasured: how often a fresh seed does
+  clear one, and how far the room moves (`layout_similarity`); both are
+  one replay arm. A restage onto a room
+  photo is an edit, is not counted, and is not part of this.
 
 ## 11. Out of scope
 

@@ -707,8 +707,10 @@ pub struct TaskHandoverBody {
 /// unattended just as long — the difference is what happens when nobody is
 /// there, and that is a fact about the owner rather than about the run.
 ///
-/// What crossing buys, precisely: its questions park instead of expiring on
-/// a 120-second card, and the board can honestly say `waiting on mecha`,
+/// What crossing buys, precisely: its questions park in the question store
+/// instead of standing as a card that holds the run, its seat and the
+/// model until someone answers (a typed turn's card has had no limit since
+/// 2026-12-12), and the board can honestly say `waiting on mecha`,
 /// because now it is. And it outlives a restart of `mecha-serve`: the
 /// shipped unit's `KillMode=mixed` kills what is left of the unit's cgroup
 /// once the main process exits, so the child is launched in a scope of its

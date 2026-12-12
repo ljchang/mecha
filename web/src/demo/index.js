@@ -135,6 +135,9 @@ export const ROUTES = [
   ],
   ['POST', /^\/api\/mail\/rules\/(add|pause-all|undo|wrong-match)$/, () => new Response('the demo keeps no mail rules', { status: 501 })],
   ['POST', /^\/api\/mail\/rules\/[^/]+\/(edit|mode|pause|test)$/, () => new Response('the demo keeps no mail rules and reads no mailbox', { status: 501 })],
+  // The reader's files: the demo's threads carry none.
+  ['GET', /^\/api\/mail\/files$/, () => ({ account: 'demo', messages: [] })],
+  ['GET', /^\/api\/mail\/file$/, () => new Response('the demo keeps no files', { status: 404 })],
   [
     'GET',
     /^\/api\/mail\/read$/,
@@ -144,13 +147,16 @@ export const ROUTES = [
       const t = fx.mailRead[url.searchParams.get('thread')] ?? fx.mailRead['thr-8812'];
       // A thread the outbox rereads is served as mecha-mail writes it.
       if (t.raw) return new Response(t.raw, { headers: { 'content-type': 'text/plain' } });
-      return new Response(`subject:   ${t.subject}\n\n--- ${t.meta}\nSubject: ${t.subject}\n\n${t.body}\n`, {
+      return new Response(`subject:   ${t.subject}\n\n--- ${t.meta}\nSubject: ${t.subject}\nMessage id (for mail_reply): ${url.searchParams.get('thread') ?? 'thr-8812'}\n\n${t.body}\n`, {
         headers: { 'content-type': 'text/plain' },
       });
     },
   ],
 
   ['GET', /^\/api\/outbox$/, () => fx.outbox],
+  // A draft's carried file: built into a URL and fetched by the viewer, so
+  // `check-demo`'s scanner does not see it. Named here by hand.
+  ['GET', /^\/api\/outbox\/[^/]+\/file$/, () => new Response('the demo keeps no files', { status: 404 })],
   ['GET', /^\/api\/outbox\/([^/]+)$/, (_url, [id]) => fx.outboxDetail[id] ?? fx.outboxDetail['ob-4417']],
 
   ['GET', /^\/api\/queue$/, () => fx.queue],
@@ -248,6 +254,7 @@ export const ROUTES = [
   ['*', /^\/api\/loras\/image\/layer\//, () => new Response('the demo keeps no LoRAs', { status: 501 })],
   ['*', /^\/api\/loras\/(image|video)(\/[^/]+)?$/, () => new Response('the demo keeps no LoRAs', { status: 501 })],
   ['GET', /^\/api\/settings\/lock$/, () => fx.lockSettings],
+  ['GET', /^\/api\/settings\/chats$/, () => fx.chatsSettings],
   ['GET', /^\/api\/github\/picker$/, () => fx.githubPicker],
   ['GET', /^\/api\/settings\/images$/, () => fx.chatImages],
 
@@ -460,6 +467,7 @@ export const ROUTES = [
           'library/voices/(sample|lock)',
           'speak',
           'settings/lock',
+          'settings/chats',
           'github/picker/(selection|packages)',
           'settings/images',
           'model/(use|cancel)',

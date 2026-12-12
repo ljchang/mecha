@@ -102,8 +102,17 @@ fn bucket_of(ts: &str, days: i64) -> Option<String> {
     Some(start.format("%Y-%m-%d").to_string())
 }
 
-/// A session id's date, from its own name: `20260804T165213-09b757a1`.
+/// A session's date, from its transcript's own name:
+/// `20260804T165213-09b757a1.jsonl`. **Only a transcript is a session.**
+/// The directory holds other files named by the same id (a chat's kept
+/// mode, a scene, a prompts log), and counting those made the denominator
+/// the number of files a session left rather than the number of sessions;
+/// once every chat the owner starts kept a mode file, that was each new
+/// chat twice (review of #1014).
 fn session_date(name: &str) -> Option<String> {
+    if !name.ends_with(".jsonl") {
+        return None;
+    }
     let d = name.get(..8)?;
     if !d.chars().all(|c| c.is_ascii_digit()) {
         return None;
@@ -298,6 +307,10 @@ mod tests {
             session_date("20260804T165213-09b757a1.jsonl").as_deref(),
             Some("2026-08-04")
         );
+        // Files beside a transcript, under the same id, are not sessions.
+        assert!(session_date("20260804T165213-09b757a1.mode").is_none());
+        assert!(session_date("20260804T165213-09b757a1.scene.json").is_none());
+        assert!(session_date("20260804T165213-09b757a1").is_none());
         assert!(session_date("README.md").is_none());
         assert!(session_date("short").is_none());
     }

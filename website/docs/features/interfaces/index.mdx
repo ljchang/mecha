@@ -315,14 +315,16 @@ Three properties are worth carrying away from it, all of which
   permission mode, its own cancel token and steering queue. Resuming a
   recorded conversation brings its
   [taint](/docs/features/security) back with it.
-- **A web session starts read-only.** Reads run; anything that would send is
-  staged in [the outbox](/docs/features/security/outbox). Switching a session to `ask`
-  turns every other call into an approval card on the page, and entering
-  `allow` asks first while leaving it does not — every other change only adds
-  a gate, and a confirmation on a harmless change is what teaches people to
-  tap through the ones that matter. A recorded chat keeps the mode you set
-  across a server restart; closing the chat clears it, so one reopened from
-  the archive starts read-only again. An incognito chat keeps nothing.
+- **A web chat you start begins in `ask`**, or in the mode you chose under
+  Settings → Chats. In read-only, reads run and anything that would send is
+  staged in [the outbox](/docs/features/security/outbox). In `ask` every
+  other call is an approval card on the page, which waits until you answer
+  it. Entering `allow` asks first while leaving it does not — every other
+  change only adds a gate, and a confirmation on a harmless change is what
+  teaches people to tap through the ones that matter. A recorded chat keeps
+  its mode across a server restart; closing the chat clears it, so one
+  reopened from the archive starts read-only again. An incognito chat keeps
+  nothing.
 
 The pages are **thin shells over the command line**: reads come from the same
 stores the CLI reads, and every mutation runs `mecha <verb>` as a child

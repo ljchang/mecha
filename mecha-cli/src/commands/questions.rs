@@ -374,6 +374,7 @@ async fn answer_and_resume(
             eprintln!("restored a plan of {n} item(s)");
         }
     }
+    prepared.restore_loaded_skills(&prior.messages);
 
     mecha_core::archive::reopened(&path, &meta.id);
     let session = Session { meta, path };

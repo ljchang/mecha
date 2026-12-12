@@ -283,7 +283,15 @@ pub async fn execute(
             Some(graph.surface),
         ),
         None => (
-            setup::prepare_carrying(&opts, interactive, carried_todo).await?,
+            setup::prepare_carrying(
+                &opts,
+                interactive,
+                setup::Carried {
+                    todo: carried_todo,
+                    skill: None,
+                },
+            )
+            .await?,
             None,
         ),
     };
@@ -368,6 +376,11 @@ pub async fn execute(
             if let Some(n) = todo.rehydrate(&plan, &prior.messages) {
                 println!("restored a plan of {n} item(s)");
             }
+        }
+        // And the skills it had loaded, with their `tools:` narrowing.
+        let n = prepared.restore_loaded_skills(&prior.messages);
+        if n > 0 {
+            println!("restored {n} loaded skill(s)");
         }
         convo = prior;
         mecha_core::archive::reopened(&path, &meta.id);

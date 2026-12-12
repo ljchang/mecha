@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The Mail tab shows a message's pictures and opens its attachments.**
+  Under each message of a thread, the pictures its body shows inline and
+  any attached pictures appear as thumbnails, read from your own mailbox
+  (the sender learns nothing; a picture on the web is still not fetched),
+  and each attachment opens in the page's viewer or downloads. New
+  `mecha-mail files` and `mecha-mail file` commands and
+  `GET /api/mail/files` / `GET /api/mail/file` routes behind them; no model
+  or tool is involved. Thumbnails load two at a time, and a `mecha-mail`
+  that is missing or older than the server is named on the page with the
+  command that installs it.
+- **A file can be looked at in the page.** A file a chat saved (**View** on
+  its row) and a file a draft in the Outbox will send (its name) open in a
+  viewer: pictures, text and CSV, and PDFs as their pages. The app paints a
+  PDF itself with a bundled PDF.js; the server still serves only pictures
+  with a type a browser renders, so nothing a stranger sent is opened as a
+  document. A draft's file comes from the new
+  `GET /api/outbox/{id}/file?name=`, which serves the kept copy after the
+  check a release makes of it.
 - **`mecha doctor` says when the image server cannot segment.** A server
   without the SAM 3.1 checkpoint draws every picture and counts none: an
   extra person is never drawn again, and a mask asked for by words is not
@@ -36,9 +54,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its first writing in the appraisal file are left as they were. Builds
   with `memory-prototype` only; up to 40 records a night, newest first.
 
+### Changed
+
+- **A picture that continues an earlier one is drawn again when it shows a
+  person too many.** Such a picture is drawn at the earlier one's seed,
+  which keeps its room, and until now it was counted but never drawn again:
+  the result only said how many people it seemed to show. The extra person
+  rides that seed (of one-person pictures of this kind on record, 15 of the
+  25 that followed one counted over were over themselves, against 16 of the
+  126 that followed one counted right). It is now drawn again at up to two
+  other seeds; the first render is kept unless a later one no longer
+  shows too many, so the room changes only for a picture that fixes that, and
+  the result says when it did. The manifest's `people_check` gains `layout`:
+  how like the earlier picture each render's layout is.
+
+- **A loaded skill belongs to the conversation that loaded it.** The `skill`
+  tool kept one list of loaded skills per agent, so where one agent serves
+  several conversations a skill's `tools:` list would have narrowed all of
+  them and its procedure would have been carried into each one's compaction.
+  It is now kept per conversation, and the tool surface is worked out for
+  the run that asks. `mecha chat`, `mecha tui` and `mecha batch` behave as
+  before. Web chat and Slack still load no skills.
+- **A resumed conversation gets its loaded skills back.** `mecha chat
+  --resume`, `mecha tui`, `mecha run` and a resumed question now read which
+  skills the conversation had loaded from its transcript, so a skill's
+  `tools:` list applies again and its procedure is carried across the next
+  compaction. Before, a resumed conversation kept the procedure's text and
+  lost the restriction. A skill since disabled or removed is not restored.
+
 ## [0.1.25] - 2026-12-11
 
 ### Changed
+
+- **A web chat you start begins in `ask`, and its approval cards wait for
+  you.** A new chat used to start read-only, and could do nothing until its
+  chip was changed. It now starts in `ask`, or in the mode chosen under the
+  new **Settings → Chats** (read-only, ask or allow; kept on the server in
+  `~/.mecha/sessions/new-chat.mode`, written only by that page). Existing
+  chats keep their mode, and a task's conversation or a chat a voice call
+  makes still starts read-only. A chat that wakes with nobody there is
+  unchanged: it acts on a wider mode only if you set that mode yourself
+  with the chip, and otherwise runs read-only. An approval card no longer expires after two minutes: it waits
+  until you answer it or stop the run. A voice call's cards keep the
+  two-minute limit.
 
 - **The embeddings server's model is a choice from a catalog, and a new
   install serves EmbeddingGemma 2.** `mecha embedder list` shows the three

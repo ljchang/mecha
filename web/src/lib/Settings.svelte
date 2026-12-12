@@ -5,6 +5,8 @@
   import SettingsVoice from './SettingsVoice.svelte';
   import SettingsFeatures from './SettingsFeatures.svelte';
   import SettingsLock from './SettingsLock.svelte';
+  import SettingsChats from './SettingsChats.svelte';
+  import { startModeLine } from './start-mode.js';
   import SettingsImages from './SettingsImages.svelte';
   import SettingsLoras from './SettingsLoras.svelte';
   import SettingsGithub from './SettingsGithub.svelte';
@@ -20,7 +22,7 @@
   // two-tap save and the voice pane's live microphone have no business
   // sharing a scope.
   let { initial = null, navigate, backTo } = $props();
-  const PANES = ['charter', 'learning', 'voice', 'images', 'loras', 'lock', 'github', 'features'];
+  const PANES = ['charter', 'learning', 'chats', 'voice', 'images', 'loras', 'lock', 'github', 'features'];
   // Derived, never copied into state: App re-renders this with a new
   // `initial` on back/forward, and a `$state` snapshot would ignore it.
   const pane = $derived(PANES.includes(initial) ? initial : null);
@@ -28,6 +30,7 @@
   const TITLE = {
     charter: 'Charter',
     learning: 'Learning',
+    chats: 'Chats',
     voice: 'Voice',
     images: 'Images',
     loras: 'LoRAs',
@@ -46,6 +49,7 @@
   let voice = $state(null);
   let images = $state(null);
   let lock = $state(null);
+  let chats = $state(null);
   let github = $state(null);
 
   async function loadSummary() {
@@ -85,6 +89,12 @@
       lock = res.ok ? await res.json() : null;
     } catch {
       lock = null;
+    }
+    try {
+      const res = await fetch('/api/settings/chats');
+      chats = res.ok ? await res.json() : null;
+    } catch {
+      chats = null;
     }
     // Only while the feature shows: off, its route answers `feature_off`.
     if (isShown(features.rows, 'github')) {
@@ -159,6 +169,8 @@
     return { text: `locks after ${autolockLine(lock.idle_minutes)} idle` };
   });
 
+  const chatsLine = $derived({ text: startModeLine(chats), bad: !!chats?.error });
+
   // How many repositories the collector watches now, or why that is unknown.
   const githubLine = $derived(indexLine(github));
 
@@ -167,6 +179,8 @@
     charter: 'M5 6h14M5 11h10M5 16h6',
     // A bulb: what the loop worked out and now carries in every prompt.
     learning: 'M9.5 18h5M10.5 21h3M12 3a6 6 0 00-3.5 10.9V16h7v-2.1A6 6 0 0012 3z',
+    // A speech bubble.
+    chats: 'M5 5h14v10H10l-5 4z',
     // A waveform.
     voice: 'M4 10v4M8 6.5v11M12 9v6M16 4.5v15M20 10v4',
     // A framed picture: a sun over a hill.
@@ -193,6 +207,7 @@
     [
       { pane: 'charter', name: 'Charter', line: charterLine },
       { pane: 'learning', name: 'Learning', line: learningLine },
+      { pane: 'chats', name: 'Chats', line: chatsLine },
       isShown(features.rows, 'voice') && { pane: 'voice', name: 'Voice', line: voiceLine },
       isShown(features.rows, 'image') && { pane: 'images', name: 'Images', line: imagesLine },
       // Pictures' and clips' LoRAs: shown with either feature on, each
@@ -275,6 +290,8 @@
       <SettingsLearning />
     {:else if pane === 'features'}
       <SettingsFeatures />
+    {:else if pane === 'chats'}
+      <SettingsChats />
     {:else if pane === 'lock'}
       <SettingsLock />
     {:else if pane === 'images'}

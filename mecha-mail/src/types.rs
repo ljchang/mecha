@@ -74,6 +74,13 @@ pub struct Email {
     /// read that does not list them (Outlook's, until `list_attachments`).
     #[serde(skip)]
     pub attachments: Vec<Attachment>,
+    /// The pictures the body shows from inside the message (a part named
+    /// by `Content-ID`, Graph's `isInline`), which `attachments` leaves
+    /// out. In the provider's order, so the same message read twice counts
+    /// them the same. Never serialized, as `attachments` is not. Empty for
+    /// an Outlook read until `list_files`.
+    #[serde(skip)]
+    pub pictures: Vec<Attachment>,
     pub list_unsubscribe: Option<String>,
     #[serde(default)]
     pub auto_submitted: Option<String>,

@@ -387,6 +387,10 @@ pub(crate) fn agent_opts(
         // one in thread A would narrow thread B's tool surface and splice A's
         // procedure into B's compaction. Per-thread skills means an agent per
         // thread, which is the same trade as per-thread MCP isolation above.
+        // (That was `SkillTool` before it kept loaded skills per conversation.
+        // Still off here: a thread stamps no `ToolCtx::conversation` and
+        // nothing forgets a thread's skills, so switching it on is a change
+        // of its own.)
         no_skills: true,
         surface: Some(mecha_core::session::SessionKind::Slack),
         // Not interactive: no terminal approver, and no `ask_user` — the registry

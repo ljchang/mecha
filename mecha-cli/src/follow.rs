@@ -79,6 +79,10 @@ pub struct Bound {
     /// run's jail and live in memory: a switch must not wipe the plan of
     /// every open conversation, nor split the parent's list from its children's.
     pub todo: Option<Arc<mecha_core::tool::todo::TodoTool>>,
+    /// The skill tool in this agent's registry, when the build carries
+    /// skills. Handed to the next build as the todo handle is, so what each
+    /// open conversation loaded survives the switch (`setup::Carried`).
+    pub skill: Option<Arc<mecha_core::tool::skill::SkillTool>>,
     /// Which build this is, counting from 1. A surface records a fresh
     /// `RunConfig` into a conversation when the generation it last recorded
     /// is not the one its next turn runs on — so a transcript that crossed a
@@ -128,6 +132,7 @@ impl Bound {
             config: p.config,
             workspace: p.workspace,
             todo: p.todo,
+            skill: p.skill,
             generation,
             slots,
             _mcp: p._mcp,
@@ -390,6 +395,7 @@ impl Follower {
             config: config.clone(),
             workspace: PathBuf::new(),
             todo: None,
+            skill: None,
             generation: 1,
             slots: None,
             _mcp: Vec::new(),
@@ -534,6 +540,7 @@ impl Follower {
             config,
             workspace: PathBuf::new(),
             todo: None,
+            skill: None,
             generation,
             slots: None,
             _mcp: Vec::new(),
@@ -556,6 +563,7 @@ impl Follower {
             config,
             workspace: PathBuf::new(),
             todo: None,
+            skill: None,
             generation,
             slots: None,
             _mcp: Vec::new(),
@@ -719,8 +727,13 @@ async fn build(
     // The old todo handle goes in where `prepare` registers one, before the
     // subagents are built from the registry — so parent, children and page
     // share one list across the switch.
-    let mut prepared =
-        setup::prepare_carrying(&opts, false, carry.and_then(|b| b.todo.clone())).await?;
+    // The old skill tool goes with it: the new one shares what each open
+    // conversation loaded, under the new build's own enabled set.
+    let carried = setup::Carried {
+        todo: carry.and_then(|b| b.todo.clone()),
+        skill: carry.and_then(|b| b.skill.clone()),
+    };
+    let mut prepared = setup::prepare_carrying(&opts, false, carried).await?;
     finish(&mut prepared);
     let generation = generations.fetch_add(1, Ordering::Relaxed) + 1;
     Ok(Arc::new(Bound::from_prepared(prepared, generation, seen)))

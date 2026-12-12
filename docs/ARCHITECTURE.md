@@ -804,7 +804,7 @@ The routes, in the result's own words and the manifest's `route`:
 |---|---|---|
 | `new` | no `picture` | the E1–E12 compile, library portraits at 512², up to `MAX_CAST` (5) |
 | `placed` | no `picture`, the setting a photo | an edit of the photo, each face's head crop |
-| `restaged` | a pose or a place in the frame (`where`), the camera, the setting, the light, the style, `together` as the call states it, or a removal, on a picture whose people are known | words setting: a new picture at the base picture's seed (it keeps the room: 1/1 with, 6/6 different rooms without). Photo setting: the photo again, everyone's crops, the photo's hash checked so a different file under its name is refused |
+| `restaged` | a pose or a place in the frame (`where`), the camera, the setting, the light, the style, `together` as the call states it, or a removal, on a picture whose people are known | words setting: a new picture at the base picture's seed (it keeps the room: 1/1 with, 6/6 different rooms without), and at other seeds only when that render counts a person too many (below, "A new picture is counted after it is drawn"). Photo setting: the photo again, everyone's crops, the photo's hash checked so a different file under its name is refused |
 | `edited` | clothes, an expression, someone added (a relation their arrival ends is cleared, not restaged), the text, or a restage on a picture with no record, whose keep sentence names only what the change leaves alone | an edit of the picture, crops for the people it changes |
 | `retouched` | `retouch`, on its own | an edit of the picture, no crops, a `mask` if given |
 | `redrawn` | nothing changed | the same render plan at a fresh seed |
@@ -1338,8 +1338,7 @@ loop is what stops a picture loop (`IMAGE-DESIGN.md` §5.5).
   2026-11-12). The finished picture goes back to SAM in the same job, one
   mask a find (`people_graph`, `people_in`), and a picture showing more
   people than its scene has is drawn again at a fresh seed, at most twice
-  more (`PEOPLE_REDRAWS`); the render with the fewest over is kept and its
-  seed is the record's.
+  more (`PEOPLE_REDRAWS`); the kept render's seed is the record's.
   - **"person" is what SAM is asked for.** It returns two people who
     touch as one find, and a forearm reaching into the frame as a person.
     "head" finds the touching copy but calls two heads in many faces seen
@@ -1352,13 +1351,49 @@ loop is what stops a picture loop (`IMAGE-DESIGN.md` §5.5).
     (`Plan::seen_from`): there a hand or an arm of the person not drawn
     is in the frame, and SAM counts it (3 to 5 finds where the scene had
     2). An edit and a layered build are not counted.
-  - **Only a picture at a seed of its own is drawn again.** A restage
-    keeps the scene's seed, which keeps its room, and a caller's seed is
-    the caller's: those are counted and what was found is said.
+  - **Which are drawn again, and which render is kept, follow how the
+    picture took its seed** (`imagegen::Again`). At a seed of its own: the
+    render with the fewest people, the first on a tie. A restage at its
+    scene's seed (`picture::Seed::Base`, since 2026-12-12): drawn again
+    like any other, and the first render is kept unless a later one is not
+    over. That seed is what keeps the room, so a render still over would
+    move the room and fix nothing; one that is not over becomes the
+    record's seed, and the next restage starts from it. (A restage whose
+    scene's seed drew a portrait in the frame is drawn past it, and is then
+    a picture at a seed of its own.) A caller's seed is
+    the caller's: counted, said, never drawn again.
+  - **The scene's seed carries an extra person as it carries the room.**
+    Of the one-person restages on record that share a seed with an earlier
+    picture, 15 of the 25 that followed one counted over were over
+    themselves, against 16 of the 126 that followed one counted right
+    (2026-12-12, counted afterwards with `people_graph`'s graph). Until
+    then a restage was counted and said, never drawn again.
+  - **A fresh seed fixes fewer than half, and moves the room** (replayed
+    2026-12-12). The 33 one-person restages on record that had counted
+    over were drawn again from their recorded calls on this rule's build
+    (`mecha replay --run-call 1`, at the recorded sampling; a replay draws
+    with no LoRA, and each of the 33 was drawn with one). 3 were not
+    counted and 3 were far over. Of the other 27 the first render, at the
+    scene's seed, counted right in 18: without the LoRA the extra person
+    mostly did not come back. The 9 that counted one over were drawn again:
+    4 were fixed (2 on the second render, 2 on the third) and 5 stayed over
+    through both redraws. Of the 16 fresh-seed renders counted, 4 were
+    right, where a first picture at a seed of its own is right in 244 of
+    277 on record: such a scene draws its second figure at most seeds, not
+    only its own. `layout_similarity` to the picture restaged from was 0.66
+    at the median for the 9 renders at the scene's seed and 0.35 for the 16
+    at fresh seeds. So the rule is worth two renders' wait for under half
+    the pictures it draws again, and the room it then shows is a new one;
+    the manifest's `layout` is there to read real use, with the LoRA, by.
   - **What the result says:** nothing when the first render counted right;
-    that it was drawn again when a redraw fixed it; and, when none did or
-    none was allowed, how many people the picture seems to show against
-    the scene's. The manifest's `people_check` holds the counts.
+    that it was drawn again when a redraw fixed it, and for a restage that
+    its place may look different from the picture it was restaged from;
+    and, when none did or none was allowed, how many people the picture
+    seems to show against the scene's. The manifest's `people_check` holds
+    the counts, and for a restage drawn more than once its `layout`: each
+    render's `layout_similarity` to the picture restaged from, the first at
+    the scene's seed and the rest not, which is what a fresh seed cost the
+    room.
   - **Only too many is acted on.** Two people touching come back as one
     body, so too few means nothing; that is also how the count misses a
     copy that touches the original.
@@ -2524,6 +2559,27 @@ module.
     (`PersonaChats::cited`), never the file: a paper is third-party content,
     and nothing but an image is served renderable (`serve::files`). A
     CSP-sandboxed PDF would be safe and Chrome will not render one.
+  - **A file is looked at in the page, not opened by the browser**
+    (`FileViewer.svelte`, `file-view.js`; the owner, 2026-12-12). A picture
+    is an `<img>`, text is a text node, and a PDF's bytes are fetched as
+    inert bytes and painted to canvases by a bundled PDF.js
+    (`pdf-pages.js`: no XFA, no wasm, no fetch of its own; the pinned build
+    has no path that compiles code from a document, which whoever bumps
+    the pin re-checks by hand; its fonts and the plain-script decoders a
+    scan needs are copied into the build, and the build fails if a bump
+    drops one). The viewer is a native modal dialog, so the page behind it
+    is inert while a file is open, and it is keyed on the file's address:
+    another file is another viewer. The cost is a parser of a stranger's file
+    running in the page that holds the approval buttons, which the owner
+    chose over page pictures made on the server; what holds it is the CSP
+    (`script-src 'self'`, no `unsafe-eval`) and that nothing a PDF draws is
+    markup. The server's rule above is unchanged. All of a PDF's pages share one canvas
+    allowance (`file-view.js` `pageArea`), since each stays painted until
+    the viewer closes. While it is open no key reaches the page's own shortcuts. The
+    page offers a file only on a waiting draft; a carried file is
+    served by `review::file` through `carried::kept`, the read a release
+    makes: the hash comes out of the draft, never the request, and a kept
+    copy that is not the pinned bytes is refused, not shown.
 - **A reply is rendered as structure, never as markup** (`ChatProse.svelte`,
   over `mail-markdown.js`'s parser): text nodes and a closed set of elements,
   no `{@html}`, links only http/https/mailto, no image fetched — the mail
@@ -3193,7 +3249,7 @@ first sketch would have widened the jail with nobody asked:
   approver is a `ModeApprover`, whose `escalate_access` is `Blocked`. Not
   keyed on `global_config_only`, which both doors set; the first gate was, and
   the web chat shipped without the tool (2026-10-18). `request_access` is
-  `read_only()`, so a read-only chat (the web's default) still puts the card
+  `read_only()`, so a read-only chat still puts the card
   in front of the owner; a write grant made there writes nothing until the
   mode allows writes. Read-only for the approver only: `call` refuses in
   `Phase::Plan`, as `message_send` does, and it declares `destructive` so a
@@ -4969,6 +5025,42 @@ to install, never a fallback to text.
   listing with no `@odata.type` at all (which `$select` is not documented to
   keep), is listed as a kind mecha cannot fetch rather than dropped. A message
   with `hasAttachments` must not read as having none.
+- **The owner's reader shows a message's files without a model**
+  (the owner, 2026-12-12). The web Mail tab lists a thread's files through
+  `GET /api/mail/files` and reads one through `GET /api/mail/file`, which
+  run `mecha-mail files` and `mecha-mail file` (`MailTools::thread_files`,
+  `thread_file`): the mail program, never a tool, so nothing here is on the
+  model's surface or in the cached tool list, and nothing is saved to a
+  chat's folder. The pictures a body shows from inside the message
+  (`Email::pictures`: Gmail's image parts with a `Content-ID` that the file
+  list leaves out, Graph's inline image files) are drawn under the message
+  without asking, since reading one's own mailbox tells the sender nothing;
+  a picture on the web is still never fetched by the reader. A file is named
+  by place (an attachment's thread number, or message and picture index),
+  never by a provider handle, because a handle is good for one read. The
+  route serves a picture as one by what the mailbox calls it (PNG, JPEG,
+  GIF, WebP; not SVG) and everything else as inert bytes, `nosniff` on both,
+  and the page decides a row's viewer by the same type rule
+  (`shownPicture`), so no viewer opens onto bytes served inert.
+  **A message is joined to its files by its id, never by its place.** The
+  listing carries each message's id, the one `render_thread` prints on the
+  `Message id (for mail_reply)` line, and `messageFiles` matches on it; no
+  id on either side, or an id two entries claim, shows no files. The page's
+  messages come from `parseThread`'s read of prose, where a body line
+  beginning `--- ` (a patch) opened a message of its own and a join by
+  place drew the next message's pictures under it (review of #1018);
+  `parseThread` now takes a `--- ` line as a message's start only when the
+  id line follows it. The server asks for the mail program beside itself
+  (`mail_program_path`, the `mail_rules::child_path` rule), never
+  by bare name on the service manager's `PATH`, and a missing or older
+  `mecha-mail` answers 503 with the command that installs it. Outlook pays
+  one listing per message for the thread's listing, since `hasAttachments`
+  is false for a message of inline pictures alone; one file's fetch lists
+  only the messages that settle it (`FilesOf`: a picture's own message, or
+  for an attachment's number the messages up to the one holding it). The
+  page loads thumbnails two at a time (`pictureTurn`), the mail queue's
+  rule for thread reads, since each is a `mecha-mail` child and a mailbox
+  read.
 - **Read-only, in the approval gate's sense.** It is `readOnlyHint` on the
   footing of a generated picture (the owner's ruling of 2026-09-25): it changes
   nothing in the mailbox and makes only a new file in the chat's own folder.
@@ -6263,6 +6355,58 @@ Decisions, each a bug if undone:
   shortened tool list alone is advisory, and measurably so — a real run
   reasoned *"let me just try calling it"* about a tool that had been narrowed
   away.
+- **A loaded skill belongs to one conversation.** `SkillTool` keeps what is
+  loaded per `ConversationKey` — the conversation a front end stamped
+  (`ToolCtx::conversation`), else the workspace, the `todo` plan's keying
+  under one type — and the restriction is asked *for a run*:
+  `Tool::narrows_surface_to`, `Registry::surface_restriction`, `specs_for`,
+  `available`, `available_names` and `blind_senders` all take the asking
+  run's `ToolCtx`. The registry belongs to the agent and one agent can serve
+  many conversations, so one list per agent would let a skill loaded in one
+  chat narrow every other chat's tools and ride into their compactions.
+  `Tool::forget_conversation_state` still clears everything, for a front end
+  with one conversation (`/clear`, the next batch item);
+  `Tool::forget_conversation` drops one key, for a process that closes or
+  deletes one chat among many.
+- **A rebuilt agent's `skill` tool shares what the last one's had loaded.**
+  `setup::Carried` hands the old tool to `prepare_carrying` beside the `todo`
+  handle, and `SkillTool::carrying` builds the new one over the same map
+  with the new build's own enabled set. A fresh tool would unload every open
+  chat's skills when a surface follows the router to another model, and lift
+  each `tools:` narrowing mid-conversation. A name the new set does not hold
+  is not loaded there: it neither narrows nor is carried.
+- **A reopened conversation's loaded skills are read back from its
+  transcript** (`SkillTool::rehydrate`, called wherever the plan is
+  rehydrated), never from a copy kept beside it, in the order they were
+  loaded and only for names in the current enabled set. Two records count:
+  a `skill` call in the conversation as it now stands, with no `file`
+  argument and a recorded result that is not an error; and, for a load a
+  compaction cut, the `[loaded: …]` line `carried_state` writes directly
+  under its section's intro, which names every loaded skill, the ones too
+  long to carry included.
+- **That line is the only thing read of a carried block, at one position,
+  because a restore is not narrow-only.** The restriction is the union of
+  what the loaded skills declare, so restoring a skill the conversation
+  never loaded *widens* a narrowed surface and carries its body as live
+  state. A procedure body, a summary and another tool's section can all hold
+  text shaped like a skill's heading, so none of them is read: the line
+  counts only in the head message, in the block that opens with
+  `CARRIED_HEADER` after a `SUMMARY_HEADER` block, with `skill` as that
+  block's first section. A skill name is lowercase letters, digits and
+  hyphens (`skill::validate_name`), so the list needs no escaping.
+- **A load made before a compaction is lost** when that compaction's block
+  does not open with that section and line: `[agent] carried_state` was off,
+  the agent that compacted had no `skill` tool, a tool whose name sorts
+  before `skill` carried state ahead of it (none does today), or the block
+  was written before the line existed. A load in a turn a rewrite removed is
+  not restored either. Losing one leaves the surface as wide as if the skill
+  had never been loaded.
+- **The web chat and Slack still carry no skills** (`no_skills` in
+  `serve::chat::web_agent_opts` and the Slack connector). Shared state is no
+  longer the reason. The web switch waits on a ruling about incognito chats,
+  which run on the web agent and would get the level-1 list in their system
+  prompt with `skill` withheld; Slack stamps no conversation and forgets no
+  thread.
 - **A loaded skill crosses a compaction verbatim**, via `carried_state`. A
   summariser preserves what is true and drops how far you got, and for a
   procedure it does something worse: a paraphrased procedure is a *different*
@@ -7067,7 +7211,29 @@ now makes the move one recorded event:
   mecha home (`work::ensure_outside_mecha_home`) and grants never covering
   it. Held only in the process, every serve restart
   reset every chat to read-only with nothing said (2026-12-11, seven
-  restarts in a day). **Why the registry and
+  restarts in a day). **A chat the owner starts is given a setting when it
+  is made** (`chat::started_mode`): the owner's choice on Settings → Chats,
+  one word in `new-chat.mode` beside the chats' own, and `ask` when they
+  never chose (the owner, 2026-12-12; a chat that began read-only could do
+  nothing until its chip was found). It is written into the chat's own
+  `<id>.mode` at that moment, so absence still means a chat nobody set. It
+  is a file in the mecha home and not a config key, for the reason triggers
+  are: a cloned repo must not bring a wider start into a trusted session.
+  Its one writer is `POST /api/settings/chats`; a choice that cannot be
+  read, or cannot be kept for the new chat, starts that chat read-only. A
+  task's conversation does not take it, and neither does a chat a voice
+  call makes (`SessionInit::by_owner`, set in `ensure_session` alone): nobody on a call sees a card, so
+  its first write is refused at once as it always was. **An unattended turn
+  is narrowed only from a mode the owner set** (`chat::unattended_mode`):
+  the start is written as `ask started`, the chip's tap as `ask`, and a
+  woken turn in a chat still on its start runs read-only, as a chat nobody
+  widened always did. Without the mark, starting in `ask` would have
+  handed every woken turn whatever the owner's `allow` rules cover
+  (`ModeApprover::permit`), with nobody having chosen that (review of
+  #1014). **A typed turn's approval card has no expiry**
+  (`chat::card_limit`): it stands until it is answered or the run is
+  stopped, which drains it as `Blocked`. A spoken turn's cards keep the
+  two-minute limit, with or without `--voice-yes`. **Why the registry and
   not the variable:** the command string can set the variable
   (`MECHA_RUN_POSTURE=interactive mecha tasks set …`), which on #293 was
   allowed and recorded `owner-approved` wherever a run held no marker.

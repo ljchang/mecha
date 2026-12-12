@@ -494,6 +494,27 @@ pub fn describe(value: &Value) -> Option<String> {
     Some(lines.join("\n"))
 }
 
+/// The bytes a pin names, read from `store` and checked against the pin's
+/// hash and size: what a release attaches, and what the owner is shown
+/// when they open the file on the draft, so the two cannot differ. `Err`
+/// is a sentence with no ending, for the caller to finish.
+pub fn kept(store: &Path, entry: &Value) -> Result<Vec<u8>, String> {
+    let (Some(sha), Some(name)) = (
+        entry["sha256"].as_str().filter(|s| is_sha256(s)),
+        entry["name"].as_str(),
+    ) else {
+        return Err("a file on this draft was never pinned for review".into());
+    };
+    let bytes = std::fs::read(store.join(sha))
+        .map_err(|e| format!("the reviewed copy of `{name}` could not be read ({e})"))?;
+    if hex(&bytes) != sha || entry["size"].as_u64() != Some(bytes.len() as u64) {
+        return Err(format!(
+            "the kept copy of `{name}` is not the file that was reviewed"
+        ));
+    }
+    Ok(bytes)
+}
+
 /// Put the pinned files' bytes on a call that is about to run: each entry
 /// of `args[key]` gains `data`, read from `store` and checked against its
 /// pin. `store` is `Some` only on the release of a reviewed draft.
@@ -520,23 +541,7 @@ pub fn attach(args: &mut Value, key: &str, store: Option<&Path>) -> Result<(), S
     };
     let mut total = 0u64;
     for entry in list.iter_mut() {
-        let (Some(sha), Some(name)) = (
-            entry["sha256"].as_str().filter(|s| is_sha256(s)),
-            entry["name"].as_str(),
-        ) else {
-            return Err(
-                "a file on this draft was never pinned for review, so nothing was sent".into(),
-            );
-        };
-        let name = name.to_string();
-        let bytes = std::fs::read(store.join(sha)).map_err(|e| {
-            format!("the reviewed copy of `{name}` could not be read ({e}), so nothing was sent")
-        })?;
-        if hex(&bytes) != sha || entry["size"].as_u64() != Some(bytes.len() as u64) {
-            return Err(format!(
-                "the kept copy of `{name}` is not the file that was reviewed, so nothing was sent"
-            ));
-        }
+        let bytes = kept(store, entry).map_err(|why| format!("{why}, so nothing was sent"))?;
         total += bytes.len() as u64;
         if total > MAX_BYTES {
             return Err(format!(
