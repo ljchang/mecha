@@ -332,13 +332,14 @@ Read-only tools never generate a card in any mode — `web_search`, `fs_read`
 and `recall` declare themselves read-only and are allowed without asking,
 which is why turning on `ask` does not make a research run unusable.
 
-**A card waits for you.** It does not expire: the run holds until you
+**An approval card waits for you.** It does not expire: the run holds until you
 approve or deny it, on any device, or until you stop the run, which ends
 the card as *blocked by policy*, not as a user denial. Machine refusals and
 human corrections are different facts and only one of them should teach the
 learner anything. Cards used to lapse after two minutes, which ended a run
-whose owner was still reading what it asked. The one place a card still
-has a limit is a voice call (two minutes), since nobody on a call is
+whose owner was still reading what it asked. A *question* the assistant asks you is a different card: after ten
+minutes it is parked for later and the run moves on. The one place an
+approval card has a limit is a voice call (two minutes), since nobody on a call is
 looking at the page.
 
 ### Files
