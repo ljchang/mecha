@@ -546,6 +546,9 @@ Decisions taken in the build, open to the owner:
 - **Mecha holding the token.** `gh` keeps its own login; the collector
   shells out to it and never reads the token. When the vault exists the
   collector becomes its first client, and that is a change to one function.
+  The vault is designed in [`VAULT-DESIGN.md`](VAULT-DESIGN.md) and not
+  built; its §10 says when this move happens, which is after its own first
+  step has held, not when the design merged.
 - **Notices** — "red for three days" as a proactive message. It waits for
   the measure of whether the owner acts on proactive messages, so that the
   first notice sent is one that can be counted.

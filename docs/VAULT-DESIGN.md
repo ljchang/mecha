@@ -145,9 +145,21 @@ one edit an attacker wants.
   the frame that receives the keys equals one of the entry's origins, as the
   browser reports it. The seed itself is never typed.
 - *Attach.* It adds an `api_token` as a header on a request to the entry's
-  one host. The caller supplies a path from the recipe, never a host.
+  one host. The caller supplies a method and a path, never a host, **and
+  the entry lists the methods and paths it may be used for**, fixed when
+  the entry is made as its origins are. An invoice entry lists the two
+  reads that fetch an invoice and nothing else.
 
 Both report success or a typed refusal, and nothing else.
+
+**For a token, use is most of the value, so the entry bounds the use.**
+Nothing tells two processes of the same user apart at a socket, and the
+vault's clients are ordinary processes of the owner's, so an unconfined
+`shell` can open the same door the agent does. What it gets there is what
+the entry lists and no more: it cannot read the key, cannot take it to
+another host, and cannot make a request the entry does not name. A tool
+confined by the sandbox cannot reach the socket at all, since nothing
+mounts it into the sandbox.
 
 **Attach is a forwarding proxy, built general from the first step** (V7).
 A client sends its request to the vault with a handle in place of the key;
@@ -160,7 +172,7 @@ door built for one download would be rebuilt.
 
 | | Protects against | Does not protect against |
 |---|---|---|
-| **A user of its own, key from the host credential** (proposed on Linux) | a copied disk or backup; every process running as the owner, including an unconfined `shell`; the path jail being wrong | root on the machine |
+| **A user of its own, key from the host credential** (proposed on Linux) | a copied disk or backup; any process running as the owner, an unconfined `shell` included, *reading* a secret or a profile; the path jail being wrong | root on the machine; an owner's process *using* a secret for what its entry lists (§8) |
 | A passphrase the owner types, held in memory for some hours | the above, and root reading the disk while locked | nothing more while unlocked; and it needs the owner before every run, which V3 rules out as the default |
 | Same user as mecha, key in an owner-only file | a tool confined by the sandbox or the jail | any unconfined process of the owner's |
 
@@ -220,10 +232,16 @@ thing that speaks to either.
   attach to it and own the session.
 - **Each profile reaches its recipe's hosts and nothing else.** Chrome is
   pointed at a small forward proxy inside the service that connects only to
-  the hosts the recipe lists, and `--host-resolver-rules` refuses every
-  other name. Both, for the reason `pdf::browser_args` records: with either
-  alone an address written as numbers, or a name the proxy would have
-  resolved, still had a way out.
+  the hosts the recipe lists, `--host-resolver-rules` refuses every other
+  name, and `--proxy-bypass-list=<-loopback>` sends loopback addresses to
+  the proxy too. All three, as in `pdf::browser_args` and for the reason it
+  records: with either of the first two alone an address written as
+  numbers, or a name the proxy would have resolved, still had a way out.
+  The third matters more here than there. Chrome does not proxy loopback
+  unless told to, and this browser loads a live third-party page: without
+  it a vendor's page could reach every service on this machine, the model
+  server and the web app among them, and none of them is on any recipe's
+  list.
 - **A write is refused on the request, not on the click.** "Create a key"
   on a vendor's console is a button that posts from script, with no form
   to catch. So the service pauses every request the browser is about to
@@ -321,7 +339,9 @@ The `sign_in` step walks a ladder and stops at the first rung that works.
    passkey prompt, the run does not wait: it ends with a question
    (`questions.rs`), and the question carries a link. The link opens the
    service's browser inside the web app, on whatever device the owner is
-   using (V3). The owner finishes the step; answering resumes the run. No
+   using (V3). The link is an address and not a key: the view is a route
+   behind the web app's `owner_guard` like every other, and it exists only
+   while a sign-in is waiting. The owner finishes the step; answering resumes the run. No
    model is running while the view is open, and no model is shown a frame.
 
 Sign-in with Google or an institution's single sign-on is not a rung. It
@@ -382,13 +402,27 @@ Stated so nobody mistakes it for closed.
   can be too wide. And a console that writes over a websocket is outside
   request interception altogether: step 2 checks each vendor for one, and
   a vendor that needs it has no recipe until that is designed.
-- **With the leak guard on, this tool is mostly unavailable, by design.**
-  `Blind` keeps a sender inside `block_sends_after_private`
-  (`effect::fetches_fixed`), so once a conversation holds private data
-  every `invoice_fetch` is refused: the second vendor after the first
-  invoice, or the first after reading mail. A driven run forces the guard
-  on and opens `private` (`driven::force`), so it cannot call it at all.
-  The guard is off by default, and that refusal is what it is for.
+- **One fetch arms both legs, on a default install.** The tool is
+  `private_data` and its result is `external`, so after the first
+  successful `invoice_fetch` the interlock refuses every unrouted
+  `Egress::Chosen` tool for the rest of that conversation: `http_fetch`, a
+  send that `[outbox] tools` does not name. A routed send still stages,
+  since a routed call skips the interlock. The reconciliation that asked
+  for this has read mail before its first fetch and is armed already, so
+  nothing changes for it; a chat that only wanted an invoice and then a
+  fetch of something else will meet the refusal.
+- **With the leak guard on, the pair cannot be used at all.** `Blind` keeps
+  a sender inside `block_sends_after_private` (`effect::fetches_fixed`),
+  and `invoice_vendors`, the only way to learn a vendor's name, arms
+  `private_data`. So the first `invoice_fetch` is refused. A driven run
+  forces the guard on and opens `private` (`driven::force`), so it cannot
+  call it either. The guard is off by default, and refusing this is what it
+  is for.
+- **An owner's process can use a stored token for what its entry lists.**
+  §3 bounds this by method and path and cannot remove it. Under V7 that
+  becomes true of every key: a provider's entry lists the request that
+  spends money, as the environment variable it replaces allowed, less the
+  ability to carry the key away.
 - **Root, and the vendor service itself.** Whoever owns either owns every
   stored secret's *use* and every live session.
 - **A stored authenticator seed is both factors in one place** (V6).
@@ -415,7 +449,7 @@ Stated so nobody mistakes it for closed.
 |---|---|---|
 | 0 | From the last cycle's list, count the missing receipts each route would have covered. Kept in the chat's folder, not here. | The count exists before step 1's vendor is chosen. |
 | 1 | The vault at rest, `mecha vault add`, the API route, `invoice_fetch` for one API vendor. | A real invoice lands in a chat folder and matches its charge to the cent. A canary token appears in no transcript, log, or session record. The vault's files cannot be read as the owner. |
-| 2 | The browser service, recipes, vault fill, live view, for the password vendors. | From an empty profile, sign-in and fetch succeed unattended on three separate days. A canary password appears in no transcript, log, screenshot, or recall index. A request to a host off the recipe's list is refused, by name and by number. A scripted `POST` the recipe does not name is refused, and the result names it. |
+| 2 | The browser service, recipes, vault fill, live view, for the password vendors. | From an empty profile, sign-in and fetch succeed unattended on three separate days. A canary password appears in no transcript, log, screenshot, or recall index. A request to a host off the recipe's list is refused, by name, by number and by loopback address. A scripted `POST` the recipe does not name is refused, and the result names it. |
 | 3 | The emailed link and code rung. | The same three-day gate for a vendor with no password. The link appears in no transcript. A message from another sender, one that fails DMARC, one with a link off the stated path, or one older than the request, is not used. |
 | 4 | Recipe repair drafted by a quarantined pass over an outline of the page (roles and names, no text), installed by the owner. The reconciliation skill calls `invoice_fetch` before it asks the owner for anything. | One full monthly cycle: the count of receipts the owner had to fetch by hand, against step 0's. |
 
