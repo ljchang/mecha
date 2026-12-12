@@ -573,7 +573,7 @@ batch runs, when nothing yet knows which sources a spec will name:
 
 **How a draft actually arrives (R18, 2026-10-12).** The paragraphs above
 assumed the model writes `hud.json` and `loaders/` with the file tools. A web
-chat starts read-only, where `fs_write` is refused, and the first attempt on
+chat then started read-only, where `fs_write` is refused, and the first attempt on
 2026-10-12 also had no way to learn a source's tables: it spent its whole
 budget searching the web for a table that exists only on this machine. So the
 draft is the tools' input instead, and three read-only tools carry it

@@ -3204,7 +3204,7 @@ first sketch would have widened the jail with nobody asked:
   approver is a `ModeApprover`, whose `escalate_access` is `Blocked`. Not
   keyed on `global_config_only`, which both doors set; the first gate was, and
   the web chat shipped without the tool (2026-10-18). `request_access` is
-  `read_only()`, so a read-only chat (the web's default) still puts the card
+  `read_only()`, so a read-only chat still puts the card
   in front of the owner; a write grant made there writes nothing until the
   mode allows writes. Read-only for the approver only: `call` refuses in
   `Phase::Plan`, as `message_send` does, and it declares `destructive` so a
@@ -7130,7 +7130,29 @@ now makes the move one recorded event:
   mecha home (`work::ensure_outside_mecha_home`) and grants never covering
   it. Held only in the process, every serve restart
   reset every chat to read-only with nothing said (2026-12-11, seven
-  restarts in a day). **Why the registry and
+  restarts in a day). **A chat the owner starts is given a setting when it
+  is made** (`chat::started_mode`): the owner's choice on Settings → Chats,
+  one word in `new-chat.mode` beside the chats' own, and `ask` when they
+  never chose (the owner, 2026-12-12; a chat that began read-only could do
+  nothing until its chip was found). It is written into the chat's own
+  `<id>.mode` at that moment, so absence still means a chat nobody set. It
+  is a file in the mecha home and not a config key, for the reason triggers
+  are: a cloned repo must not bring a wider start into a trusted session.
+  Its one writer is `POST /api/settings/chats`; a choice that cannot be
+  read, or cannot be kept for the new chat, starts that chat read-only. A
+  task's conversation does not take it, and neither does a chat a voice
+  call makes (`SessionInit::by_owner`, set in `ensure_session` alone): nobody on a call sees a card, so
+  its first write is refused at once as it always was. **An unattended turn
+  is narrowed only from a mode the owner set** (`chat::unattended_mode`):
+  the start is written as `ask started`, the chip's tap as `ask`, and a
+  woken turn in a chat still on its start runs read-only, as a chat nobody
+  widened always did. Without the mark, starting in `ask` would have
+  handed every woken turn whatever the owner's `allow` rules cover
+  (`ModeApprover::permit`), with nobody having chosen that (review of
+  #1014). **A typed turn's approval card has no expiry**
+  (`chat::card_limit`): it stands until it is answered or the run is
+  stopped, which drains it as `Blocked`. A spoken turn's cards keep the
+  two-minute limit, with or without `--voice-yes`. **Why the registry and
   not the variable:** the command string can set the variable
   (`MECHA_RUN_POSTURE=interactive mecha tasks set …`), which on #293 was
   allowed and recorded `owner-approved` wherever a run held no marker.

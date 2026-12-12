@@ -1912,6 +1912,9 @@ export const personas = {
   has_password: false,
 };
 
+// The setting a new chat starts in (Settings → Chats).
+export const chatsSettings = { new_chat_mode: 'ask', error: null, default: 'ask' };
+
 // The library lock's settings: the default autolock, no password.
 export const lockSettings = {
   idle_minutes: 15,
