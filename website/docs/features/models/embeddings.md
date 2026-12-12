@@ -52,7 +52,8 @@ downloaded yet it asks before fetching it. `mecha features disable
 image_learning` (or `disable image`, which image learning needs) takes it out
 again. `mecha embedder use <id>` reads the same switch, and
 `mecha embedder use <id> --pictures` loads the picture half with image
-learning off. Text vectors are the same either way, so nothing is re-embedded.
+learning off (switching image learning on and off again later takes it out).
+Text vectors are the same either way, so nothing is re-embedded.
 A switch set by editing `config.toml` by hand moves nothing until one of
 these commands runs.
 

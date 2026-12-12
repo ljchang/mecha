@@ -431,7 +431,9 @@ pub enum Followed {
     /// The record is not what this mecha writes for its model (an older
     /// pin, or edited by hand): left as it is, since rewriting it could
     /// name weights that were never fetched. `mecha embedder use <id>`
-    /// rewrites it whole.
+    /// rewrites it whole. Every setting is compared, so a field added to
+    /// [`render_record`] makes every older record foreign until then: add
+    /// one with a way for the old records to follow.
     Foreign { id: &'static str },
 }
 

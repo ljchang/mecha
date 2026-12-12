@@ -125,8 +125,7 @@ pub async fn execute(args: Args) -> Result<()> {
             reinstall,
         }) => return enable(&ids, no_install, turbo, reinstall, false).await,
         Some(Cmd::Disable { ids }) => {
-            let was = mecha_core::embedder::pictures_wanted(&Config::load_global()?);
-            set(&ids, false)?;
+            let was = set(&ids, false)?;
             follow_pictures(was, false).await;
             println!("{RESTART_NOTE}");
             return Ok(());
@@ -674,8 +673,8 @@ pub(super) async fn enable_unwired(
     if reinstall && !can_install {
         println!("Nothing to reinstall here for {}.", ids.join(" "));
     }
-    set(ids, true)?;
-    follow_pictures(mecha_core::embedder::pictures_wanted(&cfg), !no_install).await;
+    let was = set(ids, true)?;
+    follow_pictures(was, !no_install).await;
     if features.contains(&Feature::Image) {
         image_table()?;
     }
@@ -699,7 +698,7 @@ pub(super) async fn enable_unwired(
 
 /// The embeddings server's picture half, made to agree with image learning
 /// after the switches were written (`embedder::follow_image_learning`): `was`
-/// is `embedder::pictures_wanted` before the write. Every `enable` and
+/// is what [`set`] read before the write. Every `enable` and
 /// `disable` asks, not only one that names `image_learning`, because
 /// `disable image` turns image learning off with it and an `enable` that
 /// installs the embeddings server writes the record this follows.
@@ -709,7 +708,7 @@ pub(super) async fn enable_unwired(
 /// offers the projector's download where it is not in the cache (never under
 /// `--no-install`), and it is always asked, at a terminal: the yes the guided
 /// setup carries was given to a list this download was not on.
-async fn follow_pictures(was: bool, fetch: bool) {
+async fn follow_pictures(was: WantedBefore, fetch: bool) {
     if let Err(e) = follow_pictures_inner(was, fetch).await {
         println!(
             "The embeddings server's picture half was not changed: {e:#}. `mecha embedder use \
@@ -718,9 +717,11 @@ async fn follow_pictures(was: bool, fetch: bool) {
     }
 }
 
-async fn follow_pictures_inner(was: bool, fetch: bool) -> Result<()> {
+async fn follow_pictures_inner(was: WantedBefore, fetch: bool) -> Result<()> {
     use mecha_core::embedder::{self, Followed};
     use std::io::IsTerminal;
+
+    let WantedBefore(was) = was;
 
     let now = embedder::pictures_wanted(&Config::load_global()?);
     // Before the home and the cache are found: most commands end here.
@@ -764,6 +765,10 @@ async fn follow_pictures_inner(was: bool, fetch: bool) -> Result<()> {
             embedder::stop_server(&mut |s| println!("  {s}"));
             let cost = embedder::entry(id)
                 .and_then(|e| e.gpu_mib_pictures.map(|p| (e.gpu_mib, p)))
+                // Equal figures mean the text-only load was never measured
+                // apart (wemm-omni-5b): no comparison is claimed (review of
+                // #1004).
+                .filter(|(text, pictures)| pictures > text)
                 .map(|(text, pictures)| {
                     format!(
                         " ({:.1} GiB loaded, {:.1} without)",
@@ -1414,7 +1419,16 @@ fn image_table() -> Result<()> {
     Ok(())
 }
 
-fn set(ids: &[String], on: bool) -> Result<()> {
+/// Whether the embeddings server's picture half was wanted before a write to
+/// the switches (`embedder::pictures_wanted`). Only [`set`] makes one, from
+/// the config it read before writing, so [`follow_pictures`] cannot be handed
+/// a reading taken after: that would make `disable image_learning` leave the
+/// projector loaded with every test green (review of #1004).
+struct WantedBefore(bool);
+
+/// Write the switches, and hand back what [`follow_pictures`] needs to follow
+/// them.
+fn set(ids: &[String], on: bool) -> Result<WantedBefore> {
     let cfg = Config::load_global()?;
     let path = Config::global_path().context("no mecha home to find config.toml in")?;
     let features: Vec<Feature> = if on {
@@ -1457,7 +1471,7 @@ fn set(ids: &[String], on: bool) -> Result<()> {
             println!("  `{}` needs it, and now reads blocked", dependent.id());
         }
     }
-    Ok(())
+    Ok(WantedBefore(mecha_core::embedder::pictures_wanted(&cfg)))
 }
 
 /// Said once per command, after every switch it wrote: the guided setup
