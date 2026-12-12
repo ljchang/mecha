@@ -29,7 +29,7 @@ use crate::google::gmail::GmailProvider;
 use crate::google::server::markdown_to_html;
 use crate::mcp::{Reply, ReplyFile};
 use crate::microsoft::graph_calendar as mcal;
-use crate::microsoft::graph_mail::{MutationOutcome, OutlookProvider, RestoreOutcome};
+use crate::microsoft::graph_mail::{FilesOf, MutationOutcome, OutlookProvider, RestoreOutcome};
 use crate::text::clean_body;
 use crate::token::{self, TokenManager};
 use crate::types::{Attachment, AttachmentKind, Email, MailError};
@@ -1375,7 +1375,14 @@ fn picture_name(picture: &Attachment, place: usize) -> String {
 /// What a thread's messages carry, as the owner's reader lists it: per
 /// message, oldest first, its attachments under the numbers
 /// `mail_get_thread` gives them and its inside pictures by place.
-fn files_listing(account: &str, emails: &[Email]) -> Value {
+///
+/// Each entry carries the message's `id`, the one [`render_thread`] writes
+/// on its `Message id (for mail_reply)` line. The reader joins a message it
+/// drew to its files by that id and never by place: the page's count of a
+/// thread's messages comes from prose, where a body line can pass for a
+/// header, and a place that drifted by one drew a message's files under
+/// another's name.
+fn files_listing(provider: Provider, account: &str, emails: &[Email]) -> Value {
     let mut number = 0usize;
     let messages: Vec<Value> = emails
         .iter()
@@ -1412,18 +1419,25 @@ fn files_listing(account: &str, emails: &[Email]) -> Value {
                     })
                 })
                 .collect();
-            json!({"attachments": attachments, "pictures": pictures})
+            json!({
+                "id": reply_id(provider, e),
+                "attachments": attachments,
+                "pictures": pictures,
+            })
         })
         .collect();
     json!({"account": account, "messages": messages})
 }
 
 impl MailTools {
-    /// A thread read with every message's files and pictures listed.
+    /// A thread read with the files and pictures of the messages `wanted`
+    /// names listed. Gmail's arrive with the thread read; Outlook lists a
+    /// message's in a call of its own, so only the ones asked about are.
     async fn thread_with_files(
         &self,
         account: Option<&str>,
         thread_id: &str,
+        wanted: FilesOf,
     ) -> Result<(&Account, Vec<Email>), String> {
         let (account, mut emails) = self.locate_thread(account, thread_id).await?;
         if account.provider == Provider::Outlook {
@@ -1431,7 +1445,7 @@ impl MailTools {
                 let mut copy = emails.clone();
                 async move {
                     OutlookProvider::new(t)
-                        .list_files(&mut copy)
+                        .list_files(&mut copy, wanted)
                         .await
                         .map(|()| copy)
                 }
@@ -1450,8 +1464,10 @@ impl MailTools {
         account: Option<&str>,
         thread_id: &str,
     ) -> Result<Value, String> {
-        let (account, emails) = self.thread_with_files(account, thread_id).await?;
-        Ok(files_listing(&account.name, &emails))
+        let (account, emails) = self
+            .thread_with_files(account, thread_id, FilesOf::Thread)
+            .await?;
+        Ok(files_listing(account.provider, &account.name, &emails))
     }
 
     /// One of a thread's files, for the owner's reader (`mecha-mail file`):
@@ -1462,7 +1478,14 @@ impl MailTools {
         thread_id: &str,
         which: FileRef,
     ) -> Result<ReplyFile, String> {
-        let (account, emails) = self.thread_with_files(account, thread_id).await?;
+        // One file is asked for, so only the messages that settle which
+        // one are listed: a picture's own message, or for a number the
+        // messages up to the one that holds it.
+        let wanted = match which {
+            FileRef::Attachment(number) => FilesOf::Attachment(number),
+            FileRef::Picture { message, .. } => FilesOf::Message(message),
+        };
+        let (account, emails) = self.thread_with_files(account, thread_id, wanted).await?;
         let (email, file, name) = match which {
             FileRef::Attachment(number) => {
                 let all = numbered(&emails);
@@ -3767,7 +3790,26 @@ mod tests {
             file("Fwd: PO", "x", AttachmentKind::Message),
             file("Budget.xlsx", "x", AttachmentKind::Link),
         ];
-        let listing = files_listing("campus", &[first, plain, third]);
+        let mut emails = [first, plain, third];
+        for (e, id) in emails.iter_mut().zip(["m-first", "m-plain", "m-third"]) {
+            e.provider_id = id.into();
+        }
+        let listing = files_listing(Provider::Outlook, "campus", &emails);
+        // Each entry carries the id the thread's text prints for its
+        // message, in the same order: the page joins the two by it.
+        let text = render_thread(Provider::Outlook, "campus", &emails);
+        let printed: Vec<&str> = text
+            .lines()
+            .filter_map(|l| l.strip_prefix("Message id (for mail_reply): "))
+            .collect();
+        let listed: Vec<&str> = listing["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(listed, ["m-first", "m-plain", "m-third"]);
+        assert_eq!(listed, printed);
         assert_eq!(listing["account"], "campus");
         let messages = listing["messages"].as_array().unwrap();
         assert_eq!(messages.len(), 3, "one entry a message, files or none");

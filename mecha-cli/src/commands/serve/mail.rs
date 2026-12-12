@@ -389,21 +389,104 @@ pub async fn read(State(state): St, Query(q): Query<ReadQuery>) -> Response {
     }
 }
 
+/// Why the mail program gave the reader nothing. Each is one short line the
+/// page shows as it stands, so it says what is wrong and, where a command
+/// fixes it, the command.
+#[derive(Debug, PartialEq, Eq)]
+enum MailProgramError {
+    /// Not there, or older than the command asked of it: nothing the
+    /// mailbox said, and asking again changes nothing until it is installed.
+    Install(String),
+    /// The program ran and failed, or did not answer.
+    Failed(String),
+}
+
+impl MailProgramError {
+    fn into_response(self) -> Response {
+        match self {
+            Self::Install(why) => (StatusCode::SERVICE_UNAVAILABLE, format!("{why}\n")),
+            Self::Failed(why) => (StatusCode::BAD_GATEWAY, format!("{why}\n")),
+        }
+        .into_response()
+    }
+}
+
+const INSTALL_MAIL: &str = "cargo install --path mecha-mail";
+
+/// Where `mecha-mail` is: beside this program, by the rule `mecha mail
+/// rule` spawns it under (`mail_rules::child_path`), and never by
+/// its bare name. A service manager starts `mecha serve` by its full path
+/// and with its own `PATH`, so a bare name can be missing there while
+/// every other mail route works; that cost a day once, one program over
+/// (the graph's, 2026-09-05).
+///
+/// `executable` is `std::env::current_exe()`, not `exe::self_exe()`: on
+/// Linux that one is `/proc/self/exe`, whose directory is `/proc/self`.
+fn mail_program_path(executable: &std::path::Path) -> Result<std::path::PathBuf, MailProgramError> {
+    use mecha_core::mail_rules;
+    match mail_rules::child_path(executable) {
+        Ok(path) if mail_rules::is_executable_file(&path) => Ok(path),
+        _ => Err(MailProgramError::Install(format!(
+            "The mail program `mecha-mail` is not installed beside `mecha`; install it with `{INSTALL_MAIL}`."
+        ))),
+    }
+}
+
+/// What a failed `mecha-mail <verb>` says to the page. An installed program
+/// from before the verb existed fails in clap, whose last line is a pointer
+/// to `--help`; that is named for what it is. Anything else is the
+/// program's own last line, which is its error.
+fn mail_program_failure(verb: &str, stderr: &str) -> MailProgramError {
+    if stderr.contains("unrecognized subcommand") {
+        return MailProgramError::Install(format!(
+            "The installed `mecha-mail` is older than this server and has no `{verb}` command; update it with `{INSTALL_MAIL}`."
+        ));
+    }
+    let last = stderr.lines().rev().find(|l| !l.trim().is_empty());
+    MailProgramError::Failed(
+        last.unwrap_or("`mecha-mail` failed and said nothing")
+            .trim()
+            .to_string(),
+    )
+}
+
 /// `mecha-mail <args>`, its standard output as bytes. The reader's two
 /// routes below are the owner looking at their own mailbox, so they ask the
 /// mail program itself and no agent, tool or model is in the path.
-async fn mail_program(args: &[&str]) -> anyhow::Result<Vec<u8>> {
-    let mut cmd = tokio::process::Command::new("mecha-mail");
-    cmd.args(args).stdin(std::process::Stdio::null());
+async fn mail_program(args: &[&str]) -> Result<Vec<u8>, MailProgramError> {
+    let executable = std::env::current_exe().map_err(|e| {
+        MailProgramError::Failed(format!("this server could not find its own program: {e}"))
+    })?;
+    mail_program_at(&mail_program_path(&executable)?, args).await
+}
+
+async fn mail_program_at(
+    program: &std::path::Path,
+    args: &[&str],
+) -> Result<Vec<u8>, MailProgramError> {
+    let mut cmd = tokio::process::Command::new(program);
+    cmd.args(args)
+        .stdin(std::process::Stdio::null())
+        // A request that gave up must not leave its child reading a mailbox.
+        .kill_on_drop(true);
     if let Some(dir) = super::child_cwd() {
         cmd.current_dir(dir);
     }
     let output = tokio::time::timeout(std::time::Duration::from_secs(90), cmd.output())
         .await
-        .map_err(|_| anyhow::anyhow!("the mailbox did not answer in time"))??;
+        .map_err(|_| MailProgramError::Failed("the mailbox did not answer in time".into()))?
+        .map_err(|e| match e.kind() {
+            // Gone between the check and the spawn.
+            std::io::ErrorKind::NotFound => MailProgramError::Install(format!(
+                "The mail program `mecha-mail` is not installed beside `mecha`; install it with `{INSTALL_MAIL}`."
+            )),
+            _ => MailProgramError::Failed(format!("`mecha-mail` could not be started: {e}")),
+        })?;
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        anyhow::bail!("{}", stderr.lines().last().unwrap_or("failed"));
+        return Err(mail_program_failure(
+            args.first().copied().unwrap_or_default(),
+            &String::from_utf8_lossy(&output.stderr),
+        ));
     }
     Ok(output.stdout)
 }
@@ -422,7 +505,7 @@ pub async fn files(Query(q): Query<ReadQuery>) -> Response {
             format!("unreadable listing: {e}\n"),
         )
             .into_response(),
-        Err(e) => (StatusCode::BAD_GATEWAY, format!("{e:#}\n")).into_response(),
+        Err(e) => e.into_response(),
     }
 }
 
@@ -498,7 +581,7 @@ pub async fn file(Query(q): Query<FileQuery>) -> Response {
     args.extend(["--", q.thread.as_str()]);
     let out = match mail_program(&args).await {
         Ok(out) => out,
-        Err(e) => return (StatusCode::BAD_GATEWAY, format!("{e:#}\n")).into_response(),
+        Err(e) => return e.into_response(),
     };
     let Some((name, mime_type, bytes)) = split_file(&out) else {
         return (StatusCode::BAD_GATEWAY, "unreadable file\n").into_response();
@@ -928,6 +1011,114 @@ pub(super) async fn self_text(state: &super::WebState, args: &[&str]) -> anyhow:
 #[cfg(test)]
 mod tests {
     use axum::http::StatusCode;
+
+    /// The mail program is found beside this one and nowhere else: a bare
+    /// name resolves on the service manager's `PATH`, where it can be
+    /// missing while the rest of the Mail tab works.
+    #[test]
+    fn the_mail_program_is_the_one_beside_this_one_or_a_sentence_saying_so() {
+        use super::{mail_program_path, MailProgramError};
+        use std::os::unix::fs::PermissionsExt;
+        let home = crate::testenv::HomeGuard::new("serve-mail-beside");
+        let dir = home.dir.join("bin");
+        std::fs::create_dir_all(&dir).unwrap();
+        let me = dir.join("mecha");
+        std::fs::write(&me, "").unwrap();
+        let said = |r: Result<std::path::PathBuf, MailProgramError>| match r {
+            Err(MailProgramError::Install(why)) => why,
+            other => panic!("{other:?}"),
+        };
+        // Missing: what is wrong, and the one command that fixes it.
+        let why = said(mail_program_path(&me));
+        assert!(why.contains("not installed beside `mecha`"), "{why}");
+        assert!(why.contains("`cargo install --path mecha-mail`"), "{why}");
+        assert!(why.len() < 200 && !why.contains('\n'), "{why}");
+        // There but not a program.
+        let mail = dir.join("mecha-mail");
+        std::fs::write(&mail, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&mail, std::fs::Permissions::from_mode(0o644)).unwrap();
+        said(mail_program_path(&me));
+        std::fs::set_permissions(&mail, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            mail_program_path(&me).unwrap(),
+            dir.canonicalize().unwrap().join("mecha-mail")
+        );
+        // `/proc/self/exe` is not an input: its directory holds no programs.
+        said(mail_program_path(std::path::Path::new("/proc/self/exe")));
+    }
+
+    /// An installed `mecha-mail` from before `files` existed fails in clap.
+    /// The page is told that, and the command, not clap's pointer to
+    /// `--help`; a failure the mailbox caused keeps its own last line.
+    #[test]
+    fn an_older_mail_program_is_named_and_a_real_failure_keeps_its_line() {
+        use super::{mail_program_failure, MailProgramError};
+        let clap = "error: unrecognized subcommand 'files'\n\nUsage: mecha-mail [COMMAND]\n\nFor more information, try '--help'.\n";
+        let MailProgramError::Install(why) = mail_program_failure("files", clap) else {
+            panic!("an old program is an install to make");
+        };
+        assert!(why.contains("older than this server"), "{why}");
+        assert!(why.contains("no `files` command"), "{why}");
+        assert!(why.contains("`cargo install --path mecha-mail`"), "{why}");
+        assert!(why.len() < 200 && !why.contains('\n'), "{why}");
+        assert_eq!(
+            mail_program_failure(
+                "file",
+                "warning: x\nError: the thread has no attachment 9\n\n"
+            ),
+            MailProgramError::Failed("Error: the thread has no attachment 9".into())
+        );
+        assert_eq!(
+            mail_program_failure("file", ""),
+            MailProgramError::Failed("`mecha-mail` failed and said nothing".into())
+        );
+    }
+
+    /// The same two through a real spawn: a stand-in program that answers
+    /// as clap does, and one that is not there.
+    #[tokio::test]
+    async fn a_spawned_mail_program_that_is_old_or_gone_answers_503_with_the_fix() {
+        use super::{mail_program_at, MailProgramError};
+        use std::os::unix::fs::PermissionsExt;
+        // A home of its own: the child's working directory is made under it.
+        let home = crate::testenv::HomeGuard::new("serve-mail-spawn");
+        let dir = home.dir.join("bin");
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = dir.join("mecha-mail");
+        std::fs::write(
+            &old,
+            "#!/bin/sh\necho \"error: unrecognized subcommand '$1'\" >&2\necho >&2\necho \"For more information, try '--help'.\" >&2\nexit 2\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let failed = mail_program_at(&old, &["files", "--", "t"])
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&failed, MailProgramError::Install(why) if why.contains("no `files` command")),
+            "{failed:?}"
+        );
+        assert_eq!(
+            failed.into_response().status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+
+        let gone = mail_program_at(&dir.join("absent"), &["files"])
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&gone, MailProgramError::Install(why) if why.contains("not installed")),
+            "{gone:?}"
+        );
+
+        let works = dir.join("works");
+        std::fs::write(&works, "#!/bin/sh\nprintf '{\"ok\":true}'\n").unwrap();
+        std::fs::set_permissions(&works, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            mail_program_at(&works, &["files"]).await.unwrap(),
+            b"{\"ok\":true}"
+        );
+    }
 
     #[test]
     fn a_mail_file_is_a_picture_by_its_kind_and_inert_otherwise() {

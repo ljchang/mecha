@@ -802,7 +802,7 @@
                   <div class="msgmeta">{m.meta}</div>
                   {#if m.subject && m.subject !== cur.subject}<div class="msgsubj">{m.subject}</div>{/if}
                   <MailBody text={m.body} />
-                  <MailFiles account={cur.account} thread={cur.thread_id} index={mi} />
+                  <MailFiles account={cur.account} thread={cur.thread_id} id={m.id} first={mi === 0} />
                 </article>
               {/each}
             {:else}

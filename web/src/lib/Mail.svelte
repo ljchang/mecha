@@ -491,7 +491,7 @@
                  mailto only, redirectors unwrapped so the link shows and goes
                  where it really leads, no image ever fetched. -->
             <div class="quoted"><span class="gutter"></span><div class="mailbody"><MailBody text={msg.body} /></div></div>
-            <MailFiles account={cur.account} thread={cur.thread_id} index={mi} />
+            <MailFiles account={cur.account} thread={cur.thread_id} id={msg.id} first={mi === 0} />
           </div>
         {/each}
       {:else}

@@ -16,7 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and each attachment opens in the page's viewer or downloads. New
   `mecha-mail files` and `mecha-mail file` commands and
   `GET /api/mail/files` / `GET /api/mail/file` routes behind them; no model
-  or tool is involved.
+  or tool is involved. Thumbnails load two at a time, and a `mecha-mail`
+  that is missing or older than the server is named on the page with the
+  command that installs it.
 - **A file can be looked at in the page.** A file a chat saved (**View** on
   its row) and a file a draft in the Outbox will send (its name) open in a
   viewer: pictures, text and CSV, and PDFs as their pages. The app paints a

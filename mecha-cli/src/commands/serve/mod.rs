@@ -3036,6 +3036,9 @@ mod tests {
             "/api/mail",
             "/api/mail/read?thread=t&account=a",
             "/api/mail/calendars",
+            "/api/mail/files?thread=t&account=a",
+            "/api/mail/file?thread=t&account=a&number=1",
+            "/api/mail/file?thread=t&account=a&message=0&picture=0",
         ] {
             let response = test_router()
                 .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())

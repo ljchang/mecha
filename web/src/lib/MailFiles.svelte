@@ -2,12 +2,19 @@
   // One message's pictures and attachments, under its body. The pictures
   // come from the owner's own mailbox through this server (`mail-files.js`),
   // so they are shown without asking; a file opens in the page's viewer.
+  //
+  // A picture's `<img>` is given its address only when its turn comes
+  // (`pictureTurn`: two at a time across the page). The viewer opens the
+  // same address, so the browser shows the bytes it already holds.
+  import { onDestroy, untrack } from 'svelte';
   import { apiFetch as fetch } from './api.js';
   import FileViewer from './FileViewer.svelte';
-  import { threadFiles, messageFiles } from './mail-files.js';
+  import { threadFiles, messageFiles, pictureTurn } from './mail-files.js';
   import { sizeLabel } from './outbox-view.js';
 
-  let { account, thread, index } = $props();
+  // `id` is the message's own (`parseThread`); `first` marks the thread's
+  // first message, which is where a failed listing is said once.
+  let { account, thread, id, first = false } = $props();
 
   let listing = $state(null);
   let failed = $state('');
@@ -30,20 +37,55 @@
     );
   });
 
-  const mine = $derived(messageFiles(listing, index, account, thread));
+  const mine = $derived(messageFiles(listing, id, account, thread));
+
+  // A picture's address, once its turn to load has come.
+  let turned = $state({});
+  const turns = new Map();
+  const endTurn = (url) => turns.get(url)?.();
+
+  $effect(() => {
+    const urls = mine.pictures.map((p) => p.url);
+    untrack(() => {
+      for (const [url, end] of turns) {
+        if (urls.includes(url)) continue;
+        end();
+        turns.delete(url);
+      }
+      for (const url of urls) {
+        if (!turns.has(url)) turns.set(url, pictureTurn(() => (turned = { ...turned, [url]: true })));
+      }
+    });
+  });
+  onDestroy(() => {
+    for (const end of turns.values()) end();
+  });
+
+  // The server's sentence ends itself; the page's own reason does not.
+  const why = $derived(failed.replace(/\.$/, ''));
 </script>
 
-{#if failed && index === 0}
-  <p class="filesnote">This thread's attachments could not be listed: {failed}.</p>
+{#if failed && first}
+  <p class="filesnote">This thread's attachments could not be listed: {why}.</p>
 {/if}
 {#if mine.pictures.length}
   <div class="pictures">
     {#each mine.pictures as p (p.url)}
       {#if broken[p.url]}
         <span class="lost">{p.name} did not load</span>
+      {:else if !turned[p.url]}
+        <span class="lost">{p.name}…</span>
       {:else}
         <button class="thumb" type="button" aria-label={`Open ${p.name}`} onclick={() => (viewing = { url: p.url, name: p.name, view: 'image' })}>
-          <img src={p.url} alt={p.name} loading="lazy" onerror={() => (broken = { ...broken, [p.url]: true })} />
+          <img
+            src={p.url}
+            alt={p.name}
+            onload={() => endTurn(p.url)}
+            onerror={() => {
+              endTurn(p.url);
+              broken = { ...broken, [p.url]: true };
+            }}
+          />
         </button>
       {/if}
     {/each}
