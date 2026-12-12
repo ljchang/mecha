@@ -1355,10 +1355,12 @@ loop is what stops a picture loop (`IMAGE-DESIGN.md` §5.5).
     picture took its seed** (`imagegen::Again`). At a seed of its own: the
     render with the fewest people, the first on a tie. A restage at its
     scene's seed (`picture::Seed::Base`, since 2026-12-12): drawn again
-    like any other, and the first render is kept unless a later one counts
-    right. That seed is what keeps the room, so a render still over would
-    move the room and fix nothing; one that counts right becomes the
-    record's seed, and the next restage starts from it. A caller's seed is
+    like any other, and the first render is kept unless a later one is not
+    over. That seed is what keeps the room, so a render still over would
+    move the room and fix nothing; one that is not over becomes the
+    record's seed, and the next restage starts from it. (A restage whose
+    scene's seed drew a portrait in the frame is drawn past it, and is then
+    a picture at a seed of its own.) A caller's seed is
     the caller's: counted, said, never drawn again.
   - **The scene's seed carries an extra person as it carries the room.**
     Of the one-person restages on record that share a seed with an earlier

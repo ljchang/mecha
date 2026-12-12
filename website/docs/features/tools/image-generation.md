@@ -150,7 +150,7 @@ It also picks a size: `square` (1024×1024), `landscape` (1344×768) or
   picture that continues an earlier one is first drawn at that one's seed,
   which keeps its room the same. When that render shows a person too many
   it is drawn again at other seeds as well, and the first is kept unless a
-  later one shows the right number: the room can look different in a
+  later one no longer shows too many: the room can look different in a
   picture fixed this way, and the result says so. `[image] people_check = false` turns
   the count off.
 

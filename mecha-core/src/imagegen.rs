@@ -2026,8 +2026,9 @@ enum Again {
     /// after a picture counted over at the same seed were over themselves,
     /// against 16 of 126 after one counted right, 2026-12-12), so it is
     /// drawn again at fresh seeds; the first render is kept unless a later
-    /// one counts right, so the room moves only for a picture that shows
-    /// the scene's people.
+    /// one counts right (not over: too few means nothing, as two people
+    /// touching come back as one), so the room moves only for a picture
+    /// that is no longer over.
     IfRight,
     /// A caller's seed is the caller's: counted and said, never drawn
     /// again.
@@ -2035,10 +2036,15 @@ enum Again {
 }
 
 impl Again {
-    fn of(seed: crate::picture::Seed) -> Self {
+    /// From the seed the plan asked for and the one the first render was
+    /// `drawn_at`. They differ where the asked one drew a portrait in the
+    /// frame and was drawn past: a restage then holds no room at its first
+    /// render either, and is a picture at a seed of its own.
+    fn of(seed: crate::picture::Seed, drawn_at: u64) -> Self {
         match seed {
             crate::picture::Seed::Fresh => Again::Closest,
-            crate::picture::Seed::Base(_) => Again::IfRight,
+            crate::picture::Seed::Base(s) if s == drawn_at => Again::IfRight,
+            crate::picture::Seed::Base(_) => Again::Closest,
             crate::picture::Seed::Given(_) => Again::Never,
         }
     }
@@ -2210,8 +2216,8 @@ impl PeopleCheck {
             // The first render is the one kept: no later one counted right.
             Again::IfRight if renders > 1 => format!(
                 "The picture seems to show {} where the scene has {}. It was drawn again at \
-                 other seeds ({renders} renders in all) and none counted right, so the first \
-                 is kept, at the seed that drew the scene before.",
+                 other seeds ({renders} renders in all) and none that was counted showed \
+                 fewer, so the first is kept, at the seed that drew the scene before.",
                 people(kept),
                 self.expected
             ),
@@ -7478,7 +7484,7 @@ impl Tool for ImageGenerate {
                 && !plan.people.is_empty()
                 && plan.offstage.is_empty()
                 && plan.seen_from.is_none())
-            .then(|| (plan.people.len(), Again::of(plan.seed)));
+            .then(|| (plan.people.len(), Again::of(plan.seed, req.seed)));
             let mut people_check: Option<PeopleCheck> = None;
             // A crowd in the words is left uncounted, and said so in the
             // manifest: unrecorded, it could not be told from a picture
@@ -13078,9 +13084,12 @@ mod tests {
         assert_eq!(Again::IfRight.keeps(&[], 1), 0);
         assert_eq!(Again::Closest.keeps(&[], 1), 0);
         use crate::picture::Seed;
-        assert_eq!(Again::of(Seed::Fresh), Again::Closest);
-        assert_eq!(Again::of(Seed::Base(7)), Again::IfRight);
-        assert_eq!(Again::of(Seed::Given(7)), Again::Never);
+        assert_eq!(Again::of(Seed::Fresh, 9), Again::Closest);
+        assert_eq!(Again::of(Seed::Base(7), 7), Again::IfRight);
+        // Drawn past the scene's seed (it drew a portrait in the frame):
+        // no room is held, so it is a picture at a seed of its own.
+        assert_eq!(Again::of(Seed::Base(7), 9), Again::Closest);
+        assert_eq!(Again::of(Seed::Given(7), 7), Again::Never);
     }
 
     /// A finished job that wrote `n` pictures.
@@ -13341,9 +13350,8 @@ mod tests {
         let (seed, out, seen, dir, cx) = restage_counted(&[2, 2, 2]).await;
         assert_eq!(prompts(&seen).len(), 6, "three renders, each counted");
         assert!(
-            out.content.contains(
-                "none counted right, so the first is kept, at the seed that drew the scene before"
-            ),
+            out.content
+                .contains("so the first is kept, at the seed that drew the scene before"),
             "{}",
             out.content
         );

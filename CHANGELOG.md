@@ -46,8 +46,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rides that seed (of one-person pictures of this kind on record, 15 of the
   25 that followed one counted over were over themselves, against 16 of the
   126 that followed one counted right). It is now drawn again at up to two
-  other seeds; the first render is kept unless a later one shows the right
-  number, so the room changes only for a picture that fixes the count, and
+  other seeds; the first render is kept unless a later one no longer
+  shows too many, so the room changes only for a picture that fixes that, and
   the result says when it did. The manifest's `people_check` gains `layout`:
   how like the earlier picture each render's layout is.
 
