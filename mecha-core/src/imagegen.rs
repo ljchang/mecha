@@ -30,8 +30,9 @@
 //! conversation, most of them on pictures nobody asked the model to check.
 //! The seed comes back too, for the record: the model never sends one in a
 //! chat. The harness reuses a picture's seed where it helps (a restage on a
-//! words setting keeps its room), every edit samples fresh (#306), and a
-//! redraw takes a seed the picture was not drawn at.
+//! words setting keeps its room, unless that render shows a person too many
+//! and one at another seed does not), every edit samples fresh (#306), and
+//! a redraw takes a seed the picture was not drawn at.
 //!
 //! **Each picture's scene is recorded** outside the jail
 //! ([`crate::scene::SceneSlot`]), keyed by the picture's bytes, so a change
@@ -2013,9 +2014,64 @@ impl ComfyUi {
 /// people than its scene has: three renders at worst.
 const PEOPLE_REDRAWS: usize = 2;
 
+/// Whether a picture counted over its scene's people is drawn again, and
+/// which render is then kept: decided by how the picture took its seed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Again {
+    /// At a seed of its own: drawn again, and the render with the fewest
+    /// people over is kept.
+    Closest,
+    /// A restage at its scene's seed, which is what keeps its room. An
+    /// extra person rides that seed too (15 of 25 one-person restages
+    /// after a picture counted over at the same seed were over themselves,
+    /// against 16 of 126 after one counted right, 2026-12-12), so it is
+    /// drawn again at fresh seeds; the first render is kept unless a later
+    /// one counts right (not over: too few means nothing, as two people
+    /// touching come back as one), so the room moves only for a picture
+    /// that is no longer over.
+    IfRight,
+    /// A caller's seed is the caller's: counted and said, never drawn
+    /// again.
+    Never,
+}
+
+impl Again {
+    /// From the seed the plan asked for and the one the first render was
+    /// `drawn_at`. They differ where the asked one drew a portrait in the
+    /// frame and was drawn past: a restage then holds no room at its first
+    /// render either, and is a picture at a seed of its own.
+    fn of(seed: crate::picture::Seed, drawn_at: u64) -> Self {
+        match seed {
+            crate::picture::Seed::Fresh => Again::Closest,
+            crate::picture::Seed::Base(s) if s == drawn_at => Again::IfRight,
+            crate::picture::Seed::Base(_) => Again::Closest,
+            crate::picture::Seed::Given(_) => Again::Never,
+        }
+    }
+
+    /// Which render is kept, by its place in `seen` (the counts, in the
+    /// order drawn). A render never counted is kept only when it is the
+    /// first.
+    fn keeps(self, seen: &[usize], expected: usize) -> usize {
+        match self {
+            // The first, at the scene's seed, unless a later render counted
+            // right: one with fewer over that is still over would move the
+            // room and fix nothing.
+            Again::IfRight => seen.iter().position(|n| *n <= expected).unwrap_or(0),
+            // The fewest people, the first on a tie.
+            Again::Closest | Again::Never => seen
+                .iter()
+                .enumerate()
+                .min_by_key(|(i, n)| (**n, *i))
+                .map(|(i, _)| i)
+                .unwrap_or(0),
+        }
+    }
+}
+
 /// What counting the people in a new picture found
 /// (`ARCHITECTURE.md` §Image generation, "counted after it is drawn").
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 struct PeopleCheck {
     /// How many people the scene has.
     expected: usize,
@@ -2023,14 +2079,19 @@ struct PeopleCheck {
     seen: Vec<usize>,
     /// Which render was kept, by its place in `seen`.
     kept: usize,
-    /// Whether a picture over the count could be drawn again: only one at a
-    /// seed of its own. A restage's seed is what keeps its room, and a
-    /// caller's seed is the caller's.
-    may_redraw: bool,
+    /// Whether a picture over the count could be drawn again, and which
+    /// render that keeps.
+    again: Again,
     /// Why counting stopped before an answer, when it did.
     stopped: Option<String>,
     /// How many renders were drawn, counted or not.
     renders: usize,
+    /// How like the picture it was restaged from each render's layout is
+    /// ([`layout_similarity`]), in the order drawn: read only for a restage
+    /// drawn more than once, where the first is at the scene's seed and
+    /// the rest are not. What the record is read for: how far a fresh
+    /// seed moves the room.
+    layout: Option<Vec<Option<f64>>>,
 }
 
 /// Why a count far over the cast stopped: recorded, never said.
@@ -2103,6 +2164,11 @@ impl PeopleCheck {
             "seen": self.seen,
             "kept": self.kept,
             "stopped": self.stopped,
+            "layout": self.layout.as_ref().map(|all| {
+                all.iter()
+                    .map(|r| r.map(|r| (r * 1000.0).round() / 1000.0))
+                    .collect::<Vec<_>>()
+            }),
         })
     }
 
@@ -2124,32 +2190,48 @@ impl PeopleCheck {
         let renders = self.renders.max(self.seen.len());
         if kept <= self.expected {
             return (renders > 1).then(|| {
+                // A restage's first render is at the seed that drew its
+                // room, and the one kept is not: the room is drawn anew.
+                let room = if self.again == Again::IfRight {
+                    " It is at a seed of its own, not the one that drew the scene before, so \
+                     the place may look different from the picture it was restaged from."
+                } else {
+                    ""
+                };
                 format!(
                     "A first render seemed to show {} where the scene has {}, so the picture \
-                     was drawn again ({renders} renders in all).",
+                     was drawn again ({renders} renders in all).{room}",
                     people(first),
                     self.expected
                 )
             });
         }
-        Some(if !self.may_redraw {
-            format!(
+        Some(match self.again {
+            Again::Never => format!(
                 "The picture seems to show {} where the scene has {}. It was drawn at a seed \
                  it was asked to keep, so it was not drawn again.",
                 people(kept),
                 self.expected
-            )
-        } else {
-            let after = if renders > 1 {
-                format!(", after {renders} renders; it is the closest of those counted")
-            } else {
-                String::new()
-            };
-            format!(
-                "The picture seems to show {} where the scene has {}{after}.",
+            ),
+            // The first render is the one kept: no later one counted right.
+            Again::IfRight if renders > 1 => format!(
+                "The picture seems to show {} where the scene has {}. It was drawn again at \
+                 other seeds ({renders} renders in all) and none that was counted showed \
+                 fewer, so the first is kept, at the seed that drew the scene before.",
                 people(kept),
                 self.expected
-            )
+            ),
+            Again::Closest if renders > 1 => format!(
+                "The picture seems to show {} where the scene has {}, after {renders} \
+                 renders; it is the closest of those counted.",
+                people(kept),
+                self.expected
+            ),
+            Again::Closest | Again::IfRight => format!(
+                "The picture seems to show {} where the scene has {}.",
+                people(kept),
+                self.expected
+            ),
         })
     }
 }
@@ -4034,10 +4116,14 @@ impl ImageGenerate {
 
     /// A new picture counted after it is drawn, and drawn again at a fresh
     /// seed while it shows more people than `expected`, at most
-    /// [`PEOPLE_REDRAWS`] times; the render with the fewest over is kept,
-    /// the first on a tie, and `req.seed` is left as that one's. A count
-    /// that cannot be made keeps the picture in hand and says why in the
-    /// record. Every render and count's uncleared temp copies go to `left`.
+    /// [`PEOPLE_REDRAWS`] times, where `again` lets it be. Which render is
+    /// kept is `again`'s too ([`Again`]): the one with the fewest over, the
+    /// first on a tie; or, for a restage, the first unless a later one
+    /// counts right. `req.seed` is left as the kept one's. A count that
+    /// cannot be made keeps the picture in hand and says why in the
+    /// record. `from` is the picture a restage builds on, read for the
+    /// record's `layout`. Every render and count's uncleared temp copies go
+    /// to `left`.
     #[allow(clippy::too_many_arguments)]
     async fn counted(
         &self,
@@ -4045,7 +4131,8 @@ impl ImageGenerate {
         req: &mut Request,
         first: Vec<u8>,
         expected: usize,
-        may_redraw: bool,
+        again: Again,
+        from: Option<&[u8]>,
         timeout: Duration,
         left: &mut Vec<String>,
     ) -> (std::result::Result<Vec<u8>, Failure>, PeopleCheck) {
@@ -4053,9 +4140,10 @@ impl ImageGenerate {
             expected,
             seen: Vec::new(),
             kept: 0,
-            may_redraw,
+            again,
             stopped: None,
             renders: 1,
+            layout: None,
         };
         let mut renders = vec![(first, req.seed)];
         // One budget for every count of this job, apart from the earlier
@@ -4106,7 +4194,7 @@ impl ImageGenerate {
                 check.stopped = Some(FAR_OVER.into());
                 break;
             }
-            if !over || !may_redraw || renders.len() > PEOPLE_REDRAWS {
+            if !over || again == Again::Never || renders.len() > PEOPLE_REDRAWS {
                 break;
             }
             if budget.is_zero() {
@@ -4140,17 +4228,23 @@ impl ImageGenerate {
                 }
             }
         }
-        // The fewest people among the renders that were counted; a render
-        // never counted (the count failed on it) is kept only when it is
-        // the only one.
-        check.kept = check
-            .seen
-            .iter()
-            .enumerate()
-            .min_by_key(|(i, n)| (**n, *i))
-            .map(|(i, _)| i)
-            .unwrap_or(0);
+        check.kept = again.keeps(&check.seen, expected);
         check.renders = renders.len();
+        // How far each render's layout is from the picture restaged from:
+        // the first is at the scene's seed and the rest are not, so the
+        // record holds what a fresh seed cost the room.
+        if let (Again::IfRight, Some(from), true) = (again, from, renders.len() > 1) {
+            let from = from.to_vec();
+            let drawn: Vec<Vec<u8>> = renders.iter().map(|(b, _)| b.clone()).collect();
+            check.layout = tokio::task::spawn_blocking(move || {
+                drawn
+                    .iter()
+                    .map(|b| layout_similarity(&from, b))
+                    .collect::<Vec<_>>()
+            })
+            .await
+            .ok();
+        }
         let (bytes, seed) = renders.swap_remove(check.kept);
         req.seed = seed;
         (Ok(bytes), check)
@@ -7390,7 +7484,7 @@ impl Tool for ImageGenerate {
                 && !plan.people.is_empty()
                 && plan.offstage.is_empty()
                 && plan.seen_from.is_none())
-            .then(|| (plan.people.len(), plan.seed == crate::picture::Seed::Fresh));
+            .then(|| (plan.people.len(), Again::of(plan.seed, req.seed)));
             let mut people_check: Option<PeopleCheck> = None;
             // A crowd in the words is left uncounted, and said so in the
             // manifest: unrecorded, it could not be told from a picture
@@ -7400,25 +7494,27 @@ impl Tool for ImageGenerate {
             // share the manifests are read for.
             let counts = match counts {
                 Some(_) if !me.backend.segments().await => None,
-                Some((expected, may_redraw)) if more_than_listed(&plan.next) => {
+                Some((expected, again)) if more_than_listed(&plan.next) => {
                     people_check = Some(PeopleCheck {
                         expected,
                         seen: Vec::new(),
                         kept: 0,
-                        may_redraw,
+                        again,
                         stopped: Some(MORE_SAID.into()),
                         renders: 1,
+                        layout: None,
                     });
                     None
                 }
                 counts => counts,
             };
             let (image, left) = match (image, counts) {
-                (Ok(first), Some((expected, may_redraw))) => {
+                (Ok(first), Some((expected, again))) => {
                     let mut kept: Vec<String> = left.into_iter().collect();
+                    let from = picture.as_ref().map(|r| r.bytes.as_slice());
                     let (image, check) = me
                         .counted(
-                            ctx, &mut req, first, expected, may_redraw, timeout, &mut kept,
+                            ctx, &mut req, first, expected, again, from, timeout, &mut kept,
                         )
                         .await;
                     people_check = Some(check);
@@ -12913,41 +13009,87 @@ mod tests {
     /// right, the redraw when one fixed it, and plainly when none did.
     #[test]
     fn a_people_check_says_only_what_went_wrong() {
-        let check = |seen: &[usize], kept, may_redraw| PeopleCheck {
+        let check = |seen: &[usize], kept, again| PeopleCheck {
             expected: 1,
             seen: seen.to_vec(),
             kept,
-            may_redraw,
+            again,
             stopped: None,
             renders: seen.len().max(1),
+            layout: None,
         };
-        assert_eq!(check(&[1], 0, true).said(), None);
+        let own = Again::Closest;
+        assert_eq!(check(&[1], 0, own).said(), None);
         // Two drawn, one counted: the renders are said, not the counts.
-        let mut cut = check(&[2], 0, true);
+        let mut cut = check(&[2], 0, own);
         cut.renders = 2;
         let cut = cut.said().unwrap();
         assert!(cut.contains("after 2 renders"), "{cut}");
-        let one = check(&[2], 0, true).said().unwrap();
+        let one = check(&[2], 0, own).said().unwrap();
         assert!(!one.contains("renders"), "{one}");
-        assert_eq!(check(&[], 0, true).said(), None, "never counted");
-        let fixed = check(&[2, 1], 1, true).said().unwrap();
+        assert_eq!(check(&[], 0, own).said(), None, "never counted");
+        let fixed = check(&[2, 1], 1, own).said().unwrap();
         assert!(
             fixed.contains("seemed to show 2 people where the scene has 1"),
             "{fixed}"
         );
         assert!(fixed.contains("2 renders in all"), "{fixed}");
-        let still = check(&[3, 2, 2], 1, true).said().unwrap();
+        assert!(!fixed.contains("restaged from"), "{fixed}");
+        let still = check(&[3, 2, 2], 1, own).said().unwrap();
         assert!(
             still.contains("seems to show 2 people where the scene has 1"),
             "{still}"
         );
         assert!(still.contains("after 3 renders"), "{still}");
-        let pinned = check(&[2], 0, false).said().unwrap();
+        let pinned = check(&[2], 0, Again::Never).said().unwrap();
         assert!(pinned.contains("was not drawn again"), "{pinned}");
         assert_eq!(
-            check(&[2, 1], 1, true).row(),
-            json!({"expected": 1, "seen": [2, 1], "kept": 1, "stopped": null})
+            check(&[2, 1], 1, own).row(),
+            json!({"expected": 1, "seen": [2, 1], "kept": 1, "stopped": null, "layout": null})
         );
+        // A restage: one fixed at another seed says its room may have
+        // moved; one never fixed says the first, at the scene's seed, is
+        // the one kept; one drawn once (its redraw failed) says neither.
+        let room = Again::IfRight;
+        assert_eq!(check(&[1], 0, room).said(), None);
+        let moved = check(&[2, 1], 1, room).said().unwrap();
+        assert!(moved.contains("2 renders in all"), "{moved}");
+        assert!(
+            moved.contains("the place may look different from the picture it was restaged from"),
+            "{moved}"
+        );
+        let held = check(&[2, 2, 2], 0, room).said().unwrap();
+        assert!(
+            held.contains("3 renders in all") && held.contains("the first is kept"),
+            "{held}"
+        );
+        assert!(!held.contains("closest"), "{held}");
+        let once = check(&[2], 0, room).said().unwrap();
+        assert!(!once.contains("render"), "{once}");
+        let mut read = check(&[2, 1], 1, room);
+        read.layout = Some(vec![Some(0.91234), None]);
+        assert_eq!(read.row()["layout"], json!([0.912, null]));
+    }
+
+    /// Which render a count keeps: the fewest people for a picture at a
+    /// seed of its own, and for a restage the first unless a later one
+    /// counts right, whatever fewer-but-over came between.
+    #[test]
+    fn a_restage_keeps_its_first_render_unless_a_later_one_counts_right() {
+        assert_eq!(Again::Closest.keeps(&[3, 2, 2], 1), 1);
+        assert_eq!(Again::IfRight.keeps(&[3, 2, 2], 1), 0);
+        assert_eq!(Again::IfRight.keeps(&[3, 2, 1], 1), 2);
+        assert_eq!(Again::IfRight.keeps(&[2, 0], 1), 1, "too few is not over");
+        assert_eq!(Again::Closest.keeps(&[2, 2], 1), 0, "the first of equals");
+        assert_eq!(Again::IfRight.keeps(&[], 1), 0);
+        assert_eq!(Again::Closest.keeps(&[], 1), 0);
+        use crate::picture::Seed;
+        assert_eq!(Again::of(Seed::Fresh, 9), Again::Closest);
+        assert_eq!(Again::of(Seed::Base(7), 7), Again::IfRight);
+        // Drawn past the scene's seed (it drew a portrait in the frame):
+        // no room is held, so it is a picture at a seed of its own.
+        assert_eq!(Again::of(Seed::Base(7), 9), Again::Closest);
+        assert_eq!(Again::of(Seed::Given(7), 7), Again::Never);
     }
 
     /// A finished job that wrote `n` pictures.
@@ -12967,6 +13109,22 @@ mod tests {
         counts: &[usize],
         seed: Option<u64>,
     ) -> (ToolOutput, Vec<String>, std::path::PathBuf) {
+        let (url, seen) = counting_server(counts).await;
+        let dir = tempdir();
+        let mut call = json!({"scene": {"setting": "a rooftop garden", "people": [
+            {"who": "a gardener", "wearing": "overalls", "doing": "watering"}]}});
+        if let Some(seed) = seed {
+            call["seed"] = json!(seed);
+        }
+        let out = tool(&url).call(call, &ctx(&dir)).await.unwrap();
+        let seen = seen.lock().unwrap().clone();
+        (out, seen, dir)
+    }
+
+    /// A server that can segment, answering a render and then its count
+    /// for each of `counts` in turn: how many people that render is
+    /// counted to show.
+    async fn counting_server(counts: &[usize]) -> (String, Arc<Mutex<Vec<String>>>) {
         let (first, second, third) = (
             mask_png(96, 96, (4, 10, 40, 90)),
             mask_png(96, 96, (54, 10, 90, 90)),
@@ -12988,22 +13146,52 @@ mod tests {
             );
             views.push(none.clone());
         }
-        let (url, seen) = fake_with(Fake {
+        fake_with(Fake {
             history,
             views,
             sam: true,
             ..Fake::default()
         })
-        .await;
-        let dir = tempdir();
-        let mut call = json!({"scene": {"setting": "a rooftop garden", "people": [
-            {"who": "a gardener", "wearing": "overalls", "doing": "watering"}]}});
-        if let Some(seed) = seed {
-            call["seed"] = json!(seed);
-        }
-        let out = tool(&url).call(call, &ctx(&dir)).await.unwrap();
-        let seen = seen.lock().unwrap().clone();
-        (out, seen, dir)
+        .await
+    }
+
+    /// A picture of one person that counts right, then a pose change on
+    /// it: a restage from the setting's words at the picture's seed, whose
+    /// renders are counted to show `counts` people in turn. The picture's
+    /// seed, the restage's result, the prompts the restage sent, the
+    /// workspace and its context.
+    async fn restage_counted(
+        counts: &[usize],
+    ) -> (u64, ToolOutput, Vec<String>, std::path::PathBuf, ToolCtx) {
+        let mut all = vec![1];
+        all.extend_from_slice(counts);
+        let (url, seen) = counting_server(&all).await;
+        let (dir, store) = (tempdir(), tempdir());
+        let t = tool(&url);
+        let cx = clean(scene_ctx(&dir, &store, "chat-a"));
+        let first = t
+            .call(
+                json!({"scene": {"setting": "a rooftop garden", "people": [
+                    {"who": "a gardener", "wearing": "overalls", "doing": "watering"}]}}),
+                &cx,
+            )
+            .await
+            .unwrap();
+        assert!(!first.is_error, "{}", first.content);
+        let seed = manifest_of(&dir, &first.content)["seed"].as_u64().unwrap();
+        let before = seen.lock().unwrap().len();
+        let out = t
+            .call(
+                json!({"picture": picture_of(&first.content), "scene": {"people": [
+                    {"who": "a gardener", "doing": "kneeling by the beds"}]}}),
+                &cx,
+            )
+            .await
+            .unwrap();
+        assert!(!out.is_error, "{}", out.content);
+        assert_eq!(manifest_of(&dir, &out.content)["route"], "restaged");
+        let seen = seen.lock().unwrap()[before..].to_vec();
+        (seed, out, seen, dir, cx)
     }
 
     /// The seed a render's graph was sent with.
@@ -13031,7 +13219,7 @@ mod tests {
         let manifest = manifest_of(&dir, &out.content);
         assert_eq!(
             manifest["people_check"],
-            json!({"expected": 1, "seen": [1], "kept": 0, "stopped": null})
+            json!({"expected": 1, "seen": [1], "kept": 0, "stopped": null, "layout": null})
         );
         std::fs::remove_dir_all(dir).ok();
     }
@@ -13108,6 +13296,88 @@ mod tests {
         let manifest = manifest_of(&dir, &out.content);
         assert_eq!(manifest["people_check"]["kept"], json!(0));
         assert_eq!(manifest["seed"], json!(seed_sent(prompts[0])));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A restage is drawn at its scene's seed, which keeps its room, and an
+    /// extra person rides that seed: one counted over is drawn again at a
+    /// seed of its own, and the render that counts right is the picture
+    /// saved, its seed the record's, with how far each render's layout is
+    /// from the picture restaged from in the manifest.
+    #[tokio::test]
+    async fn a_restage_with_a_person_too_many_is_drawn_again_at_a_seed_of_its_own() {
+        let (seed, out, seen, dir, cx) = restage_counted(&[2, 1]).await;
+        let prompts = prompts(&seen);
+        assert_eq!(prompts.len(), 4, "render, count, render, count: {seen:?}");
+        let (one, two) = (seed_sent(prompts[0]), seed_sent(prompts[2]));
+        assert_eq!(one, seed, "first at the seed that drew the scene");
+        assert_ne!(two, seed, "then at one of its own");
+        assert!(
+            out.content
+                .contains("A first render seemed to show 2 people where the scene has 1"),
+            "{}",
+            out.content
+        );
+        assert!(
+            out.content
+                .contains("the place may look different from the picture it was restaged from"),
+            "{}",
+            out.content
+        );
+        let manifest = manifest_of(&dir, &out.content);
+        assert_eq!(manifest["seed"], json!(two));
+        let check = &manifest["people_check"];
+        assert_eq!(
+            (&check["seen"], &check["kept"]),
+            (&json!([2, 1]), &json!(1))
+        );
+        let layout = check["layout"].as_array().expect("read for a restage");
+        assert_eq!(layout.len(), 2, "one a render: {layout:?}");
+        assert!(layout.iter().all(Value::is_f64), "{layout:?}");
+        // The record keeps the seed that drew the picture kept: the next
+        // restage starts from a room with the scene's people in it.
+        let kept = std::fs::read(dir.join(picture_of(&out.content))).unwrap();
+        assert_eq!(kept, picture(16, [240, 220, 40]), "the second render");
+        let landed = cx.scene.clone().unwrap().lookup(&kept).expect("landed");
+        assert_eq!(landed.seed, Some(two));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A restage still over after its redraws keeps the first render, at
+    /// the scene's seed: the room is not moved for a picture no better.
+    #[tokio::test]
+    async fn a_restage_no_redraw_fixes_keeps_the_scenes_seed() {
+        let (seed, out, seen, dir, cx) = restage_counted(&[2, 2, 2]).await;
+        assert_eq!(prompts(&seen).len(), 6, "three renders, each counted");
+        assert!(
+            out.content
+                .contains("so the first is kept, at the seed that drew the scene before"),
+            "{}",
+            out.content
+        );
+        let manifest = manifest_of(&dir, &out.content);
+        assert_eq!(manifest["seed"], json!(seed));
+        assert_eq!(manifest["people_check"]["kept"], json!(0));
+        assert_eq!(
+            manifest["people_check"]["layout"].as_array().map(Vec::len),
+            Some(3)
+        );
+        let kept = std::fs::read(dir.join(picture_of(&out.content))).unwrap();
+        assert_eq!(kept, picture(8, [240, 220, 40]), "the first render");
+        let landed = cx.scene.clone().unwrap().lookup(&kept).expect("landed");
+        assert_eq!(landed.seed, Some(seed));
+        std::fs::remove_dir_all(dir).ok();
+        // One that counts right the first time is drawn once, at the
+        // scene's seed, and nothing is read or said of it.
+        let (seed, out, seen, dir, _) = restage_counted(&[1]).await;
+        let prompts = prompts(&seen);
+        assert_eq!(prompts.len(), 2, "{seen:?}");
+        assert_eq!(seed_sent(prompts[0]), seed);
+        assert!(!out.content.contains("seem"), "{}", out.content);
+        assert_eq!(
+            manifest_of(&dir, &out.content)["people_check"]["layout"],
+            Value::Null
+        );
         std::fs::remove_dir_all(dir).ok();
     }
 
