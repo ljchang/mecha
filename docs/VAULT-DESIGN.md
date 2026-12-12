@@ -112,7 +112,7 @@ one it depends on.
   (generally available in Chrome for Windows since 2026). A copied cookie
   jar is a route that is being closed on purpose. Rejected.
 
-**What vendors offer.** Three classes, by public documentation:
+**What vendors offer.** Five classes, by public documentation:
 
 | Class | Example | Route |
 |---|---|---|
@@ -405,7 +405,17 @@ The `sign_in` step walks a ladder and stops at the first rung that works.
    - one use: the value is spent on the sign-in that asked for it.
 
    A message that fails any of them is not used, and the ladder falls to
-   rung 4. DMARC is authentication, not authorisation: it says the vendor's
+   rung 4.
+
+   *How the value travels*, since the sign-in is happening inside a call
+   mecha made to the service and the mail is on mecha's side of it. The
+   service does not wait: `invoice_fetch` answers with a typed stop naming
+   the vendor and the time it asked. Harness code around the tool, where
+   the file-saving already lives, does the mail lookup, checks the bounds,
+   hands the value to the service through a call that is in no model's
+   registry, and asks for the fetch again. The model sees one call and one
+   result. The value is in the agent's process for a moment, as the mail
+   it came from already was, and in no transcript. DMARC is authentication, not authorisation: it says the vendor's
    domain sent the message, which is what this rung needs and no more.
 4. **The owner, by live view.** For a CAPTCHA, a new-device check or a
    passkey prompt, the run does not wait: it ends with a question
@@ -433,8 +443,10 @@ holds the run's jail. And a tool whose file mecha saves is never a job
 whatever it asks (`mcp.rs`), so the alternative would be a second way to
 save a file. The cost is a turn that is quiet for up to a minute or two
 per vendor, under a time cap, with several vendors fetched one after
-another, and that holds its seat on the model server for the whole of it
-(`permit.rs`). If that wait hurts in use, the answer is a start call and a
+another. Who pays differs by who is running. A chat turn pays only the
+owner's wait: interactive work takes no permit (`permit.rs`). A delegated
+run holds its permit through the whole quiet stretch, keeping a seat from
+other background work for minutes while nothing decodes. If that wait hurts in use, the answer is a start call and a
 collect call, designed then.
 
 | Leg | Declared | Why |
@@ -442,7 +454,17 @@ collect call, designed then.
 | `private_data` | yes | an invoice is the owner's |
 | `untrusted_input` | yes, and the result is `external` | the typed rows and the PDF came from outside |
 | `egress` | **`Blind`** | the schema has no destination; the hosts are the approved recipe's |
-| `destructive` | no | earned on the request (§4): nothing but a read and the recipe's named requests leaves the browser |
+| `destructive` | **decided when the server lists its tools**, never claimed read-only | see below |
+
+**`destructive` cannot be a fixed no.** A recipe may name a request that is
+not a `GET` (§4), the harness cannot check that list, and one tool serves
+every vendor, so a fixed value would be earned against a file. The server
+therefore answers from what is installed: not destructive only while every
+approved recipe's non-`GET` requests are its sign-in's own, and destructive
+as soon as one recipe names any other, a read sent as a `POST` included.
+The cost is honest and blunt: one such vendor makes the tool destructive
+for all of them. If that bites, those vendors get a tool of their own,
+designed then.
 
 **`Blind` is earned in code, as `TRIFECTA.md` channel 2b requires.** The
 vendor service becomes a `FirstParty` server and `invoice_fetch` an entry
@@ -455,9 +477,10 @@ in the schema.** An enum would put the names of everyone the owner pays
 into every conversation's cached prefix, readable before anything is armed,
 and would change the prefix each time a vendor is added. A second tool,
 `invoice_vendors`, lists them. **Listing arms both legs**, though the list
-is the owner's own: every result of an MCP server is `external`
-(`McpClient::output_of`), and a feature's server is written
-`untrusted_input` with no way to opt out (`feature::write_mcp_entries`).
+is the owner's own: every MCP tool is `private_data` and every result of
+an MCP server is `external` (`McpClient::output_of`), and a feature's
+server is written `untrusted_input` with no way to opt out
+(`feature::write_mcp_entries`).
 A run that learned the name from the owner's skill need not call it, which
 is the designed path for work that repeats. An unknown name is a refusal
 that names the tool and lists nothing.
