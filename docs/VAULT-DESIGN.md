@@ -307,12 +307,15 @@ which is §4's request rule and the next rule's job.
 **A recipe runs only at the hash that was approved.** A model may draft a
 recipe or a repair into a drafts folder; installing it is meant to be the
 owner's act, and the service refuses a recipe whose files do not match the
-approved hash. What the hash proves is that the recipe has not changed
-since approval. It does not prove who approved it: §8 says who can, and
-§11 (O5) asks whether that should be narrower. This is `MAIL-RULES-DESIGN.md`'s approval bound to a hash, and the
-HUD's "a conversation drafts, the owner installs". The review shows the
-hosts, the steps and every non-`GET` request the recipe names as lists,
-since the reviewable object is the thing itself.
+approved hash. The mechanism is `MAIL-RULES-DESIGN.md`'s approval bound to
+a hash, and the intent is the HUD's "a conversation drafts, the owner
+installs". The review shows the hosts, the steps and every non-`GET`
+request the recipe names as lists, since the reviewable object is the thing
+itself.
+
+What the hash proves is that the recipe has not changed since approval. It
+does not prove who approved it: §8 says who can, and §11 (O5) asks whether
+that should be narrower.
 
 **When a step fails**, the result is `recipe_broken` naming the step, and a
 screenshot is kept for the owner alone, shown on the vendor's page in the
