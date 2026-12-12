@@ -38,6 +38,14 @@ Taken later the same day. V5 and V6 answer what §11 then asked; V7 was the owne
 | V6 | **The vault may store an authenticator seed.** Asked as O3; the owner's answer was "yes". The same seed stays in the owner's own authenticator, which keeps working (§8). |
 | V7 | **Every key mecha holds ends up in the vault.** "Eventually I would like all keys to be stored in the vault." Read as a direction, not a step of this build: §3's *attach* is designed for it from the start, and §10 gives the order. |
 
+And three more, to questions the review and the research raised:
+
+| # | Ruling |
+|---|---|
+| V8 | **A passkey is the owner's proof for an install.** Asked as O5; the owner's answer was "Passkeys sound good." It covers installing a recipe and replacing or removing an entry (§3). It rests on O2: with the vault under the owner's own user, a process could change the enrolled key or the recipe files directly and no proof would be asked for. |
+| V9 | **Secrets can be added from the web app.** "Adding keys via web service would be nice." Read as: build §3's sealed form, in the step that builds the settings page, with the terminal command kept. |
+| V10 | **A vendor whose only sign-in is a Google account is left to the owner, at first.** Asked as O6; the owner's answer was "Leave Google to me at first then." §10's rule stands without an exception, and "at first" is read as: revisit after the browser route has held for the simpler vendors. |
+
 The 2026-11-18 ruling was that vault research waits until autonomous work
 has a shape, so its use cases are known. The owner asking for it with a use
 case is read here as the end of that wait.
@@ -112,7 +120,7 @@ one it depends on.
 | An invoice API, a signed request | AWS: `ListInvoiceSummaries`, then `GetInvoicePDF`, which answers with a short-lived link on another host | API |
 | No invoice API found, a password sign-in | OpenAI's platform: the billing history page is the documented place | browser, vault fill |
 | No invoice API found, no password at all | Anthropic's Console: an emailed link, or Google | browser, emailed link |
-| No invoice API found, the vendor's sign-in is a Google account | Google Cloud's console: invoices are on its Documents page | not covered (§10; §11, O6) |
+| No invoice API found, the vendor's sign-in is a Google account | Google Cloud's console: invoices are on its Documents page | left to the owner (V10) |
 
 Which vendors the owner holds accounts with is the owner's configuration
 and lives in the vendor directory (§5), never in this repository.
@@ -225,7 +233,7 @@ recall. There are two surfaces:
 
 - *The terminal.* `mecha-vault add` reads the value with echo off. The
   value touches nothing but the vault.
-- *The web app's settings page*, which the owner asked for (§11, O5). **The
+- *The web app's settings page*, which the owner asked for (V9). **The
   page seals the value in the browser to the vault's public key, and
   `mecha serve` relays an envelope it cannot open.** So the value is never
   in clear in the agent's process, its logs, or anything between. The web
@@ -243,7 +251,13 @@ entry gives whoever adds it nothing: the value is theirs already, and it
 can never be read back. Replacing or removing an entry, and installing a
 recipe, are different: the first two can point a sign-in at another account
 or break it, and a recipe acts inside a signed-in session. For those the
-vault wants proof that the owner is present, and §11 (O5) is which proof.
+vault wants proof that the owner is present, and the proof is a passkey
+(V8): the owner approves in the web app with a fingerprint or their phone,
+the browser signs the hash of exactly what is being approved, and the
+vault checks the signature against a key enrolled once at setup. Nothing
+on the server holds that key, so nothing on the server can approve. The
+web app's own guard could not be the proof: it trusts a header, and a
+process on the machine can write that header.
 
 **The vault's directory and the browser profiles are credential
 directories.** A signed-in profile is a session, which is as good as the
@@ -353,9 +367,9 @@ installs". The review shows the hosts, the steps and every non-`GET`
 request the recipe names as lists, since the reviewable object is the thing
 itself.
 
-What the hash proves is that the recipe has not changed since approval. It
-does not prove who approved it: §8 says who can, and §11 (O5) asks whether
-that should be narrower.
+What the hash proves is that the recipe has not changed since approval.
+Who approved it is the passkey's to prove (V8, §3): the approval the vault
+records is a signature over that hash.
 
 **When a step fails**, the result is `recipe_broken` naming the step, and a
 screenshot is kept for the owner alone, shown on the vendor's page in the
@@ -499,19 +513,20 @@ Stated so nobody mistakes it for closed.
 - **A browser exploit from a vendor's own page.** Chrome's sandbox stays
   on, the profile holds one vendor, and the proxy bounds where a
   compromised page can send, to that vendor.
-- **Installing is not protected the way reading is, and the jail and the
-  sandbox are the whole control.** Nothing tells two of the owner's
-  processes apart at a socket (§3). So an unconfined process of the
-  owner's can add an entry, install a recipe and register its hash, and
-  the hash check then passes: no owner surface ever showed §5's lists.
-  This is more than writing a skill buys. A skill steers a run whose acts
-  still meet the interlock, the policy and the approver; a recipe runs
-  inside a signed-in billing session and may name a `POST`, which is this
-  section's first bullet with no person in the path. A tool confined by
-  the sandbox or the jail cannot reach the socket or the files; an
-  unconfined `shell` can, as it can reach everything else of the owner's.
-  O5's passkey or `sudo` is what closes this, and until one is ruled it is
-  open.
+- **Adding an entry is open to any of the owner's processes, and an
+  install is only as protected as O2 makes it.** Nothing tells two of the
+  owner's processes apart at a socket (§3), which is why an install needs
+  a passkey's signature (V8) and why adding, which gains its caller
+  nothing, does not. The signature is checked by the vault, so it holds
+  only where the owner's processes cannot rewrite the vault's files: under
+  O2's layout. In the same-user fallback an unconfined process could
+  replace the enrolled key or a recipe directly, and the jail and the
+  sandbox would be the whole control. That would be more than writing a
+  skill buys: a skill steers a run whose acts still meet the interlock,
+  the policy and the approver, while a recipe runs inside a signed-in
+  billing session and may name a `POST`.
+- **The passkey proves presence, not attention.** It is asked for beside
+  §5's lists, and an owner who approves without reading them has approved.
 - **Typed rows are still someone else's text.** A pattern-matched
   identifier is narrow but not nothing, which is why the result is
   `external`.
@@ -522,7 +537,7 @@ Stated so nobody mistakes it for closed.
 |---|---|---|
 | 0 | From the last cycle's list, count the missing receipts each route would have covered. Kept in the chat's folder, not here. | The count exists before step 1's vendor is chosen. |
 | 1 | The vault at rest, `mecha-vault add`, the API route, `invoice_fetch` for one API vendor. | A real invoice lands in a chat folder and matches its charge to the cent. A canary token appears in no transcript, log, or session record. A request the entry does not list is refused, and a redirect to an unlisted host is refused with nothing sent to it. Under O2's layout the vault's files cannot be read as the owner; in the same-user fallback they cannot be read by a confined tool, which is all that row buys. |
-| 2 | The browser service, recipes, vault fill, live view, for the password vendors. | From an empty profile, sign-in and fetch succeed unattended on three separate days. A canary password appears in no transcript, log, screenshot, or recall index. A request to a host off the recipe's list is refused, by name, by number and by loopback address. A scripted `POST` the recipe does not name is refused, and the result names it. A recipe whose files were edited after approval is refused by name. An upload, a download that is not a PDF, and a download over the size cap are each refused under a recipe that would have allowed them. |
+| 2 | The browser service, recipes, vault fill, live view, for the password vendors. The settings page: the sealed add form (V9), passkey enrolment and approval (V8). | From an empty profile, sign-in and fetch succeed unattended on three separate days. A canary password appears in no transcript, log, screenshot, or recall index. A request to a host off the recipe's list is refused, by name, by number and by loopback address. A scripted `POST` the recipe does not name is refused, and the result names it. A recipe whose files were edited after approval is refused by name. An upload, a download that is not a PDF, and a download over the size cap are each refused under a recipe that would have allowed them. An install with no signature, with a signature over another hash, or with one from a key that was not enrolled, is refused. A canary typed into the add form appears in nothing `mecha serve` wrote. |
 | 3 | The emailed link and code rung. | The same three-day gate for a vendor with no password. The link appears in no transcript. A message from another sender, one that fails DMARC, one with a link off the stated path, or one older than the request, is not used. The gate names the mail provider it was measured on. |
 | 4 | Recipe repair drafted by a quarantined pass over an outline of the page (roles and names, no text), installed by the owner. The reconciliation skill calls `invoice_fetch` before it asks the owner for anything. | One full monthly cycle: the count of receipts the owner had to fetch by hand, against step 0's. |
 
@@ -534,8 +549,8 @@ Stated so nobody mistakes it for closed.
 - **Any write on a vendor's site**: a purchase, a setting, a key.
 - **Adopting 1Password or Bitwarden as the store** (V2). Importing from a
   manager's export is a later convenience, not a dependency.
-- **Google or single sign-on sessions on the server**, and passkeys. O6 is
-  the one exception being asked about.
+- **Google or single sign-on sessions on the server** (V10), and a
+  vendor's own passkey prompt.
 - **Solving or evading a bot check.**
 - **The GitHub collector moving to the vault.** `gh` keeps its login until
   step 1 has held for a cycle; then it is the change to one function that
@@ -567,14 +582,13 @@ Stated so nobody mistakes it for closed.
 
 ## 11. Open
 
-O1 and O3 were ruled the same day and are V5 and V6.
+O1 and O3 were ruled the same day and are V5 and V6; O5 and O6 are V8 and
+V10.
 
 | # | For the owner |
 |---|---|
 | O2 | **May the vault run as a system user of its own?** The owner's answer on 2026-12-12 was "yes I think", with a question: are there reasons not to. §3 lists them; the largest is `sudo` at every update of the vault's binary, not only at setup. The alternative is the same-user row of §3's table, which protects against confined tools only. Open until the owner has read the costs. |
 | O4 | **Which vendor is step 1's?** Step 0's count answers it; the owner confirms. |
-| O5 | **What proves the owner approved a recipe, or a replaced or removed entry?** The web app's own guard does not: it trusts a header, and a process on the machine can write that header. Three answers. *A passkey, from the web app* (proposed): the owner approves with a fingerprint or their phone, the browser signs the recipe's hash, and the vault checks the signature against a key enrolled once at setup. Nothing on the server holds that key, so nothing on the server can approve. *`sudo`, from a terminal*: as strong, with a password prompt for every new vendor and every repair, and no approval from the web. *Neither*: installs have the standing triggers and skills have today, protected from confined tools and not from an unconfined one (§8). |
-| O6 | **A vendor whose only sign-in is a Google account** (Google Cloud's console). §10 keeps Google sessions off the server, since one session is the owner's whole account. The choices: leave that vendor to the owner; or a second Google account that holds nothing but a billing-viewer role on that one billing account, signed in on the server. The second is a real Google session on the server, for an identity made to be worth nothing else, and Google's sign-in is the one most likely to stop a server's browser at a check. |
 
 ## Sources
 
