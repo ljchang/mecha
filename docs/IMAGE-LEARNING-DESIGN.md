@@ -645,7 +645,11 @@ Each step is useful on its own, and each has a gate before the next.
     document pages, not photographs. The reference-fidelity gate is the
     one this section asked for, because Jina had reported llama.cpp's
     vision encoder drifting from the reference on a related model.
-  - **Not done yet:** the switch is its own PR. It owes:
+  - **What the switch owed,** kept as the list of what a change of
+    embedder touches. It was built as the embedder catalog (#987, merged
+    2026-12-11), which settled some of these another way: the launcher
+    reads a record (`embedder.rs`) and carries no model's lines, and the
+    pin, alias and width are the catalog entry's. As written before it:
     - the query wording in `embed.rs`;
     - the GGUF pin (`recommend::EMBED_SOURCES`; `fetch.rs` only resolves
       it), and the embeddings slot's row in `recommend.rs` (its model line and its measured peak, which is a
