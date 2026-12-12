@@ -3183,7 +3183,7 @@ first sketch would have widened the jail with nobody asked:
   approver is a `ModeApprover`, whose `escalate_access` is `Blocked`. Not
   keyed on `global_config_only`, which both doors set; the first gate was, and
   the web chat shipped without the tool (2026-10-18). `request_access` is
-  `read_only()`, so a read-only chat (the web's default) still puts the card
+  `read_only()`, so a read-only chat still puts the card
   in front of the owner; a write grant made there writes nothing until the
   mode allows writes. Read-only for the approver only: `call` refuses in
   `Phase::Plan`, as `message_send` does, and it declares `destructive` so a

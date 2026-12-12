@@ -461,6 +461,7 @@ export const ROUTES = [
           'library/voices/(sample|lock)',
           'speak',
           'settings/lock',
+          'settings/chats',
           'github/picker/(selection|packages)',
           'settings/images',
           'model/(use|cancel)',

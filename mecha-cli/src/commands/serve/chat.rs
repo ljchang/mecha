@@ -11534,6 +11534,46 @@ mod wake_tests {
         assert!(result.contains("non-interactive"), "{result}");
     }
 
+    /// A chat still on the mode it *started* with is woken read-only, however
+    /// wide that start was: nobody chose it for this chat, so a turn nobody
+    /// watches gains nothing from it (review of #1014). Through the waker
+    /// itself, and told from the owner-set case above by the refusal's
+    /// words: `Ask` refuses as non-interactive, `ReadOnly` as read-only.
+    #[tokio::test]
+    async fn a_woken_chat_still_on_its_start_runs_read_only() {
+        let home = crate::testenv::HomeGuard::new("wake-started-allow");
+        let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (chat, _) = waking_chat_with(true, true, Some(Arc::clone(&ran)));
+        let (_, session) = due_follow_up(&chat, &home.dir);
+        let path = Session::find(chat.sessions_dir(), &session).unwrap();
+        record(chat.sessions_dir(), &session, PermissionMode::Allow, true).unwrap();
+        {
+            let mut sessions = chat.sessions.lock().await;
+            let key = resume_locked(&chat, &mut sessions, &session, false, true).unwrap();
+            let ws = sessions
+                .get_mut(&key)
+                .and_then(ChatSlot::ordinary_mut)
+                .unwrap();
+            // Open, and at the page, it is the mode it started with.
+            assert_eq!(*ws.mode.lock().unwrap(), PermissionMode::Allow);
+        }
+        chat.wake_due_follow_ups().await;
+        assert!(!ran.load(std::sync::atomic::Ordering::SeqCst));
+        let result = Session::read(&path)
+            .unwrap()
+            .convo
+            .messages
+            .iter()
+            .flat_map(|m| m.content.iter())
+            .find_map(|b| match b {
+                mecha_core::message::Block::ToolResult { content, .. } => Some(content.clone()),
+                _ => None,
+            })
+            .unwrap();
+        assert!(result.contains("read-only"), "{result}");
+        assert!(!result.contains("non-interactive"), "{result}");
+    }
+
     /// The unattended approver narrows the chat's mode, never widens it: a
     /// chat open read-only stays read-only when woken. Told apart by the
     /// refusal's words — `Ask` would refuse as non-interactive, and would
@@ -11819,7 +11859,7 @@ mod wake_tests {
     }
 
     /// A chat this process holds open in `Ask` — the page would park an
-    /// approval card for two minutes nobody answers. The woken turn's own
+    /// approval card nobody answers, with no limit on it. The woken turn's own
     /// approver refuses at once in the machine's voice instead (review of
     /// #897); the timeout is what fails if the page's approver answers.
     #[tokio::test]
