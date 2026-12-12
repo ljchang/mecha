@@ -75,6 +75,20 @@ pub async fn execute(args: Args) -> Result<()> {
                 &home,
                 Some(mecha_core::embedder::pictures_wanted(&cfg)),
             ));
+            // What the image server last said about segmenting, for the
+            // server `[image]` names now and only while pictures are
+            // switched on: the record is the tool's, and a switched-off
+            // tool asks nothing that would clear it.
+            if let Some(server) = cfg
+                .image
+                .as_ref()
+                .filter(|_| {
+                    mecha_core::feature::switched_on(&cfg, mecha_core::feature::Feature::Image)
+                })
+                .and_then(|image| mecha_core::imagegen::server_key(image).ok())
+            {
+                findings.extend(doctor::check_image_segmentation(&home, &server));
+            }
             // The LoRA registry's files are checked against the folders
             // `[image]` and `[video]` name, so it reads the same config.
             findings.extend(doctor::check_loras(
@@ -88,7 +102,8 @@ pub async fn execute(args: Args) -> Result<()> {
                 component: "sandbox".to_string(),
                 severity: Severity::Attention,
                 summary: "could not read the config to check shell confinement, the LoRA \
-                          registry, or the switches the GitHub and embeddings checks read"
+                          registry, the image server's segmentation, or the switches the \
+                          GitHub and embeddings checks read"
                     .to_string(),
                 detail: format!("{e:#}"),
                 remedy: None,
