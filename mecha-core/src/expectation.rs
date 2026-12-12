@@ -416,7 +416,8 @@ pub struct Verdict {
     /// Words the judge gave that cited nothing holding their quote, each
     /// stored as undetermined or unsettled: the expectation's, and each
     /// assumption's. An answer about an assumption the record does not
-    /// hold is counted here too.
+    /// hold is counted here too, once for each such answer, so this is not
+    /// bounded by the record's size.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub ungrounded: usize,
     /// How many events the judge was shown. Zero where it was not asked.
@@ -778,20 +779,19 @@ fn read_reply(
         .unwrap_or_default();
     let mut answered = BTreeSet::new();
     for entry in entries {
-        let Some(index) = entry
+        // An answer about an assumption the record does not hold, by an
+        // index out of range or by one that is no index, rests on nothing
+        // the judge was shown: counted, like a quote that is not there, so
+        // the readout can tell it from silence.
+        let index = entry
             .get("index")
             .and_then(|v| v.as_u64())
             .map(|n| n as usize)
-        else {
-            continue;
-        };
-        // An answer about an assumption the record does not hold rests on
-        // nothing the judge was shown: counted, like a quote that is not
-        // there, so the readout can tell it from silence.
-        if index >= assumed {
+            .filter(|index| *index < assumed);
+        let Some(index) = index else {
             ungrounded += 1;
             continue;
-        }
+        };
         // The first answer for an assumption is the one kept.
         if !answered.insert(index) {
             continue;
@@ -1078,7 +1078,7 @@ pub struct Summary {
     pub assumptions: usize,
     pub assumptions_confirmed: usize,
     pub assumptions_refuted: usize,
-    /// Words the judge gave that cited nothing holding their quote.
+    /// The sum of each verdict's [`Verdict::ungrounded`].
     pub ungrounded: usize,
     /// Verdict lines that could not be read.
     pub skipped: usize,
@@ -1582,7 +1582,7 @@ mod tests {
         let provider = Scripted::new(&[
             // In the order asked: a session's records in ledger order,
             // sessions by id.
-            r#"{"expectation": "failed", "on": "result:c2", "quote": "no such file: oats.md", "assumed": [{"index": 0, "outcome": "refuted", "on": "result:c2", "quote": "error: no such file: oats.md in the pantry folder"}, {"index": 4, "outcome": "refuted", "on": "result:c2", "quote": "no such file: oats.md"}]}"#,
+            r#"{"expectation": "failed", "on": "result:c2", "quote": "no such file: oats.md", "assumed": [{"index": 0, "outcome": "refuted", "on": "result:c2", "quote": "error: no such file: oats.md in the pantry folder"}, {"index": 4, "outcome": "refuted", "on": "result:c2", "quote": "no such file: oats.md"}, {"index": "0", "outcome": "confirmed", "on": "result:c2", "quote": "no such file: oats.md"}]}"#,
             r#"Here it is: {"expectation": "held", "on": "result:c2", "quote": "the oats file was saved", "assumed": [{"index": 0, "outcome": "confirmed", "on": "turn:7", "quote": "the folder was listed"}]}"#,
             r#"{"expectation": "undetermined"}"#,
         ]);
@@ -1624,7 +1624,7 @@ mod tests {
         );
         // The out-of-range assumption index is dropped, not stored, and
         // counted.
-        assert_eq!(refuted.ungrounded, 1);
+        assert_eq!(refuted.ungrounded, 2);
         assert_eq!(
             refuted.assumptions,
             vec![AssumptionVerdict {
@@ -1696,7 +1696,7 @@ mod tests {
         assert_eq!(s.held_rate, Some(0.0));
         assert_eq!(s.checkable, Some(0.2));
         assert_eq!((s.assumptions, s.assumptions_refuted), (3, 1));
-        assert_eq!(s.ungrounded, 3);
+        assert_eq!(s.ungrounded, 4);
     }
 
     /// With no local model what needs none is still written, and the rest
