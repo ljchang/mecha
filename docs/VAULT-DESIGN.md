@@ -43,7 +43,7 @@ And three more, to questions the review and the research raised:
 | # | Ruling |
 |---|---|
 | V8 | **A passkey is the owner's proof for an install.** Asked as O5; the owner's answer was "Passkeys sound good." It covers installing a recipe and replacing or removing an entry (§3). It rests on O2: with the vault under the owner's own user, a process could change the enrolled key or the recipe files directly and no proof would be asked for. |
-| V9 | **Secrets can be added from the web app.** "Adding keys via web service would be nice." Read as: build §3's sealed form, in the step that builds the settings page, with the terminal command kept. |
+| V9 | **Secrets can be added from a page in the browser.** "Adding keys via web service would be nice." Read as: build §3's add page, which the vault itself serves and the web app links to, in the step that builds the settings page, with the terminal command kept. |
 | V10 | **A vendor whose only sign-in is a Google account is left to the owner, at first.** Asked as O6; the owner's answer was "Leave Google to me at first then." §10's rule stands without an exception, and "at first" is read as: revisit after the browser route has held for the simpler vendors. |
 
 The 2026-11-18 ruling was that vault research waits until autonomous work
@@ -236,15 +236,15 @@ recall. There are two surfaces:
 
 - *The terminal.* `mecha-vault add` reads the value with echo off. The
   value touches nothing but the vault.
-- *The web app's settings page*, which the owner asked for (V9). **The
-  page seals the value in the browser to the vault's public key, and
-  `mecha serve` relays an envelope it cannot open.** So the value is never
-  in clear in the agent's process, its logs, or anything between. The web
-  app is reached over `tailscale serve`, which gives the secure context the
-  browser's own cryptography needs. One limit, stated: the page's script is
-  served by `mecha serve`, so a `mecha serve` that had been taken over could
-  serve a page that leaks what is typed. The terminal is the surface that
-  does not depend on it.
+- *A page in the browser*, which the owner asked for (V9). **The vault
+  serves it, not `mecha serve`.** The service has a small web surface of
+  its own, on its own port behind `tailscale serve`, and the web app's
+  settings page only links to it. A different port is a different origin,
+  so a page `mecha serve` served cannot script it, and the value goes from
+  the owner's browser to the vault with the agent's process nowhere on the
+  path. An earlier draft had `mecha serve` relay a sealed value; that left
+  a taken-over `mecha serve` free to serve a page that leaked what was
+  typed, and this does not.
 
 Either way the test is the same: a canary value appears in no log,
 transcript, session record or recall index.
@@ -255,12 +255,22 @@ can never be read back. Replacing or removing an entry, and installing a
 recipe, are different: the first two can point a sign-in at another account
 or break it, and a recipe acts inside a signed-in session. For those the
 vault wants proof that the owner is present, and the proof is a passkey
-(V8): the owner approves in the web app with a fingerprint or their phone,
-the browser signs the hash of exactly what is being approved, and the
-vault checks the signature against a key enrolled once at setup. Nothing
-on the server holds that key, so nothing on the server can approve. The
-web app's own guard could not be the proof: it trusts a header, and a
-process on the machine can write that header.
+(V8): the owner approves with a fingerprint or their phone, the browser
+signs the hash of exactly what is being approved, and the vault checks the
+signature against a key enrolled once at setup. Nothing on the server
+holds that key, so nothing on the server can approve. The web app's own
+guard could not be the proof: it trusts a header, and a process on the
+machine can write that header.
+
+**The vault renders what is being approved, on its own page, and checks
+that the signature was made there.** A passkey signs the challenge it is
+handed. If `mecha serve` drew the review, a taken-over `mecha serve` could
+show one recipe's lists above the fingerprint prompt and collect a
+signature over another's hash, and the passkey would prove only that the
+owner was present at *a* dialog. So §5's lists are drawn by the vault from
+the files it will run, and the vault accepts a signature only when the
+origin recorded inside it is the vault's own. The same passkey called from
+the web app's origin is refused.
 
 **The vault's directory and the browser profiles are credential
 directories.** A signed-in profile is a session, which is as good as the
@@ -292,8 +302,11 @@ it and are stated here so they are not accidents. The relay's file name is
 what makes the server first-party (`FirstParty::of` reads the entry's
 `command`), so it is the relay that earns `invoice_fetch` its row in
 mecha's table. And the relay is the one process that must reach the
-socket, so its entry is `sandbox = false`, the stated exception to "nothing
-confined can reach the socket".
+socket, so its entry must stay unconfined. That is an MCP entry's default
+and no line of TOML carries it, which is why it is said here: confining
+the relay later would look like a tightening and would cut the feature
+off, and mounting the socket into a sandbox to fix that is the change §8
+says to refuse.
 
 **One fetch per vendor at a time, and a call that gives up does not stop
 it.** The service runs a fetch as a job of its own, keyed by vendor and
@@ -321,7 +334,13 @@ browser doing one thing.
   `--host-resolver-rules=MAP * ~NOTFOUND` is the backstop, so that Chrome
   itself resolves nothing and a connection that somehow missed the proxy
   has no address to go to. `--proxy-bypass-list=<-loopback>` sends loopback
-  addresses to the proxy too. All three, as in `pdf::browser_args` and for the reason it
+  addresses to the proxy too. **And a name is not a destination**: the
+  proxy resolves a listed host itself, refuses it when any answer is a
+  loopback, private, link-local or tailnet address (`pdf::is_internal`),
+  and connects only to the addresses it vetted. Otherwise a vendor's own
+  host name, answering with an address on this machine or its tailnet, is
+  on the list by name and on a local service in fact. This is the whole of
+  `pdf::fetch_vetted`'s precedent, not only its redirect half. All three, as in `pdf::browser_args` and for the reason it
   records: with either of the first two alone an address written as
   numbers, or a name the proxy would have resolved, still had a way out.
   The third matters more here than there. Chrome does not proxy loopback
@@ -333,7 +352,14 @@ browser doing one thing.
   on a vendor's console is a button that posts from script, with no form
   to catch. So the service pauses every request the browser is about to
   send (the debugging protocol's request interception, which reports
-  method, URL and body before anything leaves) and lets through only a
+  method, URL and body before anything leaves). **Every request means
+  every target.** Interception is per target, and a cross-origin frame, a
+  worker and a service worker are each a target of their own, which is
+  where a billing console's payment and sign-in pieces live. The service
+  attaches to each new target before it runs and turns interception on
+  there first. Nothing in this tree drives Chrome this way yet, so it is
+  named here and not left to be found. With that in place the service
+  lets through only a
   `GET` or `HEAD` to a listed host, plus the requests the approved recipe
   names by method, host and path: the sign-in's own, and a read that the
   site happens to send as a `POST`. Where one endpoint carries reads and
@@ -447,8 +473,9 @@ The `sign_in` step walks a ladder and stops at the first rung that works.
 4. **The owner, by live view.** For a CAPTCHA, a new-device check or a
    passkey prompt, the run does not wait: it ends with a question
    (`questions.rs`), and the question carries a link. The link opens the
-   service's browser inside the web app, on whatever device the owner is
-   using (V3). The link is an address and not a key, and the web app's
+   service's browser on the vault's own page (§3), on whatever device the
+   owner is using (V3), so what the owner types there does not pass
+   through the agent's process either. The link is an address and not a key, and the web app's
    `owner_guard` is not enough to open it: that guard trusts a header a
    local process can write (§3), and this is a window into a signed-in
    session. **Opening the view takes the passkey**, as an install does
@@ -503,6 +530,8 @@ every vendor, so a fixed value would be earned against a file. The server
 therefore answers from what is installed: not destructive only while every
 approved recipe's non-`GET` requests are its sign-in's own, and destructive
 as soon as one recipe names any other, a read sent as a `POST` included.
+A session reads this once, when it lists the server's tools, so a recipe
+installed mid-session moves it from the next session on.
 The cost is honest and blunt: one such vendor makes the tool destructive
 for all of them. If that bites, those vendors get a tool of their own,
 designed then.
@@ -600,7 +629,11 @@ Stated so nobody mistakes it for closed.
   billing session and may name a `POST`.
 - **In the live view the owner can do anything the vendor's site allows.**
   The request rule is off while the owner drives (§6, rung 4). Whoever
-  holds the passkey and the web app in that window has the session.
+  holds the passkey and the vault's page in that window has the session.
+- **The vault now has a web surface, and that is more to get right.** It
+  is small, it is on loopback behind `tailscale serve` like the web app,
+  and nothing on it returns a secret. It is still a listener in the one
+  process that holds every secret.
 - **Adding an entry is harmless only while the socket stays out of every
   sandbox.** With attach a general proxy, an entry is also a route to a
   host. It gains its caller nothing because a confined tool cannot reach
@@ -619,7 +652,7 @@ Stated so nobody mistakes it for closed.
 |---|---|---|
 | 0 | From the last cycle's list, count the missing receipts each route would have covered. Kept in the chat's folder, not here. | The count exists before step 1's vendor is chosen. |
 | 1 | The vault at rest, `mecha-vault add`, the relay, the API route, `invoice_fetch` for one API vendor. `TRIFECTA.md` channel 2b gains the fourth blind sender, with §7's argument. | A real invoice lands in a chat folder and matches its charge to the cent. A canary token appears in no transcript, log, or session record. A request the entry does not list is refused, and a redirect to an unlisted host is refused with nothing sent to it. Under O2's layout the vault's files cannot be read as the owner; in the same-user fallback they cannot be read by a confined tool, which is all that row buys. |
-| 2 | The browser service, recipes, vault fill, live view, for the password vendors. The settings page: the sealed add form (V9), passkey enrolment and approval (V8). | From an empty profile, sign-in and fetch succeed unattended on three separate days. A canary password appears in no transcript, log, screenshot, or recall index. A request to a host off the recipe's list is refused, by name, by number and by loopback address. A scripted `POST` the recipe does not name is refused, and the result names it. A recipe whose files were edited after approval is refused by name. An upload, a download that is not a PDF, and a download over the size cap are each refused under a recipe that would have allowed them. An install with no signature, with a signature over another hash, or with one from a key that was not enrolled, is refused. A canary typed into the add form appears in nothing `mecha serve` wrote. |
+| 2 | The browser service, recipes, vault fill, live view, for the password vendors. The vault's own pages: the add form (V9), passkey enrolment and approval (V8), the live view. | From an empty profile, sign-in and fetch succeed unattended on three separate days. A canary password appears in no transcript, log, screenshot, or recall index. A request to a host off the recipe's list is refused, by name, by number and by loopback address, and a listed host whose name resolves to a loopback, private or tailnet address is refused too. A scripted `POST` the recipe does not name is refused, and the result names it, sent in turn from the page, from a cross-origin frame and from a worker. A recipe whose files were edited after approval is refused by name. An upload, a download that is not a PDF, and a download over the size cap are each refused under a recipe that would have allowed them. An install with no signature, with a signature over another hash, or with one from a key that was not enrolled, is refused. A signature made from the web app's origin is refused. A canary typed into the add form appears in nothing `mecha serve` wrote, and no request for it reached `mecha serve`. |
 | 3 | The emailed link and code rung. | The same three-day gate for a vendor with no password. The link appears in no transcript. A message from another sender, one that fails DMARC, one with a link off the stated path, or one older than the request, is not used. The gate names the mail provider it was measured on. |
 | 4 | Recipe repair drafted by a quarantined pass over an outline of the page (roles and names, no text), installed by the owner. The reconciliation skill calls `invoice_fetch` before it asks the owner for anything. | One full monthly cycle: the count of receipts the owner had to fetch by hand, against step 0's. |
 
