@@ -26,6 +26,8 @@ is(attachmentOf(row(wrap(saved))), 'attachments/Quote__final_.pdf', 'the saved f
 is(attachmentOf(row(wrap(saved), { name: 'mail_attachment_get' })), 'attachments/Quote__final_.pdf', 'unprefixed tool names too');
 is(attachmentName('attachments/Quote__final_.pdf'), 'Quote__final_.pdf', 'named by its file');
 is(attachmentOf(row(saved)), 'attachments/Quote__final_.pdf', 'with no envelope as well');
+is(attachmentOf(row(wrap(saved), { name: 'mail__mail_message_pdf' })), 'attachments/Quote__final_.pdf', 'a message printed to a PDF too');
+is(attachmentOf(row(wrap(saved), { name: 'mail__mail_message_pdfs' })), null, 'and not a name that only starts like it');
 is(attachmentOf(row(wrap(saved), { name: 'mail__mail_get_thread' })), null, 'any other tool says nothing');
 is(attachmentOf(row(wrap(saved), { name: 'evil_mail_attachment_get' })), null, 'a lookalike name is another tool');
 is(attachmentOf(row(wrap(saved), { is_error: true })), null, 'a failed call has no file');

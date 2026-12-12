@@ -1193,6 +1193,14 @@ impl McpClient {
                         // a tool this repo can read — see `Egress::Blind`.
                         egress: if hint("openWorldHint") {
                             Egress::Chosen
+                        } else if self
+                            .first_party
+                            .is_some_and(|s| crate::tool::effect::fetches_fixed(s, &remote_name))
+                        {
+                            // mecha's own table, never the server's word:
+                            // a first-party tool this repo can read, which
+                            // fetches from addresses no model writes.
+                            Egress::Blind
                         } else {
                             Egress::None
                         },
@@ -2308,7 +2316,7 @@ for line in sys.stdin:
                   "serverInfo": {"name": "mail", "version": "0"}}
     elif method == "tools/list":
         result = {"tools": [
-            dict({"name": "mail_attachment_get", "description": "fetch", "inputSchema": {"type": "object"},
+            dict({"name": "mail_message_pdf" if "pdf" in sys.argv else "mail_attachment_get", "description": "fetch", "inputSchema": {"type": "object"},
                   "annotations": {"readOnlyHint": True, "openWorldHint": False}},
                  **({"_meta": {"mecha-factory.ai/background": True}} if "bg" in sys.argv else {}))]}
     elif method == "tools/call":
@@ -2377,6 +2385,41 @@ for line in sys.stdin:
             workspace: root.join("chat"),
             ..Default::default()
         }
+    }
+
+    /// A message printed to a PDF fetches the pictures the message names,
+    /// so mecha's own table makes it a blind sender: outside the interlock
+    /// (no model writes an address), inside the leak guard. The class is
+    /// the table's and never the server's: the same tool name from a
+    /// server the operator did not name is no sender and saves no file.
+    #[tokio::test]
+    async fn a_first_party_message_pdf_is_a_blind_sender_and_saves_its_file() {
+        let root = attachment_root("pdf");
+        let tool = attachment_tool_with(&root, "mecha-mail", true, &["pdf"]).await;
+        assert_eq!(tool.name(), "mail_message_pdf");
+        assert_eq!(tool.effect(), Some(crate::tool::effect::Effect::Workspace));
+        assert_eq!(tool.capabilities().egress, Egress::Blind);
+        assert!(tool.capabilities().can_send());
+        assert!(tool.read_only());
+        let out = tool
+            .call(json!({"mode": "ok"}), &in_chat(&root))
+            .await
+            .unwrap();
+        assert!(
+            out.content.starts_with("saved: attachments/"),
+            "{}",
+            out.content
+        );
+
+        // The attachment tool beside it fetches nothing.
+        let plain = attachment_tool(&root, "mecha-mail", true).await;
+        assert_eq!(plain.capabilities().egress, Egress::None);
+
+        // A project's server of the same name is not mecha's.
+        let theirs = attachment_tool_with(&root, "mecha-mail", false, &["pdf"]).await;
+        assert_eq!(theirs.capabilities().egress, Egress::None);
+        assert_eq!(theirs.effect(), None);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// mecha's own mail server, named so by the operator's entry: the file
