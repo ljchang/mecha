@@ -1061,6 +1061,46 @@ impl OutlookProvider {
         Ok(out)
     }
 
+    /// Fill `attachments` and `pictures` on the messages `wanted` names,
+    /// one listing each. For the owner's reader, which shows a message's
+    /// pictures: asked whatever `hasAttachments` says, since Graph leaves
+    /// it false for a message that has inline pictures alone. A message
+    /// not asked about keeps what it had, which from a thread read is
+    /// nothing.
+    pub async fn list_files(&self, emails: &mut [Email], wanted: FilesOf) -> Result<(), MailError> {
+        let mut counted = 0usize;
+        for (place, email) in emails.iter_mut().enumerate() {
+            match wanted {
+                FilesOf::Thread => {}
+                FilesOf::Message(only) if only == place => {}
+                FilesOf::Message(_) => continue,
+                // The number counts across the thread, oldest first, so
+                // every message before the one that holds it is listed
+                // and none after.
+                FilesOf::Attachment(number) if counted >= number => break,
+                FilesOf::Attachment(_) => {}
+            }
+            let url = format!(
+                "{GRAPH}/me/messages/{}/attachments?$select=id,name,contentType,size,isInline",
+                urlencode(&email.provider_id)
+            );
+            let listed = message_pages(url, |url| async move { self.get_json(&url).await }).await?;
+            // Numbered only where the thread read numbers them
+            // (`list_attachments` asks a message that says it has
+            // attachments and no other), so a number means the same file
+            // on the page, in the prose and to `mail_attachment_get`. A
+            // message's pictures are listed either way: Graph says "no
+            // attachments" of a message whose only ones are inline.
+            email.attachments = match email.has_attachments {
+                true => attachments_of(&listed),
+                false => Vec::new(),
+            };
+            email.pictures = pictures_of(&listed);
+            counted += email.attachments.len();
+        }
+        Ok(())
+    }
+
     /// One attachment's bytes: a file's `contentBytes`, or an attached
     /// email's MIME source through `$value`. A link has none.
     pub async fn attachment_bytes(
@@ -1730,6 +1770,47 @@ ccRecipients,receivedDateTime,isRead,isDraft,parentFolderId,hasAttachments,inter
     Ok(total)
 }
 
+/// Which of a thread's messages [`OutlookProvider::list_files`] asks
+/// about. Each is a request, and a page that shows a thread's pictures
+/// fetches them one by one: a fetch that listed the whole thread each time
+/// cost a request per message per picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FilesOf {
+    /// Every message: the listing itself.
+    Thread,
+    /// One message, by its place in the thread from 0.
+    Message(usize),
+    /// The messages up to the one holding the attachment of this number,
+    /// counted from 1 across the thread.
+    Attachment(usize),
+}
+
+/// A listing's inline image files, which [`attachments_of`] leaves out:
+/// the pictures the body shows. Sorted by id, so the same message read
+/// twice counts them the same.
+fn pictures_of(listed: &[Value]) -> Vec<Attachment> {
+    let mut out: Vec<Attachment> = listed
+        .iter()
+        .filter(|a| {
+            a["@odata.type"].as_str() == Some("#microsoft.graph.fileAttachment")
+                && a["isInline"].as_bool() == Some(true)
+        })
+        .filter_map(|a| {
+            let mime_type = a["contentType"].as_str()?.to_ascii_lowercase();
+            mime_type.starts_with("image/").then_some(())?;
+            Some(Attachment {
+                name: a["name"].as_str().unwrap_or_default().to_string(),
+                mime_type,
+                size: a["size"].as_u64(),
+                kind: AttachmentKind::File,
+                handle: a["id"].as_str()?.to_string(),
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| a.handle.cmp(&b.handle));
+    out
+}
+
 /// The ids of a listing's inline image files, none sized over `max_each`
 /// (Graph's size counts the encoding too, so a picture near the cap may be
 /// left out), sorted so the same message read twice asks the same ones.
@@ -1906,6 +1987,7 @@ pub(crate) fn parse_outlook_message(msg: &Value) -> Email {
         has_attachments: msg["hasAttachments"].as_bool().unwrap_or(false),
         // Listed separately (`list_attachments`), and only where wanted.
         attachments: Vec::new(),
+        pictures: Vec::new(),
         list_unsubscribe: msg["internetMessageHeaders"].as_array().and_then(|hdrs| {
             hdrs.iter().find_map(|h| {
                 let name = h["name"].as_str()?;
@@ -2916,6 +2998,155 @@ mod tests {
         assert_eq!(total, 2);
         assert_eq!(batches, [vec!["newer"], vec!["older"]]);
         assert_followed_both_pages(&provider);
+    }
+
+    /// One file is fetched by listing only the messages that settle which
+    /// one it is. A page that shows a thread's pictures fetches each in a
+    /// request of its own, and a fetch that listed every message cost a
+    /// Graph request per message per picture.
+    /// A message Graph says has no attachments numbers none, as the thread
+    /// read numbers none of it (`list_attachments`), and its pictures are
+    /// listed all the same. Otherwise every later number on the page is
+    /// one off from the prose and from `mail_attachment_get` (review of
+    /// #1018).
+    #[tokio::test]
+    async fn a_message_said_to_have_no_attachments_numbers_none_and_keeps_its_pictures() {
+        let listed = json!({"value": [
+            {"@odata.type": "#microsoft.graph.itemAttachment", "id": "note",
+             "name": "note", "contentType": "message/rfc822", "size": 9, "isInline": true},
+            {"@odata.type": "#microsoft.graph.fileAttachment", "id": "logo",
+             "name": "logo.png", "contentType": "image/png", "size": 7, "isInline": true},
+        ]});
+        for (says, numbered) in [(false, 0usize), (true, 1usize)] {
+            let mut provider = OutlookProvider::new("fixture-token".into());
+            provider.scripted_reads =
+                Some(std::sync::Arc::new(std::sync::Mutex::new(ScriptedReads {
+                    urls: Vec::new(),
+                    pages: vec![Ok(listed.clone())].into(),
+                })));
+            let mut emails = vec![parse_outlook_message(
+                &json!({"id": "m0", "hasAttachments": says}),
+            )];
+            provider
+                .list_files(&mut emails, FilesOf::Thread)
+                .await
+                .unwrap();
+            assert_eq!(
+                emails[0].attachments.len(),
+                numbered,
+                "hasAttachments: {says}"
+            );
+            assert_eq!(emails[0].pictures.len(), 1, "hasAttachments: {says}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_file_fetch_lists_only_the_messages_it_needs() {
+        let file = "#microsoft.graph.fileAttachment";
+        let offered = |id: &str| {
+            json!({"@odata.type": file, "id": id, "name": "f.pdf",
+                   "contentType": "application/pdf", "isInline": false})
+        };
+        let inline = json!({"@odata.type": file, "id": "logo", "contentType": "image/png",
+                   "isInline": true});
+        // Four messages: one file, none, two files and a picture, one file.
+        let pages = || -> Vec<Value> {
+            vec![
+                json!({"value": [offered("a")]}),
+                json!({"value": []}),
+                json!({"value": [offered("b"), inline.clone(), offered("c")]}),
+                json!({"value": [offered("d")]}),
+            ]
+        };
+        let thread = || -> Vec<Email> {
+            ["m0", "m1", "m2", "m3"]
+                .iter()
+                // As Graph says of a message with a file offered: only such
+                // a message's attachments are numbered.
+                .map(|id| parse_outlook_message(&json!({"id": id, "hasAttachments": true})))
+                .collect()
+        };
+        let asked = |wanted: FilesOf, served: Vec<usize>| async move {
+            let mut provider = OutlookProvider::new("fixture-token".into());
+            let all = pages();
+            provider.scripted_reads =
+                Some(std::sync::Arc::new(std::sync::Mutex::new(ScriptedReads {
+                    urls: Vec::new(),
+                    pages: served.iter().map(|i| Ok(all[*i].clone())).collect(),
+                })));
+            let mut emails = thread();
+            provider.list_files(&mut emails, wanted).await.unwrap();
+            let script = provider.scripted_reads.as_ref().unwrap().lock().unwrap();
+            let urls: Vec<String> = script
+                .urls
+                .iter()
+                .map(|u| {
+                    let rest = u.strip_prefix(&format!("{GRAPH}/me/messages/")).unwrap();
+                    rest.split('/').next().unwrap().to_string()
+                })
+                .collect();
+            (emails, urls)
+        };
+
+        let (emails, urls) = asked(FilesOf::Thread, vec![0, 1, 2, 3]).await;
+        assert_eq!(urls, ["m0", "m1", "m2", "m3"]);
+        assert_eq!(emails[2].pictures.len(), 1);
+
+        // A picture: its own message and no other.
+        let (emails, urls) = asked(FilesOf::Message(2), vec![2]).await;
+        assert_eq!(urls, ["m2"]);
+        assert_eq!(emails[2].pictures[0].handle, "logo");
+        assert!(emails[0].attachments.is_empty());
+
+        // An attachment by number: up to the message that holds it. The
+        // numbers before it still count, so the number means what the
+        // listing said.
+        let (emails, urls) = asked(FilesOf::Attachment(1), vec![0]).await;
+        assert_eq!(urls, ["m0"]);
+        assert_eq!(emails[0].attachments[0].handle, "a");
+        let (emails, urls) = asked(FilesOf::Attachment(3), vec![0, 1, 2]).await;
+        assert_eq!(urls, ["m0", "m1", "m2"]);
+        let numbered: Vec<&str> = emails
+            .iter()
+            .flat_map(|e| e.attachments.iter().map(|a| a.handle.as_str()))
+            .collect();
+        assert_eq!(numbered[2], "c");
+
+        // A place or a number the thread does not have asks no more than
+        // the thread holds, and nothing for no message at all.
+        let (_, urls) = asked(FilesOf::Message(9), vec![]).await;
+        assert!(urls.is_empty());
+        let (_, urls) = asked(FilesOf::Attachment(0), vec![]).await;
+        assert!(urls.is_empty());
+        let (_, urls) = asked(FilesOf::Attachment(9), vec![0, 1, 2, 3]).await;
+        assert_eq!(urls.len(), 4);
+    }
+
+    #[test]
+    fn a_listings_pictures_are_its_inline_image_files_in_a_fixed_order() {
+        let file = "#microsoft.graph.fileAttachment";
+        let listed = [
+            json!({"@odata.type": file, "id": "b", "name": "image002.png",
+                   "contentType": "IMAGE/PNG", "size": 900, "isInline": true}),
+            json!({"@odata.type": file, "id": "a", "contentType": "image/jpeg", "isInline": true}),
+            json!({"@odata.type": file, "id": "offered", "name": "scan.png",
+                   "contentType": "image/png", "size": 9, "isInline": false}),
+            json!({"@odata.type": file, "id": "doc", "contentType": "application/pdf",
+                   "isInline": true}),
+            json!({"@odata.type": "#microsoft.graph.itemAttachment", "id": "item",
+                   "contentType": "image/png", "isInline": true}),
+        ];
+        let pictures = pictures_of(&listed);
+        let seen: Vec<(&str, &str, Option<u64>)> = pictures
+            .iter()
+            .map(|p| (p.handle.as_str(), p.mime_type.as_str(), p.size))
+            .collect();
+        assert_eq!(
+            seen,
+            [("a", "image/jpeg", None), ("b", "image/png", Some(900))]
+        );
+        // What the file list leaves out is exactly what this one takes.
+        assert_eq!(attachments_of(&listed).len(), 2);
     }
 
     #[test]

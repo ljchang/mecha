@@ -63,6 +63,9 @@ const {LORA_ENDPOINTS: loraEndpoints} = await import(join(web, 'src/lib/loras.js
 for (const path of loraEndpoints) paths.add(path);
 const {RULES_ENDPOINTS: rulesEndpoints} = await import(join(web, 'src/lib/mail-rules.js'));
 for (const path of rulesEndpoints) paths.add(path);
+// The reader's files, which `mail-files.js` builds the same way.
+const {MAIL_FILES_ENDPOINTS: mailFilesEndpoints} = await import(join(web, 'src/lib/mail-files.js'));
+for (const path of mailFilesEndpoints) paths.add(path);
 // The picture cards' verdicts in the assistant's chat, which `verdict.js`
 // builds the same way (a persona chat's are in `persona.js`'s list above).
 const {VERDICT_ENDPOINTS: verdictEndpoints} = await import(join(web, 'src/lib/verdict.js'));

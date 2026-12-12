@@ -369,6 +369,30 @@ On an Outlook account, the attachment list costs one more request per message
 that has attachments, and a failed list is noted beside the thread. Gmail's
 come with the thread itself.
 
+### Looking at a message's files yourself
+
+In the web app's Mail tab, each message of a thread shows what it carries
+under its body:
+
+- **Its pictures are shown.** The pictures the body shows inline, and any
+  picture attached, appear as thumbnails; click one to see it full size.
+  mecha reads them from your own mailbox, so the sender learns nothing. A
+  picture that lives on the web is still never fetched by the reader.
+- **Its attachments open.** A PDF, a picture or a text file opens in the
+  page's viewer, with a Download link beside it. Any other kind downloads.
+  A link to a OneDrive or SharePoint file is named and cannot be opened.
+- Only PNG, JPEG, GIF and WebP are shown as pictures. An SVG is a download.
+- At most twelve pictures are drawn under one message; the rest are counted.
+- Thumbnails load two at a time, so a long thread fills in over a few
+  seconds rather than all at once.
+- If the page says the mail program is missing or older than the server,
+  run the command it names (`cargo install --path mecha-mail`) and open the
+  thread again.
+
+This is you looking at your own mail: the web server asks the mail program
+directly (`mecha-mail files` and `mecha-mail file`), and no model, tool or
+chat is involved. Nothing is saved to a chat's folder.
+
 ### Saving an email as a PDF
 
 A receipt or confirmation often arrives as the email itself, with no file

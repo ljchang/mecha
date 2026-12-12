@@ -104,6 +104,7 @@ mod tests {
             is_starred: false,
             has_attachments: false,
             attachments: Vec::new(),
+            pictures: Vec::new(),
             list_unsubscribe: None,
             auto_submitted: None,
             precedence: None,

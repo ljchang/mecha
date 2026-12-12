@@ -4980,6 +4980,42 @@ to install, never a fallback to text.
   listing with no `@odata.type` at all (which `$select` is not documented to
   keep), is listed as a kind mecha cannot fetch rather than dropped. A message
   with `hasAttachments` must not read as having none.
+- **The owner's reader shows a message's files without a model**
+  (the owner, 2026-12-12). The web Mail tab lists a thread's files through
+  `GET /api/mail/files` and reads one through `GET /api/mail/file`, which
+  run `mecha-mail files` and `mecha-mail file` (`MailTools::thread_files`,
+  `thread_file`): the mail program, never a tool, so nothing here is on the
+  model's surface or in the cached tool list, and nothing is saved to a
+  chat's folder. The pictures a body shows from inside the message
+  (`Email::pictures`: Gmail's image parts with a `Content-ID` that the file
+  list leaves out, Graph's inline image files) are drawn under the message
+  without asking, since reading one's own mailbox tells the sender nothing;
+  a picture on the web is still never fetched by the reader. A file is named
+  by place (an attachment's thread number, or message and picture index),
+  never by a provider handle, because a handle is good for one read. The
+  route serves a picture as one by what the mailbox calls it (PNG, JPEG,
+  GIF, WebP; not SVG) and everything else as inert bytes, `nosniff` on both,
+  and the page decides a row's viewer by the same type rule
+  (`shownPicture`), so no viewer opens onto bytes served inert.
+  **A message is joined to its files by its id, never by its place.** The
+  listing carries each message's id, the one `render_thread` prints on the
+  `Message id (for mail_reply)` line, and `messageFiles` matches on it; no
+  id on either side, or an id two entries claim, shows no files. The page's
+  messages come from `parseThread`'s read of prose, where a body line
+  beginning `--- ` (a patch) opened a message of its own and a join by
+  place drew the next message's pictures under it (review of #1018);
+  `parseThread` now takes a `--- ` line as a message's start only when the
+  id line follows it. The server asks for the mail program beside itself
+  (`mail_program_path`, the `mail_rules::child_path` rule), never
+  by bare name on the service manager's `PATH`, and a missing or older
+  `mecha-mail` answers 503 with the command that installs it. Outlook pays
+  one listing per message for the thread's listing, since `hasAttachments`
+  is false for a message of inline pictures alone; one file's fetch lists
+  only the messages that settle it (`FilesOf`: a picture's own message, or
+  for an attachment's number the messages up to the one holding it). The
+  page loads thumbnails two at a time (`pictureTurn`), the mail queue's
+  rule for thread reads, since each is a `mecha-mail` child and a mailbox
+  read.
 - **Read-only, in the approval gate's sense.** It is `readOnlyHint` on the
   footing of a generated picture (the owner's ruling of 2026-09-25): it changes
   nothing in the mailbox and makes only a new file in the chat's own folder.

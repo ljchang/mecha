@@ -910,6 +910,7 @@ pub(crate) fn parse_gmail_message(header_read: HeaderRead, msg: &Value) -> Email
         is_starred,
         has_attachments,
         attachments: attachments_of(&msg["payload"]),
+        pictures: pictures_of(&msg["payload"]),
         list_unsubscribe,
         auto_submitted: first_header(headers.map(Vec::as_slice), "auto-submitted"),
         precedence: first_header(headers.map(Vec::as_slice), "precedence"),
@@ -1171,6 +1172,43 @@ fn attachments_of(payload: &Value) -> Vec<Attachment> {
     let mut out = Vec::new();
     walk(payload, &mut out);
     out
+}
+
+/// The pictures a message's body shows from inside it: every image part
+/// with a `Content-ID` that [`attachments_of`] does not already list, in
+/// MIME-tree order, with the handle `attachment_bytes` takes.
+fn pictures_of(payload: &Value) -> Vec<Attachment> {
+    embedded_pictures(payload)
+        .into_iter()
+        .filter(|picture| {
+            let named = !picture.part["filename"]
+                .as_str()
+                .unwrap_or_default()
+                .is_empty();
+            let offered = part_header(picture.part, "content-disposition").is_some_and(|d| {
+                d.trim_start()
+                    .to_ascii_lowercase()
+                    .starts_with("attachment")
+            });
+            !(named && offered)
+        })
+        .map(|picture| Attachment {
+            name: picture.part["filename"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+            mime_type: picture.mime_type,
+            size: picture.part["body"]["size"].as_u64(),
+            kind: AttachmentKind::File,
+            handle: match picture.part["body"]["attachmentId"].as_str() {
+                Some(id) => id.to_string(),
+                None => format!(
+                    "part:{}",
+                    picture.part["partId"].as_str().unwrap_or_default()
+                ),
+            },
+        })
+        .collect()
 }
 
 /// One header of a MIME part, by name.
@@ -2049,6 +2087,35 @@ mod attachment_tests {
         assert_eq!(urls.len(), 3, "{urls:?}");
         assert!(urls[1].ends_with("/attachments/att-2"));
         assert!(urls[2].ends_with("/attachments/att-3"));
+    }
+
+    #[test]
+    fn a_messages_pictures_are_the_embedded_images_its_file_list_leaves_out() {
+        let listed = attachments_of(&payload());
+        let pictures = pictures_of(&payload());
+        // Between them every named image part is somewhere, and none twice.
+        assert!(!pictures.is_empty(), "the fixture has an embedded logo");
+        for picture in &pictures {
+            assert!(picture.mime_type.starts_with("image/"));
+            assert!(
+                !listed.iter().any(|a| a.handle == picture.handle),
+                "{} is in both lists",
+                picture.handle
+            );
+        }
+        let offered = json!({"mimeType": "multipart/mixed", "parts": [
+            {"partId": "1", "mimeType": "image/png", "filename": "scan.png",
+             "headers": [{"name": "Content-ID", "value": "<scan>"},
+                         {"name": "Content-Disposition", "value": "attachment; filename=scan.png"}],
+             "body": {"size": 4, "attachmentId": "scan-id"}},
+            {"partId": "2", "mimeType": "image/gif", "filename": "",
+             "headers": [{"name": "Content-ID", "value": "<dot>"}],
+             "body": {"size": 4, "data": "AAAA"}}]});
+        let pictures = pictures_of(&offered);
+        assert_eq!(pictures.len(), 1, "an offered one is an attachment already");
+        assert_eq!(pictures[0].handle, "part:2");
+        assert_eq!(pictures[0].name, "");
+        assert_eq!(attachments_of(&offered)[0].handle, "scan-id");
     }
 
     #[test]

@@ -7,6 +7,7 @@
   import { parseThread } from './mail-thread.js';
   import { LANES, sortRows, acceptVerb, keyOf, senderOf, sweepGroups, ageOf, tickedGroups } from './mail-desk.js';
   import { MailQueue, HOLD_MS, VERB_PAST, VERB_LABEL, UNSEEN } from './mail-queue.svelte.js';
+  import MailFiles from './MailFiles.svelte';
   import MailBody from './MailBody.svelte';
   import RecipientInput from './RecipientInput.svelte';
   import { recipientLine, addressList } from './recipients.js';
@@ -477,7 +478,7 @@
       {:else if curRead.status === 'error'}
         <div class="warnline">{@render hazardGlyph()}<span>Could not read this thread: {curRead.text}</span></div>
       {:else if parsed}
-        {#each parsed.messages as msg}
+        {#each parsed.messages as msg, mi}
           <div class="msg">
             <div class="msg-meta">{msg.meta}</div>
             {#if msg.subject && msg.subject !== cur.subject}<div class="msg-subject">{msg.subject}</div>{/if}
@@ -490,6 +491,7 @@
                  mailto only, redirectors unwrapped so the link shows and goes
                  where it really leads, no image ever fetched. -->
             <div class="quoted"><span class="gutter"></span><div class="mailbody"><MailBody text={msg.body} /></div></div>
+            <MailFiles account={cur.account} thread={cur.thread_id} id={msg.id} first={mi === 0} />
           </div>
         {/each}
       {:else}

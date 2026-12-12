@@ -1192,6 +1192,12 @@ fn api() -> gate::Owned {
         )
         .at("/api/mail/read", Owner::Of(Feature::Mail), get(mail::read))
         .at(
+            "/api/mail/files",
+            Owner::Of(Feature::Mail),
+            get(mail::files),
+        )
+        .at("/api/mail/file", Owner::Of(Feature::Mail), get(mail::file))
+        .at(
             "/api/mail/act",
             Owner::Of(Feature::Mail),
             axum::routing::post(mail::act),
@@ -3035,6 +3041,9 @@ mod tests {
             "/api/mail",
             "/api/mail/read?thread=t&account=a",
             "/api/mail/calendars",
+            "/api/mail/files?thread=t&account=a",
+            "/api/mail/file?thread=t&account=a&number=1",
+            "/api/mail/file?thread=t&account=a&message=0&picture=0",
         ] {
             let response = test_router()
                 .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
