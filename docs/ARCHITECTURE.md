@@ -6265,8 +6265,27 @@ Decisions, each a bug if undone:
   `Tool::forget_conversation_state` still clears everything, for a front end
   with one conversation (`/clear`, the next batch item);
   `Tool::forget_conversation` drops one key, for a process that closes or
-  deletes one chat among many. Nothing is restored from a transcript: a
-  restarted process starts every conversation with nothing loaded.
+  deletes one chat among many.
+- **A rebuilt agent's `skill` tool shares what the last one's had loaded.**
+  `setup::Carried` hands the old tool to `prepare_carrying` beside the `todo`
+  handle, and `SkillTool::carrying` builds the new one over the same map
+  with the new build's own enabled set. A fresh tool would unload every open
+  chat's skills when a surface follows the router to another model, and lift
+  each `tools:` narrowing mid-conversation. A name the new set does not hold
+  is not loaded there: it neither narrows nor is carried.
+- **A reopened conversation's loaded skills are read back from its
+  transcript** (`SkillTool::rehydrate`, called wherever the plan is
+  rehydrated), never from a copy kept beside it. A skill counts as loaded
+  when the conversation as it now stands holds a `skill` call for it with no
+  `file` argument and a recorded result that is not an error, or when the
+  carried-state block's `skill` section reproduces it or names it as too
+  long to carry; only names in the current enabled set come back. A load
+  made before a compaction that carried no `skill` section is lost —
+  `[agent] carried_state` was off, or the agent that compacted had no
+  `skill` tool — and so is one in a turn a rewrite removed. Losing one
+  leaves the surface as wide as if the skill had never been loaded, so the
+  reader restores only the two shapes `carried_state` writes and guesses
+  nothing from a summary.
 - **The web chat and Slack still carry no skills** (`no_skills` in
   `serve::chat::web_agent_opts` and the Slack connector). Shared state is no
   longer the reason. The web switch waits on a ruling about incognito chats,

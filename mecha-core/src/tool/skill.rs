@@ -27,13 +27,15 @@
 //! [`crate::skill`] for the provenance argument this rests on.
 
 use super::{Capabilities, CarriedState, ConversationKey, Tool, ToolCtx, ToolOutput};
+use crate::compact::CARRIED_HEADER;
+use crate::message::{Block, Message};
 use crate::skill::Skill;
 use anyhow::Result;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// Loads skill bodies, and remembers which it has loaded.
 pub struct SkillTool {
@@ -52,14 +54,51 @@ pub struct SkillTool {
     /// narrowed every other chat's tool surface and was spliced into their
     /// compactions. Keyed as the `todo` plan is ([`ConversationKey::of`]),
     /// for the reason written there.
-    loaded: Mutex<HashMap<ConversationKey, Vec<String>>>,
+    ///
+    /// Behind an `Arc` so a rebuilt agent's tool can hold the *same* map
+    /// ([`SkillTool::carrying`]): a name is only ever read back through
+    /// [`loaded_in`](Self::loaded_in), which drops what this tool's own
+    /// enabled set does not hold.
+    loaded: Arc<Mutex<HashMap<ConversationKey, Vec<String>>>>,
 }
+
+/// The first words under a rendered skill's `# Skill:` line
+/// ([`SkillTool::render`]). With that line they are what
+/// [`SkillTool::loaded_from_transcript`] recognises a carried procedure by.
+const RENDER_HINT: &str = "If this procedure points at a file bundled with it,";
+
+/// What opens the `skill` section of a carried-state block.
+const CARRIED_INTRO: &str = "Skills loaded in this session,";
+
+/// The two ends of the line naming what was loaded and did not fit.
+const DROPPED_OPEN: &str = "[also loaded earlier, too long to carry: ";
+const DROPPED_CLOSE: &str = ". Call `skill` again if you need one of them.]";
 
 impl SkillTool {
     pub fn new(available: Vec<Skill>) -> Self {
         SkillTool {
             available,
-            loaded: Mutex::new(HashMap::new()),
+            loaded: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    /// A tool over `available` that shares what `previous` has loaded, for
+    /// an agent rebuilt while its conversations stay open (a web process
+    /// following the router to another model).
+    ///
+    /// **The same map, not a copy**, as the rebuild keeps the same `todo`
+    /// handle: a run still finishing on the old agent can load a skill after
+    /// the new one was built, and a copy taken at the rebuild would miss it.
+    /// A fresh tool instead would unload every open chat's skills at the
+    /// switch, and lift each `tools:` narrowing mid-conversation.
+    ///
+    /// The enabled set is the new build's own. A name loaded under the old
+    /// set and absent from this one is not loaded here: it does not narrow,
+    /// is not carried, and is not an error.
+    pub fn carrying(available: Vec<Skill>, previous: &SkillTool) -> Self {
+        SkillTool {
+            available,
+            loaded: Arc::clone(&previous.loaded),
         }
     }
 
@@ -72,8 +111,142 @@ impl SkillTool {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(key)
-            .cloned()
+            .map(|names| {
+                // Only what this tool can serve: the map may be shared with
+                // an earlier build whose enabled set was wider
+                // ([`carrying`](Self::carrying)).
+                names
+                    .iter()
+                    .filter(|n| self.skill(n).is_some())
+                    .cloned()
+                    .collect()
+            })
             .unwrap_or_default()
+    }
+
+    /// Put back what a reopened conversation had loaded, from its transcript,
+    /// and say how many skills that was.
+    ///
+    /// Loaded skills live in memory, so a restarted process or a resumed
+    /// chat held none: the procedure was still in the transcript the model
+    /// re-reads while its `tools:` narrowing was gone, and the next
+    /// compaction carried nothing. Read from the transcript for the reason
+    /// the plan is (`TodoTool::rehydrate`): it is already the record, and a
+    /// second copy is the thing that can disagree with it.
+    ///
+    /// Added to what `key` already holds, never replacing it, and a
+    /// transcript that shows no load leaves no entry behind.
+    pub fn rehydrate(&self, key: &ConversationKey, messages: &[Message]) -> usize {
+        let restored = self.loaded_from_transcript(messages);
+        if restored.is_empty() {
+            return 0;
+        }
+        let mut all = self.loaded.lock().unwrap_or_else(|e| e.into_inner());
+        let loaded = all.entry(key.clone()).or_default();
+        let mut merged = restored.clone();
+        merged.extend(loaded.drain(..).filter(|n| !restored.contains(n)));
+        *loaded = merged;
+        restored.len()
+    }
+
+    /// The skills a transcript shows loaded, oldest first, each once, and
+    /// only names in this tool's enabled set.
+    ///
+    /// Two places hold a load, the same two the plan is read from:
+    ///
+    /// - **A `skill` call that succeeded**: a `tool_use` named `skill` with
+    ///   no `file` argument, whose result is present and not an error. A
+    ///   refused or failed call is not a load, a bundled-file read is not
+    ///   one ([`call`](Tool::call) does not count it either), and a call
+    ///   with no recorded result is not known to have succeeded.
+    /// - **The carried-state block** in the head message, for loads a
+    ///   compaction cut: `compact::rebuild` drops every message before the
+    ///   cut, and what [`carried_state`](Tool::carried_state) wrote is then
+    ///   the only record. A procedure is recognised by its `# Skill:` line
+    ///   with the fixed line under it, inside the section this tool opens;
+    ///   the names on the too-long-to-carry line count as well, since they
+    ///   were loaded and still narrowed.
+    ///
+    /// **A load before a compaction is lost** when that compaction carried
+    /// no `skill` section: `[agent] carried_state` was off, or the agent
+    /// that compacted had no `skill` tool (a surface built with skills off).
+    /// Then nothing is restored for it, which leaves the surface as wide as
+    /// a conversation that never loaded the skill.
+    ///
+    /// Read from the conversation as it now stands, never from what a
+    /// rewrite removed: a rolled-back turn's load did not happen.
+    pub fn loaded_from_transcript(&self, messages: &[Message]) -> Vec<String> {
+        let mut succeeded: std::collections::HashSet<&str> = Default::default();
+        for b in messages.iter().flat_map(|m| m.content.iter()) {
+            if let Block::ToolResult {
+                tool_use_id,
+                is_error: false,
+                ..
+            } = b
+            {
+                succeeded.insert(tool_use_id.as_str());
+            }
+        }
+        let mut names: Vec<String> = Vec::new();
+        let mut add = |name: &str| {
+            if self.skill(name).is_some() && !names.iter().any(|n| n == name) {
+                names.push(name.to_string());
+            }
+        };
+        for block in messages.iter().flat_map(|m| m.content.iter()) {
+            match block {
+                Block::ToolUse { id, name, input }
+                    if name == "skill"
+                        && succeeded.contains(id.as_str())
+                        && input.get("file").and_then(Value::as_str).is_none() =>
+                {
+                    if let Some(skill) = input.get("name").and_then(Value::as_str) {
+                        add(skill.trim());
+                    }
+                }
+                Block::Text { text } if text.trim_start().starts_with(CARRIED_HEADER) => {
+                    for skill in Self::carried_names(text) {
+                        add(skill);
+                    }
+                }
+                _ => {}
+            }
+        }
+        names
+    }
+
+    /// Names a carried-state block's `skill` section holds: the ones named
+    /// as too long to carry (loaded earliest, mostly), then the procedures
+    /// reproduced, in the order written.
+    ///
+    /// The section has no end marker a procedure could not also contain — a
+    /// body is the owner's markdown, `## ` headings included — so this reads
+    /// from the section's opening to the end of the block and trusts only
+    /// the two shapes `carried_state` writes.
+    fn carried_names(text: &str) -> Vec<&str> {
+        let Some(at) = text.find(&format!("\n## skill\n{CARRIED_INTRO}")) else {
+            return Vec::new();
+        };
+        let lines: Vec<&str> = text[at..].lines().collect();
+        let mut dropped: Vec<&str> = Vec::new();
+        let mut kept: Vec<&str> = Vec::new();
+        for (i, line) in lines.iter().enumerate() {
+            if let Some(name) = line.strip_prefix("# Skill: ") {
+                if lines
+                    .get(i + 1)
+                    .is_some_and(|next| next.starts_with(RENDER_HINT))
+                {
+                    kept.push(name.trim());
+                }
+            } else if let Some(list) = line
+                .strip_prefix(DROPPED_OPEN)
+                .and_then(|rest| rest.strip_suffix(DROPPED_CLOSE))
+            {
+                dropped.extend(list.split(", ").map(str::trim));
+            }
+        }
+        dropped.extend(kept);
+        dropped
     }
 
     /// What the run in `ctx` has loaded — the key the writer used.
@@ -141,7 +314,7 @@ impl SkillTool {
     fn render(skill: &Skill) -> String {
         format!(
             "# Skill: {}\n\
-             If this procedure points at a file bundled with it, call `skill` \
+             {RENDER_HINT} call `skill` \
              again with `file` set to that name — the ordinary file tools \
              cannot reach it, since a skill lives outside the workspace.\n\n{}",
             skill.name, skill.body
@@ -358,14 +531,13 @@ impl Tool for SkillTool {
         dropped.reverse();
 
         let mut body = format!(
-            "Skills loaded in this session, reproduced in full because a \
+            "{CARRIED_INTRO} reproduced in full because a \
              summary of a procedure is a different procedure:\n\n{}",
             kept.join("\n\n---\n\n")
         );
         if !dropped.is_empty() {
             body.push_str(&format!(
-                "\n\n[also loaded earlier, too long to carry: {}. Call `skill` again if \
-                 you need one of them.]",
+                "\n\n{DROPPED_OPEN}{}{DROPPED_CLOSE}",
                 dropped.join(", ")
             ));
         }
@@ -414,7 +586,6 @@ impl Tool for SkillTool {
 mod tests {
     use super::*;
     use std::path::PathBuf;
-    use std::sync::Arc;
 
     fn skill(name: &str, tools: Option<Vec<&str>>) -> Skill {
         Skill {
@@ -806,5 +977,208 @@ mod tests {
         load_in(&tool, "audit", &at("/w/one")).await;
         assert_eq!(tool.loaded(&at("/w/one")), vec!["audit"]);
         assert_eq!(tool.narrows_surface_to(&at("/w/two")), None);
+    }
+
+    /// One recorded `skill` call and its result, as a transcript holds them.
+    fn recorded(id: &str, input: Value, is_error: bool) -> [Message; 2] {
+        [
+            Message::assistant(vec![Block::ToolUse {
+                id: id.into(),
+                name: "skill".into(),
+                input,
+            }]),
+            Message::tool_results(vec![Block::ToolResult {
+                tool_use_id: id.into(),
+                content: "recorded".into(),
+                is_error,
+            }]),
+        ]
+    }
+
+    fn transcript(calls: Vec<[Message; 2]>) -> Vec<Message> {
+        let mut out = vec![Message::user("the task")];
+        out.extend(calls.into_iter().flatten());
+        out
+    }
+
+    /// A resumed chat held nothing: the procedure was in the transcript and
+    /// its `tools:` narrowing was gone.
+    #[tokio::test]
+    async fn a_reopened_conversation_gets_its_loaded_skills_back_from_the_transcript() {
+        let tool = SkillTool::new(vec![
+            skill("audit", Some(vec!["fs_read"])),
+            skill("brief", None),
+        ]);
+        let msgs = transcript(vec![
+            recorded("t1", json!({"name": "brief"}), false),
+            recorded("t2", json!({"name": " audit "}), false),
+            recorded("t3", json!({"name": "brief"}), false),
+        ]);
+        let ctx = chat("resumed");
+        assert_eq!(tool.rehydrate(&ConversationKey::of(&ctx), &msgs), 2);
+
+        assert_eq!(
+            tool.loaded(&ctx),
+            vec!["brief", "audit"],
+            "first-load order, each once"
+        );
+        assert_eq!(tool.narrows_surface_to(&ctx).unwrap(), vec!["fs_read"]);
+        assert!(tool
+            .carried_state(&ctx)
+            .unwrap()
+            .body
+            .contains("the audit procedure"));
+        assert!(tool.loaded(&chat("another")).is_empty(), "and only there");
+    }
+
+    #[tokio::test]
+    async fn a_call_that_did_not_load_a_skill_restores_none() {
+        let tool = SkillTool::new(vec![
+            skill("audit", Some(vec!["fs_read"])),
+            skill("brief", Some(vec!["fs_list"])),
+            skill("notes", Some(vec!["fs_write"])),
+        ]);
+        let mut msgs = transcript(vec![
+            // Refused or failed: not a load.
+            recorded("t1", json!({"name": "audit"}), true),
+            // A bundled file read is not adopting the procedure.
+            recorded("t2", json!({"name": "brief", "file": "ref.md"}), false),
+        ]);
+        // A call whose result was never recorded is not known to have loaded.
+        msgs.push(Message::assistant(vec![Block::ToolUse {
+            id: "t3".into(),
+            name: "skill".into(),
+            input: json!({"name": "notes"}),
+        }]));
+        // And another tool's call that happens to carry a `name`.
+        msgs.push(Message::assistant(vec![Block::ToolUse {
+            id: "t4".into(),
+            name: "fs_read".into(),
+            input: json!({"name": "audit"}),
+        }]));
+        msgs.push(Message::tool_results(vec![Block::ToolResult {
+            tool_use_id: "t4".into(),
+            content: "x".into(),
+            is_error: false,
+        }]));
+
+        let ctx = chat("resumed");
+        assert_eq!(tool.rehydrate(&ConversationKey::of(&ctx), &msgs), 0);
+        assert!(tool.loaded(&ctx).is_empty());
+        assert_eq!(tool.narrows_surface_to(&ctx), None);
+    }
+
+    /// The store changed since the chat was recorded: a skill no longer
+    /// enabled is not loaded, not narrowing, and not an error.
+    #[tokio::test]
+    async fn a_skill_no_longer_enabled_is_not_restored() {
+        let tool = SkillTool::new(vec![skill("brief", None)]);
+        let msgs = transcript(vec![
+            recorded("t1", json!({"name": "audit"}), false),
+            recorded("t2", json!({"name": "brief"}), false),
+        ]);
+        let ctx = chat("resumed");
+        assert_eq!(tool.rehydrate(&ConversationKey::of(&ctx), &msgs), 1);
+        assert_eq!(tool.loaded(&ctx), vec!["brief"]);
+    }
+
+    /// A compaction cuts the `skill` call; the carried block is then the
+    /// only record, read back through the real `compact::rebuild` shape.
+    #[tokio::test]
+    async fn a_load_cut_by_a_compaction_is_restored_from_the_carried_block() {
+        let mut audit = skill("audit", Some(vec!["fs_read"]));
+        // A procedure's own headings must not end the section early.
+        audit.body = "## Steps\n1. read\n\n## Then\n2. report".into();
+        let mut big = skill("big", Some(vec!["fs_list"]));
+        big.body = "x".repeat(CARRIED_BUDGET * 2);
+        let enabled = vec![audit, big, skill("later", None), skill("unused", None)];
+
+        let before = SkillTool::new(enabled.clone());
+        let ctx = chat("long");
+        load_in(&before, "big", &ctx).await;
+        load_in(&before, "audit", &ctx).await;
+        let msgs = transcript(vec![
+            recorded("t1", json!({"name": "big"}), false),
+            recorded("t2", json!({"name": "audit"}), false),
+            recorded("t3", json!({"name": "later"}), false),
+        ]);
+        let carried = before.carried_state(&ctx).unwrap();
+        // Cut after the first two calls: only `later`'s survives as a call.
+        let rebuilt = crate::compact::rebuild(
+            &msgs,
+            5,
+            "a summary that mentions # Skill: unused in passing",
+            &[
+                (carried.label.as_str(), carried.body.as_str()),
+                ("todo", "0/1 done\n[ ] # Skill: unused"),
+            ],
+        );
+        assert!(
+            !rebuilt.iter().any(|m| m
+                .tool_uses()
+                .iter()
+                .any(|(id, _, _)| *id == "t1" || *id == "t2")),
+            "the fixture has to cut the loads it is about"
+        );
+
+        let after = SkillTool::new(enabled);
+        assert_eq!(after.rehydrate(&ConversationKey::of(&ctx), &rebuilt), 3);
+        assert_eq!(
+            after.loaded(&ctx),
+            vec!["big", "audit", "later"],
+            "the one too long to carry was loaded too, and `unused` never was"
+        );
+        let mut narrowed = after.narrows_surface_to(&ctx).unwrap();
+        narrowed.sort();
+        assert_eq!(narrowed, vec!["fs_list", "fs_read"]);
+    }
+
+    /// When the compaction carried nothing for this tool, a load before it
+    /// is gone, and nothing is guessed in its place.
+    #[tokio::test]
+    async fn a_compaction_that_carried_no_skills_restores_nothing_cut_by_it() {
+        let tool = SkillTool::new(vec![skill("audit", Some(vec!["fs_read"]))]);
+        let msgs = transcript(vec![recorded("t1", json!({"name": "audit"}), false)]);
+        let rebuilt = crate::compact::rebuild(
+            &msgs,
+            3,
+            "loaded the audit skill; # Skill: audit",
+            &[("todo", "0/1 done\n[ ] follow the audit skill")],
+        );
+        assert_eq!(
+            tool.rehydrate(&ConversationKey::of(&chat("c")), &rebuilt),
+            0
+        );
+    }
+
+    /// An agent rebuilt for a model switch gets a new tool. A fresh one
+    /// unloaded every open chat's skills and lifted their narrowing.
+    #[tokio::test]
+    async fn a_rebuilt_agents_tool_keeps_what_each_conversation_loaded() {
+        let old = SkillTool::new(vec![
+            skill("audit", Some(vec!["fs_read"])),
+            skill("brief", Some(vec!["mail_send"])),
+        ]);
+        let (a, b) = (chat("chat-a"), chat("chat-b"));
+        load_in(&old, "audit", &a).await;
+        load_in(&old, "brief", &b).await;
+
+        // The new build's enabled set no longer holds `brief`.
+        let new = SkillTool::carrying(vec![skill("audit", Some(vec!["fs_read"]))], &old);
+
+        assert_eq!(new.loaded(&a), vec!["audit"]);
+        assert_eq!(new.narrows_surface_to(&a).unwrap(), vec!["fs_read"]);
+        assert!(new.carried_state(&a).is_some());
+        // Gone from the set: not loaded, no narrowing, nothing carried.
+        assert!(new.loaded(&b).is_empty());
+        assert_eq!(new.narrows_surface_to(&b), None);
+        assert!(new.carried_state(&b).is_none());
+
+        // A run still finishing on the old agent loads one after the switch.
+        load_in(&old, "audit", &b).await;
+        assert_eq!(new.loaded(&b), vec!["audit"]);
+        // And a chat closed on the new agent is closed.
+        new.forget_in(&ConversationKey::of(&a));
+        assert!(old.loaded(&a).is_empty());
     }
 }

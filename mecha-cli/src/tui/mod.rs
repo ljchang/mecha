@@ -850,6 +850,9 @@ pub async fn execute(global: &GlobalOpts, resume: Option<String>, no_session: bo
             let plan = mecha_core::tool::todo::PlanKey::of(&prepared.agent.context().tools);
             todo.rehydrate(&plan, &prior.messages);
         }
+        // The skills it had loaded come back the same way, so `/skills` and
+        // the tool surface agree with the transcript from the first turn.
+        prepared.restore_loaded_skills(&prior.messages);
         convo = prior;
         mecha_core::archive::reopened(&path, &meta.id);
         session = Some(Session { meta, path });

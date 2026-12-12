@@ -3056,6 +3056,13 @@ fn ensure_session_as<'a>(
                         &convo.messages,
                     );
                 }
+                // And its loaded skills, on an agent that carries skills.
+                if let Some(skill) = &bound.skill {
+                    skill.rehydrate(
+                        &mecha_core::tool::ConversationKey::Conversation(key.to_string()),
+                        &convo.messages,
+                    );
+                }
                 // Picked back up: out of the archive, as every resume is.
                 mecha_core::archive::reopened(&path, &meta.id);
                 (Session { meta, path }, convo)
@@ -7455,6 +7462,17 @@ fn resume_locked(
         let plan = mecha_core::tool::todo::PlanKey::Conversation(key.clone());
         if let Some(n) = todo.rehydrate(&plan, &conversation.messages) {
             tracing::debug!(items = n, "restored the resumed session's todo list");
+        }
+    }
+    // Its loaded skills the same way, and under the same key, on an agent
+    // that carries skills: read from the transcript, never kept beside it.
+    if let Some(skill) = &bound.skill {
+        let n = skill.rehydrate(
+            &mecha_core::tool::ConversationKey::Conversation(key.clone()),
+            &conversation.messages,
+        );
+        if n > 0 {
+            tracing::debug!(skills = n, "restored the resumed session's loaded skills");
         }
     }
     let mut conversation = conversation;
