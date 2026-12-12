@@ -254,6 +254,7 @@ export const ROUTES = [
   ['*', /^\/api\/loras\/image\/layer\//, () => new Response('the demo keeps no LoRAs', { status: 501 })],
   ['*', /^\/api\/loras\/(image|video)(\/[^/]+)?$/, () => new Response('the demo keeps no LoRAs', { status: 501 })],
   ['GET', /^\/api\/settings\/lock$/, () => fx.lockSettings],
+  ['GET', /^\/api\/settings\/chats$/, () => fx.chatsSettings],
   ['GET', /^\/api\/github\/picker$/, () => fx.githubPicker],
   ['GET', /^\/api\/settings\/images$/, () => fx.chatImages],
 
@@ -466,6 +467,7 @@ export const ROUTES = [
           'library/voices/(sample|lock)',
           'speak',
           'settings/lock',
+          'settings/chats',
           'github/picker/(selection|packages)',
           'settings/images',
           'model/(use|cancel)',
