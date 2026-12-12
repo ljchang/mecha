@@ -11,6 +11,16 @@
 //! every store, and only `mecha embedder use` makes one. A new install writes
 //! the record for [`DEFAULT`].
 //!
+//! **The picture half follows image learning** (the owner's ruling of
+//! 2026-12-11): the record names a model's projector while image learning is
+//! switched on, and not otherwise, because a loaded projector costs about
+//! 1 GiB that a machine drawing no pictures should not pay. The launcher is a
+//! shell script and cannot read the switch, so whoever writes the switch
+//! rewrites the record ([`follow_image_learning`]) and `mecha embedder use`
+//! asks the same question ([`pictures_wanted`]). The switch was first written
+//! with nothing following it: image learning went on the evening the catalog
+//! shipped and the server stayed text only until the owner asked why.
+//!
 //! **Everything that differs between models lives on the entry**, because
 //! each of these was a silent failure when it was a constant somewhere else:
 //! `--pooling last` (required for the decoder families, wrong for Gemma's
@@ -123,8 +133,9 @@ pub struct Entry {
     pub revision: &'static str,
     /// The text model.
     pub weights: HubFile,
-    /// The picture half, loaded only when pictures are wanted (the owner's
-    /// ruling of 2026-12-11: image learning on). `None`: text only.
+    /// The picture half, loaded only while image learning is on
+    /// ([`pictures_wanted`]) or the owner asked for it by hand. `None`: text
+    /// only.
     pub projector: Option<HubFile>,
     /// Flags after `-m`, `--mmproj`, the port and the alias: pooling,
     /// context and batch.
@@ -393,6 +404,112 @@ pub fn write_choice(mecha_home: &Path, e: &Entry, pictures: bool) -> Result<()> 
     std::fs::rename(&tmp, &path).with_context(|| format!("writing {}", path.display()))
 }
 
+/// Whether this machine's embeddings server should load its picture half:
+/// image learning switched on (module doc). The switch and never the
+/// feature's readout, as tool registration asks it: a server that reloads
+/// when an unrelated setting is mistyped would be a second surprise.
+pub fn pictures_wanted(cfg: &crate::config::Config) -> bool {
+    crate::feature::switched_on(cfg, crate::feature::Feature::ImageLearning)
+}
+
+/// What [`follow_image_learning`] found, or did to the record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Followed {
+    /// Nothing to change: image learning is off and was, there is no record
+    /// (mecha chose no embedder here), the model has no picture half, or the
+    /// record already agrees.
+    Unchanged,
+    /// The record now names the picture half; the server reads it at its
+    /// next start ([`stop_server`]).
+    Loaded { id: &'static str },
+    /// The record no longer names it.
+    Dropped { id: &'static str },
+    /// Wanted, and the projector is not in the cache: nothing was written,
+    /// because a record naming a file that is not there is a server that
+    /// cannot start. Fetch `file`, then ask again.
+    Missing { id: &'static str, file: HubFile },
+    /// The record is not what this mecha writes for its model (an older
+    /// pin, or edited by hand): left as it is, since rewriting it could
+    /// name weights that were never fetched. `mecha embedder use <id>`
+    /// rewrites it whole.
+    Foreign { id: &'static str },
+}
+
+/// Make the record's picture half agree with image learning, after a write
+/// to the feature switches: `was` and `now` are [`pictures_wanted`] before
+/// and after it. On is kept on by every write (it loses nothing, and repairs
+/// a record written before this existed); off is applied only by the write
+/// that turned image learning off, so a picture half the owner asked for by
+/// hand (`mecha embedder use <id> --pictures`) survives an unrelated switch.
+/// Writes the record only: the caller stops the server.
+pub fn follow_image_learning(
+    mecha_home: &Path,
+    hub: &Path,
+    was: bool,
+    now: bool,
+) -> Result<Followed> {
+    if !was && !now {
+        return Ok(Followed::Unchanged);
+    }
+    let Some(choice) = read_choice(mecha_home)? else {
+        return Ok(Followed::Unchanged);
+    };
+    let e = entry(&choice.id).expect("read_choice checked it");
+    let Some(projector) = e.projector else {
+        return Ok(Followed::Unchanged);
+    };
+    if choice.pictures == now {
+        return Ok(Followed::Unchanged);
+    }
+    let path = record_path(mecha_home);
+    let text =
+        std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+    // Its settings, not its comment: a later mecha may word the header anew.
+    let settings = |t: &str| -> Vec<String> {
+        t.lines()
+            .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    if settings(&text) != settings(&render_record(e, choice.pictures)) {
+        return Ok(Followed::Foreign { id: e.id });
+    }
+    if now
+        && crate::fetch::cached(hub, e.repo, e.revision, &projector, false)?
+            != crate::fetch::Cached::Verified
+    {
+        return Ok(Followed::Missing {
+            id: e.id,
+            file: projector,
+        });
+    }
+    write_choice(mecha_home, e, now)?;
+    Ok(if now {
+        Followed::Loaded { id: e.id }
+    } else {
+        Followed::Dropped { id: e.id }
+    })
+}
+
+/// Stop the running embeddings server so its next request starts the
+/// launcher again, which reads the record. The socket stays and holds the
+/// port. `false`: it was not stopped, and `say` was told what to do instead.
+pub fn stop_server(say: crate::install::Say<'_>) -> bool {
+    if !cfg!(target_os = "linux") {
+        say("restart the embeddings agent (or wait ten idle minutes) so it reads the record");
+        return false;
+    }
+    match crate::engine_gate::systemctl("stop", &["llama-embed.service"]) {
+        Ok(()) => true,
+        Err(err) => {
+            say(&format!(
+                "could not stop llama-embed.service ({err:#}); restart your embeddings server so it reads the record"
+            ));
+            false
+        }
+    }
+}
+
 /// What the graph must be told about an entry, as environment names and
 /// values: mecha-graph reads the same keys from its config's `[llm]` table
 /// (`embed_model`, `embed_dims`, `embed_max_chars`). `None`: the graph's
@@ -648,19 +765,10 @@ pub async fn switch(
         e.id,
         record_path(mecha_home).display()
     ));
-    let mut done = Switched::default();
-    if cfg!(target_os = "linux") {
-        // The socket stays and holds the port; the next request starts the
-        // launcher again, which reads the record.
-        match crate::engine_gate::systemctl("stop", &["llama-embed.service"]) {
-            Ok(()) => done.stopped = true,
-            Err(err) => say(&format!(
-                "could not stop llama-embed.service ({err:#}); restart your embeddings server so it reads the record"
-            )),
-        }
-    } else {
-        say("restart the embeddings agent (or wait ten idle minutes) so it reads the record");
-    }
+    let mut done = Switched {
+        stopped: stop_server(say),
+        ..Switched::default()
+    };
     done.mcp_env = update_mcp_env(mecha_config, e)?;
     done.graph_config = update_graph_config(graph_config, e)?;
     Ok(done)
@@ -782,6 +890,154 @@ mod tests {
             "{text}"
         );
         assert!(render_record(&EMBEDDINGGEMMA_2, false).contains("EMBED_MMPROJ=\n"));
+    }
+
+    /// A pinned file as the cache holds a verified one: a blob named by its
+    /// sha256, of the pinned size (sparse: nothing is written), linked from
+    /// the snapshot.
+    #[cfg(unix)]
+    fn in_cache(hub: &Path, e: &Entry, f: &HubFile) {
+        let repo = hub.join(format!("models--{}", e.repo.replace('/', "--")));
+        let snap = repo.join("snapshots").join(e.revision);
+        std::fs::create_dir_all(&snap).unwrap();
+        std::fs::create_dir_all(repo.join("blobs")).unwrap();
+        let blob = repo.join("blobs").join(f.sha256);
+        std::fs::File::create(&blob)
+            .unwrap()
+            .set_len(f.bytes)
+            .unwrap();
+        std::os::unix::fs::symlink(&blob, snap.join(f.path)).unwrap();
+    }
+
+    /// The owner's ruling of 2026-12-11, held where the record is written:
+    /// image learning on names the projector, the write that turns it off
+    /// drops it, and nothing else moves it. On the machine this was built
+    /// for, image learning was switched on and the record stayed text only.
+    #[cfg(unix)]
+    #[test]
+    fn the_picture_half_follows_image_learning() {
+        let home = scratch("follow");
+        let hub = home.join("hub");
+        let home = home.as_path();
+        let pictures = || read_choice(home).unwrap().unwrap().pictures;
+        let id = EMBEDDINGGEMMA_2.id;
+        let projector = EMBEDDINGGEMMA_2.projector.unwrap();
+
+        // No record: mecha chose no embedder here, and writes none.
+        assert_eq!(
+            follow_image_learning(home, &hub, false, true).unwrap(),
+            Followed::Unchanged
+        );
+        assert!(!record_path(home).exists());
+
+        // On, and the projector was never fetched: nothing is written, since
+        // the launcher refuses a record naming a file that is not there.
+        write_choice(home, &EMBEDDINGGEMMA_2, false).unwrap();
+        assert_eq!(
+            follow_image_learning(home, &hub, false, true).unwrap(),
+            Followed::Missing {
+                id,
+                file: projector
+            }
+        );
+        assert!(!pictures());
+
+        // Fetched: the record names it, and asking again changes nothing.
+        in_cache(&hub, &EMBEDDINGGEMMA_2, &projector);
+        assert_eq!(
+            follow_image_learning(home, &hub, false, true).unwrap(),
+            Followed::Loaded { id }
+        );
+        assert!(pictures());
+        assert_eq!(
+            follow_image_learning(home, &hub, true, true).unwrap(),
+            Followed::Unchanged
+        );
+
+        // A record written text only while the switch was already on (this
+        // machine's state): the next write of any switch repairs it.
+        write_choice(home, &EMBEDDINGGEMMA_2, false).unwrap();
+        assert_eq!(
+            follow_image_learning(home, &hub, true, true).unwrap(),
+            Followed::Loaded { id }
+        );
+
+        // The write that turns image learning off drops it.
+        assert_eq!(
+            follow_image_learning(home, &hub, true, false).unwrap(),
+            Followed::Dropped { id }
+        );
+        assert!(!pictures());
+
+        // Asked for by hand with image learning off: an unrelated switch
+        // leaves it.
+        write_choice(home, &EMBEDDINGGEMMA_2, true).unwrap();
+        assert_eq!(
+            follow_image_learning(home, &hub, false, false).unwrap(),
+            Followed::Unchanged
+        );
+        assert!(pictures());
+
+        // A model with no picture half has nothing to follow.
+        write_choice(home, &HARRIER, false).unwrap();
+        assert_eq!(
+            follow_image_learning(home, &hub, false, true).unwrap(),
+            Followed::Unchanged
+        );
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    /// A record this mecha would not have written is left alone: rewriting
+    /// it from the entry could name weights that were never fetched. A
+    /// reworded header is not such a record.
+    #[cfg(unix)]
+    #[test]
+    fn a_record_edited_by_hand_is_not_rewritten() {
+        let home = scratch("foreign");
+        let hub = home.join("hub");
+        let home = home.as_path();
+        in_cache(
+            &hub,
+            &EMBEDDINGGEMMA_2,
+            &EMBEDDINGGEMMA_2.projector.unwrap(),
+        );
+        let ours = render_record(&EMBEDDINGGEMMA_2, false);
+        let edited = ours.replace(EMBEDDINGGEMMA_2.revision, "an-older-revision");
+        assert_ne!(edited, ours);
+        std::fs::write(record_path(home), &edited).unwrap();
+        assert_eq!(
+            follow_image_learning(home, &hub, false, true).unwrap(),
+            Followed::Foreign {
+                id: EMBEDDINGGEMMA_2.id
+            }
+        );
+        assert_eq!(std::fs::read_to_string(record_path(home)).unwrap(), edited);
+
+        let reworded = ours.replacen("# Written by", "# Kept by", 1);
+        assert_ne!(reworded, ours);
+        std::fs::write(record_path(home), &reworded).unwrap();
+        assert_eq!(
+            follow_image_learning(home, &hub, false, true).unwrap(),
+            Followed::Loaded {
+                id: EMBEDDINGGEMMA_2.id
+            }
+        );
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    /// The picture half is wanted exactly where image learning is switched
+    /// on, its need for the image feature included.
+    #[test]
+    fn pictures_are_wanted_where_image_learning_is_on() {
+        use crate::feature::{set_switch, Feature};
+        let mut cfg = crate::config::Config::default();
+        assert!(!pictures_wanted(&cfg));
+        set_switch(&mut cfg, Feature::ImageLearning, true);
+        assert!(!pictures_wanted(&cfg), "image learning needs image");
+        set_switch(&mut cfg, Feature::Image, true);
+        assert!(pictures_wanted(&cfg));
+        set_switch(&mut cfg, Feature::Image, false);
+        assert!(!pictures_wanted(&cfg));
     }
 
     #[test]

@@ -10,7 +10,8 @@ The embedder turns a passage into a vector so the passage can be found by
 meaning rather than by its exact words. One embedder serves three indexes:
 the [knowledge graph](/docs/features/memory/graph), persona file search
 (which the `documents` feature switches on), and recall of earlier sessions.
-Image learning will add pictures. It runs as its own llama-server on `127.0.0.1:8081`, on demand: it
+Image learning will add pictures, and while it is switched on the server loads the model's
+picture half too (see [Switching](#switching)). It runs as its own llama-server on `127.0.0.1:8081`, on demand: it
 loads on the first request and stops after ten idle minutes. The chat
 model's port never answers embedding requests.
 
@@ -34,12 +35,26 @@ every store.
 
 `mecha embedder list` shows the three and which one this machine serves.
 `mecha embedder use <id>` switches (`embeddinggemma-2`, `wemm-omni-5b` or
-`harrier`; `--pictures` also loads a picture model's projector). It fetches
+`harrier`). It fetches
 the pinned files, records the choice in `~/.mecha/embedder.choice`, stops the
 running server so the next request starts the new model, points the graph's
 settings at it (its `[[mcp]]` entry and `~/.mecha-graph/config.toml`, a copy
 of the old one kept beside it), and runs `mecha-graph embed` to re-embed the
 graph. The other indexes re-embed as described below.
+
+**The picture half follows image learning.** A model that embeds pictures
+keeps that part in a separate projector file, and loading it costs memory:
+2.7 GiB instead of 1.6 GiB for EmbeddingGemma 2. So the server loads it only
+while [image learning](/docs/features/tools/image-generation) is switched on.
+`mecha features enable image_learning` adds it to the record and stops the
+server, so the next request starts it with pictures; if the projector is not
+downloaded yet it asks before fetching it. `mecha features disable
+image_learning` (or `disable image`, which image learning needs) takes it out
+again. `mecha embedder use <id>` reads the same switch, and
+`mecha embedder use <id> --pictures` loads the picture half with image
+learning off. Text vectors are the same either way, so nothing is re-embedded.
+A switch set by editing `config.toml` by hand moves nothing until one of
+these commands runs.
 
 The launcher on `:8081` reads that record and nothing else, so the model and
 its flags are always one of the three. To serve something else, run your own

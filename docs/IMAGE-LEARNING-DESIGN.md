@@ -624,6 +624,13 @@ Each step is useful on its own, and each has a gate before the next.
   one space. WeMM-Embedding-Omni-5B and harrier stay documented as the
   other two options. The figures are the user docs' (Models and context →
   Embedding models) and live only there, so this section keeps none.
+  **Ruled 2026-12-11: the picture half (the projector) is loaded only while
+  image learning is switched on,** since it costs about 1 GiB loaded. The
+  launcher cannot read the switch, so `mecha features enable` and `disable`
+  rewrite the embedder's record and stop the server
+  (`embedder::follow_image_learning`), and `mecha embedder use` reads the
+  same switch. Step 1 shipped without that: the switch went on and the
+  server stayed text only until the owner asked why (2026-12-12).
   - **How it was chosen:** a bake-off rather than spec sheets, each
     candidate against harrier on the graph's own text retrieval (250
     questions over 5,000 episodes, a paired bootstrap, the rule written
