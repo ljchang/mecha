@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
   FAULTS, VERDICT_ENDPOINTS, verdictUrl, faultLabel, pressed, allPictures, noteSeen, besideOf,
-  recordAct, standingTaps, withTap, noteFor, MAX_BESIDE, MAX_ASKED,
+  recordAct, standingTaps, withTap, noteFor, MAX_BESIDE, MAX_ASKED, REDRAW_REASONS,
 } from '../src/lib/verdict.js';
 
 let passed = 0;
@@ -24,6 +24,11 @@ await ok('the chips are the six faults, and never `another`, which is Redraw\'s'
   assert.equal(faultLabel('clothes'), 'wrong clothes');
   assert.equal(faultLabel('another'), null);
   assert.equal(faultLabel(undefined), null);
+});
+
+await ok('a Redraw offers the faults and then `another`, the one reason that is no verdict', () => {
+  assert.deepEqual(REDRAW_REASONS.map(([id]) => id), [...FAULTS.map(([id]) => id), 'another']);
+  assert.equal(FAULTS.some(([id]) => id === 'another'), false, 'a 👎 never offers it');
 });
 
 await ok('the same thumb again takes the tap back; the other replaces it', () => {
@@ -445,6 +450,73 @@ await ok('a save to the library is the verdict of the chat it was asked in', asy
   left.release();
   await b;
   assert.deepEqual(left.did, [], 'nothing is reported into the chat arrived at');
+});
+
+await ok('a redraw is reported with its reason or with none, and is never a tap', async () => {
+  const srv = server();
+  const { v } = page(srv);
+  await v.press('images/a.png', 'up');
+  await v.redrew('images/a.png', 'not_them');
+  await v.redrew('images/a.png', 'another');
+  await v.redrew('images/a.png');
+  assert.deepEqual(srv.acts.slice(1), [
+    ['redraw', 'images/a.png', 'not_them'],
+    ['redraw', 'images/a.png', 'another'],
+    ['redraw', 'images/a.png', null],
+  ]);
+  assert.deepEqual(v.taps.get('images/a.png'), { tap: 'up' }, 'the thumb that stood still stands');
+  assert.equal(v.notes.size, 0);
+  // One the server refused is said on the card, as a tap's is.
+  srv.failing([500, 'the verdict was not recorded: disk full']);
+  await v.redrew('images/a.png', 'look');
+  assert.match(v.notes.get('images/a.png'), /^not recorded: /);
+});
+
+await ok('a Redraw is reported once the chat took its turn, to the chat it was pressed in; a Regenerate reports nothing', async () => {
+  // Driven over the shipped `regenerate` of both pages: the report must
+  // follow the send, never lead it (a redraw the server refused is no
+  // verdict), and must not land in a chat arrived at meanwhile.
+  for (const [file, running] of [['Chat.svelte', 'running'], ['Personas.svelte', 'run.running']]) {
+    const src = fs.readFileSync(new URL(`../src/lib/${file}`, import.meta.url), 'utf8');
+    const marker = '  async function regenerate(root, picture, redraw = undefined) {';
+    const start = src.indexOf(marker);
+    assert.ok(start >= 0, `${file}: ${marker}`);
+    const fn = src.slice(start, src.indexOf('\n  }\n', start) + 4);
+    assert.ok(fn.includes(`${running}) return;`), `${file}: held back while a reply runs`);
+    const rig = (taken) => {
+      let release;
+      const slow = new Promise((r) => (release = r));
+      const redrew = [];
+      const p = new Function(
+        'slow', 'redrew', 'taken',
+        `'use strict';
+         let key = 'main';
+         let running = false;
+         const run = { running: false };
+         let chosenVersion = new Map([['images/a.png', 'images/a.png']]);
+         const composeRegenerateMessage = (p) => 'again: ' + p;
+         const verdicts = { redrew: (path, reason) => redrew.push([key, path, reason]) };
+         const send = async () => { await slow; return taken; };
+         ${fn}
+         return { regenerate, switchTo: (k) => { key = k; }, chosen: () => chosenVersion };`,
+      )(slow, redrew, taken);
+      return { p, redrew, release };
+    };
+    const go = async (taken, redraw, leave = false) => {
+      const r = rig(taken);
+      const done = redraw === 'plain' ? r.p.regenerate('images/a.png', 'images/a2.png') : r.p.regenerate('images/a.png', 'images/a2.png', redraw);
+      if (leave) r.p.switchTo('other');
+      r.release();
+      await done;
+      return r;
+    };
+    assert.deepEqual((await go(true, 'body')).redrew, [['main', 'images/a2.png', 'body']], file);
+    assert.deepEqual((await go(true, null)).redrew, [['main', 'images/a2.png', null]], `${file}: no reason is still a redraw`);
+    assert.deepEqual((await go(true, 'plain')).redrew, [], `${file}: a Regenerate, image learning off, reports nothing`);
+    assert.deepEqual((await go(false, 'body')).redrew, [], `${file}: a redraw the server did not take is no verdict`);
+    assert.deepEqual((await go(true, 'body', true)).redrew, [], `${file}: nothing is reported into the chat arrived at`);
+    assert.equal((await go(true, 'body')).p.chosen().size, 0, `${file}: the card goes back to the newest`);
+  }
 });
 
 client.flush?.();
