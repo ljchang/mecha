@@ -30,7 +30,7 @@ The owner's words are quoted; the reading after each is this file's.
 | V3 | **It must not need the owner at a browser on the host.** "I don't have easy access to a browser on the host computer." So a hand sign-in is the fallback, never the main route, and when it is needed it happens from the web app (§6). |
 | V4 | **The mechanism is the design's to choose**, for vendors that repeat: "It will be common to repeatedly use the same companies each month so whatever you think works." Read as: per-vendor recipes (§5), not a free-driving browser agent. |
 
-Taken later the same day, in answer to §11's questions:
+Taken later the same day. V5 and V6 answer what §11 then asked; V7 was the owner's own:
 
 | # | Ruling |
 |---|---|
