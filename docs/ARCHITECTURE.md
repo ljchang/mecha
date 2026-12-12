@@ -1414,8 +1414,9 @@ loop is what stops a picture loop (`IMAGE-DESIGN.md` §5.5).
     `stopped` in the manifest, no SAM on the server or no memory for the
     count leaves `people_check` null, and none is a refusal. `[image] people_check = false` draws every picture once.
   - **A server that cannot segment is said by the doctor, since no
-    picture says it.** Each answer `ComfyUi::can_segment` gives is kept per
-    server in `~/.mecha/image/segmentation.json` (`imagegen::Segmenting`),
+    picture says it.** Each answer the count's ask gets
+    (`ComfyUi::segments`) is kept per server in
+    `~/.mecha/image/segmentation.json` (`imagegen::Segmenting`),
     rewritten only when the answer changes, and `mecha doctor` reports a
     "cannot" for the server `[image]` names, with why and since when
     (`check_image_segmentation`). A server that could not be asked writes

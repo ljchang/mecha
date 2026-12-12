@@ -8,7 +8,7 @@ reason and records it; the reason does not change the redraw, and for
 on record with its setting in words, as every marked one was (§9).
 Nothing reads a verdict back into a picture yet.** The owner ruled IL1–IL8,
 IL10 and IL11 on 2026-12-10, and IL9 in two parts (on demand, 2026-12-10;
-the model, EmbeddingGemma 2, 2026-12-11). IL12–IL15 are open (§10).
+the model, EmbeddingGemma 2, 2026-12-11). IL12–IL14 are open, and IL15 was ruled and built on 2026-12-12 (§10).
 
 This document designs how mecha's pictures get better from use. Today they
 get better only when the owner notices a failure, a session studies it,
@@ -600,9 +600,9 @@ Each step is useful on its own, and each has a gate before the next.
      covers: counted, and drawn again while it is over. For that shape, the
      action this step named for `extra_person` is what a plain Regenerate
      does on a server that can segment, and there is no second arm to
-     measure it against. It is not every Redraw. On a room photo, or with
-     no scene record, a Redraw is an edit of the picture shown and is not
-     counted; nor is a first-person view, a picture with someone named out
+     measure it against. It is not every Redraw. On a room photo a
+     Redraw is drawn onto the photo again, and with no scene record it is an
+     edit of the picture shown: both are edits, and neither is counted; nor is a first-person view, a picture with someone named out
      of frame, or a scene whose words name a crowd. Whether any of the 21
      was one of those last three is not in the records this was read from.
      What the reason is still good for is the readout: a counted
@@ -773,22 +773,31 @@ Each step is useful on its own, and each has a gate before the next.
   by default; when on, only where a judge flagged the first render, with
   the count set by the owner.
 - **IL15. A restage at its scene's seed that counts over (added
-  2026-12-12).** A restage with its setting in words is drawn at the
-  scene's seed, which keeps the room, unless it names a size. Today such a
-  picture is kept when it counts over, and the result says how many people
-  it seems to show (§9 step 2, the 12-12 measurement: 32 of 152 one-person
-  restages with a words setting count over). *Proposed:* draw it again at
-  fresh seeds as a new picture is, keeping the first render unless a later
-  one counts right, so the room is given up only for a picture without
-  the extra person. **The extra person is inherited through the kept seed:** among
-  one-person restages on record, 15 of the 25 that followed a picture
-  counting over at the same seed count over themselves, against 16 of the
-  126 that followed one counting right. So a fresh seed should clear most
-  of them, and with new pictures now counted, fewer restages will start
-  from a picture that is over. Unmeasured: how often a fresh seed does
-  clear one, and how far the room moves (`layout_similarity`); both are
-  one replay arm. A restage onto a room
-  photo is an edit, is not counted, and is not part of this.
+  2026-12-12; ruled the same day: "let's try that with a fresh seed").**
+  A restage with its setting in words is drawn at the scene's seed, which
+  keeps the room, unless it names a size. Until the ruling such a picture
+  was kept when it counted over, and the result said how many people it
+  seemed to show (§9 step 2, the 12-12 measurement: 32 of 152 one-person
+  restages with a words setting count over). *Built* (`imagegen::Again`;
+  `ARCHITECTURE.md` §Image generation, "A new picture is counted after it
+  is drawn"): it is drawn again at up to two fresh seeds as a new picture
+  is, and the first render is kept unless a later one is not over, so the
+  room is given up only for a picture without the extra person.
+  - **Why: the extra person is inherited through the kept seed.** Of the
+    one-person restages on record that share a seed with an earlier
+    picture (151 of the 179, on either kind of setting), 15 of the 25 that
+    followed one counting over at that seed count over themselves, against
+    16 of the 126 that followed one counting right.
+  - **What the replay found: it fixes fewer than half, and the room
+    moves.** The 33 that had counted over, drawn again from their recorded
+    calls on the built rule (no LoRA, as a replay draws): 9 counted one
+    over at the scene's seed and were drawn again, 4 were fixed and 5 were
+    not; 4 of 16 fresh-seed renders counted right; `layout_similarity` to
+    the picture restaged from was 0.66 at the median at the scene's seed
+    and 0.35 at fresh seeds. The owner shipped it on those numbers; the
+    manifest's `people_check.layout` is what real use is read by.
+  - A restage onto a room photo is an edit, is not counted, and is not
+    part of this.
 
 ## 11. Out of scope
 
