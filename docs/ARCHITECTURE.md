@@ -4903,7 +4903,10 @@ learns the message was opened, so mecha's table declares the tool
 `Egress::Blind` (`effect::fetches_fixed`): no address is the model's to
 name, which keeps it outside the interlock, and it stays inside
 `block_sends_after_private`. A picture attached inside the message (`cid:`)
-is not resolved yet and prints as its caption. **`Blind` here rests on a
+is read from the mailbox by the handler, only the ones the body names
+(`pdf::inside_wanted`), and written in under the same kinds and sizes; that
+read tells the sender nothing. Graph's `hasAttachments` is false for a
+message of inline pictures alone, so the listing is asked regardless. **`Blind` here rests on a
 property of the whole mail surface, and a new mail tool can break it**: no
 address is the model's to name only while nothing puts model-written HTML
 into the mailbox without passing a `Chosen` gate first. A tool that saved a

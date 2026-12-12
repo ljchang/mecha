@@ -988,6 +988,75 @@ impl OutlookProvider {
         Ok(())
     }
 
+    /// The pictures of one message that its body shows by `Content-ID`,
+    /// for the ids in `wanted`. Graph's listing carries no `contentId` (it
+    /// is a file attachment's property, not every attachment's), so the
+    /// inline image files are listed and each is read whole, at most
+    /// `max_count` of them and none Graph sizes over `max_each`; the ones
+    /// the body does not name are dropped. Asked whatever `hasAttachments`
+    /// says: Graph leaves a message of inline pictures alone out of it.
+    /// Every one still to read when `ends` passes is left out; what was
+    /// read by then stands.
+    pub async fn inline_pictures(
+        &self,
+        message_id: &str,
+        wanted: &[String],
+        max_each: usize,
+        max_count: usize,
+        ends: tokio::time::Instant,
+    ) -> Result<Vec<crate::pdf::Inside>, MailError> {
+        use base64::Engine as _;
+        let url = format!(
+            "{GRAPH}/me/messages/{}/attachments?$select=id,name,contentType,size,isInline",
+            urlencode(message_id)
+        );
+        let listed = message_pages(url, |url| async move { self.get_json(&url).await }).await?;
+        let mut out: Vec<crate::pdf::Inside> = Vec::new();
+        for id in inline_image_ids(&listed, max_each)
+            .into_iter()
+            .take(max_count)
+        {
+            if out.len() == wanted.len() {
+                break;
+            }
+            let url = format!(
+                "{GRAPH}/me/messages/{}/attachments/{}",
+                urlencode(message_id),
+                urlencode(&id)
+            );
+            let json = match tokio::time::timeout_at(ends, self.get_json(&url)).await {
+                Err(_) => break,
+                Ok(Err(_)) => continue,
+                Ok(Ok(json)) => json,
+            };
+            let Some(content_id) = json["contentId"].as_str().and_then(crate::pdf::content_id)
+            else {
+                continue;
+            };
+            if !wanted.contains(&content_id) || out.iter().any(|p| p.content_id == content_id) {
+                continue;
+            }
+            let Some(bytes) = json["contentBytes"].as_str().and_then(|data| {
+                base64::engine::general_purpose::STANDARD
+                    .decode(data.trim())
+                    .ok()
+            }) else {
+                continue;
+            };
+            if bytes.len() <= max_each {
+                out.push(crate::pdf::Inside {
+                    content_id,
+                    mime_type: json["contentType"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_ascii_lowercase(),
+                    bytes,
+                });
+            }
+        }
+        Ok(out)
+    }
+
     /// One attachment's bytes: a file's `contentBytes`, or an attached
     /// email's MIME source through `$value`. A link has none.
     pub async fn attachment_bytes(
@@ -1655,6 +1724,28 @@ ccRecipients,receivedDateTime,isRead,isDraft,parentFolderId,hasAttachments,inter
         }
     }
     Ok(total)
+}
+
+/// The ids of a listing's inline image files, none sized over `max_each`
+/// (Graph's size counts the encoding too, so a picture near the cap may be
+/// left out), sorted so the same message read twice asks the same ones.
+fn inline_image_ids(listed: &[Value], max_each: usize) -> Vec<String> {
+    let mut ids: Vec<String> = listed
+        .iter()
+        .filter(|a| {
+            a["@odata.type"].as_str() == Some("#microsoft.graph.fileAttachment")
+                && a["isInline"].as_bool() == Some(true)
+                && a["contentType"]
+                    .as_str()
+                    .is_some_and(|t| t.to_ascii_lowercase().starts_with("image/"))
+                && a["size"]
+                    .as_u64()
+                    .is_none_or(|size| size <= max_each as u64)
+        })
+        .filter_map(|a| a["id"].as_str().map(str::to_string))
+        .collect();
+    ids.sort();
+    ids
 }
 
 /// A Graph attachment listing as attachments: an inline file (a logo the
@@ -2821,6 +2912,26 @@ mod tests {
         assert_eq!(total, 2);
         assert_eq!(batches, [vec!["newer"], vec!["older"]]);
         assert_followed_both_pages(&provider);
+    }
+
+    #[test]
+    fn the_inline_pictures_asked_for_are_the_small_image_files_marked_inline() {
+        let file = "#microsoft.graph.fileAttachment";
+        let listed = [
+            json!({"@odata.type": file, "id": "b", "contentType": "image/PNG",
+                   "size": 900, "isInline": true}),
+            json!({"@odata.type": file, "id": "a", "contentType": "image/jpeg",
+                   "isInline": true}),
+            json!({"@odata.type": file, "id": "big", "contentType": "image/png",
+                   "size": 5000, "isInline": true}),
+            json!({"@odata.type": file, "id": "offered", "contentType": "image/png",
+                   "size": 900, "isInline": false}),
+            json!({"@odata.type": file, "id": "doc", "contentType": "application/pdf",
+                   "size": 900, "isInline": true}),
+            json!({"@odata.type": "#microsoft.graph.itemAttachment", "id": "item",
+                   "contentType": "image/png", "size": 9, "isInline": true}),
+        ];
+        assert_eq!(inline_image_ids(&listed, 1000), ["a", "b"]);
     }
 
     #[test]

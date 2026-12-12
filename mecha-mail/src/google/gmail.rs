@@ -105,6 +105,66 @@ impl GmailProvider {
         decode_base64url(&data)
     }
 
+    /// The pictures of one message that its body shows by `Content-ID`,
+    /// for the ids in `wanted` and no other part: one read of the message,
+    /// then one fetch for each picture Gmail did not send with it. A
+    /// picture over `max_each` bytes is left out unfetched, and so is every
+    /// one still to fetch when `ends` passes; what was read by then stands.
+    pub async fn inline_pictures(
+        &self,
+        message_id: &str,
+        wanted: &[String],
+        max_each: usize,
+        ends: tokio::time::Instant,
+    ) -> Result<Vec<crate::pdf::Inside>, MailError> {
+        let message = self.get_message(&urlencode(message_id)).await?;
+        let mut out = Vec::new();
+        for picture in embedded_pictures(&message["payload"]) {
+            if !wanted.contains(&picture.content_id)
+                || out
+                    .iter()
+                    .any(|p: &crate::pdf::Inside| p.content_id == picture.content_id)
+                || picture.part["body"]["size"]
+                    .as_u64()
+                    .is_some_and(|size| size > max_each as u64)
+            {
+                continue;
+            }
+            let data = match picture.part["body"]["data"].as_str() {
+                Some(data) => data.to_string(),
+                None => {
+                    let Some(id) = picture.part["body"]["attachmentId"].as_str() else {
+                        continue;
+                    };
+                    let url = format!(
+                        "https://gmail.googleapis.com/gmail/v1/users/me/messages/{}/attachments/{}",
+                        urlencode(message_id),
+                        urlencode(id)
+                    );
+                    match tokio::time::timeout_at(ends, self.get_json(&url)).await {
+                        Err(_) => break,
+                        Ok(Err(_)) => continue,
+                        Ok(Ok(json)) => match json["data"].as_str() {
+                            Some(data) => data.to_string(),
+                            None => continue,
+                        },
+                    }
+                }
+            };
+            let Ok(bytes) = decode_base64url(&data) else {
+                continue;
+            };
+            if bytes.len() <= max_each {
+                out.push(crate::pdf::Inside {
+                    content_id: picture.content_id,
+                    mime_type: picture.mime_type,
+                    bytes,
+                });
+            }
+        }
+        Ok(out)
+    }
+
     /// Fetch full messages for the given ids concurrently (bounded),
     /// preserving input order. Individual failures are logged and skipped.
     /// The bound stays well under Gmail's per-user quota (messages.get costs
@@ -1118,6 +1178,49 @@ fn attachments_of(payload: &Value) -> Vec<Attachment> {
     out
 }
 
+/// One header of a MIME part, by name.
+fn part_header<'a>(part: &'a Value, wanted: &str) -> Option<&'a str> {
+    part["headers"].as_array()?.iter().find_map(|h| {
+        h["name"]
+            .as_str()
+            .filter(|n| n.eq_ignore_ascii_case(wanted))
+            .and(h["value"].as_str())
+    })
+}
+
+/// A picture part the body can show by its `Content-ID`.
+struct Embedded<'a> {
+    content_id: String,
+    mime_type: String,
+    part: &'a Value,
+}
+
+/// Every image part that has a `Content-ID`, in MIME-tree order, offered
+/// as an attachment too or not: a body may show a picture it also attaches.
+fn embedded_pictures(payload: &Value) -> Vec<Embedded<'_>> {
+    fn walk<'a>(part: &'a Value, out: &mut Vec<Embedded<'a>>) {
+        let mime = part["mimeType"]
+            .as_str()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if mime.starts_with("image/") {
+            if let Some(id) = part_header(part, "content-id").and_then(crate::pdf::content_id) {
+                out.push(Embedded {
+                    content_id: id,
+                    mime_type: mime,
+                    part,
+                });
+            }
+        }
+        for child in part["parts"].as_array().into_iter().flatten() {
+            walk(child, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(payload, &mut out);
+    out
+}
+
 /// The part with this `partId`, anywhere in the tree.
 fn find_part<'a>(part: &'a Value, part_id: &str) -> Option<&'a Value> {
     if part["partId"].as_str() == Some(part_id) {
@@ -1896,6 +1999,42 @@ mod attachment_tests {
              "body": {"size": 5, "data": "YSxiLGM"}},
             {"partId": "4", "mimeType": "message/rfc822", "filename": "Fwd.eml",
              "body": {"size": 300, "attachmentId": "eml-id"}}]})
+    }
+
+    #[test]
+    fn the_pictures_a_body_can_show_are_the_image_parts_with_a_content_id() {
+        let payload = json!({"mimeType": "multipart/related", "parts": [
+            {"partId": "0", "mimeType": "text/html", "body": {"size": 10, "data": "PGI-"}},
+            {"partId": "1", "mimeType": "IMAGE/PNG", "filename": "logo.png",
+             "headers": [{"name": "Content-ID", "value": "<logo@shop.example>"}],
+             "body": {"size": 900, "attachmentId": "logo-id"}},
+            {"partId": "2", "mimeType": "image/jpeg", "filename": "",
+             "headers": [{"name": "content-id", "value": "scan"},
+                         {"name": "Content-Disposition", "value": "attachment"}],
+             "body": {"size": 4, "data": "AAAA"}},
+            {"partId": "3", "mimeType": "image/png", "filename": "loose.png",
+             "body": {"size": 4, "attachmentId": "loose-id"}},
+            {"partId": "4", "mimeType": "application/pdf", "filename": "a.pdf",
+             "headers": [{"name": "Content-ID", "value": "<doc>"}],
+             "body": {"size": 4, "attachmentId": "pdf-id"}}]});
+        let found = embedded_pictures(&payload);
+        let seen: Vec<(&str, &str, Option<&str>)> = found
+            .iter()
+            .map(|p| {
+                (
+                    p.content_id.as_str(),
+                    p.mime_type.as_str(),
+                    p.part["partId"].as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("logo@shop.example", "image/png", Some("1")),
+                ("scan", "image/jpeg", Some("2"))
+            ]
+        );
     }
 
     #[test]

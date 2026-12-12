@@ -42,8 +42,10 @@
 //! is opened. That is why mecha declares the tool a blind sender
 //! (`effect::fetches_fixed`), not a silent one.
 //!
-//! A picture attached inside the message (`cid:`) is not resolved yet and
-//! prints as its caption.
+//! A picture attached inside the message (`cid:`, a part named by its
+//! `Content-ID`) costs no such thing: the handler reads it from the mailbox
+//! ([`inside_wanted`] says which) and it is written in the same way, under
+//! the same kinds and sizes.
 //!
 //! The browser is found, never installed ([`find_browser`]); with none the
 //! tool refuses and names what to install.
@@ -128,8 +130,9 @@ fn carried_picture(src: &str) -> bool {
 /// What a pass of [`cleaned`] does with a picture's address.
 #[derive(Clone)]
 enum Pictures {
-    /// Note each picture's web address, as the sender wrote it and in the
-    /// order met. The markup this pass returns is not used.
+    /// Note each picture's address, on the web or inside the message
+    /// (`cid:`), as the sender wrote it and in the order met. The markup
+    /// this pass returns is not used.
     Find(Arc<Mutex<(Vec<String>, HashSet<String>)>>),
     /// The page a browser is given: a `data:` picture stands, an address
     /// in the map is replaced by the `data:` picture fetched for it, and
@@ -159,7 +162,7 @@ fn cleaned(html: &str, pictures: Pictures) -> String {
         .add_tag_attributes("font", ["color", "size", "face"])
         // `data:` for a picture carried in the message; the rest are a
         // link's, which is text in a PDF until a reader chooses to follow it.
-        .url_schemes(HashSet::from(["data", "http", "https", "mailto"]))
+        .url_schemes(HashSet::from(["data", "http", "https", "mailto", "cid"]))
         // A relative address has nothing to be relative to but the file
         // the browser is printing, so `rebate.html` or `/etc/passwd` would
         // be written into the PDF as a `file:` link on this machine.
@@ -183,7 +186,10 @@ fn cleaned(html: &str, pictures: Pictures) -> String {
                     // are different things to tell a reader.
                     Pictures::Find(found) => {
                         let lower = value.trim_start().to_ascii_lowercase();
-                        if lower.starts_with("https:") || lower.starts_with("http:") {
+                        if lower.starts_with("https:")
+                            || lower.starts_with("http:")
+                            || lower.starts_with("cid:")
+                        {
                             let mut found = found.lock().unwrap();
                             if found.1.insert(value.to_string()) {
                                 found.0.push(value.to_string());
@@ -196,8 +202,13 @@ fn cleaned(html: &str, pictures: Pictures) -> String {
             }
             // `data:` is for a picture. As a link it is a page of the
             // sender's writing, opened from the PDF.
-            if attribute == "href" && value.trim_start().to_ascii_lowercase().starts_with("data:") {
-                return None;
+            // `cid:` is admitted above for a picture's `src` alone, and as
+            // a link it points at nothing a PDF holds.
+            if attribute == "href" {
+                let lower = value.trim_start().to_ascii_lowercase();
+                if lower.starts_with("data:") || lower.starts_with("cid:") {
+                    return None;
+                }
             }
             if element == "img" && attribute == "srcset" {
                 return None;
@@ -258,17 +269,69 @@ pub fn public_picture(src: &str) -> bool {
             .any(|suffix| host == *suffix || host.ends_with(&format!(".{suffix}")))
 }
 
-/// How many of a message's web pictures are in the page.
+/// How many of a message's pictures are in the page: the ones on the web,
+/// and the ones attached inside the message.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Tally {
     pub fetched: usize,
     pub missed: usize,
+    pub inside: usize,
+    pub inside_missed: usize,
+}
+
+/// A picture attached inside the message, as the mailbox gave it.
+#[derive(Debug, Clone)]
+pub struct Inside {
+    /// Its `Content-ID`, with or without the angle brackets.
+    pub content_id: String,
+    pub mime_type: String,
+    pub bytes: Vec<u8>,
+}
+
+/// The `Content-ID` a `cid:` address or a part's header names, bare:
+/// `cid:logo@x`, `<logo@x>` and `logo@x` are one picture.
+pub fn content_id(written: &str) -> Option<String> {
+    let written = written.trim();
+    let bare = match written.get(..4) {
+        Some(scheme) if scheme.eq_ignore_ascii_case("cid:") => &written[4..],
+        _ => written,
+    };
+    let bare = bare.trim().trim_start_matches('<').trim_end_matches('>');
+    (!bare.is_empty()).then(|| bare.to_string())
+}
+
+/// The addresses the body's pictures have, as written and in order.
+fn pictures_named(email: &Email) -> Vec<String> {
+    let found = Arc::new(Mutex::new((Vec::new(), HashSet::new())));
+    cleaned(&email.body_html, Pictures::Find(Arc::clone(&found)));
+    let named = std::mem::take(&mut found.lock().unwrap().0);
+    named
+}
+
+fn is_inside(src: &str) -> bool {
+    src.trim_start()
+        .get(..4)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("cid:"))
+}
+
+/// The `Content-ID`s of the pictures the body shows from inside the
+/// message: what the handler asks the mailbox for, and nothing else of the
+/// message's parts. At most [`MAX_PICTURES`].
+pub fn inside_wanted(email: &Email) -> Vec<String> {
+    let mut seen = HashSet::new();
+    pictures_named(email)
+        .iter()
+        .filter(|src| is_inside(src))
+        .filter_map(|src| content_id(src))
+        .filter(|id| seen.insert(id.clone()))
+        .take(MAX_PICTURES)
+        .collect()
 }
 
 /// The most pictures fetched for one message, the most bytes for one and
 /// for all of them, and the time one hop and the whole pass may take.
-const MAX_PICTURES: usize = 60;
-const MAX_PICTURE: usize = 4 << 20;
+pub const MAX_PICTURES: usize = 60;
+pub const MAX_PICTURE: usize = 4 << 20;
 const MAX_PICTURES_TOTAL: usize = 16 << 20;
 const MAX_HOPS: usize = 4;
 /// How many pictures are being fetched at one moment.
@@ -543,9 +606,10 @@ where
 /// The message's body as the browser gets it. One pass over the markup
 /// finds the pictures this server may fetch, `fetch` gets them, and the
 /// pass that writes the page puts each in as `data:` and drops every
-/// address it has no picture for. A message with no HTML body is its
-/// text, set as written.
-async fn body<F, Fut>(email: &Email, fetch: F) -> (String, Tally)
+/// address it has no picture for. A picture inside the message is one of
+/// `inside`, matched by its `Content-ID`. A message with no HTML body is
+/// its text, set as written.
+async fn body<F, Fut>(email: &Email, inside: &[Inside], fetch: F) -> (String, Tally)
 where
     F: Fn(String) -> Fut,
     Fut: std::future::Future<Output = Option<(&'static str, Vec<u8>)>>,
@@ -559,21 +623,53 @@ where
             Tally::default(),
         );
     }
-    let found = Arc::new(Mutex::new((Vec::new(), HashSet::new())));
-    cleaned(&email.body_html, Pictures::Find(Arc::clone(&found)));
-    let on_the_web = std::mem::take(&mut found.lock().unwrap().0);
+    let (attached, on_the_web): (Vec<String>, Vec<String>) = pictures_named(email)
+        .into_iter()
+        .partition(|src| is_inside(src));
     let wanted: Vec<String> = on_the_web
         .iter()
         .filter(|src| public_picture(src))
         .cloned()
         .collect();
-    let fetched = fetched_pictures(&wanted, fetch).await;
+    let mut written = fetched_pictures(&wanted, fetch).await;
+    let fetched = written.len();
+    // The mailbox's pictures, under the kinds and sizes a fetched one is
+    // held to: the bytes are the sender's either way.
+    let mut total = 0usize;
+    let mut placed = 0usize;
+    for src in &attached {
+        use base64::Engine;
+        let Some(id) = content_id(src) else { continue };
+        let Some(picture) = inside
+            .iter()
+            .find(|p| content_id(&p.content_id).as_deref() == Some(id.as_str()))
+        else {
+            continue;
+        };
+        let Some(kind) = picture_type(&picture.mime_type) else {
+            continue;
+        };
+        if picture.bytes.len() > MAX_PICTURE || total + picture.bytes.len() > MAX_PICTURES_TOTAL {
+            continue;
+        }
+        total += picture.bytes.len();
+        placed += 1;
+        written.insert(
+            src.clone(),
+            format!(
+                "data:{kind};base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(&picture.bytes)
+            ),
+        );
+    }
     let tally = Tally {
-        fetched: fetched.len(),
-        missed: on_the_web.len() - fetched.len(),
+        fetched,
+        missed: on_the_web.len() - fetched,
+        inside: placed,
+        inside_missed: attached.len() - placed,
     };
     (
-        cleaned(&email.body_html, Pictures::Write(Arc::new(fetched))),
+        cleaned(&email.body_html, Pictures::Write(Arc::new(written))),
         tally,
     )
 }
@@ -581,11 +677,12 @@ where
 /// The page the browser prints, with the message's web pictures fetched
 /// ([`fetch_picture`]) and written into it. `domains` is the operator's
 /// lists; `None` is "they could not be read", and then no picture is
-/// asked for at all and every one is counted missing.
-pub async fn page(email: &Email, domains: Option<&Domains>) -> (String, Tally) {
+/// asked for at all and every one is counted missing. `inside` is the
+/// pictures the mailbox gave for [`inside_wanted`].
+pub async fn page(email: &Email, domains: Option<&Domains>, inside: &[Inside]) -> (String, Tally) {
     let budget = Budget::new(MAX_PICTURES_TOTAL);
     let budget = &budget;
-    let (body, tally) = body(email, |src| async move {
+    let (body, tally) = body(email, inside, |src| async move {
         fetch_picture(&src, budget, domains?).await
     })
     .await;
@@ -792,7 +889,7 @@ mod tests {
 
     /// The page for `email` with no picture fetched at all.
     async fn offline(email: &Email) -> String {
-        let (body, _) = body(email, |_| std::future::ready(None)).await;
+        let (body, _) = body(email, &[], |_| std::future::ready(None)).await;
         framed(email, &body)
     }
 
@@ -832,7 +929,7 @@ mod tests {
             </body></html>"##;
         let asked = std::sync::Mutex::new(Vec::new());
         let message = email("Your Flight Receipt", html, "");
-        let (body, tally) = body(&message, one_picture(&asked)).await;
+        let (body, tally) = body(&message, &[], one_picture(&asked)).await;
         let page = framed(&message, &body);
         // Asked once each, as the sender wrote them, and nothing else:
         // not the http pixel, not an address on this machine, not a file.
@@ -849,6 +946,8 @@ mod tests {
         assert_eq!(
             tally,
             Tally {
+                inside: 0,
+                inside_missed: 0,
                 fetched: 1,
                 missed: 5
             }
@@ -918,7 +1017,7 @@ mod tests {
             .map(|n| format!("<img src=\"https://img.air.example/{n}.png\">"))
             .collect();
         let asked = std::sync::atomic::AtomicUsize::new(0);
-        let (body, tally) = body(&email("s", &many, ""), |_| {
+        let (body, tally) = body(&email("s", &many, ""), &[], |_| {
             asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             std::future::ready(Some(("image/png", vec![0u8; MAX_PICTURES_TOTAL / 10])))
         })
@@ -948,7 +1047,7 @@ mod tests {
                     <img src=\"https://img.air.example/a.png\">\
                     <img src=\"https://img.air.example/b.png\">";
         let started = tokio::time::Instant::now();
-        let (body, tally) = body(&email("s", html, ""), |src: String| async move {
+        let (body, tally) = body(&email("s", html, ""), &[], |src: String| async move {
             if src.ends_with("slow.png") {
                 std::future::pending::<()>().await;
             }
@@ -958,6 +1057,8 @@ mod tests {
         assert_eq!(
             tally,
             Tally {
+                inside: 0,
+                inside_missed: 0,
                 fetched: 2,
                 missed: 1
             }
@@ -1082,13 +1183,71 @@ mod tests {
             "<img src=\"https://img.air.example/a.png\" alt=\"a\">",
             "",
         );
-        let (page, tally) = page(&message, None).await;
+        let (page, tally) = page(&message, None, &[]).await;
         assert_eq!(tally.fetched, 0);
         assert_eq!(tally.missed, 1);
         assert!(page.contains("alt=\"a\"") && !page.contains("img.air.example"));
     }
 
     /// What comes back must call itself a picture of a kind written in.
+    #[tokio::test]
+    async fn a_picture_inside_the_message_is_written_in_by_its_content_id() {
+        let html = r#"<p>Receipt</p>
+            <img src="cid:logo@shop.example" alt="logo">
+            <img src="CID:scan%201" alt="scan">
+            <img src="cid:drawing" alt="drawing">
+            <img src="cid:huge" alt="huge">
+            <img src="cid:absent" alt="absent">
+            <a href="cid:logo@shop.example">see</a>"#;
+        let message = email("s", html, "");
+        assert_eq!(
+            inside_wanted(&message),
+            ["logo@shop.example", "scan%201", "drawing", "huge", "absent"]
+        );
+        let picture = |id: &str, kind: &str, bytes: Vec<u8>| Inside {
+            content_id: id.into(),
+            mime_type: kind.into(),
+            bytes,
+        };
+        let inside = [
+            // The header's spelling, brackets and all.
+            picture("<logo@shop.example>", "image/png", b"PNGBYTES".to_vec()),
+            picture("scan%201", "IMAGE/JPEG; name=x", b"JPEGBYTES".to_vec()),
+            // Markup, whatever the mailbox calls it.
+            picture("drawing", "image/svg+xml", b"<svg onload=x>".to_vec()),
+            picture("huge", "image/png", vec![0; MAX_PICTURE + 1]),
+            // Not named by the body: never written.
+            picture("unasked", "image/png", b"UNASKED".to_vec()),
+        ];
+        let (body, tally) = body(&message, &inside, |_| std::future::ready(None)).await;
+        assert_eq!(
+            tally,
+            Tally {
+                fetched: 0,
+                missed: 0,
+                inside: 2,
+                inside_missed: 3
+            }
+        );
+        assert!(
+            body.contains("data:image/png;base64,UE5HQllURVM="),
+            "{body}"
+        );
+        assert!(
+            body.contains("data:image/jpeg;base64,SlBFR0JZVEVT"),
+            "{body}"
+        );
+        assert_eq!(body.matches("src=").count(), 2, "{body}");
+        assert!(!body.contains("cid:") && !body.contains("CID:"), "{body}");
+        assert!(
+            !body.contains("svg") && !body.contains("VU5BU0tFRA"),
+            "{body}"
+        );
+        for alt in ["drawing", "huge", "absent"] {
+            assert!(body.contains(&format!("alt=\"{alt}\"")), "{alt}: {body}");
+        }
+    }
+
     #[test]
     fn only_a_picture_is_written_into_the_page() {
         assert_eq!(picture_type("image/png"), Some("image/png"));
