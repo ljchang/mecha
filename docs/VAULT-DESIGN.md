@@ -45,7 +45,7 @@ And three more, to questions the review and the research raised:
 | V8 | **A passkey is the owner's proof for an install.** Asked as O5; the owner's answer was "Passkeys sound good." It covers installing a recipe and replacing or removing an entry (§3). This file asks for it in a fourth place the question did not name, looking into a vendor's session: the live view (§6, rung 4) and a failure's screenshot (§5). The owner was told of the first and has not ruled on either separately. It rests on O2: with the vault under the owner's own user, a process could change the enrolled key or the recipe files directly and no proof would be asked for. |
 | V9 | **Secrets can be added from a page in the browser.** "Adding keys via web service would be nice." Read as: build §3's add page, which the vault itself serves and the web app links to, in the step that builds the settings page, with the terminal command kept. |
 | V10 | **A vendor whose only sign-in is a Google account is left to the owner, at first.** Asked as O6; the owner's answer was "Leave Google to me at first then." §10's rule stands without an exception, and "at first" is read as: revisit after the browser route has held for the simpler vendors. |
-| V11 | **mecha signs in only when an invoice is needed.** Said on 2026-12-12 in answer to O8: "Well I would prefer to only logon to fetch invoice when needed." Read as: no sign-in to a vendor that has nothing to fetch, which rules out O8's option (c) as first written (every approved vendor, each call). It does not by itself pick among what is left; O8 is rewritten around it and still open. |
+| V11 | **mecha signs in only when an invoice is needed.** Said on 2026-12-12 in answer to O8: "Well I would prefer to only logon to fetch invoice when needed." Read as: no sign-in to a vendor that has nothing to fetch, which rules out O8's option (c) as first written (every approved vendor, each call). It did not by itself pick among what was left; O8 was rewritten around it and is V12. |
 | V12 | **The owner's card statement chooses which vendors are signed in to.** Asked as O8, with three options spelled out; the owner's answer was "C is fine for now". Read as: §7's tool takes a month and no vendor, and the need comes from a statement the owner marked. "For now" is read as: revisit when a one-off fetch with no statement is wanted (§10). |
 
 The 2026-11-18 ruling was that vault research waits until autonomous work
@@ -55,7 +55,7 @@ case is read here as the end of that wait.
 ## 1. The shape
 
 ```
-a run ──▶ invoice_fetch(vendor, period)          typed; no URL, no free text
+a run ──▶ invoice_fetch(period)                  typed; a month, no vendor, no URL
             │   MCP over stdio, on the turn
             ▼
       a relay                   (a child of mecha, one per session; holds nothing)
@@ -213,7 +213,12 @@ the mail renderer, and gets the same answer: how Chrome is found, and the
 set of flags that keep a browser off the network (§4). The flag set is
 the one whose missing member is a way out, and a copy that lost one would
 still start and still fetch. Both go into the leaf crate, the renderer
-takes them from there, and the vault adds its own on top.
+takes them from there, and the vault adds its own on top. One of the
+shared flags carries a value the two differ on: the renderer points the
+proxy at a dead port, which is its way of having no network, and the vault
+points it at its own live proxy. So the shared function takes the proxy's
+address and each caller passes its own; a copy that kept the wrong value
+would also still start.
 
 **For a token, use is most of the value, so the entry bounds the use.**
 Nothing tells two processes of the same user apart at a socket, and the
@@ -798,7 +803,8 @@ Stated so nobody mistakes it for closed.
   declares `private_data`, so `invoice_fetch` arms the guard against
   itself and its first call is refused in a conversation holding nothing.
   That is already true of `mail_message_pdf`. A driven run forces the
-  guard on (`driven::force`) and is in the same place. The guard is off by
+  guard on (`driven::force`), and cannot reach the tool anyway, since its
+  tool list is closed and does not hold it (`driven::TOOLS`). The guard is off by
   default, and refusing this is what it is for.
 - **An owner's process can use a stored token for what its entry lists.**
   §3 bounds this by method and path and cannot remove it. Under V7 that
@@ -912,7 +918,7 @@ Stated so nobody mistakes it for closed.
 ## 11. Open
 
 O1 and O3 were ruled the same day and are V5 and V6; O5 and O6 are V8 and
-V10.
+V10; O8, rewritten after V11, is V12.
 
 | # | For the owner |
 |---|---|
