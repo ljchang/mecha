@@ -313,8 +313,8 @@ pub fn pins_of(args: &Value) -> Vec<String> {
         .collect()
 }
 
-/// A draft's arguments without its files: what the writing miner and the
-/// writing tally compare and show. The list of pins is the harness's
+/// A draft's arguments without its files: what the writing miner
+/// compares and shows. The list of pins is the harness's
 /// bookkeeping (names, hashes, the owner's local paths); an owner adding
 /// or removing a file changed what is carried, never how the draft reads
 /// (review of #1000).

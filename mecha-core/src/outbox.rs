@@ -535,8 +535,17 @@ impl OutboxItem {
     ///   ruling D3 carried to edits). A diff a run's `shell` wrote, or one
     ///   the owner's release carried from a model's edit, is not the
     ///   owner's correction however it reads.
+    ///
+    /// - **Reworded.** Files the owner added or took off are an edit — the
+    ///   draft was not sent as written, and every reader of the outcome
+    ///   still says so — but a diff of pins is bookkeeping, and holds the
+    ///   owner's local paths. Only a change to the words is mined (review
+    ///   of #1000).
     pub fn mineable_as_writing(&self) -> bool {
-        self.writing_outcome() == Some(WritingOutcome::SentEdited) && self.owners_edit()
+        self.writing_outcome() == Some(WritingOutcome::SentEdited)
+            && self.owners_edit()
+            && crate::carried::without_files(&self.args)
+                != crate::carried::without_files(&self.args_before)
     }
 
     /// Who edited this item — `None` when nobody did (no edit was recorded
@@ -728,11 +737,7 @@ impl OutboxItem {
         if self.author() != Author::Model {
             return None;
         }
-        // By its words: files added or taken off are an edit to the draft
-        // (`edited`), and say nothing about how it was written.
-        let reworded = crate::carried::without_files(&self.args)
-            != crate::carried::without_files(&self.args_before);
-        Some(match reworded {
+        Some(match self.edited() {
             true => WritingOutcome::SentEdited,
             false => WritingOutcome::SentUnchanged,
         })
@@ -2754,7 +2759,8 @@ mod tests {
         assert!(edited.mineable_as_writing());
 
         // A file the owner attached is an edit, and not a rewording: the
-        // send counts as unchanged and is never mined.
+        // send still counts as edited (the draft went out fixed, which is
+        // not the model drafting well) and is never mined.
         let mut carried = stage(OutboxKind::Message);
         carried.status = "sent".into();
         carried.args["attachments"] =
@@ -2762,10 +2768,8 @@ mod tests {
         carried.edited_by = Some(Actor::Owner);
         carried.resolved_by = Some(Actor::Owner);
         assert!(carried.edited());
-        assert_eq!(
-            carried.writing_outcome(),
-            Some(WritingOutcome::SentUnchanged)
-        );
+        assert_eq!(carried.writing_outcome(), Some(WritingOutcome::SentEdited));
+        assert!(!carried.owners_unchanged_release());
         assert!(!carried.mineable_as_writing());
 
         // Says nothing about drafting: undecided, never went out, or not prose.

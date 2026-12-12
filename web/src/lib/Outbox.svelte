@@ -270,6 +270,7 @@
   const since = $derived(liveNow?.status === 'ok' ? sinceDrafted(readThread, liveNow.thread) : null);
 
   function show(d, keepError) {
+    if (detail?.id !== d?.id) fileNote = '';
     detail = d;
     openedAt = Date.now();
     mode = 'read';
