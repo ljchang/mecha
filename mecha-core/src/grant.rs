@@ -383,6 +383,8 @@ impl Grants {
     /// These grants as they are now, in a cell of their own: what is added
     /// to the original afterwards does not appear here, and the reverse.
     /// For a caller that must hold a call to the reach it was judged with.
+    /// A grant added to the copy is lost to the conversation, so it is
+    /// only for a call that adds none.
     pub fn frozen(&self) -> Self {
         Grants {
             standing: self.standing.clone(),

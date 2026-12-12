@@ -6887,12 +6887,13 @@ impl Agent {
         // What was recorded before this batch: authorship, not reach
         // (`ToolCtx::recorded_taint`).
         let recorded_taint = *taint;
-        // The grants every call in this batch is judged against, kept to
-        // tell whether the gate itself added one (below).
-        let grants_at_gate = cx.tools.grants.frozen();
+        // The grants each cleared call was judged against, kept to tell
+        // whether the gate added one after it (below).
+        let mut judged_with: Vec<(usize, crate::grant::Grants)> = Vec::new();
 
         for (i, call) in calls.iter().enumerate() {
             let (id, name, input) = call;
+            let grants_at_check = cx.tools.grants.frozen();
             let (content, is_error) = match self
                 .check(
                     cx,
@@ -6909,6 +6910,7 @@ impl Agent {
             {
                 Checked::Cleared(tool) => {
                     approved.push((i, tool, id.clone(), name.clone(), input.clone()));
+                    judged_with.push((i, grants_at_check));
                     continue;
                 }
                 Checked::Refused(content) => {
@@ -6932,28 +6934,56 @@ impl Agent {
         // with that folder mounted writable. The order is the model's to
         // pick (review of #1001). Such a call is refused once, in the
         // machine's voice; sent again it is judged with the grant in place.
-        if cx.tools.grants.all() != grants_at_gate.all() {
+        // Each call against its own snapshot: one judged after the grant
+        // landed was judged with it, floor and all, and runs.
+        let grants_now = cx.tools.grants.all();
+        approved.retain(|(i, tool, id, name, input)| {
+            let Some((_, at_check)) = judged_with.iter().find(|(j, _)| j == i) else {
+                return true;
+            };
+            if at_check.all() == grants_now {
+                return true;
+            }
             let judged = ToolCtx {
-                grants: grants_at_gate,
+                grants: at_check.clone(),
                 ..(*cx.tools).clone()
             };
-            approved.retain(|(i, tool, id, name, _)| {
-                if !tool.confines_commands(&judged) || tool.confines_commands(&cx.tools) {
-                    return true;
-                }
-                denied_this_turn += 1;
-                results[*i] = Some(Block::ToolResult {
-                    tool_use_id: id.clone(),
-                    content: format!(
-                        "Blocked by policy: a folder was granted for writing while this \
-                         turn's calls were being checked, so `{name}` was judged for a \
-                         sandbox it would no longer run in. Nothing ran; send the call again."
-                    ),
-                    is_error: true,
-                });
-                false
+            if !tool.confines_commands(&judged) || tool.confines_commands(&cx.tools) {
+                return true;
+            }
+            let reason = format!(
+                "a folder was granted for writing after `{name}` was checked in this turn, so \
+                 it was judged for a sandbox it would no longer run in. Nothing ran; send the \
+                 call again."
+            );
+            // Recorded as every refusal at the gate is: the page's card
+            // closes on the event, and the trace keeps the row.
+            emit(
+                events,
+                AgentEvent::ToolDenied {
+                    name: name.clone(),
+                    reason: reason.clone(),
+                },
+            );
+            trace.push(ToolCallTrace {
+                name: name.clone(),
+                input: input.clone(),
+                is_error: true,
+                denied: true,
+                blocked: true,
+                unknown: false,
+                staged: false,
+                in_program: false,
+                program: None,
             });
-        }
+            denied_this_turn += 1;
+            results[*i] = Some(Block::ToolResult {
+                tool_use_id: id.clone(),
+                content: format!("Blocked by policy: {reason}"),
+                is_error: true,
+            });
+            false
+        });
 
         // What the run has done, as of now. Folded after the gate rather than
         // before it, so a call this turn's approver refused is already in the
@@ -24602,6 +24632,9 @@ match = ["cargo publish"]
             async fn escalate(&self, _: &dyn Tool, _: &Value, _: &str) -> Decision {
                 Decision::Allow
             }
+            async fn consult(&self, _: &dyn Tool, _: &Value, _: &str) -> Decision {
+                Decision::Allow
+            }
         }
         let cx = RunContext {
             approver: Arc::new(Yes),
@@ -24631,6 +24664,58 @@ match = ["cargo publish"]
             refused.unwrap().contains("judged for a sandbox"),
             "the shell's result says why"
         );
+
+        // The other order: judged after the grant landed, the shell was
+        // judged with it (unconfined, so the floor asked and the person
+        // said yes) and runs.
+        let shell_ran = Arc::new(Mutex::new(Vec::new()));
+        let reach_ran = Arc::new(Mutex::new(Vec::new()));
+        let (agent, _) = agent_with_tools(
+            vec![
+                assistant(
+                    vec![
+                        Block::ToolUse {
+                            id: "r0".into(),
+                            name: "reach".into(),
+                            input: json!({}),
+                        },
+                        Block::ToolUse {
+                            id: "r1".into(),
+                            name: "shell".into(),
+                            input: json!({"command": "python3 -c 'print(1)'"}),
+                        },
+                    ],
+                    StopReason::ToolUse,
+                ),
+                assistant(vec![Block::text("done")], StopReason::EndTurn),
+            ],
+            vec![
+                Arc::new(Confined(Arc::clone(&shell_ran))),
+                Arc::new(Reaches(Arc::clone(&reach_ran))),
+            ],
+            PermissionMode::Allow,
+        );
+        let cx = agent
+            .context()
+            .as_ref()
+            .clone()
+            .with_policy(rules(GIT_RULES));
+        let cx = RunContext {
+            approver: Arc::new(Yes),
+            tools: Arc::new(ToolCtx {
+                grants: crate::grant::Grants::standing(Vec::new()),
+                ..(*cx.tools).clone()
+            }),
+            ..cx
+        };
+        let mut convo = Conversation::user("go");
+        agent.run_in(&cx, &mut convo, None).await.unwrap();
+        assert_eq!(
+            shell_ran.lock().unwrap().len(),
+            1,
+            "judged with the grant, it runs"
+        );
+        assert_eq!(reach_ran.lock().unwrap().len(), 1);
 
         // The other door: a call that adds its grant when it *runs*, listed
         // first. The confined call beside it runs, and in the sandbox it
