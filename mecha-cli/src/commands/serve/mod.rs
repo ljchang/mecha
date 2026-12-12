@@ -1187,6 +1187,12 @@ fn api() -> gate::Owned {
         )
         .at("/api/mail/read", Owner::Of(Feature::Mail), get(mail::read))
         .at(
+            "/api/mail/files",
+            Owner::Of(Feature::Mail),
+            get(mail::files),
+        )
+        .at("/api/mail/file", Owner::Of(Feature::Mail), get(mail::file))
+        .at(
             "/api/mail/act",
             Owner::Of(Feature::Mail),
             axum::routing::post(mail::act),

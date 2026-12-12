@@ -1319,6 +1319,192 @@ fn pick_message<'a>(
     }
 }
 
+/// One listed file's bytes, by the handle the read that listed it gave.
+async fn file_bytes(
+    account: &Account,
+    email: &Email,
+    file: &Attachment,
+) -> Result<Vec<u8>, MailError> {
+    let id = email.provider_id.clone();
+    match account.provider {
+        Provider::Google => {
+            let handle = file.handle.clone();
+            with_token(&account.manager, |t| {
+                let (id, handle) = (id.clone(), handle.clone());
+                async move { GmailProvider::new(t).attachment_bytes(&id, &handle).await }
+            })
+            .await
+        }
+        Provider::Outlook => {
+            let wanted = file.clone();
+            with_token(&account.manager, |t| {
+                let (id, wanted) = (id.clone(), wanted.clone());
+                async move { OutlookProvider::new(t).attachment_bytes(&id, &wanted).await }
+            })
+            .await
+        }
+    }
+}
+
+/// Which of a thread's files the owner's reader asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileRef {
+    /// An attachment, by the number `mail_get_thread` shows.
+    Attachment(usize),
+    /// A picture a message's body shows from inside it: the message by its
+    /// place in the thread, oldest first from 0, and the picture by its
+    /// place in that message's list.
+    Picture { message: usize, picture: usize },
+}
+
+/// A picture's file name when the sender gave it none.
+fn picture_name(picture: &Attachment, place: usize) -> String {
+    if !picture.name.trim().is_empty() {
+        return picture.name.clone();
+    }
+    let ext = match picture.mime_type.as_str() {
+        "image/png" => "png",
+        "image/jpeg" | "image/jpg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        _ => "bin",
+    };
+    format!("picture-{}.{ext}", place + 1)
+}
+
+/// What a thread's messages carry, as the owner's reader lists it: per
+/// message, oldest first, its attachments under the numbers
+/// `mail_get_thread` gives them and its inside pictures by place.
+fn files_listing(account: &str, emails: &[Email]) -> Value {
+    let mut number = 0usize;
+    let messages: Vec<Value> = emails
+        .iter()
+        .map(|e| {
+            let attachments: Vec<Value> = e
+                .attachments
+                .iter()
+                .map(|a| {
+                    number += 1;
+                    json!({
+                        "number": number,
+                        "name": display_name(&attachment_file_name(a)),
+                        "mime_type": a.mime_type,
+                        "size": a.size,
+                        "kind": match a.kind {
+                            AttachmentKind::File => "file",
+                            AttachmentKind::Message => "message",
+                            AttachmentKind::Link => "link",
+                            AttachmentKind::Unknown => "unknown",
+                        },
+                    })
+                })
+                .collect();
+            let pictures: Vec<Value> = e
+                .pictures
+                .iter()
+                .enumerate()
+                .map(|(place, p)| {
+                    json!({
+                        "picture": place,
+                        "name": display_name(&picture_name(p, place)),
+                        "mime_type": p.mime_type,
+                        "size": p.size,
+                    })
+                })
+                .collect();
+            json!({"attachments": attachments, "pictures": pictures})
+        })
+        .collect();
+    json!({"account": account, "messages": messages})
+}
+
+impl MailTools {
+    /// A thread read with every message's files and pictures listed.
+    async fn thread_with_files(
+        &self,
+        account: Option<&str>,
+        thread_id: &str,
+    ) -> Result<(&Account, Vec<Email>), String> {
+        let (account, mut emails) = self.locate_thread(account, thread_id).await?;
+        if account.provider == Provider::Outlook {
+            let listed = with_token(&account.manager, |t| {
+                let mut copy = emails.clone();
+                async move {
+                    OutlookProvider::new(t)
+                        .list_files(&mut copy)
+                        .await
+                        .map(|()| copy)
+                }
+            })
+            .await
+            .map_err(|e| format!("{e}"))?;
+            emails = listed;
+        }
+        Ok((account, emails))
+    }
+
+    /// What a thread's messages carry, for the owner's reader
+    /// (`mecha-mail files`). Not a tool: no model is shown it.
+    pub async fn thread_files(
+        &self,
+        account: Option<&str>,
+        thread_id: &str,
+    ) -> Result<Value, String> {
+        let (account, emails) = self.thread_with_files(account, thread_id).await?;
+        Ok(files_listing(&account.name, &emails))
+    }
+
+    /// One of a thread's files, for the owner's reader (`mecha-mail file`):
+    /// read again from the mailbox, since a handle is good for one read.
+    pub async fn thread_file(
+        &self,
+        account: Option<&str>,
+        thread_id: &str,
+        which: FileRef,
+    ) -> Result<ReplyFile, String> {
+        let (account, emails) = self.thread_with_files(account, thread_id).await?;
+        let (email, file, name) = match which {
+            FileRef::Attachment(number) => {
+                let all = numbered(&emails);
+                let Some((email, a)) = number.checked_sub(1).and_then(|i| all.get(i)) else {
+                    return Err(format!("the thread has no attachment {number}"));
+                };
+                if matches!(a.kind, AttachmentKind::Link | AttachmentKind::Unknown) {
+                    return Err(format!("attachment {number} is not a file in the message"));
+                }
+                (*email, *a, attachment_file_name(a))
+            }
+            FileRef::Picture { message, picture } => {
+                let Some(email) = emails.get(message) else {
+                    return Err(format!("the thread has no message {message}"));
+                };
+                let Some(p) = email.pictures.get(picture) else {
+                    return Err(format!("message {message} has no picture {picture}"));
+                };
+                (email, p, picture_name(p, picture))
+            }
+        };
+        if file.size.is_some_and(|n| n > MAX_ATTACHMENT as u64) {
+            return Err("the file is too large to fetch here".into());
+        }
+        let bytes = file_bytes(account, email, file)
+            .await
+            .map_err(|e| format!("{e}"))?;
+        if bytes.len() > MAX_ATTACHMENT {
+            return Err("the file is too large to fetch here".into());
+        }
+        Ok(ReplyFile {
+            name: display_name(&name),
+            mime_type: if file.kind == AttachmentKind::Message {
+                "message/rfc822".to_string()
+            } else {
+                file.mime_type.clone()
+            },
+            bytes,
+        })
+    }
+}
+
 /// Every attachment in the thread, in the order its number counts:
 /// messages oldest first, each message's in its provider's listing order.
 fn numbered(emails: &[Email]) -> Vec<(&Email, &Attachment)> {
@@ -2033,24 +2219,7 @@ impl MailTools {
                 if attachment.size.is_some_and(|n| n > MAX_ATTACHMENT as u64) {
                     return refuse(too_large(number, attachment));
                 }
-                let bytes = match account.provider {
-                    Provider::Google => {
-                        let (id, handle) = (email.provider_id.clone(), attachment.handle.clone());
-                        with_token(&account.manager, |t| {
-                            let (id, handle) = (id.clone(), handle.clone());
-                            async move { GmailProvider::new(t).attachment_bytes(&id, &handle).await }
-                        })
-                        .await
-                    }
-                    Provider::Outlook => {
-                        let (id, wanted) = (email.provider_id.clone(), (*attachment).clone());
-                        with_token(&account.manager, |t| {
-                            let (id, wanted) = (id.clone(), wanted.clone());
-                            async move { OutlookProvider::new(t).attachment_bytes(&id, &wanted).await }
-                        })
-                        .await
-                    }
-                };
+                let bytes = file_bytes(account, email, attachment).await;
                 let bytes = match bytes {
                     Ok(bytes) if bytes.len() > MAX_ATTACHMENT => {
                         return fail(too_large(number, attachment))
@@ -3575,6 +3744,47 @@ mod tests {
         assert_eq!(listed[0].0.subject, "PO", "each number keeps its message");
     }
 
+    /// The owner's reader gets the same numbers the thread read shows, a
+    /// message's inside pictures by place, and a name for one with none.
+    #[test]
+    fn the_readers_listing_keeps_the_threads_numbers_and_counts_pictures_by_place() {
+        let file = |name: &str, mime: &str, kind| Attachment {
+            name: name.into(),
+            mime_type: mime.into(),
+            size: Some(7),
+            kind,
+            handle: format!("h-{name}"),
+        };
+        let mut first = email("a@example.edu", &["b@example.edu"], &[], "PO");
+        first.attachments = vec![file("quote.pdf", "application/pdf", AttachmentKind::File)];
+        first.pictures = vec![
+            file("", "image/png", AttachmentKind::File),
+            file("logo\n.gif", "image/gif", AttachmentKind::File),
+        ];
+        let plain = email("b@example.edu", &["a@example.edu"], &[], "Re: PO");
+        let mut third = email("a@example.edu", &["b@example.edu"], &[], "Re: PO");
+        third.attachments = vec![
+            file("Fwd: PO", "x", AttachmentKind::Message),
+            file("Budget.xlsx", "x", AttachmentKind::Link),
+        ];
+        let listing = files_listing("campus", &[first, plain, third]);
+        assert_eq!(listing["account"], "campus");
+        let messages = listing["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 3, "one entry a message, files or none");
+        assert_eq!(messages[0]["attachments"][0]["number"], 1);
+        assert_eq!(messages[0]["attachments"][0]["kind"], "file");
+        assert_eq!(messages[0]["pictures"][0]["picture"], 0);
+        assert_eq!(messages[0]["pictures"][0]["name"], "picture-1.png");
+        assert_eq!(messages[0]["pictures"][1]["name"], "logo .gif");
+        assert_eq!(messages[1]["attachments"], json!([]));
+        assert_eq!(messages[1]["pictures"], json!([]));
+        assert_eq!(messages[2]["attachments"][0]["number"], 2);
+        assert_eq!(messages[2]["attachments"][0]["name"], "Fwd: PO.eml");
+        assert_eq!(messages[2]["attachments"][0]["kind"], "message");
+        assert_eq!(messages[2]["attachments"][1]["number"], 3);
+        assert_eq!(messages[2]["attachments"][1]["kind"], "link");
+    }
+
     /// Which message is printed: the only one, or the one named by the id
     /// the thread shows; anything else is a refusal that lists them.
     #[test]
@@ -4105,6 +4315,7 @@ mod tests {
             is_starred: false,
             has_attachments: false,
             attachments: Vec::new(),
+            pictures: Vec::new(),
             list_unsubscribe: None,
             auto_submitted: None,
             precedence: None,

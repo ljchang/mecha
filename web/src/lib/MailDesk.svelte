@@ -7,6 +7,7 @@
   import { parseThread } from './mail-thread.js';
   import { LANES, laneOf, sortRows, acceptVerb, keyOf, senderOf, sweepGroups, ageOf, tickedGroups, batchKeyVerb, askIsEmpty, askRefusal, askKey } from './mail-desk.js';
   import { MailQueue, HOLD_MS, VERB_PAST, VERB_LABEL, UNSEEN } from './mail-queue.svelte.js';
+  import MailFiles from './MailFiles.svelte';
   import MailBody from './MailBody.svelte';
   import RecipientInput from './RecipientInput.svelte';
   import { recipientLine, addressList } from './recipients.js';
@@ -796,11 +797,12 @@
             {:else if curRead.status === 'error'}
               <div class="warn">Could not read this thread: {curRead.text}</div>
             {:else if parsed}
-              {#each parsed.messages as m}
+              {#each parsed.messages as m, mi}
                 <article>
                   <div class="msgmeta">{m.meta}</div>
                   {#if m.subject && m.subject !== cur.subject}<div class="msgsubj">{m.subject}</div>{/if}
                   <MailBody text={m.body} />
+                  <MailFiles account={cur.account} thread={cur.thread_id} index={mi} />
                 </article>
               {/each}
             {:else}

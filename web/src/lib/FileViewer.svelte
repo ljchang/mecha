@@ -6,9 +6,11 @@
   import { viewKind, pageScale, MAX_VIEW_BYTES, MAX_TEXT_CHARS, MAX_PAGES } from './file-view.js';
   import { openPdf } from './pdf-pages.js';
 
-  let { url, name, onclose } = $props();
+  // `view` names the kind when the caller knows it better than the name
+  // does (a picture in mail, typed by the mailbox).
+  let { url, name, view = null, onclose } = $props();
 
-  const kind = $derived(viewKind(name));
+  const kind = $derived(view ?? viewKind(name));
   let state = $state('loading'); // loading | shown | failed
   let why = $state('');
   let text = $state('');

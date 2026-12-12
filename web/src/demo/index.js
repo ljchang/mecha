@@ -135,6 +135,9 @@ export const ROUTES = [
   ],
   ['POST', /^\/api\/mail\/rules\/(add|pause-all|undo|wrong-match)$/, () => new Response('the demo keeps no mail rules', { status: 501 })],
   ['POST', /^\/api\/mail\/rules\/[^/]+\/(edit|mode|pause|test)$/, () => new Response('the demo keeps no mail rules and reads no mailbox', { status: 501 })],
+  // The reader's files: the demo's threads carry none.
+  ['GET', /^\/api\/mail\/files$/, () => ({ account: 'demo', messages: [] })],
+  ['GET', /^\/api\/mail\/file$/, () => new Response('the demo keeps no files', { status: 404 })],
   [
     'GET',
     /^\/api\/mail\/read$/,

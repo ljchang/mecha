@@ -389,6 +389,149 @@ pub async fn read(State(state): St, Query(q): Query<ReadQuery>) -> Response {
     }
 }
 
+/// `mecha-mail <args>`, its standard output as bytes. The reader's two
+/// routes below are the owner looking at their own mailbox, so they ask the
+/// mail program itself and no agent, tool or model is in the path.
+async fn mail_program(args: &[&str]) -> anyhow::Result<Vec<u8>> {
+    let mut cmd = tokio::process::Command::new("mecha-mail");
+    cmd.args(args).stdin(std::process::Stdio::null());
+    if let Some(dir) = super::child_cwd() {
+        cmd.current_dir(dir);
+    }
+    let output = tokio::time::timeout(std::time::Duration::from_secs(90), cmd.output())
+        .await
+        .map_err(|_| anyhow::anyhow!("the mailbox did not answer in time"))??;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        anyhow::bail!("{}", stderr.lines().last().unwrap_or("failed"));
+    }
+    Ok(output.stdout)
+}
+
+/// GET /api/mail/files — what a thread's messages carry (`mecha-mail
+/// files`): per message, oldest first, its attachments and the pictures its
+/// body shows from inside it.
+pub async fn files(Query(q): Query<ReadQuery>) -> Response {
+    // The id goes after `--`: it is the provider's text, and one that
+    // starts with a dash must not be read as a flag.
+    let listed = mail_program(&["files", "--account", &q.account, "--", &q.thread]).await;
+    match listed.map(|out| serde_json::from_slice::<serde_json::Value>(&out)) {
+        Ok(Ok(listing)) => Json(listing).into_response(),
+        Ok(Err(e)) => (
+            StatusCode::BAD_GATEWAY,
+            format!("unreadable listing: {e}\n"),
+        )
+            .into_response(),
+        Err(e) => (StatusCode::BAD_GATEWAY, format!("{e:#}\n")).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct FileQuery {
+    pub thread: String,
+    pub account: String,
+    /// An attachment, by its number in the thread.
+    pub number: Option<usize>,
+    /// A picture inside a message: the message and the picture, by place.
+    pub message: Option<usize>,
+    pub picture: Option<usize>,
+}
+
+/// The type a mail file is served with: its own for a picture of a kind a
+/// page may show, by what the mailbox calls it, and `None` (inert bytes to
+/// download) for anything else. Not SVG, which is markup.
+fn shown_picture_type(mime_type: &str) -> Option<&'static str> {
+    match mime_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "image/png" => Some("image/png"),
+        "image/jpeg" | "image/jpg" => Some("image/jpeg"),
+        "image/gif" => Some("image/gif"),
+        "image/webp" => Some("image/webp"),
+        _ => None,
+    }
+}
+
+/// `mecha-mail file`'s output, split: the line of JSON, then the bytes.
+fn split_file(out: &[u8]) -> Option<(String, String, &[u8])> {
+    let end = out.iter().position(|b| *b == b'\n')?;
+    let head: serde_json::Value = serde_json::from_slice(&out[..end]).ok()?;
+    Some((
+        head["name"].as_str()?.to_string(),
+        head["mime_type"].as_str()?.to_string(),
+        &out[end + 1..],
+    ))
+}
+
+/// GET /api/mail/file — one attachment (`number`) or one picture inside a
+/// message (`message` and `picture`), read from the mailbox now. A picture
+/// is served as one so the reader can show it; everything else is inert
+/// bytes under a tamed name, which the page's viewer reads or the owner
+/// downloads (`serve::files` has the rule and its reason).
+pub async fn file(Query(q): Query<FileQuery>) -> Response {
+    use axum::http::header;
+    let (a, b);
+    let mut args = vec!["file", "--account", q.account.as_str()];
+    match (q.number, q.message, q.picture) {
+        (Some(number), None, None) => {
+            a = number.to_string();
+            args.extend(["--number", a.as_str()]);
+        }
+        (None, Some(message), Some(picture)) => {
+            a = message.to_string();
+            b = picture.to_string();
+            args.extend(["--message", a.as_str(), "--picture", b.as_str()]);
+        }
+        _ => {
+            return (
+                StatusCode::BAD_REQUEST,
+                "pass `number`, or `message` and `picture`\n",
+            )
+                .into_response()
+        }
+    }
+    args.extend(["--", q.thread.as_str()]);
+    let out = match mail_program(&args).await {
+        Ok(out) => out,
+        Err(e) => return (StatusCode::BAD_GATEWAY, format!("{e:#}\n")).into_response(),
+    };
+    let Some((name, mime_type, bytes)) = split_file(&out) else {
+        return (StatusCode::BAD_GATEWAY, "unreadable file\n").into_response();
+    };
+    let nosniff = (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string());
+    // The owner's own mail, and a spawn and a mailbox read to get: kept by
+    // the browser for a while, and by nothing between.
+    let kept = (header::CACHE_CONTROL, "private, max-age=600".to_string());
+    match shown_picture_type(&mime_type) {
+        Some(mime) => (
+            [(header::CONTENT_TYPE, mime.to_string()), nosniff, kept],
+            bytes.to_vec(),
+        )
+            .into_response(),
+        None => (
+            [
+                (header::CONTENT_TYPE, "application/octet-stream".to_string()),
+                (
+                    header::CONTENT_DISPOSITION,
+                    format!(
+                        "attachment; filename=\"{}\"",
+                        mecha_core::workspace_files::tame_filename(&name, "file")
+                    ),
+                ),
+                nosniff,
+                kept,
+            ],
+            bytes.to_vec(),
+        )
+            .into_response(),
+    }
+}
+
 #[derive(Deserialize)]
 pub struct ActBody {
     pub verb: String,
@@ -785,6 +928,33 @@ pub(super) async fn self_text(state: &super::WebState, args: &[&str]) -> anyhow:
 #[cfg(test)]
 mod tests {
     use axum::http::StatusCode;
+
+    #[test]
+    fn a_mail_file_is_a_picture_by_its_kind_and_inert_otherwise() {
+        for (said, served) in [
+            ("image/png", Some("image/png")),
+            ("IMAGE/JPG; name=x", Some("image/jpeg")),
+            ("image/gif", Some("image/gif")),
+            ("image/webp", Some("image/webp")),
+            ("image/svg+xml", None),
+            ("text/html", None),
+            ("application/pdf", None),
+            ("", None),
+        ] {
+            assert_eq!(super::shown_picture_type(said), served, "{said}");
+        }
+    }
+
+    #[test]
+    fn the_mail_programs_file_is_a_line_then_the_bytes() {
+        let out = b"{\"name\":\"a.png\",\"mime_type\":\"image/png\",\"size\":3}\n\x89\n\x00";
+        let (name, mime, bytes) = super::split_file(out).unwrap();
+        assert_eq!((name.as_str(), mime.as_str()), ("a.png", "image/png"));
+        assert_eq!(bytes, b"\x89\n\x00", "a newline in the bytes is the file's");
+        assert!(super::split_file(b"no line").is_none());
+        assert!(super::split_file(b"not json\nbytes").is_none());
+        assert!(super::split_file(b"{\"name\":\"a\"}\nbytes").is_none());
+    }
 
     /// An upload directory goes when its guard does, on a refusal and on
     /// success alike: the earlier files of a request whose last one is

@@ -1061,6 +1061,23 @@ impl OutlookProvider {
         Ok(out)
     }
 
+    /// Fill `attachments` and `pictures` on every message, one listing
+    /// each. For the owner's reader, which shows a message's pictures:
+    /// asked of every message, since Graph's `hasAttachments` is false for
+    /// one that has inline pictures alone.
+    pub async fn list_files(&self, emails: &mut [Email]) -> Result<(), MailError> {
+        for email in emails.iter_mut() {
+            let url = format!(
+                "{GRAPH}/me/messages/{}/attachments?$select=id,name,contentType,size,isInline",
+                urlencode(&email.provider_id)
+            );
+            let listed = message_pages(url, |url| async move { self.get_json(&url).await }).await?;
+            email.attachments = attachments_of(&listed);
+            email.pictures = pictures_of(&listed);
+        }
+        Ok(())
+    }
+
     /// One attachment's bytes: a file's `contentBytes`, or an attached
     /// email's MIME source through `$value`. A link has none.
     pub async fn attachment_bytes(
@@ -1730,6 +1747,32 @@ ccRecipients,receivedDateTime,isRead,isDraft,parentFolderId,hasAttachments,inter
     Ok(total)
 }
 
+/// A listing's inline image files, which [`attachments_of`] leaves out:
+/// the pictures the body shows. Sorted by id, so the same message read
+/// twice counts them the same.
+fn pictures_of(listed: &[Value]) -> Vec<Attachment> {
+    let mut out: Vec<Attachment> = listed
+        .iter()
+        .filter(|a| {
+            a["@odata.type"].as_str() == Some("#microsoft.graph.fileAttachment")
+                && a["isInline"].as_bool() == Some(true)
+        })
+        .filter_map(|a| {
+            let mime_type = a["contentType"].as_str()?.to_ascii_lowercase();
+            mime_type.starts_with("image/").then_some(())?;
+            Some(Attachment {
+                name: a["name"].as_str().unwrap_or_default().to_string(),
+                mime_type,
+                size: a["size"].as_u64(),
+                kind: AttachmentKind::File,
+                handle: a["id"].as_str()?.to_string(),
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| a.handle.cmp(&b.handle));
+    out
+}
+
 /// The ids of a listing's inline image files, none sized over `max_each`
 /// (Graph's size counts the encoding too, so a picture near the cap may be
 /// left out), sorted so the same message read twice asks the same ones.
@@ -1906,6 +1949,7 @@ pub(crate) fn parse_outlook_message(msg: &Value) -> Email {
         has_attachments: msg["hasAttachments"].as_bool().unwrap_or(false),
         // Listed separately (`list_attachments`), and only where wanted.
         attachments: Vec::new(),
+        pictures: Vec::new(),
         list_unsubscribe: msg["internetMessageHeaders"].as_array().and_then(|hdrs| {
             hdrs.iter().find_map(|h| {
                 let name = h["name"].as_str()?;
@@ -2916,6 +2960,33 @@ mod tests {
         assert_eq!(total, 2);
         assert_eq!(batches, [vec!["newer"], vec!["older"]]);
         assert_followed_both_pages(&provider);
+    }
+
+    #[test]
+    fn a_listings_pictures_are_its_inline_image_files_in_a_fixed_order() {
+        let file = "#microsoft.graph.fileAttachment";
+        let listed = [
+            json!({"@odata.type": file, "id": "b", "name": "image002.png",
+                   "contentType": "IMAGE/PNG", "size": 900, "isInline": true}),
+            json!({"@odata.type": file, "id": "a", "contentType": "image/jpeg", "isInline": true}),
+            json!({"@odata.type": file, "id": "offered", "name": "scan.png",
+                   "contentType": "image/png", "size": 9, "isInline": false}),
+            json!({"@odata.type": file, "id": "doc", "contentType": "application/pdf",
+                   "isInline": true}),
+            json!({"@odata.type": "#microsoft.graph.itemAttachment", "id": "item",
+                   "contentType": "image/png", "isInline": true}),
+        ];
+        let pictures = pictures_of(&listed);
+        let seen: Vec<(&str, &str, Option<u64>)> = pictures
+            .iter()
+            .map(|p| (p.handle.as_str(), p.mime_type.as_str(), p.size))
+            .collect();
+        assert_eq!(
+            seen,
+            [("a", "image/jpeg", None), ("b", "image/png", Some(900))]
+        );
+        // What the file list leaves out is exactly what this one takes.
+        assert_eq!(attachments_of(&listed).len(), 2);
     }
 
     #[test]
