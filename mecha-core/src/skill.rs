@@ -73,6 +73,36 @@ use std::path::{Path, PathBuf};
 const MAX_NAME: usize = 64;
 const MAX_DESCRIPTION: usize = 1024;
 
+/// The most folders one skill may ask for. A card that lists more is not
+/// one a person reads.
+const MAX_NEED_FOLDERS: usize = 8;
+const MAX_NEED_PATH: usize = 512;
+
+/// What a skill says the chat it runs in should be allowed: a permission
+/// mode, and folders outside the chat's own.
+///
+/// **A request shown to a person, never a permission.** Nothing in the loop
+/// reads this, and it is in no prompt: loading a skill changes no mode and
+/// opens no folder, so a model that picks a skill mid-conversation gains
+/// nothing by it. The one reader is a surface where the owner starts a chat
+/// with a skill, which shows the request as a card; their yes goes through
+/// the doors a mode and a grant already have (the owner, 2026-12-12). Only
+/// a skill the owner installed is ever shown, since the store is theirs.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Needs {
+    pub mode: Option<crate::config::PermissionMode>,
+    pub folders: Vec<NeedFolder>,
+}
+
+/// One folder a skill asks for, as its author wrote the path: `~` and all.
+/// Whether it may be granted is the grant door's to say when the owner
+/// asks ([`crate::grant::grant_owner`]), never this parser's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NeedFolder {
+    pub path: String,
+    pub access: crate::grant::Access,
+}
+
 /// One skill, as read off the disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Skill {
@@ -95,6 +125,9 @@ pub struct Skill {
     /// [`crate::tool::Tool::narrows_surface_to`], so the loop learns that
     /// some tool may restrict the surface and never that skills exist.
     pub tools: Option<Vec<String>>,
+    /// What the skill asks of the chat it runs in, if its author wrote any
+    /// ([`Needs`]). A request shown to the owner and nothing else.
+    pub needs: Option<Needs>,
     /// The procedure. Reproduced verbatim when loaded — a paraphrased
     /// procedure is a different procedure.
     pub body: String,
@@ -168,11 +201,14 @@ impl Skill {
             );
         }
 
+        let needs = fm.needs.map(validate_needs).transpose()?;
+
         Ok(Skill {
             name: fm.name,
             description: fm.description,
             triggers: fm.triggers.unwrap_or_default(),
             tools: fm.tools,
+            needs,
             body: body.trim().to_string(),
             dir: dir.to_path_buf(),
         })
@@ -193,6 +229,81 @@ struct Frontmatter {
     /// `tools` needs and this shares for symmetry.
     triggers: Option<Vec<String>>,
     tools: Option<Vec<String>>,
+    needs: Option<NeedsFm>,
+}
+
+/// `needs:` as written. A mode is a word and a folder is a path, or a path
+/// with an access.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NeedsFm {
+    mode: Option<String>,
+    folders: Option<Vec<FolderFm>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum FolderFm {
+    Path(String),
+    Full(FolderFull),
+}
+
+/// A folder written as a mapping. Its own struct so `deny_unknown_fields`
+/// has a container to sit on: a misspelled `access` was dropped in silence
+/// and the folder read as the default, read — a card that says less than
+/// the skill's author wrote.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FolderFull {
+    path: String,
+    access: Option<String>,
+}
+
+/// A `needs:` that says something this build cannot show exactly is
+/// refused with the skill, never shown as less than was written: a card
+/// that leaves a line out is a card the owner approves without reading it.
+fn validate_needs(fm: NeedsFm) -> Result<Needs> {
+    use crate::config::PermissionMode;
+    let mode = match fm.mode.as_deref() {
+        None => None,
+        Some("read_only" | "read-only") => Some(PermissionMode::ReadOnly),
+        Some("ask") => Some(PermissionMode::Ask),
+        Some("allow") => Some(PermissionMode::Allow),
+        Some(other) => bail!("`needs.mode` is read_only, ask or allow: got `{other}`"),
+    };
+    let listed = fm.folders.unwrap_or_default();
+    if listed.len() > MAX_NEED_FOLDERS {
+        bail!("`needs.folders` names more than {MAX_NEED_FOLDERS} folders");
+    }
+    let mut folders = Vec::with_capacity(listed.len());
+    for folder in listed {
+        let (path, access) = match folder {
+            FolderFm::Path(path) => (path, None),
+            FolderFm::Full(FolderFull { path, access }) => (path, access),
+        };
+        // The two words the message names and no others. `Access::parse`
+        // also takes `r`, `ro`, `w` and `rw`, for a `/grant` typed by hand;
+        // a file somebody else may read says the whole word.
+        let access = match access.as_deref() {
+            None | Some("read") => crate::grant::Access::Read,
+            Some("write") => crate::grant::Access::Write,
+            Some(word) => bail!("`needs.folders` access is read or write: got `{word}`"),
+        };
+        if !(path.starts_with('/') || path.starts_with("~/")) {
+            bail!("`needs.folders` takes a whole path, from `/` or `~/`: got `{path}`");
+        }
+        if path.chars().count() > MAX_NEED_PATH || path.chars().any(char::is_control) {
+            bail!("a `needs.folders` path is too long or holds a control character");
+        }
+        if folders.iter().any(|f: &NeedFolder| f.path == path) {
+            bail!("`needs.folders` names `{path}` twice");
+        }
+        folders.push(NeedFolder { path, access });
+    }
+    if mode.is_none() && folders.is_empty() {
+        bail!("`needs` is present and asks for nothing: omit the key, or name a mode or a folder");
+    }
+    Ok(Needs { mode, folders })
 }
 
 /// Frontmatter and body.
@@ -540,6 +651,123 @@ mod tests {
         );
     }
 
+    /// What a skill asks of its chat is read exactly as written, a folder
+    /// as a path or as a path with an access, and is absent when not
+    /// written.
+    #[test]
+    fn a_skills_needs_are_a_mode_and_folders_as_written() {
+        let raw = "---\nname: a\ndescription: d\nneeds:\n  mode: allow\n  folders:\n    - ~/Documents/receipts\n    - path: /srv/reports\n      access: write\n---\nbody\n";
+        let needs = Skill::parse(raw, &dir()).unwrap().needs.unwrap();
+        assert_eq!(needs.mode, Some(crate::config::PermissionMode::Allow));
+        assert_eq!(
+            needs.folders,
+            vec![
+                NeedFolder {
+                    path: "~/Documents/receipts".into(),
+                    access: crate::grant::Access::Read,
+                },
+                NeedFolder {
+                    path: "/srv/reports".into(),
+                    access: crate::grant::Access::Write,
+                },
+            ]
+        );
+        let plain = "---\nname: a\ndescription: d\n---\nbody\n";
+        assert_eq!(Skill::parse(plain, &dir()).unwrap().needs, None);
+        let mode_only = "---\nname: a\ndescription: d\nneeds: {mode: read-only}\n---\nbody\n";
+        assert_eq!(
+            Skill::parse(mode_only, &dir()).unwrap().needs.unwrap(),
+            Needs {
+                mode: Some(crate::config::PermissionMode::ReadOnly),
+                folders: Vec::new(),
+            }
+        );
+    }
+
+    /// A request this build cannot show exactly is refused with the skill:
+    /// shown as less than was written, it would be approved unread.
+    #[test]
+    fn needs_that_cannot_be_shown_exactly_refuse_the_skill() {
+        for (needs, why) in [
+            ("{mode: everything}", "read_only, ask or allow"),
+            ("{folders: [receipts]}", "whole path"),
+            ("{folders: [../receipts]}", "whole path"),
+            (
+                "{folders: [{path: /srv/a, access: admin}]}",
+                "read or write",
+            ),
+            ("{folders: [/srv/a, /srv/a]}", "twice"),
+            ("{}", "asks for nothing"),
+            ("{mode: ask, network: true}", "frontmatter"),
+            (
+                "{folders: [/a, /b, /c, /d, /e, /f, /g, /h, /i]}",
+                "more than 8",
+            ),
+        ] {
+            let raw = format!("---\nname: a\ndescription: d\nneeds: {needs}\n---\nbody\n");
+            let err = format!("{:#}", Skill::parse(&raw, &dir()).unwrap_err());
+            assert!(err.contains(why), "{needs}: {err}");
+        }
+    }
+
+    /// A folder's misspelled key refuses the skill. It was dropped in
+    /// silence, so `acces: write` asked for read; and the short spellings
+    /// the message does not name (`rw`, `ro`, `w`, `r`) were taken.
+    #[test]
+    fn a_folder_says_exactly_what_it_asks_for_or_the_skill_is_refused() {
+        for folder in [
+            "{path: /srv/reports, acces: write}",
+            "{path: /srv/reports, access: write, recursive: true}",
+            "{path: /srv/reports, access: rw}",
+            "{path: /srv/reports, access: ro}",
+            "{path: /srv/reports, access: w}",
+            "{path: /srv/reports, access: r}",
+            "{access: write}",
+        ] {
+            let raw = format!(
+                "---\nname: a\ndescription: d\nneeds: {{folders: [{folder}]}}\n---\nbody\n"
+            );
+            assert!(
+                Skill::parse(&raw, &dir()).is_err(),
+                "{folder} was read as something"
+            );
+        }
+        // The control: the two whole words, and the default.
+        for (folder, access) in [
+            (
+                "{path: /srv/reports, access: write}",
+                crate::grant::Access::Write,
+            ),
+            (
+                "{path: /srv/reports, access: read}",
+                crate::grant::Access::Read,
+            ),
+            ("{path: /srv/reports}", crate::grant::Access::Read),
+        ] {
+            let raw = format!(
+                "---\nname: a\ndescription: d\nneeds: {{folders: [{folder}]}}\n---\nbody\n"
+            );
+            let needs = Skill::parse(&raw, &dir()).unwrap().needs.unwrap();
+            assert_eq!(needs.folders[0].access, access, "{folder}");
+        }
+    }
+
+    /// What a skill asks for is for a person's eyes: it is in no line the
+    /// model reads before loading the skill.
+    #[test]
+    fn a_skills_needs_are_in_no_prompt_line() {
+        let mut asking = skill("alpha");
+        asking.needs = Some(Needs {
+            mode: Some(crate::config::PermissionMode::Allow),
+            folders: vec![NeedFolder {
+                path: "/srv/reports".into(),
+                access: crate::grant::Access::Write,
+            }],
+        });
+        assert_eq!(asking.summary_line(), skill("alpha").summary_line());
+        assert_eq!(prompt_block(&[asking]), prompt_block(&[skill("alpha")]));
+    }
+
     #[test]
     fn an_empty_store_contributes_no_block_at_all() {
         assert_eq!(prompt_block(&[]), None);
@@ -561,6 +789,7 @@ mod tests {
             description: "does a thing. Use when a thing is needed.".into(),
             triggers: Vec::new(),
             tools: None,
+            needs: None,
             body: "step one".into(),
             dir: dir(),
         }

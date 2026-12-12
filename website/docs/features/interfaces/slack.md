@@ -190,9 +190,9 @@ Names are exact, never globs. Note that `http_fetch` is also what a `research`
 subagent needs — without it, that subagent is not registered, and the only sign
 is a line in the connector's journal.
 
-Slack runs load no [skills](/docs/features/learning/skills), for the same reason
-`ask_user` is absent (below): one agent serves every thread, and a skill loaded
-in one thread would change the tool surface of the others.
+Slack runs load no [skills](/docs/features/learning/skills). One agent serves
+every thread, and the connector does not yet tell a loaded skill which thread
+it belongs to.
 
 ## Getting a file out
 
