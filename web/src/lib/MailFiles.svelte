@@ -69,7 +69,10 @@
 {/if}
 
 {#if viewing}
-  <FileViewer url={viewing.url} name={viewing.name} view={viewing.view} onclose={() => (viewing = null)} />
+  <!-- Keyed: another file is another viewer, never this one re-labelled. -->
+  {#key viewing.url}
+    <FileViewer url={viewing.url} name={viewing.name} view={viewing.view} onclose={() => (viewing = null)} />
+  {/key}
 {/if}
 
 <style>
