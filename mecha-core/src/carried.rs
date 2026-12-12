@@ -323,9 +323,11 @@ pub fn without_files(args: &Value) -> Value {
     // message's files go, the owner cutting that set is a real edit to the
     // draft, and it holds no pin.
     let mut words = args.clone();
+    // An empty list goes too: taking the last file off leaves one by
+    // `outbox edit --json` and none by `outbox attach --remove`.
     let pins = args[ARG]
         .as_array()
-        .is_some_and(|list| !list.is_empty() && list.iter().all(is_pin));
+        .is_some_and(|list| list.iter().all(is_pin));
     if pins {
         if let Some(map) = words.as_object_mut() {
             map.remove(ARG);

@@ -391,7 +391,12 @@ pub fn draft_kind(item: &OutboxItem) -> Option<PointKind> {
         // shell that edits and releases its own draft does not get to set
         // the gold a candidate is judged against.
         "sent" if item.owners_edit() => {
-            let form = |v: &Value| crate::counterfactual::draft_form(&Value::Null, v);
+            // The words only: a draft whose one change is a file the owner
+            // attached has a gold no arm can reach (the pins), and an arm
+            // that repeats the accepted wording would be graded a failure.
+            let form = |v: &Value| {
+                crate::counterfactual::draft_form(&Value::Null, &crate::carried::without_files(v))
+            };
             (form(&item.args) != form(&item.args_before)).then_some(PointKind::EditedDraft)
         }
         _ => None,
@@ -838,7 +843,16 @@ mod tests {
         let mut cosmetic = draft("sent", false);
         cosmetic.args = json!({"to": "dirk@example.invalid", "body": " Totals\n attached. "});
         assert!(cosmetic.edited());
-        for item in [&publish, &card, &cosmetic] {
+        // The owner attached a file and changed no word: the gold would be
+        // the pins, which no arm can produce.
+        let mut filed = draft("sent", false);
+        filed.args["attachments"] = json!([{
+            "name": "totals.pdf", "path": "/home/dirk/totals.pdf", "size": 4,
+            "sha256": "ab".repeat(32),
+        }]);
+        filed.edited_by = Some(crate::closure::Actor::Owner);
+        assert!(filed.owners_edit(), "or the case below proves nothing");
+        for item in [&publish, &card, &cosmetic, &filed] {
             assert_eq!(draft_kind(item), None, "{}", item.id);
         }
         let mut anchorless = draft("rejected", false);

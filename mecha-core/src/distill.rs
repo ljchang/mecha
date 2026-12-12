@@ -945,8 +945,23 @@ pub fn render_appraisal_inputs(i: &AppraisalInputs<'_>) -> String {
                 Some(crate::outbox::WritingOutcome::SentUnchanged) => {
                     let _ = writeln!(out, "{what}: it was released unchanged.");
                 }
+                // The words only: a pin holds the owner's local path and a
+                // hash, and neither belongs in an episode.
+                Some(crate::outbox::WritingOutcome::SentEdited)
+                    if d.owners_edit()
+                        && crate::carried::without_files(&d.args_before)
+                            == crate::carried::without_files(&d.args) =>
+                {
+                    let _ = writeln!(
+                        out,
+                        "{what}: the owner changed the files it carries, then released it."
+                    );
+                }
                 Some(crate::outbox::WritingOutcome::SentEdited) if d.owners_edit() => {
-                    let diff = crate::outbox::diff_args(&d.args_before, &d.args);
+                    let diff = crate::outbox::diff_args(
+                        &crate::carried::without_files(&d.args_before),
+                        &crate::carried::without_files(&d.args),
+                    );
                     let _ = writeln!(
                         out,
                         "{what}: the owner edited it, then released it. The edit:\n{}",
@@ -3116,8 +3131,22 @@ mod tests {
         legacy.edited_by = None;
         legacy.resolved_by = None;
         let unchanged_by_run = sent("", None, Actor::OwnerApproved);
+        // The owner attached a file and changed no word.
+        let mut filed = sent("", None, Actor::Owner);
+        filed.args["attachments"] = json!([{
+            "name": "totals.pdf", "path": "/home/sam/private/totals.pdf", "size": 4,
+            "sha256": "ab".repeat(32),
+        }]);
+        filed.edited_by = Some(Actor::Owner);
         let _ = std::fs::remove_dir_all(&root);
-        let drafts = [&owner, &run_edit, &run_release, &legacy, &unchanged_by_run];
+        let drafts = [
+            &owner,
+            &run_edit,
+            &run_release,
+            &legacy,
+            &unchanged_by_run,
+            &filed,
+        ];
         let evidence = inputs_evidence(crate::agent::Taint::default());
         let known = KnownPointers::from_board(&json!({"items": []}));
         let text = render_appraisal_inputs(&AppraisalInputs {
@@ -3154,6 +3183,13 @@ mod tests {
         );
         assert!(text.contains("it was released unchanged."), "{text}");
         assert!(!text.contains("the owner released it unchanged"), "{text}");
+        assert!(
+            text.contains("the owner changed the files it carries, then released it."),
+            "{text}"
+        );
+        for leaked in ["/home/sam/private", &"ab".repeat(32)] {
+            assert!(!text.contains(leaked), "{leaked}: {text}");
+        }
     }
 
     /// Ruling 4 of SITUATED-APPRAISAL-DESIGN §8: the appraiser is asked a
