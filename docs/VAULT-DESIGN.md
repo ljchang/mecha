@@ -54,9 +54,12 @@ case is read here as the end of that wait.
 
 ```
 a run ──▶ invoice_fetch(vendor, period)          typed; no URL, no free text
-            │   MCP, on the turn
+            │   MCP over stdio, on the turn
             ▼
-      the vendor service        (its own process and, on Linux, its own user)
+      a relay                   (a child of mecha, one per session; holds nothing)
+            │   the service's socket
+            ▼
+      the vendor service        (long-lived; its own process and, on Linux, its own user)
         ├─ API route      vault attaches a token ─▶ the recipe's one host
         └─ browser route  one profile per vendor ─▶ Chrome ─▶ the recipe's steps
               sign-in:  vault fills the form · an emailed link or code · the owner, by live view
@@ -281,6 +284,28 @@ is what stops a convenient import from eroding it.
 One long-lived service owns the vault and the browser. It is the only
 thing that speaks to either.
 
+**mecha reaches it through a relay, because mecha's MCP client only spawns
+a child and speaks stdio.** The `[[mcp]]` entry names a small relay binary
+from the vault's crate; each session starts one, and it forwards calls to
+the service's socket and holds no state and no secret. Two things rest on
+it and are stated here so they are not accidents. The relay's file name is
+what makes the server first-party (`FirstParty::of` reads the entry's
+`command`), so it is the relay that earns `invoice_fetch` its row in
+mecha's table. And the relay is the one process that must reach the
+socket, so its entry is `sandbox = false`, the stated exception to "nothing
+confined can reach the socket".
+
+**One fetch per vendor at a time, and a call that gives up does not stop
+it.** The service runs a fetch as a job of its own, keyed by vendor and
+month, under a lock on that vendor's profile. A call waits for the job up
+to a cap well under mecha's two-minute limit on an MCP request
+(`REQUEST_TIMEOUT`), which a file-saving tool can never trade for the
+longer one. If the job is not done the call answers `in_progress`, and the
+same call again joins the job, never starting a second. A different month
+for the same vendor waits its turn behind the lock. So a timed-out call, a
+repeated call, and a chat turn meeting a scheduled run all land on one
+browser doing one thing.
+
 - **Real Chrome, new headless mode, one profile per vendor.** One vendor's
   page can never read another vendor's session, because they are different
   browsers on different profiles. The stripped headless shell is not used,
@@ -291,10 +316,12 @@ thing that speaks to either.
   debugging port on loopback is unauthenticated, and any local process can
   attach to it and own the session.
 - **Each profile reaches its recipe's hosts and nothing else.** Chrome is
-  pointed at a small forward proxy inside the service that connects only to
-  the hosts the recipe lists, `--host-resolver-rules` refuses every other
-  name, and `--proxy-bypass-list=<-loopback>` sends loopback addresses to
-  the proxy too. All three, as in `pdf::browser_args` and for the reason it
+  pointed at a small forward proxy inside the service, and the proxy is
+  the allowlist: it connects only to the hosts the recipe lists.
+  `--host-resolver-rules=MAP * ~NOTFOUND` is the backstop, so that Chrome
+  itself resolves nothing and a connection that somehow missed the proxy
+  has no address to go to. `--proxy-bypass-list=<-loopback>` sends loopback
+  addresses to the proxy too. All three, as in `pdf::browser_args` and for the reason it
   records: with either of the first two alone an address written as
   numbers, or a name the proxy would have resolved, still had a way out.
   The third matters more here than there. Chrome does not proxy loopback
@@ -421,9 +448,18 @@ The `sign_in` step walks a ladder and stops at the first rung that works.
    passkey prompt, the run does not wait: it ends with a question
    (`questions.rs`), and the question carries a link. The link opens the
    service's browser inside the web app, on whatever device the owner is
-   using (V3). The link is an address and not a key: the view is a route
-   behind the web app's `owner_guard` like every other, and it exists only
-   while a sign-in is waiting. The owner finishes the step; answering resumes the run. No
+   using (V3). The link is an address and not a key, and the web app's
+   `owner_guard` is not enough to open it: that guard trusts a header a
+   local process can write (§3), and this is a window into a signed-in
+   session. **Opening the view takes the passkey**, as an install does
+   (V8). The view exists only while a sign-in is waiting and closes itself
+   when the recipe's signed-in mark appears or a short time runs out.
+
+   **Inside the view the host limit holds and the request rule does not.**
+   A challenge's requests cannot be listed in advance, so while the owner
+   is driving, §4's method-and-path rule is suspended and its host list is
+   not. That is a hole in the rule by design, bounded by the passkey, the
+   hosts and the clock (§8). The owner finishes the step; answering resumes the run. No
    model is running while the view is open, and no model is shown a frame.
 
 Sign-in with Google or an institution's single sign-on is not a rung. It
@@ -441,20 +477,25 @@ Two reasons. A service running as another user (§3) has no business
 writing into the owner's folders, and the inline call is the one path that
 holds the run's jail. And a tool whose file mecha saves is never a job
 whatever it asks (`mcp.rs`), so the alternative would be a second way to
-save a file. The cost is a turn that is quiet for up to a minute or two
-per vendor, under a time cap, with several vendors fetched one after
-another. Who pays differs by who is running. A chat turn pays only the
-owner's wait: interactive work takes no permit (`permit.rs`). A delegated
-run holds its permit through the whole quiet stretch, keeping a seat from
-other background work for minutes while nothing decodes. If that wait hurts in use, the answer is a start call and a
-collect call, designed then.
+save a file.
+
+**The price is a hard ceiling, so a fetch is allowed to outlive its call.**
+An inline MCP request ends at two minutes, and a cold profile, a sign-in
+and a download can land past that. §4's job is the answer: the call
+returns `in_progress` before the ceiling and the model calls again to
+collect. Rung 3 uses the same door, since its typed stop is one more early
+return and the wait for the mail is not spent inside a request. Who pays
+for the quiet differs by who is running: a chat turn pays only the owner's
+wait, since interactive work takes no permit (`permit.rs`); a delegated run
+holds its permit through the whole stretch, keeping a seat from other
+background work while nothing decodes.
 
 | Leg | Declared | Why |
 |---|---|---|
 | `private_data` | yes | an invoice is the owner's |
 | `untrusted_input` | yes, and the result is `external` | the typed rows and the PDF came from outside |
-| `egress` | **`Blind`** | the schema has no destination; the hosts are the approved recipe's |
-| `destructive` | **decided when the server lists its tools**, never claimed read-only | see below |
+| `egress` | **`Blind`** | the model picks among destinations the owner installed and can add none; what it sends is a vendor and a month |
+| `destructive` | **decided when the server lists its tools**, never claimed read-only | see below; this moves the capability the approver reads, not the effect class, which stays `Workspace` |
 
 **`destructive` cannot be a fixed no.** A recipe may name a request that is
 not a `GET` (§4), the harness cannot check that list, and one tool serves
@@ -471,6 +512,15 @@ vendor service becomes a `FirstParty` server and `invoice_fetch` an entry
 in mecha's own table beside `mail_message_pdf` (`effect::fetches_fixed`),
 with a schema test as the guard. What an armed conversation can leak
 through it is which vendor and which month, to that vendor.
+
+Its footing is weaker than the three blind senders before it, and
+`TRIFECTA.md` should say so when step 1 adds the paragraph there (§9). In
+those three the model cannot pick a host at all. Here `vendor` names one,
+out of a set the owner installed: an attacker's host is not in the set,
+which is why the class holds, and the reason is that set, not the schema.
+One mechanical trap beside it: the class is reachable only while the server
+does not set `openWorldHint`, which takes the `Chosen` branch first, so the
+relay must not add that hint "for honesty".
 
 **`vendor` is a string checked against the installed recipes, not an enum
 in the schema.** An enum would put the names of everyone the owner pays
@@ -548,6 +598,15 @@ Stated so nobody mistakes it for closed.
   skill buys: a skill steers a run whose acts still meet the interlock,
   the policy and the approver, while a recipe runs inside a signed-in
   billing session and may name a `POST`.
+- **In the live view the owner can do anything the vendor's site allows.**
+  The request rule is off while the owner drives (§6, rung 4). Whoever
+  holds the passkey and the web app in that window has the session.
+- **Adding an entry is harmless only while the socket stays out of every
+  sandbox.** With attach a general proxy, an entry is also a route to a
+  host. It gains its caller nothing because a confined tool cannot reach
+  the socket and an unconfined one has the network already. A later mount
+  or grant that put the socket inside a sandbox would turn adding into a
+  way out, and is the change to refuse.
 - **The passkey proves presence, not attention.** It is asked for beside
   §5's lists, and an owner who approves without reading them has approved.
 - **Typed rows are still someone else's text.** A pattern-matched
@@ -559,7 +618,7 @@ Stated so nobody mistakes it for closed.
 | Step | What | Gate |
 |---|---|---|
 | 0 | From the last cycle's list, count the missing receipts each route would have covered. Kept in the chat's folder, not here. | The count exists before step 1's vendor is chosen. |
-| 1 | The vault at rest, `mecha-vault add`, the API route, `invoice_fetch` for one API vendor. | A real invoice lands in a chat folder and matches its charge to the cent. A canary token appears in no transcript, log, or session record. A request the entry does not list is refused, and a redirect to an unlisted host is refused with nothing sent to it. Under O2's layout the vault's files cannot be read as the owner; in the same-user fallback they cannot be read by a confined tool, which is all that row buys. |
+| 1 | The vault at rest, `mecha-vault add`, the relay, the API route, `invoice_fetch` for one API vendor. `TRIFECTA.md` channel 2b gains the fourth blind sender, with §7's argument. | A real invoice lands in a chat folder and matches its charge to the cent. A canary token appears in no transcript, log, or session record. A request the entry does not list is refused, and a redirect to an unlisted host is refused with nothing sent to it. Under O2's layout the vault's files cannot be read as the owner; in the same-user fallback they cannot be read by a confined tool, which is all that row buys. |
 | 2 | The browser service, recipes, vault fill, live view, for the password vendors. The settings page: the sealed add form (V9), passkey enrolment and approval (V8). | From an empty profile, sign-in and fetch succeed unattended on three separate days. A canary password appears in no transcript, log, screenshot, or recall index. A request to a host off the recipe's list is refused, by name, by number and by loopback address. A scripted `POST` the recipe does not name is refused, and the result names it. A recipe whose files were edited after approval is refused by name. An upload, a download that is not a PDF, and a download over the size cap are each refused under a recipe that would have allowed them. An install with no signature, with a signature over another hash, or with one from a key that was not enrolled, is refused. A canary typed into the add form appears in nothing `mecha serve` wrote. |
 | 3 | The emailed link and code rung. | The same three-day gate for a vendor with no password. The link appears in no transcript. A message from another sender, one that fails DMARC, one with a link off the stated path, or one older than the request, is not used. The gate names the mail provider it was measured on. |
 | 4 | Recipe repair drafted by a quarantined pass over an outline of the page (roles and names, no text), installed by the owner. The reconciliation skill calls `invoice_fetch` before it asks the owner for anything. | One full monthly cycle: the count of receipts the owner had to fetch by hand, against step 0's. |
