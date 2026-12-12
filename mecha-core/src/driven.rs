@@ -100,11 +100,13 @@ pub struct Forced {
     /// Whether any `[[rule]]` named `shell`. With none, the
     /// `strict_inline_eval` floor is unreachable and an approval-floor count
     /// of zero means "could not happen", not "did not happen" — a dash is
-    /// never a zero. **Since #1001 the floor is unreachable in every driven
-    /// run whatever this says**: a driven start is refused unless the
-    /// sandbox closes the network, a shell confined that way is not asked
-    /// about inline code, and so the floor's share of that count is a dash
-    /// from that commit on. A patterned `prompt` rule still counts. Rows on
+    /// never a zero. **Since #1001 the floor is also unreachable in a
+    /// driven run whose `[sandbox] writable` is empty, whatever this
+    /// says**: a driven start is refused unless the sandbox closes the
+    /// network, a shell confined that way with no writable mount is not
+    /// asked about inline code, and so the floor's share of that count is
+    /// a dash there from that commit on. With a `writable` path the floor
+    /// is reachable as before. A patterned `prompt` rule still counts. Rows on
     /// either side of the change are not comparable on it.
     pub shell_rule_loaded: bool,
     /// Every `mecha.toml` found in the workspace (and the working directory's

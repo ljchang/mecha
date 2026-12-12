@@ -6889,7 +6889,7 @@ impl Agent {
         let recorded_taint = *taint;
         // The grants every call in this batch is judged against, kept to
         // tell whether the gate itself added one (below).
-        let grants_at_gate = cx.tools.grants.all();
+        let grants_at_gate = cx.tools.grants.frozen();
 
         for (i, call) in calls.iter().enumerate() {
             let (id, name, input) = call;
@@ -6932,9 +6932,9 @@ impl Agent {
         // with that folder mounted writable. The order is the model's to
         // pick (review of #1001). Such a call is refused once, in the
         // machine's voice; sent again it is judged with the grant in place.
-        if cx.tools.grants.all() != grants_at_gate {
+        if cx.tools.grants.all() != grants_at_gate.all() {
             let judged = ToolCtx {
-                grants: crate::grant::Grants::standing(grants_at_gate),
+                grants: grants_at_gate,
                 ..(*cx.tools).clone()
             };
             approved.retain(|(i, tool, id, name, _)| {
@@ -6987,6 +6987,13 @@ impl Agent {
         } else {
             (None, None)
         };
+        // The other door a grant comes through is a call's own execution
+        // (`request_access` adds its grant when it runs, and the batch is
+        // polled in the order the model listed it). A call judged confined
+        // runs against the grants as they stand here, in a cell of its own,
+        // so nothing a sibling adds mid-batch widens the sandbox nobody was
+        // asked about (review of #1001). It sees the new grant next turn.
+        let grants_at_run = cx.tools.grants.frozen();
         let execution_futures = approved
             .into_iter()
             .map(|(i, tool, id, name, input)| {
@@ -7017,6 +7024,14 @@ impl Agent {
                     host_calls,
                     None,
                 );
+                let tool_ctx = if tool.confines_commands(&cx.tools) {
+                    Arc::new(ToolCtx {
+                        grants: grants_at_run.clone(),
+                        ..(*tool_ctx).clone()
+                    })
+                } else {
+                    tool_ctx
+                };
                 #[cfg(feature = "memory-prototype")]
                 let tool_ctx = {
                     let mut tool_ctx = (*tool_ctx).clone();
@@ -24615,6 +24630,102 @@ match = ["cargo publish"]
         assert!(
             refused.unwrap().contains("judged for a sandbox"),
             "the shell's result says why"
+        );
+
+        // The other door: a call that adds its grant when it *runs*, listed
+        // first. The confined call beside it runs, and in the sandbox it
+        // was judged in: the new grant is not in the context it is handed.
+        struct Grants(Arc<Mutex<Vec<Value>>>);
+        #[async_trait]
+        impl Tool for Grants {
+            fn name(&self) -> &str {
+                "grant_now"
+            }
+            fn description(&self) -> &str {
+                ""
+            }
+            fn input_schema(&self) -> Value {
+                json!({"type": "object"})
+            }
+            async fn call(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput> {
+                ctx.grants.add(Grant {
+                    path: "/srv/papers".into(),
+                    access: Access::Write,
+                    source: Source::Config,
+                })?;
+                self.0.lock().unwrap().push(input);
+                Ok(ToolOutput::ok("granted"))
+            }
+        }
+        struct Sees(Arc<Mutex<Vec<bool>>>);
+        #[async_trait]
+        impl Tool for Sees {
+            fn name(&self) -> &str {
+                "shell"
+            }
+            fn description(&self) -> &str {
+                ""
+            }
+            fn input_schema(&self) -> Value {
+                json!({"type": "object"})
+            }
+            fn confines_commands(&self, ctx: &ToolCtx) -> bool {
+                !ctx.grants.all().iter().any(|g| g.access == Access::Write)
+            }
+            async fn call(&self, _input: Value, ctx: &ToolCtx) -> Result<ToolOutput> {
+                tokio::task::yield_now().await;
+                let wide = ctx.grants.all().iter().any(|g| g.access == Access::Write);
+                self.0.lock().unwrap().push(wide);
+                Ok(ToolOutput::ok("ran"))
+            }
+        }
+        let granted = Arc::new(Mutex::new(Vec::new()));
+        let saw = Arc::new(Mutex::new(Vec::new()));
+        let (agent, _) = agent_with_tools(
+            vec![
+                assistant(
+                    vec![
+                        Block::ToolUse {
+                            id: "g0".into(),
+                            name: "grant_now".into(),
+                            input: json!({}),
+                        },
+                        Block::ToolUse {
+                            id: "g1".into(),
+                            name: "shell".into(),
+                            input: json!({"command": "python3 -c 'print(1)'"}),
+                        },
+                    ],
+                    StopReason::ToolUse,
+                ),
+                assistant(vec![Block::text("done")], StopReason::EndTurn),
+            ],
+            vec![
+                Arc::new(Grants(Arc::clone(&granted))),
+                Arc::new(Sees(Arc::clone(&saw))),
+            ],
+            PermissionMode::Allow,
+        );
+        let cx = agent
+            .context()
+            .as_ref()
+            .clone()
+            .with_policy(rules(GIT_RULES));
+        let cx = RunContext {
+            approver: Arc::new(Yes),
+            tools: Arc::new(ToolCtx {
+                grants: crate::grant::Grants::standing(Vec::new()),
+                ..(*cx.tools).clone()
+            }),
+            ..cx
+        };
+        let mut convo = Conversation::user("go");
+        agent.run_in(&cx, &mut convo, None).await.unwrap();
+        assert_eq!(granted.lock().unwrap().len(), 1, "the grant was made");
+        assert_eq!(
+            *saw.lock().unwrap(),
+            vec![false],
+            "the confined call ran, without the grant made beside it"
         );
     }
 

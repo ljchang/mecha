@@ -1018,11 +1018,12 @@ strict_inline_eval`, on by default, which floors any segment whose head
 runs its arguments (`timeout`, `env`, `make`, `xargs`, `find -exec`,
 `sh -c`, `bash -c`) at `prompt`. Then `timeout 600 cargo test` is refused.
 **Superseded for the floor by #1001 (2026-12-12):** a driven start requires a
-sandbox that closes the network, and a shell confined that way is not floored
-(`Tool::confines_commands`, `ExecPolicy::decide_for`), so the second route is
-closed in every driven run: `timeout 600 cargo test` runs, and only an owner
+sandbox that closes the network, and a shell confined that way with no
+`[sandbox] writable` path is not floored (`Tool::confines_commands`,
+`ExecPolicy::decide_for`), so the second route is closed in every such driven
+run (one with a `writable` path keeps it): `timeout 600 cargo test` runs, and only an owner
 `prompt` or `forbid` rule it matches by its words still refuses. The
-approval-floor count's floor share is a dash from that commit on, and driven
+approval-floor count's floor share is a dash there from that commit on, and driven
 rows on either side of it are not comparable on that count.
 **With no `shell` rule loaded at all, the floor is unreachable:**
 `ExecPolicy::decide` returns `None` before either floor site when no rule

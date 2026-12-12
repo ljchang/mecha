@@ -380,6 +380,18 @@ impl Grants {
         Grants::off()
     }
 
+    /// These grants as they are now, in a cell of their own: what is added
+    /// to the original afterwards does not appear here, and the reverse.
+    /// For a caller that must hold a call to the reach it was judged with.
+    pub fn frozen(&self) -> Self {
+        Grants {
+            standing: self.standing.clone(),
+            live: Arc::new(Mutex::new(self.live())),
+            requestable: self.requestable,
+            off: self.off,
+        }
+    }
+
     /// The live grants, to be carried back onto the conversation.
     pub fn live(&self) -> Vec<Grant> {
         self.live.lock().map(|g| g.clone()).unwrap_or_default()
