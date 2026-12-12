@@ -3388,7 +3388,13 @@ fn run_command(
             let (store, errors) = mecha_core::skill::SkillStore::load(&app.skills_dir);
             let carried: Vec<&mecha_core::skill::Skill> =
                 live.skill.iter().flat_map(|h| h.available()).collect();
-            let loaded = live.skill.as_ref().map(|h| h.loaded()).unwrap_or_default();
+            // This conversation's, by the key its runs load under — the same
+            // read as the plan pane's.
+            let loaded = live
+                .skill
+                .as_ref()
+                .map(|h| h.loaded(&live.agent.context().tools))
+                .unwrap_or_default();
 
             let mut rows: Vec<skills::SkillRow> = store
                 .all()

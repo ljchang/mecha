@@ -21,6 +21,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `block_sends_after_private`. A picture
   attached inside the message is read from the mailbox and shown too.
 
+### Changed
+
+- **A loaded skill belongs to the conversation that loaded it.** The `skill`
+  tool kept one list of loaded skills per agent, so where one agent serves
+  several conversations a skill's `tools:` list would have narrowed all of
+  them and its procedure would have been carried into each one's compaction.
+  It is now kept per conversation, and the tool surface is worked out for
+  the run that asks. `mecha chat`, `mecha tui` and `mecha batch` behave as
+  before. Web chat and Slack still load no skills.
+
 ## [0.1.25] - 2026-12-11
 
 ### Changed

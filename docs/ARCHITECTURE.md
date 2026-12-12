@@ -6253,6 +6253,26 @@ Decisions, each a bug if undone:
   shortened tool list alone is advisory, and measurably so — a real run
   reasoned *"let me just try calling it"* about a tool that had been narrowed
   away.
+- **A loaded skill belongs to one conversation.** `SkillTool` keeps what is
+  loaded per `ConversationKey` — the conversation a front end stamped
+  (`ToolCtx::conversation`), else the workspace, the `todo` plan's keying
+  under one type — and the restriction is asked *for a run*:
+  `Tool::narrows_surface_to`, `Registry::surface_restriction`, `specs_for`,
+  `available`, `available_names` and `blind_senders` all take the asking
+  run's `ToolCtx`. The registry belongs to the agent and one agent can serve
+  many conversations, so one list per agent would let a skill loaded in one
+  chat narrow every other chat's tools and ride into their compactions.
+  `Tool::forget_conversation_state` still clears everything, for a front end
+  with one conversation (`/clear`, the next batch item);
+  `Tool::forget_conversation` drops one key, for a process that closes or
+  deletes one chat among many. Nothing is restored from a transcript: a
+  restarted process starts every conversation with nothing loaded.
+- **The web chat and Slack still carry no skills** (`no_skills` in
+  `serve::chat::web_agent_opts` and the Slack connector). Shared state is no
+  longer the reason. The web switch waits on a ruling about incognito chats,
+  which run on the web agent and would get the level-1 list in their system
+  prompt with `skill` withheld; Slack stamps no conversation and forgets no
+  thread.
 - **A loaded skill crosses a compaction verbatim**, via `carried_state`. A
   summariser preserves what is true and drops how far you got, and for a
   procedure it does something worse: a paraphrased procedure is a *different*

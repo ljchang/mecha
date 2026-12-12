@@ -377,11 +377,11 @@ pub struct RunContext {
     ///
     /// **A narrowing that belongs to one run rather than to the agent.** The
     /// existing restriction (`Tool::narrows_surface_to`, which skills use)
-    /// lives on the registry, which is right when one agent serves one
-    /// conversation and wrong the moment one agent serves many: a web process
-    /// holds a single `Arc<Agent>` and a `Conversation` per session, so a
-    /// registry-level narrowing for one session narrows every other session
-    /// with it.
+    /// is a tool's own state, asked for the run's conversation
+    /// (`ConversationKey`) — a skill sets it by being loaded. This one the
+    /// *harness* sets, for a run, with no tool call behind it: a web process
+    /// holds a single `Arc<Agent>` and a `Conversation` per session, and a
+    /// narrowing put on the registry itself would narrow every session.
     ///
     /// The case that needed it is D6 — *the agent may not close its own task*
     /// — which a spawned child enforces by taking `kg_task_update` off its own
@@ -3664,7 +3664,7 @@ impl Agent {
             // #711).
             tools.grants.requestable = self
                 .registry
-                .available(crate::tool::request_access::NAME)
+                .available(crate::tool::request_access::NAME, &cx.tools)
                 .is_some()
                 && !cx.is_withheld(crate::tool::request_access::NAME);
             run_scoped = RunContext {
@@ -3772,7 +3772,7 @@ impl Agent {
         crate::boredom::Escapes {
             delegate: self
                 .registry
-                .available_names()
+                .available_names(&cx.tools)
                 .into_iter()
                 .filter(|name| !cx.is_withheld(name))
                 .filter_map(|name| self.registry.get(name))
@@ -3789,7 +3789,7 @@ impl Agent {
     /// prediction and corrects itself. The case worth catching is the one that
     /// happens *between* runs, where nothing else would notice.
     fn request_surface(&self, cx: &RunContext) -> u64 {
-        let specs = self.registry.specs_for(cx.phase);
+        let specs = self.registry.specs_for(cx.phase, &cx.tools);
         crate::pressure::surface_fingerprint(
             &self.model,
             self.system.as_deref(),
@@ -4453,7 +4453,7 @@ impl Agent {
                 model: self.model.clone(),
                 system: self.system.clone(),
                 messages: self.wire(request_history, &notes).into_owned(),
-                tools: self.registry.specs_for(cx.phase),
+                tools: self.registry.specs_for(cx.phase, &cx.tools),
                 max_tokens: self.cfg.max_tokens,
                 effort: self.cfg.effort,
                 thinking: self.cfg.thinking,
@@ -6603,7 +6603,8 @@ impl Agent {
         let code = crate::tool::code::NAME;
         RunContext {
             tools: Arc::new(ToolCtx {
-                code_offered: self.registry.available(code).is_some() && !cx.is_withheld(code),
+                code_offered: self.registry.available(code, &cx.tools).is_some()
+                    && !cx.is_withheld(code),
                 events: events.clone(),
                 cancel: cx.cancel.clone(),
                 cancel_reason: Some(Arc::clone(&cx.cancel_reason)),
@@ -7695,7 +7696,7 @@ impl Agent {
         let no_input = Value::Object(Default::default());
         Ok(admission
             .names()
-            .filter(|n| self.registry.available(n).is_some() && !cx.is_withheld(n))
+            .filter(|n| self.registry.available(n, &cx.tools).is_some() && !cx.is_withheld(n))
             .filter(|n| {
                 cx.policy.decide(n, &no_input).map(|r| r.decision)
                     != Some(crate::policy::RuleDecision::Forbid)
@@ -7920,7 +7921,7 @@ impl Agent {
         // below rather than a second spelling of it.
         let Some(tool) = self
             .registry
-            .available(name)
+            .available(name, &cx.tools)
             .filter(|_| !cx.is_withheld(name))
         else {
             // Two different answers wearing one shape. A tool that is
@@ -7934,18 +7935,20 @@ impl Agent {
             // `"Blocked by a hook:"` being mined as a user correction.
             let withheld = self.registry.get(name).is_some();
             debug_assert!(
-                !withheld || cx.is_withheld(name) || self.registry.available(name).is_none()
+                !withheld
+                    || cx.is_withheld(name)
+                    || self.registry.available(name, &cx.tools).is_none()
             );
             let content = if withheld {
                 format!(
                     "Blocked by policy: `{name}` is withheld by an active restriction \
                      for this run. Available: {}",
-                    self.registry.available_names().join(", ")
+                    self.registry.available_names(&cx.tools).join(", ")
                 )
             } else {
                 format!(
                     "{NO_TOOL_NAMED}{name}`. Available: {}",
-                    self.registry.available_names().join(", ")
+                    self.registry.available_names(&cx.tools).join(", ")
                 )
             };
             emit(
@@ -8127,7 +8130,7 @@ impl Agent {
                             Vec::new()
                         } else {
                             self.registry
-                                .blind_senders()
+                                .blind_senders(&cx.tools)
                                 .into_iter()
                                 .filter(|n| !cx.is_withheld(n))
                                 .collect()
@@ -10605,7 +10608,7 @@ mod tests {
             fn read_only(&self) -> bool {
                 true
             }
-            fn narrows_surface_to(&self) -> Option<Vec<String>> {
+            fn narrows_surface_to(&self, _ctx: &ToolCtx) -> Option<Vec<String>> {
                 Some(vec!["gate".into()])
             }
             async fn call(&self, _i: Value, _c: &ToolCtx) -> Result<ToolOutput> {

@@ -26,11 +26,12 @@
 //! same mistake as labelling a harness refusal as third-party content. See
 //! [`crate::skill`] for the provenance argument this rests on.
 
-use super::{Capabilities, CarriedState, Tool, ToolCtx, ToolOutput};
+use super::{Capabilities, CarriedState, ConversationKey, Tool, ToolCtx, ToolOutput};
 use crate::skill::Skill;
 use anyhow::Result;
 use async_trait::async_trait;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -43,24 +44,41 @@ pub struct SkillTool {
     /// list. There is no argument that reaches the filesystem, so no call can
     /// read a file the user did not put in the store.
     available: Vec<Skill>,
-    /// Names loaded so far, in load order.
-    loaded: Mutex<Vec<String>>,
+    /// Names loaded so far, in load order, **per conversation**.
+    ///
+    /// It was one list for the life of the agent, which was right while every
+    /// front end holding an agent served one conversation. One agent serving
+    /// many (`mecha serve`) would have shared it: a skill loaded in one chat
+    /// narrowed every other chat's tool surface and was spliced into their
+    /// compactions. Keyed as the `todo` plan is ([`ConversationKey::of`]),
+    /// for the reason written there.
+    loaded: Mutex<HashMap<ConversationKey, Vec<String>>>,
 }
 
 impl SkillTool {
     pub fn new(available: Vec<Skill>) -> Self {
         SkillTool {
             available,
-            loaded: Mutex::new(Vec::new()),
+            loaded: Mutex::new(HashMap::new()),
         }
     }
 
-    /// What has been loaded, for a UI or a test.
-    pub fn loaded(&self) -> Vec<String> {
+    /// What one conversation has loaded, in load order, for a UI or a test.
+    ///
+    /// An absent key is an empty list: a conversation that has loaded nothing
+    /// and one this tool never saw look the same from here.
+    pub fn loaded_in(&self, key: &ConversationKey) -> Vec<String> {
         self.loaded
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .clone()
+            .get(key)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// What the run in `ctx` has loaded — the key the writer used.
+    pub fn loaded(&self, ctx: &ToolCtx) -> Vec<String> {
+        self.loaded_in(&ConversationKey::of(ctx))
     }
 
     /// What this run actually carries — the level-1 set, after config
@@ -84,11 +102,27 @@ impl SkillTool {
     /// asked for it and silently constrains the next one. There is no unload
     /// *within* a conversation on purpose: a procedure that has been read
     /// cannot be un-read, and the narrowing is the fail-closed direction.
+    ///
+    /// Every conversation, for a front end that has exactly one — the next
+    /// one shares its workspace, and so its key. A process whose agent serves
+    /// many names the one that ended ([`forget_in`](Self::forget_in)).
     pub fn clear(&self) {
         self.loaded
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
+    }
+
+    /// Forget what one conversation loaded, and leave every other's.
+    ///
+    /// What a closed or deleted chat needs where one agent serves many: its
+    /// entry would otherwise live as long as the process, and a key that came
+    /// round again would start narrowed by a chat that no longer exists.
+    pub fn forget_in(&self, key: &ConversationKey) {
+        self.loaded
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(key);
     }
 
     fn skill(&self, name: &str) -> Option<&Skill> {
@@ -218,7 +252,7 @@ impl Tool for SkillTool {
         Capabilities::default()
     }
 
-    async fn call(&self, input: Value, _ctx: &ToolCtx) -> Result<ToolOutput> {
+    async fn call(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput> {
         let Some(name) = input.get("name").and_then(Value::as_str) else {
             return Ok(ToolOutput::err("`name` is required, and must be a string"));
         };
@@ -261,11 +295,14 @@ impl Tool for SkillTool {
             });
         }
 
-        let mut loaded = self.loaded.lock().unwrap_or_else(|e| e.into_inner());
+        // Under the conversation that asked, never the agent: the surface
+        // restriction and the carried block are read back by the same key.
+        let mut all = self.loaded.lock().unwrap_or_else(|e| e.into_inner());
+        let loaded = all.entry(ConversationKey::of(ctx)).or_default();
         if !loaded.iter().any(|n| n == name) {
             loaded.push(name.to_string());
         }
-        drop(loaded);
+        drop(all);
 
         // Re-loading returns the body again rather than "already loaded":
         // after a compaction the model may genuinely no longer hold it, and a
@@ -283,8 +320,12 @@ impl Tool for SkillTool {
     /// wrote the skill to prevent. `rebuild` places carried state after the
     /// summary, as the part of the rebuilt head known to be current rather
     /// than paraphrased.
-    fn carried_state(&self, _ctx: &ToolCtx) -> Option<CarriedState> {
-        let loaded = self.loaded.lock().unwrap_or_else(|e| e.into_inner());
+    ///
+    /// This conversation's, by the run being compacted: another chat's
+    /// procedure spliced in here would be instructions nobody in this
+    /// conversation asked for.
+    fn carried_state(&self, ctx: &ToolCtx) -> Option<CarriedState> {
+        let loaded = self.loaded(ctx);
         if loaded.is_empty() {
             return None;
         }
@@ -334,12 +375,6 @@ impl Tool for SkillTool {
         })
     }
 
-    /// The union of what the loaded skills declared, or `None` if none did.
-    ///
-    /// A skill with no `tools` key is an opinion-free skill and must not drag
-    /// the surface down to whatever its neighbour declared, so the union is
-    /// taken over declaring skills only — and if none declares, nothing
-    /// narrows. See [`Tool::narrows_surface_to`] for the composition rule.
     /// A conversation ending is the one thing that unloads a skill: loaded
     /// skills are its state, and a `tools:` narrowing that outlived it would
     /// silently constrain the next task.
@@ -347,8 +382,22 @@ impl Tool for SkillTool {
         self.clear();
     }
 
-    fn narrows_surface_to(&self) -> Option<Vec<String>> {
-        let loaded = self.loaded.lock().unwrap_or_else(|e| e.into_inner());
+    fn forget_conversation(&self, key: &ConversationKey) {
+        self.forget_in(key);
+    }
+
+    /// The union of what this conversation's loaded skills declared, or
+    /// `None` if none did.
+    ///
+    /// A skill with no `tools` key is an opinion-free skill and must not drag
+    /// the surface down to whatever its neighbour declared, so the union is
+    /// taken over declaring skills only — and if none declares, nothing
+    /// narrows. See [`Tool::narrows_surface_to`] for the composition rule.
+    ///
+    /// Only the asking run's conversation is read: a skill loaded in another
+    /// chat on the same agent is no opinion here.
+    fn narrows_surface_to(&self, ctx: &ToolCtx) -> Option<Vec<String>> {
+        let loaded = self.loaded(ctx);
         let mut names: Vec<String> = Vec::new();
         let mut any = false;
         for skill in loaded.iter().filter_map(|n| self.skill(n)) {
@@ -365,6 +414,7 @@ impl Tool for SkillTool {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    use std::sync::Arc;
 
     fn skill(name: &str, tools: Option<Vec<&str>>) -> Skill {
         Skill {
@@ -399,7 +449,7 @@ mod tests {
             "level 3 has to be reachable, and only through this tool: {}",
             out.content
         );
-        assert_eq!(tool.loaded(), vec!["audit"]);
+        assert_eq!(tool.loaded(&ToolCtx::default()), vec!["audit"]);
     }
 
     #[tokio::test]
@@ -421,7 +471,10 @@ mod tests {
         let out = load(&tool, "audi").await;
         assert!(out.is_error);
         assert!(out.content.contains("audit") && out.content.contains("brief"));
-        assert!(tool.loaded().is_empty(), "a failed load is not a load");
+        assert!(
+            tool.loaded(&ToolCtx::default()).is_empty(),
+            "a failed load is not a load"
+        );
     }
 
     #[tokio::test]
@@ -431,7 +484,11 @@ mod tests {
         let first = load(&tool, "audit").await;
         let again = load(&tool, "audit").await;
         assert_eq!(first.content, again.content);
-        assert_eq!(tool.loaded(), vec!["audit"], "and it is not counted twice");
+        assert_eq!(
+            tool.loaded(&ToolCtx::default()),
+            vec!["audit"],
+            "and it is not counted twice"
+        );
     }
 
     #[tokio::test]
@@ -469,7 +526,7 @@ mod tests {
         assert!(!out.is_error, "{}", out.content);
         assert_eq!(out.content, "the long reference");
         assert!(
-            tool.loaded().is_empty(),
+            tool.loaded(&ToolCtx::default()).is_empty(),
             "reading a reference is not adopting the procedure"
         );
 
@@ -592,13 +649,13 @@ mod tests {
         // and a narrowing that survived would constrain the next task.
         let tool = SkillTool::new(vec![skill("audit", Some(vec!["fs_read"]))]);
         load(&tool, "audit").await;
-        assert!(tool.narrows_surface_to().is_some());
+        assert!(tool.narrows_surface_to(&ToolCtx::default()).is_some());
         assert!(tool.carried_state(&ToolCtx::default()).is_some());
 
         tool.forget_conversation_state();
-        assert!(tool.loaded().is_empty());
+        assert!(tool.loaded(&ToolCtx::default()).is_empty());
         assert_eq!(
-            tool.narrows_surface_to(),
+            tool.narrows_surface_to(&ToolCtx::default()),
             None,
             "the surface has to come back, or the next task starts constrained"
         );
@@ -609,7 +666,7 @@ mod tests {
     async fn a_skill_that_declares_no_tools_narrows_nothing() {
         let tool = SkillTool::new(vec![skill("audit", None)]);
         load(&tool, "audit").await;
-        assert_eq!(tool.narrows_surface_to(), None);
+        assert_eq!(tool.narrows_surface_to(&ToolCtx::default()), None);
     }
 
     #[tokio::test]
@@ -619,12 +676,15 @@ mod tests {
             skill("brief", Some(vec!["mail_send"])),
         ]);
         load(&tool, "audit").await;
-        assert_eq!(tool.narrows_surface_to().unwrap(), vec!["fs_read"]);
+        assert_eq!(
+            tool.narrows_surface_to(&ToolCtx::default()).unwrap(),
+            vec!["fs_read"]
+        );
 
         // Union, not intersection: each skill names what its own procedure
         // needs, and intersecting would strand a run that loaded both.
         load(&tool, "brief").await;
-        let both = tool.narrows_surface_to().unwrap();
+        let both = tool.narrows_surface_to(&ToolCtx::default()).unwrap();
         assert!(both.contains(&"fs_read".to_string()));
         assert!(both.contains(&"mail_send".to_string()));
     }
@@ -639,6 +699,112 @@ mod tests {
         ]);
         load(&tool, "audit").await;
         load(&tool, "plain").await;
-        assert_eq!(tool.narrows_surface_to().unwrap(), vec!["fs_read"]);
+        assert_eq!(
+            tool.narrows_surface_to(&ToolCtx::default()).unwrap(),
+            vec!["fs_read"]
+        );
+    }
+
+    /// A run stamped with a front end's conversation key, as `serve` stamps
+    /// one per web chat.
+    fn chat(key: &str) -> ToolCtx {
+        ToolCtx {
+            conversation: Some(key.to_string()),
+            ..ToolCtx::default()
+        }
+    }
+
+    async fn load_in(tool: &SkillTool, name: &str, ctx: &ToolCtx) {
+        let out = tool.call(json!({ "name": name }), ctx).await.unwrap();
+        assert!(!out.is_error, "{}", out.content);
+    }
+
+    fn names(specs: Vec<crate::message::ToolSpec>) -> Vec<String> {
+        specs.into_iter().map(|s| s.name).collect()
+    }
+
+    /// One agent serves every web chat, so one `SkillTool` does. A skill one
+    /// chat loaded must not narrow another's tools or ride in its compaction
+    /// — with one list per agent it did both.
+    #[tokio::test]
+    async fn a_skill_loaded_in_one_conversation_is_not_loaded_in_another() {
+        use crate::agent::Phase;
+        let tool = Arc::new(SkillTool::new(vec![skill("audit", Some(vec!["fs_read"]))]));
+        let sandbox = Arc::new(crate::sandbox::Sandbox::new(Default::default()));
+        let mut registry = crate::tool::Registry::new()
+            .with_builtins(&crate::config::ToolsConfig::default(), sandbox);
+        registry.insert(tool.clone());
+        let (a, b) = (chat("chat-a"), chat("chat-b"));
+        let whole = names(registry.specs_for(Phase::Execute, &b));
+        assert!(
+            whole.iter().any(|n| n == "fs_write") && whole.iter().any(|n| n == "fs_read"),
+            "the fixture needs a tool the skill does not name: {whole:?}"
+        );
+
+        load_in(&tool, "audit", &a).await;
+
+        assert_eq!(
+            names(registry.specs_for(Phase::Execute, &b)),
+            whole,
+            "b loaded nothing, so b's surface is the whole one"
+        );
+        assert!(registry.surface_restriction(&b).is_none());
+        assert!(
+            registry.available("fs_write", &b).is_some(),
+            "and dispatch agrees with the list"
+        );
+        assert!(tool.carried_state(&b).is_none(), "nor is it b's to carry");
+        assert!(registry.carried_state(&b).is_empty());
+        assert!(tool.loaded(&b).is_empty());
+
+        // And a is still narrowed, and carries it: per conversation, not off.
+        assert_eq!(
+            names(registry.specs_for(Phase::Execute, &a)),
+            vec!["fs_read", "skill"],
+        );
+        assert!(registry.available("fs_write", &a).is_none());
+        assert!(!registry.available_names(&a).contains(&"fs_write"));
+        let carried = tool.carried_state(&a).expect("a loaded it");
+        assert!(carried.body.contains("the audit procedure"));
+        assert_eq!(tool.loaded(&a), vec!["audit"]);
+    }
+
+    /// A closed chat's skills go; the chats still open keep theirs. Clearing
+    /// everything, which is all there was, unloaded a skill in every open
+    /// chat whenever one was closed.
+    #[tokio::test]
+    async fn forgetting_one_conversation_leaves_the_others_loaded() {
+        let tool = SkillTool::new(vec![skill("audit", Some(vec!["fs_read"]))]);
+        let (a, b) = (chat("chat-a"), chat("chat-b"));
+        load_in(&tool, "audit", &a).await;
+        load_in(&tool, "audit", &b).await;
+
+        // Through the trait, as a registry reaches it.
+        Tool::forget_conversation(&tool, &ConversationKey::of(&a));
+
+        assert!(tool.loaded(&a).is_empty());
+        assert_eq!(tool.narrows_surface_to(&a), None);
+        assert!(tool.carried_state(&a).is_none());
+        assert_eq!(tool.loaded(&b), vec!["audit"], "b did not close");
+        assert_eq!(tool.narrows_surface_to(&b).unwrap(), vec!["fs_read"]);
+        assert!(tool.carried_state(&b).is_some());
+
+        // The one-conversation front ends' verb still clears all of it.
+        tool.forget_conversation_state();
+        assert!(tool.loaded(&b).is_empty());
+    }
+
+    /// Where nothing stamps a conversation the workspace is the key, as it is
+    /// for the plan: two runs jailed apart on one agent do not share skills.
+    #[tokio::test]
+    async fn without_a_stamped_conversation_the_workspace_is_the_key() {
+        let tool = SkillTool::new(vec![skill("audit", Some(vec!["fs_read"]))]);
+        let at = |dir: &str| ToolCtx {
+            workspace: PathBuf::from(dir),
+            ..ToolCtx::default()
+        };
+        load_in(&tool, "audit", &at("/w/one")).await;
+        assert_eq!(tool.loaded(&at("/w/one")), vec!["audit"]);
+        assert_eq!(tool.narrows_surface_to(&at("/w/two")), None);
     }
 }
