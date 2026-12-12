@@ -201,6 +201,7 @@ pub mod provider;
 pub mod quarantine;
 pub mod questions;
 pub mod reading;
+pub mod reappraisal;
 pub mod recommend;
 pub mod replay;
 pub mod replay_priority;

@@ -544,6 +544,14 @@ impl<'a> Judge<'a> {
             model: model.into(),
         })
     }
+
+    pub(crate) fn provider(&self) -> &'a dyn Provider {
+        self.provider
+    }
+
+    pub(crate) fn model(&self) -> &str {
+        &self.model
+    }
 }
 
 /// What one pass did. Counts only.
