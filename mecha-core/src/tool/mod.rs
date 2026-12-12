@@ -547,7 +547,11 @@ pub trait Tool: Send + Sync {
     /// about a tool (`tool::episodes`: a server's first working call is
     /// worth keeping; the harness's own tools are described by the harness).
     /// Never asked by the loop, which does not learn where a tool came
-    /// from.
+    /// from. One approver asks it, and depends on the answer:
+    /// [`WorkFolderApprover::passes`] refuses every server's tool, which is
+    /// what keeps a first-party mail tool of class `Workspace` behind
+    /// approval in a run nobody is at. A wrapper that hides a server's tool
+    /// behind `false` would let it through there.
     fn provided_by_a_server(&self) -> bool {
         false
     }

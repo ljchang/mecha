@@ -1535,6 +1535,20 @@ mod tests {
             Decision::Blocked(_)
         ));
         assert_eq!(loose.approve(&FsWrite, &input).await, Decision::Allow);
+        // The whole passing set over the built-ins, in a sandbox that holds
+        // `shell`: a fourth name here is a tool every background task run
+        // calls with nobody asked, so adding one is a decision, made here.
+        let confined = Arc::new(Sandbox::new(SandboxConfig {
+            kind: Backend::Bwrap,
+            network: false,
+            ..SandboxConfig::default()
+        }));
+        let passing: Vec<String> = all(confined)
+            .into_iter()
+            .filter(|t| !t.read_only() && approver.passes(t.as_ref()))
+            .map(|t| t.name().to_string())
+            .collect();
+        assert_eq!(passing, ["fs_write", "fs_edit", "shell"], "{passing:?}");
         // A server's tool is never passed, whatever class it resolves: the
         // first-party table gives two mail tools this class.
         struct FromServer;

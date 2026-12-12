@@ -149,8 +149,10 @@ question with ⚠, and `show` and `answer` warn you before continuing. An inject
 model can ask a well-formed question too. The question will not resume if
 another run is already working the task, so stop that run first.
 
-`answer --unattended` resumes without terminal prompts, within the same limits
-as `tasks work --unattended` above. Use it when nothing is
+`answer --unattended` resumes without terminal prompts. A question a background
+run asked from the task's own work directory resumes within the same limits as
+`tasks work --unattended` above; one asked from a task's conversation in the web
+chat resumes with every write refused. Use it when nothing is
 reading a terminal. Anything else that needs approval is then refused by policy
 instead of being recorded as a denial from you. See the
 [CLI reference](/docs/reference/cli#questions).
