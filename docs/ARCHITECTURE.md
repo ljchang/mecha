@@ -4858,6 +4858,45 @@ for a confined server too, and the write goes through the jail's held
 descriptors (`WorkspaceFiles::save_new`: `O_NOFOLLOW`, `O_EXCL`, a numbered
 sibling on a collision, never an overwrite). The rules that hold it up:
 
+**A message is printed to a PDF the same way** (`mail_message_pdf`,
+`pdf.rs`; the owner, 2026-12-12, after a flight receipt that was an email's
+body could not be attached to a reply, and five such receipts were left out
+of a reconciliation). The server renders the message with a headless Chrome
+or Chromium it finds on the machine and hands the PDF back as the same
+embedded `resource`, and it is `Workspace` in the effect table beside
+`mail_attachment_get`. The message is outside content going through a
+browser, so three things hold it: the markup is cut to a list (`pdf::page`,
+through `ammonia`: no script, frame, form, `link`, `style` element or
+`meta`, since a `meta` refresh to `file:` would print a local file into
+something about to be mailed, and no inline style naming a URL); the page's
+own `Content-Security-Policy`, written ahead of the sender's markup, allows
+inline style and `data:` pictures and nothing else; and the browser has no
+route out (every name resolves to nothing, every request goes to a proxy on
+a closed port). **Pictures are in the PDF because the server fetches them
+first, which the owner chose on 2026-12-12**: a receipt with no logo, or
+one that is a picture, is not a document for a finance office. The first
+build let the browser fetch them behind a check of the written address, and
+review named what that leaves: the browser resolves the name again and
+follows redirects nobody vetted, so a public name could lead to the LAN.
+`pdf::fetch_picture` asks a hop at a time instead, each hop `https` to a
+public-looking name, resolved once, every address checked
+(`pdf::is_internal`) and the connection pinned to them, a redirect being a
+new hop; what returns must call itself a PNG, JPEG, GIF or WebP inside the
+caps, and is written into the page as `data:`. The cost is that the sender
+learns the message was opened, so mecha's table declares the tool
+`Egress::Blind` (`effect::fetches_fixed`): no address is the model's to
+name, which keeps it outside the interlock, and it stays inside
+`block_sends_after_private`. A picture attached inside the message (`cid:`)
+is not resolved yet and prints as its caption. **`Blind` here rests on a
+property of the whole mail surface, and a new mail tool can break it**: no
+address is the model's to name only while nothing puts model-written HTML
+into the mailbox without passing a `Chosen` gate first. A tool that saved a
+draft the model wrote, unreviewed, would make this one a `Chosen` sender
+laundered through the mailbox; whoever adds such a write re-rules this.
+The file, not the exit status, is the answer: a browser that
+exits zero with no PDF made nothing. No browser is a refusal that names what
+to install, never a fallback to text.
+
 - **The switch is mecha's effect table.** Only a tool `effect::first_party`
   declares `Workspace` has its files saved; for every other server a `blob`
   is still `[resource content omitted]`. An operator's `[[mcp]] effects` cannot
@@ -7235,9 +7274,10 @@ gate", and `message_send`, `image_generate`, `persona_propose`,
   `command`'s file name (`feature::server_feature`'s match), and only for an
   entry from the operator's global file (`McpServerConfig::from_operator`,
   never written by any file), so a project's `./tools/mecha-mail` buys
-  nothing. A tool the table does not list is undeclared. One first-party
-  tool is `Workspace`, `mail_attachment_get`, because mecha rather than the
-  server writes its file (§mecha-mail, *an attachment is saved by mecha*):
+  nothing. A tool the table does not list is undeclared. Two first-party
+  tools are `Workspace`, `mail_attachment_get` and `mail_message_pdf`,
+  because mecha rather than the server writes the file (§mecha-mail, *an
+  attachment is saved by mecha*):
   the table's word is the switch for that write.
 - **A third-party tool is undeclared until the operator says.** `[[mcp]]
   effects` names a class per tool; it is stripped from project and

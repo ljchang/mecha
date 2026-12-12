@@ -624,6 +624,13 @@ Each step is useful on its own, and each has a gate before the next.
   one space. WeMM-Embedding-Omni-5B and harrier stay documented as the
   other two options. The figures are the user docs' (Models and context →
   Embedding models) and live only there, so this section keeps none.
+  **Ruled 2026-12-11: the picture half (the projector) is loaded only while
+  image learning is switched on,** since it costs about 1 GiB loaded. The
+  launcher cannot read the switch, so `mecha features enable` and `disable`
+  rewrite the embedder's record and stop the server
+  (`embedder::follow_image_learning`), and `mecha embedder use` reads the
+  same switch. Step 1 shipped without that: the switch went on and the
+  server stayed text only until the owner asked why (2026-12-12).
   - **How it was chosen:** a bake-off rather than spec sheets, each
     candidate against harrier on the graph's own text retrieval (250
     questions over 5,000 episodes, a paired bootstrap, the rule written
@@ -638,7 +645,11 @@ Each step is useful on its own, and each has a gate before the next.
     document pages, not photographs. The reference-fidelity gate is the
     one this section asked for, because Jina had reported llama.cpp's
     vision encoder drifting from the reference on a related model.
-  - **Not done yet:** the switch is its own PR. It owes:
+  - **What the switch owed,** kept as the list of what a change of
+    embedder touches. It was built as the embedder catalog (#987, merged
+    2026-12-11), which settled some of these another way: the launcher
+    reads a record (`embedder.rs`) and carries no model's lines, and the
+    pin, alias and width are the catalog entry's. As written before it:
     - the query wording in `embed.rs`;
     - the GGUF pin (`recommend::EMBED_SOURCES`; `fetch.rs` only resolves
       it), and the embeddings slot's row in `recommend.rs` (its model line and its measured peak, which is a
@@ -662,13 +673,14 @@ Each step is useful on its own, and each has a gate before the next.
       9–10 minutes at 0.6B (`LLAMA-SERVER.md` §Embeddings).
 
     Text alone gives identical vectors without the vision and audio
-    projector, in less memory. But `--mmproj` is a launch flag on a port
-    that holds one model per process, so "only for pictures" means a
-    second unit holding the text weights twice, or a restart at the first
-    picture; the projector's memory is a property of how the unit is
-    launched, not of which features are on. Step 4 needs it loaded, and
-    loaded always means an install with image learning off pays for it
-    too.
+    projector, in less memory, which is why loading or dropping it
+    re-embeds nothing. `--mmproj` is a launch flag on a port that holds one
+    model per process, so "only for pictures" could mean a second unit
+    holding the text weights twice, a projector loaded always (an install
+    with image learning off pays for it too), or a restart. The ruling
+    above chose the restart, made when the switch is written and not at
+    the first picture: the record is rewritten and the on-demand server
+    stopped, so its next request starts as the switch says.
   - **The taste model's holdout agreement** is the check still owed: it
     needs verdicts, so it comes with step 4, and SigLIP 2 in a hash-locked
     sidecar remains the fallback if pictures prove too coarse in this space.

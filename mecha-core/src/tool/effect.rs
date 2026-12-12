@@ -273,6 +273,18 @@ pub fn carries_files(server: FirstParty, tool: &str) -> bool {
     )
 }
 
+/// Whether a first-party tool asks the web for something at addresses the
+/// model does not write: [`Egress::Blind`], earned here because this repo
+/// can read the tool. `mail_message_pdf` fetches the pictures a message
+/// names, so what a model chooses is which message is opened and nothing
+/// about where the request goes. It is the footing `web_open` has, and it
+/// keeps the tool inside `block_sends_after_private`.
+///
+/// [`Egress::Blind`]: crate::tool::Egress::Blind
+pub fn fetches_fixed(server: FirstParty, tool: &str) -> bool {
+    matches!((server, tool), (FirstParty::Mail, "mail_message_pdf"))
+}
+
 /// mecha's own table for its first-party servers, by the server's own
 /// (unprefixed) tool name. `None` for a name not listed: a tool a newer
 /// server added is undeclared until it is listed here, the same as a
@@ -299,6 +311,9 @@ pub fn first_party(server: FirstParty, tool: &str) -> Option<Effect> {
         // whose file is written here rather than where the server runs, and
         // the declaration is what turns that on.
         (FirstParty::Mail, "mail_attachment_get") => Workspace,
+        // The same road for a message printed to a PDF: the server hands
+        // back the bytes, the harness writes the file.
+        (FirstParty::Mail, "mail_message_pdf") => Workspace,
         (
             FirstParty::Mail,
             "mail_send"
@@ -608,6 +623,11 @@ mod tests {
         // The harness saves its file into the run's workspace; nothing else
         // a mail server offers is declared that.
         assert_eq!(mail("mail_attachment_get"), Some(Effect::Workspace));
+        assert_eq!(mail("mail_message_pdf"), Some(Effect::Workspace));
+        // The one first-party tool that fetches, and only it.
+        assert!(fetches_fixed(FirstParty::Mail, "mail_message_pdf"));
+        assert!(!fetches_fixed(FirstParty::Mail, "mail_attachment_get"));
+        assert!(!fetches_fixed(FirstParty::Mail, "mail_get_thread"));
         assert_eq!(
             first_party(FirstParty::Docs, "docs_read"),
             Some(Effect::Read)

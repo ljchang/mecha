@@ -128,8 +128,8 @@ account `campus`: run `mecha-mail auth campus --provider outlook`
 
 ## Resolution: the rule that shapes the surface
 
-Fifteen tools — `mail_search`, `mail_recent`, `mail_get_thread`,
-`mail_attachment_get`, `mail_send`,
+Sixteen tools — `mail_search`, `mail_recent`, `mail_get_thread`,
+`mail_attachment_get`, `mail_message_pdf`, `mail_send`,
 `mail_reply`, `mail_forward`, `mail_triage`, `calendar_list`, `calendar_list_events`, `calendar_freebusy`,
 `calendar_create_event`, `calendar_hold`, `calendar_update_event`,
 `calendar_delete_event` — and three resolution modes.
@@ -368,6 +368,40 @@ with `document_read`, which marks the text as outside content.
 On an Outlook account, the attachment list costs one more request per message
 that has attachments, and a failed list is noted beside the thread. Gmail's
 come with the thread itself.
+
+### Saving an email as a PDF
+
+A receipt or confirmation often arrives as the email itself, with no file
+attached. `mail_message_pdf` saves one message as a PDF in the same folder,
+the way printing it would: From, To, Date and Subject, then the body as laid
+out. The saved path can then go on a reply (`mail_send` and `mail_reply` take
+it under `attachments`). Five things to know:
+
+- **It needs Google Chrome or Chromium on the machine.** mecha finds one and
+  never installs one; with none, the tool says so. To name one outright, set
+  `MECHA_PDF_BROWSER` in the mail server's `env` in `config.toml`
+  (`env = { MECHA_PDF_BROWSER = "/path/to/chrome" }`); a shell export does
+  not reach the server. A mail server run with `sandbox = true` cannot start
+  a browser, and the tool refuses.
+- **Making the PDF fetches the message's pictures, and the sender can see
+  that.** A logo or a receipt image is fetched over https from the address
+  the sender wrote, as it is when you open the message with pictures on. The
+  sender learns it was opened, when, and from what network address. mecha
+  fetches each picture itself and checks every step, redirects included: a
+  name that leads to this machine or its network is not asked. The browser
+  that prints the page has no network at all, no script runs and no cookie
+  is sent. `[security] blocked_domains` and `allowed_domains` hold for
+  these fetches as they do for `http_fetch`. With `block_sends_after_private` on, the tool is refused once
+  private data is in the chat, as any sender is.
+- **A picture attached inside the message is not shown yet.** Its caption
+  stands in for it. A receipt that is only such a picture comes out blank;
+  fetch that picture with `mail_attachment_get` instead.
+- **In a thread of several messages, the tool asks which.** Pass the message
+  id the thread read shows.
+- **It is not only a read.** The file is saved the way an attachment is,
+  and nothing in your mailbox changes, but fetching pictures reaches the
+  sender. mecha counts the tool as a sender with a fixed destination, the
+  class `web_open` has.
 
 ## Forwarding
 

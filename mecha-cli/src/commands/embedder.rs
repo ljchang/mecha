@@ -24,7 +24,8 @@ pub enum Cmd {
     Use {
         /// The model's id, as `mecha embedder list` shows it.
         id: String,
-        /// Load the model's picture half too (image learning).
+        /// Load the model's picture half even with image learning off. With
+        /// image learning on it is loaded without this.
         #[arg(long)]
         pictures: bool,
         /// Leave the graph's re-embed to its next scheduled `embed`.
@@ -103,6 +104,16 @@ async fn use_(home: &std::path::Path, id: &str, pictures: bool, no_reembed: bool
     if pictures && e.projector.is_none() {
         bail!("{} has no picture half", e.id);
     }
+    // The picture half follows image learning (`embedder::pictures_wanted`):
+    // a switch of models with the feature on must not drop it by leaving a
+    // flag out.
+    let followed = !pictures
+        && e.projector.is_some()
+        && embedder::pictures_wanted(&mecha_core::config::Config::load_global()?);
+    if followed {
+        eprintln!("image learning is on, so the picture half is loaded too");
+    }
+    let pictures = pictures || followed;
     let hub = mecha_core::fetch::hub_dir()?;
     let config = mecha_core::config::Config::global_path()
         .context("no home directory to find mecha's config in")?;
