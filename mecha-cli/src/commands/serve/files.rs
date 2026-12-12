@@ -130,6 +130,39 @@ pub async fn download(
     serve(ws, q.path).await
 }
 
+/// A file the caller already proved is one it may hand out, served as a
+/// file out of a chat's folder is ([`serve`]): a picture, judged by `name`,
+/// with its own type so the page can show it, and anything else as inert
+/// bytes to download. The page's viewer reads a PDF's bytes and paints
+/// them itself; nothing here is given a type a browser opens as a document.
+pub(super) async fn stored(path: std::path::PathBuf, name: &str) -> Response {
+    let leaf = tame_filename(name.rsplit('/').next().unwrap_or(name));
+    let Some(mime) = inline_image_type(std::path::Path::new(&leaf)) else {
+        return attachment(path, name).await;
+    };
+    let opened = tokio::task::spawn_blocking(move || {
+        let file = std::fs::File::open(&path)?;
+        let len = file.metadata()?.len();
+        Ok::<_, std::io::Error>((file, len))
+    })
+    .await;
+    let (file, len) = match opened {
+        Ok(Ok(opened)) => opened,
+        _ => return (StatusCode::NOT_FOUND, "no such file\n").into_response(),
+    };
+    let file = tokio::fs::File::from_std(file).take(len);
+    let body = Body::from_stream(tokio_util::io::ReaderStream::new(file));
+    let mut response = ([(header::CONTENT_TYPE, mime.to_string())], body).into_response();
+    response
+        .headers_mut()
+        .insert(header::CONTENT_LENGTH, len.into());
+    response.headers_mut().insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        header::HeaderValue::from_static("nosniff"),
+    );
+    response
+}
+
 /// A file the caller already proved is one it may hand out — a persona's
 /// file found by name in its own listing — as an attachment of inert bytes
 /// under a tamed name, streamed and bounded like `serve`. Never inline: a
@@ -244,5 +277,39 @@ mod tests {
         for name in ["page.html", "img.svg", "doc.xml", "a.js", "x.pdf"] {
             assert_eq!(inline_image_type(Path::new(name)), None, "{name}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_stored_file_is_a_picture_by_its_name_and_inert_otherwise() {
+        let dir = std::env::temp_dir().join(format!("mecha-stored-file-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // The store names a file by its hash; the name is the draft's.
+        let path = dir.join("0f3a");
+        std::fs::write(&path, b"bytes").unwrap();
+        let shown = stored(path.clone(), "scans/Receipt.PNG").await;
+        assert_eq!(shown.status(), StatusCode::OK);
+        assert_eq!(shown.headers()[header::CONTENT_TYPE], "image/png");
+        assert!(shown.headers().get(header::CONTENT_DISPOSITION).is_none());
+        assert_eq!(shown.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        assert_eq!(shown.headers()[header::CONTENT_LENGTH], "5");
+        for name in ["receipt.pdf", "page.html", "drawing.svg", "x.png.html"] {
+            let inert = stored(path.clone(), name).await;
+            assert_eq!(
+                inert.headers()[header::CONTENT_TYPE],
+                "application/octet-stream",
+                "{name}"
+            );
+            assert!(
+                inert.headers()[header::CONTENT_DISPOSITION]
+                    .to_str()
+                    .unwrap()
+                    .starts_with("attachment"),
+                "{name}"
+            );
+            assert_eq!(inert.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        }
+        let gone = stored(dir.join("absent"), "a.png").await;
+        assert_eq!(gone.status(), StatusCode::NOT_FOUND);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

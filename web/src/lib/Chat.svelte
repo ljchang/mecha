@@ -23,6 +23,8 @@
     uploadRegionReferences,
   } from './image-edit.js';
   import { attachmentOf, attachmentName } from './attachment.js';
+  import FileViewer from './FileViewer.svelte';
+  import { viewKind } from './file-view.js';
   import { pictureOf, redrawable, clipOf, stillOut, waitingPictures, repeatedPictures, downloadPicture, pictureVersions, shownVersion, makingText, repeatedClips, jobStarts } from './picture.js';
   import { clockOf } from './persona.js';
   import ClipPlayer from './ClipPlayer.svelte';
@@ -1801,6 +1803,8 @@
   };
 
   const workspaceFile = (path) => `/api/chat/${key}/file?path=${encodeURIComponent(path)}`;
+  // The saved file open in the page's viewer, `{url, name}`.
+  let viewing = $state(null);
 
   // Download a generated picture: read and saved from a blob, so even an
   // incognito chat's picture leaves no address in the browser's history
@@ -2663,7 +2667,12 @@
         {#if clip && !clipRepeats.has(i)}<ClipPlayer src={workspaceFile(clip)} />{:else if clip}<span class="tool-state">the same clip as above</span>{/if}
         <!-- A file a mail tool saved into this chat's folder, offered where
              its call is (attachment.js). -->
-        {#if saved}<a class="savedfile" href={workspaceFile(saved)} download={attachmentName(saved)}>Download {attachmentName(saved)}</a>{/if}
+        {#if saved}
+          <span class="savedrow">
+            {#if viewKind(saved)}<button class="savedfile" type="button" onclick={() => (viewing = { url: workspaceFile(saved), name: attachmentName(saved) })}>View {attachmentName(saved)}</button>{/if}
+            <a class="savedfile" href={workspaceFile(saved)} download={attachmentName(saved)}>{viewKind(saved) ? 'Download' : `Download ${attachmentName(saved)}`}</a>
+          </span>
+        {/if}
         {#if entry.open}
           <div class="toolpanel">
             {#if entry.draft}
@@ -3178,6 +3187,10 @@
     </div>
   {/if}
 </div>
+
+{#if viewing}
+  <FileViewer url={viewing.url} name={viewing.name} onclose={() => (viewing = null)} />
+{/if}
 
 {#if editing}
   <EditModal
@@ -4126,6 +4139,16 @@
     line-height: 1.5;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+  .savedrow {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-self: flex-start;
+  }
+  button.savedfile {
+    background: none;
+    cursor: pointer;
   }
   .savedfile {
     align-self: flex-start;

@@ -1,0 +1,212 @@
+<script>
+  // One file, shown in the page: a picture, a PDF's pages, or text. See
+  // `file-view.js` for what is shown how, and why nothing is opened by the
+  // browser as a document.
+  import { onMount } from 'svelte';
+  import { viewKind, pageScale, MAX_VIEW_BYTES, MAX_TEXT_CHARS, MAX_PAGES } from './file-view.js';
+  import { openPdf } from './pdf-pages.js';
+
+  let { url, name, onclose } = $props();
+
+  const kind = $derived(viewKind(name));
+  let state = $state('loading'); // loading | shown | failed
+  let why = $state('');
+  let text = $state('');
+  let pages = $state(0);
+  let painted = $state(0);
+  let sheet = $state(null);
+  let column = $state(null);
+  let task = null;
+  let closed = false;
+
+  async function bytesOf() {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(res.status === 404 ? 'the file is no longer there' : `the server answered ${res.status}`);
+    const size = Number(res.headers.get('content-length'));
+    if (size > MAX_VIEW_BYTES) throw new Error('it is too large to show here');
+    const bytes = await res.arrayBuffer();
+    if (bytes.byteLength > MAX_VIEW_BYTES) throw new Error('it is too large to show here');
+    return bytes;
+  }
+
+  async function showPdf() {
+    task = await openPdf(await bytesOf());
+    const doc = await task.promise;
+    if (closed) return;
+    pages = doc.numPages;
+    state = 'shown';
+    const width = Math.max(column.clientWidth - 2, 200);
+    for (let n = 1; n <= Math.min(pages, MAX_PAGES) && !closed; n++) {
+      const page = await doc.getPage(n);
+      const flat = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: pageScale(flat.width, flat.height, width, window.devicePixelRatio) });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.floor(viewport.width);
+      canvas.height = Math.floor(viewport.height);
+      canvas.className = 'page';
+      canvas.setAttribute('role', 'img');
+      canvas.setAttribute('aria-label', `page ${n} of ${pages}`);
+      await page.render({ canvas, canvasContext: canvas.getContext('2d'), viewport }).promise;
+      if (closed) return;
+      column.appendChild(canvas);
+      painted = n;
+      page.cleanup();
+    }
+  }
+
+  async function showText() {
+    const decoded = new TextDecoder('utf-8', { fatal: false }).decode(await bytesOf());
+    text = decoded.length > MAX_TEXT_CHARS ? `${decoded.slice(0, MAX_TEXT_CHARS)}\n… the rest is in the download` : decoded;
+    state = 'shown';
+  }
+
+  function close() {
+    closed = true;
+    task?.destroy?.();
+    onclose?.();
+  }
+
+  function onkey(e) {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      close();
+    }
+  }
+
+  onMount(() => {
+    sheet?.focus();
+    const show = kind === 'pdf' ? showPdf : kind === 'text' ? showText : null;
+    if (!show) {
+      state = 'shown';
+    } else {
+      show().catch((e) => {
+        if (closed) return;
+        why = e?.name === 'PasswordException' ? 'it needs a password' : e?.message || 'it could not be read';
+        state = 'failed';
+      });
+    }
+    return () => {
+      closed = true;
+      task?.destroy?.();
+    };
+  });
+</script>
+
+<svelte:window onkeydowncapture={onkey} />
+
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+<div class="veil" onclick={(e) => e.target === e.currentTarget && close()}>
+  <div class="viewer" role="dialog" aria-modal="true" aria-label={name} tabindex="-1" bind:this={sheet}>
+    <header>
+      <span class="name">{name}</span>
+      {#if kind === 'pdf' && pages}<span class="count">{pages === 1 ? '1 page' : pages > MAX_PAGES ? `first ${MAX_PAGES} of ${pages} pages` : `${pages} pages`}</span>{/if}
+      <a class="act" href={url} download={name}>Download</a>
+      <button class="act" type="button" onclick={close} aria-label="Close">Close</button>
+    </header>
+    <div class="body" bind:this={column}>
+      {#if state === 'failed'}
+        <p class="note">This file could not be shown: {why}. The download still has it.</p>
+      {:else if kind === 'image'}
+        <img src={url} alt={name} onerror={() => { why = 'the picture did not load'; state = 'failed'; }} />
+      {:else if kind === 'text'}
+        {#if state === 'loading'}<p class="note">Reading…</p>{:else}<pre>{text}</pre>{/if}
+      {:else if kind === 'pdf'}
+        {#if state === 'loading'}<p class="note">Reading…</p>{:else if painted < Math.min(pages, MAX_PAGES)}<p class="note progress">page {painted + 1}…</p>{/if}
+      {:else}
+        <p class="note">There is no preview for this kind of file. Download it to open it.</p>
+      {/if}
+    </div>
+  </div>
+</div>
+
+<style>
+  .veil {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    background: rgba(8, 9, 16, 0.78);
+    display: flex;
+    justify-content: center;
+    align-items: stretch;
+    padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
+  }
+  .viewer {
+    display: flex;
+    flex-direction: column;
+    width: min(920px, 100%);
+    background: var(--bg);
+    border: 1px solid var(--accent-900);
+    border-radius: 10px;
+    overflow: hidden;
+    outline: none;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--accent-900);
+    font-family: var(--mono);
+    font-size: 12px;
+  }
+  .name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .count {
+    opacity: 0.7;
+    white-space: nowrap;
+  }
+  .act {
+    font: inherit;
+    color: var(--accent-400);
+    background: none;
+    border: 1px solid var(--accent-900);
+    border-radius: var(--radius-chip);
+    padding: 4px 10px;
+    text-decoration: none;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .act:hover {
+    border-color: var(--accent-400);
+  }
+  .body {
+    flex: 1;
+    overflow: auto;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+  .body :global(canvas.page) {
+    width: 100%;
+    height: auto;
+    background: #fff;
+    border-radius: 2px;
+  }
+  .progress {
+    order: 1;
+  }
+  img {
+    max-width: 100%;
+    height: auto;
+  }
+  pre {
+    align-self: stretch;
+    margin: 0;
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .note {
+    font-size: 13px;
+    opacity: 0.8;
+  }
+</style>

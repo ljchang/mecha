@@ -209,6 +209,51 @@ pub async fn list(State(state): St) -> Response {
 }
 
 /// GET /api/outbox/{id} — the whole reviewable object.
+#[derive(serde::Deserialize)]
+pub struct FileQuery {
+    name: String,
+}
+
+/// The pinned copy a draft's arguments name `name`, in the outbox's own
+/// store: the entry's hash is the file's name there, and a hash is read
+/// only out of the draft, never out of the request.
+fn pinned_file(
+    outbox_root: &std::path::Path,
+    args: &serde_json::Value,
+    name: &str,
+) -> Option<PathBuf> {
+    let entry = args[mecha_core::carried::ARG]
+        .as_array()?
+        .iter()
+        .find(|e| e["name"].as_str() == Some(name))?;
+    let sha =
+        mecha_core::carried::pins_of(&serde_json::json!({ mecha_core::carried::ARG: [entry] }))
+            .into_iter()
+            .next()?;
+    Some(mecha_core::carried::store_dir(outbox_root).join(sha))
+}
+
+/// GET /api/outbox/{id}/file?name= — one file a draft carries, for the
+/// owner to look at before releasing it. The bytes are the pinned copy,
+/// which is what a release sends.
+pub async fn file(
+    State(state): St,
+    UrlPath(id): UrlPath<String>,
+    Query(q): Query<FileQuery>,
+) -> Response {
+    let missing = || (StatusCode::NOT_FOUND, "no such file\n").into_response();
+    let Ok(store) = OutboxStore::open(&state.review.outbox_root) else {
+        return missing();
+    };
+    let Ok(item) = store.item(&id) else {
+        return missing();
+    };
+    match pinned_file(&state.review.outbox_root, &item.args, &q.name) {
+        Some(path) => super::files::stored(path, &q.name).await,
+        None => missing(),
+    }
+}
+
 pub async fn detail(State(state): St, UrlPath(id): UrlPath<String>) -> Response {
     let store = match OutboxStore::open(&state.review.outbox_root) {
         Ok(s) => s,
@@ -1180,6 +1225,28 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_drafts_file_is_found_by_its_name_and_only_by_a_pin() {
+        let root = std::path::Path::new("/outbox");
+        let sha = "ab".repeat(32);
+        let args = json!({"attachments": [
+            {"name": "receipt.pdf", "sha256": sha, "size": 4},
+            {"name": "loose.pdf", "path": "attachments/loose.pdf"},
+            {"name": "odd.pdf", "sha256": "../../etc/passwd", "size": 4},
+        ]});
+        assert_eq!(
+            pinned_file(root, &args, "receipt.pdf"),
+            Some(mecha_core::carried::store_dir(root).join(&sha))
+        );
+        // Not a pin, not a hash, not in the draft, and never the request's
+        // own text as a path.
+        for name in ["loose.pdf", "odd.pdf", "absent.pdf", &sha, "../files/x"] {
+            assert_eq!(pinned_file(root, &args, name), None, "{name}");
+        }
+        assert_eq!(pinned_file(root, &json!({}), "receipt.pdf"), None);
+    }
+
     use mecha_core::agent::Taint;
     use serde_json::json;
 

@@ -2514,6 +2514,18 @@ module.
     (`PersonaChats::cited`), never the file: a paper is third-party content,
     and nothing but an image is served renderable (`serve::files`). A
     CSP-sandboxed PDF would be safe and Chrome will not render one.
+  - **A file is looked at in the page, not opened by the browser**
+    (`FileViewer.svelte`, `file-view.js`; the owner, 2026-12-12). A picture
+    is an `<img>`, text is a text node, and a PDF's bytes are fetched as
+    inert bytes and painted to canvases by a bundled PDF.js
+    (`pdf-pages.js`: no eval, no XFA, no wasm, no fetch of its own, its
+    fonts copied into the build). The cost is a parser of a stranger's file
+    running in the page that holds the approval buttons, which the owner
+    chose over page pictures made on the server; what holds it is the CSP
+    (`script-src 'self'`, no `unsafe-eval`) and that nothing a PDF draws is
+    markup. The server's rule above is unchanged. A draft's carried file is
+    served by `review::file` from the pinned copy (`carried::store_dir`),
+    the hash read out of the draft and never out of the request.
 - **A reply is rendered as structure, never as markup** (`ChatProse.svelte`,
   over `mail-markdown.js`'s parser): text nodes and a closed set of elements,
   no `{@html}`, links only http/https/mailto, no image fetched — the mail

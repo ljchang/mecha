@@ -2,6 +2,7 @@
   import { apiFetch as fetch } from './api.js';
   import { SvelteSet } from 'svelte/reactivity';
   import MailBody from './MailBody.svelte';
+  import FileViewer from './FileViewer.svelte';
   import { pickRefusal, read as readFile, forRequest } from './compose-files.js';
   import {
     kindOf, KINDS, editsAsEvent, eventFields, eventArgs, inclusiveEnd, whenLabel, eventZone,
@@ -713,6 +714,9 @@
   };
   // In the event's own zone, as the pane shows it, so the two agree.
   const rowWhen = (p) => (p.start_time ? whenLabel({ start_time: p.start_time, timezone: p.timezone, all_day: p.all_day }) : '');
+
+  // The carried file open in the page's viewer, `{url, name}`.
+  let viewing = $state(null);
 </script>
 
 {#snippet hazardGlyph(size = 13)}
@@ -1074,7 +1078,7 @@
                  the folder holds now. -->
             <div class="card pad col">
               <div class="kicker">{carried.length === 1 ? 'sent with this file, as it was when the draft was written' : `sent with these ${carried.length} files, as they were when the draft was written`}</div>
-              {#each carried as f}<div class="hrow"><span class="hkey">{f.size}</span><span class="hval">{f.name}{#if f.path && f.path !== f.name}<span class="muted"> · from {f.path}</span>{/if}{#if isPending}<button class="unfile" type="button" disabled={busy} aria-label={`Remove ${f.name}`} onclick={() => removeFile(f.name)}>×</button>{/if}</span></div>{/each}
+              {#each carried as f}<div class="hrow"><span class="hkey">{f.size}</span><span class="hval"><button class="openfile" type="button" onclick={() => (viewing = { url: `/api/outbox/${encodeURIComponent(detail.id)}/file?name=${encodeURIComponent(f.name)}`, name: f.name })}>{f.name}</button>{#if f.path && f.path !== f.name}<span class="muted"> · from {f.path}</span>{/if}{#if isPending}<button class="unfile" type="button" disabled={busy} aria-label={`Remove ${f.name}`} onclick={() => removeFile(f.name)}>×</button>{/if}</span></div>{/each}
             </div>
           {/if}
           {#if isPending && unpinnedFiles(detail.tool, detail.args)}
@@ -1238,6 +1242,10 @@
   {/if}
 </div>
 
+{#if viewing}
+  <FileViewer url={viewing.url} name={viewing.name} onclose={() => (viewing = null)} />
+{/if}
+
 <style>
   .ob { flex: 1; display: flex; min-height: 0; position: relative; }
   .grow { flex: 1; min-width: 0; }
@@ -1312,6 +1320,8 @@
   .hrow { display: flex; gap: 12px; font-size: 13px; }
   .unfile { margin-left: 8px; padding: 0 6px; border: 0; background: none; color: var(--text-muted); cursor: pointer; font-size: 14px; line-height: 1; }
   .unfile:hover:not(:disabled) { color: var(--text); }
+  .openfile { padding: 0; border: 0; background: none; font: inherit; color: var(--accent-400); cursor: pointer; text-align: left; overflow-wrap: anywhere; }
+  .openfile:hover { text-decoration: underline; }
   .addfile { display: flex; align-items: center; gap: 10px; font-size: 13px; }
   .hkey { font-family: var(--mono); font-size: 11px; color: var(--text-muted); min-width: 64px; padding-top: 1px; }
   .hval { overflow-wrap: anywhere; min-width: 0; }
