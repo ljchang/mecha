@@ -415,10 +415,19 @@ pub fn pictures_wanted(cfg: &crate::config::Config) -> bool {
 /// What [`follow_image_learning`] found, or did to the record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Followed {
-    /// Nothing to change: image learning is off and was, there is no record
-    /// (mecha chose no embedder here), the model has no picture half, or the
-    /// record already agrees.
+    /// Nothing to change: the record already agrees, or image learning is
+    /// off and there is nothing here to take out.
     Unchanged,
+    /// Image learning is on and there is no record: mecha chose no embedder
+    /// here, and whatever answers on the port loads no picture half of
+    /// mecha's. Nothing is written. Said apart from `Unchanged`, because
+    /// "it agrees" and "it cannot agree" are opposite findings, and the
+    /// second is the silence this follows the switch to end (review of
+    /// #1004).
+    NoRecord,
+    /// Image learning is on and the recorded model has no picture half:
+    /// the server stays text only whatever the switch says.
+    TextOnly { id: &'static str },
     /// The record now names the picture half; the server reads it at its
     /// next start ([`stop_server`]).
     Loaded { id: &'static str },
@@ -454,11 +463,19 @@ pub fn follow_image_learning(
         return Ok(Followed::Unchanged);
     }
     let Some(choice) = read_choice(mecha_home)? else {
-        return Ok(Followed::Unchanged);
+        return Ok(if now {
+            Followed::NoRecord
+        } else {
+            Followed::Unchanged
+        });
     };
     let e = entry(&choice.id).expect("read_choice checked it");
     let Some(projector) = e.projector else {
-        return Ok(Followed::Unchanged);
+        return Ok(if now {
+            Followed::TextOnly { id: e.id }
+        } else {
+            Followed::Unchanged
+        });
     };
     if choice.pictures == now {
         return Ok(Followed::Unchanged);
@@ -925,9 +942,14 @@ mod tests {
         let id = EMBEDDINGGEMMA_2.id;
         let projector = EMBEDDINGGEMMA_2.projector.unwrap();
 
-        // No record: mecha chose no embedder here, and writes none.
+        // No record: mecha chose no embedder here, and writes none. Said
+        // while image learning is on; nothing to say when it goes off.
         assert_eq!(
             follow_image_learning(home, &hub, false, true).unwrap(),
+            Followed::NoRecord
+        );
+        assert_eq!(
+            follow_image_learning(home, &hub, true, false).unwrap(),
             Followed::Unchanged
         );
         assert!(!record_path(home).exists());
@@ -980,12 +1002,19 @@ mod tests {
         );
         assert!(pictures());
 
-        // A model with no picture half has nothing to follow.
+        // A model with no picture half cannot follow, and that is said,
+        // never read as agreeing.
         write_choice(home, &HARRIER, false).unwrap();
+        let before = std::fs::read_to_string(record_path(home)).unwrap();
         assert_eq!(
             follow_image_learning(home, &hub, false, true).unwrap(),
+            Followed::TextOnly { id: HARRIER.id }
+        );
+        assert_eq!(
+            follow_image_learning(home, &hub, true, false).unwrap(),
             Followed::Unchanged
         );
+        assert_eq!(std::fs::read_to_string(record_path(home)).unwrap(), before);
         let _ = std::fs::remove_dir_all(home);
     }
 

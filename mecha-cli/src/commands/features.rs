@@ -761,6 +761,20 @@ async fn follow_pictures_inner(was: WantedBefore, fetch: bool) -> Result<()> {
     }
     match followed {
         Followed::Unchanged => {}
+        // Said by the write that switched image learning on, not by every
+        // one after it: nothing here is waiting on a step that write could
+        // take, and a line repeated on each `enable` stops being read.
+        Followed::NoRecord | Followed::TextOnly { .. } if was => {}
+        Followed::NoRecord => println!(
+            "Image learning is on, and no embedding model is recorded on this machine ({}), so \
+             no picture half is loaded. `mecha embedder list` shows the models that have one.",
+            embedder::record_path(&home).display()
+        ),
+        Followed::TextOnly { id } => println!(
+            "Image learning is on, and {id}, the embedding model this machine serves, has no \
+             picture half: the embeddings server stays text only. `mecha embedder list` shows \
+             the models that have one."
+        ),
         Followed::Loaded { id } => {
             embedder::stop_server(&mut |s| println!("  {s}"));
             let cost = embedder::entry(id)

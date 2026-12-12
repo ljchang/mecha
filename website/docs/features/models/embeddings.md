@@ -35,8 +35,8 @@ every store.
 
 `mecha embedder list` shows the three and which one this machine serves.
 `mecha embedder use <id>` switches (`embeddinggemma-2`, `wemm-omni-5b` or
-`harrier`). It fetches
-the pinned files, records the choice in `~/.mecha/embedder.choice`, stops the
+`harrier`). It fetches the pinned files, records the choice in
+`~/.mecha/embedder.choice`, stops the
 running server so the next request starts the new model, points the graph's
 settings at it (its `[[mcp]]` entry and `~/.mecha-graph/config.toml`, a copy
 of the old one kept beside it), and runs `mecha-graph embed` to re-embed the
@@ -55,7 +55,8 @@ again. `mecha embedder use <id>` reads the same switch, and
 learning off (switching image learning on and off again later takes it out).
 Text vectors are the same either way, so nothing is re-embedded.
 A switch set by editing `config.toml` by hand moves nothing until one of
-these commands runs.
+these commands runs, and a model with no picture half (`harrier`) stays text
+only: switching image learning on says so.
 
 The launcher on `:8081` reads that record and nothing else, so the model and
 its flags are always one of the three. To serve something else, run your own
