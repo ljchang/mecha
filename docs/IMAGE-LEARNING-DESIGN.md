@@ -585,24 +585,35 @@ Each step is useful on its own, and each has a gate before the next.
    - **It had never run.** The image server on this machine listed no SAM
      checkpoint, so no picture was counted before it was shown; that was
      repaired the same day, and #1015 has `mecha doctor` say it. Run over every
-     recorded picture with a scene record, the count is over in 64 of 428
+     recorded picture with a scene record, whatever its render (so also on
+     edits, which production does not count), it is over in 64 of 428
      one-person scenes: 15 of 144 new, 33 of 179 restaged, 5 of 20 redrawn,
      6 of 16 placed, 4 of 30 retouched, 1 of 25 edited, 0 of 14 reshot. It
      is over in 15 of 83 two-person scenes and in 23 of 26 three-person
      ones, which nobody has looked at.
-   - **So a Redraw is already the counted draw.** A Redraw is a `redrawn`
-     render, drawn new at a fresh seed, which the count covers: counted,
-     and drawn again while it is over. The action this step named for
-     `extra_person` is what a plain Regenerate does on a server that can
-     segment, and there is no second arm to measure it against. What the
-     reason is still good for is the readout: from 2026-12-12 every counted
-     picture's manifest holds its counts, so the share of `extra_person`
-     marks on pictures the count passed is the count's miss rate in use.
+   - **So a Redraw of these is already the counted draw.** All 21 are
+     scenes on record with their setting in words, and a Redraw of such a
+     picture is drawn new at a fresh seed (`Render::New`), which the count
+     covers: counted, and drawn again while it is over. For that shape, the
+     action this step named for `extra_person` is what a plain Regenerate
+     does on a server that can segment, and there is no second arm to
+     measure it against. It is not every Redraw. On a room photo, or with
+     no scene record, a Redraw is an edit of the picture shown and is not
+     counted; nor is a first-person view, a picture with someone named out
+     of frame, or a scene whose words name a crowd. Whether any of the 21
+     was one of those last three is not in the records this was read from.
+     What the reason is still good for is the readout: from 2026-12-12
+     every counted picture's manifest holds its counts, so the share of
+     `extra_person` marks on pictures the count passed is the count's miss
+     rate in use.
    - **What the count does not reach** is where most of the marks are. A
-     restage keeps its scene's seed, so it is counted and said, never
-     drawn again (10 of the 21, and the route with the most pictures). A
-     picture drawn onto a room photo, a retouch and an edit are not
-     counted at all. IL15 is the first of these.
+     restage with its setting in words keeps the scene's seed unless it
+     names a size, so it is counted and said, never drawn again: 10 of the
+     21, and of the 152 such one-person restages on record, 32 count over.
+     A restage onto a room photo is an edit and is not counted at all (run
+     here anyway, 1 of 27 is over), like a picture placed in a room, a
+     retouch and an edit. IL15 is the first of these.
+
 3. **Judge calibration.** The replay judges run over verdicted pictures, and
    their agreement with the owner is measured. This decides which judges can
    gate.
@@ -756,15 +767,18 @@ Each step is useful on its own, and each has a gate before the next.
   several renders with the best shown, how many, and when. *Proposed:* off
   by default; when on, only where a judge flagged the first render, with
   the count set by the owner.
-- **IL15. A restage that counts over (added 2026-12-12).** Today it is kept
-  and the result says how many people it seems to show, because its seed
-  is what keeps the room (§9 step 2, the 12-12 measurement: 33 of 179
-  one-person restages count over). *Proposed:* draw it again at fresh
-  seeds as a new picture is, keeping the first render unless a later one
-  counts right, so the room is given up only for a picture without the
-  extra person. Unmeasured: whether a fresh seed clears a restage as often
-  as it clears a new picture, and how far the room moves
-  (`layout_similarity`); both are one replay arm.
+- **IL15. A restage at its scene's seed that counts over (added
+  2026-12-12).** A restage with its setting in words is drawn at the
+  scene's seed, which keeps the room, unless it names a size. Today such a
+  picture is kept when it counts over, and the result says how many people
+  it seems to show (§9 step 2, the 12-12 measurement: 32 of 152 one-person
+  restages with a words setting count over). *Proposed:* draw it again at
+  fresh seeds as a new picture is, keeping the first render unless a later
+  one counts right, so the room is given up only for a picture without
+  the extra person. Unmeasured: whether a fresh seed clears a restage as
+  often as it clears a new picture, and how far the room moves
+  (`layout_similarity`); both are one replay arm. A restage onto a room
+  photo is an edit, is not counted, and is not part of this.
 
 ## 11. Out of scope
 
