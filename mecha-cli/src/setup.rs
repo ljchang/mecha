@@ -157,6 +157,19 @@ pub fn works_unasked(opts: &GlobalOpts, interactive: bool, mode: PermissionMode)
     opts.own_work_folder && !interactive && mode == PermissionMode::Ask
 }
 
+/// The approver of a run [`works_unasked`] is true of, from the config it
+/// runs under. A function, so the front end that tells the run what goes
+/// ahead (`tasks::Reach`) asks the same value that decides it.
+pub fn work_folder_approver(cfg: &Config) -> mecha_core::tool::WorkFolderApprover {
+    // The sandbox as configured: such a run's grants read only, so no call
+    // mounts a writable place this does not already count.
+    let sandbox = mecha_core::sandbox::Sandbox::new(cfg.sandbox.clone());
+    mecha_core::tool::WorkFolderApprover {
+        routed: cfg.outbox.tools.clone(),
+        commands_confined: sandbox.writes_stay_in_workspace() && !sandbox.can_reach_network(),
+    }
+}
+
 /// Whether `request_access` belongs on this registry: a person can answer it
 /// here ([`jail_requests_answered`]), no allowlist or `[tools]` list left it
 /// out, and grants are on. The whole gate, in one place, so it is tested
@@ -1445,6 +1458,9 @@ pub fn standing_grants(
         // granted folder and writes nowhere in it: the approval in front of
         // each write there is what that run does without. Only a front end
         // with nobody at it sets the option, hence `false`.
+        // (`tasks work --unattended`, `questions answer --unattended`); a
+        // front end that set it with a person present would turn the
+        // owner's write grants read-only in an attended run.
         if works_unasked(opts, false, cfg.tools.permission_mode) {
             (grants.reading_only(), refused)
         } else {
@@ -2676,9 +2692,7 @@ async fn prepare_tools_carrying(
     } else if interactive && cfg.tools.permission_mode == PermissionMode::Ask {
         Arc::new(TerminalApprover::default())
     } else if works_unasked(opts, interactive, cfg.tools.permission_mode) {
-        Arc::new(mecha_core::tool::WorkFolderApprover {
-            routed: cfg.outbox.tools.clone(),
-        })
+        Arc::new(work_folder_approver(&cfg))
     } else {
         Arc::new(ModeApprover {
             mode: cfg.tools.permission_mode,

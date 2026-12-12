@@ -3212,7 +3212,10 @@ async fn work(
     // and this surface has had a tool taken off it (D6) and one added (D13).
     let mut reach = Reach::of(prepared.agent.registry());
     if setup::works_unasked(&opts, !unattended, prepared.config.tools.permission_mode) {
-        reach.unasked = Reach::unasked_in(prepared.agent.registry(), &prepared.config.outbox.tools);
+        reach.unasked = Reach::unasked_in(
+            prepared.agent.registry(),
+            &setup::work_folder_approver(&prepared.config),
+        );
     }
     // **What the owner just did, said to the run.** A hand-over is a change of
     // posture, not a new task: the plan is already above this in the same
@@ -3530,15 +3533,13 @@ impl Reach {
     /// makes: a tool that would have asked, whose class is `Workspace`.
     /// Read off the registry for the reason `of` is: a run told it may run
     /// `shell` where the sandbox does not hold it would be told wrong.
-    fn unasked_in(registry: &mecha_core::tool::Registry, routed: &[String]) -> Vec<String> {
-        use mecha_core::tool::effect::{class_of, EffectClass};
+    fn unasked_in(
+        registry: &mecha_core::tool::Registry,
+        approver: &mecha_core::tool::WorkFolderApprover,
+    ) -> Vec<String> {
         registry
             .iter()
-            .filter(|t| {
-                !t.read_only()
-                    && class_of(t.as_ref(), routed.iter().any(|r| r == t.name()))
-                        == EffectClass::Workspace
-            })
+            .filter(|t| !t.read_only() && approver.passes(t.as_ref()))
             .map(|t| t.name().to_string())
             .collect()
     }
@@ -3546,7 +3547,8 @@ impl Reach {
 
 /// Whether `workspace` is the work directory the harness makes for the task
 /// `task_id` (`work::ensure`), compared as both resolve. An id that names no
-/// producer, or a directory that is some other one, is not.
+/// producer, or a directory that is some other one, is not; and a path that
+/// does not resolve is compared as written, which can only answer no.
 pub(crate) fn is_own_work_folder(task_id: &str, workspace: &std::path::Path) -> bool {
     let Ok(own) = mecha_core::work::producer_dir(task_id) else {
         return false;

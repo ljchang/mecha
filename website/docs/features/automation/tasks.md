@@ -79,8 +79,8 @@ approval. `--unattended` has nobody to ask, so it works within fixed limits:
 - Reads run, and sends are staged in the outbox.
 - **In the task's own work directory, the run writes without asking.**
   `fs_write`, `fs_edit` and `shell` go ahead there. `shell` is included only
-  when your [sandbox](/docs/features/security) confines it to that directory
-  with no network; otherwise it is refused.
+  when your [sandbox](/docs/features/security) confines it to that directory:
+  no network and no extra `writable` path. Otherwise it is refused.
 - A tool one of your [approval rules](/docs/reference/configuration#rule-and-approval)
   marks `allow` runs.
 - Everything else that needs approval is refused rather than left waiting for

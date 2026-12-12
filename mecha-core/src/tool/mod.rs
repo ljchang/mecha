@@ -2290,6 +2290,17 @@ impl Approver for FileDenyApprover {
 /// outside it is the tool's own question for a person, which reaches
 /// `escalate_access` and is refused here by the default.
 ///
+/// **Two things the class does not say, checked beside it** (review of
+/// #1021). `shell`'s class keys on the network alone, so a sandbox with a
+/// `writable` mount still resolves `Workspace` while its commands can delete
+/// outside the folder: `shell` passes only where `commands_confined` says
+/// the run's sandbox keeps writes in the workspace, which is
+/// [`Tool::confines_commands`]'s test. And mecha's first-party table gives
+/// the class to two mail tools whose file the harness saves; they skip
+/// approval as reads, and an operator who makes the mail server ask
+/// (`[mcp.capabilities] destructive`) has said these calls need a person, so
+/// no server's tool passes here.
+///
 /// Build it only for a run whose workspace is a folder the harness made for
 /// it. Rooted at a directory a person named, the same class would be
 /// writes to their files with nobody asked.
@@ -2297,6 +2308,26 @@ pub struct WorkFolderApprover {
     /// The operator's outbox routing (`[outbox] tools`): a routed call is
     /// staged, never this approver's to pass.
     pub routed: Vec<String>,
+    /// Whether the run's sandbox keeps a command's writes in the workspace
+    /// and off the network (`Sandbox::writes_stay_in_workspace`, no
+    /// network), read once from the run's own sandbox. The grants of such a
+    /// run read only, so no call's mounts can widen it afterwards.
+    pub commands_confined: bool,
+}
+
+impl WorkFolderApprover {
+    /// Whether a call to `tool` goes ahead without asking. One test, so the
+    /// run can be told what it may do by the same answer that decides it.
+    pub fn passes(&self, tool: &dyn Tool) -> bool {
+        let routed = self.routed.iter().any(|r| r == tool.name());
+        effect::class_of(tool, routed) == effect::EffectClass::Workspace
+            && !tool.provided_by_a_server()
+            // By name, because the trait cannot say "runs commands" apart
+            // from "confines them": `confines_commands` is `false` for a
+            // file tool too. A server's tool under this name was refused
+            // on the line above.
+            && (tool.name() != "shell" || self.commands_confined)
+    }
 }
 
 #[async_trait]
@@ -2308,8 +2339,7 @@ impl Approver for WorkFolderApprover {
     }
 
     async fn approve(&self, tool: &dyn Tool, _input: &Value) -> Decision {
-        let routed = self.routed.iter().any(|r| r == tool.name());
-        if effect::class_of(tool, routed) == effect::EffectClass::Workspace {
+        if self.passes(tool) {
             return Decision::Allow;
         }
         // `Blocked`, not `Deny`: nobody was asked.

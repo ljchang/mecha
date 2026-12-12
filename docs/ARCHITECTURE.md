@@ -5965,7 +5965,13 @@ three things that must agree:
   built-in declares it, `[[mcp]] effects` may not, a routed name resolves
   `Staged`, and a tool whose recipient the model names resolves
   `Irreversible` first, which is where an unconfined or networked `shell`
-  lands. An approval rule's `allow` still reaches `permit`, a `prompt` rule
+  lands. The class is not the whole test (`WorkFolderApprover::passes`,
+  review of #1021): `shell`'s class keys on the network alone, so it passes
+  only where the run's sandbox also keeps writes in the workspace
+  (`commands_confined`, `Tool::confines_commands`'s test, with no
+  `[sandbox] writable` mount), and no server's tool passes, since the
+  first-party table gives the class to two mail tools an operator can make
+  ask. An approval rule's `allow` still reaches `permit`, a `prompt` rule
   and every escalation are still `Blocked`, and the interlock and the hooks
   sit ahead of it as before.
 - **The run's grants read only** (`Grants::reading_only`, applied by

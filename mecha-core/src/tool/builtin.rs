@@ -1474,7 +1474,10 @@ mod tests {
     async fn a_work_folder_approver_passes_what_stays_in_the_folder_and_nothing_else() {
         use crate::tool::{Approver, Decision, WorkFolderApprover};
         let input = serde_json::json!({});
-        let approver = WorkFolderApprover { routed: Vec::new() };
+        let approver = WorkFolderApprover {
+            routed: Vec::new(),
+            commands_confined: true,
+        };
         let passes: [&dyn Tool; 3] = [&FsWrite, &FsEdit, &shell_with(Backend::Bwrap, false)];
         for tool in passes {
             assert_eq!(
@@ -1501,9 +1504,67 @@ mod tests {
         // A name the operator routed is the outbox's, whatever it declares.
         let routing = WorkFolderApprover {
             routed: vec!["fs_write".into()],
+            commands_confined: true,
         };
         assert!(matches!(
             routing.approve(&FsWrite, &input).await,
+            Decision::Blocked(_)
+        ));
+        // A sandbox with a writable mount outside the workspace: `shell`
+        // still resolves `Workspace`, since its class keys on the network,
+        // and its commands can delete there. Refused, and the file tools,
+        // which the jail bounds, are not (review of #1021).
+        let mounted = Shell::new(Arc::new(Sandbox::new(SandboxConfig {
+            kind: Backend::Bwrap,
+            network: false,
+            writable: vec![std::path::PathBuf::from("/srv/projects")],
+            ..SandboxConfig::default()
+        })));
+        assert_eq!(
+            crate::tool::effect::class_of(&mounted, false),
+            crate::tool::effect::EffectClass::Workspace,
+            "the class alone would have passed it"
+        );
+        assert!(!mounted.confines_commands(&ToolCtx::default()));
+        let loose = WorkFolderApprover {
+            routed: Vec::new(),
+            commands_confined: mounted.confines_commands(&ToolCtx::default()),
+        };
+        assert!(matches!(
+            loose.approve(&mounted, &input).await,
+            Decision::Blocked(_)
+        ));
+        assert_eq!(loose.approve(&FsWrite, &input).await, Decision::Allow);
+        // A server's tool is never passed, whatever class it resolves: the
+        // first-party table gives two mail tools this class.
+        struct FromServer;
+        #[async_trait::async_trait]
+        impl Tool for FromServer {
+            fn name(&self) -> &str {
+                "mail_attachment_get"
+            }
+            fn description(&self) -> &str {
+                "saves an attachment"
+            }
+            fn input_schema(&self) -> Value {
+                serde_json::json!({ "type": "object" })
+            }
+            fn effect(&self) -> Option<crate::tool::effect::Effect> {
+                Some(crate::tool::effect::Effect::Workspace)
+            }
+            fn provided_by_a_server(&self) -> bool {
+                true
+            }
+            async fn call(&self, _: Value, _: &ToolCtx) -> Result<ToolOutput> {
+                Ok(ToolOutput::ok("saved"))
+            }
+        }
+        assert_eq!(
+            crate::tool::effect::class_of(&FromServer, false),
+            crate::tool::effect::EffectClass::Workspace
+        );
+        assert!(matches!(
+            approver.approve(&FromServer, &input).await,
             Decision::Blocked(_)
         ));
         // An approval rule's allow is still the yes nobody is here to give.
