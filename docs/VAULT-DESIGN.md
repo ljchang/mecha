@@ -1,0 +1,692 @@
+# The vault and the vendor browser — design
+
+**2026-12-12.** What is being designed: mecha signs in to a vendor's API or
+website on the owner's behalf and brings back an invoice as a PDF, with the
+sign-in secret held where no model and no tool can read it. Three parts: a
+**vault** that keeps secrets and only ever *uses* them, a **vendor service**
+that drives a browser through a recipe the owner installed, and one typed
+tool, `invoice_fetch`, that a run calls.
+
+**Not built.** Nothing here exists yet; §9 is the order and §11 is what the
+owner still has to rule on. This is the design `GITHUB-DASHBOARD-DESIGN.md`
+G9 and §8 were waiting for, and that file's collector becomes a later client
+(§10).
+
+The case that asked for it: a monthly expense reconciliation, run from web
+chat, stalled on receipts that exist only behind a vendor sign-in. The same
+few vendors recur every month.
+
+---
+
+## 0. Rulings
+
+Taken by the owner on 2026-12-12, in the session that produced this file.
+The owner's words are quoted; the reading after each is this file's.
+
+| # | Ruling |
+|---|---|
+| V1 | **mecha signs in and fetches.** "Mecha can sign in and fetch the invoices needed." |
+| V2 | **mecha gets its own vault, and the owner puts the passwords in it.** The passwords "are in a password manager. I could put them on a vault if we have one." Read as: build a store, do not adopt a third-party manager (§10). |
+| V3 | **It must not need the owner at a browser on the host.** "I don't have easy access to a browser on the host computer." So a hand sign-in is the fallback, never the main route, and when it is needed it happens from the web app (§6). |
+| V4 | **The mechanism is the design's to choose**, for vendors that repeat: "It will be common to repeatedly use the same companies each month so whatever you think works." Read as: per-vendor recipes (§5), not a free-driving browser agent. |
+
+Taken later the same day. V5 and V6 answer what §11 then asked; V7 was the owner's own:
+
+| # | Ruling |
+|---|---|
+| V5 | **The harness may read a vendor's sign-in email**, within rung 3's bounds (§6). Asked as O1, when there were four; the owner's answer was "yes". Review added sender authentication and a path, which only narrow it. |
+| V6 | **The vault may store an authenticator seed.** Asked as O3; the owner's answer was "yes". The same seed stays in the owner's own authenticator, which keeps working (§8). |
+| V7 | **Every key mecha holds ends up in the vault.** "Eventually I would like all keys to be stored in the vault." Read as a direction, not a step of this build: §3's *attach* is designed for it from the start, and §10 gives the order. |
+
+And three more, to questions the review and the research raised:
+
+| # | Ruling |
+|---|---|
+| V8 | **A passkey is the owner's proof for an install.** Asked as O5; the owner's answer was "Passkeys sound good." It covers installing a recipe and replacing or removing an entry (§3). It rests on O2: with the vault under the owner's own user, a process could change the enrolled key or the recipe files directly and no proof would be asked for. |
+| V9 | **Secrets can be added from the web app.** "Adding keys via web service would be nice." Read as: build §3's sealed form, in the step that builds the settings page, with the terminal command kept. |
+| V10 | **A vendor whose only sign-in is a Google account is left to the owner, at first.** Asked as O6; the owner's answer was "Leave Google to me at first then." §10's rule stands without an exception, and "at first" is read as: revisit after the browser route has held for the simpler vendors. |
+
+The 2026-11-18 ruling was that vault research waits until autonomous work
+has a shape, so its use cases are known. The owner asking for it with a use
+case is read here as the end of that wait.
+
+## 1. The shape
+
+```
+a run ──▶ invoice_fetch(vendor, period)          typed; no URL, no free text
+            │   MCP over stdio, on the turn
+            ▼
+      a relay                   (a child of mecha, one per session; holds nothing)
+            │   the service's socket
+            ▼
+      the vendor service        (long-lived; its own process and, on Linux, its own user)
+        ├─ API route      vault attaches a token ─▶ the recipe's one host
+        └─ browser route  one profile per vendor ─▶ Chrome ─▶ the recipe's steps
+              sign-in:  vault fills the form · an emailed link or code · the owner, by live view
+            ▼
+      PDFs in the chat's folder, and a typed row per invoice
+```
+
+A third route needs none of this and comes first: **mail**. A vendor that
+emails a receipt is already covered by the mail tools and
+`mail_message_pdf`. The order a run tries is mail, then `invoice_fetch`,
+and inside `invoice_fetch` the API before the browser, because each step
+down is more moving parts for the same file.
+
+Two properties carry the design, and everything in §3 to §7 is one of them
+applied:
+
+- **No model reads a secret, a sign-in page, or a vendor page.** The model
+  names a vendor and a month. What comes back is files and typed values.
+- **No model chooses a destination.** The hosts a vendor's session may
+  reach are in the recipe the owner installed.
+
+## 2. What was checked first
+
+Researched 2026-12-12; vendor pages change, so a build step re-reads the
+one it depends on.
+
+**How other harnesses do it.**
+
+- *Connectors.* A connector in Claude or ChatGPT is a remote MCP server
+  that holds an OAuth token and offers typed tools; the model never sees the
+  token, and the MCP authorization spec forbids a server passing a client's
+  token on. Token brokers (Composio, Arcade, Nango) sell that holding as a
+  product. `mecha-mail` is already this shape, run locally. **A connector
+  reaches only what the service's API offers**, which is why it does not
+  settle this case: most vendors have no invoice API.
+- *An agent in the owner's everyday browser* (Claude in Chrome). Every
+  signed-in session is in reach of one hostile page, which Anthropic's own
+  safety page says, and it needs the owner's laptop open. Rejected (§10).
+- *A password manager fills, the model sees a placeholder.* 1Password's
+  agent autofill: the desktop app approves, the extension fills, the agent
+  receives only success or failure, and it pauses during the fill. Its
+  published accepted risks include "the agent acts inside the signed-in
+  session". Approval is per session in a Mac desktop app, which does not
+  fit a server (V3). browser-use's `sensitive_data` is the open-source
+  form: placeholders, secrets keyed by domain, the check made on the
+  receiving frame's URL as the browser reports it. Both are the source of
+  §3's rules.
+- *Hand-off.* Hosted browser products pause at a CAPTCHA or second factor,
+  show the live session to a person, and resume in the same session. That
+  is §6's last rung.
+- *Copying a signed-in session between machines.* Chrome's Device Bound
+  Session Credentials tie a session to a key on the device that made it
+  (generally available in Chrome for Windows since 2026). A copied cookie
+  jar is a route that is being closed on purpose. Rejected.
+
+**What vendors offer.** Five classes, by public documentation:
+
+| Class | Example | Route |
+|---|---|---|
+| An invoice API, a key in a header | DigitalOcean: `GET /v2/customers/my/invoices/{uuid}/pdf` | API |
+| An invoice API, a signed request | AWS: `ListInvoiceSummaries`, then `GetInvoicePDF`, which answers with a short-lived link on another host | API |
+| No invoice API found, a password sign-in | OpenAI's platform: the billing history page is the documented place | browser, vault fill |
+| No invoice API found, no password at all | Anthropic's Console: an emailed link, or Google | browser, emailed link |
+| No invoice API found, the vendor's sign-in is a Google account | Google Cloud's console: invoices are on its Documents page | left to the owner (V10) |
+
+Which vendors the owner holds accounts with is the owner's configuration
+and lives in the vendor directory (§5), never in this repository.
+
+**What this machine has.** No TPM, so no key can be bound to hardware.
+systemd 255, so `LoadCredentialEncrypted=` works for a system unit with the
+host key and `systemd-creds --user` does not exist yet. Chrome is installed
+and `mecha-mail` already launches it headless with a profile of its own
+(`pdf::browser_args`). No password-manager command-line tool is installed.
+
+## 3. The vault
+
+**A secret is written once and never read back, by anyone.** The vault has
+no verb that returns a value: not to a model, not to a tool, not to the
+owner. To see a password the owner opens their password manager; to change
+one they remove the entry and add it again. A store that can be read is a
+store an injection asks to read, and "the owner may read it" is a verb that
+a same-user process can call too.
+
+**What an entry is.** A handle (`<vendor>/<kind>`), a kind (`password`,
+`totp_seed`, `api_token`), a username where the kind has one, **the origins
+it may be used at**, and counters (added, last used, uses). The value is
+encrypted at rest. Origins are fixed when the entry is made; rebinding an
+existing value to a new origin is not an edit, it is remove-and-add with
+the value typed again, because "move this password to another site" is the
+one edit an attacker wants.
+
+**The vault uses a secret in exactly two ways.**
+
+- *Fill.* It types a `password`, or the current code computed from a
+  `totp_seed`, into the focused field of a page, and only when the origin of
+  the frame that receives the keys equals one of the entry's origins, as the
+  browser reports it. The seed itself is never typed.
+- *Attach.* It adds an `api_token` as a header on a request to the entry's
+  one host. The caller supplies a method and a path, never a host, **and
+  the entry lists the methods and paths it may be used for**, fixed when
+  the entry is made as its origins are. An invoice entry lists the two
+  reads that fetch an invoice and nothing else.
+
+Both report success or a typed refusal, and nothing else.
+
+**Two things the signed-request class adds to attach**, found when a
+second API vendor was read (§2). Some APIs take no header key: the request
+is signed with a secret, so the vault signs, which is a fourth kind of
+entry (`signing_key`) and still a use that returns nothing. And the answer
+can be a link to the file on a different host, good for minutes, which the
+next rule covers.
+
+**A redirect or a returned link is a new hop, put through the checks
+again, and the key never follows it off the entry's host.** This is the
+one way a key could leave: an invoice endpoint commonly answers with a
+redirect to a signed address at a file store, and an HTTP client left to
+its defaults would send the header there. So the vault follows nothing by
+default. A hop back to the entry's own host is checked against the entry's
+methods and paths like a first request. A hop to another host is taken
+only when the entry lists that host pattern, only as a `GET`, only once,
+and with nothing attached. Any other is a refusal that names the host.
+`pdf::fetch_picture` is the precedent: a redirect is a new hop through the
+same checks.
+
+**For a token, use is most of the value, so the entry bounds the use.**
+Nothing tells two processes of the same user apart at a socket, and the
+vault's clients are ordinary processes of the owner's, so an unconfined
+`shell` can open the same door the agent does. What it gets there is what
+the entry lists and no more: it cannot read the key, cannot take it to
+another host, and cannot make a request the entry does not name. A tool
+confined by the sandbox cannot reach the socket at all, since nothing
+mounts it into the sandbox.
+
+**Attach is a forwarding proxy, built general from the first step** (V7).
+A client sends its request to the vault with a handle in place of the key;
+the vault adds the header and forwards to that entry's host, streaming the
+answer back. Step 1 needs only a PDF download, but a model provider's
+streamed reply and a timer's push go through the same door later, and a
+door built for one download would be rebuilt.
+
+**Where the key lives**, and what each choice protects against:
+
+| | Protects against | Does not protect against |
+|---|---|---|
+| **A user of its own, key from the host credential** (proposed on Linux) | a copied disk or backup; any process running as the owner, an unconfined `shell` included, *reading* a secret or a profile; the path jail being wrong | root on the machine; an owner's process *using* a secret for what its entry lists (§8) |
+| A passphrase the owner types, held in memory for some hours | the above, and root reading the disk while locked | nothing more while unlocked; and it needs the owner before every run, which V3 rules out as the default |
+| Same user as mecha, key in an owner-only file | a tool confined by the sandbox or the jail | any unconfined process of the owner's |
+
+The first row is the proposal: a system user, a system unit, the vault's
+key delivered by `LoadCredentialEncrypted=`. With a TPM the same unit binds
+the key to the chip, and nothing else changes.
+
+**What the first row costs**, since the owner asked (§11, O2):
+
+- **`sudo` at setup and at every update of the vault's binary**, not once.
+  The service must run a binary the owner's processes cannot write, or
+  replacing the binary is how a same-user process reads every secret. So it
+  is installed root-owned, outside `~/.cargo/bin`, and the `update` skill
+  gains a step that asks for a password. The vault is small and should
+  change rarely; that is the whole mitigation.
+- **The secrets belong to this machine.** A restored backup on another
+  machine cannot decrypt them, and the owner types them in again from their
+  password manager. This is the protection working, and it is still a cost.
+- **The owner cannot look inside either**: no file to open, no profile to
+  inspect when a sign-in goes wrong. The service's own status and the
+  owner-only screenshot (§5) are what there is.
+- **More to break**: a system unit, a socket and its permissions, and Chrome
+  running under a user with a home of its own.
+- **A second layout to design for macOS**, where none of this exists.
+
+**Secrets enter from an owner surface, never through a conversation.** A
+chat turn is written to the transcript, read by a model and indexed for
+recall. There are two surfaces:
+
+- *The terminal.* `mecha-vault add` reads the value with echo off. The
+  value touches nothing but the vault.
+- *The web app's settings page*, which the owner asked for (V9). **The
+  page seals the value in the browser to the vault's public key, and
+  `mecha serve` relays an envelope it cannot open.** So the value is never
+  in clear in the agent's process, its logs, or anything between. The web
+  app is reached over `tailscale serve`, which gives the secure context the
+  browser's own cryptography needs. One limit, stated: the page's script is
+  served by `mecha serve`, so a `mecha serve` that had been taken over could
+  serve a page that leaks what is typed. The terminal is the surface that
+  does not depend on it.
+
+Either way the test is the same: a canary value appears in no log,
+transcript, session record or recall index.
+
+**Adding an entry needs no more than that, and three other acts do.** A new
+entry gives whoever adds it nothing: the value is theirs already, and it
+can never be read back. Replacing or removing an entry, and installing a
+recipe, are different: the first two can point a sign-in at another account
+or break it, and a recipe acts inside a signed-in session. For those the
+vault wants proof that the owner is present, and the proof is a passkey
+(V8): the owner approves in the web app with a fingerprint or their phone,
+the browser signs the hash of exactly what is being approved, and the
+vault checks the signature against a key enrolled once at setup. Nothing
+on the server holds that key, so nothing on the server can approve. The
+web app's own guard could not be the proof: it trusts a header, and a
+process on the machine can write that header.
+
+**The vault's directory and the browser profiles are credential
+directories.** A signed-in profile is a session, which is as good as the
+password while it lasts. Under the proposed layout they belong to the
+vault's user and no grant can reach them. In the same-user fallback they
+sit inside the mecha home, which `grant::admit` already refuses any grant
+that overlaps, and need no entry of their own.
+
+**No edge between the vault's crate and the agent's, in either
+direction**, checkable in `Cargo.toml`: `mecha-core` and `mecha-cli` do not
+depend on the vault crate, and it does not depend on `mecha-core`. The
+first half is the one that keeps the decrypt code out of the agent's
+address space; `mecha-slack` has only the second, and `mecha-cli` links it.
+So the owner's command is the vault's own binary, `mecha-vault`, and any
+`mecha` command that touches the vault speaks to its socket and links
+nothing. The protection itself is the separate process and user; this rule
+is what stops a convenient import from eroding it.
+
+## 4. The vendor service and its browser
+
+One long-lived service owns the vault and the browser. It is the only
+thing that speaks to either.
+
+**mecha reaches it through a relay, because mecha's MCP client only spawns
+a child and speaks stdio.** The `[[mcp]]` entry names a small relay binary
+from the vault's crate; each session starts one, and it forwards calls to
+the service's socket and holds no state and no secret. Two things rest on
+it and are stated here so they are not accidents. The relay's file name is
+what makes the server first-party (`FirstParty::of` reads the entry's
+`command`), so it is the relay that earns `invoice_fetch` its row in
+mecha's table. And the relay is the one process that must reach the
+socket, so its entry is `sandbox = false`, the stated exception to "nothing
+confined can reach the socket".
+
+**One fetch per vendor at a time, and a call that gives up does not stop
+it.** The service runs a fetch as a job of its own, keyed by vendor and
+month, under a lock on that vendor's profile. A call waits for the job up
+to a cap well under mecha's two-minute limit on an MCP request
+(`REQUEST_TIMEOUT`), which a file-saving tool can never trade for the
+longer one. If the job is not done the call answers `in_progress`, and the
+same call again joins the job, never starting a second. A different month
+for the same vendor waits its turn behind the lock. So a timed-out call, a
+repeated call, and a chat turn meeting a scheduled run all land on one
+browser doing one thing.
+
+- **Real Chrome, new headless mode, one profile per vendor.** One vendor's
+  page can never read another vendor's session, because they are different
+  browsers on different profiles. The stripped headless shell is not used,
+  so that what a vendor sees is the browser a person would use. Chrome is
+  found the way
+  `pdf::find_browser` finds it, and is *provided, never installed over*.
+- **Driven over a pipe, never a port.** `--remote-debugging-pipe`. A
+  debugging port on loopback is unauthenticated, and any local process can
+  attach to it and own the session.
+- **Each profile reaches its recipe's hosts and nothing else.** Chrome is
+  pointed at a small forward proxy inside the service, and the proxy is
+  the allowlist: it connects only to the hosts the recipe lists.
+  `--host-resolver-rules=MAP * ~NOTFOUND` is the backstop, so that Chrome
+  itself resolves nothing and a connection that somehow missed the proxy
+  has no address to go to. `--proxy-bypass-list=<-loopback>` sends loopback
+  addresses to the proxy too. All three, as in `pdf::browser_args` and for the reason it
+  records: with either of the first two alone an address written as
+  numbers, or a name the proxy would have resolved, still had a way out.
+  The third matters more here than there. Chrome does not proxy loopback
+  unless told to, and this browser loads a live third-party page: without
+  it a vendor's page could reach every service on this machine, the model
+  server and the web app among them, and none of them is on any recipe's
+  list.
+- **A write is refused on the request, not on the click.** "Create a key"
+  on a vendor's console is a button that posts from script, with no form
+  to catch. So the service pauses every request the browser is about to
+  send (the debugging protocol's request interception, which reports
+  method, URL and body before anything leaves) and lets through only a
+  `GET` or `HEAD` to a listed host, plus the requests the approved recipe
+  names by method, host and path: the sign-in's own, and a read that the
+  site happens to send as a `POST`. Where one endpoint carries reads and
+  writes alike, the recipe also states a pattern the body must match.
+  Anything else fails, and the result names the method and path, which is
+  also how a recipe's author learns what to list. The forward proxy cannot
+  do this: it carries an encrypted connection and sees a host and nothing
+  more.
+- **What the runner refuses whatever the recipe says:** leaving the listed
+  hosts; uploading a file; a download that is not a PDF, or is over the
+  size cap; running script the recipe supplied (there is no such step,
+  §5).
+- **Bot checks are not evaded.** A CAPTCHA or a "new device" page is a
+  typed stop that goes to the owner (§6). Solving or dodging one is out of
+  scope (§10).
+
+## 5. Recipes
+
+A recipe is the per-vendor procedure: which hosts, how sign-in works, and
+the steps from the billing page to a PDF. It is written once and repaired
+when the site changes, which suits vendors that repeat (V4).
+
+**A vendor is an account, and it may have more than one recipe.** The same
+sign-in often fronts two sites with separate billing pages, a subscription
+and an API console for instance. They share one profile and one vault
+entry, whose origins already list more than one, and `invoice_fetch`
+returns what every recipe of that vendor finds for the month.
+
+**Recipes live in the vendor directory, never in layered config**, for the
+reason triggers and skills do: a cloned repository must not bring a
+procedure that runs inside the owner's signed-in session.
+
+**A recipe is steps from a closed set, with no script and no variables
+from the page.**
+
+| Step | What it does |
+|---|---|
+| `goto` | open a URL on a listed host |
+| `wait_for` | wait for an element, by role and name or by selector |
+| `click` | click one |
+| `sign_in` | run the sign-in ladder (§6); the only step that touches the vault |
+| `rows` | read a table into typed fields: a date, a decimal amount, a currency code, an identifier matching a stated pattern |
+| `download` | save the PDF behind one row's link |
+
+No step evaluates JavaScript, and no text read from a page reaches a
+field or a URL the recipe composes. **One URL does come from the page: the
+link `download` follows.** The step set does not bound it; §4 does, to the
+recipe's hosts, to a `GET`, to a PDF under the size cap. What a wrong or
+hostile recipe *can* do is click the wrong thing on the vendor's own site,
+which is §4's request rule and the next rule's job.
+
+**A recipe runs only at the hash that was approved.** A model may draft a
+recipe or a repair into a drafts folder; installing it is meant to be the
+owner's act, and the service refuses a recipe whose files do not match the
+approved hash. The mechanism is `MAIL-RULES-DESIGN.md`'s approval bound to
+a hash, and the intent is the HUD's "a conversation drafts, the owner
+installs". The review shows the hosts, the steps and every non-`GET`
+request the recipe names as lists, since the reviewable object is the thing
+itself.
+
+What the hash proves is that the recipe has not changed since approval.
+Who approved it is the passkey's to prove (V8, §3): the approval the vault
+records is a signature over that hash.
+
+**When a step fails**, the result is `recipe_broken` naming the step, and a
+screenshot is kept for the owner alone, shown on the vendor's page in the
+web settings. No model is shown it. Repair is by hand until step 4 (§9).
+
+## 6. Signing in
+
+The `sign_in` step walks a ladder and stops at the first rung that works.
+
+1. **The session is still good.** Nothing to do. At a monthly cadence this
+   will often fail, which is why the rungs below exist.
+2. **The vault fills a password**, and a code from a stored seed if the
+   vendor asks for one.
+3. **An emailed link or code.** The harness, not a model, asks the mail
+   server for the newest message from the recipe's stated sender, received
+   after its own request and within a short window, and takes from it
+   either a link or a code. The value goes to the service and into no
+   transcript. This turns mail access into the key for any account that
+   signs in by email, and the payoff of a forged message is a navigation
+   inside a signed-in profile, so every one of five bounds must hold:
+   - the harness itself just asked the vendor for it;
+   - it arrived after that request and inside the window;
+   - its `From` is the recipe's sender, **and the message passes DMARC
+     aligned with that `From`**, read from the topmost
+     `Authentication-Results` and only when that header is the account's
+     own provider's. Absent or unreadable is a failure. This is
+     `MAIL-RULES-DESIGN.md`'s condition for an unattended act (§5.2), and
+     its §5.4, not this section, holds the rule in full: the topmost
+     instance, the provider pinned, and Outlook's exception. `From` alone is a header anyone writes;
+   - a link is on the recipe's stated host **and under its stated path**,
+     since a vendor's own host can serve a redirect or a stranger's
+     upload; a code matches the recipe's pattern;
+   - one use: the value is spent on the sign-in that asked for it.
+
+   A message that fails any of them is not used, and the ladder falls to
+   rung 4.
+
+   *How the value travels*, since the sign-in is happening inside a call
+   mecha made to the service and the mail is on mecha's side of it. The
+   service does not wait: `invoice_fetch` answers with a typed stop naming
+   the vendor and the time it asked. Harness code around the tool, where
+   the file-saving already lives, does the mail lookup, checks the bounds,
+   hands the value to the service through a call that is in no model's
+   registry, and asks for the fetch again. The model sees one call and one
+   result. The value is in the agent's process for a moment, as the mail
+   it came from already was, and in no transcript. DMARC is authentication, not authorisation: it says the vendor's
+   domain sent the message, which is what this rung needs and no more.
+4. **The owner, by live view.** For a CAPTCHA, a new-device check or a
+   passkey prompt, the run does not wait: it ends with a question
+   (`questions.rs`), and the question carries a link. The link opens the
+   service's browser inside the web app, on whatever device the owner is
+   using (V3). The link is an address and not a key, and the web app's
+   `owner_guard` is not enough to open it: that guard trusts a header a
+   local process can write (§3), and this is a window into a signed-in
+   session. **Opening the view takes the passkey**, as an install does
+   (V8). The view exists only while a sign-in is waiting and closes itself
+   when the recipe's signed-in mark appears or a short time runs out.
+
+   **Inside the view the host limit holds and the request rule does not.**
+   A challenge's requests cannot be listed in advance, so while the owner
+   is driving, §4's method-and-path rule is suspended and its host list is
+   not. That is a hole in the rule by design, bounded by the passkey, the
+   hosts and the clock (§8). The owner finishes the step; answering resumes the run. No
+   model is running while the view is open, and no model is shown a frame.
+
+Sign-in with Google or an institution's single sign-on is not a rung. It
+would put a session for the owner's whole account on the server to fetch
+one vendor's invoice (§10).
+
+## 7. The tool, and where it sits in the trifecta
+
+`invoice_fetch { vendor, period }` — a vendor name and a year and month.
+
+**The call stays on the turn, and the harness writes the files.** The
+service hands back the PDF bytes and mecha saves them into the chat's
+folder, which is `Effect::Workspace`, the path `mail_message_pdf` takes.
+Two reasons. A service running as another user (§3) has no business
+writing into the owner's folders, and the inline call is the one path that
+holds the run's jail. And a tool whose file mecha saves is never a job
+whatever it asks (`mcp.rs`), so the alternative would be a second way to
+save a file.
+
+**The price is a hard ceiling, so a fetch is allowed to outlive its call.**
+An inline MCP request ends at two minutes, and a cold profile, a sign-in
+and a download can land past that. §4's job is the answer: the call
+returns `in_progress` before the ceiling and the model calls again to
+collect. Rung 3 uses the same door, since its typed stop is one more early
+return and the wait for the mail is not spent inside a request. Who pays
+for the quiet differs by who is running: a chat turn pays only the owner's
+wait, since interactive work takes no permit (`permit.rs`); a delegated run
+holds its permit through the whole stretch, keeping a seat from other
+background work while nothing decodes.
+
+| Leg | Declared | Why |
+|---|---|---|
+| `private_data` | yes | an invoice is the owner's |
+| `untrusted_input` | yes, and the result is `external` | the typed rows and the PDF came from outside |
+| `egress` | **`Blind`** | the model picks among destinations the owner installed and can add none; what it sends is a vendor and a month |
+| `destructive` | **decided when the server lists its tools**, never claimed read-only | see below; this moves the capability the approver reads, not the effect class, which stays `Workspace` |
+
+**`destructive` cannot be a fixed no.** A recipe may name a request that is
+not a `GET` (§4), the harness cannot check that list, and one tool serves
+every vendor, so a fixed value would be earned against a file. The server
+therefore answers from what is installed: not destructive only while every
+approved recipe's non-`GET` requests are its sign-in's own, and destructive
+as soon as one recipe names any other, a read sent as a `POST` included.
+The cost is honest and blunt: one such vendor makes the tool destructive
+for all of them. If that bites, those vendors get a tool of their own,
+designed then.
+
+**`Blind` is earned in code, as `TRIFECTA.md` channel 2b requires.** The
+vendor service becomes a `FirstParty` server and `invoice_fetch` an entry
+in mecha's own table beside `mail_message_pdf` (`effect::fetches_fixed`),
+with a schema test as the guard. What an armed conversation can leak
+through it is which vendor and which month, to that vendor.
+
+Its footing is weaker than the three blind senders before it, and
+`TRIFECTA.md` should say so when step 1 adds the paragraph there (§9). In
+those three the model cannot pick a host at all. Here `vendor` names one,
+out of a set the owner installed: an attacker's host is not in the set,
+which is why the class holds, and the reason is that set, not the schema.
+One mechanical trap beside it: the class is reachable only while the server
+does not set `openWorldHint`, which takes the `Chosen` branch first, so the
+relay must not add that hint "for honesty".
+
+**`vendor` is a string checked against the installed recipes, not an enum
+in the schema.** An enum would put the names of everyone the owner pays
+into every conversation's cached prefix, readable before anything is armed,
+and would change the prefix each time a vendor is added. A second tool,
+`invoice_vendors`, lists them. **Listing arms both legs**, though the list
+is the owner's own: every MCP tool is `private_data` and every result of
+an MCP server is `external` (`McpClient::output_of`), and a feature's
+server is written `untrusted_input` with no way to opt out
+(`feature::write_mcp_entries`).
+A run that learned the name from the owner's skill need not call it, which
+is the designed path for work that repeats. An unknown name is a refusal
+that names the tool and lists nothing.
+
+It is a new optional feature, so its build starts at `ARCHITECTURE.md`
+§Features → *Adding a feature*.
+
+## 8. What this does not close
+
+Stated so nobody mistakes it for closed.
+
+- **A signed-in session can do more than download.** A billing session at
+  an API vendor can usually create keys and spend money. The runner's
+  refusals (§4) and the closed step set (§5) are the control, and they are
+  only as good as the recipe the owner approved. Where a vendor offers a
+  billing-only or read-only member, a second login with that role is the
+  better secret to store.
+- **The request rule is as good as the recipe's list.** A body pattern
+  over an endpoint that mixes reads and writes is written by a person and
+  can be too wide. And a console that writes over a websocket is outside
+  request interception altogether: step 2 checks each vendor for one, and
+  a vendor that needs it has no recipe until that is designed.
+- **Either tool arms both legs, on a default install.** `invoice_fetch`
+  is `private_data` and its result is `external`; `invoice_vendors` arms
+  the same two by being an MCP server's tool (§7). So after one call to
+  either, asking which vendors exist included, the interlock refuses every
+  unrouted `Egress::Chosen` tool for the rest of that conversation:
+  `http_fetch`, a send that `[outbox] tools` does not name. A routed send
+  still stages, since a routed call skips the interlock. The
+  reconciliation that asked for this has read mail before its first fetch
+  and is armed already, so nothing changes for it; a chat that only asked
+  what could be fetched has paid the same price.
+- **With the leak guard on, almost nothing is left.** `Blind` keeps a
+  sender inside `block_sends_after_private` (`effect::fetches_fixed`). A
+  conversation holding nothing private gets one `invoice_fetch`, by a name
+  it already knew; the second is refused, and so is the first after
+  `invoice_vendors` or a mail read. A driven run forces the guard on and
+  opens `private` (`driven::force`), so it cannot call it at all. The
+  guard is off by default, and refusing this is what it is for.
+- **An owner's process can use a stored token for what its entry lists.**
+  §3 bounds this by method and path and cannot remove it. Under V7 that
+  becomes true of every key: a provider's entry lists the request that
+  spends money, as the environment variable it replaces allowed, less the
+  ability to carry the key away.
+- **Root, and the vendor service itself.** Whoever owns either owns every
+  stored secret's *use* and every live session.
+- **A stored authenticator seed is both factors in one place** (V6).
+  Whoever owns the vendor service can then pass both steps. It takes
+  nothing from the owner: the seed is a shared secret, the vault and the
+  owner's authenticator each hold a copy, and both produce the same codes.
+  A vendor that sends its code by text message is not covered by a seed at
+  all and stays on rung 4.
+- **A browser exploit from a vendor's own page.** Chrome's sandbox stays
+  on, the profile holds one vendor, and the proxy bounds where a
+  compromised page can send, to that vendor.
+- **Adding an entry is open to any of the owner's processes, and an
+  install is only as protected as O2 makes it.** Nothing tells two of the
+  owner's processes apart at a socket (§3), which is why an install needs
+  a passkey's signature (V8) and why adding, which gains its caller
+  nothing, does not. The signature is checked by the vault, so it holds
+  only where the owner's processes cannot rewrite the vault's files: under
+  O2's layout. In the same-user fallback an unconfined process could
+  replace the enrolled key or a recipe directly, and the jail and the
+  sandbox would be the whole control. That would be more than writing a
+  skill buys: a skill steers a run whose acts still meet the interlock,
+  the policy and the approver, while a recipe runs inside a signed-in
+  billing session and may name a `POST`.
+- **In the live view the owner can do anything the vendor's site allows.**
+  The request rule is off while the owner drives (§6, rung 4). Whoever
+  holds the passkey and the web app in that window has the session.
+- **Adding an entry is harmless only while the socket stays out of every
+  sandbox.** With attach a general proxy, an entry is also a route to a
+  host. It gains its caller nothing because a confined tool cannot reach
+  the socket and an unconfined one has the network already. A later mount
+  or grant that put the socket inside a sandbox would turn adding into a
+  way out, and is the change to refuse.
+- **The passkey proves presence, not attention.** It is asked for beside
+  §5's lists, and an owner who approves without reading them has approved.
+- **Typed rows are still someone else's text.** A pattern-matched
+  identifier is narrow but not nothing, which is why the result is
+  `external`.
+
+## 9. Build steps, each with its gate
+
+| Step | What | Gate |
+|---|---|---|
+| 0 | From the last cycle's list, count the missing receipts each route would have covered. Kept in the chat's folder, not here. | The count exists before step 1's vendor is chosen. |
+| 1 | The vault at rest, `mecha-vault add`, the relay, the API route, `invoice_fetch` for one API vendor. `TRIFECTA.md` channel 2b gains the fourth blind sender, with §7's argument. | A real invoice lands in a chat folder and matches its charge to the cent. A canary token appears in no transcript, log, or session record. A request the entry does not list is refused, and a redirect to an unlisted host is refused with nothing sent to it. Under O2's layout the vault's files cannot be read as the owner; in the same-user fallback they cannot be read by a confined tool, which is all that row buys. |
+| 2 | The browser service, recipes, vault fill, live view, for the password vendors. The settings page: the sealed add form (V9), passkey enrolment and approval (V8). | From an empty profile, sign-in and fetch succeed unattended on three separate days. A canary password appears in no transcript, log, screenshot, or recall index. A request to a host off the recipe's list is refused, by name, by number and by loopback address. A scripted `POST` the recipe does not name is refused, and the result names it. A recipe whose files were edited after approval is refused by name. An upload, a download that is not a PDF, and a download over the size cap are each refused under a recipe that would have allowed them. An install with no signature, with a signature over another hash, or with one from a key that was not enrolled, is refused. A canary typed into the add form appears in nothing `mecha serve` wrote. |
+| 3 | The emailed link and code rung. | The same three-day gate for a vendor with no password. The link appears in no transcript. A message from another sender, one that fails DMARC, one with a link off the stated path, or one older than the request, is not used. The gate names the mail provider it was measured on. |
+| 4 | Recipe repair drafted by a quarantined pass over an outline of the page (roles and names, no text), installed by the owner. The reconciliation skill calls `invoice_fetch` before it asks the owner for anything. | One full monthly cycle: the count of receipts the owner had to fetch by hand, against step 0's. |
+
+## 10. Deliberately not in scope
+
+- **A free-driving browser agent.** A model that picks URLs inside a
+  signed-in session is `Egress::Chosen` with all three legs present from
+  its first page. If it is ever built it is its own design.
+- **Any write on a vendor's site**: a purchase, a setting, a key.
+- **Adopting 1Password or Bitwarden as the store** (V2). Importing from a
+  manager's export is a later convenience, not a dependency.
+- **Google or single sign-on sessions on the server** (V10), and a
+  vendor's own passkey prompt.
+- **Solving or evading a bot check.**
+- **The GitHub collector moving to the vault.** `gh` keeps its login until
+  step 1 has held for a cycle; then it is the change to one function that
+  `GITHUB-DASHBOARD-DESIGN.md` §8 describes.
+- **Moving the secrets mecha already holds**, in this build. V7 makes it
+  the direction; each is its own client to change, so each is its own
+  change after step 1 has held for a cycle. The order is by how well the
+  secret fits *attach*:
+  1. *A key sent as a header to one host*: the factory's scoped keys, a
+     GitHub token. A change to one function each, the same shape as
+     step 1.
+  2. *The model providers' keys.* The agent's own process uses them, so
+     it becomes a client of the proxy and every cloud request takes one
+     more hop on the same machine. With the vault down there is no cloud
+     model; the local one needs no key. And a proxy that adds a header
+     reads what it forwards: the vault's process would see every prompt
+     and every reply in clear, which a key store has never had to be
+     trusted with. That is to be weighed when this item is designed.
+  3. *OAuth tokens* (mail, calendar, documents). The vault would hold the
+     refresh token and do the refresh itself, which moves
+     `mecha-mail`'s token lifecycle into it.
+  4. *A long-lived connection* (Slack's socket) and *a third-party MCP
+     server that wants a key in its environment*. Neither fits: the first
+     needs the proxy to carry a websocket, and the second can only be
+     served by handing the value to a child process, which is the verb §3
+     says does not exist. Each needs a design of its own, and the second
+     may stay outside the vault.
+- **macOS.** The Keychain is the obvious key store there; not designed here.
+
+## 11. Open
+
+O1 and O3 were ruled the same day and are V5 and V6; O5 and O6 are V8 and
+V10.
+
+| # | For the owner |
+|---|---|
+| O2 | **May the vault run as a system user of its own?** The owner's answer on 2026-12-12 was "yes I think", with a question: are there reasons not to. §3 lists them; the largest is `sudo` at every update of the vault's binary, not only at setup. The alternative is the same-user row of §3's table, which protects against confined tools only. Open until the owner has read the costs. |
+| O4 | **Which vendor is step 1's?** Step 0's count answers it; the owner confirms. |
+
+## Sources
+
+Read 2026-12-12.
+
+- 1Password for Claude, security: <https://support.1password.com/1password-claude-security/>
+- 1Password, agentic autofill: <https://1password.com/blog/closing-the-credential-risk-gap-for-browser-use-ai-agents>
+- browser-use, sensitive data: <https://docs.browser-use.com/customize/sensitive-data>
+- Use Claude in Chrome safely: <https://support.claude.com/en/articles/12902428-use-claude-in-chrome-safely>
+- Claude, custom connectors: <https://claude.com/docs/connectors/custom>
+- MCP authorization: <https://modelcontextprotocol.io/specification/latest/basic/authorization>
+- Cloudflare, human in the loop: <https://developers.cloudflare.com/browser-run/features/human-in-the-loop>
+- Device Bound Session Credentials: <https://blog.google/security/protecting-cookies-with-device-bound-session-credentials/>
+- `systemd-creds`: <https://www.freedesktop.org/software/systemd/man/systemd-creds.html>
+- DigitalOcean, invoice PDF: <https://docs.digitalocean.com/reference/pydo/reference/invoices/get_pdf_by_uuid/>
+- AWS, `GetInvoicePDF`: <https://docs.aws.amazon.com/aws-cost-management/latest/APIReference/API_invoicing_GetInvoicePDF.html>
+- Google Cloud, getting an invoice: <https://docs.cloud.google.com/billing/docs/how-to/get-invoice>
+- OpenAI, API billing and invoices: <https://help.openai.com/en/articles/6640792-api-billing-and-invoice-timing>
+- Anthropic, Console sign-in: <https://support.claude.com/en/articles/13371040-log-in-to-your-console-account>

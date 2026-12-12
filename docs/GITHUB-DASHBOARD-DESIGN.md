@@ -35,7 +35,7 @@ Taken by the owner on 2026-11-18:
 |---|---|
 | G7 | **G2 is met by the typed reference (§4)**, not by a pane outside the HUD. `LIVE-DASHBOARD-DESIGN.md` §2.2 points here for the one exception. |
 | G8 | **Quick summaries come from a quarantined pass in the collector (§5).** |
-| G9 | **`gh` holds the GitHub login (§8)** until the credential vault is designed. The vault's research waits until the autonomous-work shape (follow-ups, unattended ask-and-resume) is built, so that its use cases are known. |
+| G9 | **`gh` holds the GitHub login (§8)** until the credential vault is designed. (Designed on 2026-12-12 in `VAULT-DESIGN.md`, not built; §8 here says when the login moves.) The vault's research waits until the autonomous-work shape (follow-ups, unattended ask-and-resume) is built, so that its use cases are known. |
 
 Taken by the owner on 2026-11-19:
 
@@ -546,6 +546,9 @@ Decisions taken in the build, open to the owner:
 - **Mecha holding the token.** `gh` keeps its own login; the collector
   shells out to it and never reads the token. When the vault exists the
   collector becomes its first client, and that is a change to one function.
+  The vault is designed in [`VAULT-DESIGN.md`](VAULT-DESIGN.md) and not
+  built; its §10 says when this move happens, which is after its own first
+  step has held, not when the design merged.
 - **Notices** — "red for three days" as a proactive message. It waits for
   the measure of whether the owner acts on proactive messages, so that the
   first notice sent is one that can be counted.
