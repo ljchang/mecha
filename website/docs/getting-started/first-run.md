@@ -164,8 +164,8 @@ tailscale serve --bg 63242                     # what makes it reachable
 
 Then open home, chat, review queues and settings, plus mail, the graph and
 tasks once their features are on — a page whose feature is off is not shown.
-They share the CLI stores and the same approval rules. A session there starts **read-only**: reads run, and
-anything that would send stages in the outbox instead.
+They share the CLI stores and the same approval rules. A chat you start there begins in **ask**: reads run, anything
+else shows you a card first, and anything that would send stages in the outbox instead.
 
 It is also the only door [voice](/docs/features/interfaces/voice) opens through.
 

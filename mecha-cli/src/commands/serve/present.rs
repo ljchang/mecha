@@ -34,6 +34,8 @@ use mecha_core::tool::{Approver, Decision, ModeApprover, Tool, ToolCtx};
 
 use super::chat::WireEvent;
 
+/// How long a spoken turn's grant card waits. A typed turn's card has no
+/// limit (`WebApprover::timeout`).
 pub const APPROVAL_TIMEOUT: Duration = Duration::from_secs(120);
 pub const ASK_TIMEOUT: Duration = Duration::from_secs(600);
 
@@ -133,7 +135,13 @@ pub struct WebApprover {
     pub mode: Arc<StdMutex<PermissionMode>>,
     pub questions: Questions,
     pub events: tokio::sync::broadcast::Sender<WireEvent>,
-    pub timeout: Duration,
+    /// How long a card waits for its answer. `None` waits for the owner:
+    /// the card stands until it is answered or the run is stopped, which
+    /// drains it (the owner, 2026-12-12; a two-minute card expired 14
+    /// times in one chat while its owner was reading what it asked). A
+    /// spoken turn keeps a bound, since nobody on a call is looking at
+    /// the page.
+    pub timeout: Option<Duration>,
 }
 
 #[async_trait]
@@ -291,12 +299,17 @@ impl WebApprover {
             draft,
             question,
             options: Vec::new(),
-            timeout_secs: self.timeout.as_secs(),
+            // 0 is "no limit" on the wire.
+            timeout_secs: self.timeout.map_or(0, |t| t.as_secs()),
         };
         self.questions.remember(qid, card.clone());
         let _ = self.events.send(card);
 
-        let decision = match tokio::time::timeout(self.timeout, rx).await {
+        let answered = match self.timeout {
+            Some(limit) => tokio::time::timeout(limit, rx).await,
+            None => Ok(rx.await),
+        };
+        let decision = match answered {
             Ok(Ok(Answer::Approve)) => Decision::Allow,
             Ok(Ok(Answer::Deny(reason))) => Decision::Deny(if reason.trim().is_empty() {
                 "denied from the web surface".into()
@@ -312,7 +325,7 @@ impl WebApprover {
                 "nobody answered the approval request for {} within {}s — nothing is \
                  watching this run",
                 tool.name(),
-                self.timeout.as_secs()
+                self.timeout.map_or(0, |t| t.as_secs())
             )),
         };
         self.questions.close(qid);
@@ -553,6 +566,13 @@ mod tests {
     }
 
     fn approver(mode: PermissionMode, timeout: Duration) -> (WebApprover, Questions) {
+        approver_waiting(mode, Some(timeout))
+    }
+
+    fn approver_waiting(
+        mode: PermissionMode,
+        timeout: Option<Duration>,
+    ) -> (WebApprover, Questions) {
         let questions = Questions::default();
         let (events, _) = tokio::sync::broadcast::channel(16);
         (
@@ -852,6 +872,36 @@ mod tests {
             Decision::Blocked(reason) => assert!(reason.contains("nobody answered")),
             other => panic!("timeout must be Blocked, got {other:?}"),
         }
+    }
+
+    /// A typed turn's card has no limit: it is still waiting well past
+    /// what expired the bounded one above, says so on the wire (0), and
+    /// the answer it gets then is the owner's. Stopping the run is what
+    /// ends one nobody answers (`a_drained_question_resolves_as_blocked…`).
+    #[tokio::test]
+    async fn a_card_with_no_limit_waits_for_its_answer() {
+        let (approver, questions) = approver_waiting(PermissionMode::Ask, None);
+        let mut rx = approver.events.subscribe();
+        let asking = tokio::spawn(async move {
+            approver
+                .approve(&FakeTool { read_only: false }, &serde_json::json!({}))
+                .await
+        });
+        let qid = loop {
+            if let WireEvent::Question {
+                qid, timeout_secs, ..
+            } = rx.recv().await.unwrap()
+            {
+                assert_eq!(timeout_secs, 0, "no limit is said as none");
+                break qid;
+            }
+        };
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!asking.is_finished(), "the card gave up on its own");
+        assert_eq!(questions.cards().len(), 1);
+        questions.answer(qid, Answer::Approve);
+        assert!(matches!(asking.await.unwrap(), Decision::Allow));
+        assert!(questions.cards().is_empty());
     }
 
     #[tokio::test]

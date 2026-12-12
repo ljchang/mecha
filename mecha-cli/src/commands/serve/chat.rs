@@ -231,21 +231,24 @@ pub(super) struct WebSession {
     /// reads were recorded, or a sign that the board's link was pointed
     /// somewhere it should not be. In memory only; a restart forgets it.
     left_behind: Option<String>,
-    /// Permission posture for this session's runs. Read-only is the default
-    /// (the trigger posture: reads run, sends stage); `ask` turns tool calls
-    /// into live approval cards. `allow` is deliberately not offered from
-    /// the page yet. Shared with the running approver, so a change lands on
-    /// the run's next call (the Slack mode-cell pattern).
+    /// Permission posture for this session's runs. Read-only is the trigger
+    /// posture (reads run, sends stage); `ask` turns tool calls into live
+    /// approval cards; `allow` runs them. A chat the owner starts is given
+    /// the setting they chose for new chats ([`started_mode`]), and one
+    /// picked back up the setting it was left at ([`recorded_mode`]); the
+    /// chip is the only thing that changes it after that ([`set_mode`]).
+    /// Shared with the running approver, so a change lands on the run's
+    /// next call (the Slack mode-cell pattern).
     mode: Arc<StdMutex<PermissionMode>>,
     /// **Auto**, for this conversation's follow-up proposals
     /// (`ASSISTANT-FOLLOW-THROUGH-DESIGN.md` F7): while on, a proposal a run
     /// here makes is accepted when the run ends, if its recorded taint is
     /// clean (`review_policy::auto_accepts`); drafts are not covered. Off by
     /// default, and written by one thing only — the owner's button, through
-    /// [`set_auto`] — never by a tool or by anything a turn says. Kept as
-    /// `mode` is kept: in memory with the conversation, so a resume or a
-    /// restart starts it off again, as it starts `mode` at read-only. Shared
-    /// with the running turn, which reads it when it ends.
+    /// [`set_auto`] — never by a tool or by anything a turn says. Unlike
+    /// `mode` it is kept only in memory with the conversation, so a resume
+    /// or a restart starts it off again. Shared with the running turn,
+    /// which reads it when it ends.
     auto: Arc<std::sync::atomic::AtomicBool>,
     /// Outstanding approval/ask cards for this session.
     questions: super::present::Questions,
@@ -801,7 +804,11 @@ impl ChatState {
                 live: None,
                 events,
                 last_usage: Arc::new(StdMutex::new(None)),
-                mode: Arc::new(StdMutex::new(PermissionMode::ReadOnly)),
+                // The owner's choice for a chat they start, held in memory
+                // only: an incognito chat keeps nothing, its setting too.
+                mode: Arc::new(StdMutex::new(
+                    start_mode(&self.sessions_dir).unwrap_or(PermissionMode::ReadOnly),
+                )),
                 auto: Arc::default(),
                 questions,
                 titled_at: 0,
@@ -1645,13 +1652,62 @@ pub(super) fn parse_mode(raw: &str) -> Option<PermissionMode> {
 /// restart put every chat back to read-only with nothing said: on
 /// 2026-12-11 seven restarts in a day each stopped the owner's working chat
 /// mid-task. Missing, unreadable or not a mode this build knows is
-/// read-only, the setting a chat starts with.
+/// read-only: a chat the owner starts is given its setting in this file
+/// when it is made ([`started_mode`]), so absence is a chat nobody set.
 fn recorded_mode(sessions: &std::path::Path, id: &str) -> PermissionMode {
     mecha_core::archive::mode_file(sessions, id)
         .ok()
         .and_then(|at| std::fs::read_to_string(at).ok())
         .and_then(|raw| parse_mode(raw.trim()))
         .unwrap_or(PermissionMode::ReadOnly)
+}
+
+/// Where the owner's choice of a new chat's setting is kept: one word,
+/// beside each chat's own.
+const START_MODE_FILE: &str = "new-chat.mode";
+
+/// The setting a chat the owner starts is given: their choice on the
+/// Settings page, and `ask` when they never made one (the owner,
+/// 2026-12-12: a chat that started read-only could do nothing until its
+/// chip was found and tapped, every time). It is a file in the mecha home
+/// and not a config key, so no cloned repo brings one in, and its only
+/// writer is the Settings route. `Err` is a file that cannot be read or
+/// holds a word this build does not know, in words for that page; a new
+/// chat then starts read-only ([`started_mode`]), never at a guess.
+pub(super) fn start_mode(sessions: &std::path::Path) -> Result<PermissionMode, String> {
+    match std::fs::read_to_string(sessions.join(START_MODE_FILE)) {
+        Ok(raw) => parse_mode(raw.trim()).ok_or_else(|| {
+            format!(
+                "{START_MODE_FILE} holds {:?}, which is not a setting",
+                raw.trim()
+            )
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(PermissionMode::Ask),
+        Err(e) => Err(format!("{START_MODE_FILE}: {e}")),
+    }
+}
+
+/// Keep the owner's choice of a new chat's setting. Every setting is a
+/// word here, read-only included: this file's absence means `ask`.
+fn set_start_mode(sessions: &std::path::Path, mode: PermissionMode) -> std::io::Result<()> {
+    std::fs::create_dir_all(sessions)?;
+    write_mode_word(&sessions.join(START_MODE_FILE), mode)
+}
+
+/// The setting of a chat that has just been started, kept as the owner's
+/// own tap would be so a restart does not narrow it. Read-only when the
+/// choice cannot be read, and when it cannot be kept for this chat: a
+/// chat running wider than its file says would come back narrower with
+/// nothing said.
+fn started_mode(sessions: &std::path::Path, id: &str) -> PermissionMode {
+    let mode = start_mode(sessions).unwrap_or(PermissionMode::ReadOnly);
+    match record_mode(sessions, id, mode) {
+        Ok(()) => mode,
+        Err(e) => {
+            tracing::warn!(error = %e, "a new chat's setting could not be kept; it starts read-only");
+            PermissionMode::ReadOnly
+        }
+    }
 }
 
 /// The directory a recorded chat's transcript is in, which is where
@@ -1671,6 +1727,11 @@ fn record_mode(sessions: &std::path::Path, id: &str, mode: PermissionMode) -> st
             _ => Ok(()),
         };
     }
+    write_mode_word(&at, mode)
+}
+
+/// One setting's word, written beside `at` and renamed over it.
+fn write_mode_word(at: &std::path::Path, mode: PermissionMode) -> std::io::Result<()> {
     // Its own name per write: two changes at once must not rename each
     // other's bytes into place.
     let beside = at.with_extension(format!(
@@ -1692,7 +1753,7 @@ fn record_mode(sessions: &std::path::Path, id: &str, mode: PermissionMode) -> st
         use std::io::Write;
         open.open(&beside)?.write_all(mode_wire(mode).as_bytes())?;
     }
-    std::fs::rename(&beside, &at).inspect_err(|_| {
+    std::fs::rename(&beside, at).inspect_err(|_| {
         let _ = std::fs::remove_file(&beside);
     })
 }
@@ -3044,6 +3105,10 @@ fn ensure_session_as<'a>(
             }
             None => chat.session_workspace(key)?,
         };
+        // Started here, by the owner at the page, and not picked back up.
+        // A task's conversation is left as it was, read-only: the Settings
+        // choice is about the chats the owner starts.
+        let started = recorded.is_none() && init.task.is_none();
         let (session, mut conversation) = match recorded {
             Some((meta, path, convo)) => {
                 // The plan comes back with it (D15), from the transcript the
@@ -3153,8 +3218,14 @@ fn ensure_session_as<'a>(
         });
         let late = super::late::LateState::of_file(&session.path);
         // What the owner last set this chat to, not this process's guess
-        // (`recorded_mode`): read-only when they never widened it.
-        let kept_mode = recorded_mode(sessions_of(&session), &session.meta.id);
+        // (`recorded_mode`): read-only when they never widened it. A chat
+        // started just now has no last setting, and takes the one the
+        // owner chose for new chats.
+        let kept_mode = if started {
+            started_mode(sessions_of(&session), &session.meta.id)
+        } else {
+            recorded_mode(sessions_of(&session), &session.meta.id)
+        };
         sessions.insert(
             key.to_string(),
             ChatSlot::Ordinary(Box::new(WebSession {
@@ -4797,7 +4868,9 @@ fn begin_turn(
         mode: Arc::clone(&ws.mode),
         questions: ws.questions.clone(),
         events: ws.events.clone(),
-        timeout: super::present::APPROVAL_TIMEOUT,
+        // A typed turn's card waits for its owner; a spoken turn's is
+        // bounded, since nobody on a call is looking at the page.
+        timeout: opts.approve_all.then_some(super::present::APPROVAL_TIMEOUT),
     };
     cx.approver = if opts.unattended {
         // Narrowed from the chat's own mode, never widened: `Ask` honours an
@@ -6347,6 +6420,51 @@ pub async fn answer(
 #[derive(serde::Deserialize)]
 pub struct ModeBody {
     pub mode: String,
+}
+
+/// GET /api/settings/chats — the setting a chat the owner starts is given.
+/// Unknown is said as unknown: a choice that cannot be read is no mode at
+/// all here, with why, and new chats start read-only until it is set again.
+pub async fn start_mode_settings(State(state): Chat) -> axum::response::Response {
+    let chat = match chat_state(&state) {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+    let read = start_mode(&chat.sessions_dir);
+    Json(serde_json::json!({
+        "new_chat_mode": read.as_ref().ok().map(|m| mode_wire(*m)),
+        "error": read.as_ref().err(),
+        "default": mode_wire(PermissionMode::Ask),
+    }))
+    .into_response()
+}
+
+/// POST /api/settings/chats — the owner's choice, and this file's one
+/// writer. No chat that exists changes: each keeps its own setting.
+pub async fn set_start_mode_settings(
+    State(state): Chat,
+    Json(body): Json<ModeBody>,
+) -> axum::response::Response {
+    let chat = match chat_state(&state) {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+    let Some(mode) = parse_mode(&body.mode) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            format!("unknown mode {:?}\n", body.mode),
+        )
+            .into_response();
+    };
+    match set_start_mode(&chat.sessions_dir, mode) {
+        Ok(()) => Json(serde_json::json!({ "ok": true, "new_chat_mode": mode_wire(mode) }))
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("the setting could not be kept, so it is unchanged: {e}\n"),
+        )
+            .into_response(),
+    }
 }
 
 /// POST /api/chat/{key}/mode — read_only | ask | allow, an explicit control
@@ -11150,6 +11268,68 @@ mod wake_tests {
         record_mode(&dir, &session, PermissionMode::ReadOnly).unwrap();
         assert!(!at.exists());
         record_mode(&dir, &session, PermissionMode::ReadOnly).unwrap();
+    }
+
+    /// A chat the owner starts takes the setting they chose for new chats,
+    /// `ask` when they never chose, and keeps it as their own tap would be
+    /// kept. A choice that cannot be read starts a chat read-only, never at
+    /// a guess, and a task's conversation is not one of these: it starts
+    /// read-only whatever the choice.
+    #[tokio::test]
+    async fn a_chat_the_owner_starts_takes_the_setting_for_new_chats() {
+        let _home = crate::testenv::HomeGuard::new("start-mode");
+        let (chat, _) = waking_chat_with(true, true, None);
+        let dir = chat.sessions_dir().to_path_buf();
+        async fn opened(
+            chat: &Arc<ChatState>,
+            key: &str,
+            task: Option<&str>,
+        ) -> (String, PermissionMode) {
+            let session = match task {
+                Some(task) => test_open_task_session(chat, key, task).await,
+                None => test_open_session(chat, key).await,
+            };
+            let sessions = chat.sessions.lock().await;
+            let ws = sessions.get(key).and_then(ChatSlot::ordinary).unwrap();
+            let mode = *ws.mode.lock().unwrap();
+            (session, mode)
+        }
+        let kept = |session: &str| {
+            std::fs::read_to_string(mecha_core::archive::mode_file(&dir, session).unwrap()).ok()
+        };
+
+        assert_eq!(start_mode(&dir), Ok(PermissionMode::Ask));
+        let (first, mode) = opened(&chat, "start-a", None).await;
+        assert_eq!(mode, PermissionMode::Ask);
+        assert_eq!(kept(&first).as_deref(), Some("ask"), "kept for a restart");
+        assert_eq!(recorded_mode(&dir, &first), PermissionMode::Ask);
+
+        set_start_mode(&dir, PermissionMode::Allow).unwrap();
+        let (second, mode) = opened(&chat, "start-b", None).await;
+        assert_eq!(mode, PermissionMode::Allow);
+        assert_eq!(kept(&second).as_deref(), Some("allow"));
+        // The choice is about chats not made yet.
+        assert_eq!(recorded_mode(&dir, &first), PermissionMode::Ask);
+
+        // A task's conversation is not the owner starting a chat.
+        let (task, mode) = opened(&chat, "t-1a2b3c4d", Some("task-1a2b3c4d")).await;
+        assert_eq!(mode, PermissionMode::ReadOnly);
+        assert_eq!(kept(&task), None);
+
+        set_start_mode(&dir, PermissionMode::ReadOnly).unwrap();
+        assert_eq!(start_mode(&dir), Ok(PermissionMode::ReadOnly));
+        let (third, mode) = opened(&chat, "start-c", None).await;
+        assert_eq!(mode, PermissionMode::ReadOnly);
+        assert_eq!(kept(&third), None, "read-only is still the file's absence");
+
+        std::fs::write(dir.join(START_MODE_FILE), "plan").unwrap();
+        assert!(start_mode(&dir).is_err());
+        let (_, mode) = opened(&chat, "start-d", None).await;
+        assert_eq!(
+            mode,
+            PermissionMode::ReadOnly,
+            "an unreadable choice is not `ask`"
+        );
     }
 
     /// A chat the owner left at `allow` and a restart brought back that

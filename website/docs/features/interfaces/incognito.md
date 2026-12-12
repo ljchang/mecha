@@ -87,8 +87,8 @@ someone remembers to block it.
 | `image_generate`, only where the image server's copies can be deleted (see below) | |
 | `http_fetch`, until the [interlock](/docs/features/security) arms | |
 
-Like any web chat, it starts **read-only**, and the permission chip works as
-usual.
+Like any web chat you start, it begins in `ask` (or the mode you chose under
+Settings → Chats), and the permission chip works as usual.
 
 Three of those rows come with conditions:
 

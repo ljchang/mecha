@@ -277,12 +277,21 @@ chat, and refuses to open at all rather than break that promise. See
 
 ### Permission modes, and answering from the phone
 
-A web session starts **read-only**: reads run, and anything that would send
-is staged in the [outbox](/docs/features/security/outbox) instead. Switching a
-session to `ask` turns every other tool call into an approval card on the
-page — with a real reason field, because a denial with a reason is a
+A chat has one of three modes. In **read-only**, reads run and anything
+that would send is staged in the [outbox](/docs/features/security/outbox)
+instead. In `ask`, every other tool call becomes an approval card on the
+page, with a real reason field, because a denial with a reason is a
 correction the [learner](/docs/features/learning) can use and a bare "no" is
 not. `allow` runs them without asking.
+
+**A chat you start begins in `ask`.** You can change where new chats begin
+under **Settings → Chats**: read-only, ask or allow. The choice is kept on
+the server, so it holds on every device, and that page is the only thing
+that writes it: nothing a model or a message says can. It applies to the
+next chat you start. A chat you already have keeps its own mode, a task's
+conversation still starts read-only, and a chat that wakes with nobody
+there is narrowed as before. If the choice cannot be read, a new chat
+starts read-only and the Settings page says so.
 
 The chip in the header is the control and the display, and it cycles in
 ascending order of what runs unasked. **Entering `allow` asks first; leaving
@@ -314,9 +323,14 @@ Read-only tools never generate a card in any mode — `web_search`, `fs_read`
 and `recall` declare themselves read-only and are allowed without asking,
 which is why turning on `ask` does not make a research run unusable.
 
-An unanswered card times out as *blocked by policy*, not as a user denial —
-machine refusals and human corrections are different facts and only one of
-them should teach the learner anything.
+**A card waits for you.** It does not expire: the run holds until you
+approve or deny it, on any device, or until you stop the run, which ends
+the card as *blocked by policy*, not as a user denial. Machine refusals and
+human corrections are different facts and only one of them should teach the
+learner anything. Cards used to lapse after two minutes, which ended a run
+whose owner was still reading what it asked. The one card that still has a
+limit is a folder request during a voice call (two minutes), since nobody
+on a call is looking at the page.
 
 ### Files
 

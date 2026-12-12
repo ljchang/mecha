@@ -915,6 +915,11 @@ fn api() -> gate::Owned {
             axum::routing::post(chat::set_mode),
         )
         .at(
+            "/api/settings/chats",
+            Owner::Core,
+            get(chat::start_mode_settings).post(chat::set_start_mode_settings),
+        )
+        .at(
             "/api/chat/{key}/auto",
             Owner::Of(Feature::Followups),
             axum::routing::post(chat::set_auto),
@@ -3101,6 +3106,8 @@ mod tests {
             ("POST", "/api/settings/charter"),
             ("GET", "/api/settings/images"),
             ("POST", "/api/settings/images"),
+            ("GET", "/api/settings/chats"),
+            ("POST", "/api/settings/chats"),
             // The owner's LoRA registry: names, descriptions and triggers.
             ("GET", "/api/loras/image"),
             ("POST", "/api/loras/image"),
@@ -8596,7 +8603,22 @@ mod boundary_tests {
                 StatusCode::NO_CONTENT
             );
         }
-        assert_eq!(std::fs::read_dir(chat.sessions_dir()).unwrap().count(), 1);
+        // One chat: its transcript, and beside it the setting it started
+        // with (`chat::started_mode`), which is `ask` when the owner never
+        // chose another.
+        let mut made: Vec<String> = std::fs::read_dir(chat.sessions_dir())
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .map(|p| {
+                let kind = p.extension().unwrap().to_string_lossy().into_owned();
+                if kind == "mode" {
+                    assert_eq!(std::fs::read_to_string(&p).unwrap(), "ask");
+                }
+                kind
+            })
+            .collect();
+        made.sort();
+        assert_eq!(made, ["jsonl", "mode"]);
         for suffix in ["", "/events", "/todo"] {
             let req = Request::builder()
                 .uri(format!("/api/chat/new{suffix}"))
@@ -8608,7 +8630,8 @@ mod boundary_tests {
                 StatusCode::OK
             );
         }
-        assert_eq!(std::fs::read_dir(chat.sessions_dir()).unwrap().count(), 1);
+        // The reads made nothing more: still the transcript and its setting.
+        assert_eq!(std::fs::read_dir(chat.sessions_dir()).unwrap().count(), 2);
     }
 
     /// Point the graph redactor at nothing for the guard's lifetime: a test
