@@ -998,6 +998,53 @@ pub struct TextAppraisal {
     /// which is later, so the window can only close later, never early.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_ended_at: Option<DateTime<Utc>>,
+    /// Set on the memory store's copy when its bearings on the charter
+    /// were made again under a changed line (`reappraisal.rs`). Never on
+    /// a row of the appraisal file, which keeps the record as first
+    /// written. One this build cannot read is absent, and the record is
+    /// then read again, which costs a call and invents nothing.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "de_reappraised"
+    )]
+    pub reappraised: Option<Reappraised>,
+}
+
+/// The mark a reappraisal leaves on the record it re-made.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reappraised {
+    /// When. No default: an object without it is no stamp.
+    pub at: DateTime<Utc>,
+    /// The model asked. Empty where none was: a record with no claim and
+    /// no assumption is stamped without a call.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub model: String,
+    /// The charter the record now stands read under: each line's id and a
+    /// digest of its words (`reappraisal::digest`). Never the words.
+    #[serde(default)]
+    pub under: std::collections::BTreeMap<String, String>,
+    /// How many changed lines were asked about this time.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub asked: usize,
+    /// Of those, the ones the record holds no bearing for afterwards.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unjudged: usize,
+    /// Support entries that named no claim of the record, dropped.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub support_unread: usize,
+    /// Answers about a goal that was not asked, or with no bearing this
+    /// build reads, dropped.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub strays: usize,
+    /// How many times the record has been read again.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub times: usize,
+}
+
+fn de_reappraised<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Reappraised>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(v).ok())
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -1232,6 +1279,7 @@ impl TextAppraisal {
             support_unread: draft.unreadable_support,
             clipped,
             session_ended_at: evidence.ended_at,
+            reappraised: None,
         })
     }
 }

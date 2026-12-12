@@ -20,6 +20,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   message was opened, so the tool counts as a sender for
   `block_sends_after_private`. A picture
   attached inside the message is read from the mailbox and shown too.
+- **A kept appraisal is read again when the charter changes.** When a
+  charter line is added or reworded, the nightly `mecha distill` asks a
+  local model how each stored appraisal bears on that line, from the
+  record's own claims and with no transcript, and keeps the answer as a
+  new revision of the record in the memory store. Only the changed lines
+  are asked, the answer is closed words, and the record's expectation and
+  its first writing in the appraisal file are left as they were. Builds
+  with `memory-prototype` only; up to 40 records a night, newest first.
 
 ### Changed
 
