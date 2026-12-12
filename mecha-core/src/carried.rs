@@ -323,13 +323,16 @@ pub fn without_files(args: &Value) -> Value {
     // message's files go, the owner cutting that set is a real edit to the
     // draft, and it holds no pin.
     let mut words = args.clone();
-    // An empty list goes too: taking the last file off leaves one by
+    // Every pin goes, whatever sits beside it: a list an owner's raw edit
+    // left mixed still must not carry a path or a hash into mined text. A
+    // list left empty goes too: taking the last file off leaves one by
     // `outbox edit --json` and none by `outbox attach --remove`.
-    let pins = args[ARG]
-        .as_array()
-        .is_some_and(|list| list.iter().all(is_pin));
-    if pins {
-        if let Some(map) = words.as_object_mut() {
+    let Some(map) = words.as_object_mut() else {
+        return words;
+    };
+    if let Some(list) = map.get_mut(ARG).and_then(Value::as_array_mut) {
+        list.retain(|entry| !is_pin(entry));
+        if list.is_empty() {
             map.remove(ARG);
         }
     }
@@ -629,6 +632,23 @@ mod tests {
         let mut found = pins_of_item(&item);
         found.sort();
         assert_eq!(found, ["aa".repeat(32), "bb".repeat(32), "cc".repeat(32)]);
+    }
+
+    /// The mined words hold no pin, alone or beside something else, and a
+    /// forward's list of the message's own files stays.
+    #[test]
+    fn the_words_of_a_draft_hold_no_pin() {
+        let pin = json!({"name": "f.pdf", "path": "/home/ines/f.pdf", "size": 1, "sha256": "ab".repeat(32)});
+        let only = json!({"body": "hi", "attachments": [pin]});
+        assert_eq!(without_files(&only), json!({"body": "hi"}));
+        let mixed = json!({"body": "hi", "attachments": [pin, "/tmp/stray.txt"]});
+        assert_eq!(
+            without_files(&mixed),
+            json!({"body": "hi", "attachments": ["/tmp/stray.txt"]})
+        );
+        let forward = json!({"attachments": [{"number": 1, "name": "a.pdf"}]});
+        assert_eq!(without_files(&forward), forward);
+        assert_eq!(without_files(&json!({"attachments": []})), json!({}));
     }
 
     #[test]

@@ -550,10 +550,7 @@ pub fn prepare_draft_in(
     let owner = match mecha_core::pointwise::draft_kind(item) {
         Some(mecha_core::pointwise::PointKind::RejectedDraft) => OwnerAct::Rejected,
         Some(mecha_core::pointwise::PointKind::EditedDraft) => {
-            // The words only, on both sides (`staged` below): a pin is
-            // something no arm's call can produce, so with it in the gold
-            // an arm could fail and never pass.
-            OwnerAct::Released(draft_sides(item).1)
+            OwnerAct::Released(item.args.clone())
         }
         _ => {
             return Ok(Err(
@@ -574,7 +571,7 @@ pub fn prepare_draft_in(
         messages,
         call_id,
         &item.tool,
-        draft_sides(item).0,
+        item.args_before.clone(),
         owner,
         serde_json::Value::Null,
     ) else {
@@ -1327,40 +1324,6 @@ mod repeat_provider_tests {
             mecha_core::provider::build(&p).is_ok(),
             "builds with no model named"
         );
-    }
-}
-
-/// A draft point's two sides as an arm is compared to them: what was
-/// staged and what the owner released, each without its files. A pin is
-/// something no arm's call can produce, so with one in the released side
-/// an arm that repeats the owner's wording could never pass while one that
-/// repeats the staged wording still failed (review of #1000).
-fn draft_sides(item: &mecha_core::outbox::OutboxItem) -> (serde_json::Value, serde_json::Value) {
-    (
-        mecha_core::carried::without_files(&item.args_before),
-        mecha_core::carried::without_files(&item.args),
-    )
-}
-
-#[cfg(test)]
-mod draft_side_tests {
-    /// Reworded and given a file: the gold is the rewording alone.
-    #[test]
-    fn a_draft_points_sides_are_its_words() {
-        use serde_json::json;
-        let item: mecha_core::outbox::OutboxItem = serde_json::from_value(json!({
-            "id": "d", "status": "sent", "tool": "mail_send", "summary": "s",
-            "created_at": "2026-09-25T00:00:00Z",
-            "args_before": {"to": "dirk@example.invalid", "body": "A"},
-            "args": {"to": "dirk@example.invalid", "body": "B", "attachments": [{
-                "name": "t.pdf", "path": "/home/dirk/t.pdf", "size": 4,
-                "sha256": "ab".repeat(32),
-            }]},
-        }))
-        .unwrap();
-        let (staged, released) = super::draft_sides(&item);
-        assert_eq!(staged, json!({"to": "dirk@example.invalid", "body": "A"}));
-        assert_eq!(released, json!({"to": "dirk@example.invalid", "body": "B"}));
     }
 }
 

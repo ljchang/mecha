@@ -391,12 +391,15 @@ pub fn draft_kind(item: &OutboxItem) -> Option<PointKind> {
         // shell that edits and releases its own draft does not get to set
         // the gold a candidate is judged against.
         "sent" if item.owners_edit() => {
-            // The words only: a draft whose one change is a file the owner
-            // attached has a gold no arm can reach (the pins), and an arm
-            // that repeats the accepted wording would be graded a failure.
-            let form = |v: &Value| {
-                crate::counterfactual::draft_form(&Value::Null, &crate::carried::without_files(v))
-            };
+            // A draft whose files the owner changed is no point at all.
+            // The gold would hold pins, which no arm's call can produce;
+            // and with the pins left out of the gold, the one arm that
+            // could match is the one that sends the words without the
+            // file, graded as the owner's outcome (review of #1000).
+            if crate::carried::pins_of(&item.args) != crate::carried::pins_of(&item.args_before) {
+                return None;
+            }
+            let form = |v: &Value| crate::counterfactual::draft_form(&Value::Null, v);
             (form(&item.args) != form(&item.args_before)).then_some(PointKind::EditedDraft)
         }
         _ => None,
@@ -852,7 +855,11 @@ mod tests {
         }]);
         filed.edited_by = Some(crate::closure::Actor::Owner);
         assert!(filed.owners_edit(), "or the case below proves nothing");
-        for item in [&publish, &card, &cosmetic, &filed] {
+        // Reworded and given a file: still no point.
+        let mut both = draft("sent", true);
+        both.args["attachments"] = filed.args["attachments"].clone();
+        assert!(both.owners_edit());
+        for item in [&publish, &card, &cosmetic, &filed, &both] {
             assert_eq!(draft_kind(item), None, "{}", item.id);
         }
         let mut anchorless = draft("rejected", false);
