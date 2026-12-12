@@ -1,6 +1,6 @@
 // The mail reader's files: what is drawn under a message and what opens.
 import assert from 'node:assert/strict';
-import { messageFiles, threadFiles, shownPicture, pictureTurn, MAX_SHOWN, MAX_LOADING } from '../src/lib/mail-files.js';
+import { messageFiles, threadFiles, shownPicture, pictureTurn, MAX_SHOWN, MAX_LOADING, MAIL_FILES_ENDPOINTS } from '../src/lib/mail-files.js';
 import { parseThread } from '../src/lib/mail-thread.js';
 
 let passed = 0;
@@ -188,6 +188,28 @@ await test('a thread is listed once, and a failed listing is asked again', async
   // The server's own sentence when it gave one: what is wrong and the fix.
   const said = 'The mail program `mecha-mail` is not installed beside `mecha`; install it with `cargo install --path mecha-mail`.';
   await assert.rejects(threadFiles(async () => ({ ok: false, status: 503, text: async () => `${said}\n` }), 'a', 't3'), (e) => e.message === said);
+});
+
+await test('an attached email is never a picture, whatever type the mailbox lists', async () => {
+  // The route sends an attached email as message/rfc822, inert.
+  const listing = { messages: [{ id: 'm', pictures: [], attachments: [
+    { number: 1, name: 'Fwd: order.eml', mime_type: 'image/png', size: 9, kind: 'message' },
+    { number: 2, name: 'chart.png', mime_type: 'image/png', size: 9, kind: 'file' },
+  ] }] };
+  const got = messageFiles(listing, 'm', 'a', 't');
+  assert.deepEqual(got.pictures.map((p) => p.name), ['chart.png']);
+  assert.equal(got.files[0].view, null);
+  assert.ok(got.files[0].url, 'still a download');
+  assert.equal(got.files[1].view, 'image');
+});
+
+await test('every URL built here is a path the demo check is told about', async () => {
+  const seen = [];
+  await threadFiles(async (url) => { seen.push(url); return { ok: true, json: async () => ({ messages: [] }) }; }, 'acct-x', 'thread-x');
+  const got = messageFiles({ messages: [{ id: 'm', pictures: [{ picture: 0, name: 'p.png', mime_type: 'image/png' }], attachments: [{ number: 1, name: 'f.pdf', mime_type: 'application/pdf', size: 1, kind: 'file' }] }] }, 'm', 'a', 't');
+  seen.push(got.pictures[0].url, got.files[0].url);
+  for (const url of seen) assert.ok(MAIL_FILES_ENDPOINTS.includes(url.split('?')[0]), url);
+  assert.equal(seen.length, 3);
 });
 
 console.log(`mail-files: ${passed} passed`);

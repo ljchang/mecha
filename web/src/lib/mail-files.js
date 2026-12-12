@@ -15,6 +15,17 @@
 
 import { viewKind } from './file-view.js';
 
+/**
+ * The paths this module reaches, for the docs' `check-demo.mjs`: its literal
+ * scan cannot see a path built here and fetched through an injected
+ * `fetcher`, an `<img src>` or the viewer's own `fetch(url)`, so the guard
+ * imports this list, as it does `mail-rules.js`'s (review of #1018).
+ * `web/test/mail-files.mjs` checks every URL built here is on it.
+ */
+const FILES_PATH = '/api/mail/files';
+const FILE_PATH = '/api/mail/file';
+export const MAIL_FILES_ENDPOINTS = [FILES_PATH, FILE_PATH];
+
 const cache = new Map();
 const MAX_KEPT = 40;
 
@@ -25,7 +36,7 @@ const MAX_KEPT = 40;
 export function threadFiles(fetcher, account, thread) {
   const key = `${account}\n${thread}`;
   if (!cache.has(key)) {
-    const asked = fetcher(`/api/mail/files?${new URLSearchParams({ thread, account })}`)
+    const asked = fetcher(`${FILES_PATH}?${new URLSearchParams({ thread, account })}`)
       .then(async (res) => {
         if (res.ok) return res.json();
         // The server's own sentence when it gave a short one: a mail
@@ -58,7 +69,7 @@ export function shownPicture(mimeType) {
 /** The most pictures shown under one message; the rest are counted. */
 export const MAX_SHOWN = 12;
 
-const fileUrl = (account, thread, which) => `/api/mail/file?${new URLSearchParams({ thread, account, ...which })}`;
+const fileUrl = (account, thread, which) => `${FILE_PATH}?${new URLSearchParams({ thread, account, ...which })}`;
 
 /**
  * One message's files as the reader shows them: `pictures` (drawn under
@@ -88,7 +99,9 @@ export function messageFiles(listing, id, account, thread) {
     const name = String(a.name || 'file');
     const fetchable = a.kind === 'file' || a.kind === 'message';
     const url = fetchable ? fileUrl(account, thread, { number: a.number }) : null;
-    const picture = fetchable && shownPicture(a.mime_type);
+    // An attached email is sent as `message/rfc822` whatever type the
+    // mailbox listed for it, so it is never a picture (review of #1018).
+    const picture = a.kind === 'file' && shownPicture(a.mime_type);
     // A file is a picture by the mailbox's type alone, as the server
     // decides it. One whose name says picture and whose type does not
     // arrives as inert bytes, so it is a download and opens no viewer.
