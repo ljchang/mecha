@@ -200,7 +200,7 @@ the key to the chip, and nothing else changes.
 
 **Secrets enter from an owner surface, never through a conversation.** A
 chat turn is written to the transcript, read by a model and indexed for
-recall. So the first surface is `mecha vault add`, which reads the value
+recall. So the first surface is `mecha-vault add`, which reads the value
 from the terminal with echo off. A web form is step 2's, and it is held to
 a test: a canary value typed into it appears in no log, transcript, or
 recall index.
@@ -212,9 +212,15 @@ vault's user and no grant can reach them. In the same-user fallback they
 sit inside the mecha home, which no grant may overlap already
 (`grant::protected`), and need no entry of their own.
 
-**A crate with no `mecha-core` dependency**, as `mecha-slack` is and for
-the same reason: it is checkable in `Cargo.toml` that the process running
-the agent loop never links the code that decrypts.
+**No edge between the vault's crate and the agent's, in either
+direction**, checkable in `Cargo.toml`: `mecha-core` and `mecha-cli` do not
+depend on the vault crate, and it does not depend on `mecha-core`. The
+first half is the one that keeps the decrypt code out of the agent's
+address space; `mecha-slack` has only the second, and `mecha-cli` links it.
+So the owner's command is the vault's own binary, `mecha-vault`, and any
+`mecha` command that touches the vault speaks to its socket and links
+nothing. The protection itself is the separate process and user; this rule
+is what stops a convenient import from eroding it.
 
 ## 4. The vendor service and its browser
 
@@ -298,10 +304,12 @@ recipe's hosts, to a `GET`, to a PDF under the size cap. What a wrong or
 hostile recipe *can* do is click the wrong thing on the vendor's own site,
 which is §4's request rule and the next rule's job.
 
-**A recipe runs only at the hash the owner approved.** A model may draft a
-recipe or a repair into a drafts folder; installing it is the owner's act,
-and the service refuses a recipe whose files do not match the approved
-hash. This is `MAIL-RULES-DESIGN.md`'s approval bound to a hash, and the
+**A recipe runs only at the hash that was approved.** A model may draft a
+recipe or a repair into a drafts folder; installing it is meant to be the
+owner's act, and the service refuses a recipe whose files do not match the
+approved hash. What the hash proves is that the recipe has not changed
+since approval. It does not prove who approved it: §8 says who can, and
+§11 (O5) asks whether that should be narrower. This is `MAIL-RULES-DESIGN.md`'s approval bound to a hash, and the
 HUD's "a conversation drafts, the owner installs". The review shows the
 hosts, the steps and every non-`GET` request the recipe names as lists,
 since the reviewable object is the thing itself.
@@ -331,8 +339,9 @@ The `sign_in` step walks a ladder and stops at the first rung that works.
      aligned with that `From`**, read from the topmost
      `Authentication-Results` and only when that header is the account's
      own provider's. Absent or unreadable is a failure. This is
-     `MAIL-RULES-DESIGN.md`'s condition for an unattended act, and `From`
-     alone is a header anyone writes;
+     `MAIL-RULES-DESIGN.md` §5.2's condition for an unattended act, and
+     that section, not this one, holds each provider's shape, Outlook's
+     exception among them. `From` alone is a header anyone writes;
    - a link is on the recipe's stated host **and under its stated path**,
      since a vendor's own host can serve a redirect or a stranger's
      upload; a code matches the recipe's pattern;
@@ -367,7 +376,8 @@ holds the run's jail. And a tool whose file mecha saves is never a job
 whatever it asks (`mcp.rs`), so the alternative would be a second way to
 save a file. The cost is a turn that is quiet for up to a minute or two
 per vendor, under a time cap, with several vendors fetched one after
-another. If that wait hurts in use, the answer is a start call and a
+another, and that holds its seat on the model server for the whole of it
+(`permit.rs`). If that wait hurts in use, the answer is a start call and a
 collect call, designed then.
 
 | Leg | Declared | Why |
@@ -387,8 +397,13 @@ through it is which vendor and which month, to that vendor.
 in the schema.** An enum would put the names of everyone the owner pays
 into every conversation's cached prefix, readable before anything is armed,
 and would change the prefix each time a vendor is added. A second tool,
-`invoice_vendors`, lists them and arms `private_data`. An unknown name is a
-refusal that names the tool.
+`invoice_vendors`, lists them. **Listing arms both legs**, though the list
+is the owner's own: every result of an MCP server is `external`
+(`McpClient::output_of`), and a feature's server is written
+`untrusted_input` with no way to opt out (`feature::write_mcp_entries`).
+A run that learned the name from the owner's skill need not call it, which
+is the designed path for work that repeats. An unknown name is a refusal
+that names the tool and lists nothing.
 
 It is a new optional feature, so its build starts at `ARCHITECTURE.md`
 §Features → *Adding a feature*.
@@ -408,22 +423,23 @@ Stated so nobody mistakes it for closed.
   can be too wide. And a console that writes over a websocket is outside
   request interception altogether: step 2 checks each vendor for one, and
   a vendor that needs it has no recipe until that is designed.
-- **One fetch arms both legs, on a default install.** The tool is
-  `private_data` and its result is `external`, so after the first
-  successful `invoice_fetch` the interlock refuses every unrouted
-  `Egress::Chosen` tool for the rest of that conversation: `http_fetch`, a
-  send that `[outbox] tools` does not name. A routed send still stages,
-  since a routed call skips the interlock. The reconciliation that asked
-  for this has read mail before its first fetch and is armed already, so
-  nothing changes for it; a chat that only wanted an invoice and then a
-  fetch of something else will meet the refusal.
-- **With the leak guard on, the pair cannot be used at all.** `Blind` keeps
-  a sender inside `block_sends_after_private` (`effect::fetches_fixed`),
-  and `invoice_vendors`, the only way to learn a vendor's name, arms
-  `private_data`. So the first `invoice_fetch` is refused. A driven run
-  forces the guard on and opens `private` (`driven::force`), so it cannot
-  call it either. The guard is off by default, and refusing this is what it
-  is for.
+- **Either tool arms both legs, on a default install.** `invoice_fetch`
+  is `private_data` and its result is `external`; `invoice_vendors` arms
+  the same two by being an MCP server's tool (§7). So after one call to
+  either, asking which vendors exist included, the interlock refuses every
+  unrouted `Egress::Chosen` tool for the rest of that conversation:
+  `http_fetch`, a send that `[outbox] tools` does not name. A routed send
+  still stages, since a routed call skips the interlock. The
+  reconciliation that asked for this has read mail before its first fetch
+  and is armed already, so nothing changes for it; a chat that only asked
+  what could be fetched has paid the same price.
+- **With the leak guard on, almost nothing is left.** `Blind` keeps a
+  sender inside `block_sends_after_private` (`effect::fetches_fixed`). A
+  conversation holding nothing private gets one `invoice_fetch`, by a name
+  it already knew; the second is refused, and so is the first after
+  `invoice_vendors` or a mail read. A driven run forces the guard on and
+  opens `private` (`driven::force`), so it cannot call it at all. The
+  guard is off by default, and refusing this is what it is for.
 - **An owner's process can use a stored token for what its entry lists.**
   §3 bounds this by method and path and cannot remove it. Under V7 that
   becomes true of every key: a provider's entry lists the request that
@@ -440,11 +456,18 @@ Stated so nobody mistakes it for closed.
 - **A browser exploit from a vendor's own page.** Chrome's sandbox stays
   on, the profile holds one vendor, and the proxy bounds where a
   compromised page can send, to that vendor.
-- **Installing is not protected the way reading is.** Under the proposed
-  layout no process of the owner's can read a secret or a profile, but any
-  of them can *ask* the service to add an entry or install a recipe, as any
-  of them can write a skill today. The jail and the sandbox keep tools out,
-  and the hash approval is the review.
+- **Installing is not protected the way reading is, and the jail and the
+  sandbox are the whole control.** Nothing tells two of the owner's
+  processes apart at a socket (§3). So an unconfined process of the
+  owner's can add an entry, install a recipe and register its hash, and
+  the hash check then passes: no owner surface ever showed §5's lists.
+  This is more than writing a skill buys. A skill steers a run whose acts
+  still meet the interlock, the policy and the approver; a recipe runs
+  inside a signed-in billing session and may name a `POST`, which is this
+  section's first bullet with no person in the path. A tool confined by
+  the sandbox or the jail cannot reach the socket or the files; an
+  unconfined `shell` can, as it can reach everything else of the owner's.
+  O5 is the stronger answer, at a price.
 - **Typed rows are still someone else's text.** A pattern-matched
   identifier is narrow but not nothing, which is why the result is
   `external`.
@@ -454,9 +477,9 @@ Stated so nobody mistakes it for closed.
 | Step | What | Gate |
 |---|---|---|
 | 0 | From the last cycle's list, count the missing receipts each route would have covered. Kept in the chat's folder, not here. | The count exists before step 1's vendor is chosen. |
-| 1 | The vault at rest, `mecha vault add`, the API route, `invoice_fetch` for one API vendor. | A real invoice lands in a chat folder and matches its charge to the cent. A canary token appears in no transcript, log, or session record. The vault's files cannot be read as the owner. |
+| 1 | The vault at rest, `mecha-vault add`, the API route, `invoice_fetch` for one API vendor. | A real invoice lands in a chat folder and matches its charge to the cent. A canary token appears in no transcript, log, or session record. The vault's files cannot be read as the owner. |
 | 2 | The browser service, recipes, vault fill, live view, for the password vendors. | From an empty profile, sign-in and fetch succeed unattended on three separate days. A canary password appears in no transcript, log, screenshot, or recall index. A request to a host off the recipe's list is refused, by name, by number and by loopback address. A scripted `POST` the recipe does not name is refused, and the result names it. |
-| 3 | The emailed link and code rung. | The same three-day gate for a vendor with no password. The link appears in no transcript. A message from another sender, one that fails DMARC, one with a link off the stated path, or one older than the request, is not used. |
+| 3 | The emailed link and code rung. | The same three-day gate for a vendor with no password. The link appears in no transcript. A message from another sender, one that fails DMARC, one with a link off the stated path, or one older than the request, is not used. The gate names the mail provider it was measured on. |
 | 4 | Recipe repair drafted by a quarantined pass over an outline of the page (roles and names, no text), installed by the owner. The reconciliation skill calls `invoice_fetch` before it asks the owner for anything. | One full monthly cycle: the count of receipts the owner had to fetch by hand, against step 0's. |
 
 ## 10. Deliberately not in scope
@@ -482,7 +505,10 @@ Stated so nobody mistakes it for closed.
   2. *The model providers' keys.* The agent's own process uses them, so
      it becomes a client of the proxy and every cloud request takes one
      more hop on the same machine. With the vault down there is no cloud
-     model; the local one needs no key.
+     model; the local one needs no key. And a proxy that adds a header
+     reads what it forwards: the vault's process would see every prompt
+     and every reply in clear, which a key store has never had to be
+     trusted with. That is to be weighed when this item is designed.
   3. *OAuth tokens* (mail, calendar, documents). The vault would hold the
      refresh token and do the refresh itself, which moves
      `mecha-mail`'s token lifecycle into it.
@@ -501,6 +527,7 @@ O1 and O3 were ruled the same day and are V5 and V6.
 | # | For the owner |
 |---|---|
 | O2 | **May the vault run as a system user of its own?** The owner's answer on 2026-12-12 was "yes I think", with a question: are there reasons not to. §3 lists them; the largest is `sudo` at every update of the vault's binary, not only at setup. The alternative is the same-user row of §3's table, which protects against confined tools only. Open until the owner has read the costs. |
+| O5 | **Should installing a recipe or adding an entry need `sudo`?** Under O2's layout the vault's own user could be the only one able to approve, so that no process of the owner's can install a recipe by itself (§8). The price is a password prompt for every new vendor, every recipe repair and every secret added, from a terminal, with no install from the web app. Without it, installs have the standing triggers and skills have today: protected from confined tools, not from an unconfined one. |
 | O4 | **Which vendor is step 1's?** Step 0's count answers it; the owner confirms. |
 
 ## Sources
