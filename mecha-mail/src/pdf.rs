@@ -1282,9 +1282,14 @@ mod tests {
     async fn a_browser_that_makes_nothing_is_an_error_and_leaves_nothing() {
         let _one_at_a_time = RENDERS.lock().await;
         let before = leftovers();
-        let err = render(Path::new("/bin/true"), "<p>x</p>", 1 << 20)
-            .await
-            .unwrap_err();
+        // A program that runs and writes nothing: `true`, which a Mac keeps
+        // in `/usr/bin`.
+        let nothing = ["/bin/true", "/usr/bin/true"]
+            .into_iter()
+            .map(Path::new)
+            .find(|p| p.exists())
+            .expect("a `true` on this machine");
+        let err = render(nothing, "<p>x</p>", 1 << 20).await.unwrap_err();
         assert!(err.contains("made no PDF"), "{err}");
         let err = render(Path::new("/no/such/browser"), "<p>x</p>", 1 << 20)
             .await
