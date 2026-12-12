@@ -11,6 +11,7 @@
   import { replyContext } from './speech.js';
   import EditModal from './EditModal.svelte';
   import PictureVerdict from './PictureVerdict.svelte';
+  import PictureRedraw from './PictureRedraw.svelte';
   import { PictureVerdicts } from './verdicts.svelte.js';
   import { verdictUrl } from './verdict.js';
   import {
@@ -1713,11 +1714,16 @@
   // model replies. Not while a reply runs: a message into a running turn
   // steers it as text alone, so the server refuses it. The card goes back to
   // the newest once the turn has started, so the new version is what lands.
-  async function regenerate(root, picture) {
+  // `redraw` is set when the press was a Redraw (image learning on): its
+  // reason, or null for none. Reported once the server took the turn, and
+  // to the chat it was pressed in, as a save is.
+  async function regenerate(root, picture, redraw = undefined) {
     if (!key || running) return;
+    const k = key;
     if (await send({ text: composeRegenerateMessage(picture), regenerate: picture })) {
       chosenVersion.delete(root);
       chosenVersion = new Map(chosenVersion);
+      if (redraw !== undefined && k === key) verdicts.redrew(picture, redraw);
     }
   }
   // Phase 4's upload half: the file lands in the session jail's inbox/, its
@@ -2746,7 +2752,10 @@
           {/if}
           <button class="genedit" onclick={() => editImage(shown)}>Edit</button>
           {#if !memoryIntent}<button class="genedit" class:on={continuingHere === shown} disabled={running} title={running ? 'A reply is running' : 'Build the next picture on this one'} onclick={() => (continuing = { key, path: shown })}>Continue</button>{/if}
-          {#if redrawable(entry)}<button class="genedit" disabled={running} title={running ? 'A reply is running' : 'Draw this picture again at a new seed'} onclick={() => regenerate(picture, shown)}>Regenerate</button>{/if}
+          <!-- Redraw is Regenerate with its reason asked (IL10), while image
+               learning is on; off, Regenerate is as it was. -->
+          {#if redrawable(entry) && learning}<PictureRedraw of={shown} disabled={running} title={running ? 'A reply is running' : 'Draw this picture again, and say why if you like'} onredraw={(reason) => regenerate(picture, shown, reason)} />
+          {:else if redrawable(entry)}<button class="genedit" disabled={running} title={running ? 'A reply is running' : 'Draw this picture again at a new seed'} onclick={() => regenerate(picture, shown)}>Regenerate</button>{/if}
           <button class="genedit" onclick={() => savePicture(shown)}>Download</button>
           {#if pictureNote?.path === shown}<span class="genfail">not downloaded: {pictureNote.why}</span>{/if}
           <!-- In an incognito chat too, where the save is always locked

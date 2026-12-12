@@ -50,13 +50,17 @@ fn list(home: &std::path::Path) -> Result<()> {
     // A record this mecha cannot read (an entry since retired) is said, not
     // fatal: `list` is how the owner finds what to `use` instead (review of
     // #987).
-    let (served, recorded) = match embedder::chosen(home) {
-        Ok(e) => (Some(e), embedder::read_choice(home)?.is_some()),
+    // The record's picture half too: what the server loads now, which each
+    // row's "with pictures" figure does not say (review of #1004 — a text-only
+    // record under image learning showed nowhere for a day).
+    let (served, choice) = match embedder::chosen(home) {
+        Ok(e) => (Some(e), embedder::read_choice(home)?),
         Err(err) => {
             println!("{err:#}\n");
-            (None, true)
+            (None, None)
         }
     };
+    let recorded = served.is_none() || choice.is_some();
     for e in embedder::ENTRIES {
         let mark = if served.is_some_and(|s| s.id == e.id) {
             "*"
@@ -80,6 +84,17 @@ fn list(home: &std::path::Path) -> Result<()> {
             e.dims,
             e.licence
         );
+    }
+    if let (Some(served), Some(choice)) = (served, &choice) {
+        // The switch too, where the config reads: with image learning on
+        // and no picture half, "image learning switches it on" would send
+        // the owner to a switch already thrown (review of #1007). A config
+        // that does not load is another command's to say, and is not "off":
+        // the line then says what the record says and advises nothing.
+        let wanted = mecha_core::config::Config::load_global()
+            .map(|cfg| embedder::pictures_wanted(&cfg))
+            .ok();
+        println!("\n{}", picture_line(served, choice.pictures, wanted));
     }
     if let (false, Some(served)) = (recorded, served) {
         println!(
@@ -107,11 +122,19 @@ async fn use_(home: &std::path::Path, id: &str, pictures: bool, no_reembed: bool
     // The picture half follows image learning (`embedder::pictures_wanted`):
     // a switch of models with the feature on must not drop it by leaving a
     // flag out.
-    let followed = !pictures
-        && e.projector.is_some()
-        && embedder::pictures_wanted(&mecha_core::config::Config::load_global()?);
+    let wanted = embedder::pictures_wanted(&mecha_core::config::Config::load_global()?);
+    let followed = !pictures && wanted && e.projector.is_some();
     if followed {
         eprintln!("image learning is on, so the picture half is loaded too");
+    }
+    // Said here as `features enable` says it: the switch stays on over a
+    // server that will refuse a picture (review of #1004).
+    if wanted && e.projector.is_none() {
+        eprintln!(
+            "image learning is on, and {} has no picture half: the embeddings server will be \
+             text only",
+            e.id
+        );
     }
     let pictures = pictures || followed;
     let hub = mecha_core::fetch::hub_dir()?;
@@ -172,6 +195,66 @@ async fn use_(home: &std::path::Path, id: &str, pictures: bool, no_reembed: bool
     Ok(())
 }
 
+/// What `list` says of the served model's picture half: `pictures` from the
+/// record, `wanted` from the image learning switch (`None` where the config
+/// did not load, and the switch is unknown).
+fn picture_line(served: &Entry, pictures: bool, wanted: Option<bool>) -> String {
+    let id = served.id;
+    match (served.projector.is_some(), pictures, wanted) {
+        (false, _, Some(true)) => format!(
+            "{id} has no picture half: the server is text only, though image learning is on."
+        ),
+        (false, _, _) => format!("{id} has no picture half: the server is text only."),
+        (true, true, _) => {
+            format!("{id}'s picture half is loaded with it (the record names its projector).")
+        }
+        (true, false, Some(true)) => format!(
+            "{id}'s picture half is not loaded, though image learning is on: `mecha embedder \
+             use {id}` records it."
+        ),
+        (true, false, Some(false)) => format!(
+            "{id}'s picture half is not loaded: switching image learning on loads it, or \
+             `mecha embedder use {id} --pictures`."
+        ),
+        (true, false, None) => format!("{id}'s picture half is not loaded."),
+    }
+}
+
 fn dirs_home() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The last line of `list` never sends the owner to a switch already
+    /// thrown, and never offers a picture half a model does not have.
+    #[test]
+    fn the_picture_line_reads_the_record_and_the_switch() {
+        let gemma = &embedder::EMBEDDINGGEMMA_2;
+        let (on, off) = (Some(true), Some(false));
+        assert!(picture_line(gemma, true, on).contains("is loaded"));
+        assert!(picture_line(gemma, true, off).contains("is loaded"));
+        let said = picture_line(gemma, false, off);
+        assert!(said.contains("switching image learning on") && said.contains("--pictures"));
+        let said = picture_line(gemma, false, on);
+        assert!(said.contains("though image learning is on"), "{said}");
+        assert!(
+            said.contains("`mecha embedder use embeddinggemma-2`"),
+            "{said}"
+        );
+        assert!(
+            !said.contains("--pictures") && !said.contains("switching"),
+            "{said}"
+        );
+        // A config that did not load is not "off": no advice about a switch
+        // that may already be thrown.
+        let said = picture_line(gemma, false, None);
+        assert!(said.ends_with("is not loaded."), "{said}");
+        let harrier = &embedder::HARRIER;
+        assert!(picture_line(harrier, false, off).ends_with("text only."));
+        assert!(picture_line(harrier, false, None).ends_with("text only."));
+        assert!(picture_line(harrier, false, on).contains("though image learning is on"));
+    }
 }

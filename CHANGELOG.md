@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the browser that prints the page has no network. The sender can tell the
   message was opened, so the tool counts as a sender for
   `block_sends_after_private`. A picture
-  attached inside the message is not shown yet.
+  attached inside the message is read from the mailbox and shown too.
 - **A kept appraisal is read again when the charter changes.** When a
   charter line is added or reworded, the nightly `mecha distill` asks a
   local model how each stored appraisal bears on that line, from the

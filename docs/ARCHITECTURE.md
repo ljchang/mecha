@@ -1474,9 +1474,22 @@ recorded is an `imagelearn::Picture`, built only through
 `WorkspaceFiles::read`, so a path the page names is resolved inside the
 chat's workspace before a byte is read and a path out of it is the same 404
 as a missing file. And what the page may say is the closed `Pressed`, which
-leaves out Redraw and sets a pick's share itself: a page's pick is the
-owner's own, never the holdout's. The page reports the act and no model can:
-there is no tool behind these routes. A tap can be taken back
+sets a pick's share itself: a page's pick is the owner's own, never the
+holdout's. The page reports the act and no model can: there is no tool
+behind these routes. **A Redraw is one of those acts, and the door draws
+nothing.** With image learning on, the card's Regenerate is Redraw.
+`PictureRedraw.svelte` only asks the reason, on the version it was opened
+on; the page's `regenerate` sends the same redraw turn Regenerate sends and
+reports `redraw` only once the chat took that turn, and never into a chat
+arrived at meanwhile, so a card's redraw the server refused is no verdict
+(one whose chat was left during the send is drawn and not recorded). The
+call screen's button reports once its line is said into the call, which is
+as far as the page sees: a line the call then refuses still left a line
+here. A fault or no reason is the version showing losing to the next, and
+its picture is pinned; `another` is written and is no verdict
+(`Event::carries_verdict`). It is never a tap, so the thumbs stand as they
+were. The reason does not change what is drawn yet
+(`IMAGE-LEARNING-DESIGN.md` §9 step 2). A tap can be taken back
 (`Kind::Clear`), and the tap that stands is the last one in file order
 (`Read::taps`), which is the one reading every surface shares. A take-back
 gives the picture's bytes back too, when no other line that kept them
@@ -1487,7 +1500,10 @@ otherwise spend the budget for good. `needs` is the one reading of "which
 pictures do these lines need": the take-back and `Store::forget` remove
 pins by it (`still_pinned`), and `Store::standing` counts by it, so
 `mecha doctor` never calls a released pin a lost one. A release that fails
-after the line is written is logged and never answered as "not recorded". `Clear` is a kind added to a wire format: a build from before
+after the line is written is logged and never answered as "not recorded". A take-back
+names its picture by the file's bytes, as every act does (`Picture::open`), so one whose
+file has left the chat's workspace cannot be taken back from the card, only forgotten
+with its chat. `Clear` is a kind added to a wire format: a build from before
 it reads the line as `Unknown`, so there the taken-back tap still shows and
 its picture stays pinned, which is the safe direction for both. The card
 learns what stands from `Store::taps_shown`, which reads no picture for a
@@ -4887,7 +4903,10 @@ learns the message was opened, so mecha's table declares the tool
 `Egress::Blind` (`effect::fetches_fixed`): no address is the model's to
 name, which keeps it outside the interlock, and it stays inside
 `block_sends_after_private`. A picture attached inside the message (`cid:`)
-is not resolved yet and prints as its caption. **`Blind` here rests on a
+is read from the mailbox by the handler, only the ones the body names
+(`pdf::inside_wanted`), and written in under the same kinds and sizes; that
+read tells the sender nothing. Graph's `hasAttachments` is false for a
+message of inline pictures alone, so the listing is asked regardless. **`Blind` here rests on a
 property of the whole mail surface, and a new mail tool can break it**: no
 address is the model's to name only while nothing puts model-written HTML
 into the mailbox without passing a `Chosen` gate first. A tool that saved a

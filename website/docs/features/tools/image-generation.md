@@ -168,7 +168,8 @@ Under each picture:
   step between versions, and Edit, Regenerate and Download act on the
   version showing. It is off while a reply is running. On a persona call,
   Regenerate is in the picture viewer; talking over the redraw does not
-  stop it.
+  stop it. With image learning on it is called **Redraw**
+  (see thumbs, below).
 - **Download** saves the picture to your device. It is there in every chat,
   incognito and a locked persona's included; the file is fetched and saved
   by the page, so no picture address lands in your browser's history.
@@ -182,6 +183,15 @@ Under each picture:
   pictures can learn from them
   ([what is kept](#what-a-picture-leaves-behind)). An incognito chat has no
   thumbs and records nothing.
+- **Redraw**, also with image learning on, is what Regenerate becomes. Press
+  it and it asks why: one of the same six reasons, "nothing wrong, another",
+  or "no reason"; the ✕ closes the row without drawing. It then draws the
+  picture again exactly as Regenerate does. The reason is recorded and does
+  not change what is drawn yet. A reason, or none, counts against the
+  version you were looking at; "nothing wrong, another" counts against
+  nothing. On a call the button redraws at once with no reason asked, which
+  counts against the picture as "no reason" does. An incognito chat keeps
+  Regenerate.
 
 **One picture draws at a time, and up to three more wait their turn.** A
 picture asked for while another is drawing joins the line instead of
@@ -391,15 +401,18 @@ stay in its cache until you clear the site's data.
   chat, or forgetting a persona chat's memories, removes the records it
   wrote.
 - **Your verdicts, when image learning is on.** Each thumbs up or down, and each
-  Continue, Edit, download or save to the library, adds one line to
+  Redraw, Continue, Edit, download or save to the library, adds one line to
   `~/.mecha/imagelearn/events.jsonl`: the picture's fingerprint, which chat
   it was in, and what you did. It holds no prompt and none of the chat's
-  words. The picture itself is copied into `~/.mecha/imagelearn/blobs/`, up
+  words. The picture itself is copied into `~/.mecha/imagelearn/blobs/`
+  (not for a Redraw you marked "nothing wrong, another"), up
   to [`pin_budget_mb`](../../reference/configuration.md#image_learning);
   past that the verdict is still recorded and the card says the picture was
   not kept. Deleting an assistant chat removes its lines and pictures, and
   so does `mecha persona memory forget <name> --chat <id>` for a persona
-  chat. Nothing is recorded from an incognito chat. Switching image learning
+  chat. Nothing is recorded from an incognito chat. Taking a thumb back needs
+  the picture still among the chat's files: once the file is gone the page
+  cannot say which picture the thumb was on. Switching image learning
   on also has the [embeddings server](../models/embeddings.md#switching) load
   its picture half, about 1 GiB more while that server is loaded. Recording
   verdicts does not use it; the learning that comes after will.
