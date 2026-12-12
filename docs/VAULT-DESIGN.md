@@ -269,6 +269,12 @@ A recipe is the per-vendor procedure: which hosts, how sign-in works, and
 the steps from the billing page to a PDF. It is written once and repaired
 when the site changes, which suits vendors that repeat (V4).
 
+**A vendor is an account, and it may have more than one recipe.** The same
+sign-in often fronts two sites with separate billing pages, a subscription
+and an API console for instance. They share one profile and one vault
+entry, whose origins already list more than one, and `invoice_fetch`
+returns what every recipe of that vendor finds for the month.
+
 **Recipes live in the vendor directory, never in layered config**, for the
 reason triggers and skills do: a cloned repository must not bring a
 procedure that runs inside the owner's signed-in session.
