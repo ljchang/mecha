@@ -1194,7 +1194,15 @@ fn attach_files(
     if item.status != "pending" {
         bail!("outbox item {} is {}, not pending", item.id, item.status);
     }
-    let Some(key) = carried::staged_arg(cfg, &item.tool) else {
+    // Taking a file off needs no such standing: a draft that holds pins
+    // (`mail compose --attach` pins for any routed send tool) must be able
+    // to lose them, or it is stuck with them.
+    let key = match carried::staged_arg(cfg, &item.tool) {
+        Some(key) => Some(key),
+        None if files.is_empty() => Some(carried::ARG),
+        None => None,
+    };
+    let Some(key) = key else {
         bail!(
             "outbox item {} is a `{}` draft, which does not carry files; only a new email \
              or a reply does",
@@ -2591,6 +2599,12 @@ mod tests {
         cfg.mcp[0].from_operator = false;
         assert!(add(&cfg, &draft.id, "receipt.txt").is_err());
         assert_eq!(kept(), 1, "a refusal keeps nothing");
+
+        // Taking a file off asks for no such standing: a draft that holds a
+        // pin can always lose it.
+        let off = ["map.txt".to_string()];
+        assert!(attach_files(&store, &cfg, &draft.id, &[], &off, Actor::Owner).unwrap());
+        assert_eq!(kept(), 0);
     }
 
     /// A release that dies before the tool executes must still say so on the

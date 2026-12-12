@@ -4909,7 +4909,7 @@ injection wants, so the review is made structural rather than expected:
   are added to the ones the draft has, with the caps and the one-name rule
   asked of the whole list, and a file taken off loses its kept copy unless
   another pending draft pins it or the draft was staged with it (then it
-  goes when the draft resolves, `pins_of_draft`). Files added or removed are
+  goes when the draft resolves, `pins_of_item`). Files added or removed are
   an edit and never a rewording: the send still counts as edited everywhere
   an outcome is read, and the writing miner alone reads the draft through
   `carried::without_files`. Which drafts take files is asked of the

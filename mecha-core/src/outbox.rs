@@ -1403,7 +1403,7 @@ impl OutboxStore {
         // written: a copy left behind is clutter, never a wrong record.
         let _ = crate::carried::settled(
             self.root(),
-            &crate::carried::pins_of_draft(&item.args, &item.args_before),
+            &crate::carried::pins_of_item(&serde_json::to_value(&item).unwrap_or_default()),
         );
         Ok(item)
     }
@@ -1526,7 +1526,7 @@ impl OutboxStore {
         if outcome == DeliveryOutcome::Delivered {
             let _ = crate::carried::settled(
                 self.root(),
-                &crate::carried::pins_of_draft(&item.args, &item.args_before),
+                &crate::carried::pins_of_item(&serde_json::to_value(&item).unwrap_or_default()),
             );
         }
         Ok(item)

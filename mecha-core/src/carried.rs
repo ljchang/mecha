@@ -336,19 +336,32 @@ pub fn without_files(args: &Value) -> Value {
     words
 }
 
-/// Every hash a draft has pinned: what it will send, and what it was
-/// staged with. A file the owner took off a draft is still named by the
-/// arguments as staged, which keeps its copy while the draft is pending
-/// ([`settled`] reads the whole item); asking only the current arguments
-/// when the draft resolves would then leave that copy for good (review of
-/// #1000).
-pub fn pins_of_draft(args: &Value, args_before: &Value) -> Vec<String> {
-    let mut all = pins_of(args);
-    for sha in pins_of(args_before) {
-        if !all.contains(&sha) {
-            all.push(sha);
+/// Every hash an outbox item names in a pin, wherever in the record it
+/// sits: what it will send, what it was staged with, and any snapshot of
+/// its arguments kept beside them (a forecast holds one). A file the owner
+/// took off a draft is still named by those, which keeps its copy while the
+/// draft is pending ([`settled`] reads the whole item); asking only the
+/// current arguments when the draft resolves would then leave that copy
+/// for good (review of #1000).
+pub fn pins_of_item(item: &Value) -> Vec<String> {
+    fn walk(v: &Value, all: &mut Vec<String>) {
+        match v {
+            Value::Object(map) => {
+                if is_pin(v) {
+                    if let Some(sha) = v["sha256"].as_str() {
+                        if !all.iter().any(|s| s == sha) {
+                            all.push(sha.to_string());
+                        }
+                    }
+                }
+                map.values().for_each(|v| walk(v, all));
+            }
+            Value::Array(items) => items.iter().for_each(|v| walk(v, all)),
+            _ => {}
         }
     }
+    let mut all = Vec::new();
+    walk(item, &mut all);
     all
 }
 
@@ -602,6 +615,22 @@ mod tests {
     }
 
     /// A terminal and a voice call read the files, never a 64-character hash.
+    /// A pin is found wherever the record names it, and a forward's list
+    /// of the message's own files is not one.
+    #[test]
+    fn an_items_pins_are_found_in_every_snapshot_of_its_arguments() {
+        let pin = |c: &str| json!({"name": "f.pdf", "path": "/x/f.pdf", "size": 1, "sha256": c.repeat(32)});
+        let item = json!({
+            "args": {"attachments": [pin("aa")]},
+            "args_before": {"attachments": [pin("bb"), pin("aa")]},
+            "predictions": [{"args": {"attachments": [pin("cc")]}}],
+            "other": {"attachments": [{"number": 1, "name": "a.pdf"}]},
+        });
+        let mut found = pins_of_item(&item);
+        found.sort();
+        assert_eq!(found, ["aa".repeat(32), "bb".repeat(32), "cc".repeat(32)]);
+    }
+
     #[test]
     fn pins_read_as_names_and_sizes() {
         let sha = "a".repeat(64);
