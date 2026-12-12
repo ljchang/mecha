@@ -36,6 +36,11 @@ type St = State<super::WebState>;
 /// The most versions a pick may name beside its winner: a card's versions
 /// are a handful, and each is read whole.
 const MAX_BESIDE: usize = 32;
+/// Why a verdicted picture was not kept, as the answer says it: the pin
+/// budget was full, or the line is a development run's and pins nothing.
+/// The page words each (`verdict.js`'s `UNKEPT`, read by a test here).
+const UNKEPT: [&str; 2] = ["budget", "not_owner_use"];
+
 /// The most pictures one question about standing taps may name.
 const MAX_ASKED: usize = 1000;
 
@@ -251,9 +256,9 @@ fn said(event: &Event) -> serde_json::Value {
     let unkept = if !event.carries_verdict() {
         None
     } else if !event.pins() {
-        Some("not_owner_use")
+        Some(UNKEPT[1])
     } else if !event.refused.is_empty() {
-        Some("budget")
+        Some(UNKEPT[0])
     } else {
         None
     };
@@ -323,6 +328,11 @@ mod tests {
     /// A kept chat with two pictures in its workspace, a file that is not
     /// one, and a real picture just outside it.
     async fn chat(tag: &str) -> Chat {
+        // These tests assert what the owner's own tap answers and pins. CI's
+        // second leg exports `MECHA_SESSION_KIND=test`, under which the
+        // session below is a development run that pins nothing: a race on
+        // the one latch per test binary, not a certain red (review of #1006).
+        mecha_core::session::ignore_kind_env_for_tests();
         let home = crate::testenv::HomeGuard::new(tag);
         let chat = super::super::chat::test_chat();
         let key = "main".to_string();
@@ -615,11 +625,6 @@ mod tests {
         );
     }
 
-    /// The chips the card offers after a 👎 are the store's faults, in its
-    /// order, and never `another`, which is Redraw's (§4.1). The page keeps
-    /// its own list (`web/src/lib/verdict.js`), so it is read here: a fault
-    /// added to the closed set and not to the page would be one no owner
-    /// could give, and one on the page alone would be refused at the door.
     /// The page caps what it sends at the numbers this file refuses past,
     /// read from the page's own source: a card with more versions than the
     /// cap once sent them all and showed "not recorded", and a chat with
@@ -641,6 +646,17 @@ mod tests {
         };
         assert_eq!(on_the_page("MAX_BESIDE"), MAX_BESIDE);
         assert_eq!(on_the_page("MAX_ASKED"), MAX_ASKED);
+        // The reasons a picture was not kept, likewise: one added here and
+        // not worded on the page would be shown as a full budget.
+        let decl = "export const UNKEPT = [";
+        let at = js.find(decl).expect("UNKEPT is in verdict.js");
+        let list = &js[at + decl.len()..];
+        let worded: Vec<&str> = list[..list.find(']').unwrap()]
+            .split(',')
+            .map(|s| s.trim().trim_matches('\''))
+            .filter(|s| !s.is_empty())
+            .collect();
+        assert_eq!(worded, UNKEPT);
     }
 
     /// A line that pinned nothing is never said to be kept: a development
@@ -680,6 +696,11 @@ mod tests {
         assert_eq!(cleared["kept"], true);
     }
 
+    /// The chips the card offers after a 👎 are the store's faults, in its
+    /// order, and never `another`, which is Redraw's (§4.1). The page keeps
+    /// its own list (`web/src/lib/verdict.js`), so it is read here: a fault
+    /// added to the closed set and not to the page would be one no owner
+    /// could give, and one on the page alone would be refused at the door.
     #[test]
     fn the_cards_chips_are_the_stores_faults() {
         let js = std::fs::read_to_string(

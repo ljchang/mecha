@@ -70,6 +70,10 @@ export function noteSeen(seen, groups, chosen) {
 export const MAX_BESIDE = 32;
 export const MAX_ASKED = 1000;
 
+// Why the server says a verdicted picture was not kept, each worded by
+// `noteFor`. The same server test holds this list to the server's.
+export const UNKEPT = ['budget', 'not_owner_use'];
+
 // The versions shown beside `path` on its own card, in the card's order:
 // what a pick of `path` beat. None when the card has one version, or the
 // owner was shown no other. At most `MAX_BESIDE`, the latest: a card with
@@ -162,7 +166,10 @@ export function withTap(taps, path, tap) {
 // What a card says under its thumbs after an act, or '' for nothing.
 export function noteFor(answer) {
   if (!answer.ok) return `not recorded: ${answer.why}`;
-  if (!answer.kept && answer.unkept === 'not_owner_use') return 'recorded as a development run, so the picture was not kept';
-  if (!answer.kept) return 'recorded, but the picture was not kept: the pin budget is full (see mecha doctor)';
-  return '';
+  if (answer.kept) return '';
+  if (answer.unkept === 'not_owner_use') return 'recorded as a development run, so the picture was not kept';
+  // No reason is an older server, which had only this one to give.
+  if (answer.unkept === 'budget' || answer.unkept == null) return 'recorded, but the picture was not kept: the pin budget is full (see mecha doctor)';
+  // A reason this page does not know is never worded as another's.
+  return 'recorded, but the picture was not kept';
 }

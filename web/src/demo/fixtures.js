@@ -2350,6 +2350,16 @@ export const features = {
     on('frontdoor', 'Front door (inbound requests)', '`factory-publish` on PATH'),
     on('publishing', 'Publishing tools', '[[mcp]] `factory`', { part_of: 'frontdoor' }),
     on('github', 'GitHub board (CI, new issues and use, collected through `gh`)', '`mecha github collect` into ~/.mecha/github/github.db'),
+    {
+      ...on('messages', 'Messages between sessions', null),
+      state: 'off',
+      detail: undefined,
+      reason: 'not enabled in [features]',
+      fix: 'mecha features enable messages',
+      switch: 'absent',
+      shown: false,
+      next: 'mecha features enable messages',
+    },
     // Off, and said: the demo draws no picture, and a row left out reads as
     // shown to `isShown`, so the picture cards would offer thumbs that the
     // demo's routes then refuse.
@@ -2362,16 +2372,6 @@ export const features = {
       switch: 'absent',
       shown: false,
       next: 'mecha features enable image_learning',
-    },
-    {
-      ...on('messages', 'Messages between sessions', null),
-      state: 'off',
-      detail: undefined,
-      reason: 'not enabled in [features]',
-      fix: 'mecha features enable messages',
-      switch: 'absent',
-      shown: false,
-      next: 'mecha features enable messages',
     },
   ],
   unknown_switches: [],

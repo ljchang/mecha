@@ -3166,9 +3166,15 @@ mod tests {
     /// them, since only a kept chat may record one.
     #[test]
     fn forgetting_a_chat_forgets_its_picture_verdicts() {
-        use mecha_core::imagelearn::{Event, Kind, Surface, BLOBS, EVENTS};
+        use mecha_core::imagelearn::{Event, Kind, Surface, BLOBS, DIR, EVENTS};
+        // What is tested below is the step; that the command takes it is
+        // read from its arm, since the arm itself asks at a terminal.
+        let source = include_str!("persona.rs");
+        let arm = &source[source.find("MemoryCmd::Forget {").unwrap()..];
+        let arm = &arm[..arm.find("MemoryCmd::Share {").unwrap()];
+        assert!(arm.contains("forget_verdicts(&home, &name, &chat)"));
         let home = scratch();
-        let store = home.join("imagelearn");
+        let store = home.join(DIR);
         std::fs::create_dir_all(store.join(BLOBS)).unwrap();
         let (mine, theirs) = ("a".repeat(64), "b".repeat(64));
         let (gone, kept) = (

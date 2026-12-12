@@ -98,6 +98,8 @@ await ok('a tap that is recorded but not kept says so, and one that is says noth
   assert.equal(dev.unkept, 'not_owner_use');
   assert.match(noteFor(dev), /development run/);
   assert.equal(full.unkept, undefined);
+  // A reason from a newer server is not worded as the budget's.
+  assert.equal(noteFor({ ok: true, kept: false, unkept: 'something_new' }), 'recorded, but the picture was not kept');
   // An act that is no tap leaves `tap` undefined; a take-back answers null.
   const other = await recordAct(async () => json(200, { recorded: true, kept: true }), '/u', { path: 'p', kind: 'download' });
   assert.equal(other.tap, undefined);
