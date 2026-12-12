@@ -780,9 +780,14 @@ Each step is useful on its own, and each has a gate before the next.
   restages with a words setting count over). *Proposed:* draw it again at
   fresh seeds as a new picture is, keeping the first render unless a later
   one counts right, so the room is given up only for a picture without
-  the extra person. Unmeasured: whether a fresh seed clears a restage as
-  often as it clears a new picture, and how far the room moves
-  (`layout_similarity`); both are one replay arm. A restage onto a room
+  the extra person. **The extra person is inherited through the kept seed:** among
+  one-person restages on record, 15 of the 25 that followed a picture
+  counting over at the same seed count over themselves, against 16 of the
+  126 that followed one counting right. So a fresh seed should clear most
+  of them, and with new pictures now counted, fewer restages will start
+  from a picture that is over. Unmeasured: how often a fresh seed does
+  clear one, and how far the room moves (`layout_similarity`); both are
+  one replay arm. A restage onto a room
   photo is an edit, is not counted, and is not part of this.
 
 ## 11. Out of scope
