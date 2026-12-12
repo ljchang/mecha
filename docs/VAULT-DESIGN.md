@@ -108,9 +108,11 @@ one it depends on.
 
 | Class | Example | Route |
 |---|---|---|
-| An invoice API | DigitalOcean: `GET /v2/customers/my/invoices/{uuid}/pdf` | API |
+| An invoice API, a key in a header | DigitalOcean: `GET /v2/customers/my/invoices/{uuid}/pdf` | API |
+| An invoice API, a signed request | AWS: `ListInvoiceSummaries`, then `GetInvoicePDF`, which answers with a short-lived link on another host | API |
 | No invoice API found, a password sign-in | OpenAI's platform: the billing history page is the documented place | browser, vault fill |
 | No invoice API found, no password at all | Anthropic's Console: an emailed link, or Google | browser, emailed link |
+| No invoice API found, the vendor's sign-in is a Google account | Google Cloud's console: invoices are on its Documents page | not covered (§10; §11, O6) |
 
 Which vendors the owner holds accounts with is the owner's configuration
 and lives in the vendor directory (§5), never in this repository.
@@ -151,6 +153,14 @@ one edit an attacker wants.
   reads that fetch an invoice and nothing else.
 
 Both report success or a typed refusal, and nothing else.
+
+**Two things the signed-request class adds to attach**, found when a
+second API vendor was read (§2). Some APIs take no header key: the request
+is signed with a secret, so the vault signs, which is a fourth kind of
+entry (`signing_key`) and still a use that returns nothing. And the answer
+can be a link to the file on a different host, good for minutes. The entry
+therefore lists a second host pattern the vault may follow one such link
+to, with a `GET`, once, attaching nothing.
 
 **For a token, use is most of the value, so the entry bounds the use.**
 Nothing tells two processes of the same user apart at a socket, and the
@@ -513,7 +523,8 @@ Stated so nobody mistakes it for closed.
 - **Any write on a vendor's site**: a purchase, a setting, a key.
 - **Adopting 1Password or Bitwarden as the store** (V2). Importing from a
   manager's export is a later convenience, not a dependency.
-- **Google or single sign-on sessions on the server**, and passkeys.
+- **Google or single sign-on sessions on the server**, and passkeys. O6 is
+  the one exception being asked about.
 - **Solving or evading a bot check.**
 - **The GitHub collector moving to the vault.** `gh` keeps its login until
   step 1 has held for a cycle; then it is the change to one function that
@@ -551,6 +562,7 @@ O1 and O3 were ruled the same day and are V5 and V6.
 |---|---|
 | O2 | **May the vault run as a system user of its own?** The owner's answer on 2026-12-12 was "yes I think", with a question: are there reasons not to. §3 lists them; the largest is `sudo` at every update of the vault's binary, not only at setup. The alternative is the same-user row of §3's table, which protects against confined tools only. Open until the owner has read the costs. |
 | O5 | **What proves the owner approved a recipe, or a replaced or removed entry?** The web app's own guard does not: it trusts a header, and a process on the machine can write that header. Three answers. *A passkey, from the web app* (proposed): the owner approves with a fingerprint or their phone, the browser signs the recipe's hash, and the vault checks the signature against a key enrolled once at setup. Nothing on the server holds that key, so nothing on the server can approve. *`sudo`, from a terminal*: as strong, with a password prompt for every new vendor and every repair, and no approval from the web. *Neither*: installs have the standing triggers and skills have today, protected from confined tools and not from an unconfined one (§8). |
+| O6 | **A vendor whose only sign-in is a Google account** (Google Cloud's console). §10 keeps Google sessions off the server, since one session is the owner's whole account. The choices: leave that vendor to the owner; or a second Google account that holds nothing but a billing-viewer role on that one billing account, signed in on the server. The second is a real Google session on the server, for an identity made to be worth nothing else, and Google's sign-in is the one most likely to stop a server's browser at a check. |
 | O4 | **Which vendor is step 1's?** Step 0's count answers it; the owner confirms. |
 
 ## Sources
@@ -567,5 +579,7 @@ Read 2026-12-12.
 - Device Bound Session Credentials: <https://blog.google/security/protecting-cookies-with-device-bound-session-credentials/>
 - `systemd-creds`: <https://www.freedesktop.org/software/systemd/man/systemd-creds.html>
 - DigitalOcean, invoice PDF: <https://docs.digitalocean.com/reference/pydo/reference/invoices/get_pdf_by_uuid/>
+- AWS, `GetInvoicePDF`: <https://docs.aws.amazon.com/aws-cost-management/latest/APIReference/API_invoicing_GetInvoicePDF.html>
+- Google Cloud, getting an invoice: <https://docs.cloud.google.com/billing/docs/how-to/get-invoice>
 - OpenAI, API billing and invoices: <https://help.openai.com/en/articles/6640792-api-billing-and-invoice-timing>
 - Anthropic, Console sign-in: <https://support.claude.com/en/articles/13371040-log-in-to-your-console-account>
