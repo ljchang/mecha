@@ -10,7 +10,7 @@
   // another file is another viewer.
   import { onMount } from 'svelte';
   import { apiFetch as fetch } from './api.js';
-  import { viewKind, pageScale, MAX_VIEW_BYTES, MAX_TEXT_CHARS, MAX_PAGES } from './file-view.js';
+  import { viewKind, pageScale, pageArea, MAX_VIEW_BYTES, MAX_TEXT_CHARS, MAX_PAGES } from './file-view.js';
   import { openPdf } from './pdf-pages.js';
 
   let { url, name, onclose } = $props();
@@ -52,10 +52,13 @@
     pages = doc.numPages;
     state = 'shown';
     const width = Math.max(column.clientWidth - 2, 200);
+    // Every page stays painted until the viewer closes, so each one's
+    // share of the canvas allowance is settled before the first.
+    const area = pageArea(pages);
     for (let n = 1; n <= Math.min(pages, MAX_PAGES) && !closed; n++) {
       const page = await doc.getPage(n);
       const flat = page.getViewport({ scale: 1 });
-      const viewport = page.getViewport({ scale: pageScale(flat.width, flat.height, width, window.devicePixelRatio) });
+      const viewport = page.getViewport({ scale: pageScale(flat.width, flat.height, width, window.devicePixelRatio, area) });
       const canvas = document.createElement('canvas');
       canvas.width = Math.floor(viewport.width);
       canvas.height = Math.floor(viewport.height);

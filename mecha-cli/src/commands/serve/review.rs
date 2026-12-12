@@ -236,7 +236,8 @@ pub async fn file(
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}\n")).into_response(),
     };
     let missing = || (StatusCode::NOT_FOUND, "no such file\n").into_response();
-    let Ok(item) = store.item(&id) else {
+    // The page holds the whole id, and one draft's file is one read.
+    let Ok(Some(item)) = store.item_exact(&id) else {
         return missing();
     };
     let Some(entry) = carried_entry(&item.args, &q.name).cloned() else {
@@ -1226,7 +1227,7 @@ mod tests {
     #[test]
     fn a_drafts_file_is_its_entry_by_name_and_shown_only_if_it_is_the_pinned_bytes() {
         use mecha_core::carried::kept;
-        let dir = std::env::temp_dir().join(format!("mecha-outbox-file-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("mecha-outbox-file-{}", uuid::Uuid::new_v4()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         // sha256 of "%PDF".

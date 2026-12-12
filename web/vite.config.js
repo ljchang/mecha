@@ -18,9 +18,12 @@ const pdfjsData = () => {
     name: 'pdfjs-data',
     apply: 'build',
     configResolved(config) {
-      out = config.build.outDir;
+      // Not the docs site's demo: it keeps no files, so nothing there can
+      // open a PDF.
+      out = config.mode === 'demo' ? null : config.build.outDir;
     },
     closeBundle() {
+      if (!out) return;
       const from = (path) => fileURLToPath(new URL(`./node_modules/pdfjs-dist/${path}`, import.meta.url));
       for (const dir of ['standard_fonts', 'cmaps']) {
         cpSync(from(dir), `${out}/pdfjs/${dir}`, { recursive: true });
