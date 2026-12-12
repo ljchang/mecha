@@ -66,3 +66,5 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
+# A paused clock, for the picture time limit's test.
+tokio = { workspace = true, features = ["test-util"] }

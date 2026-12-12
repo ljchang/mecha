@@ -113,6 +113,16 @@ fn escape(text: &str) -> String {
     out
 }
 
+/// Whether `src` is a picture written into the markup as `data:`, of a
+/// kind [`picture_type`] admits. So not SVG, here as there: it is markup.
+fn carried_picture(src: &str) -> bool {
+    let lower = src.trim_start().to_ascii_lowercase();
+    lower
+        .strip_prefix("data:")
+        .and_then(|rest| rest.split([';', ',']).next())
+        .is_some_and(|kind| picture_type(kind).is_some())
+}
+
 /// Which pictures a pass of [`cleaned`] lets stand.
 #[derive(Clone, Copy, PartialEq)]
 enum Pictures {
@@ -151,10 +161,7 @@ fn cleaned(html: &str, pictures: Pictures) -> String {
             // its `alt` text stands in for it. `srcset` goes: one list of
             // many addresses is not worth parsing for a printed page.
             if attribute == "src" {
-                let carried = value
-                    .trim_start()
-                    .to_ascii_lowercase()
-                    .starts_with("data:image/");
+                let carried = carried_picture(value);
                 let fetchable = pictures == Pictures::ToFetch && public_picture(value);
                 return (carried || fetchable).then(|| value.into());
             }
@@ -235,11 +242,16 @@ const MAX_PICTURES: usize = 60;
 const MAX_PICTURE: usize = 4 << 20;
 const MAX_PICTURES_TOTAL: usize = 16 << 20;
 const MAX_HOPS: usize = 4;
-const HOP_TIMEOUT: Duration = Duration::from_secs(10);
-const FETCH_TIMEOUT: Duration = Duration::from_secs(40);
+const HOP_TIMEOUT: Duration = Duration::from_secs(8);
+/// One picture's whole chain of hops. Each picture has its own clock and
+/// they run side by side, so a slow one costs itself and no other, and
+/// the pass takes this long at most.
+const PICTURE_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Addresses a message has no business making this machine ask. The same
-/// list `http_fetch` holds in mecha-core (`tool::builtin::is_internal`).
+/// Addresses a message has no business making this machine ask.
+/// `http_fetch`'s list in mecha-core (`tool::builtin::is_internal`, a
+/// private function) with three more: multicast in both families, and an
+/// IPv4 address inside the NAT64 prefix.
 pub fn is_internal(ip: &IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
@@ -387,17 +399,19 @@ where
     use base64::Engine;
     let wanted = web_pictures(&cleaned);
     let asked: Vec<&String> = wanted.iter().take(MAX_PICTURES).collect();
-    let fetched = tokio::time::timeout(
-        FETCH_TIMEOUT,
-        futures::future::join_all(asked.iter().map(|written| {
-            // The address as the sender wrote it: `&amp;` is the markup's
-            // spelling of `&`, and ammonia wrote no other entity into a URL
-            // that passed `public_picture`.
-            fetch(written.replace("&amp;", "&"))
-        })),
-    )
-    .await
-    .unwrap_or_default();
+    let fetched = futures::future::join_all(asked.iter().map(|written| {
+        // The address as the sender wrote it: `&amp;` is the markup's
+        // spelling of `&`, and ammonia wrote no other entity into a URL
+        // that passed `public_picture`.
+        let one = fetch(written.replace("&amp;", "&"));
+        async move {
+            tokio::time::timeout(PICTURE_TIMEOUT, one)
+                .await
+                .ok()
+                .flatten()
+        }
+    }))
+    .await;
     let mut out = cleaned;
     let mut tally = Tally::default();
     let mut total = 0usize;
@@ -677,6 +691,8 @@ mod tests {
             <td style="background:u\72l(https://t.example/bg2.png)">bg2</td>
             <img src="file:///home/ines/.ssh/id_ed25519" alt="key">
             <img src="data:image/png;base64,iVBORw0KGgo=" alt="logo">
+            <img src="data:image/svg+xml,%3Csvg%20onload%3D1%3E" alt="vector">
+            <img src="data:text/html;base64,PGI+" alt="notpic">
             <iframe src="file:///etc/hosts"></iframe>
             <object data="file:///etc/hosts"></object>
             <form action="https://t.example/f"><input name="a"></form>
@@ -714,6 +730,7 @@ mod tests {
         for gone in [
             "https://img",
             "data:text",
+            "svg",
             "refresh",
             "file:",
             "<script",
@@ -776,6 +793,33 @@ mod tests {
         assert_eq!(tally.missed, MAX_PICTURES + 5 - 10);
         assert_eq!(body.matches("data:image/png").count(), 10);
         assert!(!body.contains("https://"), "nothing is left to ask for");
+    }
+
+    /// One picture that never answers costs itself: the others are in the
+    /// page, and the pass ends when that picture's own clock does.
+    #[tokio::test(start_paused = true)]
+    async fn a_picture_that_never_answers_does_not_lose_the_others() {
+        let html = "<img src=\"https://img.air.example/slow.png\">\
+                    <img src=\"https://img.air.example/a.png\">\
+                    <img src=\"https://img.air.example/b.png\">";
+        let started = tokio::time::Instant::now();
+        let (body, tally) = body(&email("s", html, ""), |src: String| async move {
+            if src.ends_with("slow.png") {
+                std::future::pending::<()>().await;
+            }
+            Some(("image/gif", b"GIF89a".to_vec()))
+        })
+        .await;
+        assert_eq!(
+            tally,
+            Tally {
+                fetched: 2,
+                missed: 1
+            }
+        );
+        assert_eq!(body.matches("data:image/gif").count(), 2, "{body}");
+        assert!(!body.contains("slow.png"));
+        assert_eq!(started.elapsed(), PICTURE_TIMEOUT);
     }
 
     /// What comes back must call itself a picture of a kind written in.
