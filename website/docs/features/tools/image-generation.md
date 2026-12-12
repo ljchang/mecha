@@ -399,7 +399,9 @@ stay in its cache until you clear the site's data.
   past that the verdict is still recorded and the card says the picture was
   not kept. Deleting an assistant chat removes its lines and pictures, and
   so does `mecha persona memory forget <name> --chat <id>` for a persona
-  chat. Nothing is recorded from an incognito chat. Switching image learning
+  chat. Nothing is recorded from an incognito chat. Taking a thumb back needs
+  the picture still among the chat's files: once the file is gone the page
+  cannot say which picture the thumb was on. Switching image learning
   on also has the [embeddings server](../models/embeddings.md#switching) load
   its picture half, about 1 GiB more while that server is loaded. Recording
   verdicts does not use it; the learning that comes after will.

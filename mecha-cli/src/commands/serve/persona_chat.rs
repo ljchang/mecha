@@ -12731,6 +12731,10 @@ mod tests {
     async fn a_verdict_on_a_persona_chats_picture_is_hers_and_behind_her_lock() {
         use axum::extract::{Path as UrlPath, State};
         use mecha_core::imagelearn::{self, Kind, Surface};
+        // Asserts a pin, which a development run's line never makes: under
+        // CI's exported `MECHA_SESSION_KIND=test` this was red alone and
+        // green only behind another test's latch (review of #1006).
+        mecha_core::session::ignore_kind_env_for_tests();
         let home = crate::testenv::HomeGuard::new("persona-verdict");
         let w = world();
         let opened = w

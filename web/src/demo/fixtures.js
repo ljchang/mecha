@@ -2360,6 +2360,19 @@ export const features = {
       shown: false,
       next: 'mecha features enable messages',
     },
+    // Off, and said: the demo draws no picture, and a row left out reads as
+    // shown to `isShown`, so the picture cards would offer thumbs that the
+    // demo's routes then refuse.
+    {
+      ...on('image_learning', 'Image learning (your verdicts on pictures, kept to make later ones better)', null, { requires: ['image'] }),
+      state: 'off',
+      detail: undefined,
+      reason: 'not enabled in [features]',
+      fix: 'mecha features enable image_learning',
+      switch: 'absent',
+      shown: false,
+      next: 'mecha features enable image_learning',
+    },
   ],
   unknown_switches: [],
 };

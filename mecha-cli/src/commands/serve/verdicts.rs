@@ -36,6 +36,12 @@ type St = State<super::WebState>;
 /// The most versions a pick may name beside its winner: a card's versions
 /// are a handful, and each is read whole.
 const MAX_BESIDE: usize = 32;
+/// Why a verdicted picture was not kept, as the answer says it: the pin
+/// budget was full, or the line is a development run's and pins nothing.
+/// The page words each (`verdict.js`'s `UNKEPT`, read by a test here).
+const UNKEPT_BUDGET: &str = "budget";
+const UNKEPT_NOT_OWNER_USE: &str = "not_owner_use";
+
 /// The most pictures one question about standing taps may name.
 const MAX_ASKED: usize = 1000;
 
@@ -243,12 +249,27 @@ fn write(workspace: &std::path::Path, kept: &Kept, body: &ActBody) -> Result<Eve
 /// What the page is told of a line written: the tap that stands now, when
 /// the act was a tap, and whether every picture it verdicts was kept. One
 /// the pin budget refused is said, because its verdict can never be scored
-/// (`doctor` counts them; the card says it at the moment it happens).
+/// (`doctor` counts them; the card says it at the moment it happens). So is
+/// one a development run wrote: its line pins nothing (`Event::pins`), and
+/// "kept" over a picture that is not on file would be the answer the budget
+/// case exists to refuse (review of #988).
 fn said(event: &Event) -> serde_json::Value {
+    let unkept = if !event.carries_verdict() {
+        None
+    } else if !event.pins() {
+        Some(UNKEPT_NOT_OWNER_USE)
+    } else if !event.refused.is_empty() {
+        Some(UNKEPT_BUDGET)
+    } else {
+        None
+    };
     let mut out = serde_json::json!({
         "recorded": true,
-        "kept": event.refused.is_empty(),
+        "kept": unkept.is_none(),
     });
+    if let Some(why) = unkept {
+        out["unkept"] = serde_json::json!(why);
+    }
     match event.kind {
         Kind::Up => out["tap"] = wire(Thumb::Up),
         Kind::Down => out["tap"] = wire(Thumb::Down(event.reason)),
@@ -308,6 +329,11 @@ mod tests {
     /// A kept chat with two pictures in its workspace, a file that is not
     /// one, and a real picture just outside it.
     async fn chat(tag: &str) -> Chat {
+        // These tests assert what the owner's own tap answers and pins. CI's
+        // second leg exports `MECHA_SESSION_KIND=test`, under which the
+        // session below is a development run that pins nothing: a race on
+        // the one latch per test binary, not a certain red (review of #1006).
+        mecha_core::session::ignore_kind_env_for_tests();
         let home = crate::testenv::HomeGuard::new(tag);
         let chat = super::super::chat::test_chat();
         let key = "main".to_string();
@@ -598,6 +624,77 @@ mod tests {
             !c.home.dir.join("imagelearn").join(EVENTS).exists(),
             "a refusal left a line"
         );
+    }
+
+    /// The page caps what it sends at the numbers this file refuses past,
+    /// read from the page's own source: a card with more versions than the
+    /// cap once sent them all and showed "not recorded", and a chat with
+    /// more pictures than the other showed no standing thumbs at all
+    /// (review of #988).
+    #[test]
+    fn the_page_s_caps_are_this_file_s() {
+        let js = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../web/src/lib/verdict.js"),
+        )
+        .unwrap();
+        let on_the_page = |name: &str| -> usize {
+            let decl = format!("export const {name} = ");
+            let at = js
+                .find(&decl)
+                .unwrap_or_else(|| panic!("{name} is in verdict.js"));
+            let rest = &js[at + decl.len()..];
+            rest[..rest.find(';').unwrap()].trim().parse().unwrap()
+        };
+        assert_eq!(on_the_page("MAX_BESIDE"), MAX_BESIDE);
+        assert_eq!(on_the_page("MAX_ASKED"), MAX_ASKED);
+        // The reasons a picture was not kept, likewise: one added here and
+        // not worded on the page would be shown as a full budget.
+        let decl = "export const UNKEPT = [";
+        let at = js.find(decl).expect("UNKEPT is in verdict.js");
+        let list = &js[at + decl.len()..];
+        let worded: Vec<&str> = list[..list.find(']').unwrap()]
+            .split(',')
+            .map(|s| s.trim().trim_matches('\''))
+            .filter(|s| !s.is_empty())
+            .collect();
+        assert_eq!(worded, [UNKEPT_BUDGET, UNKEPT_NOT_OWNER_USE]);
+    }
+
+    /// A line that pinned nothing is never said to be kept: a development
+    /// run's verdict, and one the budget refused. An act that is no verdict
+    /// has nothing to keep.
+    #[test]
+    fn a_verdict_that_kept_no_picture_says_so() {
+        use mecha_core::session::SessionKind;
+        let event = |kind: Kind, session_kind: Option<SessionKind>, refused: &[&str]| Event {
+            sha: "a".repeat(64),
+            surface: Surface::Chat,
+            persona: None,
+            chat: "c".into(),
+            session_kind,
+            kind,
+            reason: None,
+            losers: Vec::new(),
+            share: None,
+            refused: refused.iter().map(|s| s.to_string()).collect(),
+            at: chrono::Utc::now(),
+        };
+        let owner = said(&event(Kind::Up, None, &[]));
+        assert_eq!(owner["kept"], true);
+        assert!(owner.get("unkept").is_none());
+        let full = said(&event(Kind::Up, None, &["x"]));
+        assert_eq!(
+            (full["kept"].clone(), full["unkept"].clone()),
+            (false.into(), "budget".into())
+        );
+        let test = said(&event(Kind::Up, Some(SessionKind::Test), &[]));
+        assert_eq!(
+            (test["kept"].clone(), test["unkept"].clone()),
+            (false.into(), "not_owner_use".into())
+        );
+        // A take-back verdicts nothing, in any run.
+        let cleared = said(&event(Kind::Clear, Some(SessionKind::Test), &[]));
+        assert_eq!(cleared["kept"], true);
     }
 
     /// The chips the card offers after a 👎 are the store's faults, in its

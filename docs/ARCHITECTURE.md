@@ -1487,7 +1487,10 @@ otherwise spend the budget for good. `needs` is the one reading of "which
 pictures do these lines need": the take-back and `Store::forget` remove
 pins by it (`still_pinned`), and `Store::standing` counts by it, so
 `mecha doctor` never calls a released pin a lost one. A release that fails
-after the line is written is logged and never answered as "not recorded". `Clear` is a kind added to a wire format: a build from before
+after the line is written is logged and never answered as "not recorded". A take-back
+names its picture by the file's bytes, as every act does (`Picture::open`), so one whose
+file has left the chat's workspace cannot be taken back from the card, only forgotten
+with its chat. `Clear` is a kind added to a wire format: a build from before
 it reads the line as `Unknown`, so there the taken-back tap still shows and
 its picture stays pinned, which is the safe direction for both. The card
 learns what stands from `Store::taps_shown`, which reads no picture for a
