@@ -55,7 +55,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   them and its procedure would have been carried into each one's compaction.
   It is now kept per conversation, and the tool surface is worked out for
   the run that asks. `mecha chat`, `mecha tui` and `mecha batch` behave as
-  before. Web chat and Slack still load no skills.
+  before.
+- **Web chats carry your skills.** The web app's assistant now lists your
+  enabled skills and can load one, in an ordinary chat, a task's
+  conversation, a call, and an incognito chat (loading one reads a file you
+  wrote and writes nothing, and a closed incognito chat's loads go with its
+  room). A skill you add or edit reaches web chats after `mecha serve`
+  restarts. Slack still loads none.
 - **A resumed conversation gets its loaded skills back.** `mecha chat
   --resume`, `mecha tui`, `mecha run` and a resumed question now read which
   skills the conversation had loaded from its transcript, so a skill's

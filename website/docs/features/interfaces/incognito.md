@@ -86,6 +86,7 @@ someone remembers to block it.
 | `shell`, only inside a sealed sandbox (see below) | Every other MCP server's tools |
 | `image_generate`, only where the image server's copies can be deleted (see below) | |
 | `http_fetch`, until the [interlock](/docs/features/security) arms | |
+| Your [skills](/docs/features/learning/skills): loading one reads a file you wrote and writes nothing | |
 
 Like any web chat you start, it begins in `ask` (or the mode you chose under
 Settings → Chats), and the permission chip works as usual.
