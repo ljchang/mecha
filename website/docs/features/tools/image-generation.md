@@ -147,9 +147,11 @@ It also picks a size: `square` (1024×1024), `landscape` (1344×768) or
   people in it, and when there are more than the scene has it draws the
   picture again at another seed, up to twice more, and keeps the best. A
   redraw adds a render's time; the count itself takes a second or two. A
-  picture that continues an earlier one keeps that one's seed so its room
-  stays the same, so it is counted but not drawn again: the result says
-  how many people it seems to show. `[image] people_check = false` turns
+  picture that continues an earlier one is first drawn at that one's seed,
+  which keeps its room the same. When that render shows a person too many
+  it is drawn again at other seeds as well, and the first is kept unless a
+  later one shows the right number: the room can look different in a
+  picture fixed this way, and the result says so. `[image] people_check = false` turns
   the count off.
 
 `mecha run`, `mecha batch` and evals can also pass a `seed` to reproduce a

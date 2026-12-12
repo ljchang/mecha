@@ -39,6 +39,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A picture that continues an earlier one is drawn again when it shows a
+  person too many.** Such a picture is drawn at the earlier one's seed,
+  which keeps its room, and until now it was counted but never drawn again:
+  the result only said how many people it seemed to show. The extra person
+  rides that seed (of one-person pictures of this kind on record, 15 of the
+  25 that followed one counted over were over themselves, against 16 of the
+  126 that followed one counted right). It is now drawn again at up to two
+  other seeds; the first render is kept unless a later one shows the right
+  number, so the room changes only for a picture that fixes the count, and
+  the result says when it did. The manifest's `people_check` gains `layout`:
+  how like the earlier picture each render's layout is.
+
 - **A loaded skill belongs to the conversation that loaded it.** The `skill`
   tool kept one list of loaded skills per agent, so where one agent serves
   several conversations a skill's `tools:` list would have narrowed all of

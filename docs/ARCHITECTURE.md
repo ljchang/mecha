@@ -804,7 +804,7 @@ The routes, in the result's own words and the manifest's `route`:
 |---|---|---|
 | `new` | no `picture` | the E1–E12 compile, library portraits at 512², up to `MAX_CAST` (5) |
 | `placed` | no `picture`, the setting a photo | an edit of the photo, each face's head crop |
-| `restaged` | a pose or a place in the frame (`where`), the camera, the setting, the light, the style, `together` as the call states it, or a removal, on a picture whose people are known | words setting: a new picture at the base picture's seed (it keeps the room: 1/1 with, 6/6 different rooms without). Photo setting: the photo again, everyone's crops, the photo's hash checked so a different file under its name is refused |
+| `restaged` | a pose or a place in the frame (`where`), the camera, the setting, the light, the style, `together` as the call states it, or a removal, on a picture whose people are known | words setting: a new picture at the base picture's seed (it keeps the room: 1/1 with, 6/6 different rooms without), and at other seeds only when that render counts a person too many (below, "A new picture is counted after it is drawn"). Photo setting: the photo again, everyone's crops, the photo's hash checked so a different file under its name is refused |
 | `edited` | clothes, an expression, someone added (a relation their arrival ends is cleared, not restaged), the text, or a restage on a picture with no record, whose keep sentence names only what the change leaves alone | an edit of the picture, crops for the people it changes |
 | `retouched` | `retouch`, on its own | an edit of the picture, no crops, a `mask` if given |
 | `redrawn` | nothing changed | the same render plan at a fresh seed |
@@ -1338,8 +1338,7 @@ loop is what stops a picture loop (`IMAGE-DESIGN.md` §5.5).
   2026-11-12). The finished picture goes back to SAM in the same job, one
   mask a find (`people_graph`, `people_in`), and a picture showing more
   people than its scene has is drawn again at a fresh seed, at most twice
-  more (`PEOPLE_REDRAWS`); the render with the fewest over is kept and its
-  seed is the record's.
+  more (`PEOPLE_REDRAWS`); the kept render's seed is the record's.
   - **"person" is what SAM is asked for.** It returns two people who
     touch as one find, and a forearm reaching into the frame as a person.
     "head" finds the touching copy but calls two heads in many faces seen
@@ -1352,13 +1351,30 @@ loop is what stops a picture loop (`IMAGE-DESIGN.md` §5.5).
     (`Plan::seen_from`): there a hand or an arm of the person not drawn
     is in the frame, and SAM counts it (3 to 5 finds where the scene had
     2). An edit and a layered build are not counted.
-  - **Only a picture at a seed of its own is drawn again.** A restage
-    keeps the scene's seed, which keeps its room, and a caller's seed is
-    the caller's: those are counted and what was found is said.
+  - **Which are drawn again, and which render is kept, follow how the
+    picture took its seed** (`imagegen::Again`). At a seed of its own: the
+    render with the fewest people, the first on a tie. A restage at its
+    scene's seed (`picture::Seed::Base`, since 2026-12-12): drawn again
+    like any other, and the first render is kept unless a later one counts
+    right. That seed is what keeps the room, so a render still over would
+    move the room and fix nothing; one that counts right becomes the
+    record's seed, and the next restage starts from it. A caller's seed is
+    the caller's: counted, said, never drawn again.
+  - **The scene's seed carries an extra person as it carries the room.**
+    Of the one-person restages on record that share a seed with an earlier
+    picture, 15 of the 25 that followed one counted over were over
+    themselves, against 16 of the 126 that followed one counted right
+    (2026-12-12, counted afterwards with `people_graph`'s graph). Until
+    then a restage was counted and said, never drawn again.
   - **What the result says:** nothing when the first render counted right;
-    that it was drawn again when a redraw fixed it; and, when none did or
-    none was allowed, how many people the picture seems to show against
-    the scene's. The manifest's `people_check` holds the counts.
+    that it was drawn again when a redraw fixed it, and for a restage that
+    its place may look different from the picture it was restaged from;
+    and, when none did or none was allowed, how many people the picture
+    seems to show against the scene's. The manifest's `people_check` holds
+    the counts, and for a restage drawn more than once its `layout`: each
+    render's `layout_similarity` to the picture restaged from, the first at
+    the scene's seed and the rest not, which is what a fresh seed cost the
+    room.
   - **Only too many is acted on.** Two people touching come back as one
     body, so too few means nothing; that is also how the count misses a
     copy that touches the original.
