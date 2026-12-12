@@ -130,7 +130,7 @@ fn carried_picture(src: &str) -> bool {
 enum Pictures {
     /// Note each picture's web address, as the sender wrote it and in the
     /// order met. The markup this pass returns is not used.
-    Find(Arc<Mutex<Vec<String>>>),
+    Find(Arc<Mutex<(Vec<String>, HashSet<String>)>>),
     /// The page a browser is given: a `data:` picture stands, an address
     /// in the map is replaced by the `data:` picture fetched for it, and
     /// any other is dropped.
@@ -185,8 +185,8 @@ fn cleaned(html: &str, pictures: Pictures) -> String {
                         let lower = value.trim_start().to_ascii_lowercase();
                         if lower.starts_with("https:") || lower.starts_with("http:") {
                             let mut found = found.lock().unwrap();
-                            if !found.iter().any(|f| f == value) {
-                                found.push(value.to_string());
+                            if found.1.insert(value.to_string()) {
+                                found.0.push(value.to_string());
                             }
                         }
                         None
@@ -339,6 +339,34 @@ fn picture_type(content_type: &str) -> Option<&'static str> {
     }
 }
 
+/// The operator's word on which hosts may be asked at all: `[security]
+/// blocked_domains` and `allowed_domains`, read as `http_fetch` reads
+/// them (`tool::builtin::check_url`). A host matches an entry by being it
+/// or a name under it; blocked is checked first, and a non-empty allowed
+/// list admits only what is on it.
+#[derive(Debug, Default, Clone)]
+pub struct Domains {
+    pub blocked: Vec<String>,
+    pub allowed: Vec<String>,
+}
+
+impl Domains {
+    pub fn admits(&self, address: &str) -> bool {
+        let Some(host) = url::Url::parse(address.trim()).ok().and_then(|u| {
+            u.host_str()
+                .map(|h| h.trim_end_matches('.').to_ascii_lowercase())
+        }) else {
+            return false;
+        };
+        let matches = |pattern: &String| {
+            let pattern = pattern.trim_start_matches('.').to_ascii_lowercase();
+            host == pattern || host.ends_with(&format!(".{pattern}"))
+        };
+        !self.blocked.iter().any(matches)
+            && (self.allowed.is_empty() || self.allowed.iter().any(matches))
+    }
+}
+
 /// What one pass may still take in, across all its pictures: bytes are
 /// drawn from it as they arrive, so the total is a cap on what is
 /// fetched and held, not only on what is written into the page.
@@ -383,9 +411,14 @@ struct Vetting<A, R> {
 /// pinned to those addresses so nothing resolves the name a second time.
 /// A redirect is followed by hand, as a new hop. `None` for anything
 /// else; the caller leaves the picture out.
-pub async fn fetch_picture(src: &str, budget: &Budget) -> Option<(&'static str, Vec<u8>)> {
+pub async fn fetch_picture(
+    src: &str,
+    budget: &Budget,
+    domains: &Domains,
+) -> Option<(&'static str, Vec<u8>)> {
     let vetting = Vetting {
-        allowed: public_picture,
+        // Every hop, so a redirect cannot lead off the operator's lists.
+        allowed: |at: &str| public_picture(at) && domains.admits(at),
         resolve: |host: String, port: u16| async move {
             tokio::net::lookup_host((host.as_str(), port))
                 .await
@@ -526,9 +559,9 @@ where
             Tally::default(),
         );
     }
-    let found = Arc::new(Mutex::new(Vec::new()));
+    let found = Arc::new(Mutex::new((Vec::new(), HashSet::new())));
     cleaned(&email.body_html, Pictures::Find(Arc::clone(&found)));
-    let on_the_web = std::mem::take(&mut *found.lock().unwrap());
+    let on_the_web = std::mem::take(&mut found.lock().unwrap().0);
     let wanted: Vec<String> = on_the_web
         .iter()
         .filter(|src| public_picture(src))
@@ -546,14 +579,15 @@ where
 }
 
 /// The page the browser prints, with the message's web pictures fetched
-/// ([`fetch_picture`]) and written into it.
-pub async fn page(email: &Email) -> (String, Tally) {
+/// ([`fetch_picture`]) and written into it. `domains` is the operator's
+/// lists; `None` is "they could not be read", and then no picture is
+/// asked for at all and every one is counted missing.
+pub async fn page(email: &Email, domains: Option<&Domains>) -> (String, Tally) {
     let budget = Budget::new(MAX_PICTURES_TOTAL);
     let budget = &budget;
-    let (body, tally) = body(
-        email,
-        |src| async move { fetch_picture(&src, budget).await },
-    )
+    let (body, tally) = body(email, |src| async move {
+        fetch_picture(&src, budget, domains?).await
+    })
     .await;
     (framed(email, &body), tally)
 }
@@ -1019,6 +1053,41 @@ mod tests {
         );
     }
 
+    /// The operator's lists hold here as they do for `http_fetch`, and
+    /// before any name is looked up: a blocked host is not asked, and with
+    /// an allowed list only a host on it is. With no lists readable, the
+    /// page asks for no picture at all.
+    #[tokio::test]
+    async fn the_operators_domain_lists_hold_for_a_picture() {
+        let lists = |blocked: &[&str], allowed: &[&str]| Domains {
+            blocked: blocked.iter().map(|s| s.to_string()).collect(),
+            allowed: allowed.iter().map(|s| s.to_string()).collect(),
+        };
+        let open = lists(&[], &[]);
+        assert!(open.admits("https://img.air.example/a.png"));
+        let blocked = lists(&["Air.Example"], &[]);
+        assert!(!blocked.admits("https://img.air.example/a.png"));
+        assert!(!blocked.admits("https://air.example./a.png"));
+        assert!(blocked.admits("https://notair.example/a.png"));
+        let only = lists(&["bad.cdn.example"], &[".cdn.example"]);
+        assert!(only.admits("https://x.cdn.example/a.png"));
+        assert!(
+            !only.admits("https://bad.cdn.example/a.png"),
+            "blocked wins"
+        );
+        assert!(!only.admits("https://img.air.example/a.png"));
+        assert!(!only.admits("not a url"));
+        let message = email(
+            "s",
+            "<img src=\"https://img.air.example/a.png\" alt=\"a\">",
+            "",
+        );
+        let (page, tally) = page(&message, None).await;
+        assert_eq!(tally.fetched, 0);
+        assert_eq!(tally.missed, 1);
+        assert!(page.contains("alt=\"a\"") && !page.contains("img.air.example"));
+    }
+
     /// What comes back must call itself a picture of a kind written in.
     #[test]
     fn only_a_picture_is_written_into_the_page() {
@@ -1079,7 +1148,12 @@ mod tests {
             "not a url",
         ] {
             let budget = Budget::new(1 << 20);
-            assert!(fetch_picture(no, &budget).await.is_none(), "{no}");
+            assert!(
+                fetch_picture(no, &budget, &Domains::default())
+                    .await
+                    .is_none(),
+                "{no}"
+            );
         }
     }
 

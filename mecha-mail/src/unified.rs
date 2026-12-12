@@ -2098,7 +2098,16 @@ impl MailTools {
                 let Some(browser) = crate::pdf::find_browser() else {
                     return fail(crate::pdf::no_browser());
                 };
-                let (page, pictures) = crate::pdf::page(email).await;
+                // The operator's lists of hosts, as `http_fetch` reads
+                // them. A config that cannot be read is no list at all, so
+                // no picture is asked for.
+                let domains = mecha_core::config::Config::load_global()
+                    .ok()
+                    .map(|config| crate::pdf::Domains {
+                        blocked: config.security.blocked_domains,
+                        allowed: config.security.allowed_domains,
+                    });
+                let (page, pictures) = crate::pdf::page(email, domains.as_ref()).await;
                 let bytes = match crate::pdf::render(&browser, &page, MAX_ATTACHMENT).await {
                     Ok(bytes) => bytes,
                     Err(e) => return fail(format!("the message was not made into a PDF: {e}")),

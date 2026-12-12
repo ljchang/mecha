@@ -375,7 +375,7 @@ A receipt or confirmation often arrives as the email itself, with no file
 attached. `mail_message_pdf` saves one message as a PDF in the same folder,
 the way printing it would: From, To, Date and Subject, then the body as laid
 out. The saved path can then go on a reply (`mail_send` and `mail_reply` take
-it under `attachments`). Four things to know:
+it under `attachments`). Five things to know:
 
 - **It needs Google Chrome or Chromium on the machine.** mecha finds one and
   never installs one; with none, the tool says so. To name one outright, set
@@ -390,7 +390,8 @@ it under `attachments`). Four things to know:
   fetches each picture itself and checks every step, redirects included: a
   name that leads to this machine or its network is not asked. The browser
   that prints the page has no network at all, no script runs and no cookie
-  is sent. With `block_sends_after_private` on, the tool is refused once
+  is sent. `[security] blocked_domains` and `allowed_domains` hold for
+  these fetches as they do for `http_fetch`. With `block_sends_after_private` on, the tool is refused once
   private data is in the chat, as any sender is.
 - **A picture attached inside the message is not shown yet.** Its caption
   stands in for it. A receipt that is only such a picture comes out blank;
