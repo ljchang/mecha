@@ -36,6 +36,7 @@ Taken later the same day, in answer to §11's questions:
 |---|---|
 | V5 | **The harness may read a vendor's sign-in email**, within rung 3's four bounds (§6). Asked as O1; the owner's answer was "yes". |
 | V6 | **The vault may store an authenticator seed.** Asked as O3; the owner's answer was "yes". The same seed stays in the owner's own authenticator, which keeps working (§8). |
+| V7 | **Every key mecha holds ends up in the vault.** "Eventually I would like all keys to be stored in the vault." Read as a direction, not a step of this build: §3's *attach* is designed for it from the start, and §10 gives the order. |
 
 The 2026-11-18 ruling was that vault research waits until autonomous work
 has a shape, so its use cases are known. The owner asking for it with a use
@@ -147,6 +148,13 @@ one edit an attacker wants.
   one host. The caller supplies a path from the recipe, never a host.
 
 Both report success or a typed refusal, and nothing else.
+
+**Attach is a forwarding proxy, built general from the first step** (V7).
+A client sends its request to the vault with a handle in place of the key;
+the vault adds the header and forwards to that entry's host, streaming the
+answer back. Step 1 needs only a PDF download, but a model provider's
+streamed reply and a timer's push go through the same door later, and a
+door built for one download would be rebuilt.
 
 **Where the key lives**, and what each choice protects against:
 
@@ -372,11 +380,26 @@ Stated so nobody mistakes it for closed.
 - **The GitHub collector moving to the vault.** `gh` keeps its login until
   step 1 has held for a cycle; then it is the change to one function that
   `GITHUB-DASHBOARD-DESIGN.md` §8 describes.
-- **Moving the secrets mecha already holds** — provider keys named by
-  environment variable, the Slack credentials, the factory keys, the mail
-  and Docs tokens. Each is its own client to change, and the provider keys
-  are used by the agent's own process, the one the vault keeps secrets
-  from. Case by case, after step 1.
+- **Moving the secrets mecha already holds**, in this build. V7 makes it
+  the direction; each is its own client to change, so each is its own
+  change after step 1 has held for a cycle. The order is by how well the
+  secret fits *attach*:
+  1. *A key sent as a header to one host*: the factory's scoped keys, a
+     GitHub token. A change to one function each, the same shape as
+     step 1.
+  2. *The model providers' keys.* The agent's own process uses them, so
+     it becomes a client of the proxy and every cloud request takes one
+     more hop on the same machine. With the vault down there is no cloud
+     model; the local one needs no key.
+  3. *OAuth tokens* (mail, calendar, documents). The vault would hold the
+     refresh token and do the refresh itself, which moves
+     `mecha-mail`'s token lifecycle into it.
+  4. *A long-lived connection* (Slack's socket) and *a third-party MCP
+     server that wants a key in its environment*. Neither fits: the first
+     needs the proxy to carry a websocket, and the second can only be
+     served by handing the value to a child process, which is the verb §3
+     says does not exist. Each needs a design of its own, and the second
+     may stay outside the vault.
 - **macOS.** The Keychain is the obvious key store there; not designed here.
 
 ## 11. Open
