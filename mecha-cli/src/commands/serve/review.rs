@@ -208,6 +208,49 @@ pub async fn list(State(state): St) -> Response {
     Json(serde_json::json!({ "pending": pending, "resolved": resolved })).into_response()
 }
 
+#[derive(serde::Deserialize)]
+pub struct FileQuery {
+    name: String,
+}
+
+/// The entry of a draft's arguments that carries the file named `name`.
+/// The request names a file; which bytes that is comes out of the draft.
+fn carried_entry<'a>(args: &'a serde_json::Value, name: &str) -> Option<&'a serde_json::Value> {
+    args[mecha_core::carried::ARG]
+        .as_array()?
+        .iter()
+        .find(|e| e["name"].as_str() == Some(name))
+}
+
+/// GET /api/outbox/{id}/file?name= — one file a draft carries, for the
+/// owner to look at before releasing it: the kept copy, read and checked
+/// against its pin as a release checks it (`carried::kept`), so a copy a
+/// release would refuse is refused here and never shown as the file.
+pub async fn file(
+    State(state): St,
+    UrlPath(id): UrlPath<String>,
+    Query(q): Query<FileQuery>,
+) -> Response {
+    let store = match OutboxStore::open(&state.review.outbox_root) {
+        Ok(s) => s,
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}\n")).into_response(),
+    };
+    let missing = || (StatusCode::NOT_FOUND, "no such file\n").into_response();
+    // The page holds the whole id, and one draft's file is one read.
+    let Ok(Some(item)) = store.item_exact(&id) else {
+        return missing();
+    };
+    let Some(entry) = carried_entry(&item.args, &q.name).cloned() else {
+        return missing();
+    };
+    let dir = mecha_core::carried::store_dir(&state.review.outbox_root);
+    match tokio::task::spawn_blocking(move || mecha_core::carried::kept(&dir, &entry)).await {
+        Ok(Ok(bytes)) => super::files::stored(bytes, &q.name),
+        Ok(Err(why)) => (StatusCode::CONFLICT, format!("{why}\n")).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{e}\n")).into_response(),
+    }
+}
+
 /// GET /api/outbox/{id} — the whole reviewable object.
 pub async fn detail(State(state): St, UrlPath(id): UrlPath<String>) -> Response {
     let store = match OutboxStore::open(&state.review.outbox_root) {
@@ -1180,6 +1223,45 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_drafts_file_is_its_entry_by_name_and_shown_only_if_it_is_the_pinned_bytes() {
+        use mecha_core::carried::kept;
+        let dir = std::env::temp_dir().join(format!("mecha-outbox-file-{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // sha256 of "%PDF".
+        let sha = "315d429b7714cedb6ad04ac31240145257692630457f3c88253c5beceac76027";
+        std::fs::write(dir.join(sha), b"%PDF").unwrap();
+        let args = json!({"attachments": [
+            {"name": "receipt.pdf", "sha256": sha, "size": 4},
+            {"name": "loose.pdf", "path": "attachments/loose.pdf"},
+            {"name": "odd.pdf", "sha256": "../../etc/passwd", "size": 4},
+            {"name": "resized.pdf", "sha256": sha, "size": 5},
+        ]});
+        let entry = carried_entry(&args, "receipt.pdf").unwrap();
+        assert_eq!(kept(&dir, entry).unwrap(), b"%PDF");
+        // Not in the draft: the request's text is a name and nothing else.
+        for name in ["absent.pdf", sha, "../files/x"] {
+            assert!(carried_entry(&args, name).is_none(), "{name}");
+        }
+        assert!(carried_entry(&json!({}), "receipt.pdf").is_none());
+        // In the draft and not a pin, or not the pinned bytes: refused.
+        for name in ["loose.pdf", "odd.pdf", "resized.pdf"] {
+            assert!(
+                kept(&dir, carried_entry(&args, name).unwrap()).is_err(),
+                "{name}"
+            );
+        }
+        std::fs::write(dir.join(sha), b"%PDX").unwrap();
+        let swapped = kept(&dir, entry).unwrap_err();
+        assert!(
+            swapped.contains("not the file that was reviewed"),
+            "{swapped}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use mecha_core::agent::Taint;
     use serde_json::json;
 

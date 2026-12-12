@@ -130,6 +130,36 @@ pub async fn download(
     serve(ws, q.path).await
 }
 
+/// Bytes the caller already proved are ones it may hand out, served as a
+/// file out of a chat's folder is ([`serve`]): a picture, judged by `name`,
+/// with its own type so the page can show it, and anything else as inert
+/// bytes to download. The page's viewer reads a PDF's bytes and paints
+/// them itself; nothing here is given a type a browser opens as a document.
+pub(super) fn stored(bytes: Vec<u8>, name: &str) -> Response {
+    let leaf = tame_filename(name.rsplit('/').next().unwrap_or(name));
+    let nosniff = (
+        header::X_CONTENT_TYPE_OPTIONS,
+        header::HeaderValue::from_static("nosniff"),
+    );
+    match inline_image_type(std::path::Path::new(&leaf)) {
+        Some(mime) => {
+            ([(header::CONTENT_TYPE, mime.to_string())], [nosniff], bytes).into_response()
+        }
+        None => (
+            [
+                (header::CONTENT_TYPE, "application/octet-stream".to_string()),
+                (
+                    header::CONTENT_DISPOSITION,
+                    format!("attachment; filename=\"{leaf}\""),
+                ),
+            ],
+            [nosniff],
+            bytes,
+        )
+            .into_response(),
+    }
+}
+
 /// A file the caller already proved is one it may hand out — a persona's
 /// file found by name in its own listing — as an attachment of inert bytes
 /// under a tamed name, streamed and bounded like `serve`. Never inline: a
@@ -243,6 +273,31 @@ mod tests {
         // script with the owner's auth, so it must never carry its own type.
         for name in ["page.html", "img.svg", "doc.xml", "a.js", "x.pdf"] {
             assert_eq!(inline_image_type(Path::new(name)), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn stored_bytes_are_a_picture_by_their_name_and_inert_otherwise() {
+        let shown = stored(b"bytes".to_vec(), "scans/Receipt.PNG");
+        assert_eq!(shown.status(), StatusCode::OK);
+        assert_eq!(shown.headers()[header::CONTENT_TYPE], "image/png");
+        assert!(shown.headers().get(header::CONTENT_DISPOSITION).is_none());
+        assert_eq!(shown.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        for name in ["receipt.pdf", "page.html", "drawing.svg", "x.png.html"] {
+            let inert = stored(b"bytes".to_vec(), name);
+            assert_eq!(
+                inert.headers()[header::CONTENT_TYPE],
+                "application/octet-stream",
+                "{name}"
+            );
+            assert!(
+                inert.headers()[header::CONTENT_DISPOSITION]
+                    .to_str()
+                    .unwrap()
+                    .starts_with("attachment"),
+                "{name}"
+            );
+            assert_eq!(inert.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
         }
     }
 }
