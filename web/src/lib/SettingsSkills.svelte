@@ -187,7 +187,7 @@
             <details class="file">
               <summary><span class="fname">{f.path}</span> <span class="meta">{sizeLine(f.size)}</span></summary>
               {#if f.text !== null}<pre class="text">{f.text}</pre>{/if}
-              {#if fileNote(f, skills.limits)}<div class="sub bad">{fileNote(f, skills.limits)}</div>{/if}
+              {#if fileNote(f)}<div class="sub bad">{fileNote(f)}</div>{/if}
             </details>
           {/each}
           {#if blocked}
@@ -224,7 +224,11 @@
 
   <h3>Installed</h3>
   <p class="hint">In <code>{skills.dir}</code>.</p>
-  {#if !skills.skills.length && !skills.errors.length}
+  {#if skills.dir_error}
+    <div class="card notice">
+      The skill store could not be read, so what is installed is unknown: {skills.dir_error}
+    </div>
+  {:else if !skills.skills.length && !skills.errors.length}
     <div class="card"><div class="sub">No skills are installed.</div></div>
   {/if}
   {#each skills.skills as s (s.name)}

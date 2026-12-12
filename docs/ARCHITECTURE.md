@@ -6411,6 +6411,14 @@ Decisions, each a bug if undone:
     directory name. A refusal writes nothing and returns the parser's
     sentence. An edit is a temp sibling and a rename, so a dropped
     connection leaves the old file whole.
+  - **A save carries the digest its page read, always.** A save with no
+    `base` answers 400 and one whose file changed since answers 409; there
+    is no save that skips the comparison, so an edit made at a terminal is
+    never overwritten from a stale page.
+  - **A store that cannot be listed is said.** `SkillStore::load` reads an
+    unreadable store as an empty one, so the list carries `dir_error`
+    (`owner::store_problem`) when the store path is there and is not a
+    readable directory. A store that is not there yet is no skills.
   - **Names are one path component.** Every skill and draft name passes
     `skill::validate_name` before a directory is joined, and no route takes
     a file path from the client: a draft's files come from the server's own

@@ -12,6 +12,8 @@ export function skillsLine(state) {
   const n = state.skills?.length ?? 0;
   const broken = state.errors?.length ?? 0;
   const drafts = state.drafts?.length ?? 0;
+  // A store that could not be read is unknown, never "no skills".
+  if (state.dir_error) return { text: 'the skill store could not be read', bad: true };
   const parts = [n ? `${n} skill${n === 1 ? '' : 's'}` : 'no skills'];
   if (broken) parts.push(`${broken} did not load`);
   if (state.drafts_error) parts.push('drafts unreadable');
@@ -45,11 +47,16 @@ export function sizeLine(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+const utf8 = new TextEncoder();
+
 // What the page says under a draft's bundled file when it is not shown
-// whole. `null` when the whole text is there.
-export function fileNote(file, limits) {
+// whole. `null` when the whole text is there. The size said to be shown is
+// the size of the text that was sent, which can be less than the per-file
+// limit when the draft's total is nearly spent.
+export function fileNote(file) {
   if (file.shown === 'cut') {
-    return `Cut: the first ${sizeLine(limits?.shown_bytes)} of ${sizeLine(file.size)} is shown. The rest installs unread.`;
+    const sent = utf8.encode(file.text ?? '').length;
+    return `Cut: the first ${sizeLine(sent)} of ${sizeLine(file.size)} is shown. The rest installs unread.`;
   }
   if (file.shown === 'binary') return 'Not text, so it is not shown. It installs unread.';
   if (file.shown === 'not_shown') return 'Not shown: this draft holds more text than the page shows. It installs unread.';

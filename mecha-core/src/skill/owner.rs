@@ -174,6 +174,22 @@ fn read_regular(path: &Path, cap: u64) -> std::io::Result<Option<Vec<u8>>> {
 
 // ─── Installed skills ────────────────────────────────────────────────────
 
+/// Why the store cannot be listed, if it cannot: it is there and is not a
+/// directory, or it cannot be read. A store that is not there yet is no
+/// skills, and is not a problem. The loader reads an unreadable store as an
+/// empty one, so a surface that lists the store asks this beside it.
+pub fn store_problem(store: &Path) -> Option<String> {
+    // `metadata`, which follows a link: the store itself may be one.
+    match std::fs::metadata(store) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => Some(format!("{} could not be read: {e}", store.display())),
+        Ok(m) if !m.is_dir() => Some(format!("{} is not a directory", store.display())),
+        Ok(_) => std::fs::read_dir(store)
+            .err()
+            .map(|e| format!("{} could not be read: {e}", store.display())),
+    }
+}
+
 /// One file bundled beside a `SKILL.md`, as a row lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bundled {
@@ -316,16 +332,12 @@ pub fn read_skill_md(store: &Path, name: &str) -> Result<SkillText, Refusal> {
 }
 
 /// Save an edit of one installed skill's `SKILL.md`: validate, then write,
-/// in that order. `base` is the digest the page read; when given, a file
-/// that changed since is refused rather than overwritten from a stale page.
+/// in that order. `base` is the digest the page read, and it is required: a
+/// file that changed since is refused rather than overwritten from a stale
+/// page, and there is no save that skips the comparison.
 ///
 /// Edits only: a skill that is not in the store is not created here.
-pub fn save_skill_md(
-    store: &Path,
-    name: &str,
-    raw: &str,
-    base: Option<&str>,
-) -> Result<Skill, Refusal> {
+pub fn save_skill_md(store: &Path, name: &str, raw: &str, base: &str) -> Result<Skill, Refusal> {
     let (dir, path) = installed_paths(store, name)?;
     if raw.len() > MAX_SKILL_MD_BYTES {
         return Err(Refusal::Invalid(format!(
@@ -334,15 +346,13 @@ pub fn save_skill_md(
         )));
     }
     let skill = parse_as(raw, &dir, name).map_err(Refusal::Invalid)?;
-    if let Some(base) = base {
-        let disk = read_regular(&path, MAX_SKILL_MD_BYTES as u64)
-            .map_err(|e| io("reading SKILL.md", e))?;
-        if disk.as_deref().map(text_digest).as_deref() != Some(base) {
-            return Err(Refusal::Conflict(format!(
-                "the SKILL.md of `{name}` changed since this page read it; reload to see the \
-                 change, then edit again"
-            )));
-        }
+    let disk =
+        read_regular(&path, MAX_SKILL_MD_BYTES as u64).map_err(|e| io("reading SKILL.md", e))?;
+    if disk.as_deref().map(text_digest).as_deref() != Some(base) {
+        return Err(Refusal::Conflict(format!(
+            "the SKILL.md of `{name}` changed since this page read it; reload to see the \
+             change, then edit again"
+        )));
     }
     // Temp sibling and rename: the same directory, so the rename cannot
     // cross a filesystem, and a crash between the two leaves the old file
@@ -926,24 +936,26 @@ mod tests {
         assert_eq!(read.problem, None);
 
         let new = md("weekly-notes", "Write the week's notes on Friday.");
-        let saved = save_skill_md(&s.store(), "weekly-notes", &new, Some(&read.digest)).unwrap();
+        let saved = save_skill_md(&s.store(), "weekly-notes", &new, &read.digest).unwrap();
+        // Each refusal below carries the right digest: it is the content that is refused.
+        let now = text_digest(new.as_bytes());
         assert_eq!(saved.description, "Write the week's notes on Friday.");
         let path = s.store().join("weekly-notes/SKILL.md");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), new);
 
         // Does not parse: refused with the parser's sentence, nothing written.
-        let e = save_skill_md(&s.store(), "weekly-notes", "no frontmatter", None).unwrap_err();
+        let e = save_skill_md(&s.store(), "weekly-notes", "no frontmatter", &now).unwrap_err();
         assert!(matches!(e, Refusal::Invalid(_)), "{e:?}");
         // A renamed skill: the directory would no longer match.
         let e =
-            save_skill_md(&s.store(), "weekly-notes", &md("monthly-notes", "d"), None).unwrap_err();
+            save_skill_md(&s.store(), "weekly-notes", &md("monthly-notes", "d"), &now).unwrap_err();
         assert!(
             e.message().contains("the directory is `weekly-notes`"),
             "{e}"
         );
         // Over the size limit, whatever it parses as.
         let big = format!("{new}{}", "x".repeat(MAX_SKILL_MD_BYTES));
-        let e = save_skill_md(&s.store(), "weekly-notes", &big, None).unwrap_err();
+        let e = save_skill_md(&s.store(), "weekly-notes", &big, &now).unwrap_err();
         assert!(matches!(e, Refusal::Invalid(_)), "{e:?}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), new);
         // No temp sibling is left behind by a save or a refusal.
@@ -966,9 +978,17 @@ mod tests {
             &s.store(),
             "weekly-notes",
             &md("weekly-notes", "three"),
-            Some(&read.digest),
+            &read.digest,
         )
         .unwrap_err();
+        assert!(matches!(e, Refusal::Conflict(_)), "{e:?}");
+        assert_eq!(
+            std::fs::read_to_string(s.store().join("weekly-notes/SKILL.md")).unwrap(),
+            theirs
+        );
+        // No digest is not a way round the comparison.
+        let e = save_skill_md(&s.store(), "weekly-notes", &md("weekly-notes", "three"), "")
+            .unwrap_err();
         assert!(matches!(e, Refusal::Conflict(_)), "{e:?}");
         assert_eq!(
             std::fs::read_to_string(s.store().join("weekly-notes/SKILL.md")).unwrap(),
@@ -980,7 +1000,7 @@ mod tests {
     fn a_save_never_creates_a_skill_and_never_takes_a_path_for_a_name() {
         let s = Scratch::new();
         let e =
-            save_skill_md(&s.store(), "weekly-notes", &md("weekly-notes", "d"), None).unwrap_err();
+            save_skill_md(&s.store(), "weekly-notes", &md("weekly-notes", "d"), "").unwrap_err();
         assert!(matches!(e, Refusal::NotFound(_)), "{e:?}");
         assert!(!s.store().join("weekly-notes").exists());
         for bad in [
@@ -995,7 +1015,7 @@ mod tests {
         ] {
             for result in [
                 read_skill_md(&s.store(), bad).map(|_| ()),
-                save_skill_md(&s.store(), bad, &md("x", "d"), None).map(|_| ()),
+                save_skill_md(&s.store(), bad, &md("x", "d"), "").map(|_| ()),
                 read_draft(&s.drafts(), bad).map(|_| ()),
                 install_draft(&s.drafts(), &s.store(), bad, "").map(|_| ()),
                 discard_draft(&s.drafts(), bad),
@@ -1036,7 +1056,7 @@ mod tests {
         ));
         let edit = md("weekly-notes", "changed");
         assert!(matches!(
-            save_skill_md(&s.store(), "weekly-notes", &edit, None),
+            save_skill_md(&s.store(), "weekly-notes", &edit, ""),
             Err(Refusal::Invalid(_))
         ));
         // A real directory whose SKILL.md is a link out of it.
@@ -1047,12 +1067,7 @@ mod tests {
         std::os::unix::fs::symlink(&target, s.store().join("daily-notes/SKILL.md")).unwrap();
         assert!(is_linked(&s.store().join("daily-notes")));
         assert!(matches!(
-            save_skill_md(
-                &s.store(),
-                "daily-notes",
-                &md("daily-notes", "changed"),
-                None
-            ),
+            save_skill_md(&s.store(), "daily-notes", &md("daily-notes", "changed"), ""),
             Err(Refusal::Invalid(_))
         ));
         assert_eq!(
@@ -1060,6 +1075,34 @@ mod tests {
             text
         );
         assert_eq!(std::fs::read_to_string(&target).unwrap(), daily);
+    }
+
+    #[test]
+    fn a_store_that_cannot_be_listed_is_a_problem_and_a_missing_one_is_not() {
+        let s = Scratch::new();
+        assert_eq!(store_problem(&s.store()), None);
+        assert_eq!(store_problem(&s.0.join("not-made-yet")), None);
+        // A file where the store should be: the loader reads this as empty.
+        s.write("a-file", "x");
+        let (loaded, errors) = super::super::SkillStore::load(&s.0.join("a-file"));
+        assert!(loaded.is_empty() && errors.is_empty());
+        let why = store_problem(&s.0.join("a-file")).unwrap();
+        assert!(why.contains("not a directory"), "{why}");
+        // A store that is a link to a directory is a store.
+        std::os::unix::fs::symlink(s.store(), s.0.join("linked-store")).unwrap();
+        assert_eq!(store_problem(&s.0.join("linked-store")), None);
+        // A directory that cannot be read. Root reads anything, so the
+        // check means something only when the read is in fact refused.
+        use std::os::unix::fs::PermissionsExt;
+        let locked = s.0.join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read_dir(&locked).is_err() {
+            assert!(store_problem(&locked)
+                .unwrap()
+                .contains("could not be read"));
+        }
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
 
     #[test]

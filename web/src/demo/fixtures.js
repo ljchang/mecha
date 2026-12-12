@@ -1996,6 +1996,7 @@ export const skillsSettings = {
     },
   ],
   drafts_more: false,
+  dir_error: null,
   drafts_error: null,
   limits: { skill_md_bytes: 262144, draft_files: 64, draft_bytes: 4194304, shown_bytes: 32768 },
 };

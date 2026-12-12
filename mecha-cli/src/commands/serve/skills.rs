@@ -175,6 +175,9 @@ fn list_json(place: &Place) -> serde_json::Value {
         "errors": errors,
         "drafts": drafts,
         "drafts_more": drafts_more,
+        // The loader reads an unreadable store as an empty one. Said here,
+        // so "no skills" on the page always means none.
+        "dir_error": owner::store_problem(&place.store),
         "drafts_error": drafts_error,
         "limits": {
             "skill_md_bytes": owner::MAX_SKILL_MD_BYTES,
@@ -225,19 +228,27 @@ pub async fn show(State(_state): St, Query(q): Query<NameQuery>) -> Response {
 pub struct SaveBody {
     name: String,
     raw: String,
-    /// The digest the editor read. A file changed since is refused.
+    /// The digest the editor read. Required: a save without one is refused
+    /// before anything is looked up, as the charter's list save is.
     #[serde(default)]
     base: Option<String>,
 }
 
 /// POST /api/settings/skills/save — validate, then write, in that order.
 pub async fn save(State(_state): St, Json(body): Json<SaveBody>) -> Response {
+    let Some(base) = body.base.clone() else {
+        return (
+            StatusCode::BAD_REQUEST,
+            "a save carries the `base` its page read\n",
+        )
+            .into_response();
+    };
     blocking(move || {
         let place = match place() {
             Ok(place) => place,
             Err(response) => return response,
         };
-        match owner::save_skill_md(&place.store, &body.name, &body.raw, body.base.as_deref()) {
+        match owner::save_skill_md(&place.store, &body.name, &body.raw, &base) {
             Ok(skill) => Json(serde_json::json!({
                 "ok": true,
                 "saved": skill.name,

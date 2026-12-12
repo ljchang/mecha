@@ -70,15 +70,25 @@ test('sizes read as sizes, and unknown is a dash', () => {
   assert.equal(sizeLine(undefined), '—');
 });
 
-test('a file not shown whole says so, and that it installs unread', () => {
-  const limits = { shown_bytes: 32768 };
-  assert.equal(fileNote({ shown: 'text', size: 10 }, limits), null);
+test('a file not shown whole says so, with the size that was sent', () => {
+  assert.equal(fileNote({ shown: 'text', size: 10, text: 'x' }), null);
   assert.equal(
-    fileNote({ shown: 'cut', size: 65536 }, limits),
+    fileNote({ shown: 'cut', size: 65536, text: 'x'.repeat(32768) }),
     'Cut: the first 32.0 KB of 64.0 KB is shown. The rest installs unread.',
   );
-  assert.match(fileNote({ shown: 'binary', size: 3 }, limits), /Not text/);
-  assert.match(fileNote({ shown: 'not_shown', size: 3 }, limits), /Not shown/);
+  // Shorter than the per-file limit when the draft's total ran out, and
+  // counted in bytes, not characters.
+  assert.equal(
+    fileNote({ shown: 'cut', size: 65536, text: 'é'.repeat(600) }),
+    'Cut: the first 1.2 KB of 64.0 KB is shown. The rest installs unread.',
+  );
+  assert.match(fileNote({ shown: 'binary', size: 3 }), /Not text/);
+  assert.match(fileNote({ shown: 'not_shown', size: 3 }), /Not shown/);
+});
+
+test('a store that could not be read is not "no skills"', () => {
+  const line = skillsLine({ skills: [], errors: [], drafts: [], dir_error: '/x is not a directory' });
+  assert.deepEqual(line, { text: 'the skill store could not be read', bad: true });
 });
 
 test('install is blocked by a problem or a draft not read whole', () => {

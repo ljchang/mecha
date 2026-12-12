@@ -3951,6 +3951,7 @@ mod tests {
 
         // Refused saves: the parser's own sentence comes back, and the file
         // on disk is byte-for-byte what it was.
+        let now = saved["digest"].clone();
         for raw in [
             "no frontmatter at all".to_string(),
             md("monthly-notes", "renamed in the frontmatter"),
@@ -3958,7 +3959,7 @@ mod tests {
             let (status, _, why) = ask(
                 "POST",
                 "/api/settings/skills/save",
-                Some(serde_json::json!({ "name": "weekly-notes", "raw": raw })),
+                Some(serde_json::json!({ "name": "weekly-notes", "raw": raw, "base": now })),
             )
             .await;
             assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{why}");
@@ -3966,11 +3967,24 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&installed).unwrap(), edited);
         }
 
+        // A save with no digest is refused and writes nothing, valid or not.
+        let (status, _, why) = ask(
+            "POST",
+            "/api/settings/skills/save",
+            Some(serde_json::json!({
+                "name": "weekly-notes",
+                "raw": md("weekly-notes", "sent with no base"),
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{why}");
+        assert_eq!(std::fs::read_to_string(&installed).unwrap(), edited);
+
         // A name is one path component or it is refused before any lookup.
         let (status, _, _) = ask(
             "POST",
             "/api/settings/skills/save",
-            Some(serde_json::json!({ "name": "../skill-drafts/x", "raw": edited })),
+            Some(serde_json::json!({ "name": "../skill-drafts/x", "raw": edited, "base": now })),
         )
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -4070,6 +4084,7 @@ mod tests {
                 "folders": [{ "path": "~/notes", "access": "write" }],
             })
         );
+        assert_eq!(list["dir_error"], serde_json::Value::Null);
         assert_eq!(by("daily-notes")["carried"], false);
         assert_eq!(by("daily-notes")["tools"], serde_json::Value::Null);
         assert_eq!(list["errors"][0]["name"], "broken-notes");
@@ -4077,6 +4092,50 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("description"));
+    }
+
+    /// The loader reads a store it cannot list as an empty one. The page's
+    /// list says so instead, and a store that is not there yet stays quiet.
+    #[tokio::test]
+    async fn a_skill_store_that_cannot_be_listed_is_said_and_never_shown_as_empty() {
+        let home = crate::testenv::HomeGuard::new("serve-skills-unreadable");
+        let list = || async {
+            let response = test_router()
+                .oneshot(
+                    Request::builder()
+                        .uri("/api/settings/skills")
+                        .header("Tailscale-User-Login", "owner@example.com")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()
+        };
+        // No store yet: no skills, and nothing wrong.
+        let none = list().await;
+        assert_eq!(none["skills"], serde_json::json!([]));
+        assert_eq!(none["dir_error"], serde_json::Value::Null);
+        // `[skills] dir` names something that is not a directory.
+        let not_a_dir = home.dir.join("skilz");
+        std::fs::write(&not_a_dir, "x").unwrap();
+        std::fs::write(
+            home.dir.join("config.toml"),
+            format!("[skills]\ndir = {:?}\n", not_a_dir.display().to_string()),
+        )
+        .unwrap();
+        let broken = list().await;
+        assert_eq!(broken["skills"], serde_json::json!([]));
+        assert!(
+            broken["dir_error"]
+                .as_str()
+                .is_some_and(|why| why.contains("not a directory")),
+            "{broken:#}"
+        );
     }
 
     /// The Factory page's hours save, end to end through the router, over a
