@@ -125,14 +125,17 @@ pub fn pin(args: &mut Value, key: &str, ctx: &ToolCtx, outbox_root: &Path) -> Re
             .map_err(|e| format!("cannot attach `{raw}`: {e:#}"))?;
         files.push((raw.to_string(), path));
     }
-    args[key] = pin_files(&files, outbox_root)?;
+    args[key] = Value::Array(pin_files(&files, &[], outbox_root)?);
     Ok(())
 }
 
 /// Pin files the **owner** named, by a command they typed or a form they
 /// filled in: no jail, because the paths are the owner's own choice and not
-/// a model's. Never reachable from a tool call. `args[key]` becomes the
-/// pins; no files leaves `args` alone.
+/// a model's. Never reachable from a tool call. The pins are **added** to
+/// any `args[key]` already holds (a new email has none; a draft in the
+/// outbox may have the ones its run named), and the caps and the
+/// one-name-each rule are asked of the whole list. No files leaves `args`
+/// alone.
 ///
 /// Each file is `(path, shown)`: `shown` is what the review says it came
 /// from, the path itself unless the caller has a truer word (a browser
@@ -146,10 +149,25 @@ pub fn pin_owned(
     if paths.is_empty() {
         return Ok(());
     }
-    if paths.len() > MAX_FILES {
+    // Anything under the key that is not a pin stops this: a path a run
+    // wrote before files were pinned, or a hand edit. Such a draft cannot
+    // be released (`attach` refuses it), and dropping the entry here would
+    // turn that refusal into a send without the file it promised
+    // (review of #1000).
+    let held: Vec<Value> = match &args[key] {
+        Value::Null => Vec::new(),
+        Value::Array(list) if list.iter().all(is_pin) => list.clone(),
+        _ => {
+            return Err(format!(
+                "this draft's `{key}` holds something that was never pinned for review; \
+                 take it out with `mecha outbox edit --json` before adding files"
+            ))
+        }
+    };
+    if held.len() + paths.len() > MAX_FILES {
         return Err(format!(
             "{} files is more than the {MAX_FILES} one message carries",
-            paths.len()
+            held.len() + paths.len()
         ));
     }
     let files: Vec<(String, PathBuf)> = paths
@@ -161,19 +179,80 @@ pub fn pin_owned(
             )
         })
         .collect();
-    args[key] = pin_files(&files, outbox_root)?;
+    let added = pin_files(&files, &held, outbox_root)?;
+    args[key] = Value::Array(held.into_iter().chain(added).collect());
     Ok(())
 }
 
-/// Read, hash and keep each `(as written, resolved)` file; the pins.
-fn pin_files(files: &[(String, PathBuf)], outbox_root: &Path) -> Result<Value, String> {
+/// Whether `entry` is a pin: a name, a size and a sha256, as [`pin`] writes.
+fn is_pin(entry: &Value) -> bool {
+    entry["name"].is_string()
+        && entry["size"].is_u64()
+        && entry["sha256"].as_str().is_some_and(is_sha256)
+}
+
+/// Take the file named `name` off a draft, the owner's act as
+/// [`pin_owned`] is. `Some(sha256)` of the pin removed, for the caller to
+/// hand to [`settled`] once the draft is written; `None` when no pin has
+/// that name, and `args` is then untouched. An emptied list leaves the
+/// key off, so the draft reads as one with no files.
+pub fn unpin(args: &mut Value, key: &str, name: &str) -> Option<String> {
+    let list = args.as_object_mut()?.get_mut(key)?.as_array_mut()?;
+    // Without case, as two files are told apart when they are pinned.
+    let at = list.iter().position(|e| {
+        is_pin(e)
+            && e["name"]
+                .as_str()
+                .is_some_and(|n| n.eq_ignore_ascii_case(name))
+    })?;
+    let gone = list.remove(at);
+    if list.is_empty() {
+        if let Some(map) = args.as_object_mut() {
+            map.remove(key);
+        }
+    }
+    gone["sha256"].as_str().map(str::to_string)
+}
+
+/// The argument a staged call to `tool` carries its files in, when the
+/// tool is one of mecha's own that does ([`effect::carries_files`]) on a
+/// server the operator configured; `None` for every other name. Asked by
+/// the owner's attach, which has no registry to ask: a third-party server
+/// that happens to call a tool `mail_send` must never be handed pins.
+///
+/// [`effect::carries_files`]: crate::tool::effect::carries_files
+pub fn staged_arg(cfg: &crate::config::Config, tool: &str) -> Option<&'static str> {
+    use crate::tool::effect::{carries_files, FirstParty};
+    cfg.mcp.iter().filter(|s| s.from_operator).find_map(|s| {
+        let server = FirstParty::of(s)?;
+        let remote = if s.prefix_tools.unwrap_or(true) {
+            tool.strip_prefix(&format!("{}__", s.name))?
+        } else {
+            tool
+        };
+        carries_files(server, remote).then_some(ARG)
+    })
+}
+
+/// Read, hash and keep each `(as written, resolved)` file; the new pins.
+/// `held` is the pins the draft already has: their names and sizes count
+/// toward the one-name-each rule and the size cap, and they are not
+/// returned.
+fn pin_files(
+    files: &[(String, PathBuf)],
+    held: &[Value],
+    outbox_root: &Path,
+) -> Result<Vec<Value>, String> {
     // Every file is read and checked before any is kept. A refusal part-way
     // (a second file with the same name, the size cap) must leave no copy
     // behind: nothing would name it, so nothing could ever remove it
     // (review of #993).
     let mut read: Vec<(Value, Vec<u8>)> = Vec::new();
-    let mut names: Vec<String> = Vec::new();
-    let mut total = 0u64;
+    let mut names: Vec<String> = held
+        .iter()
+        .filter_map(|e| e["name"].as_str().map(str::to_string))
+        .collect();
+    let mut total: u64 = held.iter().filter_map(|e| e["size"].as_u64()).sum();
     for (raw, path) in files {
         let meta = std::fs::metadata(path).map_err(|e| format!("cannot attach `{raw}`: {e}"))?;
         if !meta.is_file() {
@@ -218,7 +297,7 @@ fn pin_files(files: &[(String, PathBuf)], outbox_root: &Path) -> Result<Value, S
             .map_err(|e| format!("cannot keep `{}` for review: {e}", pin["name"]))?;
         pinned.push(pin);
     }
-    Ok(Value::Array(pinned))
+    Ok(pinned)
 }
 
 /// The hashes a draft's arguments pin, for a caller that must find its
@@ -232,6 +311,61 @@ pub fn pins_of(args: &Value) -> Vec<String> {
         .filter(|s| is_sha256(s))
         .map(str::to_string)
         .collect()
+}
+
+/// A draft's arguments without its files: what the writing miner
+/// compares and shows. The list of pins is the harness's
+/// bookkeeping (names, hashes, the owner's local paths); an owner adding
+/// or removing a file changed what is carried, never how the draft reads
+/// (review of #1000).
+pub fn without_files(args: &Value) -> Value {
+    // By shape, not by key: a forward's `attachments` names which of the
+    // message's files go, the owner cutting that set is a real edit to the
+    // draft, and it holds no pin.
+    let mut words = args.clone();
+    // Every pin goes, whatever sits beside it: a list an owner's raw edit
+    // left mixed still must not carry a path or a hash into mined text. A
+    // list left empty goes too: taking the last file off leaves one by
+    // `outbox edit --json` and none by `outbox attach --remove`.
+    let Some(map) = words.as_object_mut() else {
+        return words;
+    };
+    if let Some(list) = map.get_mut(ARG).and_then(Value::as_array_mut) {
+        list.retain(|entry| !is_pin(entry));
+        if list.is_empty() {
+            map.remove(ARG);
+        }
+    }
+    words
+}
+
+/// Every hash an outbox item names in a pin, wherever in the record it
+/// sits: what it will send, what it was staged with, and any snapshot of
+/// its arguments kept beside them (a forecast holds one). A file the owner
+/// took off a draft is still named by those, which keeps its copy while the
+/// draft is pending ([`settled`] reads the whole item); asking only the
+/// current arguments when the draft resolves would then leave that copy
+/// for good (review of #1000).
+pub fn pins_of_item(item: &Value) -> Vec<String> {
+    fn walk(v: &Value, all: &mut Vec<String>) {
+        match v {
+            Value::Object(map) => {
+                if is_pin(v) {
+                    if let Some(sha) = v["sha256"].as_str() {
+                        if !all.iter().any(|s| s == sha) {
+                            all.push(sha.to_string());
+                        }
+                    }
+                }
+                map.values().for_each(|v| walk(v, all));
+            }
+            Value::Array(items) => items.iter().for_each(|v| walk(v, all)),
+            _ => {}
+        }
+    }
+    let mut all = Vec::new();
+    walk(item, &mut all);
+    all
 }
 
 /// Remove the kept copies named by `hashes`, except any a draft still in
@@ -484,6 +618,39 @@ mod tests {
     }
 
     /// A terminal and a voice call read the files, never a 64-character hash.
+    /// A pin is found wherever the record names it, and a forward's list
+    /// of the message's own files is not one.
+    #[test]
+    fn an_items_pins_are_found_in_every_snapshot_of_its_arguments() {
+        let pin = |c: &str| json!({"name": "f.pdf", "path": "/x/f.pdf", "size": 1, "sha256": c.repeat(32)});
+        let item = json!({
+            "args": {"attachments": [pin("aa")]},
+            "args_before": {"attachments": [pin("bb"), pin("aa")]},
+            "predictions": [{"args": {"attachments": [pin("cc")]}}],
+            "other": {"attachments": [{"number": 1, "name": "a.pdf"}]},
+        });
+        let mut found = pins_of_item(&item);
+        found.sort();
+        assert_eq!(found, ["aa".repeat(32), "bb".repeat(32), "cc".repeat(32)]);
+    }
+
+    /// The mined words hold no pin, alone or beside something else, and a
+    /// forward's list of the message's own files stays.
+    #[test]
+    fn the_words_of_a_draft_hold_no_pin() {
+        let pin = json!({"name": "f.pdf", "path": "/home/ines/f.pdf", "size": 1, "sha256": "ab".repeat(32)});
+        let only = json!({"body": "hi", "attachments": [pin]});
+        assert_eq!(without_files(&only), json!({"body": "hi"}));
+        let mixed = json!({"body": "hi", "attachments": [pin, "/tmp/stray.txt"]});
+        assert_eq!(
+            without_files(&mixed),
+            json!({"body": "hi", "attachments": ["/tmp/stray.txt"]})
+        );
+        let forward = json!({"attachments": [{"number": 1, "name": "a.pdf"}]});
+        assert_eq!(without_files(&forward), forward);
+        assert_eq!(without_files(&json!({"attachments": []})), json!({}));
+    }
+
     #[test]
     fn pins_read_as_names_and_sizes() {
         let sha = "a".repeat(64);
@@ -498,6 +665,56 @@ mod tests {
         assert!(describe(&json!(["attachments/receipt.pdf"])).is_none());
         assert!(describe(&json!([{"number": 4, "name": "Quote.pdf"}])).is_none());
         assert!(describe(&json!([])).is_none());
+    }
+
+    /// The owner adds a file to a draft that already has one: the first
+    /// stays, the caps and the one-name rule are asked of both together, a
+    /// refusal keeps nothing, and a file comes off by its name.
+    #[test]
+    fn the_owner_adds_to_and_takes_from_a_drafts_files() {
+        let dir = scratch("owned-add");
+        std::fs::write(dir.join("a.txt"), b"one").unwrap();
+        std::fs::write(dir.join("b.txt"), b"two").unwrap();
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("sub/A.txt"), b"three").unwrap();
+        let outbox = dir.join("outbox");
+        let mut args = json!({"thread_id": "t1"});
+        pin_owned(&mut args, ARG, &[(dir.join("a.txt"), None)], &outbox).unwrap();
+        pin_owned(&mut args, ARG, &[(dir.join("b.txt"), None)], &outbox).unwrap();
+        let names: Vec<&str> = args[ARG]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["a.txt", "b.txt"]);
+
+        // A second `a.txt`, differing only in case, is refused against the
+        // one already there, and its bytes are not kept.
+        let kept = || std::fs::read_dir(store_dir(&outbox)).unwrap().count();
+        let before = kept();
+        let why = pin_owned(&mut args, ARG, &[(dir.join("sub/A.txt"), None)], &outbox).unwrap_err();
+        assert!(why.contains("would be named"), "{why}");
+        assert_eq!(kept(), before);
+        assert_eq!(args[ARG].as_array().unwrap().len(), 2);
+
+        // Something under the key that is not a pin refuses the add and
+        // is left as it was: dropping it would send without it.
+        let mut stale = json!({"thread_id": "t1", ARG: ["inbox/receipt.pdf"]});
+        let why = pin_owned(&mut stale, ARG, &[(dir.join("b.txt"), None)], &outbox).unwrap_err();
+        assert!(why.contains("never pinned"), "{why}");
+        assert_eq!(stale[ARG], json!(["inbox/receipt.pdf"]));
+
+        assert_eq!(unpin(&mut args, ARG, "missing.txt"), None);
+        let sha = unpin(&mut args, ARG, "A.TXT").expect("a.txt was pinned");
+        assert_eq!(sha, hex(b"one"));
+        assert_eq!(args[ARG].as_array().unwrap().len(), 1);
+        unpin(&mut args, ARG, "b.txt").unwrap();
+        assert!(
+            args.get(ARG).is_none(),
+            "an emptied list leaves the key off"
+        );
+        std::fs::remove_dir_all(dir).ok();
     }
 
     /// The owner's own files are pinned from wherever they are, and leave
@@ -518,6 +735,7 @@ mod tests {
         assert!(pin_owned(&mut args, ARG, &[(dir.join("missing"), None)], &outbox).is_err());
         // An upload is shown under its own name, not the scratch path.
         let up = [(dir.join("budget.csv"), Some("budget.csv".to_string()))];
+        let mut args = json!({"to": "ines@example.edu"});
         pin_owned(&mut args, ARG, &up, &outbox).unwrap();
         assert_eq!(args[ARG][0]["path"], "budget.csv");
         std::fs::remove_dir_all(dir).ok();

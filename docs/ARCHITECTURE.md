@@ -4935,6 +4935,20 @@ injection wants, so the review is made structural rather than expected:
 - **The owner's own files take the same road** (`carried::pin_owned`, from
   `mecha mail compose --attach` and the web compose form), without a jail:
   the owner named them. No tool call reaches that function.
+- **The owner can add to a draft already staged, or take a file off**
+  (`mecha outbox attach`, and the web Outbox's button through it): the pins
+  are added to the ones the draft has, with the caps and the one-name rule
+  asked of the whole list, and a file taken off loses its kept copy unless
+  another pending draft pins it or the draft was staged with it (then it
+  goes when the draft resolves, `pins_of_item`). Files added or removed are
+  an edit and never a rewording: the send still counts as edited everywhere
+  an outcome is read, and the writing miner alone reads the draft through
+  `carried::without_files`. Which drafts take files is asked of the
+  config without a registry (`carried::staged_arg`): a tool in mecha's
+  table on a server the operator configured, so a third-party server with
+  a tool of the same name is never handed pins. The first draft that
+  needed it said "receipt attached" and had been staged hours before files
+  could ride at all (2026-12-11).
 - **A model cannot write a pin.** `pin` takes path strings and refuses
   anything else, so an entry shaped like a pin stages nothing.
 - **The server never opens a path** (`forward::out_files`). It takes

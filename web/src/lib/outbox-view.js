@@ -549,9 +549,35 @@ export function carriedFiles(tool, args) {
   if (!['mail_send', 'mail_reply'].includes(toolSuffix(tool))) return null;
   const list = args?.attachments;
   if (!Array.isArray(list) || !list.length) return null;
-  const pinned = (a) => a && typeof a.name === 'string' && typeof a.sha256 === 'string' && Number.isFinite(a.size);
+  const pinned = (a) => a && typeof a.name === 'string' && typeof a.sha256 === 'string' && /^[0-9a-f]{64}$/.test(a.sha256) && Number.isFinite(a.size);
   if (!list.every(pinned)) return null;
   return list.map((a) => ({ name: a.name, size: sizeLabel(a.size), path: typeof a.path === 'string' ? a.path : '' }));
+}
+
+/**
+ * Whether the owner may add files to this draft: a new email or a reply,
+ * the two tools whose files the outbox keeps (`carried::staged_arg` is the
+ * server's own answer; a draft it refuses says so).
+ */
+export const takesFiles = (tool) => ['mail_send', 'mail_reply'].includes(toolSuffix(tool));
+
+/**
+ * Whether the draft's file list holds something that is not a pin (a path
+ * a run wrote before files were pinned, or a hand edit). Such a draft
+ * cannot be sent and takes no more files until the entry is taken out.
+ */
+export const unpinnedFiles = (tool, args) =>
+  takesFiles(tool) && Array.isArray(args?.attachments) && args.attachments.length > 0 && carriedFiles(tool, args) === null;
+
+/**
+ * The files a draft already has, as `{name, size}` with the size in bytes:
+ * what a newly picked file is checked against before it is uploaded.
+ */
+export function heldFiles(args) {
+  const list = Array.isArray(args?.attachments) ? args.attachments : [];
+  return list
+    .filter((a) => a && typeof a.name === 'string' && Number.isFinite(a.size))
+    .map((a) => ({ name: a.name, size: a.size }));
 }
 
 /**

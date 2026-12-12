@@ -913,6 +913,52 @@ pub struct EditBody {
     pub args: Option<serde_json::Value>,
 }
 
+/// What the review's attach control sends: files to add (as the compose
+/// form sends them) and names to take off.
+#[derive(serde::Deserialize)]
+pub struct AttachBody {
+    #[serde(default)]
+    pub files: Vec<super::mail::ComposeFile>,
+    #[serde(default)]
+    pub remove: Vec<String>,
+}
+
+/// POST /api/outbox/{id}/attach — the owner's files onto a pending draft,
+/// through `outbox attach`, so the pinning, the caps and the refusal for a
+/// draft that carries no files stay in one place. The uploads sit in a
+/// private scratch directory for as long as the CLI runs and no longer;
+/// the outbox keeps its own copy.
+pub async fn attach(
+    State(state): St,
+    UrlPath(id): UrlPath<String>,
+    Json(body): Json<AttachBody>,
+) -> Response {
+    let mut args = vec!["outbox".to_string(), "attach".to_string(), id];
+    for name in body.remove {
+        // One word, so a name that begins with a hyphen is a value and
+        // never read as a flag (review of #1000).
+        args.push(format!("--remove={name}"));
+    }
+    let uploads = if body.files.is_empty() {
+        None
+    } else {
+        match super::mail::compose_uploads(&body.files) {
+            Ok((dir, paths)) => {
+                for p in paths {
+                    args.push("--attach-upload".to_string());
+                    args.push(p);
+                }
+                Some(dir)
+            }
+            Err(e) => return (StatusCode::BAD_REQUEST, format!("{e}\n")).into_response(),
+        }
+    };
+    let argv: Vec<&str> = args.iter().map(String::as_str).collect();
+    let response = verb(&state, &argv).await;
+    drop(uploads);
+    response
+}
+
 /// POST /api/outbox/{id}/approve — the page confirmed (tainted drafts with
 /// the exact arguments on screen); `--yes` hands that confirmation to the
 /// CLI, exactly as the TUI modal does.

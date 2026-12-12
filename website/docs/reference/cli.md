@@ -693,7 +693,7 @@ Review, edit, release, or reject staged outbound actions. `list` is the default
 subcommand.
 
 ```
-mecha outbox [list|show|edit|review|approve|reconcile|reject|anticipate|outcome] [ARGS]
+mecha outbox [list|show|edit|attach|review|approve|reconcile|reject|anticipate|outcome] [ARGS]
 ```
 
 | Subcommand | Flag | Description |
@@ -706,6 +706,8 @@ mecha outbox [list|show|edit|review|approve|reconcile|reject|anticipate|outcome]
 | `edit` | `--json` | Edit all arguments, including recipients, as JSON. |
 | `edit` | `--body-file <FILE>` | Replace prose from a file; conflicts with `--json`. |
 | `edit` | `--args-file <FILE>` | Replace all arguments with a file's JSON object — `--json` without the editor; the web outbox's event editor writes through it. |
+| `attach` | `<ID> --attach <PATH>` | Add a file to a pending email draft (a new email or a reply); repeat for more. The file is copied into the outbox now. |
+| `attach` | `--remove <NAME>` | Take the file with that name off the draft. |
 | `review` | `[IDS]...` | Walk items one at a time, deciding each. Ids, or unique prefixes; several is fine. |
 | `review` | `--all` | Every pending item, subject to the filters. |
 | `review` | `--kind <KIND>` | Only `message` or only `publish`. |

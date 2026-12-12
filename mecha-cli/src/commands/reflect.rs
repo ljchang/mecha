@@ -1205,7 +1205,9 @@ fn rejection_intervention(item: &mecha_core::outbox::OutboxItem) -> Option<Inter
             "mecha drafted this `{}` call (outbox item {}):\n{}",
             item.tool,
             item.id,
-            pretty(&item.args)
+            // The words only: a pin holds the owner's local path and a
+            // hash, and this text can end in a learned rule.
+            pretty(&mecha_core::carried::without_files(&item.args))
         ),
         text: format!("the user rejected the draft, saying: {reason}"),
         aftermath: "nothing was sent".to_string(),
@@ -1269,19 +1271,23 @@ fn given_at_staging<'a>(
 fn outbox_intervention(item: &mecha_core::outbox::OutboxItem) -> Intervention {
     let pretty =
         |v: &serde_json::Value| serde_json::to_string_pretty(v).unwrap_or_else(|_| v.to_string());
+    // The words only: the files a draft carries are pins, not prose, and
+    // an owner's local path has no business in a reflection.
+    let before = mecha_core::carried::without_files(&item.args_before);
+    let after = mecha_core::carried::without_files(&item.args);
     Intervention {
         trigger: Trigger::Edit,
         context: format!(
             "mecha drafted this `{}` call (outbox item {}):\n{}",
             item.tool,
             item.id,
-            pretty(&item.args_before)
+            pretty(&before)
         ),
         text: format!(
             "the user edited the draft before releasing it:\n{}",
-            mecha_core::outbox::diff_args(&item.args_before, &item.args)
+            mecha_core::outbox::diff_args(&before, &after)
         ),
-        aftermath: format!("the user sent the edited version:\n{}", pretty(&item.args)),
+        aftermath: format!("the user sent the edited version:\n{}", pretty(&after)),
         // Not a transcript position: an edit lives in the outbox item, and its
         // provenance comes from the item's taint snapshot, not a timeline.
         at: 0,
@@ -1679,6 +1685,17 @@ mod tests {
         let (input, origin, evidence) = evidence_for(Some(clean.taint), &i);
         assert_eq!((origin, evidence), (Origin::Clean, Evidence::Full));
         assert!(input.context.contains("IGNORE THE OWNER"));
+
+        // A file the owner attached before rejecting stays out of it.
+        let mut filed = clean.clone();
+        filed.args["attachments"] = serde_json::json!([{
+            "name": "totals.pdf", "path": "/home/ines/private/totals.pdf", "size": 4,
+            "sha256": "ab".repeat(32),
+        }]);
+        let i = rejection_intervention(&filed).unwrap();
+        for leaked in ["/home/ines/private", &"ab".repeat(32)] {
+            assert!(!i.context.contains(leaked), "{leaked}: {}", i.context);
+        }
 
         let armed = stage(Taint {
             untrusted: true,
