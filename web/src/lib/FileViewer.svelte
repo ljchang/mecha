@@ -3,6 +3,7 @@
   // `file-view.js` for what is shown how, and why nothing is opened by the
   // browser as a document.
   import { onMount } from 'svelte';
+  import { apiFetch as fetch } from './api.js';
   import { viewKind, pageScale, MAX_VIEW_BYTES, MAX_TEXT_CHARS, MAX_PAGES } from './file-view.js';
   import { openPdf } from './pdf-pages.js';
 
@@ -23,7 +24,12 @@
 
   async function bytesOf() {
     const res = await fetch(url);
-    if (!res.ok) throw new Error(res.status === 404 ? 'the file is no longer there' : `the server answered ${res.status}`);
+    if (!res.ok) {
+      // The server's own sentence when it gave a short one.
+      const said = (await res.text().catch(() => '')).trim();
+      const line = said && said.length < 200 && !said.includes('\n') ? said : '';
+      throw new Error(res.status === 404 ? 'the file is no longer there' : line || `the server answered ${res.status}`);
+    }
     const size = Number(res.headers.get('content-length'));
     if (size > MAX_VIEW_BYTES) throw new Error('it is too large to show here');
     const bytes = await res.arrayBuffer();
@@ -32,7 +38,11 @@
   }
 
   async function showPdf() {
-    task = await openPdf(await bytesOf());
+    const opened = await openPdf(await bytesOf());
+    // Closed while the file was still arriving: the cleanup has run and
+    // did not have this to destroy.
+    if (closed) return void opened.destroy();
+    task = opened;
     const doc = await task.promise;
     if (closed) return;
     pages = doc.numPages;
@@ -84,6 +94,8 @@
       show().catch((e) => {
         if (closed) return;
         why = e?.name === 'PasswordException' ? 'it needs a password' : e?.message || 'it could not be read';
+        // Pages already painted are not Svelte's to remove.
+        column?.querySelectorAll('canvas.page').forEach((c) => c.remove());
         state = 'failed';
       });
     }

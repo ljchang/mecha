@@ -154,6 +154,9 @@ export const ROUTES = [
   ],
 
   ['GET', /^\/api\/outbox$/, () => fx.outbox],
+  // A draft's carried file: built into a URL and fetched by the viewer, so
+  // `check-demo`'s scanner does not see it. Named here by hand.
+  ['GET', /^\/api\/outbox\/[^/]+\/file$/, () => new Response('the demo keeps no files', { status: 404 })],
   ['GET', /^\/api\/outbox\/([^/]+)$/, (_url, [id]) => fx.outboxDetail[id] ?? fx.outboxDetail['ob-4417']],
 
   ['GET', /^\/api\/queue$/, () => fx.queue],
