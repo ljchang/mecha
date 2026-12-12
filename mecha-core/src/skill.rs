@@ -44,6 +44,10 @@
 //! by name but can never author a skill or add one. See
 //! [`crate::config::SkillsConfig`].
 //!
+//! The one writer besides the owner's text editor is the owner's own
+//! settings page ([`owner`]): it saves an edit and installs a draft the
+//! owner read, behind owner-guarded routes, and no tool reaches it.
+//!
 //! ## The frontmatter is YAML, and that is not ours to change
 //!
 //! Every other file mecha reads is TOML, and this one is not, because the
@@ -63,6 +67,8 @@ use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+
+pub mod owner;
 
 /// `name`'s constraints, from the standard.
 ///
@@ -339,7 +345,10 @@ fn split_frontmatter(raw: &str) -> Result<(String, String)> {
     Ok((fm, body))
 }
 
-pub(crate) fn validate_name(name: &str) -> Result<()> {
+/// Whether `name` may name a skill: lowercase letters, digits and hyphens.
+/// It is also what makes a name safe as one path component, which is why
+/// every owner route asks it before a directory is joined.
+pub fn validate_name(name: &str) -> Result<()> {
     if name.is_empty() {
         bail!("`name` is empty");
     }

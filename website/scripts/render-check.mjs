@@ -85,6 +85,7 @@ const ROUTES = [
   // a chevron.
   'settings/charter',
   'settings/learning',
+  'settings/skills',
   'settings/voice',
   // A dashboard is a hash suffix too, and it is where the renderer lives;
   // `#hud` alone draws only the list.

@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Settings → Skills in the web app.** The pane lists each installed
+  skill with its description, keywords, whether a run carries it, its
+  `tools:` narrowing, what it asks for under `needs:` and the files beside
+  it, and lists a skill that did not load with the reason. A skill's
+  `SKILL.md` can be read and edited there; a save is checked by the loader
+  first and a refused one writes nothing. A draft is a directory in
+  `~/.mecha/skill-drafts/<name>/`: nothing loads from it, the pane shows its
+  text, and **Install** copies it into the store (regular files only, at
+  most 64 files and 4 MB, never over an installed skill, and only if it has
+  not changed since the page read it) or **Discard** deletes it. These are
+  routes behind the owner guard (`/api/settings/skills…`); no tool or model
+  can install, edit or discard a skill. A change takes effect at the next
+  start of a terminal run, and for web chats after `mecha serve` restarts.
 - **The Mail tab shows a message's pictures and opens its attachments.**
   Under each message of a thread, the pictures its body shows inline and
   any attached pictures appear as thumbnails, read from your own mailbox

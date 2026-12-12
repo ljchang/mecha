@@ -75,7 +75,7 @@ sign it is load-bearing.)
 ## You write them. Nothing else can.
 
 **There is no `mecha skill install`, no registry client, no remote body, and no
-way for a model to author one.** Nothing here is derived from a session or
+way for a model to put one in the store.** Nothing here is derived from a session or
 proposed by `reflect`. That absence is the entire safety argument, and it is
 worth stating why it is an absence rather than a validated install path.
 
@@ -96,6 +96,49 @@ refuses it here the same way: **the store is global only, and there is nowhere
 in a project's `mecha.toml` to put a skill.** A project may narrow the set by
 name — useful, and always safe — and structurally cannot widen it (see
 [Configuring](#configuring) below).
+
+## The Settings pane, and drafts
+
+**Settings → Skills** in the [web app](/docs/features/interfaces/web) shows the
+store from a browser or a phone. Each installed skill is listed with its
+description, keywords, whether a run carries it or `[skills]` withholds it,
+any `tools:` narrowing, anything it asks for under `needs:`, and the names of
+the files beside its `SKILL.md`. A skill that did not load is listed too,
+with the loader's reason, so it can be fixed there.
+
+You can read a skill's `SKILL.md` and edit it in the page. **A save is checked
+before anything is written**: it has to parse with the reader every run loads
+through, and its `name` still has to match its directory. A save that fails
+either check is refused with the parser's own sentence and the file on disk
+is left as it was.
+
+A **draft** is a directory in `~/.mecha/skill-drafts/<name>/` holding a
+`SKILL.md` and, optionally, other files, with at most one level of folder.
+**Nothing loads from that directory.** A draft is text waiting for you to
+read it. The pane shows each draft's `SKILL.md` and the text of its other
+files, and offers two things:
+
+- **Install** copies the draft into the store and removes the draft. It is
+  refused if the `SKILL.md` would not load, if a skill of that name is
+  already installed, if anything in the draft is a symlink or otherwise not a
+  regular file, or if the draft holds more than 64 files or 4 MB. It is also
+  refused if the draft changed after the page read it, so what you install is
+  what you read.
+- **Discard** deletes the draft.
+
+**Only your tap installs a draft.** There is no tool for it and no command a
+model can run, because an installed skill is treated as your own words (the
+next section), and that is true only if you are the one who put it there.
+Read a draft before installing it, wherever it came from. A file too long to
+show whole, or one that is not text, is marked on the page as installing
+unread.
+
+An install or a saved edit takes effect at the next start: a terminal run
+reads the store when it starts, and web chats carry the change after
+`mecha serve` next restarts. The page says so each time.
+
+The pane does not create a skill from nothing, delete an installed one, or
+change `[skills] enabled` and `disabled`. Those stay at a terminal.
 
 ### Which is why a skill arms no taint
 
@@ -259,7 +302,9 @@ and only one of them is a configuration mistake.
 
 ## What is deliberately not here
 
-- **An install command, a marketplace, or a registry client.**
+- **An install command, a marketplace, or a registry client.** The one
+  install there is copies a [draft](#the-settings-pane-and-drafts) from your
+  own machine, on your tap in the Settings page.
 - **Project-layer skills** — only project-layer *narrowing*.
 - **Model-authored skills**, including promoting a reflection into one.
 - **Remote bodies or runtime-fetched instructions.** A `SKILL.md` naming a URL

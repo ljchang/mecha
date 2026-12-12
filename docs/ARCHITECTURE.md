@@ -6397,6 +6397,48 @@ Decisions, each a bug if undone:
   which run on the web agent and would get the level-1 list in their system
   prompt with `skill` withheld; Slack stamps no conversation and forgets no
   thread.
+- **The store has one writer besides a text editor: the owner's Settings
+  page** (`skill::owner`, behind `serve/skills.rs`). The rules below are
+  that door's.
+  - **Owner-only routes, and no tool.** `/api/settings/skills…` sit behind
+    the owner guard with the other settings routes
+    (`the_settings_routes_sit_behind_the_owner_guard`). Nothing in
+    `skill::owner` is registered on a registry or called by a tool. A skill
+    arms no taint because it is the owner's words, and that holds only while
+    no model can put one in the store.
+  - **Validate before write.** A saved edit and an installed draft go
+    through `Skill::parse`, and the frontmatter `name` must equal the
+    directory name. A refusal writes nothing and returns the parser's
+    sentence. An edit is a temp sibling and a rename, so a dropped
+    connection leaves the old file whole.
+  - **Names are one path component.** Every skill and draft name passes
+    `skill::validate_name` before a directory is joined, and no route takes
+    a file path from the client: a draft's files come from the server's own
+    listing.
+  - **Regular files only, never through a link.** Each entry is asked with
+    `symlink_metadata` and opened `O_NOFOLLOW`. A symlink anywhere in a
+    draft refuses the whole install and is named, because a link copied
+    into the store is a file outside it that runs would read as the owner's
+    words. An installed skill whose directory or `SKILL.md` is a link is
+    listed, and neither read nor written through.
+  - **Drafts never load.** `<mecha home>/skill-drafts/` is read by this
+    door and by nothing else; `SkillStore::load` reads the store alone.
+  - **What was read is what is installed.** A draft is read into memory
+    once, and the digest the page showed, the validation and the copy use
+    those bytes. An install carries that digest and is refused when the
+    draft changed since, so the owner's yes is to the text they saw.
+  - **A half-installed skill never loads.** The destination is claimed with
+    one `create_dir`, which is also what refuses a name already installed;
+    `SKILL.md` is written last, so the loader skips a destination that
+    stopped midway; and a failed copy removes the destination.
+  - **Bounded.** A draft holds at most `MAX_DRAFT_FILES` files and
+    `MAX_DRAFT_BYTES` bytes with one level of folder, and the refusal
+    states the limit.
+  - **Takes effect at the next start.** Nothing reloads a running agent. A
+    terminal run reads the store when it starts and the web agent when
+    `mecha serve` builds it, and the page says so after each install or
+    save. A reload would change the level-1 block mid-conversation and
+    re-pay the cached prefix.
 - **A loaded skill crosses a compaction verbatim**, via `carried_state`. A
   summariser preserves what is true and drops how far you got, and for a
   procedure it does something worse: a paraphrased procedure is a *different*
