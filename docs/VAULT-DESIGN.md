@@ -30,6 +30,13 @@ The owner's words are quoted; the reading after each is this file's.
 | V3 | **It must not need the owner at a browser on the host.** "I don't have easy access to a browser on the host computer." So a hand sign-in is the fallback, never the main route, and when it is needed it happens from the web app (§6). |
 | V4 | **The mechanism is the design's to choose**, for vendors that repeat: "It will be common to repeatedly use the same companies each month so whatever you think works." Read as: per-vendor recipes (§5), not a free-driving browser agent. |
 
+Taken later the same day, in answer to §11's questions:
+
+| # | Ruling |
+|---|---|
+| V5 | **The harness may read a vendor's sign-in email**, within rung 3's four bounds (§6). Asked as O1; the owner's answer was "yes". |
+| V6 | **The vault may store an authenticator seed.** Asked as O3; the owner's answer was "yes". The same seed stays in the owner's own authenticator, which keeps working (§8). |
+
 The 2026-11-18 ruling was that vault research waits until autonomous work
 has a shape, so its use cases are known. The owner asking for it with a use
 case is read here as the end of that wait.
@@ -150,9 +157,26 @@ Both report success or a typed refusal, and nothing else.
 | Same user as mecha, key in an owner-only file | a tool confined by the sandbox or the jail | any unconfined process of the owner's |
 
 The first row is the proposal: a system user, a system unit, the vault's
-key delivered by `LoadCredentialEncrypted=`. It asks for `sudo` once at
-setup (§11, O2). With a TPM the same unit binds the key to the chip, and
-nothing else changes.
+key delivered by `LoadCredentialEncrypted=`. With a TPM the same unit binds
+the key to the chip, and nothing else changes.
+
+**What the first row costs**, since the owner asked (§11, O2):
+
+- **`sudo` at setup and at every update of the vault's binary**, not once.
+  The service must run a binary the owner's processes cannot write, or
+  replacing the binary is how a same-user process reads every secret. So it
+  is installed root-owned, outside `~/.cargo/bin`, and the `update` skill
+  gains a step that asks for a password. The vault is small and should
+  change rarely; that is the whole mitigation.
+- **The secrets belong to this machine.** A restored backup on another
+  machine cannot decrypt them, and the owner types them in again from their
+  password manager. This is the protection working, and it is still a cost.
+- **The owner cannot look inside either**: no file to open, no profile to
+  inspect when a sign-in goes wrong. The service's own status and the
+  owner-only screenshot (§5) are what there is.
+- **More to break**: a system unit, a socket and its permissions, and Chrome
+  running under a user with a home of its own.
+- **A second layout to design for macOS**, where none of this exists.
 
 **Secrets enter from an owner surface, never through a conversation.** A
 chat turn is written to the transcript, read by a model and indexed for
@@ -254,7 +278,7 @@ The `sign_in` step walks a ladder and stops at the first rung that works.
    The value goes to the service and into no transcript. This turns mail
    access into the key for any account that signs in by email, so it is
    bounded by all four conditions at once: sender, time, host or pattern,
-   and a request the harness itself just made. (§11, O1.)
+   and a request the harness itself just made (V5).
 4. **The owner, by live view.** For a CAPTCHA, a new-device check or a
    passkey prompt, the run does not wait: it ends with a question
    (`questions.rs`), and the question carries a link. The link opens the
@@ -307,8 +331,12 @@ Stated so nobody mistakes it for closed.
   better secret to store.
 - **Root, and the vendor service itself.** Whoever owns either owns every
   stored secret's *use* and every live session.
-- **A stored authenticator seed is both factors in one place.** It is
-  convenient and it is a real weakening; rung 3 or rung 4 avoids it.
+- **A stored authenticator seed is both factors in one place** (V6).
+  Whoever owns the vendor service can then pass both steps. It takes
+  nothing from the owner: the seed is a shared secret, the vault and the
+  owner's authenticator each hold a copy, and both produce the same codes.
+  A vendor that sends its code by text message is not covered by a seed at
+  all and stays on rung 4.
 - **A browser exploit from a vendor's own page.** Chrome's sandbox stays
   on, the profile holds one vendor, and the proxy bounds where a
   compromised page can send, to that vendor.
@@ -344,15 +372,20 @@ Stated so nobody mistakes it for closed.
 - **The GitHub collector moving to the vault.** `gh` keeps its login until
   step 1 has held for a cycle; then it is the change to one function that
   `GITHUB-DASHBOARD-DESIGN.md` §8 describes.
+- **Moving the secrets mecha already holds** — provider keys named by
+  environment variable, the Slack credentials, the factory keys, the mail
+  and Docs tokens. Each is its own client to change, and the provider keys
+  are used by the agent's own process, the one the vault keeps secrets
+  from. Case by case, after step 1.
 - **macOS.** The Keychain is the obvious key store there; not designed here.
 
 ## 11. Open
 
+O1 and O3 were ruled the same day and are V5 and V6.
+
 | # | For the owner |
 |---|---|
-| O1 | **May the harness read a sign-in email from a vendor, within rung 3's four bounds?** V1 was given in answer to this question among others and reads as yes; it is listed because it widens what mail access means and deserves its own line. |
-| O2 | **May setup create a system user and a system unit for the vault (one `sudo`)?** The alternative is the same-user row of §3's table, which protects against confined tools only. |
-| O3 | **A stored authenticator seed, or never?** Never means a vendor that demands a code and does not email one always needs the owner (rung 4). |
+| O2 | **May the vault run as a system user of its own?** The owner's answer on 2026-12-12 was "yes I think", with a question: are there reasons not to. §3 lists them; the largest is `sudo` at every update of the vault's binary, not only at setup. The alternative is the same-user row of §3's table, which protects against confined tools only. Open until the owner has read the costs. |
 | O4 | **Which vendor is step 1's?** Step 0's count answers it; the owner confirms. |
 
 ## Sources
