@@ -69,9 +69,9 @@ pub async fn execute(args: Args) -> Result<()> {
                 ));
             }
             findings.extend(doctor::check_github_never_ran(&home, github));
-            // The embedder's picture half against the image learning switch:
-            // the switch is the config's, so it is read here.
-            findings.extend(doctor::check_embedder_pictures(
+            // The embedder's record, and its picture half against the image
+            // learning switch: the switch is the config's, so it is read here.
+            findings.extend(doctor::check_embedder(
                 &home,
                 mecha_core::embedder::pictures_wanted(&cfg),
             ));
