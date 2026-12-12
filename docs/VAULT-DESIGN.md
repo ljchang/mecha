@@ -34,7 +34,7 @@ Taken later the same day. V5 and V6 answer what §11 then asked; V7 was the owne
 
 | # | Ruling |
 |---|---|
-| V5 | **The harness may read a vendor's sign-in email**, within rung 3's four bounds (§6). Asked as O1; the owner's answer was "yes". |
+| V5 | **The harness may read a vendor's sign-in email**, within rung 3's bounds (§6). Asked as O1, when there were four; the owner's answer was "yes". Review added sender authentication and a path, which only narrow it. |
 | V6 | **The vault may store an authenticator seed.** Asked as O3; the owner's answer was "yes". The same seed stays in the owner's own authenticator, which keeps working (§8). |
 | V7 | **Every key mecha holds ends up in the vault.** "Eventually I would like all keys to be stored in the vault." Read as a direction, not a step of this build: §3's *attach* is designed for it from the start, and §10 gives the order. |
 
@@ -46,7 +46,7 @@ case is read here as the end of that wait.
 
 ```
 a run ──▶ invoice_fetch(vendor, period)          typed; no URL, no free text
-            │   MCP, a background job
+            │   MCP, on the turn
             ▼
       the vendor service        (its own process and, on Linux, its own user)
         ├─ API route      vault attaches a token ─▶ the recipe's one host
@@ -196,8 +196,9 @@ recall index.
 **The vault's directory and the browser profiles are credential
 directories.** A signed-in profile is a session, which is as good as the
 password while it lasts. Under the proposed layout they belong to the
-vault's user and no grant can reach them; in the same-user fallback they
-join `grant::NEVER_GRANTED_UNDER_HOME`.
+vault's user and no grant can reach them. In the same-user fallback they
+sit inside the mecha home, which no grant may overlap already
+(`grant::protected`), and need no entry of their own.
 
 **A crate with no `mecha-core` dependency**, as `mecha-slack` is and for
 the same reason: it is checkable in `Cargo.toml` that the process running
@@ -223,10 +224,23 @@ thing that speaks to either.
   other name. Both, for the reason `pdf::browser_args` records: with either
   alone an address written as numbers, or a name the proxy would have
   resolved, still had a way out.
+- **A write is refused on the request, not on the click.** "Create a key"
+  on a vendor's console is a button that posts from script, with no form
+  to catch. So the service pauses every request the browser is about to
+  send (the debugging protocol's request interception, which reports
+  method, URL and body before anything leaves) and lets through only a
+  `GET` or `HEAD` to a listed host, plus the requests the approved recipe
+  names by method, host and path: the sign-in's own, and a read that the
+  site happens to send as a `POST`. Where one endpoint carries reads and
+  writes alike, the recipe also states a pattern the body must match.
+  Anything else fails, and the result names the method and path, which is
+  also how a recipe's author learns what to list. The forward proxy cannot
+  do this: it carries an encrypted connection and sees a host and nothing
+  more.
 - **What the runner refuses whatever the recipe says:** leaving the listed
-  hosts; submitting any form that is not the sign-in form; uploading a
-  file; a download that is not a PDF, or is over the size cap; running
-  script the recipe supplied (there is no such step, §5).
+  hosts; uploading a file; a download that is not a PDF, or is over the
+  size cap; running script the recipe supplied (there is no such step,
+  §5).
 - **Bot checks are not evaded.** A CAPTCHA or a "new device" page is a
   typed stop that goes to the owner (§6). Solving or dodging one is out of
   scope (§10).
@@ -253,19 +267,20 @@ from the page.**
 | `rows` | read a table into typed fields: a date, a decimal amount, a currency code, an identifier matching a stated pattern |
 | `download` | save the PDF behind one row's link |
 
-There is no step that evaluates JavaScript and no way to put text read
-from a page into a later URL or field. A recipe therefore cannot be made to
-carry data from one place to another; what a wrong or hostile recipe *can*
-do is click the wrong thing on the vendor's own site, which is the next
-rule's job.
+No step evaluates JavaScript, and no text read from a page reaches a
+field or a URL the recipe composes. **One URL does come from the page: the
+link `download` follows.** The step set does not bound it; §4 does, to the
+recipe's hosts, to a `GET`, to a PDF under the size cap. What a wrong or
+hostile recipe *can* do is click the wrong thing on the vendor's own site,
+which is §4's request rule and the next rule's job.
 
 **A recipe runs only at the hash the owner approved.** A model may draft a
 recipe or a repair into a drafts folder; installing it is the owner's act,
 and the service refuses a recipe whose files do not match the approved
 hash. This is `MAIL-RULES-DESIGN.md`'s approval bound to a hash, and the
 HUD's "a conversation drafts, the owner installs". The review shows the
-hosts and the steps as a list, since the reviewable object is the thing
-itself.
+hosts, the steps and every non-`GET` request the recipe names as lists,
+since the reviewable object is the thing itself.
 
 **When a step fails**, the result is `recipe_broken` naming the step, and a
 screenshot is kept for the owner alone, shown on the vendor's page in the
@@ -282,11 +297,26 @@ The `sign_in` step walks a ladder and stops at the first rung that works.
 3. **An emailed link or code.** The harness, not a model, asks the mail
    server for the newest message from the recipe's stated sender, received
    after its own request and within a short window, and takes from it
-   either a link on a listed host or a code matching the recipe's pattern.
-   The value goes to the service and into no transcript. This turns mail
-   access into the key for any account that signs in by email, so it is
-   bounded by all four conditions at once: sender, time, host or pattern,
-   and a request the harness itself just made (V5).
+   either a link or a code. The value goes to the service and into no
+   transcript. This turns mail access into the key for any account that
+   signs in by email, and the payoff of a forged message is a navigation
+   inside a signed-in profile, so every one of five bounds must hold:
+   - the harness itself just asked the vendor for it;
+   - it arrived after that request and inside the window;
+   - its `From` is the recipe's sender, **and the message passes DMARC
+     aligned with that `From`**, read from the topmost
+     `Authentication-Results` and only when that header is the account's
+     own provider's. Absent or unreadable is a failure. This is
+     `MAIL-RULES-DESIGN.md`'s condition for an unattended act, and `From`
+     alone is a header anyone writes;
+   - a link is on the recipe's stated host **and under its stated path**,
+     since a vendor's own host can serve a redirect or a stranger's
+     upload; a code matches the recipe's pattern;
+   - one use: the value is spent on the sign-in that asked for it.
+
+   A message that fails any of them is not used, and the ladder falls to
+   rung 4. DMARC is authentication, not authorisation: it says the vendor's
+   domain sent the message, which is what this rung needs and no more.
 4. **The owner, by live view.** For a CAPTCHA, a new-device check or a
    passkey prompt, the run does not wait: it ends with a question
    (`questions.rs`), and the question carries a link. The link opens the
@@ -301,15 +331,25 @@ one vendor's invoice (§10).
 ## 7. The tool, and where it sits in the trifecta
 
 `invoice_fetch { vendor, period }` — a vendor name and a year and month.
-It is a background job (`Tool::defers`): a sign-in can take a minute, and
-the PDFs arrive in the chat's folder the way a late picture does.
+
+**The call stays on the turn, and the harness writes the files.** The
+service hands back the PDF bytes and mecha saves them into the chat's
+folder, which is `Effect::Workspace`, the path `mail_message_pdf` takes.
+Two reasons. A service running as another user (§3) has no business
+writing into the owner's folders, and the inline call is the one path that
+holds the run's jail. And a tool whose file mecha saves is never a job
+whatever it asks (`mcp.rs`), so the alternative would be a second way to
+save a file. The cost is a turn that is quiet for up to a minute or two
+per vendor, under a time cap, with several vendors fetched one after
+another. If that wait hurts in use, the answer is a start call and a
+collect call, designed then.
 
 | Leg | Declared | Why |
 |---|---|---|
 | `private_data` | yes | an invoice is the owner's |
 | `untrusted_input` | yes, and the result is `external` | the typed rows and the PDF came from outside |
 | `egress` | **`Blind`** | the schema has no destination; the hosts are the approved recipe's |
-| `destructive` | no | the runner cannot submit anything but a sign-in |
+| `destructive` | no | earned on the request (§4): nothing but a read and the recipe's named requests leaves the browser |
 
 **`Blind` is earned in code, as `TRIFECTA.md` channel 2b requires.** The
 vendor service becomes a `FirstParty` server and `invoice_fetch` an entry
@@ -337,6 +377,18 @@ Stated so nobody mistakes it for closed.
   only as good as the recipe the owner approved. Where a vendor offers a
   billing-only or read-only member, a second login with that role is the
   better secret to store.
+- **The request rule is as good as the recipe's list.** A body pattern
+  over an endpoint that mixes reads and writes is written by a person and
+  can be too wide. And a console that writes over a websocket is outside
+  request interception altogether: step 2 checks each vendor for one, and
+  a vendor that needs it has no recipe until that is designed.
+- **With the leak guard on, this tool is mostly unavailable, by design.**
+  `Blind` keeps a sender inside `block_sends_after_private`
+  (`effect::fetches_fixed`), so once a conversation holds private data
+  every `invoice_fetch` is refused: the second vendor after the first
+  invoice, or the first after reading mail. A driven run forces the guard
+  on and opens `private` (`driven::force`), so it cannot call it at all.
+  The guard is off by default, and that refusal is what it is for.
 - **Root, and the vendor service itself.** Whoever owns either owns every
   stored secret's *use* and every live session.
 - **A stored authenticator seed is both factors in one place** (V6).
@@ -363,8 +415,8 @@ Stated so nobody mistakes it for closed.
 |---|---|---|
 | 0 | From the last cycle's list, count the missing receipts each route would have covered. Kept in the chat's folder, not here. | The count exists before step 1's vendor is chosen. |
 | 1 | The vault at rest, `mecha vault add`, the API route, `invoice_fetch` for one API vendor. | A real invoice lands in a chat folder and matches its charge to the cent. A canary token appears in no transcript, log, or session record. The vault's files cannot be read as the owner. |
-| 2 | The browser service, recipes, vault fill, live view, for the password vendors. | From an empty profile, sign-in and fetch succeed unattended on three separate days. A canary password appears in no transcript, log, screenshot, or recall index. A request to a host off the recipe's list is refused, by name and by number. |
-| 3 | The emailed link and code rung. | The same three-day gate for a vendor with no password. The link appears in no transcript. A message from another sender, or older than the request, is not used. |
+| 2 | The browser service, recipes, vault fill, live view, for the password vendors. | From an empty profile, sign-in and fetch succeed unattended on three separate days. A canary password appears in no transcript, log, screenshot, or recall index. A request to a host off the recipe's list is refused, by name and by number. A scripted `POST` the recipe does not name is refused, and the result names it. |
+| 3 | The emailed link and code rung. | The same three-day gate for a vendor with no password. The link appears in no transcript. A message from another sender, one that fails DMARC, one with a link off the stated path, or one older than the request, is not used. |
 | 4 | Recipe repair drafted by a quarantined pass over an outline of the page (roles and names, no text), installed by the owner. The reconciliation skill calls `invoice_fetch` before it asks the owner for anything. | One full monthly cycle: the count of receipts the owner had to fetch by hand, against step 0's. |
 
 ## 10. Deliberately not in scope
