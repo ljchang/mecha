@@ -23,7 +23,7 @@
 //!   nothing listens on.
 //!
 //! **Pictures are in the PDF because this server fetches them first**
-//! ([`inline_pictures`], [`fetch_picture`]; the owner, 2026-12-12: a
+//! ([`fetch_picture`]; the owner, 2026-12-12: a
 //! receipt that is a picture, or one whose logo is missing, is not a
 //! document to hand a finance office). A browser left to fetch them looks
 //! each name up again and follows redirects nobody vetted, which is the
@@ -48,9 +48,11 @@
 //! The browser is found, never installed ([`find_browser`]); with none the
 //! tool refuses and names what to install.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::types::Email;
@@ -123,13 +125,16 @@ fn carried_picture(src: &str) -> bool {
         .is_some_and(|kind| picture_type(kind).is_some())
 }
 
-/// Which pictures a pass of [`cleaned`] lets stand.
-#[derive(Clone, Copy, PartialEq)]
+/// What a pass of [`cleaned`] does with a picture's address.
+#[derive(Clone)]
 enum Pictures {
-    /// `data:` ones, and addresses [`inline_pictures`] may go and fetch.
-    ToFetch,
-    /// `data:` ones only: the page a browser is given.
-    Carried,
+    /// Note each address this server may fetch, as the sender wrote it
+    /// and in the order met. The markup this pass returns is not used.
+    Find(Arc<Mutex<Vec<String>>>),
+    /// The page a browser is given: a `data:` picture stands, an address
+    /// in the map is replaced by the `data:` picture fetched for it, and
+    /// any other is dropped.
+    Write(Arc<HashMap<String, String>>),
 }
 
 /// The sender's markup, cut to what a printed message needs.
@@ -160,10 +165,25 @@ fn cleaned(html: &str, pictures: Pictures) -> String {
             // address this server may fetch. Anything else is dropped, so
             // its `alt` text stands in for it. `srcset` goes: one list of
             // many addresses is not worth parsing for a printed page.
+            // The address is read here, off the parsed attribute, and never
+            // found again in the markup as text: a message's prose can
+            // spell ` src="…"` too.
             if attribute == "src" {
-                let carried = carried_picture(value);
-                let fetchable = pictures == Pictures::ToFetch && public_picture(value);
-                return (carried || fetchable).then(|| value.into());
+                if carried_picture(value) {
+                    return Some(value.into());
+                }
+                return match &pictures {
+                    Pictures::Find(found) => {
+                        if public_picture(value) {
+                            let mut found = found.lock().unwrap();
+                            if !found.iter().any(|f| f == value) {
+                                found.push(value.to_string());
+                            }
+                        }
+                        None
+                    }
+                    Pictures::Write(fetched) => fetched.get(value).map(|data| data.clone().into()),
+                };
             }
             // `data:` is for a picture. As a link it is a page of the
             // sender's writing, opened from the PDF.
@@ -242,7 +262,11 @@ const MAX_PICTURES: usize = 60;
 const MAX_PICTURE: usize = 4 << 20;
 const MAX_PICTURES_TOTAL: usize = 16 << 20;
 const MAX_HOPS: usize = 4;
+/// How many pictures are being fetched at one moment.
+const PICTURES_AT_ONCE: usize = 8;
 const HOP_TIMEOUT: Duration = Duration::from_secs(8);
+/// The whole pass. A picture still out when it ends is left out.
+const PASS_TIMEOUT: Duration = Duration::from_secs(30);
 /// One picture's whole chain of hops. Each picture has its own clock and
 /// they run side by side, so a slow one costs itself and no other, and
 /// the pass takes this long at most.
@@ -306,24 +330,82 @@ fn picture_type(content_type: &str) -> Option<&'static str> {
     }
 }
 
+/// What one pass may still take in, across all its pictures: bytes are
+/// drawn from it as they arrive, so the total is a cap on what is
+/// fetched and held, not only on what is written into the page.
+pub struct Budget(AtomicUsize);
+
+impl Budget {
+    pub fn new(bytes: usize) -> Self {
+        Self(AtomicUsize::new(bytes))
+    }
+
+    /// Take `n` bytes, or nothing when fewer are left.
+    fn take(&self, n: usize) -> bool {
+        let mut left = self.0.load(Ordering::SeqCst);
+        loop {
+            let Some(after) = left.checked_sub(n) else {
+                return false;
+            };
+            match self
+                .0
+                .compare_exchange(left, after, Ordering::SeqCst, Ordering::SeqCst)
+            {
+                Ok(_) => return true,
+                Err(now) => left = now,
+            }
+        }
+    }
+}
+
+/// The checks a hop is put through. Production's are [`public_picture`],
+/// the system's resolver and [`is_internal`]; a test brings its own so
+/// the mechanics (no redirect followed unseen, the connection pinned to
+/// the addresses that were checked) can be measured against a listener.
+struct Vetting<A, R> {
+    allowed: A,
+    resolve: R,
+    internal: fn(&IpAddr) -> bool,
+}
+
 /// Fetch one picture, a hop at a time. Each hop is vetted as the first
 /// was: the address by [`public_picture`], the name resolved once here,
 /// every address it resolved to by [`is_internal`], and the connection
 /// pinned to those addresses so nothing resolves the name a second time.
 /// A redirect is followed by hand, as a new hop. `None` for anything
 /// else; the caller leaves the picture out.
-pub async fn fetch_picture(src: &str) -> Option<(&'static str, Vec<u8>)> {
+pub async fn fetch_picture(src: &str, budget: &Budget) -> Option<(&'static str, Vec<u8>)> {
+    let vetting = Vetting {
+        allowed: public_picture,
+        resolve: |host: String, port: u16| async move {
+            tokio::net::lookup_host((host.as_str(), port))
+                .await
+                .map(|found| found.collect::<Vec<SocketAddr>>())
+                .unwrap_or_default()
+        },
+        internal: is_internal,
+    };
+    fetch_vetted(src, budget, &vetting).await
+}
+
+async fn fetch_vetted<A, R, Fut>(
+    src: &str,
+    budget: &Budget,
+    vetting: &Vetting<A, R>,
+) -> Option<(&'static str, Vec<u8>)>
+where
+    A: Fn(&str) -> bool,
+    R: Fn(String, u16) -> Fut,
+    Fut: std::future::Future<Output = Vec<SocketAddr>>,
+{
     let mut at = url::Url::parse(src.trim()).ok()?;
     for _ in 0..MAX_HOPS {
-        if !public_picture(at.as_str()) {
+        if !(vetting.allowed)(at.as_str()) {
             return None;
         }
         let host = at.host_str()?.to_string();
-        let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 443))
-            .await
-            .ok()?
-            .collect();
-        if addrs.is_empty() || addrs.iter().any(|a| is_internal(&a.ip())) {
+        let addrs = (vetting.resolve)(host.clone(), at.port_or_known_default()?).await;
+        if addrs.is_empty() || addrs.iter().any(|a| (vetting.internal)(&a.ip())) {
             return None;
         }
         let client = reqwest::Client::builder()
@@ -360,7 +442,7 @@ pub async fn fetch_picture(src: &str) -> Option<(&'static str, Vec<u8>)> {
         )?;
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await.ok()? {
-            if bytes.len() + chunk.len() > MAX_PICTURE {
+            if bytes.len() + chunk.len() > MAX_PICTURE || !budget.take(chunk.len()) {
                 return None;
             }
             bytes.extend_from_slice(&chunk);
@@ -370,72 +452,57 @@ pub async fn fetch_picture(src: &str) -> Option<(&'static str, Vec<u8>)> {
     None
 }
 
-/// The addresses of the pictures a cleaned page still asks the web for,
-/// each once, in the order they appear. The markup is ammonia's own
-/// output, so an attribute is always ` src="…"` with `&` written `&amp;`.
-fn web_pictures(cleaned: &str) -> Vec<String> {
-    let mut found: Vec<String> = Vec::new();
-    let mut rest = cleaned;
-    while let Some(at) = rest.find(" src=\"") {
-        rest = &rest[at + 6..];
-        let Some(end) = rest.find('"') else { break };
-        let written = &rest[..end];
-        rest = &rest[end..];
-        if written.starts_with("https://") && !found.iter().any(|f| f == written) {
-            found.push(written.to_string());
-        }
-    }
-    found
-}
-
-/// Write each web picture into the markup as `data:`, fetched by `fetch`.
-/// One that does not come back, or would break a cap, is left as it was;
-/// the second cut ([`Pictures::Carried`]) then takes it out.
-async fn inline_pictures<F, Fut>(cleaned: String, fetch: F) -> (String, Tally)
+/// Fetch the pictures at `wanted` with `fetch`, a few at a time, and
+/// return each one that came back as the `data:` picture to write in its
+/// place. Each picture has its own clock and the pass has one over all of
+/// them; one that is slow, or still waiting its turn when the pass ends,
+/// is left out and costs no other.
+async fn fetched_pictures<F, Fut>(wanted: &[String], fetch: F) -> HashMap<String, String>
 where
     F: Fn(String) -> Fut,
     Fut: std::future::Future<Output = Option<(&'static str, Vec<u8>)>>,
 {
     use base64::Engine;
-    let wanted = web_pictures(&cleaned);
-    let asked: Vec<&String> = wanted.iter().take(MAX_PICTURES).collect();
-    let fetched = futures::future::join_all(asked.iter().map(|written| {
-        // The address as the sender wrote it: `&amp;` is the markup's
-        // spelling of `&`, and ammonia wrote no other entity into a URL
-        // that passed `public_picture`.
-        let one = fetch(written.replace("&amp;", "&"));
-        async move {
-            tokio::time::timeout(PICTURE_TIMEOUT, one)
-                .await
-                .ok()
-                .flatten()
-        }
-    }))
-    .await;
-    let mut out = cleaned;
-    let mut tally = Tally::default();
+    use futures::StreamExt;
+    let ends = tokio::time::Instant::now() + PASS_TIMEOUT;
+    let asked: Vec<String> = wanted.iter().take(MAX_PICTURES).cloned().collect();
+    let got: Vec<Option<(&'static str, Vec<u8>)>> =
+        futures::stream::iter(asked.into_iter().map(|src| {
+            let one = fetch(src);
+            async move {
+                tokio::time::timeout_at(ends, tokio::time::timeout(PICTURE_TIMEOUT, one))
+                    .await
+                    .ok()?
+                    .ok()?
+            }
+        }))
+        .buffered(PICTURES_AT_ONCE)
+        .collect()
+        .await;
     let mut total = 0usize;
-    for (written, got) in asked.iter().zip(fetched) {
+    let mut written = HashMap::new();
+    for (src, got) in wanted.iter().zip(got) {
         let Some((kind, bytes)) = got else { continue };
         if total + bytes.len() > MAX_PICTURES_TOTAL {
             continue;
         }
         total += bytes.len();
-        tally.fetched += 1;
-        let data = format!(
-            "data:{kind};base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(&bytes)
+        written.insert(
+            src.clone(),
+            format!(
+                "data:{kind};base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(&bytes)
+            ),
         );
-        out = out.replace(&format!(" src=\"{written}\""), &format!(" src=\"{data}\""));
     }
-    tally.missed = wanted.len() - tally.fetched;
-    (out, tally)
+    written
 }
 
-/// The message's body as the browser gets it: cut, its web pictures
-/// fetched by `fetch` and written in, then cut again so that no address
-/// is left for a browser to ask. A message with no HTML body is its text,
-/// set as written.
+/// The message's body as the browser gets it. One pass over the markup
+/// finds the pictures this server may fetch, `fetch` gets them, and the
+/// pass that writes the page puts each in as `data:` and drops every
+/// address it has no picture for. A message with no HTML body is its
+/// text, set as written.
 async fn body<F, Fut>(email: &Email, fetch: F) -> (String, Tally)
 where
     F: Fn(String) -> Fut,
@@ -450,15 +517,30 @@ where
             Tally::default(),
         );
     }
-    let (with_pictures, tally) =
-        inline_pictures(cleaned(&email.body_html, Pictures::ToFetch), fetch).await;
-    (cleaned(&with_pictures, Pictures::Carried), tally)
+    let found = Arc::new(Mutex::new(Vec::new()));
+    cleaned(&email.body_html, Pictures::Find(Arc::clone(&found)));
+    let wanted = std::mem::take(&mut *found.lock().unwrap());
+    let fetched = fetched_pictures(&wanted, fetch).await;
+    let tally = Tally {
+        fetched: fetched.len(),
+        missed: wanted.len() - fetched.len(),
+    };
+    (
+        cleaned(&email.body_html, Pictures::Write(Arc::new(fetched))),
+        tally,
+    )
 }
 
 /// The page the browser prints, with the message's web pictures fetched
 /// ([`fetch_picture`]) and written into it.
 pub async fn page(email: &Email) -> (String, Tally) {
-    let (body, tally) = body(email, |src| async move { fetch_picture(&src).await }).await;
+    let budget = Budget::new(MAX_PICTURES_TOTAL);
+    let budget = &budget;
+    let (body, tally) = body(
+        email,
+        |src| async move { fetch_picture(&src, budget).await },
+    )
+    .await;
     (framed(email, &body), tally)
 }
 
@@ -684,6 +766,7 @@ mod tests {
             <img src="https://img.air.example/logo.png?a=1&amp;b=2" alt="again">
             <img src="https://img.air.example/gone.png" alt="gone">
             <a href="data:text/html,hello">page</a>
+            <p>to embed it write &lt;img src="https://prose.example/t.png"&gt; or src="https://prose.example/u.png" here</p>
             <img src="https://127.0.0.1/admin" alt="n">
             <img src="https://localhost/x.png" alt="l">
             <img src="https://box.tail1234.ts.net:8443/x.png" alt="t">
@@ -791,6 +874,13 @@ mod tests {
         );
         assert_eq!(tally.fetched, 10);
         assert_eq!(tally.missed, MAX_PICTURES + 5 - 10);
+        // What is fetched is capped as it arrives, not only what is
+        // written: the budget gives out bytes once.
+        let budget = Budget::new(10);
+        assert!(budget.take(6));
+        assert!(!budget.take(6), "more than is left is refused whole");
+        assert!(budget.take(4));
+        assert!(!budget.take(1));
         assert_eq!(body.matches("data:image/png").count(), 10);
         assert!(!body.contains("https://"), "nothing is left to ask for");
     }
@@ -820,6 +910,92 @@ mod tests {
         assert_eq!(body.matches("data:image/gif").count(), 2, "{body}");
         assert!(!body.contains("slow.png"));
         assert_eq!(started.elapsed(), PICTURE_TIMEOUT);
+    }
+
+    /// A server on this machine that answers every request with `reply`,
+    /// and counts the requests it got.
+    async fn answering(reply: String) -> (u16, Arc<AtomicUsize>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&hits);
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                counted.fetch_add(1, Ordering::SeqCst);
+                let mut request = [0u8; 2048];
+                let _ = socket.read(&mut request).await;
+                let _ = socket.write_all(reply.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            }
+        });
+        (port, hits)
+    }
+
+    /// The two mechanics the guard rests on, measured against listeners:
+    /// the connection goes to the addresses that were checked (a name no
+    /// resolver but the vetting's knows is reached), and a redirect is a
+    /// new hop put through the checks, never followed unseen (one that
+    /// the checks refuse is not asked, though it would have answered).
+    #[tokio::test]
+    async fn a_hop_is_pinned_to_what_was_checked_and_a_redirect_is_checked_too() {
+        let picture = "HTTP/1.1 200 OK\r\nContent-Type: image/gif\r\nContent-Length: 6\r\n\
+                       Connection: close\r\n\r\nGIF89a"
+            .to_string();
+        let (inside, inside_hits) = answering(picture.clone()).await;
+        let (direct, _) = answering(picture.clone()).await;
+        let (hopping, _) = answering(format!(
+            "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{inside}/in.gif\r\n\
+             Content-Length: 0\r\nConnection: close\r\n\r\n"
+        ))
+        .await;
+        let (onward, _) = answering(format!(
+            "HTTP/1.1 302 Found\r\nLocation: http://second.pictures.invalid:{direct}/b.gif\r\n\
+             Content-Length: 0\r\nConnection: close\r\n\r\n"
+        ))
+        .await;
+        // A name is allowed, an address written as numbers is not; the
+        // name resolves, here and nowhere else, to this machine.
+        let vetting = Vetting {
+            allowed: |at: &str| at.contains(".pictures.invalid"),
+            resolve: |_host: String, port: u16| async move {
+                vec![SocketAddr::from(([127, 0, 0, 1], port))]
+            },
+            internal: |_: &IpAddr| false,
+        };
+        let budget = Budget::new(1 << 20);
+        let get = |port: u16| {
+            let src = format!("http://first.pictures.invalid:{port}/a.gif");
+            let (budget, vetting) = (&budget, &vetting);
+            async move { fetch_vetted(&src, budget, vetting).await }
+        };
+        assert_eq!(get(direct).await, Some(("image/gif", b"GIF89a".to_vec())));
+        assert_eq!(
+            get(onward).await,
+            Some(("image/gif", b"GIF89a".to_vec())),
+            "a redirect to an allowed name is followed, as a hop"
+        );
+        assert_eq!(get(hopping).await, None);
+        assert_eq!(
+            inside_hits.load(Ordering::SeqCst),
+            0,
+            "the address the redirect named was never asked"
+        );
+        // And every address a name resolves to is checked.
+        let wary = Vetting {
+            allowed: vetting.allowed,
+            resolve: vetting.resolve,
+            internal: |_: &IpAddr| true,
+        };
+        assert_eq!(
+            fetch_vetted(
+                &format!("http://first.pictures.invalid:{direct}/a.gif"),
+                &budget,
+                &wary
+            )
+            .await,
+            None
+        );
     }
 
     /// What comes back must call itself a picture of a kind written in.
@@ -881,7 +1057,8 @@ mod tests {
             "https://nas.local/x.png",
             "not a url",
         ] {
-            assert!(fetch_picture(no).await.is_none(), "{no}");
+            let budget = Budget::new(1 << 20);
+            assert!(fetch_picture(no, &budget).await.is_none(), "{no}");
         }
     }
 

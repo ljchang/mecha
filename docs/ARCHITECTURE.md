@@ -4887,7 +4887,13 @@ learns the message was opened, so mecha's table declares the tool
 `Egress::Blind` (`effect::fetches_fixed`): no address is the model's to
 name, which keeps it outside the interlock, and it stays inside
 `block_sends_after_private`. A picture attached inside the message (`cid:`)
-is not resolved yet and prints as its caption. The file, not the exit status, is the answer: a browser that
+is not resolved yet and prints as its caption. **`Blind` here rests on a
+property of the whole mail surface, and a new mail tool can break it**: no
+address is the model's to name only while nothing puts model-written HTML
+into the mailbox without passing a `Chosen` gate first. A tool that saved a
+draft the model wrote, unreviewed, would make this one a `Chosen` sender
+laundered through the mailbox; whoever adds such a write re-rules this.
+The file, not the exit status, is the answer: a browser that
 exits zero with no PDF made nothing. No browser is a refusal that names what
 to install, never a fallback to text.
 
