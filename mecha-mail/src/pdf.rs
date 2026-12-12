@@ -128,8 +128,8 @@ fn carried_picture(src: &str) -> bool {
 /// What a pass of [`cleaned`] does with a picture's address.
 #[derive(Clone)]
 enum Pictures {
-    /// Note each address this server may fetch, as the sender wrote it
-    /// and in the order met. The markup this pass returns is not used.
+    /// Note each picture's web address, as the sender wrote it and in the
+    /// order met. The markup this pass returns is not used.
     Find(Arc<Mutex<Vec<String>>>),
     /// The page a browser is given: a `data:` picture stands, an address
     /// in the map is replaced by the `data:` picture fetched for it, and
@@ -160,6 +160,10 @@ fn cleaned(html: &str, pictures: Pictures) -> String {
         // `data:` for a picture carried in the message; the rest are a
         // link's, which is text in a PDF until a reader chooses to follow it.
         .url_schemes(HashSet::from(["data", "http", "https", "mailto"]))
+        // A relative address has nothing to be relative to but the file
+        // the browser is printing, so `rebate.html` or `/etc/passwd` would
+        // be written into the PDF as a `file:` link on this machine.
+        .url_relative(ammonia::UrlRelative::Deny)
         .attribute_filter(move |element, attribute, value| {
             // A picture is a `data:` one, or (on the first pass only) an
             // address this server may fetch. Anything else is dropped, so
@@ -173,8 +177,13 @@ fn cleaned(html: &str, pictures: Pictures) -> String {
                     return Some(value.into());
                 }
                 return match &pictures {
+                    // Every picture on the web is noted, the ones this
+                    // server will not ask for too: they are counted as
+                    // missing, since "none to fetch" and "some refused"
+                    // are different things to tell a reader.
                     Pictures::Find(found) => {
-                        if public_picture(value) {
+                        let lower = value.trim_start().to_ascii_lowercase();
+                        if lower.starts_with("https:") || lower.starts_with("http:") {
                             let mut found = found.lock().unwrap();
                             if !found.iter().any(|f| f == value) {
                                 found.push(value.to_string());
@@ -519,11 +528,16 @@ where
     }
     let found = Arc::new(Mutex::new(Vec::new()));
     cleaned(&email.body_html, Pictures::Find(Arc::clone(&found)));
-    let wanted = std::mem::take(&mut *found.lock().unwrap());
+    let on_the_web = std::mem::take(&mut *found.lock().unwrap());
+    let wanted: Vec<String> = on_the_web
+        .iter()
+        .filter(|src| public_picture(src))
+        .cloned()
+        .collect();
     let fetched = fetched_pictures(&wanted, fetch).await;
     let tally = Tally {
         fetched: fetched.len(),
-        missed: wanted.len() - fetched.len(),
+        missed: on_the_web.len() - fetched.len(),
     };
     (
         cleaned(&email.body_html, Pictures::Write(Arc::new(fetched))),
@@ -766,6 +780,7 @@ mod tests {
             <img src="https://img.air.example/logo.png?a=1&amp;b=2" alt="again">
             <img src="https://img.air.example/gone.png" alt="gone">
             <a href="data:text/html,hello">page</a>
+            <a href="rebate.html">rebate</a> <a href="/etc/passwd">local</a> <a href="//t.example/x">proto</a>
             <p>to embed it write &lt;img src="https://prose.example/t.png"&gt; or src="https://prose.example/u.png" here</p>
             <img src="https://127.0.0.1/admin" alt="n">
             <img src="https://localhost/x.png" alt="l">
@@ -794,11 +809,14 @@ mod tests {
                 "https://img.air.example/gone.png"
             ]
         );
+        // One fetched; missing are the one that did not come back and the
+        // four this server would not ask for (http, 127.0.0.1, localhost,
+        // the tailnet name).
         assert_eq!(
             tally,
             Tally {
                 fetched: 1,
-                missed: 1
+                missed: 5
             }
         );
         assert_eq!(
@@ -813,6 +831,9 @@ mod tests {
         for gone in [
             "https://img",
             "data:text",
+            "rebate.html",
+            "passwd",
+            "href=\"/",
             "svg",
             "refresh",
             "file:",
