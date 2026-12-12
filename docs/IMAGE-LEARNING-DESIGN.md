@@ -4,7 +4,8 @@
 (signals) is built, behind `[features] image_learning`, off by default:
 the store, and the web cards that write it. Of step 2, Redraw asks its
 reason and records it; the reason does not change the redraw, and for
-`extra_person` the 12-12 measurement found it need not (§9).
+`extra_person` the 12-12 measurement found it need not where the scene is
+on record with its setting in words, as every marked one was (§9).
 Nothing reads a verdict back into a picture yet.** The owner ruled IL1–IL8,
 IL10 and IL11 on 2026-12-10, and IL9 in two parts (on demand, 2026-12-10;
 the model, EmbeddingGemma 2, 2026-12-11). IL12–IL15 are open (§10).
@@ -565,7 +566,8 @@ Each step is useful on its own, and each has a gate before the next.
    other half is measured on: a 👎 never redraws, so before it a reason and
    a redraw of the same picture were never on one line. **Not built:** the
    per-reason actions, each still owed its replay against a plain
-   Regenerate, and IL11's variation. Until they are, a Redraw with any
+   Regenerate (all but `extra_person`'s, which the measurement below
+   retires), and IL11's variation. Until they are, a Redraw with any
    reason draws as `another` does, and the page does not say otherwise. The
    two measures of §7 count from the first `redraw` line in the store.
 
@@ -574,7 +576,8 @@ Each step is useful on its own, and each has a gate before the next.
    with a reason, 21 `extra_person` and 7 `body`. No other reason has a
    marked picture yet, so none of them can be measured.
    - **The 21 are one-person scenes**, each a second figure beside the one
-     the scene lists, not the cast-of-two doubling of the 10-17 study. By
+     the scene lists, not the cast-of-two doubling of the 10-17 study
+     (`IMAGE-COMPILER-RESEARCH.md` E14). By
      route: 10 restaged, 5 redrawn, 4 new, 2 retouched.
    - **The count that already exists sees them.** `imagegen::PeopleCheck`
      (`ARCHITECTURE.md`, "counted after it is drawn") was run over the
@@ -602,10 +605,12 @@ Each step is useful on its own, and each has a gate before the next.
      counted; nor is a first-person view, a picture with someone named out
      of frame, or a scene whose words name a crowd. Whether any of the 21
      was one of those last three is not in the records this was read from.
-     What the reason is still good for is the readout: from 2026-12-12
-     every counted picture's manifest holds its counts, so the share of
+     What the reason is still good for is the readout: a counted
+     picture's manifest holds its counts (`people_check`), and on this
+     machine pictures are counted from 2026-12-12, so the share of
      `extra_person` marks on pictures the count passed is the count's miss
-     rate in use.
+     rate in use. A row that says why it was not counted (a crowd in the
+     words, far over the cast) is not a pass.
    - **What the count does not reach** is where most of the marks are. A
      restage with its setting in words keeps the scene's seed unless it
      names a size, so it is counted and said, never drawn again: 10 of the
