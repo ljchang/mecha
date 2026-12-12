@@ -1009,6 +1009,7 @@ fn api() -> gate::Owned {
         )
         .at("/api/outbox", Owner::Core, get(review::list))
         .at("/api/outbox/{id}", Owner::Core, get(review::detail))
+        .at("/api/outbox/{id}/file", Owner::Core, get(review::file))
         .at(
             "/api/outbox/{id}/approve",
             Owner::Core,

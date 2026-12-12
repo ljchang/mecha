@@ -2514,6 +2514,27 @@ module.
     (`PersonaChats::cited`), never the file: a paper is third-party content,
     and nothing but an image is served renderable (`serve::files`). A
     CSP-sandboxed PDF would be safe and Chrome will not render one.
+  - **A file is looked at in the page, not opened by the browser**
+    (`FileViewer.svelte`, `file-view.js`; the owner, 2026-12-12). A picture
+    is an `<img>`, text is a text node, and a PDF's bytes are fetched as
+    inert bytes and painted to canvases by a bundled PDF.js
+    (`pdf-pages.js`: no XFA, no wasm, no fetch of its own; the pinned build
+    has no path that compiles code from a document, which whoever bumps
+    the pin re-checks by hand; its fonts and the plain-script decoders a
+    scan needs are copied into the build, and the build fails if a bump
+    drops one). The viewer is a native modal dialog, so the page behind it
+    is inert while a file is open, and it is keyed on the file's address:
+    another file is another viewer. The cost is a parser of a stranger's file
+    running in the page that holds the approval buttons, which the owner
+    chose over page pictures made on the server; what holds it is the CSP
+    (`script-src 'self'`, no `unsafe-eval`) and that nothing a PDF draws is
+    markup. The server's rule above is unchanged. All of a PDF's pages share one canvas
+    allowance (`file-view.js` `pageArea`), since each stays painted until
+    the viewer closes. While it is open no key reaches the page's own shortcuts. The
+    page offers a file only on a waiting draft; a carried file is
+    served by `review::file` through `carried::kept`, the read a release
+    makes: the hash comes out of the draft, never the request, and a kept
+    copy that is not the pinned bytes is refused, not shown.
 - **A reply is rendered as structure, never as markup** (`ChatProse.svelte`,
   over `mail-markdown.js`'s parser): text nodes and a closed set of elements,
   no `{@html}`, links only http/https/mailto, no image fetched — the mail
@@ -12361,6 +12382,60 @@ after its run in any case. What holds:
   (`expectation::Summary`): how often an expectation that could be checked
   held, beside how many could be checked at all, with a test or
   experiment session's verdicts left out.
+
+**A kept appraisal is read again under a charter line that changed**
+(`reappraisal.rs`, step 5 of `SITUATED-APPRAISAL-DESIGN.md` §9). An
+appraisal keeps what happened apart from what it meant for a goal, so the
+second half can be made again from the first with no transcript. Last leg
+of `mecha distill`, in builds with `memory-prototype` only, since the
+records it reads and writes are the memory store's copies.
+
+- **A changed goal is a charter line that is new or reworded.** Removing
+  or reordering lines makes nothing due. A record's bearing on its task,
+  project or trigger is part of what happened and is never re-made.
+- **Only the changed lines are asked**, so a bearing on a line that did
+  not change cannot be flipped by a model's noise.
+- **Closed words and indices, no prose.** The pass is quarantined and
+  local only. It is shown the record's claims' statements and its
+  assumptions, never its interpretation, prediction or a quote, and
+  returns a bearing for each asked line, the indices of the record's own
+  claims, and an implication. An index that names no claim is dropped and
+  counted (`Reappraised::support_unread`), as is an answer about a line
+  not asked (`strays`). The record's origin and taint are untouched.
+- **The expectation is not re-made.** A prediction written after the fact
+  is a postdiction, which the backfill refuses for the same reason, and
+  the verdict and score on record are of the one made at the time (a
+  second verdict for a record is refused, so a new prediction could never
+  be judged). This narrows §4 of the design, which names the expectation
+  among what is made again; the owner's ruling of 2026-12-12 (§8,
+  ruling 5). The implication is made again, except on a record written
+  after the fact (`TextAppraisal::backfilled`), which carries none.
+- **Which charter a record was read under is recorded.** A reappraised
+  record carries it (`Reappraised::under`: line ids and digests of their
+  words, never the words). One that was not is read against
+  `~/.mecha/appraisals/charter-seen.jsonl`, which `mecha distill` appends
+  to before it appraises anything, whenever the charter's lines differ
+  from the ledger's last. The ledger's first line is the baseline: nothing
+  is due on the night it is written. A ledger with a line that cannot be
+  read stops the pass, and a charter that cannot be read is no charter to
+  read against; neither is taken as "nothing changed".
+- **The store's copy moves on and the file does not.** The re-made record
+  is kept back under the key it was read from, as a new revision
+  (`reappraisal::Shelf for SessionMemory`). `appraisals.jsonl` and
+  `in-run.jsonl` keep each record as first written, and
+  `memory-session appraisals-backfill` leaves a reappraised copy as kept.
+  A forgotten session's record is not served to the pass and a write back
+  to one is refused.
+- **A bearing on a reworded line does not outlive the wording.** Once a
+  record is read again, its old bearing on each asked line is gone,
+  whether or not the reply gave a new one: it was made under words the
+  line no longer has. A line left without one is counted
+  (`Reappraised::unjudged`). That includes a record stamped with no call.
+  The appraisal file still holds the bearing as first written.
+- **Bounded, and a reply that says nothing writes nothing.** At most
+  `reappraisal::MAX_PER_PASS` calls a pass, newest record first, a seat
+  for each. A record with no claim and no assumption is stamped with no
+  call. The ledger holds no session's data, so `forget` does not touch it.
 
 The graph episode stays as it is (R25), pinned twice in `distill.rs`. The
 body pushed is the reply's `episode` verbatim, with no appraisal field in
