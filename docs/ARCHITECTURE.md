@@ -7068,7 +7068,7 @@ now makes the move one recorded event:
   Its one writer is `POST /api/settings/chats`; a choice that cannot be
   read, or cannot be kept for the new chat, starts that chat read-only. A
   task's conversation does not take it, and neither does a chat a voice
-  call makes (`SessionInit::from_call`): nobody on a call sees a card, so
+  call makes (`SessionInit::by_owner`, set in `ensure_session` alone): nobody on a call sees a card, so
   its first write is refused at once as it always was. **An unattended turn
   is narrowed only from a mode the owner set** (`chat::unattended_mode`):
   the start is written as `ask started`, the chip's tap as `ask`, and a

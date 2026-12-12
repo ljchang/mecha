@@ -2709,7 +2709,7 @@ pub(super) async fn open_task_conversation(
                 title: Some(format!("{TASK_TITLE_PREFIX}{name}")),
                 withheld: vec!["kg_task_update".to_string()],
                 task: Some(task.clone()),
-                from_call: false,
+                by_owner: false,
             },
         );
         let ws = match ws {
@@ -3035,12 +3035,14 @@ pub(super) struct SessionInit {
     pub title: Option<String>,
     pub withheld: Vec<String>,
     pub task: Option<serde_json::Value>,
-    /// Made by a voice call, not by the owner at the page: it starts
-    /// read-only, as every chat once did, whatever Settings says a new
-    /// chat starts in. Nobody on a call is looking at the page a card
-    /// would go to, so a call's first write is refused at once, never
-    /// parked on one (review of #1014).
-    pub from_call: bool,
+    /// Started by the owner at the page, so it takes what Settings says a
+    /// new chat starts in. **Said, never assumed:** `false` by default, and
+    /// `true` only in [`ensure_session`], so a door that makes a chat some
+    /// other way (a voice call, a task, whatever comes next) starts it
+    /// read-only by writing nothing. Nobody on a call is looking at the
+    /// page a card would go to, so a call's first write is refused at
+    /// once, never parked on one (review of #1014).
+    pub by_owner: bool,
 }
 
 /// `bound` is what a session this call creates is headed and first recorded
@@ -3054,7 +3056,12 @@ fn ensure_session<'a>(
     sessions: &'a mut HashMap<String, ChatSlot>,
     key: &str,
 ) -> Result<&'a mut WebSession> {
-    ensure_session_as(chat, bound, sessions, key, SessionInit::default())
+    // The one place a chat is said to be the owner's own start.
+    let by_owner = SessionInit {
+        by_owner: true,
+        ..Default::default()
+    };
+    ensure_session_as(chat, bound, sessions, key, by_owner)
 }
 
 /// The conversation a door was asked to resume is already open in this
@@ -3176,7 +3183,7 @@ fn ensure_session_as<'a>(
         // A task's conversation and a chat a voice call makes are left as
         // they were, read-only: the Settings choice is about the chats the
         // owner starts at the page.
-        let started = recorded.is_none() && init.task.is_none() && !init.from_call;
+        let started = recorded.is_none() && init.task.is_none() && init.by_owner;
         let (session, mut conversation) = match recorded {
             Some((meta, path, convo)) => {
                 // The plan comes back with it (D15), from the transcript the
@@ -6196,12 +6203,11 @@ impl crate::voice::SessionHost for VoiceHost {
         for _ in 0..BARGE_IN_TRIES {
             {
                 let mut sessions = self.0.sessions.lock().await;
-                let from_call = SessionInit {
-                    from_call: true,
-                    ..Default::default()
-                };
+                // Not `ensure_session`: a chat a call makes is not one the
+                // owner started at the page (`SessionInit::by_owner`).
+                let made = SessionInit::default();
                 let (live, idle) =
-                    match ensure_session_as(&self.0, &bound, &mut sessions, key, from_call) {
+                    match ensure_session_as(&self.0, &bound, &mut sessions, key, made) {
                         Ok(ws) => (ws.live.is_some(), ws.conversation.is_some()),
                         Err(e) => return Hosted::Failed(format!("{e:#}")),
                     };

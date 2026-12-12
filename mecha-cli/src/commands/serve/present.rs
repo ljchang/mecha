@@ -6,7 +6,8 @@
 //! stream, answered over one endpoint, or expiring into the honest refusal:
 //!
 //! - **Approval** (mode `ask`): the model's tool call parks in the approver
-//!   until the page answers or two minutes pass. A tap is a real
+//!   until the page answers; a typed turn's card has no limit, a spoken
+//!   turn's two minutes (`chat::card_limit`). A tap is a real
 //!   `Decision::Allow`/`Deny` — the loop prefixes a deny with "Denied by the
 //!   user:", so the learning miner sees a genuine correction. A timeout is
 //!   `Blocked` — machine policy, never mined as a person's no.
