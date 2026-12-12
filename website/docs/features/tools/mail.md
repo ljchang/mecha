@@ -393,9 +393,10 @@ it under `attachments`). Five things to know:
   is sent. `[security] blocked_domains` and `allowed_domains` hold for
   these fetches as they do for `http_fetch`. With `block_sends_after_private` on, the tool is refused once
   private data is in the chat, as any sender is.
-- **A picture attached inside the message is not shown yet.** Its caption
-  stands in for it. A receipt that is only such a picture comes out blank;
-  fetch that picture with `mail_attachment_get` instead.
+- **A picture attached inside the message is shown too.** mecha reads it
+  from your mailbox, so the sender learns nothing from it. It is held to the
+  same kinds (PNG, JPEG, GIF, WebP) and sizes as a fetched picture; one that
+  is not read leaves its caption, and the tool's answer says how many are in.
 - **In a thread of several messages, the tool asks which.** Pass the message
   id the thread read shows.
 - **It is not only a read.** The file is saved the way an attachment is,

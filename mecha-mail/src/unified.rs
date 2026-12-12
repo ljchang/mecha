@@ -348,7 +348,7 @@ pub fn tool_definitions(names: &[String], file: &crate::accounts::AccountsFile) 
         },
         {
             "name": "mail_message_pdf",
-            "description": "Save one email message as a PDF in this chat's folder, the way printing it would: its From, To, Date and Subject, then its body as laid out. For a receipt, invoice or confirmation that arrived as the email itself with no file attached, so it can be attached to a reply (mail_send and mail_reply take the saved path) or kept. Its web pictures are fetched from the sender to put in the PDF, which tells the sender the message was opened; a picture attached inside the message is not shown yet. With more than one message in the thread, pass `message_id` as mail_get_thread shows it. thread_ids are account-scoped: pass the `account` from the row the id came from.",
+            "description": "Save one email message as a PDF in this chat's folder, the way printing it would: its From, To, Date and Subject, then its body as laid out. For a receipt, invoice or confirmation that arrived as the email itself with no file attached, so it can be attached to a reply (mail_send and mail_reply take the saved path) or kept. Its web pictures are fetched from the sender to put in the PDF, which tells the sender the message was opened; a picture attached inside the message is read from the mailbox and shown too. With more than one message in the thread, pass `message_id` as mail_get_thread shows it. thread_ids are account-scoped: pass the `account` from the row the id came from.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1276,6 +1276,10 @@ fn render_thread(provider: Provider, account: &str, emails: &[Email]) -> String 
 /// carry, and mecha's on the file it saves (`mcp::MAX_SAVED_FILE`).
 const MAX_ATTACHMENT: usize = 25 * 1024 * 1024;
 
+/// How long reading a message's inside pictures from the mailbox may take
+/// before the PDF is made with what was read.
+const INSIDE_PICTURES_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// The message `mail_message_pdf` was asked for: the one whose id matches,
 /// or the only one. More than one and none named is a refusal that lists
 /// them, since which receipt is meant is not this server's to guess.
@@ -2107,7 +2111,63 @@ impl MailTools {
                         blocked: config.security.blocked_domains,
                         allowed: config.security.allowed_domains,
                     });
-                let (page, pictures) = crate::pdf::page(email, domains.as_ref()).await;
+                // The pictures the body shows from inside the message, read
+                // from the mailbox. One that is not read is counted missing
+                // and the page is made without it.
+                let named = crate::pdf::inside_wanted(email);
+                let mut unread = String::new();
+                let inside = if named.is_empty() {
+                    Vec::new()
+                } else {
+                    let ends = tokio::time::Instant::now() + INSIDE_PICTURES_TIMEOUT;
+                    let id = email.provider_id.clone();
+                    let read = tokio::time::timeout_at(
+                        ends,
+                        with_token(&account.manager, |t| {
+                            let (id, named) = (id.clone(), named.clone());
+                            async move {
+                                match account.provider {
+                                    Provider::Google => {
+                                        GmailProvider::new(t)
+                                            .inline_pictures(
+                                                &id,
+                                                &named,
+                                                crate::pdf::MAX_PICTURE,
+                                                crate::pdf::MAX_PICTURES_TOTAL,
+                                                ends,
+                                            )
+                                            .await
+                                    }
+                                    Provider::Outlook => {
+                                        OutlookProvider::new(t)
+                                            .inline_pictures(
+                                                &id,
+                                                &named,
+                                                crate::pdf::MAX_PICTURE,
+                                                crate::pdf::MAX_PICTURES_TOTAL,
+                                                crate::pdf::MAX_PICTURES,
+                                                ends,
+                                            )
+                                            .await
+                                    }
+                                }
+                            }
+                        }),
+                    )
+                    .await;
+                    // Said, never passed over: "none were read" and "it has
+                    // none" are different answers.
+                    let read = match read {
+                        Ok(read) => read.map_err(|e| e.to_string()),
+                        Err(_) => Err("the mailbox did not answer in time".to_string()),
+                    };
+                    read.unwrap_or_else(|why| {
+                        tracing::warn!(thread = %thread_id, %why, "a message's inside pictures were not read");
+                        unread = format!(" The mailbox could not be asked for them: {why}.");
+                        Vec::new()
+                    })
+                };
+                let (page, pictures) = crate::pdf::page(email, domains.as_ref(), &inside).await;
                 let bytes = match crate::pdf::render(&browser, &page, MAX_ATTACHMENT).await {
                     Ok(bytes) => bytes,
                     Err(e) => return fail(format!("the message was not made into a PDF: {e}")),
@@ -2116,7 +2176,7 @@ impl MailTools {
                 let text = format!(
                     "Message of thread {thread_id} (account `{}`) as a PDF: {} · {}, from {} \
                      <{}> · {}. {} of its {} web pictures were fetched from the sender and \
-                     are in it; a picture attached inside the message is not shown.",
+                     are in it, and {} of the {} pictures attached inside the message.{unread}",
                     account.name,
                     display_name(&name),
                     human_size(bytes.len() as u64),
@@ -2125,6 +2185,8 @@ impl MailTools {
                     email.date_received,
                     pictures.fetched,
                     pictures.fetched + pictures.missed,
+                    pictures.inside,
+                    pictures.inside + pictures.inside_missed,
                 );
                 Some(Reply::with_files(
                     text,
