@@ -200,8 +200,19 @@ vault's clients are ordinary processes of the owner's, so an unconfined
 `shell` can open the same door the agent does. What it gets there is what
 the entry lists and no more: it cannot read the key, cannot take it to
 another host, and cannot make a request the entry does not name. A tool
-confined by the sandbox cannot reach the socket at all, since nothing
-mounts it into the sandbox.
+confined by `bwrap` or docker cannot reach the socket at all, since
+nothing mounts it into the sandbox.
+
+**That is a property of a backend with a mount namespace, and `landlock`
+has none.** Its rules are over files and it leaves `/run` readable, so a
+landlocked tool could find the socket and nothing here says the kernel
+would stop the connection. A landlocked tool still cannot *read* the
+vault's files. But use is most of the value, and under V7 the entries
+are provider keys and the mail token. So the feature does not turn on
+under `landlock`: its start checks the backend and refuses by name, the
+way a sandbox that cannot run stops a run, until a gate has shown a
+confined child's connection failing on that backend. This machine runs
+`bwrap`.
 
 **Attach is a forwarding proxy, built general from the first step** (V7).
 A client sends its request to the vault with a handle in place of the key;
@@ -733,10 +744,12 @@ Stated so nobody mistakes it for closed.
   process that holds every secret.
 - **Adding an entry is harmless only while the socket stays out of every
   sandbox.** With attach a general proxy, an entry is also a route to a
-  host. It gains its caller nothing because a confined tool cannot reach
-  the socket and an unconfined one has the network already. A later mount
-  or grant that put the socket inside a sandbox would turn adding into a
-  way out, and is the change to refuse.
+  host. It gains its caller nothing because a tool confined by `bwrap` or
+  docker cannot reach the socket and an unconfined one has the network
+  already. A later mount or grant that put the socket inside a sandbox
+  would turn adding into a way out, and is the change to refuse. Under
+  `landlock` nothing keeps a confined tool off the socket, which is why
+  the feature refuses to start there (§3).
 - **The passkey proves presence, not attention.** It is asked for beside
   §5's lists, and an owner who approves without reading them has approved.
 - **Typed rows are still someone else's text.** A pattern-matched
@@ -748,7 +761,7 @@ Stated so nobody mistakes it for closed.
 | Step | What | Gate |
 |---|---|---|
 | 0 | From the last cycle's list, count the missing receipts each route would have covered. Kept in the chat's folder, not here. | The count exists before step 1's vendor is chosen. |
-| 1 | The vault at rest, `mecha-vault add` and `approve`, the relay, the API route, `invoice_fetch` and `invoice_vendors` for one built-in API vendor. `TRIFECTA.md` channel 2b gains the fourth blind sender, with §7's argument, and `EGRESS-DESIGN.md`'s table of senders gains its row (and `mail_message_pdf`'s, which it lacks). | A real invoice lands in a chat folder and matches its charge to the cent. A canary token appears in no transcript, log, or session record. With `block_sends_after_private` on, the call is refused and the refusal says why. A request the entry does not list is refused, and a redirect to an unlisted host is refused with nothing sent to it. An entry whose host resolves to a loopback, private or tailnet address is refused with nothing sent. An entry added or changed after its approval is not attached to, and `approve` without `sudo` is refused. Under O2's layout the vault's files cannot be read as the owner; in the same-user fallback they cannot be read by a confined tool, which is all that row buys. |
+| 1 | The vault at rest, `mecha-vault add` and `approve`, the relay, the API route, `invoice_fetch` and `invoice_vendors` for one built-in API vendor. `TRIFECTA.md` channel 2b gains the fourth blind sender, with §7's argument, and `EGRESS-DESIGN.md`'s table of senders gains its row (and `mail_message_pdf`'s, which it lacks). | A real invoice lands in a chat folder and matches its charge to the cent. A canary token appears in no transcript, log, or session record. With `block_sends_after_private` on, the call is refused and the refusal says why. A request the entry does not list is refused, and a redirect to an unlisted host is refused with nothing sent to it. An entry whose host resolves to a loopback, private or tailnet address is refused with nothing sent. An entry added or changed after its approval is not attached to, and `approve` without `sudo` is refused. A confined child's connection to the socket fails, measured on each backend the feature allows, and with `landlock` configured the feature refuses to start. Under O2's layout the vault's files cannot be read as the owner; in the same-user fallback they cannot be read by a confined tool, which is all that row buys. |
 | 2 | The browser service, recipes, vault fill, live view, for the password vendors. The vault's own pages: the add form (V9), passkey enrolment and approval (V8), the live view. | From an empty profile, sign-in and fetch succeed unattended on three separate days. A canary password appears in no transcript, log, screenshot, or recall index. A request to a host off the recipe's list is refused, by name, by number and by loopback address, and a listed host whose name resolves to a loopback, private or tailnet address is refused too. A scripted `POST` the recipe does not name is refused, and the result names it, sent in turn from the page, from a cross-origin frame and from a worker. A recipe whose files were edited after approval is refused by name. An upload, a download that is not a PDF, and a download over the size cap are each refused under a recipe that would have allowed them. An install with no signature, with a signature over another hash, or with one from a key that was not enrolled, is refused. An entry added or changed after its recipe's approval is neither filled nor attached to, and the refusal says an approval is needed. The vault's pages answer on their own port only: setup with the web app's origin is refused. A signature made from the web app's origin is refused. The live view: opening it with no signature, or one from a key not enrolled, is refused; while the owner drives, a request to a host off the recipe's list is still refused; it closes when the signed-in mark appears, and, driven as its own case, when the time runs out with no sign-in. A sign-in that lands in an account other than the entry's ends signed out with a refusal. A failure's screenshot opens only on the vault's page with a signature, and is in no file a process of the owner's can read. A canary typed into the add form appears in nothing `mecha serve` wrote, and no request for it reached `mecha serve`. |
 | 3 | The emailed link and code rung. | The same three-day gate for a vendor with no password. The link appears in no transcript. A message from another sender, one that fails DMARC, one with a link off the stated path, or one older than the request, is not used. Nor is one addressed to an alias of the entry's address, nor any of two that arrive in one window. The gate names the mail provider it was measured on. |
 | 4 | Recipe repair drafted by a quarantined pass over an outline of the page (roles and names, no text), installed by the owner. The reconciliation skill calls `invoice_fetch` before it asks the owner for anything. | One full monthly cycle: the count of receipts the owner had to fetch by hand, against step 0's. |
