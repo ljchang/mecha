@@ -152,6 +152,7 @@ is(generatedImage(mcp(mossLine, { blocked: true })), null, 'nor on a refused def
   is(/aria-label="Do not redraw"[^\n]*onclick=\{\(\) => \(askedOf = null\)\}/.test(row), true, 'the ✕ closes the row and draws nothing');
   is((row.match(/\bdraw\(/g) ?? []).length, 3, 'nothing else draws: the function, the chips, and "no reason"');
   is(/const asking = \$derived\(askedOf !== null && askedOf === of && !disabled\);/.test(row), true, 'the row is open only on the version it was opened on, and never under a running reply');
+  is(/\$effect\(\(\) => \{\s*if \(disabled \|\| \(askedOf !== null && askedOf !== of\)\) askedOf = null;\s*\}\);/.test(row), true, 'and a row left that way is closed, so it does not come back by itself');
 }
 
 // A picture drawn once is not drawn inline again: the `image_view` of the file

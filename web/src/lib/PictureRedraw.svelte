@@ -14,7 +14,13 @@
   let { of, disabled = false, title = '', onredraw } = $props();
 
   let askedOf = $state(null);
-  // Closed too while a reply runs: the redraw would be refused.
+  // Closed, not merely hidden, while a reply runs or once another version
+  // shows: the redraw would be refused, and a question the owner left is
+  // not asked again for them when the reply ends or they step back
+  // (review of #1009).
+  $effect(() => {
+    if (disabled || (askedOf !== null && askedOf !== of)) askedOf = null;
+  });
   const asking = $derived(askedOf !== null && askedOf === of && !disabled);
 
   function draw(reason) {
