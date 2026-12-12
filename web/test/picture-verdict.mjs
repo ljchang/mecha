@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
   FAULTS, VERDICT_ENDPOINTS, verdictUrl, faultLabel, pressed, allPictures, noteSeen, besideOf,
-  recordAct, standingTaps, withTap, noteFor,
+  recordAct, standingTaps, withTap, noteFor, MAX_BESIDE, MAX_ASKED,
 } from '../src/lib/verdict.js';
 
 let passed = 0;
@@ -92,6 +92,12 @@ await ok('a tap that is recorded but not kept says so, and one that is says noth
   assert.equal(full.ok && !full.kept, true);
   assert.match(noteFor(full), /not kept: the pin budget is full/);
   assert.equal(noteFor({ ok: true, kept: true }), '');
+  // A development run's verdict pins nothing, and the card says that, not
+  // that the budget is full.
+  const dev = await recordAct(async () => json(200, { recorded: true, kept: false, unkept: 'not_owner_use', tap: { tap: 'up' } }), '/u', { path: 'p', kind: 'up' });
+  assert.equal(dev.unkept, 'not_owner_use');
+  assert.match(noteFor(dev), /development run/);
+  assert.equal(full.unkept, undefined);
   // An act that is no tap leaves `tap` undefined; a take-back answers null.
   const other = await recordAct(async () => json(200, { recorded: true, kept: true }), '/u', { path: 'p', kind: 'download' });
   assert.equal(other.tap, undefined);
@@ -112,6 +118,36 @@ await ok('the standing taps come back by path, and "could not ask" is not "none"
   const failed = await standingTaps(async () => json(500, 'the verdicts could not be read'), '/u', ['p']);
   assert.equal(failed.ok, false);
   assert.equal(failed.taps, undefined);
+});
+
+await ok('a pick names at most the server\'s cap beside it, the latest versions', () => {
+  const list = Array.from({ length: MAX_BESIDE + 5 }, (_, i) => `images/v${i}.png`);
+  const groups = new Map([['images/v0.png', list]]);
+  const seen = new Map([['images/v0.png', new Set(list)]]);
+  const beside = besideOf(groups, seen, list.at(-1));
+  assert.equal(beside.length, MAX_BESIDE);
+  assert.equal(beside.at(-1), list.at(-2), 'the latest are the ones kept');
+  assert.equal(beside.includes(list[0]), false);
+});
+
+await ok('a chat with more pictures than one question may name asks in parts, and one failed part fails the whole', async () => {
+  const paths = Array.from({ length: MAX_ASKED * 2 + 3 }, (_, i) => `images/p${i}.png`);
+  const sizes = [];
+  const post = async (_url, opts) => {
+    const asked = JSON.parse(opts.body).paths;
+    sizes.push(asked.length);
+    // The last picture of each part has a tap standing.
+    return json(200, { taps: { [asked.at(-1)]: { tap: 'up' } } });
+  };
+  const said = await standingTaps(post, '/u', paths);
+  assert.deepEqual(sizes, [MAX_ASKED, MAX_ASKED, 3]);
+  assert.equal(said.ok, true);
+  assert.deepEqual([...said.taps.keys()], [paths[MAX_ASKED - 1], paths[2 * MAX_ASKED - 1], paths.at(-1)]);
+  let n = 0;
+  const flaky = async (_url, opts) => (++n === 2 ? json(500, 'the verdicts could not be read') : post(_url, opts));
+  const half = await standingTaps(flaky, '/u', paths);
+  assert.equal(half.ok, false);
+  assert.equal(half.taps, undefined, 'a half-answer is never handed back as the taps');
 });
 
 // --- the page's state -----------------------------------------------------

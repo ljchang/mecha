@@ -64,14 +64,22 @@ export function noteSeen(seen, groups, chosen) {
   return seen;
 }
 
+// The server's caps (`serve/verdicts.rs`, whose test reads these two lines):
+// the versions one pick may name beside it, and the pictures one question
+// may ask the standing taps of.
+export const MAX_BESIDE = 32;
+export const MAX_ASKED = 1000;
+
 // The versions shown beside `path` on its own card, in the card's order:
 // what a pick of `path` beat. None when the card has one version, or the
-// owner was shown no other.
+// owner was shown no other. At most `MAX_BESIDE`, the latest: a card with
+// more than that sent them all, the server refused the pick, and the card
+// said "not recorded" of a pick it could have recorded.
 export function besideOf(groups, seen, path) {
   for (const [root, list] of groups) {
     if (!list.includes(path)) continue;
     const shown = seen.get(root) ?? new Set();
-    return list.filter((p) => p !== path && shown.has(p));
+    return list.filter((p) => p !== path && shown.has(p)).slice(-MAX_BESIDE);
   }
   return [];
 }
@@ -91,8 +99,9 @@ async function whyNot(res) {
 
 // Record one act. Answers `{ ok, tap, kept, why }`: `tap` is the tap now
 // standing when the act was a tap (`null` once taken back, `undefined` for
-// an act that is none), `kept` false when the picture's bytes were refused
-// by the pin budget, and `why` set only when nothing was recorded.
+// an act that is none), `kept` false when the picture's bytes were not put
+// on file (`unkept` then says why: `budget`, or `not_owner_use` for a
+// development run), and `why` set only when nothing was recorded.
 export async function recordAct(post, url, { path, kind, reason = null, beside = [], unlock = null }) {
   const body = { path, kind };
   if (reason) body.reason = reason;
@@ -106,7 +115,10 @@ export async function recordAct(post, url, { path, kind, reason = null, beside =
     });
     if (!res.ok) return { ok: false, why: await whyNot(res) };
     const said = await res.json();
-    return { ok: true, tap: said.tap, kept: said.kept !== false, why: '' };
+    const out = { ok: true, tap: said.tap, kept: said.kept !== false, why: '' };
+    // Why not, when the server says: the budget, or a development run.
+    if (!out.kept && said.unkept) out.unkept = said.unkept;
+    return out;
   } catch (e) {
     return { ok: false, why: String(e?.message ?? e) };
   }
@@ -114,19 +126,26 @@ export async function recordAct(post, url, { path, kind, reason = null, beside =
 
 // The taps standing on `paths`, as a Map of path → `{ tap, reason? }`.
 // `ok` false is "could not ask", which is not "no taps": the caller keeps
-// what it had.
+// what it had. Asked `MAX_ASKED` at a time: a chat with more pictures than
+// one question may name was refused whole, and showed no standing thumb on
+// any of them with nothing said. One question failing fails them all, so a
+// half-answer is never taken for the whole.
 export async function standingTaps(post, url, paths, unlock = null) {
-  const body = { paths };
-  if (unlock) body.unlock = unlock;
+  const taps = new Map();
   try {
-    const res = await post(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    if (!res.ok) return { ok: false, why: await whyNot(res) };
-    const said = await res.json();
-    return { ok: true, taps: new Map(Object.entries(said.taps ?? {})), why: '' };
+    for (let from = 0; from < paths.length; from += MAX_ASKED) {
+      const body = { paths: paths.slice(from, from + MAX_ASKED) };
+      if (unlock) body.unlock = unlock;
+      const res = await post(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) return { ok: false, why: await whyNot(res) };
+      const said = await res.json();
+      for (const [path, tap] of Object.entries(said.taps ?? {})) taps.set(path, tap);
+    }
+    return { ok: true, taps, why: '' };
   } catch (e) {
     return { ok: false, why: String(e?.message ?? e) };
   }
@@ -143,6 +162,7 @@ export function withTap(taps, path, tap) {
 // What a card says under its thumbs after an act, or '' for nothing.
 export function noteFor(answer) {
   if (!answer.ok) return `not recorded: ${answer.why}`;
+  if (!answer.kept && answer.unkept === 'not_owner_use') return 'recorded as a development run, so the picture was not kept';
   if (!answer.kept) return 'recorded, but the picture was not kept: the pin budget is full (see mecha doctor)';
   return '';
 }

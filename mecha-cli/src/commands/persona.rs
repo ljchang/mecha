@@ -2650,19 +2650,12 @@ fn memory_cmd(dir: &Path, cmd: MemoryCmd) -> Result<()> {
                 // store that holds a chat's content is taught to forget it.
                 // In the mecha home, not the persona's folder, so it is its
                 // own step; a failure is said, since memory is already gone.
-                match mecha_core::work::mecha_home().and_then(|home| {
-                    mecha_core::imagelearn::Store::in_home(&home).forget(
-                        mecha_core::imagelearn::Chat::Persona {
-                            persona: &name,
-                            chat: &chat,
-                        },
-                    )
-                }) {
-                    Ok(f) if f.lines > 0 || f.pins > 0 => println!(
-                        "Forgotten too: {} picture verdicts, {} pinned pictures.",
-                        f.lines, f.pins
-                    ),
-                    Ok(_) => {}
+                match mecha_core::work::mecha_home() {
+                    Ok(home) => {
+                        if let Some(line) = forget_verdicts(&home, &name, &chat) {
+                            println!("{line}");
+                        }
+                    }
                     Err(e) => {
                         println!("The picture verdicts of this chat could not be forgotten: {e:#}")
                     }
@@ -2802,6 +2795,27 @@ fn chat_records(m: &mecha_core::persona::memory::Memory, chat: &str) -> Result<C
         }
     }
     Ok(out)
+}
+
+/// Forget a persona chat's picture verdicts and the pictures pinned for
+/// them, in the mecha home `home`: what `memory forget --chat` says of it,
+/// or nothing when the chat had none.
+fn forget_verdicts(home: &Path, name: &str, chat: &str) -> Option<String> {
+    match mecha_core::imagelearn::Store::in_home(home).forget(
+        mecha_core::imagelearn::Chat::Persona {
+            persona: name,
+            chat,
+        },
+    ) {
+        Ok(f) if f.lines > 0 || f.pins > 0 => Some(format!(
+            "Forgotten too: {} picture verdicts, {} pinned pictures.",
+            f.lines, f.pins
+        )),
+        Ok(_) => None,
+        Err(e) => Some(format!(
+            "The picture verdicts of this chat could not be forgotten: {e:#}"
+        )),
+    }
 }
 
 #[cfg(test)]
@@ -3144,6 +3158,60 @@ mod tests {
         assert_eq!(json["days"][1]["sources"][0], "sampler");
         assert_eq!(json["days"][1]["day"]["stretches"][2]["end_minute"], 1680);
         assert_eq!(json["folded"]["minutes"][0]["activity"], "sleep");
+    }
+
+    /// `memory forget --chat` reaches the verdict store: the chat's lines
+    /// and the pictures pinned for them go, another chat's stay, and the
+    /// command says what went. The lines are written as the store reads
+    /// them, since only a kept chat may record one.
+    #[test]
+    fn forgetting_a_chat_forgets_its_picture_verdicts() {
+        use mecha_core::imagelearn::{Event, Kind, Surface, BLOBS, EVENTS};
+        let home = scratch();
+        let store = home.join("imagelearn");
+        std::fs::create_dir_all(store.join(BLOBS)).unwrap();
+        let (mine, theirs) = ("a".repeat(64), "b".repeat(64));
+        let (gone, kept) = (
+            uuid::Uuid::new_v4().to_string(),
+            uuid::Uuid::new_v4().to_string(),
+        );
+        let line = |sha: &str, chat: &str| {
+            serde_json::to_string(&Event {
+                sha: sha.into(),
+                surface: Surface::Persona,
+                persona: Some("juno".into()),
+                chat: chat.into(),
+                session_kind: None,
+                kind: Kind::Up,
+                reason: None,
+                losers: Vec::new(),
+                share: None,
+                refused: Vec::new(),
+                at: chrono::Utc::now(),
+            })
+            .unwrap()
+        };
+        std::fs::write(
+            store.join(EVENTS),
+            format!("{}\n{}\n", line(&mine, &gone), line(&theirs, &kept)),
+        )
+        .unwrap();
+        for sha in [&mine, &theirs] {
+            std::fs::write(store.join(BLOBS).join(format!("{sha}.png")), b"png").unwrap();
+        }
+
+        let said = forget_verdicts(&home, "juno", &gone).expect("something was forgotten");
+        assert!(
+            said.contains("1 picture verdicts, 1 pinned pictures"),
+            "{said}"
+        );
+        let left = std::fs::read_to_string(store.join(EVENTS)).unwrap();
+        assert!(!left.contains(&gone) && left.contains(&kept), "{left}");
+        assert!(!store.join(BLOBS).join(format!("{mine}.png")).exists());
+        assert!(store.join(BLOBS).join(format!("{theirs}.png")).exists());
+        // Nothing left of that chat: nothing is said.
+        assert_eq!(forget_verdicts(&home, "juno", &gone), None);
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     fn scratch() -> PathBuf {
