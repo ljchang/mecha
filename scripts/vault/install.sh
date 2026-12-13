@@ -46,6 +46,51 @@ die() {
   exit 1
 }
 
+# What `sudo -n <the vault's command>` showed, given its exit status and
+# what it said, after a remembered password had passed `sudo -n true`.
+#   no       it ran with no password
+#   yes      it wanted a password, and said so
+#   unknown  it failed for another reason, which is not a measurement:
+#            a sudo that will not run the command at all exits the same
+#            way as one that asks, and only its words tell them apart
+sudo_verdict() {
+  local status=$1 said=$2
+  if [ "$status" = 0 ]; then
+    echo no
+  elif printf '%s' "$said" | grep -qi 'password is required'; then
+    echo yes
+  else
+    echo unknown
+  fi
+}
+
+# Why a directory is not root's alone, or nothing when it is. An access
+# list entry that grants writing shows in the mode's group bits, through
+# the list's mask, and is caught there. The list is asked for by name as
+# well and any entry at all is refused: one the mask holds back today is
+# one `chmod g+w` away from working, and a default entry is handed to
+# every file made in the directory.
+# The second argument is whose the directory should be; a test that is
+# not root gives its own user, and the script gives none.
+not_roots_alone() {
+  local dir=$1 whose=${2:-0}
+  [ -d "$dir" ] || { echo "there is no $dir"; return; }
+  [ "$(stat -c %u "$dir")" = "$whose" ] || { echo "$dir is not root's"; return; }
+  case "$(stat -c %A "$dir")" in
+    ?????w????|????????w?) echo "$dir can be written by others than root"; return ;;
+  esac
+  if command -v getfacl >/dev/null \
+    && [ -n "$(getfacl --omit-header --skip-base --absolute-names "$dir" 2>/dev/null)" ]; then
+    echo "$dir has an access list beyond its mode; see: getfacl $dir"
+  fi
+}
+
+# Sourced, this file gives its functions and does nothing: that is how
+# the two above are tested. Run, it goes on.
+if [ "${BASH_SOURCE[0]}" != "$0" ]; then
+  return 0
+fi
+
 binary=
 owner=${SUDO_USER:-}
 render=
@@ -97,7 +142,9 @@ UNIT
 
 # No RuntimeDirectory= here: /run/mecha-vault is the socket unit's, and a
 # runtime directory of the service's would be removed, socket and all,
-# each time the service stopped.
+# each time the service stopped. No [Install] either: the socket is what
+# is enabled, and the service is started by it. AF_NETLINK is for the
+# resolver, which asks the kernel which address families the machine has.
 service_unit() {
   cat <<UNIT
 [Unit]
@@ -130,16 +177,13 @@ ProtectKernelLogs=yes
 ProtectControlGroups=yes
 ProtectClock=yes
 ProtectHostname=yes
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 RestrictNamespaces=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
-
-[Install]
-WantedBy=multi-user.target
 UNIT
 }
 
@@ -180,17 +224,22 @@ done
 
 # The binary is asked what it is, not trusted from its name: the socket
 # path the unit listens at has to be the one it was built with.
-"$binary" --help 2>/dev/null | grep -q -- "$SOCKET" \
+"$binary" --help 2>/dev/null | grep -qF -- "$SOCKET" \
   || die "$binary does not look for its socket at $SOCKET; it is not the vault this script installs"
 
 # Where the binary goes must be root's alone, or replacing the binary is
 # how a process of the owner's reads every secret.
-bin_dir=$(dirname "$BIN")
-[ -d "$bin_dir" ] || die "there is no $bin_dir"
-[ "$(stat -c %u "$bin_dir")" = 0 ] || die "$bin_dir is not root's"
-case "$(stat -c %A "$bin_dir")" in
-  ?????w????|????????w?) die "$bin_dir can be written by others than root" ;;
-esac
+# Checked all the way up: whoever can write a directory above it can
+# move the one below aside and put their own in its place.
+dir=$(dirname "$BIN")
+while :; do
+  why=$(not_roots_alone "$dir")
+  [ -z "$why" ] || die "$why; the vault's binary would not be root's alone there"
+  [ "$dir" != / ] || break
+  dir=$(dirname "$dir")
+done
+command -v getfacl >/dev/null \
+  || echo "note: getfacl is not here, so access lists on $(dirname "$BIN") were not checked; only its mode was"
 
 staging=$(mktemp -d)
 trap 'rm -rf "$staging"' EXIT
@@ -205,12 +254,9 @@ if ! id -u "$VAULT_USER" >/dev/null 2>&1; then
   echo "made the user $VAULT_USER"
 fi
 
-install -o root -g root -m 0755 "$binary" "$BIN.new"
-mv -f "$BIN.new" "$BIN"
-echo "installed $BIN"
-
 # The key is made once. A second one would leave every stored secret
-# sealed under a key that is gone.
+# sealed under a key that is gone. It is made before the binary goes in,
+# so a machine that cannot make one is left with a user and nothing else.
 if [ -e "$CRED" ]; then
   echo "kept the vault's key at $CRED"
 else
@@ -223,11 +269,31 @@ else
   echo "made the vault's key, encrypted to this machine, at $CRED"
 fi
 
+install -o root -g root -m 0755 "$binary" "$BIN.new"
+mv -f "$BIN.new" "$BIN"
+echo "installed $BIN"
+
+# Who may reach a socket is set when it is bound. A socket unit that
+# changed (another owner, another group) has to be bound again, or the
+# new file sits on disk while the old socket goes on listening.
+socket_changed=no
+if [ -e "$UNITS/mecha-vault.socket" ] \
+  && ! cmp -s "$staging/mecha-vault.socket" "$UNITS/mecha-vault.socket"; then
+  socket_changed=yes
+fi
+
 install -o root -g root -m 0644 "$staging/mecha-vault.socket" "$UNITS/mecha-vault.socket"
 install -o root -g root -m 0644 "$staging/mecha-vault.service" "$UNITS/mecha-vault.service"
 install -o root -g root -m 0440 "$staging/mecha-vault.sudoers" "$SUDOERS"
 
 systemctl daemon-reload
+if [ "$socket_changed" = yes ]; then
+  # The service goes with it: stopping the socket removes its file, and
+  # a service left holding the old one would listen at a name that is
+  # gone.
+  systemctl stop mecha-vault.service mecha-vault.socket
+  echo "the socket's unit changed; it is bound again"
+fi
 systemctl enable --now mecha-vault.socket >/dev/null
 # A service already running holds the old binary. One that is not is
 # started by its first caller.
@@ -245,20 +311,20 @@ if as_owner "$BIN" list >/dev/null 2>"$staging/list.err"; then
   echo "the vault answers $owner at $SOCKET"
 else
   cat "$staging/list.err" >&2
-  die "installed, and the vault does not answer $owner; see: journalctl -u mecha-vault.service"
+  die "installed, and the vault does not answer $owner; see: systemctl status mecha-vault.socket, and journalctl -u mecha-vault.service"
 fi
 
 # Does sudo ask every time? Measured where it can be: when this script was
 # reached through sudo, the owner's password is fresh on this terminal. A
 # plain command should pass without one, and the vault's should not.
-verdict="could not be measured from here"
+verdict=unmeasured
+said=
 if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" = "$owner" ]; then
   if as_owner sudo -n true 2>/dev/null; then
-    if as_owner sudo -n "$BIN" list >/dev/null 2>&1; then
-      verdict=no
-    else
-      verdict=yes
-    fi
+    status=0
+    # In the C locale, so that sudo's words are the ones looked for.
+    said=$(as_owner env LC_ALL=C sudo -n "$BIN" list 2>&1 >/dev/null) || status=$?
+    verdict=$(sudo_verdict "$status" "$said")
   fi
 fi
 case "$verdict" in
@@ -273,7 +339,12 @@ case "$verdict" in
     exit 2
     ;;
   *)
-    echo "Whether sudo asks every time $verdict. Check it by hand, on one terminal:"
+    if [ "$verdict" = unknown ]; then
+      echo "sudo would not run mecha-vault for $owner, and not for want of a password. It said:"
+      echo "    $said"
+      echo "That is not a measurement, and \`sudo mecha-vault approve\` may not run at all."
+    fi
+    echo "Whether sudo asks every time could not be measured from here. Check it by hand, on one terminal:"
     echo "    sudo true && sudo mecha-vault list"
     echo "The second command must ask for the password again. If it does not, \`sudo mecha-vault approve\` proves nothing."
     ;;

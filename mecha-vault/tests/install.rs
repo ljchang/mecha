@@ -92,6 +92,9 @@ fn the_units_are_for_this_owner_and_the_socket_is_where_the_binary_looks() {
     // A runtime directory of the service's would be removed, socket and
     // all, each time the service stopped.
     assert!(!service.contains("RuntimeDirectory"), "{service}");
+    // The socket is what is enabled. A service that could be enabled by
+    // itself would start outside the socket's hand-over.
+    assert!(!service.contains("[Install]"), "{service}");
     // The service answers this owner and no other.
     let uid = stdout("id", &["-u", &owner]);
     assert!(
@@ -254,4 +257,111 @@ fn an_owner_who_is_root_or_nobody_at_all_is_refused_and_nothing_is_written() {
         assert!(!out.status.success());
         assert!(said(&out).contains("this needs root"), "{}", said(&out));
     }
+}
+
+/// One of the installer's own functions, with the file sourced and not
+/// run: sourced, it defines them and does nothing else.
+fn function(name: &str, args: &[&str]) -> String {
+    let out = Command::new("bash")
+        .arg("-c")
+        // Under another name than the script's own, which is how the
+        // script tells being sourced from being run.
+        .arg("source \"$1\"; shift; \"$@\"")
+        .arg("a-test")
+        .arg(INSTALL)
+        .arg(name)
+        .args(args)
+        .env_remove("SUDO_USER")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{name} {args:?}: {}", said(&out));
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+/// "sudo asks every time" is read off what sudo said, not off its exit
+/// alone. A sudo that will not run the command at all exits the same way
+/// as one that wants a password, and calling that "it asked" would be
+/// the reassuring reading of a failure nobody looked at.
+#[test]
+fn a_sudo_that_refuses_for_another_reason_is_not_a_sudo_that_asked() {
+    for (status, text, want) in [
+        ("0", "", "no"),
+        ("1", "sudo: a password is required", "yes"),
+        (
+            "1",
+            "Sorry, user lab is not allowed to execute '/usr/local/bin/mecha-vault list' as root on host.",
+            "unknown",
+        ),
+        ("1", "", "unknown"),
+        ("1", "sudo: unable to resolve host", "unknown"),
+        // It ran, whatever was printed: that is the finding.
+        ("0", "sudo: a password is required", "no"),
+    ] {
+        assert_eq!(function("sudo_verdict", &[status, text]), want, "{status} {text:?}");
+    }
+}
+
+/// Where the binary goes must be its owner's alone. An access list
+/// entry that works shows in the mode, through the list's mask; one the
+/// mask holds back does not, and is refused by name.
+#[test]
+fn a_directory_others_can_write_by_mode_or_by_access_list_is_not_roots_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("bin");
+    std::fs::create_dir(&dir).unwrap();
+    let at = dir.to_str().unwrap();
+    let set = |mode: u32| {
+        std::fs::set_permissions(
+            &dir,
+            <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(mode),
+        )
+        .unwrap()
+    };
+    // The check as the script makes it asks for root's. Asked here for
+    // this user's, so the mode and the list can be measured by anyone.
+    let me = std::fs::metadata(&dir).unwrap().uid().to_string();
+    let why = || function("not_roots_alone", &[at, &me]);
+    set(0o755);
+    assert_eq!(why(), "");
+    if me != "0" {
+        // And with no second argument, it is root's or it is refused.
+        assert!(function("not_roots_alone", &[at]).contains("is not root's"));
+        assert_eq!(function("not_roots_alone", &["/usr"]), "");
+    }
+    assert!(function("not_roots_alone", &["/tmp"]).contains("written by others"));
+    assert!(function("not_roots_alone", &["/nonexistent-dir"]).contains("there is no"));
+    set(0o775);
+    assert!(why().contains("written by others"));
+    set(0o757);
+    assert!(why().contains("written by others"));
+    set(0o755);
+    assert_eq!(why(), "");
+
+    let setfacl = |args: &[&str]| {
+        Command::new("setfacl")
+            .args(args)
+            .arg(at)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    };
+    // An entry the mask holds back: the mode does not change, and the
+    // check refuses it by name.
+    if !setfacl(&["-n", "-m", "u:nobody:rwx"]) {
+        assert!(
+            std::env::var_os("MECHA_TEST_REQUIRE_BACKENDS").is_none(),
+            "no setfacl, or no access lists on this filesystem"
+        );
+        return;
+    }
+    assert_eq!(std::fs::metadata(&dir).unwrap().mode() & 0o022, 0);
+    assert!(why().contains("access list"), "{}", why());
+    // An entry that works: the mask is the mode's group bits, so the
+    // mode says it.
+    assert!(setfacl(&["-m", "u:nobody:rwx"]));
+    assert!(why().contains("written by others"), "{}", why());
+    // With the list gone and the mode put back, it passes again.
+    assert!(setfacl(&["-b"]));
+    set(0o755);
+    assert_eq!(why(), "");
 }

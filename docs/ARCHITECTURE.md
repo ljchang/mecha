@@ -4371,8 +4371,15 @@ rule with `visudo` before changing anything, and then asks the machine:
 reached through `sudo`, the owner's password is fresh, so a plain
 command should pass without one and the vault's should not. If the
 vault's passes too, it says approval proves nothing here and exits
-non-zero. Where it cannot measure, it prints the two commands to run by
-hand. The files it writes can be seen by any user with `--render`, and
+non-zero. **The answer is read off what `sudo` said, not off its exit
+alone**: a `sudo` that will not run the command at all exits the same
+way as one that wants a password, and the first build called both "it
+asked". Anything but "a password is required" is not a measurement, and
+then, or where the control fails, it prints the two commands to run by
+hand. A socket unit that changed is bound again, service and all, since
+who may reach a socket is set when it is bound; and the directory the
+binary goes in is checked up to the root, for its mode and for any
+access list. The files it writes can be seen by any user with `--render`, and
 `tests/install.rs` starts the real binary from the unit's own words.
 
 **Not on crates.io yet** (`publish = false`): a published version is
