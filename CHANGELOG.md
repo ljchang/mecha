@@ -83,6 +83,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **An edited picture's people are counted too, for the record.** The
+  count after a picture is drawn used to skip every edit: a retouch, a
+  masked edit, a re-shoot, people placed or restaged onto a room photo, and
+  a layered build. Each is now counted once, as it is saved, where its
+  scene lists its people, and the picture's manifest keeps the row with
+  `record_only: true`. Such a picture is never drawn again for its count
+  and the result says nothing of it: what a count over means on an edit is
+  what the record is for. A new picture drawn in one pass is counted and
+  drawn again as before.
 - **A background task run can write in its own work folder.** A task handed
   to a background run (`mecha tasks work --unattended`, the board's *run in
   background*) used to have every write refused, so it could read and draft

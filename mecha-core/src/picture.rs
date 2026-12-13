@@ -68,15 +68,15 @@ impl Call {
         self.mask_words.is_some() || self.regions.iter().any(|r| about_a_face(&r.words))
     }
 
-    /// Whether the picture this call draws may be counted for its people
-    /// after the render (`imagegen::PeopleCheck`): never an edit of a
-    /// picture's own pixels. Known before the plan, which is when the
-    /// job's memory is asked for: asked of every call, the count's model
-    /// raised the floor under pictures it could never run on (review of
-    /// #874). Not by who is listed: a new picture may name its people in
-    /// its words alone (`draw_named`), which is read after the memory is
-    /// asked for, and those are the pictures most worth counting.
-    pub fn counts_people(&self) -> bool {
+    /// Whether the picture this call draws may be drawn again when it
+    /// counts more people than its scene has (`imagegen::Again`): never an
+    /// edit of a picture's own pixels, and never a call with a retouch
+    /// line, whose words are a change no count was measured against. Such
+    /// a picture is still counted, for the record alone
+    /// (`imagegen::Again::RecordOnly`). Known before the plan. Not by who
+    /// is listed: a new picture may name its people in its words alone
+    /// (`draw_named`), and those are the pictures most worth counting.
+    pub fn draws_again_when_over(&self) -> bool {
         self.mask.is_none()
             && self.mask_words.is_none()
             && self.regions.is_empty()
