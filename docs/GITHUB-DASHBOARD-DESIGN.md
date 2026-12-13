@@ -35,7 +35,7 @@ Taken by the owner on 2026-11-18:
 |---|---|
 | G7 | **G2 is met by the typed reference (§4)**, not by a pane outside the HUD. `LIVE-DASHBOARD-DESIGN.md` §2.2 points here for the one exception. |
 | G8 | **Quick summaries come from a quarantined pass in the collector (§5).** |
-| G9 | **`gh` holds the GitHub login (§8)** until the credential vault is designed. (Designed on 2026-12-12 in `VAULT-DESIGN.md`, not built; the owner ruled there on 2026-12-13, as its V15, that the login moves after that design's first step has held for a cycle.) The vault's research waits until the autonomous-work shape (follow-ups, unattended ask-and-resume) is built, so that its use cases are known. |
+| G9 | **`gh` holds the GitHub login (§8)** until the credential vault is designed. (Designed on 2026-12-12 in `VAULT-DESIGN.md`, not built; the owner ruled there on 2026-12-13, as its V15, that the login moves after that design's first step has held for a cycle.) When this was ruled, the vault's research waited on the autonomous-work shape (follow-ups, unattended ask-and-resume) being built, so that its use cases were known; the owner asking for it with a use case ended that wait (`VAULT-DESIGN.md` §0). |
 
 Taken by the owner on 2026-11-19:
 
