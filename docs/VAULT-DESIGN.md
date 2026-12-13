@@ -216,7 +216,8 @@ the vault must not. Left alone that is a third copy of the list of
 internal addresses, in the process that holds every secret, and the two
 copies that exist already differ (the mail one adds multicast and the
 NAT64 prefix). So step 1 moves the list into a leaf crate with no
-dependency on mecha, at its widest, and `http_fetch`, the mail renderer
+dependency on mecha (`mecha-netguard`, the first piece of step 1 built),
+at its widest, and `http_fetch`, the mail renderer
 and the vault all take it from there. A list that can only be the same
 needs no test that three agree.
 

@@ -3440,6 +3440,29 @@ Two distinctions that are easy to get wrong:
 - `http_fetch` is `read_only` (it doesn't touch your data) but is still an
   `external_send` sink, because the payload fits in a query string.
 
+**One list says which addresses a fetch must not reach, and it lives in a
+crate that depends on nothing** (`mecha-netguard::is_internal`). `http_fetch`
+and the mail renderer's picture fetch each resolve a name a stranger had a
+hand in, and each kept its own copy of the list; by 2026-12-13 the copies
+differed, and `http_fetch` let through a multicast address and an internal
+IPv4 address behind the NAT64 prefix that the renderer refused. (Review
+then added the first `/96` of RFC 8215's local-use prefix, which neither
+copy had; the function's own comment names what still cannot be known
+from an address.) The list is
+now the wider one, in one place, and the vault takes it too
+(`VAULT-DESIGN.md` §3), which is why it cannot live in `mecha-core`: the
+vault must not link the agent. The crate vets an address and nothing else:
+resolving once and pinning the connection to what was vetted stays each
+caller's job, and a caller that checks and then lets its client resolve
+again has checked nothing. **A proxy is such a client**: named in the
+environment (`HTTPS_PROXY`), it is handed the name and resolves it itself,
+so the pin is never consulted. The renderer's fetch already refused one
+and `http_fetch` did not, the second place the two copies had come apart;
+with `block_private_ips` on, both now connect from here (`vetted_client`).
+The same change found that `http_fetch` asked
+the resolver for an IPv6 literal with its URL brackets on, so every such
+address failed to resolve before it was judged; it is judged now.
+
 **Provenance gates learning.** A learned rule outlives the conversation that
 produced it and rides in every future run's system prompt, inside the cached
 prefix — a longer-half-life injection path than anything the interlock
@@ -4989,7 +5012,8 @@ review named what that leaves: the browser resolves the name again and
 follows redirects nobody vetted, so a public name could lead to the LAN.
 `pdf::fetch_picture` asks a hop at a time instead, each hop `https` to a
 public-looking name, resolved once, every address checked
-(`pdf::is_internal`) and the connection pinned to them, a redirect being a
+(`pdf::is_internal`, which is `mecha-netguard`'s list, the one `http_fetch`
+takes too) and the connection pinned to them, a redirect being a
 new hop; what returns must call itself a PNG, JPEG, GIF or WebP inside the
 caps, and is written into the page as `data:`. The cost is that the sender
 learns the message was opened, so mecha's table declares the tool

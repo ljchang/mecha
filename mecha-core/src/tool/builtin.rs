@@ -1060,6 +1060,34 @@ pub(crate) enum Fetched {
     },
 }
 
+/// The client one vetted hop is made with: no redirect followed, and the
+/// connection pinned to the addresses `check_url` passed.
+fn vetted_client(
+    vetted: Option<&(String, Vec<std::net::SocketAddr>)>,
+) -> reqwest::Result<reqwest::Client> {
+    let mut builder = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        // Following a redirect re-opens everything check_url just closed:
+        // a public host can 302 straight to 169.254.169.254.
+        .redirect(reqwest::redirect::Policy::none());
+    // Pin the connection to the addresses that passed the private-IP
+    // check. Without this the client re-resolves the hostname itself, and
+    // a DNS answer with TTL 0 can hand the check a public address and the
+    // connection 169.254.169.254 — the classic rebinding TOCTOU.
+    if let Some((host, addrs)) = vetted {
+        builder = builder
+            .resolve_to_addrs(host, addrs)
+            // A proxy named in the environment resolves the host itself,
+            // so the pin above is never consulted and the check is advice
+            // again: the same hole, opened by `HTTPS_PROXY` in place of
+            // DNS. With the guard on, the connection is made from here.
+            // With it off there is no pin to lose, and a proxy is used as
+            // before.
+            .no_proxy();
+    }
+    builder.build()
+}
+
 /// One GET of `url`, vetted by `check_url` and pinned to the addresses that
 /// passed it, with redirects reported rather than followed.
 ///
@@ -1072,19 +1100,7 @@ pub(crate) async fn fetch_vetted(url: &str, ctx: &ToolCtx) -> Result<Fetched> {
         Err(e) => return Ok(Fetched::Done(ToolOutput::err(e.to_string()))),
     };
 
-    let mut builder = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(30))
-        // Following a redirect re-opens everything check_url just closed:
-        // a public host can 302 straight to 169.254.169.254.
-        .redirect(reqwest::redirect::Policy::none());
-    // Pin the connection to the addresses that passed the private-IP
-    // check. Without this the client re-resolves the hostname itself, and
-    // a DNS answer with TTL 0 can hand the check a public address and the
-    // connection 169.254.169.254 — the classic rebinding TOCTOU.
-    if let Some((host, addrs)) = &vetted {
-        builder = builder.resolve_to_addrs(host, addrs);
-    }
-    let client = builder.build()?;
+    let client = vetted_client(vetted.as_ref())?;
     // Every failure past this point is `from_outside`: the redirect
     // target is a header the remote server chose, and a transport error's
     // text can carry what the far end said. An error built clean let
@@ -1223,13 +1239,22 @@ async fn check_url(
         // Resolve first and check every address: a hostname under the
         // attacker's control can point at 127.0.0.1 or the metadata service.
         let port = parsed.port_or_known_default().unwrap_or(80);
-        let addrs = tokio::net::lookup_host((host.as_str(), port))
+        // A URL spells an IPv6 address in brackets and the resolver takes
+        // it bare. Asked with the brackets on, every IPv6 literal failed
+        // to resolve, a public one included, so none was ever judged.
+        let name = host
+            .strip_prefix('[')
+            .and_then(|h| h.strip_suffix(']'))
+            .unwrap_or(host.as_str());
+        let addrs = tokio::net::lookup_host((name, port))
             .await
             .map_err(|e| anyhow::anyhow!("cannot resolve {host}: {e}"))?;
 
         let mut vetted = Vec::new();
         for addr in addrs {
-            if is_internal(&addr.ip()) {
+            // One list, shared with the mail renderer and the vault, so the
+            // three cannot come to disagree (`mecha-netguard`).
+            if mecha_netguard::is_internal(&addr.ip()) {
                 anyhow::bail!(
                     "{host} resolves to the internal address {} — refused",
                     addr.ip()
@@ -1244,35 +1269,6 @@ async fn check_url(
     }
 
     Ok(None)
-}
-
-/// Addresses an agent has no business reaching on the user's behalf.
-fn is_internal(ip: &std::net::IpAddr) -> bool {
-    use std::net::IpAddr;
-    match ip {
-        IpAddr::V4(v4) => {
-            v4.is_loopback()
-                || v4.is_private()
-                // 169.254.0.0/16 — includes the cloud metadata endpoint.
-                || v4.is_link_local()
-                || v4.is_broadcast()
-                || v4.is_documentation()
-                || v4.is_unspecified()
-                // 100.64.0.0/10, carrier-grade NAT and tailnets.
-                || (v4.octets()[0] == 100 && (64..128).contains(&v4.octets()[1]))
-                // 0.0.0.0/8
-                || v4.octets()[0] == 0
-        }
-        IpAddr::V6(v6) => {
-            v6.is_loopback()
-                || v6.is_unspecified()
-                // fc00::/7 unique-local, fe80::/10 link-local.
-                || (v6.segments()[0] & 0xfe00) == 0xfc00
-                || (v6.segments()[0] & 0xffc0) == 0xfe80
-                // IPv4-mapped addresses must be checked as IPv4.
-                || v6.to_ipv4_mapped().is_some_and(|v4| is_internal(&IpAddr::V4(v4)))
-        }
-    }
 }
 
 /// Summarise the middle of the transcript now, rather than when the threshold
@@ -2033,10 +2029,39 @@ mod tests {
             "http://localhost/x",
             "http://127.0.0.1/x",
             "http://169.254.169.254/meta",
+            // Refused since the list became `mecha-netguard`'s: this
+            // tool's own copy let a multicast address through, and an
+            // internal IPv4 address behind the NAT64 prefix.
+            "http://224.0.0.1/x",
+            "http://[ff02::1]/x",
+            "http://[64:ff9b::a00:1]/x",
+            "http://[64:ff9b::a9fe:a9fe]/meta",
         ] {
             let err = check_url(url, &ctx).await.unwrap_err().to_string();
             assert!(err.contains("internal"), "{url}: {err}");
         }
+
+        // An IPv6 literal is judged like any other address. It used to
+        // fail before the check, brackets and all, as a name nobody had.
+        let err = check_url("http://[::1]/x", &ctx)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("internal"), "{err}");
+        let (host, addrs) = check_url("http://[2606:2800:220:1:248:1893:25c8:1946]:8080/x", &ctx)
+            .await
+            .unwrap()
+            .expect("the guard is on, so there is a pin");
+        assert_eq!(host, "[2606:2800:220:1:248:1893:25c8:1946]");
+        assert_eq!(
+            addrs,
+            vec!["[2606:2800:220:1:248:1893:25c8:1946]:8080".parse().unwrap()]
+        );
+
+        // The NAT64 prefix in front of a public address is still public.
+        assert!(check_url("http://[64:ff9b::5db8:d822]/x", &ctx)
+            .await
+            .is_ok());
 
         // A public literal passes, and the vetted addresses come back so the
         // caller can pin the connection to them — returning only Ok(()) here
@@ -2058,6 +2083,91 @@ mod tests {
             .await
             .unwrap()
             .is_none());
+    }
+
+    /// A pinned connection goes to the address that was vetted, whatever
+    /// proxy the environment names. The proxy would resolve the host
+    /// itself, and the check would have vetted an address nothing
+    /// connects to.
+    ///
+    /// The environment is the child's alone: this test runs itself again
+    /// with the proxy variables set, since setting them here would hand a
+    /// proxy to every other test in the process.
+    #[tokio::test]
+    async fn a_pinned_connection_ignores_a_proxy_from_the_environment() {
+        const CHILD: &str = "MECHA_HTTP_FETCH_PROXY_TEST_CHILD";
+        if let Ok(direct) = std::env::var(CHILD) {
+            let addr: std::net::SocketAddr = direct.parse().unwrap();
+            let vetted = ("pinned.example".to_string(), vec![addr]);
+            let status = vetted_client(Some(&vetted))
+                .unwrap()
+                .get(format!("http://pinned.example:{}/x", addr.port()))
+                .send()
+                .await
+                .unwrap()
+                .status();
+            assert_eq!(status, 200);
+            return;
+        }
+
+        async fn listener() -> (
+            std::net::SocketAddr,
+            std::sync::Arc<std::sync::atomic::AtomicUsize>,
+            tokio::task::JoinHandle<()>,
+        ) {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let seen = count.clone();
+            let task = tokio::spawn(async move {
+                while let Ok((mut socket, _)) = listener.accept().await {
+                    seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let mut buf = [0; 4096];
+                    let _ = socket.read(&mut buf).await;
+                    let _ = socket
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        )
+                        .await;
+                }
+            });
+            (addr, count, task)
+        }
+
+        let (direct, reached, direct_task) = listener().await;
+        let (proxy, proxied, proxy_task) = listener().await;
+        let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "tool::builtin::tests::a_pinned_connection_ignores_a_proxy_from_the_environment",
+                "--nocapture",
+            ])
+            .env(CHILD, direct.to_string())
+            .env("NO_PROXY", "")
+            .env("no_proxy", "");
+        for key in [
+            "HTTP_PROXY",
+            "http_proxy",
+            "HTTPS_PROXY",
+            "https_proxy",
+            "ALL_PROXY",
+            "all_proxy",
+        ] {
+            command.env(key, format!("http://{proxy}"));
+        }
+        let output = command.output().await.unwrap();
+        direct_task.abort();
+        proxy_task.abort();
+        let ord = std::sync::atomic::Ordering::SeqCst;
+        assert_eq!(proxied.load(ord), 0, "the request went to the proxy");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(reached.load(ord), 1, "the vetted address was not reached");
     }
 
     #[tokio::test]

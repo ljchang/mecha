@@ -8,6 +8,9 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+# The one list of addresses a fetch must not reach, shared with the mail
+# renderer and the vault (docs/VAULT-DESIGN.md §3). It depends on nothing.
+mecha-netguard = { path = "../mecha-netguard", version = "0.1.25" }
 anyhow.workspace = true
 async-trait.workspace = true
 base64.workspace = true

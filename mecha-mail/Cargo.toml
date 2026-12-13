@@ -37,6 +37,9 @@ path = "src/bin/mecha-docs.rs"
 ammonia = "4"
 url = "2"
 mecha-core = { path = "../mecha-core", version = "0.1.1", default-features = false }
+# The list of addresses a picture is never asked of. It was this crate's
+# own until `http_fetch` and the vault needed the same one.
+mecha-netguard = { path = "../mecha-netguard", version = "0.1.25" }
 anyhow.workspace = true
 async-trait.workspace = true
 base64 = "0.23"

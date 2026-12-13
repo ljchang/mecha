@@ -344,45 +344,10 @@ const PASS_TIMEOUT: Duration = Duration::from_secs(30);
 /// the pass takes this long at most.
 const PICTURE_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Addresses a message has no business making this machine ask.
-/// `http_fetch`'s list in mecha-core (`tool::builtin::is_internal`, a
-/// private function) with three more: multicast in both families, and an
-/// IPv4 address inside the NAT64 prefix.
-pub fn is_internal(ip: &IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => {
-            v4.is_loopback()
-                || v4.is_private()
-                // 169.254.0.0/16, which includes the cloud metadata endpoint.
-                || v4.is_link_local()
-                || v4.is_broadcast()
-                || v4.is_documentation()
-                || v4.is_unspecified()
-                || v4.is_multicast()
-                // 100.64.0.0/10, carrier-grade NAT and tailnets.
-                || (v4.octets()[0] == 100 && (64..128).contains(&v4.octets()[1]))
-                || v4.octets()[0] == 0
-        }
-        IpAddr::V6(v6) => {
-            v6.is_loopback()
-                || v6.is_unspecified()
-                || v6.is_multicast()
-                // fc00::/7 unique-local, fe80::/10 link-local.
-                || (v6.segments()[0] & 0xfe00) == 0xfc00
-                || (v6.segments()[0] & 0xffc0) == 0xfe80
-                // An IPv4 address in IPv6 clothes is checked as IPv4:
-                // mapped (::ffff:a.b.c.d) and NAT64 (64:ff9b::/96).
-                || v6.to_ipv4_mapped().is_some_and(|v4| is_internal(&IpAddr::V4(v4)))
-                || (v6.segments()[..6] == [0x64, 0xff9b, 0, 0, 0, 0]
-                    && is_internal(&IpAddr::V4(std::net::Ipv4Addr::new(
-                        (v6.segments()[6] >> 8) as u8,
-                        v6.segments()[6] as u8,
-                        (v6.segments()[7] >> 8) as u8,
-                        v6.segments()[7] as u8,
-                    ))))
-        }
-    }
-}
+/// Addresses a message has no business making this machine ask. The list
+/// is `mecha-netguard`'s, which `http_fetch` and the vault take too, so
+/// there is one and the three cannot differ; it was written here first.
+pub use mecha_netguard::is_internal;
 
 /// The kinds of picture written into the page. Not SVG: it is markup, and
 /// this is the one place the sender's bytes go in without being cut.

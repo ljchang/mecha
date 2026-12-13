@@ -83,6 +83,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`http_fetch` and `web_open` refuse two more kinds of address.** With
+  `block_private_ips` on it now refuses a multicast address in either
+  family, and an internal IPv4 address spelled behind a NAT64 prefix
+  (`64:ff9b::/96`, and `64:ff9b:1::/96` for a network's own translator),
+  the first of which the mail renderer's picture fetch already did. The
+  two kept separate copies of the list and the copies had come apart; the
+  list is now one, in a new crate with no dependencies, `mecha-netguard`,
+  which both take and which the vault will take (`docs/VAULT-DESIGN.md`
+  §3). A public address behind that prefix is still fetched. A URL that
+  names an IPv6 address in brackets is now judged like any other: it used
+  to fail to resolve before the check, so a public one could not be
+  fetched at all with the guard on. And with the guard on, `http_fetch`
+  and `web_open`, which makes each hop the same way, no longer use a proxy named in the environment (`HTTPS_PROXY` and its
+  kin): a proxy resolves the name itself, so the connection was not the
+  one that had been checked. A network that can only reach the web
+  through a proxy sets `block_private_ips = false`, which is what a proxy
+  already made of the guard. **The first
+  release that carries this needs `mecha-netguard` published by hand
+  once**, before the tag, as the first release of any crate does.
 - **An edited picture's people are counted too, for the record.** The
   count after a picture is drawn used to skip every edit: a retouch, a
   masked edit, a re-shoot, people placed or restaged onto a room photo, and
