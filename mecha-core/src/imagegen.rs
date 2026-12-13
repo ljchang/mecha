@@ -1110,6 +1110,12 @@ const SEGMENT_BUDGET: Duration = Duration::from_secs(120);
 /// asked, which admission reads as unknown, never as "no SAM".
 const SEGMENT_UNASKED: &str = "the image server could not be asked about segmentation";
 
+/// Why a server cannot segment, as [`ComfyUi::can_segment`] says it and
+/// the record keeps it: `mecha doctor` reads which, since each is mended
+/// in a different place.
+pub const SEGMENT_NO_NODE: &str = "the image server's ComfyUI has no SAM 3 node";
+pub const SEGMENT_NO_MODEL: &str = "SAM 3.1 segmentation is not installed on the image server";
+
 /// What a segmentation adds to a picture job's need, in MB: SAM 3.1 loaded
 /// beside the image model (`docs/SEGMENTATION-DESIGN.md` §3). Its cold load
 /// peaked at 2,528 MB of GPU memory above a freed server on the GB10
@@ -1566,20 +1572,27 @@ impl ComfyUi {
         if self.segments.load(Ordering::SeqCst) {
             return true;
         }
-        match self.can_segment().await {
+        match self.asked_to_segment().await {
+            Ok(()) => true,
+            Err(why) => why == SEGMENT_UNASKED,
+        }
+    }
+
+    /// [`ComfyUi::can_segment`], its answer kept for `mecha doctor`
+    /// ([`ComfyUi::segment_said`]) and a yes kept for the process. No
+    /// answer is not recorded as one: the record keeps what the server
+    /// last said.
+    async fn asked_to_segment(&self) -> std::result::Result<(), String> {
+        let got = self.can_segment().await;
+        match &got {
             Ok(()) => {
                 self.segments.store(true, Ordering::SeqCst);
                 self.segment_said(true, "");
-                true
             }
-            // No answer is not recorded as one: the record keeps what the
-            // server last said.
-            Err(why) if why == SEGMENT_UNASKED => true,
-            Err(why) => {
-                self.segment_said(false, &why);
-                false
-            }
+            Err(why) if why == SEGMENT_UNASKED => {}
+            Err(why) => self.segment_said(false, why),
         }
+        got
     }
 
     /// Keep the server's answer for `mecha doctor`, when it is not the one
@@ -1630,7 +1643,10 @@ impl ComfyUi {
         match self.wire.await_server(cancel, SERVER_WAIT).await {
             Err(Failure::Cancelled) => Err(None),
             Err(Failure::Other(_)) => Err(Some("the image server is not answering".into())),
-            Ok(()) => self.can_segment().await.map_err(Some),
+            // Recorded as the count's ask is: a machine that only ever
+            // masks by words (no count: `people_check = false`, or no
+            // memory for it) would otherwise never tell the doctor.
+            Ok(()) => self.asked_to_segment().await.map_err(Some),
         }
     }
 
@@ -1644,7 +1660,7 @@ impl ComfyUi {
             .await
             .map_err(|_| SEGMENT_UNASKED.to_string())?;
         if sam.get("SAM3_Detect").is_none() {
-            return Err("the image server's ComfyUI has no SAM 3 node".into());
+            return Err(SEGMENT_NO_NODE.into());
         }
         let ckpt = self
             .wire
@@ -1656,7 +1672,7 @@ impl ComfyUi {
             .and_then(Value::as_array)
             .is_some_and(|c| c.iter().any(|n| n.as_str() == Some(SEGMENT_MODEL)));
         if !listed {
-            return Err("SAM 3.1 segmentation is not installed on the image server".into());
+            return Err(SEGMENT_NO_MODEL.into());
         }
         Ok(())
     }
@@ -4301,7 +4317,12 @@ impl ImageGenerate {
                 check.stopped = Some("the counts' time was spent".into());
                 break;
             }
+            // Never a seed this job has drawn at: the scene's own would
+            // draw the same picture again and call it a redraw.
             req.seed = draw_seed(ctx);
+            while renders.iter().any(|(_, had)| *had == req.seed) {
+                req.seed = draw_seed(ctx);
+            }
             let redrawn = self
                 .backend
                 .generate(
@@ -13135,6 +13156,29 @@ mod tests {
         // And the next answer writes over it.
         assert!(!cannot.backend.segments().await);
         assert!(!read_segmenting(&record).unwrap()[&key].can);
+
+        // A mask asked for by words records its answer as the count's ask
+        // does: a machine that never counts still tells the doctor.
+        let record = segment_record(&tempdir());
+        let (url, _) = fake_with(Fake::default()).await;
+        let masks = tool(&url).with_segment_record(record.clone());
+        assert!(matches!(
+            masks.backend.ready_to_segment(None).await,
+            Err(Some(_))
+        ));
+        let key = server_key(&masks.cfg).unwrap();
+        assert_eq!(
+            read_segmenting(&record).unwrap()[&key].why,
+            SEGMENT_NO_MODEL
+        );
+        let (url, _) = fake_with(Fake {
+            sam: true,
+            ..Fake::default()
+        })
+        .await;
+        let masks = tool(&url).with_segment_record(record.clone());
+        assert_eq!(masks.backend.ready_to_segment(None).await, Ok(()));
+        assert!(read_segmenting(&record).unwrap()[&server_key(&masks.cfg).unwrap()].can);
     }
 
     /// A count's finds, one mask each: two apart are two people, the same
@@ -13554,6 +13598,117 @@ mod tests {
             Value::Null
         );
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A restage's redraw whose count cannot be made keeps the first
+    /// render, at the scene's seed: a render nobody counted is never the
+    /// one the room is moved for.
+    #[tokio::test]
+    async fn a_restage_whose_redraw_is_not_counted_keeps_the_first_render() {
+        let failed = json!({"job-1": {"status": {"status_str": "error", "completed": false,
+            "messages": [["execution_error", {"exception_message": "boom"}]]}, "outputs": {}}});
+        let (two, none) = (
+            mask_png(96, 96, (4, 10, 40, 90)),
+            mask_png(96, 96, (0, 0, 0, 0)),
+        );
+        let other = mask_png(96, 96, (54, 10, 90, 90));
+        // The picture and its count of one; the restage and its count of
+        // two; the redraw, and a count that fails.
+        let (url, seen) = fake_with(Fake {
+            history: vec![done(), done_with(2), done(), done_with(3), done(), failed],
+            views: vec![
+                picture(0, [240, 220, 40]),
+                two.clone(),
+                none.clone(),
+                picture(8, [240, 220, 40]),
+                two,
+                other,
+                none,
+                picture(16, [240, 220, 40]),
+            ],
+            sam: true,
+            ..Fake::default()
+        })
+        .await;
+        let (dir, store) = (tempdir(), tempdir());
+        let t = tool(&url);
+        let cx = clean(scene_ctx(&dir, &store, "chat-a"));
+        let first = t
+            .call(
+                json!({"scene": {"setting": "a rooftop garden", "people": [
+                    {"who": "a gardener", "wearing": "overalls", "doing": "watering"}]}}),
+                &cx,
+            )
+            .await
+            .unwrap();
+        assert!(!first.is_error, "{}", first.content);
+        let seed = manifest_of(&dir, &first.content)["seed"].as_u64().unwrap();
+        let out = t
+            .call(
+                json!({"picture": picture_of(&first.content), "scene": {"people": [
+                    {"who": "a gardener", "doing": "kneeling by the beds"}]}}),
+                &cx,
+            )
+            .await
+            .unwrap();
+        assert!(!out.is_error, "{}", out.content);
+        assert_eq!(prompts(&seen.lock().unwrap()).len(), 6);
+        let manifest = manifest_of(&dir, &out.content);
+        assert_eq!(manifest["seed"], json!(seed));
+        let check = &manifest["people_check"];
+        assert_eq!(
+            (&check["seen"], &check["kept"], &check["stopped"]),
+            (&json!([2]), &json!(0), &json!("the count failed"))
+        );
+        let kept = std::fs::read(dir.join(picture_of(&out.content))).unwrap();
+        assert_eq!(kept, picture(8, [240, 220, 40]), "the first render");
+        for d in [dir, store] {
+            std::fs::remove_dir_all(d).ok();
+        }
+    }
+
+    /// A redraw is never at a seed the job has drawn at: a stream whose
+    /// next draw is the scene's own seed is drawn past.
+    #[tokio::test]
+    async fn a_redraw_is_never_at_the_seed_that_was_over() {
+        let stream = crate::sample::SeedStream::new(41);
+        let scene_seed = stream.next() & 0xFFFF_FFFF;
+        let (url, seen) = counting_server(&[1, 2, 1]).await;
+        let (dir, store) = (tempdir(), tempdir());
+        let t = tool(&url);
+        // The stream starts over: its first draw is the seed the scene was
+        // given, and nothing draws from it until the redraw.
+        let cx = ToolCtx {
+            image_seeds: Some(std::sync::Arc::new(crate::sample::SeedStream::new(41))),
+            ..clean(scene_ctx(&dir, &store, "chat-a"))
+        };
+        let first = t
+            .call(
+                json!({"seed": scene_seed, "scene": {"setting": "a rooftop garden", "people": [
+                    {"who": "a gardener", "wearing": "overalls", "doing": "watering"}]}}),
+                &cx,
+            )
+            .await
+            .unwrap();
+        assert!(!first.is_error, "{}", first.content);
+        let before = seen.lock().unwrap().len();
+        let out = t
+            .call(
+                json!({"picture": picture_of(&first.content), "scene": {"people": [
+                    {"who": "a gardener", "doing": "kneeling by the beds"}]}}),
+                &cx,
+            )
+            .await
+            .unwrap();
+        assert!(!out.is_error, "{}", out.content);
+        let seen = seen.lock().unwrap()[before..].to_vec();
+        let prompts = prompts(&seen);
+        assert_eq!(prompts.len(), 4, "render, count, render, count: {seen:?}");
+        assert_eq!(seed_sent(prompts[0]), scene_seed);
+        assert_ne!(seed_sent(prompts[2]), scene_seed, "drawn past its own seed");
+        for d in [dir, store] {
+            std::fs::remove_dir_all(d).ok();
+        }
     }
 
     /// A seed the caller gave is the caller's: the picture is counted and

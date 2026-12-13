@@ -593,7 +593,22 @@ Each step is useful on its own, and each has a gate before the next.
      one-person scenes: 15 of 144 new, 33 of 179 restaged, 5 of 20 redrawn,
      6 of 16 placed, 4 of 30 retouched, 1 of 25 edited, 0 of 14 reshot. It
      is over in 15 of 83 two-person scenes and in 23 of 26 three-person
-     ones, which nobody has looked at.
+     ones.
+   - **The three-person count is right, and 18 of the 23 are one chat**
+     (looked at 2026-12-13, every picture by eye against its count). The
+     26 were drawn at 10 seeds, 7 of them with a picture over, and the
+     count matched what each picture shows. In 5 pictures at 2 seeds, the
+     cast three library characters, the extra figure is a second copy of
+     one of them: the doubling of `IMAGE-COMPILER-RESEARCH.md` E14. In 18
+     at 5 seeds, one chat over three days, the picture holds one or two
+     people more than the three its scene lists, guests of the gathering
+     it is set at: 2 of those scenes name others in their words
+     (`more_than_listed` leaves them uncounted) and 16 do not. 13 of the
+     18 are restages, which kept the guests with the seed. Of the 23, 12
+     are two or more over, which the count records and neither draws
+     again nor says (`FAR_OVER`). Nothing here is a counter fault, and
+     three chats are not a rate: three-person scenes are read again from
+     the manifests of pictures counted as they are drawn.
    - **So a Redraw of these is already the counted draw.** All 21 are
      scenes on record with their setting in words, and a Redraw of such a
      picture is drawn new at a fresh seed (`Render::New`), which the count
@@ -613,8 +628,9 @@ Each step is useful on its own, and each has a gate before the next.
      words, far over the cast) is not a pass.
    - **What the count does not reach** is where most of the marks are. A
      restage with its setting in words keeps the scene's seed unless it
-     names a size, so it is counted and said, never drawn again: 10 of the
+     names a size, so it was counted and said, never drawn again: 10 of the
      21, and of the 152 such one-person restages on record, 32 count over.
+     (Since IL15 it is drawn again at other seeds, §10.)
      A restage onto a room photo is an edit and is not counted at all (run
      here anyway, 1 of 27 is over), like a picture placed in a room, a
      retouch and an edit. IL15 is the first of these.

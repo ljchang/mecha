@@ -391,14 +391,16 @@ fn owner_setpoint(
 /// would count or mask and, told no, draws without, so every picture comes
 /// out and none says what it went without. Read from the record the tool
 /// keeps, never from the server: the answer is as old as the last picture
-/// that asked, and its date is said. A server other than `server`, the one
+/// that asked, and its age is said. A server other than `server`, the one
 /// `[image]` names now, is not reported; one that has never answered is not
 /// a finding, since nothing has asked it.
 ///
-/// No remedy: where a server reads its checkpoints from is its own
-/// configuration, and no mecha command writes it for a server mecha did
-/// not install.
-pub fn check_image_segmentation(home: &Path, server: &str) -> Vec<Finding> {
+/// What mends it is said by which answer it gave: a ComfyUI with no SAM 3
+/// node is too old a ComfyUI, and one with the node and no checkpoint is a
+/// file or a folder. No remedy either way: a server's version and where it
+/// reads its checkpoints from are its own, and no mecha command writes
+/// them for a server mecha did not install.
+pub fn check_image_segmentation(home: &Path, server: &str, now: DateTime<Utc>) -> Vec<Finding> {
     let all = match crate::imagegen::read_segmenting(&crate::imagegen::segment_record(home)) {
         Ok(all) => all,
         Err(e) => {
@@ -412,19 +414,30 @@ pub fn check_image_segmentation(home: &Path, server: &str) -> Vec<Finding> {
     let Some(said) = all.get(server).filter(|s| !s.can) else {
         return Vec::new();
     };
+    // By the answer: the checkpoint's folder is no help to a ComfyUI that
+    // has no node to load it with.
+    let mend = if said.why == crate::imagegen::SEGMENT_NO_NODE {
+        "The server's ComfyUI must have the `SAM3_Detect` node, which ships with ComfyUI \
+         itself in the releases that have SAM 3: this one predates it and needs updating."
+            .to_string()
+    } else {
+        format!(
+            "The server must list `{}` among its checkpoints, from a folder it reads.",
+            crate::imagegen::SEGMENT_MODEL
+        )
+    };
     vec![Finding {
         component: "image".to_string(),
         severity: Severity::Attention,
         summary: "the image server cannot segment, so no picture is counted for extra people"
             .to_string(),
         detail: format!(
-            "{server} said so on {}: {}. Until it can, a new picture's people are not counted \
+            "{server} first said so {}: {}. Until it can, a picture's people are not counted \
              or drawn again when there are too many, and a mask asked for by words is not \
-             made. The server must list `{}` among its checkpoints, from a folder it reads. \
-             The next picture asks again, and this clears when the answer changes.",
-            said.since,
+             made. {mend} A picture that would be counted, or a mask asked for by words, \
+             asks again, and this clears when the answer changes.",
+            render_age(now, &said.since),
             said.why,
-            crate::imagegen::SEGMENT_MODEL,
         ),
         remedy: None,
     }]
@@ -3807,15 +3820,19 @@ mod tests {
     /// silent; a record that does not read is said, never taken for "can".
     #[test]
     fn an_image_server_that_cannot_segment_is_said() {
-        use crate::imagegen::{segment_record, Segmenting, SEGMENT_MODEL};
+        use crate::imagegen::{segment_record, Segmenting, SEGMENT_MODEL, SEGMENT_NO_NODE};
         let home = std::env::temp_dir().join(format!("mecha-doctor-{}", uuid::Uuid::new_v4()));
         let record = segment_record(&home);
         std::fs::create_dir_all(record.parent().unwrap()).unwrap();
         let here = "http://127.0.0.1:8188/";
+        let now = DateTime::parse_from_rfc3339("2026-12-15T15:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
         assert!(
-            check_image_segmentation(&home, here).is_empty(),
+            check_image_segmentation(&home, here, now).is_empty(),
             "no record"
         );
+        let why = std::cell::Cell::new("no such checkpoint");
         let write = |entries: &[(&str, bool)]| {
             let all: std::collections::BTreeMap<String, Segmenting> = entries
                 .iter()
@@ -3824,7 +3841,7 @@ mod tests {
                         server.to_string(),
                         Segmenting {
                             can: *can,
-                            why: if *can { "" } else { "no such checkpoint" }.to_string(),
+                            why: if *can { "" } else { why.get() }.to_string(),
                             since: "2026-12-12T14:00:00Z".to_string(),
                         },
                     )
@@ -3833,21 +3850,25 @@ mod tests {
             std::fs::write(&record, serde_json::to_vec(&all).unwrap()).unwrap();
         };
         write(&[(here, true)]);
-        assert!(check_image_segmentation(&home, here).is_empty(), "it can");
+        assert!(
+            check_image_segmentation(&home, here, now).is_empty(),
+            "it can"
+        );
         write(&[("http://127.0.0.1:9999/", false)]);
         assert!(
-            check_image_segmentation(&home, here).is_empty(),
+            check_image_segmentation(&home, here, now).is_empty(),
             "another server"
         );
         write(&[(here, false), ("http://127.0.0.1:9999/", true)]);
-        let found = check_image_segmentation(&home, here);
+        let found = check_image_segmentation(&home, here, now);
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].component, "image");
         assert_eq!(found[0].severity, Severity::Attention);
         assert!(found[0].remedy.is_none());
+        // The age, never the raw stamp; and the checkpoint is what mends it.
         for part in [
             here,
-            "2026-12-12T14:00:00Z",
+            "first said so 3d ago",
             "no such checkpoint",
             SEGMENT_MODEL,
         ] {
@@ -3857,8 +3878,17 @@ mod tests {
                 found[0].detail
             );
         }
+        assert!(!found[0].detail.contains("2026-12-12T"), "{found:?}");
+        // No node to load a checkpoint with: the checkpoint's folder is not
+        // the advice.
+        why.set(SEGMENT_NO_NODE);
+        write(&[(here, false)]);
+        let found = check_image_segmentation(&home, here, now);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].detail.contains("needs updating"), "{found:?}");
+        assert!(!found[0].detail.contains(SEGMENT_MODEL), "{found:?}");
         std::fs::write(&record, "not json").unwrap();
-        let found = check_image_segmentation(&home, here);
+        let found = check_image_segmentation(&home, here, now);
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(found[0].summary.starts_with("store unreadable"));
         let _ = std::fs::remove_dir_all(&home);

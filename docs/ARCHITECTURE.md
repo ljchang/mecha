@@ -1337,8 +1337,9 @@ loop is what stops a picture loop (`IMAGE-DESIGN.md` §5.5).
 - **A new picture is counted after it is drawn** (`imagegen::PeopleCheck`,
   2026-11-12). The finished picture goes back to SAM in the same job, one
   mask a find (`people_graph`, `people_in`), and a picture showing more
-  people than its scene has is drawn again at a fresh seed, at most twice
-  more (`PEOPLE_REDRAWS`); the kept render's seed is the record's.
+  people than its scene has is drawn again at a fresh seed, never one the job has
+  already drawn at, at most twice more (`PEOPLE_REDRAWS`); the kept
+  render's seed is the record's.
   - **"person" is what SAM is asked for.** It returns two people who
     touch as one find, and a forearm reaching into the frame as a person.
     "head" finds the touching copy but calls two heads in many faces seen
@@ -1414,13 +1415,15 @@ loop is what stops a picture loop (`IMAGE-DESIGN.md` §5.5).
     `stopped` in the manifest, no SAM on the server or no memory for the
     count leaves `people_check` null, and none is a refusal. `[image] people_check = false` draws every picture once.
   - **A server that cannot segment is said by the doctor, since no
-    picture says it.** Each answer the count's ask gets
-    (`ComfyUi::segments`) is kept per server in
+    picture says it.** Each answer a count's ask or a worded mask's gets
+    (`ComfyUi::asked_to_segment`) is kept per server in
     `~/.mecha/image/segmentation.json` (`imagegen::Segmenting`),
     rewritten only when the answer changes, and `mecha doctor` reports a
-    "cannot" for the server `[image]` names, with why and since when
-    (`check_image_segmentation`). A server that could not be asked writes
-    nothing. On 2026-12-12 a machine whose ComfyUI model paths listed no
+    "cannot" for the server `[image]` names, with why, how long ago it was
+    first said, and what mends that reason: a ComfyUI with no SAM 3 node
+    needs updating, and one with the node needs the checkpoint in a folder
+    it reads (`check_image_segmentation`). A server that could not be
+    asked writes nothing. On 2026-12-12 a machine whose ComfyUI model paths listed no
     checkpoints folder was found to have counted none of 579 pictures in
     four weeks; of the 428 with one person in the scene, 64 counted over
     when the count was run afterwards.
