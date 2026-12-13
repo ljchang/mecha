@@ -31,7 +31,9 @@ by a quarantined pass (`appraisal_run::InRunAppraiser`), each record's
 expectation is judged against what the run received next
 (`expectation::Judge`, nightly), and a kept record is read again when a
 charter line changes (`reappraisal::reappraise_due`, nightly). Nothing
-reads an appraisal back into a run. Open work:
+reads an in-run or a reappraised record back into a run; a clean nightly
+one still reaches a later run where `Lever::PastAppraisals` is on, as it
+did before this work. Open work:
 - **To read, after a week or two of ordinary use:** the measures of §10
   that decide whether delivery (§6 step 3) is built. On 2026-12-13 the
   store held too little: 8 in-run records from 4 sessions since placement
