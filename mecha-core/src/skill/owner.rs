@@ -847,8 +847,16 @@ pub fn create_skill(store: &Path, name: &str, text: &str) -> Result<Skill, Refus
                 .into(),
         ));
     }
+    // A folder with no `SKILL.md` is listed nowhere and still holds the
+    // name, so the sentence is about the folder, not about a skill.
+    let taken = || {
+        Refusal::Conflict(format!(
+            "a folder named `{name}` is already in the store, so the name is taken. Pick \
+             another name, or edit the skill that is there"
+        ))
+    };
     if exists(&dest) {
-        return Err(Refusal::Conflict(already_installed(name)));
+        return Err(taken());
     }
     place(
         &dest,
@@ -856,7 +864,11 @@ pub fn create_skill(store: &Path, name: &str, text: &str) -> Result<Skill, Refus
             path: SKILL_MD.into(),
             bytes: text.as_bytes().to_vec(),
         }],
-    )?;
+    )
+    .map_err(|e| match e {
+        Refusal::Conflict(_) => taken(),
+        other => other,
+    })?;
     Ok(skill)
 }
 

@@ -83,6 +83,7 @@
   async function openDraft(name) {
     close();
     opening = name;
+    done = null;
     try {
       const res = await fetch(`/api/settings/skills/drafts/show?name=${encodeURIComponent(name)}`);
       if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
