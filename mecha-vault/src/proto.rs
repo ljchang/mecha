@@ -9,6 +9,7 @@
 //! from whatever calls it. So a refusal travels as a kind and the words
 //! for it, and a kind this build has not heard of still reads.
 
+use crate::definition::Definitions;
 use crate::entry::{Digest, Entry, Handle, NewEntry};
 use crate::store::{Listed, Listing, Refusal};
 use serde::{Deserialize, Serialize};
@@ -33,11 +34,15 @@ pub enum Request {
         entry: NewEntry,
         secret_len: usize,
     },
-    /// `shown` is the binding of the entry the owner was shown. The
-    /// service approves that entry or none.
+    /// `shown` is the binding of the entry the owner was shown, and
+    /// `definition` the digest of the vendor's definition shown with it,
+    /// if the vendor has one. The service approves that entry for that
+    /// definition, or nothing.
     Approve {
         handle: Handle,
         shown: Digest,
+        #[serde(default)]
+        definition: Option<Digest>,
     },
     Remove {
         handle: Handle,
@@ -53,6 +58,9 @@ pub enum Request {
     Check {
         handle: Handle,
     },
+    /// The vendors' definitions the service reads, and the files beside
+    /// them that are not one.
+    Definitions,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +72,7 @@ pub enum Response {
     Listing { listing: Listing },
     Entry { listed: Listed },
     Opens,
+    Definitions { definitions: Definitions },
     Refused { kind: RefusalKind, message: String },
 }
 
@@ -86,6 +95,9 @@ pub enum RefusalKind {
     NotAllowed,
     /// The entry is not the one the owner was shown.
     NotWhatWasShown,
+    /// The vendor's definition cannot be read, or the entry is not the
+    /// one it describes.
+    Definition,
     /// The request could not be read.
     Protocol,
     /// A kind a later build added.
@@ -142,6 +154,7 @@ mod tests {
             RefusalKind::Store,
             RefusalKind::NotAllowed,
             RefusalKind::NotWhatWasShown,
+            RefusalKind::Definition,
             RefusalKind::Protocol,
         ] {
             let text = serde_json::to_string(&Response::refused(kind, "x")).unwrap();

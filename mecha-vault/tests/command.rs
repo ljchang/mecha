@@ -45,6 +45,13 @@ fn key(dir: &Path) -> PathBuf {
 }
 
 fn serve(dir: &Path) -> Running {
+    // No definitions: a directory that is not there.
+    serve_with(dir, &dir.join("no-vendors"))
+}
+
+/// The service, reading vendors' definitions from a directory this
+/// test's user owns.
+fn serve_with(dir: &Path, vendors: &Path) -> Running {
     let socket = dir.join("v.sock");
     let child = Command::new(VAULT)
         .arg("--socket")
@@ -56,6 +63,10 @@ fn serve(dir: &Path) -> Running {
         .arg(key(dir))
         .arg("--owner-uid")
         .arg(owner(dir).to_string())
+        .arg("--vendors")
+        .arg(vendors)
+        .arg("--vendors-uid")
+        .arg(me(dir).to_string())
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -356,4 +367,103 @@ fn a_handed_over_socket_at_another_path_is_refused_and_one_for_another_process_i
     assert!(listed.status.success(), "{listed:?}");
     let mode = std::fs::metadata(&claimed).unwrap().mode() & 0o777;
     assert_eq!(mode, 0o660);
+}
+
+const ACME: &str = r#"{
+    "version": 1,
+    "vendor": "acme-cloud",
+    "name": "Acme Cloud",
+    "descriptors": ["ACME*CLOUD"],
+    "origin": "https://api.example.com",
+    "carried": "bearer",
+    "charged": "next_month",
+    "list": {
+        "path": "/v2/invoices",
+        "items": "/invoices",
+        "id": "/invoice_uuid",
+        "period": "/invoice_period"
+    },
+    "file": {"path": "/v2/invoices/{id}/pdf"}
+}"#;
+
+fn place(dir: &Path, file: &str, text: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(dir.join(file), text).unwrap();
+    std::fs::set_permissions(dir.join(file), std::fs::Permissions::from_mode(0o644)).unwrap();
+}
+
+/// What the vault fetches for a vendor is a file root placed. The owner
+/// reads what the service reads, a file that is not a definition is a
+/// finding with a failing exit, and a vendor that has one takes nothing
+/// stated by hand.
+#[test]
+fn the_owner_reads_the_definitions_the_service_reads() {
+    let tmp = tempfile::tempdir().unwrap();
+    let vendors = tmp.path().join("vendors");
+    place(&vendors, "acme-cloud.json", ACME);
+    place(&vendors, "broken.json", "{");
+    let running = serve_with(tmp.path(), &vendors);
+
+    let listed = run(&running.socket, &["vendors"]);
+    let text = said(&listed);
+    assert!(!listed.status.success(), "{text}");
+    for part in [
+        "acme-cloud\n",
+        "invoices from \"Acme Cloud\"",
+        "GET /v2/invoices/{id}/pdf",
+        "broken.json cannot be read",
+        "are not used",
+    ] {
+        assert!(text.contains(part), "{part:?} is not in:\n{text}");
+    }
+    // Read again for each request: the file taken away, the finding goes.
+    std::fs::remove_file(vendors.join("broken.json")).unwrap();
+    let listed = run(&running.socket, &["vendors"]);
+    assert!(listed.status.success(), "{}", said(&listed));
+
+    // Both refusals come before any value is asked for: there is no
+    // terminal here to ask at.
+    let by_hand = run(
+        &running.socket,
+        &[
+            "add",
+            "acme-cloud/api_token",
+            "--origin",
+            "https://api.example.com",
+        ],
+    );
+    assert!(!by_hand.status.success());
+    assert!(
+        said(&by_hand).contains("has a definition"),
+        "{}",
+        said(&by_hand)
+    );
+    let bare = run(&running.socket, &["add", "other-co/api_token"]);
+    assert!(!bare.status.success());
+    assert!(said(&bare).contains("has no definition"), "{}", said(&bare));
+
+    // A file is checked with no service at all, which is what the
+    // installer does before it places one.
+    let nowhere = tmp.path().join("no.sock");
+    let file = vendors.join("acme-cloud.json");
+    let checked = run(&nowhere, &["vendors", "--check", file.to_str().unwrap()]);
+    assert!(checked.status.success(), "{}", said(&checked));
+    assert!(
+        said(&checked).contains("\"ACME*CLOUD\""),
+        "{}",
+        said(&checked)
+    );
+    place(&vendors, "misnamed.json", ACME);
+    for bad in ["misnamed.json", "absent.json"] {
+        let file = vendors.join(bad);
+        let checked = run(&nowhere, &["vendors", "--check", file.to_str().unwrap()]);
+        assert!(!checked.status.success(), "{bad}");
+        assert!(
+            said(&checked).contains("is not a definition"),
+            "{}",
+            said(&checked)
+        );
+    }
 }

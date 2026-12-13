@@ -411,3 +411,43 @@ fn access_lists_that_cannot_be_read_are_a_refusal() {
     assert!(!walked.is_empty());
     assert_eq!(function("not_roots_alone_to_the_top", &["/usr/bin"]), "");
 }
+
+/// The service reads definitions from one directory, compiled into the
+/// binary, and the installer makes and guards that one.
+#[test]
+fn the_definitions_go_where_the_binary_reads_them_and_placing_one_needs_root() {
+    let tmp = tempfile::tempdir().unwrap();
+    let script = std::fs::read_to_string(INSTALL).unwrap();
+    let at = script
+        .lines()
+        .find_map(|line| line.strip_prefix("VENDORS="))
+        .expect("the installer names the directory");
+    assert!(at.starts_with("/etc/"), "{at}");
+    let help = stdout(VAULT, &["serve", "--help"]);
+    assert!(help.contains(at), "the binary does not read {at}:\n{help}");
+    // The unit leaves the directory and whose it must be to the binary:
+    // root's, at the compiled-in path. The flags are for tests.
+    let unit = render(tmp.path(), &owner());
+    assert!(unit.status.success(), "{}", said(&unit));
+    let service = std::fs::read_to_string(tmp.path().join("mecha-vault.service")).unwrap();
+    assert!(!service.contains("--vendors"), "{service}");
+    // It is among the directories proven root's alone, and it is made.
+    assert!(script.contains(r#""$CRED_DIR" "$VENDORS"; do"#));
+    assert!(script.contains(r#"install -d -o root -g root -m 0755 "$VENDORS""#));
+
+    // Placing a definition is root's, and is refused before anything is
+    // looked at.
+    let file = tmp.path().join("acme-cloud.json");
+    std::fs::write(&file, "{}").unwrap();
+    let out = Command::new("bash")
+        .arg(INSTALL)
+        .arg("--vendor")
+        .arg(&file)
+        .output()
+        .unwrap();
+    // SAFETY: `geteuid` reads this process's user and cannot fail.
+    if unsafe { libc::geteuid() } != 0 {
+        assert!(!out.status.success());
+        assert!(said(&out).contains("this needs root"), "{}", said(&out));
+    }
+}

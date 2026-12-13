@@ -57,6 +57,9 @@ Taken on 2026-12-13, to the three questions §11 then held and to half of one it
 | V15 | **`gh`'s login moves to the vault after step 1 has held for a cycle.** Asked as O7, put as "after the first step has held for a month, or sooner"; the owner's answer was "Sure". Read as: §10's order stands, a cycle is one monthly reconciliation, and this file's merging moves nothing. |
 | V16 | **The passkey also opens the live view and a failure's screenshot.** Asked as the first half of O9, after the owner asked what the two are; the owner's answer was "Yes parsley for live and failures is fine." The owner then wrote "Passkey" and, asked whether that corrected the word or answered for step 1 too, "Typo fix". So: §6's rung 4 and §5's screenshot open only with the passkey, as this file already had them, and O9's second half, step 1's `sudo` approval, was not answered by it; the owner ruled that later the same day, as V17. |
 | V17 | **Step 1 approves an entry with `sudo mecha-vault approve`.** Asked as O9's second half, on 2026-12-12 and again on 2026-12-13, with a recommendation to keep it; the owner's answer was "i give approval for sudo in step 1." So §3's approval at the terminal stands for step 1. That the command stays afterwards as the way back in when a passkey is lost was part of what was asked, and is this file's reading of what the answer covers. |
+| V18 | **A vendor's definition is a file root places, not code in this repository.** Put to the owner on 2026-12-13 as the first of three decisions the fetch was waiting on, each with a recommendation; this one read "where the vendor's definition lives (I recommend a root-owned file placed at install, not code in the public repo)". The owner's answer to the three was "Let's go with your recs". Read as: §3's step-1 definition is data the vault reads from a directory only root can write, the approval names the file's contents, and no vendor's name, host or statement descriptor is in the repository (which V14 already asked of this file). |
+| V19 | **The owner marks the mail itself as the month's statement.** Asked as O10, with (b) recommended; ruled by the same answer as V18. So §7's mark is on a message, behind the same guard as the mark on a file: mecha's own code fetches that one message, pins its body by hash and reads its table, with no model on the way. |
+| V20 | **A charge newer than the list is gathered from mail first, with no sign-in.** Asked as O11, with (b) recommended; ruled by the same answer as V18. So "no statement, no fetch" (§8, §10) stands as written, V11 is untouched, and a receipt already in the mailbox is gathered with the mail tools mecha has. Nothing in this design changes for it. |
 
 The 2026-11-18 ruling was that vault research waits until autonomous work
 has a shape, so its use cases are known. The owner asking for it with a use
@@ -368,13 +371,27 @@ guard could not be the proof: it trusts a header, and a process on the
 machine can write that header.
 
 **Step 1 has no recipes and no passkey, and has the edge anyway.** What
-step 1 fetches from is a vendor definition compiled into the vault: the
-host, the two reads, the handle, and the card descriptors its charges
-appear under, which a recipe would state (§5) and which the month's
-statement is matched against (§7). The owner approves the entry it names at
+step 1 fetches from is a vendor's definition: the host, the two reads,
+where an invoice's id, month and amount are in the answer, the handle,
+and the card descriptors its charges appear under, which a recipe would
+state (§5) and which the month's statement is matched against (§7).
+**The definition is a file root placed, and never code in this
+repository (V18).** It is data in a closed format with no script: the
+list is one fixed request, the file is one request with an id in it, and
+the places it reads are fixed pointers into the answer. The vault reads
+it from a directory only root can write, since a process of the owner's
+that could write one could point an approved token at requests the owner
+never saw. A vendor with a definition takes its entry from it: `add`
+takes the vendor's name and nothing else, and an entry stated by hand for
+that vendor is refused. The owner approves the entry at
 the terminal, `sudo mecha-vault approve`, which shows the handle, the
-account name, the host and those descriptors, so what picks the vendor
-off a statement is approved in step 1 as it is later. `sudo` is the proof a step-1 machine has: a
+account name, the host, the two requests, where each field is read and
+those descriptors, so what picks the vendor off a statement is approved
+in step 1 as it is later. **The approval names the definition by its
+digest**, so a file edited afterwards is another definition: the entry is
+not used, for any request, until the owner has looked again. A
+definition that cannot be read is not the absence of one, and approves
+and sends nothing. `sudo` is the proof a step-1 machine has: a
 process of the owner's cannot pass it without the owner's password.
 **How the vault sees it:** the service asks the kernel which user is on
 the other end of its socket and approves only for user 0, so the command
@@ -808,9 +825,9 @@ is what "an invoice is needed" means (V11). So:
   review, shown as itself. The list goes to the service by a method the
   relay forwards and no model's registry holds, as rung 3's hand-off does.
 - *The descriptors come to mecha the same way, in the other direction.*
-  They are not mecha's to read: recipes sit in the vault's own directory
-  and step 1's definition is compiled into a crate mecha must not link
-  (§3). So the marking route asks the service, through the relay, for the
+  They are not mecha's to keep: recipes sit in the vault's own directory
+  and step 1's definition is a file root placed for the vault (§3, V18),
+  which the vault reads and checks. So the marking route asks the service, through the relay, for the
   descriptors and vendor names of what is approved, at the hash that was
   approved, and matches with them. The other way round, handing the
   statement to the service to match, was not taken: it would put a file
@@ -832,11 +849,15 @@ finance office, sent weekly, whose body is an HTML table with no
 attachment: a row is a charge, with the card's descriptor, a date and an
 amount. A short program with no model read every row of the latest one
 and matched each recurring vendor's rows by descriptor, so V12's premise
-holds on the real thing. Two things drawn above do not fit it yet, and
-both are open (§11): the mark is on a file in the web app's file list,
-and a mail body is not one (O10); and the list trails the card by up to a
-week, so a charge can be real before any list shows it (O11). Neither
-changes what this section draws until it is ruled.
+holds on the real thing. Two things drawn above did not fit it, and both
+were put to the owner and ruled the same day. The mark was on a file in
+the web app's file list, and a mail body is not one: the owner marks the
+mail itself, behind the same guard, and mecha's own code fetches that one
+message, pins its body by hash and reads its table with no model on the
+way (V19). And the list trails the card by up to a week, so a charge can
+be real before any list shows it: a receipt already in the mailbox is
+gathered with the mail tools mecha has, with no sign-in and nothing from
+the vault, and anything else waits for the next list (V20).
 
 **The call stays on the turn, and the harness writes the files.** The
 service hands back the PDF bytes and mecha saves them into the chat's
@@ -1043,7 +1064,7 @@ Stated so nobody mistakes it for closed.
 | Step | What | Gate |
 |---|---|---|
 | 0 | From the last cycle's list, count the missing receipts each route would have covered. Read the last cycle's statement with a program and no model, and count the charges it matches to a vendor. Kept in the chat's folder, not here. | The count exists before step 1 is built. The owner chose step 1's vendor ahead of it (V14); a count in which that vendor covers no missing receipt goes back to the owner. The statement's lines can be read and matched without a model, or V12 goes back to the owner. **Run on 2026-12-13** on the list of the cycle then open: every row was read and matched with no model, and step 1's vendor covers receipts on it, so both conditions hold. The list turned out to be a mail body, which §7 and O10 take up. |
-| 1 | The vault at rest, `mecha-vault add` and `approve`, the relay, the API route, the statement mark and the need list, `invoice_fetch` for one built-in API vendor. `TRIFECTA.md` channel 2b gains the fourth blind sender, with §7's argument, and `EGRESS-DESIGN.md`'s table of senders gains its row (and `mail_message_pdf`'s, which it lacks). | A real invoice lands in a chat folder and matches its charge to the cent. A canary token appears in no transcript, log, or session record. With `block_sends_after_private` on, the call is refused and the refusal says why. The tool's schema has one field. Connected through the entry the feature writes, the tool's class is `Egress::Blind`, asserted as the mail tool's test asserts it, and the same test shows it `Chosen` with `external_send` forced or `openWorldHint` set. The tool lists as destructive and not read-only whatever is installed, and its effect class is `Workspace`. A month with no marked statement is refused; a vendor with no charge on the marked statement is not signed in to; a file a tool wrote into the upload folder is not a statement until the owner marks it, and no tool can mark; a statement that is only a picture is refused, and a PDF with a text layer on a machine without `pdftotext` is refused by that name instead. The need list is made from the descriptors the built-in vendor's definition states, and `approve` printed them; they reach the marking route from the service through the relay, by an entry point no registry lists, and appear in no tool list, schema or prompt. A request the entry does not list is refused, and a redirect to an unlisted host is refused with nothing sent to it. The hop that is allowed is measured as closely as the one that is not, at a test server that records what reached it: a redirect to a host the entry lists is followed once, as a `GET`, and arrives with no key and nothing else of the entry's attached; a second redirect from there is refused, and so is one that asks for another method. An entry whose host resolves to a loopback, private or tailnet address is refused with nothing sent, on a hop as on the first request; and the connection goes to the address that was vetted, shown by a test resolver that would answer differently the second time and is asked once. The service's size cap is asserted at or below `mcp::MAX_SAVED_FILE`, and an invoice over it is that vendor's row in a result that is not an error. The total the service puts in one result is asserted at or below the same constant: with files that together pass it, the result is not an error, the ones that fit are saved, and the next call brings the rest. A fetched file whose save failed on mecha's side is handed over again by the next call, and one that was acknowledged is not. An entry added or changed after its approval is not attached to, and `approve` without `sudo` is refused; run seconds after another `sudo` on the same terminal, it still asks for the password. The internal-address list is one crate's, taken by `http_fetch`, the mail renderer and the vault, and what the first two refused before they still refuse. The list is the widest of them, so `http_fetch` newly refuses a multicast address and one under `64:ff9b::/96`, each measured, since those are the cases a wrong merge would lose. A confined child's connection to the socket fails, measured on each backend the feature allows, and with `landlock` configured the feature refuses to start; with no sandbox configured it starts, and setup says in words that every tool can use what an entry lists. Under V13's layout the vault's files cannot be read as the owner; in the same-user fallback they cannot be read by a confined tool, which is all that row buys. |
+| 1 | The vault at rest, `mecha-vault add` and `approve`, the relay, the API route, the statement mark and the need list, `invoice_fetch` for one API vendor, by the definition root placed for it (V18). `TRIFECTA.md` channel 2b gains the fourth blind sender, with §7's argument, and `EGRESS-DESIGN.md`'s table of senders gains its row (and `mail_message_pdf`'s, which it lacks). | A real invoice lands in a chat folder and matches its charge to the cent. A canary token appears in no transcript, log, or session record. With `block_sends_after_private` on, the call is refused and the refusal says why. The tool's schema has one field. Connected through the entry the feature writes, the tool's class is `Egress::Blind`, asserted as the mail tool's test asserts it, and the same test shows it `Chosen` with `external_send` forced or `openWorldHint` set. The tool lists as destructive and not read-only whatever is installed, and its effect class is `Workspace`. A month with no marked statement is refused; a vendor with no charge on the marked statement is not signed in to; a file a tool wrote into the upload folder is not a statement until the owner marks it, and no tool can mark; a statement that is only a picture is refused, and a PDF with a text layer on a machine without `pdftotext` is refused by that name instead. The need list is made from the descriptors the built-in vendor's definition states, and `approve` printed them; they reach the marking route from the service through the relay, by an entry point no registry lists, and appear in no tool list, schema or prompt. A request the entry does not list is refused, and a redirect to an unlisted host is refused with nothing sent to it. The hop that is allowed is measured as closely as the one that is not, at a test server that records what reached it: a redirect to a host the entry lists is followed once, as a `GET`, and arrives with no key and nothing else of the entry's attached; a second redirect from there is refused, and so is one that asks for another method. An entry whose host resolves to a loopback, private or tailnet address is refused with nothing sent, on a hop as on the first request; and the connection goes to the address that was vetted, shown by a test resolver that would answer differently the second time and is asked once. The service's size cap is asserted at or below `mcp::MAX_SAVED_FILE`, and an invoice over it is that vendor's row in a result that is not an error. The total the service puts in one result is asserted at or below the same constant: with files that together pass it, the result is not an error, the ones that fit are saved, and the next call brings the rest. A fetched file whose save failed on mecha's side is handed over again by the next call, and one that was acknowledged is not. An entry added or changed after its approval is not attached to, and `approve` without `sudo` is refused; run seconds after another `sudo` on the same terminal, it still asks for the password. The internal-address list is one crate's, taken by `http_fetch`, the mail renderer and the vault, and what the first two refused before they still refuse. The list is the widest of them, so `http_fetch` newly refuses a multicast address and one under `64:ff9b::/96`, each measured, since those are the cases a wrong merge would lose. A confined child's connection to the socket fails, measured on each backend the feature allows, and with `landlock` configured the feature refuses to start; with no sandbox configured it starts, and setup says in words that every tool can use what an entry lists. Under V13's layout the vault's files cannot be read as the owner; in the same-user fallback they cannot be read by a confined tool, which is all that row buys. |
 | 2 | The browser service, recipes, vault fill, live view, for the password vendors. The vault's own pages: the add form (V9), passkey enrolment and approval (V8), the live view; and the link to them on the web app's settings page, which is the way in V9 asked for. | From an empty profile, sign-in and fetch succeed unattended on three separate days. With two vendors in one month, one fetched and one broken, the answer is not an error, the one file is saved and both rows come back. A canary password appears in no transcript, log, screenshot, or recall index, the last checked by a query for it against each store recall reads, named in the gate. A request to a host off the recipe's list is refused, by name, by number and by loopback address; a page that opens a data channel to an unlisted address gets nothing out; and a listed host whose name resolves to a loopback, private or tailnet address is refused too. A scripted `POST` the recipe does not name is refused, and the result names it, sent in turn from the page, from a cross-origin frame and from a worker. A recipe whose files were edited after approval is refused by name. An upload, a download that is not a PDF, and a download over the size cap are each refused under a recipe that would have allowed them. An install with no signature, with a signature over another hash, or with one from a key that was not enrolled, is refused. An entry added or changed after its recipe's approval is neither filled nor attached to, and the refusal says an approval is needed. The vault's pages answer on their own port only: setup with the web app's origin is refused. A signature made from the web app's origin is refused. The live view: opening it with no signature, or one from a key not enrolled, is refused; while the owner drives, a request to a host off the recipe's list is still refused; it closes when the signed-in mark appears, and, driven as its own case, when the time runs out with no sign-in. Both surfaces are driven: a chat turn gets the waiting row with the link and a later call collects, and a delegated run ends with a question whose answer resumes it. A sign-in that lands in an account other than the entry's ends signed out with a refusal. A failure's screenshot opens only on the vault's page with a signature; under V13's layout it is in no file a process of the owner's can read, and in the same-user fallback in none a confined tool can. No response from the vault's web surface sets a cookie, checked over every route it serves and not one case. The settings page's link opens the vault's own origin, and with the feature off the page shows no link. A canary typed into the add form appears in nothing `mecha serve` wrote, and no request for it reached `mecha serve`. |
 | 3 | The emailed link and code rung. | The same three-day gate for a vendor with no password. The link appears in no transcript. A message from another sender, one that fails DMARC, one with a link off the stated path, one with a link under that path on another host, one older than the request, one that arrives after the window has closed, or one that arrives while the harness has no request outstanding, is not used. Nor is one addressed to an alias of the entry's address, nor one that names an account other than the entry's, nor any of two that arrive in one window. A code that does not match the recipe's pattern is not used. A link or code already spent on one sign-in is refused for a second. That is each of §6's seven bounds. The gate names the mail provider it was measured on. |
 | 4 | Recipe repair drafted by a quarantined pass over an outline of the page (roles and names, no text), installed by the owner. The reconciliation skill calls `invoice_fetch` before it asks the owner for anything. | One full monthly cycle: the count of receipts the owner had to fetch by hand, against step 0's. |
@@ -1093,16 +1114,15 @@ Stated so nobody mistakes it for closed.
 
 ## 11. Open
 
-O1 and O3 were ruled on 2026-12-12 and are V5 and V6; O5 and O6 are V8 and
-V10; O8, rewritten after V11, is V12. O2, O4 and O7 were ruled on
-2026-12-13 and are V13, V14 and V15; O9, in two halves the same day, is V16
-and V17. O10 and O11 come from step 0's run on 2026-12-13 and were put to
-the owner that day.
-
-| # | For the owner |
-|---|---|
-| O10 | **How a list that arrives as mail gets marked.** §7's mark is on a file, and the owner's list is a mail body (§7). (a) The owner saves the mail into the chat folder and marks the file. That needs a reader for an HTML table and a way to save a mail's body as it is: `mail_message_pdf` saves a rendering, and whether `pdftotext` gives a table back row by row from one is not measured. (b) The owner marks the mail itself, behind the same guard, and mecha's own code fetches that one message, pins its body by hash and reads it, with no model on the way. (c) mecha takes the mail by its sender, with no mark. A forged mail then buys what a forged mark buys (§7), a sign-in to a vendor already approved, but with nobody at the page, so a stranger's mail could cause sign-ins when it chose. This file recommends (b). |
-| O11 | **Charges the list does not show yet.** The list trails the card by up to a week, and in the cycle step 0 read, the owner sent receipts for charges newer than it. "No statement, no fetch" (§8, §10) leaves those to the owner. (a) Leave it so: the next list picks them up. (b) Mail first: a receipt already in the mailbox is gathered with the mail tools mecha has, with no sign-in and nothing from the vault; most of the newer charges in that cycle had one. (c) A sign-in ahead of the list, which V11 rules out as it is written. This file recommends (b), which asks nothing of this design. |
+Nothing is open. O1 and O3 were ruled on 2026-12-12 and are V5 and V6; O5
+and O6 are V8 and V10; O8, rewritten after V11, is V12. O2, O4 and O7 were
+ruled on 2026-12-13 and are V13, V14 and V15; O9, in two halves the same
+day, is V16 and V17. O10 and O11 came from step 0's run on 2026-12-13 and
+were ruled that day as V19 and V20, each for the option this file
+recommended, (b). The options that were not taken, for the record: for
+O10, saving the mail into the chat folder and marking the file, or taking
+the mail by its sender with no mark; for O11, leaving a newer charge to
+the next list, or a sign-in ahead of the list, which V11 rules out.
 
 ## Sources
 

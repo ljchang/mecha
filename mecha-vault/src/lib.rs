@@ -27,6 +27,7 @@
 
 pub mod attach;
 pub mod client;
+pub mod definition;
 mod entry;
 pub mod proto;
 mod seal;

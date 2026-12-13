@@ -1,6 +1,7 @@
 //! The other end of the socket, for the owner's command and, later, the
 //! relay. It blocks, holds one connection and keeps nothing.
 
+use crate::definition::Definitions;
 use crate::entry::{Digest, Entry, Handle, NewEntry};
 use crate::proto::{RefusalKind, Request, Response, MAX_ANSWER};
 use crate::seal::Secret;
@@ -99,10 +100,18 @@ impl Client {
 
     /// Approves the entry whose binding is `shown`: the one the owner was
     /// shown, or none.
-    pub fn approve(&mut self, handle: &Handle, shown: &Digest) -> Result<Entry, Refused> {
+    /// Approves the entry that was shown, for the definition that was
+    /// shown with it, if its vendor has one.
+    pub fn approve(
+        &mut self,
+        handle: &Handle,
+        shown: &Digest,
+        definition: Option<&Digest>,
+    ) -> Result<Entry, Refused> {
         let request = Request::Approve {
             handle: handle.clone(),
             shown: *shown,
+            definition: definition.copied(),
         };
         match self.ask(&request, None)? {
             Response::Approved { entry } => Ok(entry),
@@ -144,6 +153,13 @@ impl Client {
         };
         match self.ask(&request, None)? {
             Response::Opens => Ok(()),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    pub fn definitions(&mut self) -> Result<Definitions, Refused> {
+        match self.ask(&Request::Definitions, None)? {
+            Response::Definitions { definitions } => Ok(definitions),
             other => Err(unexpected(other)),
         }
     }

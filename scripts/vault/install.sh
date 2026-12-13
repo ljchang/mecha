@@ -16,6 +16,9 @@
 #                                             the secrets
 #   /etc/mecha-vault/vault.key.cred           the vault's key, encrypted to
 #                                             this machine (systemd-creds)
+#   /etc/mecha-vault-vendors/                 the vendors' definitions: what is
+#                                             fetched with a token, as files
+#                                             only root can write
 #   /etc/systemd/system/mecha-vault.socket    the socket, made by systemd for
 #                                             the owner's group
 #   /etc/systemd/system/mecha-vault.service   the service, as its own user
@@ -26,6 +29,11 @@
 # To see the three files it would write, as any user and changing nothing:
 #
 #   scripts/vault/install.sh --render DIR --owner NAME
+#
+# To put a vendor's definition in place, once the vault is installed. The
+# file is named for its vendor, as acme-cloud.json:
+#
+#   sudo scripts/vault/install.sh --vendor FILE
 #
 # This script asks for nothing secret and reads none. The key is made here
 # from the system's random bytes and goes straight into systemd-creds.
@@ -38,6 +46,10 @@ BIN=/usr/local/bin/mecha-vault
 SOCKET=/run/mecha-vault/vault.sock
 CRED_DIR=/etc/mecha-vault
 CRED=$CRED_DIR/vault.key.cred
+# Apart from the key's directory, which is closed to everyone but root:
+# the service reads this one as its own user. Compiled into the binary
+# too, and compared below.
+VENDORS=/etc/mecha-vault-vendors
 UNITS=/etc/systemd/system
 SUDOERS=/etc/sudoers.d/mecha-vault
 
@@ -115,15 +127,39 @@ fi
 binary=
 owner=${SUDO_USER:-}
 render=
+vendor=
 while [ $# -gt 0 ]; do
   case "$1" in
     --binary) binary=${2:?--binary needs a path}; shift 2 ;;
     --owner)  owner=${2:?--owner needs a user name}; shift 2 ;;
     --render) render=${2:?--render needs a directory}; shift 2 ;;
-    -h|--help) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --vendor) vendor=${2:?--vendor needs a file}; shift 2 ;;
+    -h|--help) sed -n '2,39p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
 done
+
+# ---- one vendor's definition, and nothing else -----------------------------
+
+if [ -n "$vendor" ]; then
+  [ "$(id -u)" = 0 ] || die "this needs root: sudo $0 --vendor $vendor"
+  [ -x "$BIN" ] || die "the vault is not installed; run with --binary first"
+  [ -d "$VENDORS" ] || die "there is no $VENDORS; run with --binary first"
+  [ -f "$vendor" ] || die "there is no file $vendor"
+  # The installed vault says whether it would read this file, so a file
+  # it would refuse is never put where it looks.
+  "$BIN" vendors --check "$vendor" || die "nothing was changed"
+  why=$(not_roots_alone_to_the_top "$VENDORS")
+  [ -z "$why" ] || die "$why; a definition there would not be root's alone"
+  name=$(basename "$vendor")
+  # Written beside and moved in. The vault skips a name that starts with
+  # a dot, so it never reads half a file.
+  install -o root -g root -m 0644 "$vendor" "$VENDORS/.$name.new"
+  mv -f "$VENDORS/.$name.new" "$VENDORS/$name"
+  echo "placed $VENDORS/$name"
+  echo "an entry for this vendor is approved against this file: one approved before now needs approving again"
+  exit 0
+fi
 
 [ -n "$owner" ] || die "whose vault? run with sudo from the owner's account, or give --owner NAME"
 owner_uid=$(id -u "$owner" 2>/dev/null) || die "there is no user $owner"
@@ -247,16 +283,20 @@ done
 # path the unit listens at has to be the one it was built with.
 "$binary" --help 2>/dev/null | grep -qF -- "$SOCKET" \
   || die "$binary does not look for its socket at $SOCKET; it is not the vault this script installs"
+"$binary" serve --help 2>/dev/null | grep -qF -- "$VENDORS" \
+  || die "$binary does not read definitions from $VENDORS; it is not the vault this script installs"
 
 # Where the binary goes must be root's alone, or replacing the binary is
 # how a process of the owner's reads every secret. The same holds for
 # where the unit goes, which names the binary to start, and for where
 # the key is, which could be swapped for one somebody else also holds.
-# The key's directory is checked when it is there, which is every run
-# after the first; the first makes it.
-for guarded in "$(dirname "$BIN")" "$UNITS" "$CRED_DIR"; do
-  if [ ! -e "$guarded" ] && [ "$guarded" = "$CRED_DIR" ]; then
-    guarded=$(dirname "$CRED_DIR")
+# And for where the definitions are, which say what an approved token
+# is used for. The key's directory and the definitions' are checked when
+# they are there, which is every run after the first; the first makes
+# them.
+for guarded in "$(dirname "$BIN")" "$UNITS" "$CRED_DIR" "$VENDORS"; do
+  if [ ! -e "$guarded" ] && { [ "$guarded" = "$CRED_DIR" ] || [ "$guarded" = "$VENDORS" ]; }; then
+    guarded=$(dirname "$guarded")
   fi
   why=$(not_roots_alone_to_the_top "$guarded")
   [ -z "$why" ] || die "$why; what the vault runs from would not be root's alone"
@@ -295,6 +335,10 @@ fi
 install -o root -g root -m 0755 "$binary" "$BIN.new"
 mv -f "$BIN.new" "$BIN"
 echo "installed $BIN"
+
+# Root's to write and anyone's to read: the service reads it as its own
+# user, and what it says is no secret from the owner.
+install -d -o root -g root -m 0755 "$VENDORS"
 
 # Who may reach a socket is set when it is bound. A socket unit that
 # changed (another owner, another group) has to be bound again, or the

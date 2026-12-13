@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **What the vault fetches for a vendor is a file root places**
+  (`mecha-vault vendors`). A vendor's definition says its host, the two
+  requests that fetch an invoice, where an invoice's id, month and amount
+  are in the answer, and the names its charges appear under on a card
+  statement. It is data, never code in this repository, and the vault
+  reads it only from `/etc/mecha-vault-vendors`, which the installer
+  makes and `sudo scripts/vault/install.sh --vendor FILE` writes to. A
+  vendor with a definition is added by its name alone (`mecha-vault add
+  <vendor>/api_token`), `sudo mecha-vault approve` shows the definition
+  beside the entry, and the approval is for that definition: one edited
+  afterwards has to be approved again. `mecha-vault vendors --check FILE`
+  says whether a file is one the vault would read. Nothing fetches with
+  a definition yet.
 - **The vault can be installed** (`scripts/vault/install.sh`, Linux with
   systemd). Run with `sudo`, it makes a system user, puts the binary in
   `/usr/local/bin` as root's, makes the vault's key encrypted to the
