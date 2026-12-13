@@ -1354,6 +1354,11 @@ mod tests {
         assert!(!cmd(&["mecha", "model", "list"]).runs_a_model());
         assert!(cmd(&["mecha", "run", "hello"]).runs_a_model());
         assert!(cmd(&["mecha", "mail", "classify"]).runs_a_model());
+        // Reading the judges' table asks nothing; asking takes the hold a
+        // picture at a time, never for the whole run.
+        let judged = cmd(&["mecha", "imagelearn", "calibrate"]);
+        assert!(judged.runs_a_model() && !judged.is_one_run());
+        assert!(!cmd(&["mecha", "imagelearn", "calibrate", "--report"]).runs_a_model());
         // The collector's summary pass asks a model, and holds for itself.
         assert!(cmd(&["mecha", "github", "collect"]).runs_a_model());
         assert!(!cmd(&["mecha", "github", "collect"]).is_one_run());

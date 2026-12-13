@@ -377,6 +377,10 @@ pub(crate) async fn arcface_weights() -> Result<std::path::PathBuf> {
 /// two apart by it (`mecha imagelearn calibrate`).
 pub(super) const UNREACHED: &str = "the judge could not be reached";
 
+/// How an empty answer is said: an HTTP 200 with nothing in it, which is the
+/// model server's trouble and not the picture's.
+pub(super) const EMPTY: &str = "the judge's answer was empty";
+
 /// One question, answered or not: the answer's text, or why there is none.
 async fn ask(
     provider: &dyn mecha_core::provider::Provider,
@@ -391,9 +395,9 @@ async fn ask(
     }
     let text = response.message.text();
     if text.trim().is_empty() {
-        return Err(
-            "the judge's answer was empty (its thinking may have taken the allowance)".into(),
-        );
+        return Err(format!(
+            "{EMPTY} (its thinking may have taken the allowance)"
+        ));
     }
     Ok(text)
 }

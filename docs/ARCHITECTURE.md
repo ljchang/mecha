@@ -1617,12 +1617,15 @@ than its scene has people, since the one face found may be somebody else's.
 `Bar::reads` gives `Unmeasured` to a judge with too few pictures on a side,
 which gates nothing, unless a rate it does have the pictures for is already
 outside the bar (`Misses`); the bar's numbers are a proposal (IL16), and
-nothing in mecha gates on a judge's row yet. A run keeps nothing for a
-picture any of whose questions did not reach the judge
-(`replay_judge::UNREACHED`) and stops after three of those in a row, so a
-model server that went down cannot fill the file with readings that say
-nothing; what the judge did answer is kept even where it could not be
-read, and `--again` is the way to ask afresh. The count SAM makes of a new
+nothing in mecha gates on a judge's row yet. A run keeps only what the
+judge said of a picture. Where a question did not reach it, or every
+question came back empty (the command's `heard`, off the two prefixes
+`commands::replay_judge` says those failures with), nothing is kept, the
+picture is asked about again next time, and three such pictures in a row
+stop the run: a model server that is down, or whose thinking eats every
+reply, cannot fill the file with readings that say nothing. A refusal and
+an answer nobody could read are the picture's own outcome and are kept, and
+`--again` is the way to ask afresh. The count SAM makes of a new
 picture (`PeopleCheck`) is not one of these judges: it runs only inside a
 picture job that has just drawn (`SEGMENTATION-DESIGN.md` §3), so a
 picture drawn before it could be counted is not counted here.

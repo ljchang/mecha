@@ -710,8 +710,9 @@ pressed Redraw on it and did not say "nothing wrong, another". **caught** is
 the share it flagged of the pictures you faulted for the fault it looks for;
 **false alarms** is the share it flagged of the pictures you liked. A judge
 with too few rated pictures on a side reads `unmeasured`, unless a rate it
-does have enough pictures for already rules it out (`misses`). Use `--again`
-after installing the face detector, or when a run was cut short. The run waits while a call is live or another run holds the
+does have enough pictures for already rules it out (`misses`). A run that
+was cut short picks up where it stopped. Use `--again` after installing the
+face detector, or to ask a different model. The run waits while a call is live or another run holds the
 model, and never loads a model the router does not hold; name another with
 `-p`. Your pictures are the ones you chose to rate, so the rates describe
 those, not every picture drawn.

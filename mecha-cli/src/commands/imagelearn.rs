@@ -155,8 +155,9 @@ fn scene_of(
     slot.lookup_said(bytes)
 }
 
-/// How many pictures in a row may fail to reach the judge before the run
-/// stops: the model server is down, and going on would only walk the list.
+/// How many pictures in a row may get nothing from the judge before the
+/// run stops: the model server is down or answering with nothing, and going
+/// on would only walk the list.
 const SILENT_IN_A_ROW: usize = 3;
 
 async fn judge(
@@ -237,23 +238,25 @@ async fn judge(
         for why in &j.errors {
             eprintln!("  picture {at}: {why}");
         }
-        // A question that never reached the judge is the model server's
-        // trouble, not the picture's: nothing is kept, so the picture is
-        // asked about again, and a run of them stops the run. Anything the
-        // judge did answer, readably or not, is the picture's reading.
-        if j.errors
-            .iter()
-            .any(|why| why.starts_with(replay_judge::UNREACHED))
-        {
+        // What is kept is what the judge said of the picture. A question
+        // that never reached it, or a picture it gave back nothing for, is
+        // the model server's trouble: nothing is kept, the picture is asked
+        // about again next time, and a run of them stops the run.
+        let trouble = match heard(&j) {
+            Heard::Said => None,
+            Heard::Unreached => Some("the judge was not reached"),
+            Heard::Nothing => Some("the judge answered nothing"),
+        };
+        if let Some(trouble) = trouble {
             silent += 1;
             if silent >= SILENT_IN_A_ROW {
                 bail!(
-                    "{model} could not be reached for {SILENT_IN_A_ROW} pictures in a row, so \
-                     the run stopped; {kept} reading(s) were kept, and the rest are asked \
-                     again next time"
+                    "{model} gave no answer for {SILENT_IN_A_ROW} pictures in a row, so the \
+                     run stopped: the model server is down, or its replies come back empty. \
+                     {kept} reading(s) were kept, and the rest are asked again next time"
                 );
             }
-            eprintln!("  picture {at}: the judge was not reached, so nothing was kept");
+            eprintln!("  picture {at}: {trouble}, so nothing was kept");
             continue;
         }
         silent = 0;
@@ -274,4 +277,68 @@ async fn judge(
         );
     }
     Ok(())
+}
+
+/// What came back for one picture.
+#[derive(Debug, PartialEq)]
+enum Heard {
+    /// The judge said something of it, readable or not: a count, a yes or
+    /// no, a refusal. With no question to ask, the face reader's count is
+    /// what was said.
+    Said,
+    /// A question did not reach the judge.
+    Unreached,
+    /// Every question came back with no answer in it.
+    Nothing,
+}
+
+fn heard(j: &Judgement) -> Heard {
+    let said = |prefix: &str| j.errors.iter().any(|why| why.starts_with(prefix));
+    if said(replay_judge::UNREACHED) {
+        return Heard::Unreached;
+    }
+    let answered = j.people_asked.is_some() || j.clauses.iter().any(|c| c.picture.is_some());
+    if !answered && said(replay_judge::EMPTY) {
+        return Heard::Nothing;
+    }
+    Heard::Said
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The server's trouble is never kept as the picture's reading, and the
+    /// picture's own outcome always is: a refusal and an answer nobody
+    /// could read are what the judge said.
+    #[test]
+    fn only_what_the_judge_said_is_a_reading() {
+        let with = |people: Option<u32>, errors: &[&str]| Judgement {
+            people_asked: people,
+            errors: errors.iter().map(|e| e.to_string()).collect(),
+            ..Judgement::default()
+        };
+        let unreached = format!("{} (connection refused)", replay_judge::UNREACHED);
+        let empty = format!("{} (its thinking)", replay_judge::EMPTY);
+
+        assert_eq!(heard(&with(Some(1), &[])), Heard::Said);
+        // One question lost on the way spoils the reading, whatever else
+        // was answered: the picture is asked about again.
+        assert_eq!(heard(&with(Some(1), &[&unreached])), Heard::Unreached);
+        assert_eq!(heard(&with(None, &[&empty, &unreached])), Heard::Unreached);
+        // Nothing but empty replies is a server answering with nothing.
+        assert_eq!(heard(&with(None, &[&empty, &empty])), Heard::Nothing);
+        // One empty reply beside an answer is a reading, with a gap in it.
+        assert_eq!(heard(&with(Some(2), &[&empty])), Heard::Said);
+        // The picture's own outcomes.
+        assert_eq!(heard(&with(None, &["the judge refused"])), Heard::Said);
+        assert_eq!(
+            heard(&with(None, &["an answer could not be read"])),
+            Heard::Said
+        );
+        assert_eq!(
+            heard(&with(None, &["the picture has no scene record"])),
+            Heard::Said
+        );
+    }
 }

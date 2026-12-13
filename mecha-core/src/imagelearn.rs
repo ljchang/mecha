@@ -776,7 +776,9 @@ impl Store {
             // some budget, and goes when the chat is forgotten.
             if event.kind == Kind::Clear {
                 if let Err(e) = self.release(&event.sha) {
-                    tracing::warn!("a taken-back picture's pin was not released: {e:#}");
+                    tracing::warn!(
+                        "a taken-back picture's pin or its judges' reading was not released: {e:#}"
+                    );
                 }
             }
             Ok(())
