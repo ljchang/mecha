@@ -128,13 +128,27 @@ not_roots_alone_to_the_top() {
     dir=$(dirname "$dir")
   done
 }
-# Puts the relay in place. It is asked what it is first, as the vault's
-# binary is: the socket it forwards to has to be the one the unit binds.
+# Why a file is not the relay this script installs, or nothing when it
+# is. It is asked, not trusted from its name, and asked two things. The
+# socket it forwards to has to be the one the unit binds. And it has to
+# answer as the relay does: the vault's own binary names the same socket
+# in its help, so the help alone cannot tell the two apart, and what
+# only the relay does is offer its one tool to whatever starts it.
+not_the_relay() {
+  local relay=$1
+  "$relay" --help 2>/dev/null | grep -qF -- "$SOCKET" \
+    || { echo "$relay does not look for the vault at $SOCKET"; return; }
+  printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' \
+    | "$relay" 2>/dev/null | grep -qF -- '"invoice_fetch"' \
+    || echo "$relay does not offer invoice_fetch when it is started"
+}
+
+# Puts the relay in place.
 place_relay() {
   local relay=$1 why
   [ -f "$relay" ] || die "there is no file $relay; build it first: cargo build --release -p mecha-vault"
-  "$relay" --help 2>/dev/null | grep -qF -- "$SOCKET" \
-    || die "$relay does not look for the vault at $SOCKET; it is not the relay this script installs"
+  why=$(not_the_relay "$relay")
+  [ -z "$why" ] || die "$why; it is not the relay this script installs"
   why=$(not_roots_alone_to_the_top "$(dirname "$RELAY_BIN")")
   [ -z "$why" ] || die "$why; the relay there would not be root's alone"
   install -o root -g root -m 0755 "$relay" "$RELAY_BIN.new"
@@ -165,6 +179,12 @@ while [ $# -gt 0 ]; do
     *) die "unknown argument: $1" ;;
   esac
 done
+
+# --render writes three files for reading and places nothing, so a relay
+# named beside it would be left out with nothing said.
+if [ -n "$render" ] && [ -n "$relay" ]; then
+  die "--render places nothing, so --relay beside it would be dropped; give them apart"
+fi
 
 # ---- one vendor's definition, and nothing else -----------------------------
 
@@ -197,7 +217,7 @@ fi
 
 # ---- the relay alone, beside a vault already installed ---------------------
 
-if [ -n "$relay" ] && [ -z "$binary" ] && [ -z "$render" ]; then
+if [ -n "$relay" ] && [ -z "$binary" ]; then
   [ "$(id -u)" = 0 ] || die "this needs root: sudo $0 --relay $relay"
   [ -x "$BIN" ] || die "the vault is not installed; run with --binary first"
   place_relay "$relay"

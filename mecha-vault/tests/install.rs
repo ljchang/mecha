@@ -478,8 +478,15 @@ fn the_relay_is_placed_by_root_under_the_name_mecha_starts() {
         help.contains(socket),
         "the relay does not say {socket}:\n{help}"
     );
-    // The vault's own binary is not taken for it.
-    assert!(script.contains(r#""$relay" --help 2>/dev/null | grep -qF -- "$SOCKET""#));
+    // The vault's own binary names the same socket in its help, and is
+    // not taken for the relay: only the relay offers the tool.
+    assert!(stdout(VAULT, &["--help"]).contains(socket));
+    assert_eq!(function("not_the_relay", &[RELAY]), "");
+    let why = function("not_the_relay", &[VAULT]);
+    assert!(why.contains("does not offer invoice_fetch"), "{why}");
+    let why = function("not_the_relay", &["/bin/true"]);
+    assert!(why.contains("does not look for the vault"), "{why}");
+    assert!(script.contains(r#"why=$(not_the_relay "$relay")"#));
     assert!(script.contains(r#"not_roots_alone_to_the_top "$(dirname "$RELAY_BIN")""#));
 
     let out = Command::new("bash")
@@ -493,4 +500,18 @@ fn the_relay_is_placed_by_root_under_the_name_mecha_starts() {
         assert!(!out.status.success());
         assert!(said(&out).contains("this needs root"), "{}", said(&out));
     }
+
+    // Beside --render, which places nothing, a relay is refused and
+    // never dropped with nothing said.
+    let tmp = tempfile::tempdir().unwrap();
+    let out = Command::new("bash")
+        .arg(INSTALL)
+        .args(["--render"])
+        .arg(tmp.path())
+        .args(["--owner", &owner(), "--relay", RELAY])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(said(&out).contains("give them apart"), "{}", said(&out));
+    assert!(!tmp.path().join("mecha-vault.service").exists());
 }
