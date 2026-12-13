@@ -48,7 +48,7 @@ And three more, to questions the review and the research raised:
 | V11 | **mecha signs in only when an invoice is needed.** Said on 2026-12-12 in answer to O8: "Well I would prefer to only logon to fetch invoice when needed." Read as: no sign-in to a vendor that has nothing to fetch, which rules out O8's option (c) as first written (every approved vendor, each call). It did not by itself pick among what was left; O8 was rewritten around it and is V12. |
 | V12 | **The owner's card statement chooses which vendors are signed in to.** Asked as O8, with three options spelled out; the owner's answer was "C is fine for now". Read as: §7's tool takes a month and no vendor, and the need comes from a statement the owner marked. "For now" is read as: revisit when a one-off fetch with no statement is wanted (§10). |
 
-Taken on 2026-12-13, to the three questions §11 then held:
+Taken on 2026-12-13, to the three questions §11 then held and to half of one it gained that day:
 
 | # | Ruling |
 |---|---|
