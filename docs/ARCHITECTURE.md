@@ -4336,8 +4336,51 @@ and never across the request. **The socket has no request for attach
 yet**: the design's forwarding door (`docs/VAULT-DESIGN.md` §3) is this
 function behind a socket request with a streamed answer, added with its
 first client. Until then nothing outside the service can ask for a token
-to be put on a request. No refusal holds a value, a server's own words,
-or the path of the request that failed.
+to be put on a request. No refusal holds a value or a server's own
+prose, and a failed connection names the host and not the path. A
+refusal after a redirect does name where the server sent the request:
+the path on the entry's own host, or the other host, each as `Url`
+normalised it.
+
+**Installed by root, run as a user of its own** (`scripts/vault/install.sh`,
+V13). The binary is root's in `/usr/local/bin`, since one the owner's
+processes could replace is how they would read every secret; the script
+refuses a directory anyone else can write. The entries are in
+`/var/lib/mecha-vault`, the vault user's alone. The key is made once
+from the system's random bytes, piped into `systemd-creds encrypt` and
+never written in the clear; the unit opens it with
+`LoadCredentialEncrypted=`. A second run keeps the key, because a new
+one would leave every stored value sealed under a key that is gone.
+
+**The socket is systemd's, handed to the service** (`inherited`). The
+socket unit makes it as the vault's user and the owner's group, mode
+`0660`, so the service is in no group of the owner's and the owner
+joins none (a new group would not reach sessions already running, and
+the feature would differ between them with nothing to say why). The
+service takes descriptor 3 only when `LISTEN_PID` names it, refuses a
+socket that is not at the vault's one path, and does not remove a
+socket it did not make. The service unit has no `RuntimeDirectory=`:
+that directory would go, socket and all, each time the service stopped.
+
+**`sudo` must ask every time, and the installer measures it.** Approval
+is `sudo mecha-vault approve`, and `sudo` remembers a password for some
+minutes on a terminal; inside that window a tool call from the same
+session would pass with none. The installer writes
+`Defaults!/usr/local/bin/mecha-vault timestamp_timeout=0`, checks the
+rule with `visudo` before changing anything, and then asks the machine:
+reached through `sudo`, the owner's password is fresh, so a plain
+command should pass without one and the vault's should not. If the
+vault's passes too, it says approval proves nothing here and exits
+non-zero. **The answer is read off what `sudo` said, not off its exit
+alone**: a `sudo` that will not run the command at all exits the same
+way as one that wants a password, and the first build called both "it
+asked". Anything but "a password is required" is not a measurement, and
+then, or where the control fails, it prints the two commands to run by
+hand. A socket unit that changed is bound again, service and all, since
+who may reach a socket is set when it is bound; and the directory the
+binary goes in is checked up to the root, for its mode and for any
+access list. The files it writes can be seen by any user with `--render`, and
+`tests/install.rs` starts the real binary from the unit's own words.
 
 **Not on crates.io yet** (`publish = false`): a published version is
 forever, and this is a store with nothing in front of it.

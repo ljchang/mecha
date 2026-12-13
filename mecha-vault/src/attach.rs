@@ -107,7 +107,11 @@ pub struct Answer {
 }
 
 /// Why nothing was sent, or why what came back was not used. None of
-/// these holds a value, and none holds a server's own words.
+/// these holds a value or a server's own prose. Two hold something a
+/// server chose: `NotListed` after a redirect on the entry's own host
+/// names the path the server sent the request to, and the hop refusals
+/// name the host. Both have been through `Url`, so they are a
+/// percent-encoded path and a host name and nothing else.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refused {
     /// The entry is not a token. A password is filled, and signing is not
@@ -215,6 +219,9 @@ async fn hop(
     request.send().await.map_err(failed)
 }
 
+/// The redirects that are followed. Narrower than "any 3xx" on purpose: a
+/// `300` or a `305` with a `Location` comes back as an answer and is not
+/// followed.
 fn redirects(status: u16) -> bool {
     matches!(status, 301 | 302 | 303 | 307 | 308)
 }

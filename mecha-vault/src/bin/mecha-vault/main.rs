@@ -346,13 +346,20 @@ fn serve_at(
             std::env::var_os("CREDENTIALS_DIRECTORY").map(|d| PathBuf::from(d).join("vault.key"))
         })
         .ok_or("no key for the vault: give --key-file, or run under the unit")?;
+    // Under its unit the socket is systemd's: made by root with the
+    // owner's group and handed over, so the service needs no group of
+    // the owner's and the owner needs no new one. Taken before anything
+    // else is opened, so descriptor 3 can be nothing this process made.
+    let handed = inherited(socket)?;
     let key = Key::read(&key_file).map_err(|e| e.to_string())?;
     let store = Store::open(&dir, key).map_err(|e| e.to_string())?;
     let service = Arc::new(Service::new(store, owner)?);
 
     // A socket file left by a service that died is cleared. One that
-    // answers is another vault, and two must not share a directory.
-    if socket.exists() {
+    // answers is another vault, and two must not share a directory. A
+    // socket that was handed over is neither: it answers because it is
+    // this one.
+    if handed.is_none() && socket.exists() {
         if std::os::unix::net::UnixStream::connect(socket).is_ok() {
             return Err(format!(
                 "a vault is already answering at {}",
@@ -369,21 +376,12 @@ fn serve_at(
         .build()
         .map_err(|e| e.to_string())?;
     runtime.block_on(async {
-        // The owner and the group, and nobody else. Who is answered is
-        // decided by the kernel's word on the caller, not by this; this
-        // keeps other users from reaching the parser at all. The mask is
-        // set around the bind, so the socket is never there with a wider
-        // mode, whatever mask the unit gave; the mode is then set by
-        // name as well.
-        // SAFETY: `umask` only swaps this process's mask and cannot fail.
-        // Nothing else in the process is making files yet.
-        let mask = unsafe { libc::umask(0o117) };
-        let bound = tokio::net::UnixListener::bind(socket);
-        // SAFETY: as above.
-        unsafe { libc::umask(mask) };
-        let listener = bound.map_err(|e| format!("cannot listen at {}: {e}", socket.display()))?;
-        std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o660))
-            .map_err(|e| format!("cannot set the mode of {}: {e}", socket.display()))?;
+        let ours = handed.is_none();
+        let listener = match handed {
+            Some(handed) => tokio::net::UnixListener::from_std(handed)
+                .map_err(|e| format!("cannot use the socket the unit handed over: {e}"))?,
+            None => bind(socket)?,
+        };
         eprintln!(
             "mecha-vault: answering at {} for user {owner}",
             socket.display()
@@ -402,9 +400,81 @@ fn serve_at(
             }
         };
         let served = serve(listener, service, stop).await;
-        let _ = std::fs::remove_file(socket);
+        // A socket the unit made is the unit's to remove. Taking it away
+        // would leave systemd listening at a name nothing can find.
+        if ours {
+            let _ = std::fs::remove_file(socket);
+        }
         served.map_err(|e| e.to_string())
     })
+}
+
+/// Makes the socket, for a machine with no unit to make it.
+fn bind(socket: &Path) -> Result<tokio::net::UnixListener, String> {
+    // The owner and the group, and nobody else. Who is answered is
+    // decided by the kernel's word on the caller, not by this; this
+    // keeps other users from reaching the parser at all. The mask is
+    // set around the bind, so the socket is never there with a wider
+    // mode, whatever mask the caller gave; the mode is then set by name
+    // as well.
+    // SAFETY: `umask` only swaps this process's mask and cannot fail.
+    // Nothing else in the process is making files yet.
+    let mask = unsafe { libc::umask(0o117) };
+    let bound = tokio::net::UnixListener::bind(socket);
+    // SAFETY: as above.
+    unsafe { libc::umask(mask) };
+    let listener = bound.map_err(|e| format!("cannot listen at {}: {e}", socket.display()))?;
+    std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o660))
+        .map_err(|e| format!("cannot set the mode of {}: {e}", socket.display()))?;
+    Ok(listener)
+}
+
+/// The socket systemd made and handed to this process, if it did
+/// (`sd_listen_fds`: `LISTEN_PID` names this process, `LISTEN_FDS` counts
+/// what was handed over, and the first is descriptor 3).
+///
+/// **It must be the socket at the vault's one path.** Every client looks
+/// there and nowhere else, so a unit that listens somewhere else would
+/// start a vault nothing reaches, and that is refused at the start.
+fn inherited(socket: &Path) -> Result<Option<std::os::unix::net::UnixListener>, String> {
+    use std::os::fd::FromRawFd;
+    let Some(count) = std::env::var_os("LISTEN_FDS") else {
+        return Ok(None);
+    };
+    // Set for one process. A child that inherited the variables is not
+    // who they were set for, and descriptor 3 is not its socket.
+    let pid = std::env::var("LISTEN_PID").ok();
+    if pid.and_then(|p| p.parse::<u32>().ok()) != Some(std::process::id()) {
+        return Ok(None);
+    }
+    if count != "1" {
+        return Err(format!(
+            "the unit hands over {} sockets, and the vault listens at one",
+            count.to_string_lossy()
+        ));
+    }
+    // SAFETY: the two variables together are systemd's word that
+    // descriptor 3 is open and is this process's to own, and this runs
+    // before the process opens anything of its own. Were it something
+    // else all the same, the check below is what refuses it: only a
+    // socket at the vault's path gets past.
+    let listener = unsafe { std::os::unix::net::UnixListener::from_raw_fd(3) };
+    let at = listener
+        .local_addr()
+        .map_err(|e| format!("what the unit handed over is not a socket: {e}"))?;
+    if at.as_pathname() != Some(socket) {
+        return Err(format!(
+            "the unit's socket is at {}, and the vault's is at {}",
+            at.as_pathname()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "no path".into()),
+            socket.display()
+        ));
+    }
+    listener
+        .set_nonblocking(true)
+        .map_err(|e| format!("cannot use the socket the unit handed over: {e}"))?;
+    Ok(Some(listener))
 }
 
 #[cfg(test)]
@@ -611,11 +681,17 @@ mod tests {
     fn an_account_name_cannot_write_lines_of_its_own() {
         let text = describe(&listed(
             r#"{"id":"07070707070707070707070707070707","handle":"acme-cloud/password",
-                "username":"lab   standing  approved","origins":["https://login.example.com"],
+                "username":"lab\n  standing  approved\u2028  standing  approved",
+                "origins":["https://login.example.com"],
                 "uses":[],"hops":[],"added":0}"#,
             Standing::Changed,
         ));
+        // The name holds a line break and a line separator, and is still
+        // one line of what the owner reads: neither reaches the screen
+        // as itself, so the name cannot draw a standing of its own.
         assert_eq!(text.lines().count(), 6, "{text}");
+        assert!(!text.contains('\u{2028}'), "{text:?}");
+        assert!(text.contains(r"lab\n  standing"), "{text}");
         assert!(text.contains("needs one again"));
     }
 
