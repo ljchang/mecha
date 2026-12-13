@@ -2367,9 +2367,53 @@ for line in sys.stdin:
             from_operator,
             ..Default::default()
         };
-        let client = McpClient::connect(&cfg, &unconfined(), root).await.unwrap();
+        // This fixture is the one here that executes the file it just wrote
+        // (the others hand a script to `python3`). Another test thread's fork
+        // can hold the write descriptor for the instant before its exec, and
+        // the spawn then answers `ExecutableFileBusy`; it clears on its own,
+        // so it is retried briefly.
+        let mut tries = 0;
+        let client = loop {
+            match McpClient::connect(&cfg, &unconfined(), root).await {
+                Err(e)
+                    if tries < 20
+                        && e.chain().any(|c| {
+                            c.downcast_ref::<std::io::Error>().is_some_and(|io| {
+                                io.kind() == std::io::ErrorKind::ExecutableFileBusy
+                            })
+                        }) =>
+                {
+                    tries += 1;
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+                other => break other.unwrap(),
+            }
+        };
         let tools = client.list_tools().await.unwrap();
         Arc::clone(&tools[0])
+    }
+
+    /// The fixture outlasts a write descriptor still open on its program:
+    /// what another test thread's fork holds for an instant on a busy
+    /// runner, held here for longer so the spawn must meet it.
+    #[tokio::test]
+    async fn the_attachment_fixture_outlasts_a_program_still_open_for_writing() {
+        let root = attachment_root("busy");
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        let held = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(root.join("bin/mecha-mail"))
+            .unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            drop(held);
+        });
+        let tool = attachment_tool(&root, "mecha-mail", true).await;
+        assert_eq!(tool.name(), "mail_attachment_get");
+        release.join().unwrap();
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn attachment_root(name: &str) -> PathBuf {
