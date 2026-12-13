@@ -133,8 +133,15 @@ fn key(what: &str, s: &str) -> Result<(), Invalid> {
 }
 
 fn pointer(what: &str, s: &str, may_be_root: bool) -> Result<(), Invalid> {
+    // RFC 6901: `~` is only ever `~0` or `~1`. Caught here, when the
+    // file is read, and not as a place nothing is found at on a fetch.
+    let escaped = s
+        .split('~')
+        .skip(1)
+        .all(|after| after.starts_with(['0', '1']));
     let ok = s.len() <= 128
         && !s.chars().any(char::is_control)
+        && escaped
         && (s.starts_with('/') || (may_be_root && s.is_empty()));
     if !ok {
         return invalid(format!(
@@ -618,6 +625,18 @@ pub(crate) mod tests {
             ),
             ("no id place", Box::new(|v| v["list"]["id"] = "".into())),
             (
+                "a place with a bare tilde",
+                Box::new(|v| v["list"]["id"] = "/a~b".into()),
+            ),
+            (
+                "a place that ends in a tilde",
+                Box::new(|v| v["list"]["period"] = "/a~".into()),
+            ),
+            (
+                "a place with an escape there is none of",
+                Box::new(|v| v["list"]["amount"] = "/a~2b".into()),
+            ),
+            (
                 "a file path with no id",
                 Box::new(|v| v["file"]["path"] = "/v2/invoices/pdf".into()),
             ),
@@ -651,6 +670,8 @@ pub(crate) mod tests {
         })
         .unwrap();
         assert_eq!(lean.list_target(1), "/v2/invoices");
+        // The two escapes there are, are taken.
+        assert!(with(|v| v["list"]["id"] = "/a~1b/c~0d".into()).is_ok());
         assert_eq!(lean.uses().unwrap()[0].to_string(), "GET /v2/invoices");
     }
 

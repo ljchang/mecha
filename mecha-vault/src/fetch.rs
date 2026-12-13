@@ -60,12 +60,14 @@ impl Period {
         Period::new(year, month)
     }
 
-    /// Whether a vendor's text for an invoice's month names this one:
-    /// it starts `YYYY-MM`, and what follows is not another digit.
-    fn names(&self, text: &str) -> bool {
-        let mine = self.to_string();
-        text.strip_prefix(mine.as_str())
-            .is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_digit()))
+    /// The month a vendor's text for an invoice states: it starts
+    /// `YYYY-MM`, a real month, and what follows is not another digit.
+    /// `None` for text that states no month this reads, which is not the
+    /// same as stating another month.
+    fn read(text: &str) -> Option<Period> {
+        let month = Period::parse(text.get(..7)?).ok()?;
+        let more = text[7..].starts_with(|c: char| c.is_ascii_digit());
+        (!more).then_some(month)
     }
 }
 
@@ -158,6 +160,8 @@ pub enum NotFetched {
     /// none read so far is for the month: there may be one further on.
     ListNotReadWhole { pages: u32 },
     /// More invoices for the month than one vendor is fetched for.
+    /// `found` is how many had been read when the count passed the
+    /// limit, not how many the vendor has.
     TooMany { found: usize },
     /// An invoice's file answered with something other than 200.
     FileStatus { id: String, status: u16 },
@@ -192,8 +196,8 @@ impl fmt::Display for NotFetched {
             ),
             NotFetched::TooMany { found } => write!(
                 f,
-                "the vendor lists {found} invoices for that month, and at most {MAX_INVOICES} \
-                 are fetched"
+                "the vendor lists at least {found} invoices for that month, and at most \
+                 {MAX_INVOICES} are fetched"
             ),
             NotFetched::FileStatus { id, status } => {
                 write!(f, "the vendor answered invoice {id} with status {status}")
@@ -258,7 +262,13 @@ fn read_page(
             .ok_or(NotFetched::ListUnreadable(
                 "an invoice has no month where it says",
             ))?;
-        if !period.names(month) {
+        // Text that is no month at all is not another month. A vendor
+        // whose dates this cannot read has not been found to have no
+        // invoice.
+        let stated = Period::read(month).ok_or(NotFetched::ListUnreadable(
+            "an invoice's month is not written YYYY-MM",
+        ))?;
+        if stated != period {
             continue;
         }
         let id = match item.pointer(&list.id) {
@@ -679,6 +689,26 @@ mod tests {
                 NotFetched::ListUnreadable("an invoice has no month where it says"),
             ),
             (
+                "an invoice whose month is written another way",
+                |target| match target {
+                    "/v2/invoices?per_page=100&page=1" => json(serde_json::json!({"invoices": [
+                        {"invoice_uuid": "a", "invoice_period": "30/11/2026"}
+                    ]})),
+                    _ => json(serde_json::json!({"invoices": []})),
+                },
+                NotFetched::ListUnreadable("an invoice's month is not written YYYY-MM"),
+            ),
+            (
+                "an invoice whose month is a number of seconds",
+                |target| match target {
+                    "/v2/invoices?per_page=100&page=1" => json(serde_json::json!({"invoices": [
+                        {"invoice_uuid": "a", "invoice_period": "1762000000"}
+                    ]})),
+                    _ => json(serde_json::json!({"invoices": []})),
+                },
+                NotFetched::ListUnreadable("an invoice's month is not written YYYY-MM"),
+            ),
+            (
                 "an invoice for the month with no id",
                 |_| json(serde_json::json!({"invoices": [{"invoice_period": "2026-11"}]})),
                 NotFetched::ListUnreadable("an invoice has no id where it says"),
@@ -896,16 +926,27 @@ mod tests {
                 "{bad:?}"
             );
         }
-        for (text, named) in [
-            ("2026-11", true),
-            ("2026-11-30", true),
-            ("2026-11-01T00:00:00Z", true),
-            ("2026-110", false),
-            ("2026-12", false),
-            ("12026-11", false),
-            ("", false),
+        // A vendor's text for a month: this month, another month, or
+        // no month at all, which is never read as "another".
+        let december = Period::parse("2026-12").unwrap();
+        for (text, stated) in [
+            ("2026-11", Some(november)),
+            ("2026-11-30", Some(november)),
+            ("2026-11-01T00:00:00Z", Some(november)),
+            ("2026-12", Some(december)),
+            ("2026-12 to 2027-01", Some(december)),
+            ("2026-110", None),
+            ("2026-13", None),
+            ("2026-00-01", None),
+            ("12026-11", None),
+            ("30/11/2026", None),
+            ("1762000000", None),
+            ("November 2026", None),
+            ("2026-1１", None),
+            ("２０２６-11", None),
+            ("", None),
         ] {
-            assert_eq!(november.names(text), named, "{text:?}");
+            assert_eq!(Period::read(text), stated, "{text:?}");
         }
     }
 

@@ -146,15 +146,22 @@ if [ -n "$vendor" ]; then
   [ -x "$BIN" ] || die "the vault is not installed; run with --binary first"
   [ -d "$VENDORS" ] || die "there is no $VENDORS; run with --binary first"
   [ -f "$vendor" ] || die "there is no file $vendor"
-  # The installed vault says whether it would read this file, so a file
-  # it would refuse is never put where it looks.
-  "$BIN" vendors --check "$vendor" || die "nothing was changed"
   why=$(not_roots_alone_to_the_top "$VENDORS")
   [ -z "$why" ] || die "$why; a definition there would not be root's alone"
+  # Copied once, into a directory of root's own, and it is the copy that
+  # is checked and moved in: a file read twice could be one thing when
+  # it was checked and another when it was placed. The copy keeps the
+  # file's name, which the check reads the vendor from.
   name=$(basename "$vendor")
-  # Written beside and moved in. The vault skips a name that starts with
-  # a dot, so it never reads half a file.
-  install -o root -g root -m 0644 "$vendor" "$VENDORS/.$name.new"
+  staged=$(mktemp -d)
+  trap 'rm -rf "$staged"' EXIT
+  install -o root -g root -m 0644 "$vendor" "$staged/$name"
+  # The installed vault says whether it would read this file, so a file
+  # it would refuse is never put where it looks.
+  "$BIN" vendors --check "$staged/$name" || die "nothing was changed"
+  # Moved in under a name the vault skips, then renamed: it never reads
+  # half a file.
+  install -o root -g root -m 0644 "$staged/$name" "$VENDORS/.$name.new"
   mv -f "$VENDORS/.$name.new" "$VENDORS/$name"
   echo "placed $VENDORS/$name"
   echo "an entry for this vendor is approved against this file: one approved before now needs approving again"
