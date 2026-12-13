@@ -128,9 +128,10 @@ impl Open {
     }
 }
 
-/// Every table in a message's body that has text of its own, outermost
-/// first in the order each one ends, each row's cells as plain text
-/// with its white space run together.
+/// Every table in a message's body that has text of its own, in the
+/// order each one ends, so a table comes before the one it is inside
+/// (innermost first). Each row's cells are plain text with its white
+/// space run together.
 pub fn tables(html: &str) -> Result<Vec<Table>, TooMuch> {
     if html.len() > MAX_HTML {
         return Err(TooMuch::Html(html.len()));

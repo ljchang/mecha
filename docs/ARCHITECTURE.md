@@ -4518,9 +4518,13 @@ with no attribute on anything, and what is scanned is that output and
 never the sender's bytes. A table inside a table is its own table, since
 mail lays its pages out with tables and the one with the figures is
 inside two others. Too much (a body over 8 MiB, a cell over 1,024
-characters, more than 10,000 rows) is refused and never cut short: a
-statement read in part is a month with charges missing and nothing to
-say so. `statement::read` then takes those rows, the approved vendors
+characters, a row over 64 cells, more than 10,000 rows or 256 tables)
+is refused and never cut short: a statement read in part is a month
+with charges missing and nothing to say so. **A message with no HTML
+body is refused by name**, never answered as "no tables": the mailbox
+gives none for a plain-text mail, and its hash would be the hash of
+nothing. And `statement::read` answers nothing at all, not an empty
+list, when no row has any text. `statement::read` then takes those rows, the approved vendors
 with the text a statement shows for each (the relay's
 `mecha/vault/vendors`), and a month, and answers the month's need list.
 A row names a vendor when a cell holds one of its descriptors, without
@@ -4529,7 +4533,11 @@ it is. **A reading keeps counts and never a row**, and **a charge that
 could not be dated counts as needed**, with the count beside the vendor
 for the owner to see: leaving it out would be "no invoice needed" said
 of something not known. Dates are read month first (`12/03/2026`),
-unless the first figure cannot be a month.
+unless the first figure cannot be a month, and three bare numbers with
+a two-digit year are a date only when written with slashes: with
+hyphens they are as likely a reference number, and reading one as a
+date in another month is the one way this reader could take a vendor
+off the list.
 
 **Installed by root, run as a user of its own** (`scripts/vault/install.sh`,
 V13). The binary is root's in `/usr/local/bin`, since one the owner's

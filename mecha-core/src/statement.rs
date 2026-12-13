@@ -102,7 +102,10 @@ impl Reading {
 /// space runs. A row is in the month when any date in it is: a charge
 /// made on the last day and posted on the first shows both, and is
 /// either month's.
-pub fn read(tables: &[Vec<Vec<String>>], vendors: &[Vendor], month: Month) -> Reading {
+///
+/// `None` when no row has any text: a message with no table in it is
+/// not a statement with no charges, and is never answered as one.
+pub fn read(tables: &[Vec<Vec<String>>], vendors: &[Vendor], month: Month) -> Option<Reading> {
     let wanted: Vec<Vec<String>> = vendors
         .iter()
         .map(|v| {
@@ -167,7 +170,7 @@ pub fn read(tables: &[Vec<Vec<String>>], vendors: &[Vendor], month: Month) -> Re
             undated,
         })
         .collect();
-    reading
+    (reading.rows > 0).then_some(reading)
 }
 
 #[derive(Clone, Copy)]
@@ -219,11 +222,12 @@ fn named_month(text: &str) -> Option<u32> {
         .map(|at| at as u32 + 1)
 }
 
-/// A year written with four digits, or with two for this century.
-fn year(text: &str) -> Option<i32> {
+/// A year written with four digits, or, where `short` allows it, with
+/// two for this century.
+fn year(text: &str, short: bool) -> Option<i32> {
     match (text.len(), digits(text)?) {
         (4, y) => Some(y as i32),
-        (2, y) => Some(2000 + y as i32),
+        (2, y) if short => Some(2000 + y as i32),
         _ => None,
     }
 }
@@ -235,25 +239,32 @@ fn day(text: &str) -> Option<u32> {
 }
 
 /// Three parts of a date, in any of the orders a statement writes one.
-fn from_parts(a: &str, b: &str, c: &str) -> Option<Month> {
+///
+/// `slashed` says the parts were written with slashes. Three bare
+/// numbers with a two-digit year are a date only then: written with
+/// hyphens or full stops they are as likely a reference number, and
+/// reading one as a date in another month would take its row's vendor
+/// off the list, the one way this reader could say "not needed" of
+/// something it does not know.
+fn from_parts(a: &str, b: &str, c: &str, slashed: bool) -> Option<Month> {
     // 2026-12-03
     if a.len() == 4 && digits(a).is_some() {
-        let (y, m) = (year(a)?, digits(b)?);
+        let (y, m) = (year(a, false)?, digits(b)?);
         day(c)?;
         return Month::of(y, m);
     }
-    // 03-Dec-2026, and Dec 3 2026
+    // 03-Dec-2026, and Dec 3 2026: a month's name makes it a date.
     if let Some(m) = named_month(b) {
         day(a)?;
-        return Month::of(year(c)?, m);
+        return Month::of(year(c, true)?, m);
     }
     if let Some(m) = named_month(a) {
         day(b)?;
-        return Month::of(year(c)?, m);
+        return Month::of(year(c, true)?, m);
     }
     // 12/03/2026: the month first, as this statement's country writes
     // it, unless the first figure cannot be a month and the second can.
-    let (first, second, y) = (digits(a)?, digits(b)?, year(c)?);
+    let (first, second, y) = (digits(a)?, digits(b)?, year(c, slashed)?);
     if a.len() > 2 || b.len() > 2 {
         return None;
     }
@@ -278,7 +289,8 @@ fn dates(cell: &str) -> Vec<Month> {
         // 03-Dec-26.
         let parts: Vec<&str> = words[at].split(['/', '-', '.']).collect();
         if let [a, b, c] = parts[..] {
-            if let Some(month) = from_parts(a, b, c) {
+            let slashed = words[at].matches('/').count() == 2;
+            if let Some(month) = from_parts(a, b, c, slashed) {
                 found.push(month);
                 at += 1;
                 continue;
@@ -286,7 +298,7 @@ fn dates(cell: &str) -> Vec<Month> {
         }
         // Three words: Dec 3 2026, 3 December 2026.
         if let [a, b, c] = words[at..(at + 3).min(words.len())] {
-            if let Some(month) = from_parts(a, b, c) {
+            if let Some(month) = from_parts(a, b, c, false) {
                 // Only a form with a month's name: three bare numbers
                 // in a row are an amount and its neighbours.
                 if named_month(a).is_some() || named_month(b).is_some() {
@@ -368,7 +380,7 @@ mod tests {
                 &["", " ", ""],
             ]),
         ];
-        let reading = read(&tables, &vendors, december());
+        let reading = read(&tables, &vendors, december()).unwrap();
         assert_eq!(
             reading.vendors,
             [Charged {
@@ -384,7 +396,7 @@ mod tests {
         assert_eq!(reading.other_months, 1);
 
         // The same statement read for November needs the other vendor.
-        let november = read(&tables, &vendors, Month::parse("2026-11").unwrap());
+        let november = read(&tables, &vendors, Month::parse("2026-11").unwrap()).unwrap();
         assert_eq!(november.need(), ["other-co"]);
         assert_eq!(november.other_months, 2);
     }
@@ -402,7 +414,7 @@ mod tests {
             &["ACME*CLOUD", "posted last week", "$41.07"],
             &["11/30/2026", "12/01/2026", "OTHER CO", "$9.00"],
         ])];
-        let reading = read(&tables, &vendors, december());
+        let reading = read(&tables, &vendors, december()).unwrap();
         assert_eq!(reading.need(), ["acme-cloud", "other-co"]);
         assert_eq!(
             (reading.vendors[0].in_month, reading.vendors[0].undated),
@@ -416,12 +428,24 @@ mod tests {
 
         // Nothing to match against is nothing needed, and every dated
         // row is a charge nothing fetches for.
-        let none = read(&tables, &[], december());
+        let none = read(&tables, &[], december()).unwrap();
         assert!(none.vendors.is_empty());
         assert_eq!(none.unmatched_in_month, 1);
         // A descriptor of nothing matches nothing.
-        let blank = read(&tables, &[vendor("x", &["", "  "])], december());
+        let blank = read(&tables, &[vendor("x", &["", "  "])], december()).unwrap();
         assert!(blank.vendors.is_empty());
+
+        // No table, or tables of nothing, is not a statement with no
+        // charges: there is no reading at all.
+        assert_eq!(read(&[], &vendors, december()), None);
+        assert_eq!(read(&[table(&[&["", " "]])], &vendors, december()), None);
+
+        // A reference number shaped like a date with a two-digit year
+        // is not one, so its row stays undated and its vendor needed.
+        let numbered = [table(&[&["ACME*CLOUD", "ref 02-11-26", "$41.07"]])];
+        let reading = read(&numbered, &vendors, december()).unwrap();
+        assert_eq!(reading.need(), ["acme-cloud"]);
+        assert_eq!(reading.vendors[0].undated, 1);
     }
 
     #[test]
@@ -433,6 +457,7 @@ mod tests {
             "2026-12-03",
             "03-Dec-2026",
             "3-Dec-26",
+            "03-12-2026".replace("03-12", "12-03").as_str(),
             "Dec 3, 2026",
             "December 3 2026",
             "3 Dec 2026",
@@ -456,6 +481,9 @@ mod tests {
             "0/3/2026",
             "12/03/202",
             "12 3 2026",
+            // Two-digit years without slashes or a month's name.
+            "12-03-26",
+            "12.03.26",
             "ACME*CLOUD 4029357733",
             "May be late",
             "",

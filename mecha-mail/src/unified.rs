@@ -1296,10 +1296,12 @@ const MAX_ATTACHMENT: usize = 25 * 1024 * 1024;
 /// before the PDF is made with what was read.
 const INSIDE_PICTURES_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
-/// The message `mail_message_pdf` was asked for: the one whose id matches,
-/// or the only one. More than one and none named is a refusal that lists
-/// them, since which receipt is meant is not this server's to guess.
 /// [`MailTools::message_tables`]'s answer for one message.
+///
+/// A message with no HTML body is refused by name. The mailbox gives
+/// none for a mail written as plain text, and "no tables" said of it
+/// would read, one step on, as a statement with no charges; its hash
+/// would be the hash of nothing, the same for every such mail.
 fn tables_of(
     provider: Provider,
     account: &str,
@@ -1307,6 +1309,13 @@ fn tables_of(
     email: &Email,
 ) -> Result<Value, String> {
     use sha2::Digest as _;
+    if email.body_html.trim().is_empty() {
+        return Err(
+            "the message has no HTML body, so it has no table to read; a statement \
+             written as plain text or sent as a picture is not one this reads"
+                .into(),
+        );
+    }
     let tables = crate::table::tables(&email.body_html).map_err(|e| e.to_string())?;
     let sha256: String = sha2::Sha256::digest(email.body_html.as_bytes())
         .iter()
@@ -1324,6 +1333,9 @@ fn tables_of(
     }))
 }
 
+/// The message `mail_message_pdf` was asked for: the one whose id matches,
+/// or the only one. More than one and none named is a refusal that lists
+/// them, since which receipt is meant is not this server's to guess.
 fn pick_message<'a>(
     provider: Provider,
     emails: &'a [Email],
@@ -4451,8 +4463,15 @@ mod tests {
         // Outlook's id for a message is the provider's own.
         assert_eq!(again["message"], "1");
 
+        // A mail with no HTML body is refused by name, whatever its
+        // text says: never "no tables" with the hash of nothing.
+        mail.body_html = "  \n".into();
+        mail.body_text = "Date | Merchant\n12/03/2026 | ACME CLOUD".into();
+        let err = tables_of(Provider::Google, "work", "t1", &mail).unwrap_err();
+        assert!(err.contains("no HTML body"), "{err}");
+
         // A body too large to read whole is refused, not read in part.
-        mail.body_html = " ".repeat(crate::table::MAX_HTML + 1);
+        mail.body_html = "x".repeat(crate::table::MAX_HTML + 1);
         let err = tables_of(Provider::Google, "work", "t1", &mail).unwrap_err();
         assert!(err.contains("more than"), "{err}");
     }
