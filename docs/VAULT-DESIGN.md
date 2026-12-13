@@ -42,7 +42,7 @@ And three more, to questions the review and the research raised:
 
 | # | Ruling |
 |---|---|
-| V8 | **A passkey is the owner's proof for an install.** Asked as O5; the owner's answer was "Passkeys sound good." It covers installing a recipe and replacing or removing an entry (§3). This file asks for it in a fourth place the question did not name, looking into a vendor's session: the live view (§6, rung 4) and a failure's screenshot (§5). The owner was told of the first and has not ruled on either separately (§11, O9). It rests on V13: with the vault under the owner's own user, a process could change the enrolled key or the recipe files directly and no proof would be asked for. |
+| V8 | **A passkey is the owner's proof for an install.** Asked as O5; the owner's answer was "Passkeys sound good." It covers installing a recipe and replacing or removing an entry (§3). This file asks for it in a fourth place the question did not name, looking into a vendor's session: the live view (§6, rung 4) and a failure's screenshot (§5). The owner ruled on both later (V16). It rests on V13: with the vault under the owner's own user, a process could change the enrolled key or the recipe files directly and no proof would be asked for. |
 | V9 | **Secrets can be added from a page in the browser.** "Adding keys via web service would be nice." Read as: build §3's add page, which the vault itself serves and the web app links to, in the step that builds the settings page, with the terminal command kept. |
 | V10 | **A vendor whose only sign-in is a Google account is left to the owner, at first.** Asked as O6; the owner's answer was "Leave Google to me at first then." §10's rule stands without an exception, and "at first" is read as: revisit after the browser route has held for the simpler vendors. |
 | V11 | **mecha signs in only when an invoice is needed.** Said on 2026-12-12 in answer to O8: "Well I would prefer to only logon to fetch invoice when needed." Read as: no sign-in to a vendor that has nothing to fetch, which rules out O8's option (c) as first written (every approved vendor, each call). It did not by itself pick among what was left; O8 was rewritten around it and is V12. |
@@ -55,6 +55,7 @@ Taken on 2026-12-13, to the three questions §11 then held:
 | V13 | **The vault runs as a system user of its own.** Asked as O2, with the note that the passkey (V8) depends on the answer; the owner's answer was "Let's use passkeys so whatever makes that work." Read as: yes to the first row of §3's table, with the costs §3 lists, which the owner had asked for the day before; the largest is `sudo` at every update of the vault's binary. The same-user row is no longer an alternative for the owner to pick. It stays in this file only as where a host that cannot give the first row would land, and that case goes back to the owner, since V8 would not hold there. |
 | V14 | **Step 1's vendor is the one put to the owner, an API-route vendor.** Asked as O4; the owner's answer named it and ended "first is fine." The name stays out of this file, as does which vendors the owner holds accounts with. It was chosen ahead of step 0's count, which still runs before step 1 is built: a count in which that vendor covers no missing receipt goes back to the owner. |
 | V15 | **`gh`'s login moves to the vault after step 1 has held for a cycle.** Asked as O7, put as "after the first step has held for a month, or sooner"; the owner's answer was "Sure". Read as: §10's order stands, a cycle is one monthly reconciliation, and this file's merging moves nothing. |
+| V16 | **The passkey also opens the live view and a failure's screenshot.** Asked as the first half of O9, after the owner asked what the two are; the owner's answer was "Yes parsley for live and failures is fine." Read as: "parsley" is "passkey", and §6's rung 4 and §5's screenshot open only with it, as this file already had them. It does not answer O9's second half, step 1's `sudo` approval, which stays in §11. |
 
 The 2026-11-18 ruling was that vault research waits until autonomous work
 has a shape, so its use cases are known. The owner asking for it with a use
@@ -1025,11 +1026,11 @@ Stated so nobody mistakes it for closed.
 
 O1 and O3 were ruled on 2026-12-12 and are V5 and V6; O5 and O6 are V8 and
 V10; O8, rewritten after V11, is V12. O2, O4 and O7 were ruled on
-2026-12-13 and are V13, V14 and V15.
+2026-12-13 and are V13, V14 and V15, and half of O9 the same day is V16.
 
 | # | For the owner |
 |---|---|
-| O9 | **Two things this file added that no question named.** *The passkey also opens a look into a vendor's session*: the live view (§6, rung 4) and a failure's screenshot (§5), where V8's question named installs only. Without it the web app's own guard would be all that stands in front of a signed-in billing page, and that guard trusts a header a local process can write (§3). *Step 1 approves an entry with `sudo mecha-vault approve`* at the terminal (§3), since step 1 has no passkey yet; the command stays afterwards as the way back in when a passkey is lost. Put to the owner on 2026-12-12; on 2026-12-13 the owner asked what the live view and the screenshot are, and has not ruled. Each only adds a proof, so the file keeps both until the owner says otherwise. |
+| O9 | **Step 1 approves an entry with `sudo mecha-vault approve`**, at the terminal (§3). This file added it and no question named it: step 1 has no passkey yet, and the command stays afterwards as the way back in when a passkey is lost. Put to the owner on 2026-12-12 and again on 2026-12-13, with the passkey's wider use, which the owner ruled as V16; this half is not ruled. It only adds a proof, so the file keeps it until the owner says otherwise. |
 
 ## Sources
 
