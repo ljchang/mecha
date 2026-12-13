@@ -5,7 +5,7 @@
 //! own words, loaded with no taint (`mecha_core::skill`), and that argument
 //! holds only while the owner is who puts a skill in the store. So nothing
 //! here is a tool, nothing is registered on any registry, and no model can
-//! reach an install, an edit or a discard: each is a request from the
+//! reach a create, an install, an edit or a discard: each is a request from the
 //! owner's page through the guard every `/api/settings/*` route sits
 //! behind. The acts themselves live in `mecha_core::skill::owner`, whose
 //! module doc holds their rules; this file is the wire.
@@ -146,6 +146,13 @@ fn list_json(place: &Place) -> serde_json::Value {
                 "name": e.dir.file_name().map(|n| n.to_string_lossy()),
                 "error": e.why,
                 "linked": owner::is_linked(&e.dir),
+                // A directory whose name is not a skill name cannot be
+                // asked for by name, so the page offers no editor for it.
+                "openable": e
+                    .dir
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| mecha_core::skill::validate_name(n).is_ok()),
             })
         })
         .collect();
@@ -179,6 +186,9 @@ fn list_json(place: &Place) -> serde_json::Value {
         // so "no skills" on the page always means none.
         "dir_error": owner::store_problem(&place.store),
         "drafts_error": drafts_error,
+        // What a new skill's editor opens on, and the line a create refuses
+        // when it is still there.
+        "placeholder_description": owner::PLACEHOLDER_DESCRIPTION,
         "limits": {
             "skill_md_bytes": owner::MAX_SKILL_MD_BYTES,
             "draft_files": owner::MAX_DRAFT_FILES,
@@ -350,6 +360,71 @@ pub async fn draft_discard(State(_state): St, Json(body): Json<NameBody>) -> Res
             Ok(()) => Json(serde_json::json!({
                 "ok": true,
                 "discarded": body.name,
+                "state": list_json(&place),
+            }))
+            .into_response(),
+            Err(e) => refused(e),
+        }
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+pub struct CreateBody {
+    name: String,
+    text: String,
+}
+
+/// POST /api/settings/skills/create — a new skill from text the owner
+/// typed in the page. Validate, claim the name, then write.
+pub async fn create(State(_state): St, Json(body): Json<CreateBody>) -> Response {
+    blocking(move || {
+        let place = match place() {
+            Ok(place) => place,
+            Err(response) => return response,
+        };
+        match owner::create_skill(&place.store, &body.name, &body.text) {
+            Ok(skill) => Json(serde_json::json!({
+                "ok": true,
+                "created": skill.name,
+                "state": list_json(&place),
+            }))
+            .into_response(),
+            Err(e) => refused(e),
+        }
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+pub struct DraftSaveBody {
+    name: String,
+    text: String,
+    /// The whole-draft digest the page read. Required, as a save's is.
+    #[serde(default)]
+    base: Option<String>,
+}
+
+/// POST /api/settings/skills/drafts/save — an edit of a draft's
+/// `SKILL.md`. Nothing is installed by it: the page reads the draft again
+/// and an install carries the new digest.
+pub async fn draft_save(State(_state): St, Json(body): Json<DraftSaveBody>) -> Response {
+    let Some(base) = body.base.clone() else {
+        return (
+            StatusCode::BAD_REQUEST,
+            "a draft save carries the `base` its page read\n",
+        )
+            .into_response();
+    };
+    blocking(move || {
+        let place = match place() {
+            Ok(place) => place,
+            Err(response) => return response,
+        };
+        match owner::save_draft_md(&place.drafts, &body.name, &body.text, &base) {
+            Ok(skill) => Json(serde_json::json!({
+                "ok": true,
+                "saved": skill.name,
                 "state": list_json(&place),
             }))
             .into_response(),

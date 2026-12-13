@@ -188,12 +188,13 @@ stay on the page as evidence, and both undo.
 
 **A skill** is loaded by a run as the owner's own words, so its fences are
 about who puts one in the store and what lands there. Settings → Skills
-edits an installed skill's `SKILL.md` and installs a draft from
-`~/.mecha/skill-drafts/`; both go through the reader every run loads through
+edits an installed skill's `SKILL.md`, creates a skill from text you type
+in the page, and installs a draft from `~/.mecha/skill-drafts/` (whose
+`SKILL.md` it can edit first); each goes through the reader every run loads through
 before anything is written, and a refusal writes nothing. An install copies
 regular files only, refuses a draft that holds a symlink, refuses a name
 that is already installed, and refuses a draft that changed after the page
-read it. No model can do either: there is no tool for it, only these routes.
+read it. No model can do any of it: there is no tool for it, only these routes.
 The change reaches terminal runs at their next start and web chats after
 `mecha serve` next restarts. [Skills](/docs/features/learning/skills#the-settings-pane-and-drafts)
 has the rest.

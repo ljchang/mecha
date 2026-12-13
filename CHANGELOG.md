@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Settings → Skills can create a skill and edit a draft.** **New skill**
+  asks for a name and opens the editor on a starter `SKILL.md`; the save is
+  checked by the loader, refused when the name is already installed, and
+  refused while the description is still the placeholder, since the
+  description is all a run sees before it loads a skill
+  (`POST /api/settings/skills/create`). An opened draft has **Edit**, which
+  saves its `SKILL.md` against the digest the page read and installs
+  nothing (`POST /api/settings/skills/drafts/save`). Both are routes behind
+  the owner guard; no tool or model reaches them. The pane now lists
+  Installed above Drafts waiting, and a store the page makes is created
+  private (0700).
 - **Settings → Skills in the web app.** The pane lists each installed
   skill with its description, keywords, whether a run carries it, its
   `tools:` narrowing, what it asks for under `needs:` and the files beside
