@@ -410,6 +410,7 @@ direction**, checkable in `Cargo.toml`: `mecha-core` and `mecha-cli` do not
 depend on the vault crate, and it does not depend on `mecha-core`. The
 first half is the one that keeps the decrypt code out of the agent's
 address space; `mecha-slack` has only the second, and `mecha-cli` links it.
+`mecha-vault/tests/no_edge.rs` reads the manifests and fails on either.
 So the owner's command is the vault's own binary, `mecha-vault`, and
 anything of mecha's that needs the vault goes through the relay (§4) and
 links nothing. The protection itself is the separate process and user; this rule

@@ -10,7 +10,7 @@ decision here is downstream of that last clause — a personal assistant has
 private data, third-party content and a way to send *by definition*, so the
 lethal trifecta is the permanent condition rather than an edge case.
 
-Five crates:
+Six crates:
 
 - `mecha-core/` — the library. Knows nothing about any CLI or application.
 - `mecha-cli/` — the `mecha` binary. Thin; all logic belongs in core.
@@ -22,6 +22,9 @@ Five crates:
 - `mecha-netguard/` — the one list of addresses a fetch must not reach.
   No dependency at all, so `http_fetch`, the mail renderer and the vault
   take the same list (`docs/VAULT-DESIGN.md` §3).
+- `mecha-vault/` — secrets written once and never read back; so far the
+  store at rest. No edge to `mecha-core` or `mecha-cli` in either
+  direction, checked by its `tests/no_edge.rs`.
 
 Interfaces: `mecha run` (one-shot), `mecha chat` (readline REPL), `mecha tui`
 (full-screen; the input line stays live so you can steer a run in flight), and
@@ -554,7 +557,7 @@ it has one — and where a section above condensed something (provider notes,
 the model server, the security model), the full text with its measurements is
 there: interruption and steering · provider notes · the local model server ·
 the chat model catalog · images ·
-the security model in full · code mode's interpreter · the front door ·
+the security model in full · the vault · code mode's interpreter · the front door ·
 web search · mecha-mail ·
 documents · the task board · the unified queue (`/queues`) · skills ·
 mecha-slack · the remote control · hooks · the outbox · the work directory ·

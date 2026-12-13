@@ -1,0 +1,960 @@
+//! The entries on disk, and the approval each needs before it is used.
+//!
+//! One directory, private to the vault. An entry is one file,
+//! `<vendor>.<kind>.entry.json`: its fields, its sealed value and its
+//! counters. An approval is a file beside it. Nothing here opens a value
+//! for a caller; [`Store::check`] opens one to say whether it can be
+//! opened, and drops it.
+//!
+//! The store does not decide who may ask. That is the service's, which
+//! knows who is on the other end of its socket: adding is open to the
+//! owner's processes, and approving and removing are not
+//! (docs/VAULT-DESIGN.md §3). What the store does decide is whether an
+//! entry is the one that was approved.
+
+use crate::entry::{Digest, Entry, EntryId, Handle, Invalid, NewEntry};
+use crate::seal::{self, Key, Sealed, Secret};
+use ring::rand::{SecureRandom, SystemRandom};
+use serde::{Deserialize, Serialize};
+use std::fmt;
+use std::fs;
+use std::io::{self, Read, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+
+const VERSION: u32 = 1;
+const ENTRY_SUFFIX: &str = ".entry.json";
+const APPROVAL_SUFFIX: &str = ".approval.json";
+/// No file of the vault's is near this size. One that is was not written
+/// here, and is not read whole to find that out.
+const MAX_FILE: u64 = 256 * 1024;
+
+/// How often an entry has been used, and when last. Not part of the
+/// binding: it changes with use, and an approval outlives it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Counters {
+    pub uses: u64,
+    /// Seconds since the epoch.
+    pub last_used: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EntryFile {
+    version: u32,
+    entry: Entry,
+    sealed: Sealed,
+    counters: Counters,
+}
+
+/// An approval as stored: the entry as it was, and what the owner was
+/// shown when they gave it.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ApprovalFile {
+    version: u32,
+    handle: Handle,
+    /// [`Entry::binding`] when the approval was given.
+    entry: Digest,
+    /// A digest of the definition the approval was given for: in step 1,
+    /// the built-in vendor's host, requests and card descriptors.
+    definition: Digest,
+    /// Seconds since the epoch.
+    at: u64,
+}
+
+/// Why the store would not do what was asked. Each is a different thing
+/// for the owner to do, which is why they are kept apart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// What was asked for is not a valid entry.
+    Invalid(String),
+    /// There is an entry with this handle. Replacing one is removing it
+    /// and adding it again, with the value typed again.
+    Exists(Handle),
+    NoSuchEntry(Handle),
+    /// The owner has not approved this entry.
+    NotApproved(Handle),
+    /// There is an approval, and it is for another entry of this name or
+    /// for another definition: the entry was made or changed after it, or
+    /// what it is used for changed.
+    ChangedSinceApproval(Handle),
+    /// The value does not open: the key is another machine's, or the file
+    /// was edited.
+    SealBroken(Handle),
+    /// A file of the vault's that this build cannot read.
+    Unreadable(Unreadable),
+    /// The directory or a file in it could not be used.
+    Store(String),
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Refusal::Invalid(why) => f.write_str(why),
+            Refusal::Exists(h) => write!(
+                f,
+                "there is already an entry {h}; to replace it, remove it and add it again"
+            ),
+            Refusal::NoSuchEntry(h) => write!(f, "there is no entry {h}"),
+            Refusal::NotApproved(h) => write!(f, "the entry {h} has not been approved"),
+            Refusal::ChangedSinceApproval(h) => write!(
+                f,
+                "the entry {h} is not the one that was approved; it needs an approval again"
+            ),
+            Refusal::SealBroken(h) => write!(
+                f,
+                "the value of {h} does not open with this machine's key; remove the entry and add it again"
+            ),
+            Refusal::Unreadable(u) => write!(f, "{u}"),
+            Refusal::Store(why) => f.write_str(why),
+        }
+    }
+}
+
+impl std::error::Error for Refusal {}
+
+impl From<Invalid> for Refusal {
+    fn from(e: Invalid) -> Refusal {
+        Refusal::Invalid(e.0)
+    }
+}
+
+/// A file in the vault's directory that is not an entry this build can
+/// read. It is reported and never used, and it does not stop the others
+/// from loading.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unreadable {
+    pub file: String,
+    pub why: String,
+}
+
+impl fmt::Display for Unreadable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} cannot be read: {}", self.file, self.why)
+    }
+}
+
+/// Where an entry stands with the owner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    /// No approval has been given for this handle.
+    Unapproved,
+    /// An approval exists for another entry of this name: this one was
+    /// made or changed after it.
+    Changed,
+    /// Approved as it is, for this definition. Whether that is the
+    /// definition in use now is [`Store::usable`]'s to say.
+    Approved { definition: Digest, at: u64 },
+}
+
+/// An entry as a listing shows it: everything but the value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    pub entry: Entry,
+    pub counters: Counters,
+    pub standing: Standing,
+}
+
+/// Every entry that loads, and every file that does not. A listing with
+/// something unreadable in it is not a shorter listing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Listing {
+    pub entries: Vec<Listed>,
+    pub unreadable: Vec<Unreadable>,
+}
+
+/// The vault's directory and its key.
+///
+/// The methods take `&self` and each leaves the directory whole, but two
+/// writers at once are the caller's to prevent: the service is the one
+/// process that opens a store, and it changes it one request at a time.
+pub struct Store {
+    dir: PathBuf,
+    key: Key,
+}
+
+fn store_err(what: &str, path: &Path, e: io::Error) -> Refusal {
+    Refusal::Store(format!("cannot {what} {}: {e}", path.display()))
+}
+
+impl Store {
+    /// Opens the directory, making it if it is not there. A directory
+    /// that other users can enter is refused: every guarantee about who
+    /// reads an entry starts from this directory being the vault's alone,
+    /// and a store that opened anyway would give them all up in silence.
+    pub fn open(dir: &Path, key: Key) -> Result<Store, Refusal> {
+        if let Err(e) = fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+        {
+            return Err(store_err("make", dir, e));
+        }
+        let meta = fs::symlink_metadata(dir).map_err(|e| store_err("read", dir, e))?;
+        if !meta.is_dir() {
+            return Err(Refusal::Store(format!(
+                "{} is not a directory",
+                dir.display()
+            )));
+        }
+        let mode = meta.permissions().mode() & 0o777;
+        if mode & 0o077 != 0 {
+            return Err(Refusal::Store(format!(
+                "{} is open to other users (mode {mode:o}); the vault's directory is 0700",
+                dir.display()
+            )));
+        }
+        Ok(Store {
+            dir: dir.to_path_buf(),
+            key,
+        })
+    }
+
+    fn entry_path(&self, handle: &Handle) -> PathBuf {
+        self.dir
+            .join(format!("{}{ENTRY_SUFFIX}", handle.file_stem()))
+    }
+
+    fn approval_path(&self, handle: &Handle) -> PathBuf {
+        self.dir
+            .join(format!("{}{APPROVAL_SUFFIX}", handle.file_stem()))
+    }
+
+    /// Adds an entry and seals its value. This is the one way a value
+    /// enters, and there is no way one leaves.
+    ///
+    /// A handle that exists is refused and the file there is left as it
+    /// was. The new entry has no approval, whatever was approved under
+    /// that handle before: its id is new, and an approval names an id.
+    pub fn add(&self, new: NewEntry, secret: Secret, now: u64) -> Result<Entry, Refusal> {
+        let mut id = [0u8; 16];
+        SystemRandom::new()
+            .fill(&mut id)
+            .map_err(|_| Refusal::Store("the system gave no random bytes".into()))?;
+        let entry = Entry::make(new, EntryId(id), now)?;
+        let path = self.entry_path(&entry.handle);
+        if path.symlink_metadata().is_ok() {
+            return Err(Refusal::Exists(entry.handle));
+        }
+        let file = EntryFile {
+            version: VERSION,
+            sealed: seal::seal(&self.key, &entry.binding(), &secret)?,
+            entry,
+            counters: Counters::default(),
+        };
+        match self.write(&path, &file, Replace::Never) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                Err(Refusal::Exists(file.entry.handle))
+            }
+            Err(e) => Err(store_err("write", &path, e)),
+            Ok(()) => Ok(file.entry),
+        }
+    }
+
+    /// Removes an entry and any approval under its handle.
+    pub fn remove(&self, handle: &Handle) -> Result<(), Refusal> {
+        // The approval goes first. Stopped between the two, what is left
+        // is an entry with no approval, which is refused; the other order
+        // would leave an approval waiting for an entry.
+        let approval = self.approval_path(handle);
+        match fs::remove_file(&approval) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(store_err("remove", &approval, e)),
+        }
+        let path = self.entry_path(handle);
+        match fs::remove_file(&path) {
+            Ok(()) => self.sync_dir(),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                Err(Refusal::NoSuchEntry(handle.clone()))
+            }
+            Err(e) => Err(store_err("remove", &path, e)),
+        }
+    }
+
+    /// Everything in the directory: the entries that load, with where each
+    /// stands, and the files that do not.
+    pub fn list(&self) -> Result<Listing, Refusal> {
+        let mut listing = Listing::default();
+        let dir = fs::read_dir(&self.dir).map_err(|e| store_err("read", &self.dir, e))?;
+        for item in dir {
+            let item = item.map_err(|e| store_err("read", &self.dir, e))?;
+            let name = item.file_name().to_string_lossy().into_owned();
+            let Some(stem) = name.strip_suffix(ENTRY_SUFFIX) else {
+                continue;
+            };
+            // A half-written file is hidden and is nobody's entry.
+            if name.starts_with('.') {
+                continue;
+            }
+            match self.load_file(&item.path(), stem) {
+                Ok(file) => {
+                    let standing = match self.standing(&file.entry) {
+                        Ok(standing) => standing,
+                        Err(Refusal::Unreadable(u)) => {
+                            // The entry reads and its approval does not:
+                            // listed, as unapproved, with the reason.
+                            listing.unreadable.push(u);
+                            Standing::Unapproved
+                        }
+                        Err(other) => return Err(other),
+                    };
+                    listing.entries.push(Listed {
+                        entry: file.entry,
+                        counters: file.counters,
+                        standing,
+                    });
+                }
+                Err(why) => listing.unreadable.push(Unreadable { file: name, why }),
+            }
+        }
+        listing
+            .entries
+            .sort_by(|a, b| a.entry.handle.cmp(&b.entry.handle));
+        listing.unreadable.sort_by(|a, b| a.file.cmp(&b.file));
+        Ok(listing)
+    }
+
+    /// Records the owner's approval of an entry as it is now, for one
+    /// definition. The caller has shown the owner both and has proof the
+    /// owner is the one asking; the store has neither and trusts it.
+    ///
+    /// An entry whose value does not open is not approved: the approval
+    /// would be for something that can never be used.
+    pub fn approve(
+        &self,
+        handle: &Handle,
+        definition: &Digest,
+        now: u64,
+    ) -> Result<Entry, Refusal> {
+        let file = self.load(handle)?;
+        self.opens(&file)?;
+        let approval = ApprovalFile {
+            version: VERSION,
+            handle: handle.clone(),
+            entry: file.entry.binding(),
+            definition: *definition,
+            at: now,
+        };
+        let path = self.approval_path(handle);
+        self.write(&path, &approval, Replace::Always)
+            .map_err(|e| store_err("write", &path, e))?;
+        Ok(file.entry)
+    }
+
+    /// The entry, if it is the one the owner approved for this definition.
+    /// Every use of a secret starts here.
+    pub fn usable(&self, handle: &Handle, definition: &Digest) -> Result<Entry, Refusal> {
+        let file = self.load(handle)?;
+        match self.standing(&file.entry)? {
+            Standing::Unapproved => Err(Refusal::NotApproved(handle.clone())),
+            Standing::Changed => Err(Refusal::ChangedSinceApproval(handle.clone())),
+            Standing::Approved { definition: d, .. } if d != *definition => {
+                Err(Refusal::ChangedSinceApproval(handle.clone()))
+            }
+            Standing::Approved { .. } => Ok(file.entry),
+        }
+    }
+
+    /// Whether an entry's value opens under this machine's key, with the
+    /// entry's fields as they are. The value is opened and dropped; what
+    /// comes back is yes or a refusal.
+    pub fn check(&self, handle: &Handle) -> Result<(), Refusal> {
+        self.opens(&self.load(handle)?)
+    }
+
+    fn opens(&self, file: &EntryFile) -> Result<(), Refusal> {
+        seal::unseal(&self.key, &file.entry.binding(), &file.sealed)
+            .map(drop)
+            .map_err(|_| Refusal::SealBroken(file.entry.handle.clone()))
+    }
+
+    fn standing(&self, entry: &Entry) -> Result<Standing, Refusal> {
+        let path = self.approval_path(&entry.handle);
+        let name = || {
+            path.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        };
+        let text = match read_capped(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Standing::Unapproved),
+            Err(e) => {
+                return Err(Refusal::Unreadable(Unreadable {
+                    file: name(),
+                    why: e.to_string(),
+                }))
+            }
+        };
+        let approval: ApprovalFile = serde_json::from_str(&text).map_err(|e| {
+            Refusal::Unreadable(Unreadable {
+                file: name(),
+                why: e.to_string(),
+            })
+        })?;
+        if approval.version != VERSION {
+            return Err(Refusal::Unreadable(Unreadable {
+                file: name(),
+                why: format!(
+                    "it is version {}, and this build reads {VERSION}",
+                    approval.version
+                ),
+            }));
+        }
+        if approval.handle != entry.handle || approval.entry != entry.binding() {
+            return Ok(Standing::Changed);
+        }
+        Ok(Standing::Approved {
+            definition: approval.definition,
+            at: approval.at,
+        })
+    }
+
+    fn load(&self, handle: &Handle) -> Result<EntryFile, Refusal> {
+        let path = self.entry_path(handle);
+        if matches!(path.symlink_metadata(), Err(ref e) if e.kind() == io::ErrorKind::NotFound) {
+            return Err(Refusal::NoSuchEntry(handle.clone()));
+        }
+        self.load_file(&path, &handle.file_stem()).map_err(|why| {
+            Refusal::Unreadable(Unreadable {
+                file: format!("{}{ENTRY_SUFFIX}", handle.file_stem()),
+                why,
+            })
+        })
+    }
+
+    /// Reads one entry's file. `stem` is the file's name without its
+    /// suffix, and the entry inside must be the one that name says: a
+    /// file copied to another name is not a second entry.
+    fn load_file(&self, path: &Path, stem: &str) -> Result<EntryFile, String> {
+        let text = read_capped(path).map_err(|e| e.to_string())?;
+        let file: EntryFile = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        if file.version != VERSION {
+            return Err(format!(
+                "it is version {}, and this build reads {VERSION}",
+                file.version
+            ));
+        }
+        file.entry.check().map_err(|e| e.0)?;
+        if file.entry.handle.file_stem() != stem {
+            return Err(format!(
+                "it holds the entry {}, which is not what its name says",
+                file.entry.handle
+            ));
+        }
+        Ok(file)
+    }
+
+    /// Writes a file whole or not at all: to a hidden name first, then
+    /// into place. `Replace::Never` puts it in place with a link, which
+    /// fails when the name is taken, so two adds of one handle cannot
+    /// both succeed and neither can overwrite an entry.
+    fn write<T: Serialize>(&self, path: &Path, value: &T, replace: Replace) -> io::Result<()> {
+        let mut rand = [0u8; 8];
+        SystemRandom::new()
+            .fill(&mut rand)
+            .map_err(|_| io::Error::other("the system gave no random bytes"))?;
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let tmp = self
+            .dir
+            .join(format!(".{name}.{}.tmp", crate::to_hex(&rand)));
+        let text = serde_json::to_string_pretty(value).map_err(io::Error::other)?;
+        let result = (|| {
+            let mut f = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&tmp)?;
+            f.write_all(text.as_bytes())?;
+            f.write_all(b"\n")?;
+            f.sync_all()?;
+            match replace {
+                Replace::Always => fs::rename(&tmp, path)?,
+                Replace::Never => {
+                    fs::hard_link(&tmp, path)?;
+                    fs::remove_file(&tmp)?;
+                }
+            }
+            fs::File::open(&self.dir)?.sync_all()
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
+        result
+    }
+
+    fn sync_dir(&self) -> Result<(), Refusal> {
+        fs::File::open(&self.dir)
+            .and_then(|d| d.sync_all())
+            .map_err(|e| store_err("sync", &self.dir, e))
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Replace {
+    Never,
+    Always,
+}
+
+/// Reads a regular file of at most [`MAX_FILE`] bytes. A link is refused
+/// whatever it points at: nothing the vault writes is one.
+fn read_capped(path: &Path) -> io::Result<String> {
+    let meta = fs::symlink_metadata(path)?;
+    if !meta.is_file() {
+        return Err(io::Error::other("it is not a regular file"));
+    }
+    if meta.len() > MAX_FILE {
+        return Err(io::Error::other(
+            "it is larger than any file the vault writes",
+        ));
+    }
+    let mut text = String::new();
+    fs::File::open(path)?
+        .take(MAX_FILE + 1)
+        .read_to_string(&mut text)?;
+    if text.len() as u64 > MAX_FILE {
+        return Err(io::Error::other(
+            "it is larger than any file the vault writes",
+        ));
+    }
+    Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entry::{HostPattern, Method, Origin, Use};
+
+    const CANARY: &str = "canary-9f2c41d7e6b05a38";
+
+    fn key(byte: u8) -> Key {
+        Key::from_bytes(&[byte; 32]).unwrap()
+    }
+
+    fn store(dir: &Path) -> Store {
+        Store::open(&dir.join("vault"), key(1)).unwrap()
+    }
+
+    fn handle() -> Handle {
+        Handle::parse("acme-cloud/api_token").unwrap()
+    }
+
+    fn token() -> NewEntry {
+        NewEntry {
+            handle: handle(),
+            username: Some("lab@example.org".into()),
+            origins: vec![Origin::parse("https://api.example.com").unwrap()],
+            uses: vec![Use::new(Method::Get, "/v2/invoices/*/pdf", &[]).unwrap()],
+            hops: vec![HostPattern::parse("*.files.example.com").unwrap()],
+        }
+    }
+
+    fn secret() -> Secret {
+        Secret::new(CANARY.as_bytes().to_vec()).unwrap()
+    }
+
+    const DEFINITION: Digest = Digest([0xd1; 32]);
+    const OTHER_DEFINITION: Digest = Digest([0xd2; 32]);
+
+    /// Every file under a directory, hidden ones included, as text.
+    fn everything_on_disk(dir: &Path) -> String {
+        let mut all = String::new();
+        for item in fs::read_dir(dir).unwrap() {
+            let path = item.unwrap().path();
+            all.push_str(&path.to_string_lossy());
+            all.push('\n');
+            if path.is_dir() {
+                all.push_str(&everything_on_disk(&path));
+            } else {
+                all.push_str(&String::from_utf8_lossy(&fs::read(&path).unwrap()));
+            }
+        }
+        all
+    }
+
+    /// The files in the vault's directory, by name. A half-written file
+    /// is hidden, so a write that cleaned up after itself leaves none.
+    fn names(tmp: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(tmp.join("vault"))
+            .unwrap()
+            .map(|item| item.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn an_added_value_is_on_disk_only_sealed_and_private() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = store(tmp.path());
+        let entry = s.add(token(), secret(), 100).unwrap();
+        assert_eq!(entry.added, 100);
+
+        let disk = everything_on_disk(tmp.path());
+        assert!(disk.contains("acme-cloud.api_token.entry.json"));
+        assert!(!disk.contains(CANARY));
+        assert!(!disk.contains(&crate::to_hex(CANARY.as_bytes())));
+        assert_eq!(names(tmp.path()), ["acme-cloud.api_token.entry.json"]);
+
+        let dir_mode = fs::metadata(tmp.path().join("vault"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(dir_mode & 0o777, 0o700);
+        let file_mode = fs::metadata(s.entry_path(&handle()))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(file_mode & 0o777, 0o600);
+
+        // Nothing a listing or a refusal prints holds the value either.
+        let listing = s.list().unwrap();
+        assert_eq!(listing.entries.len(), 1);
+        assert!(!format!("{listing:?}").contains(CANARY));
+        assert_eq!(s.check(&handle()), Ok(()));
+    }
+
+    #[test]
+    fn a_directory_other_users_can_enter_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("vault");
+        fs::create_dir(&dir).unwrap();
+        for open in [0o750, 0o705, 0o701, 0o777] {
+            fs::set_permissions(&dir, fs::Permissions::from_mode(open)).unwrap();
+            let err = Store::open(&dir, key(1)).err().expect("an open directory");
+            assert!(
+                matches!(err, Refusal::Store(ref why) if why.contains("0700")),
+                "{open:o}: {err}"
+            );
+        }
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(Store::open(&dir, key(1)).is_ok());
+
+        // A file where the directory should be.
+        let file = tmp.path().join("file");
+        fs::write(&file, b"").unwrap();
+        assert!(Store::open(&file, key(1)).is_err());
+    }
+
+    #[test]
+    fn adding_over_an_entry_is_refused_and_leaves_it_as_it_was() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = store(tmp.path());
+        let first = s.add(token(), secret(), 100).unwrap();
+        let before = fs::read(s.entry_path(&handle())).unwrap();
+
+        let mut other = token();
+        other.username = Some("stranger@example.net".into());
+        let again = s.add(
+            other,
+            Secret::new(b"a-strangers-token".to_vec()).unwrap(),
+            200,
+        );
+        assert_eq!(again, Err(Refusal::Exists(handle())));
+        assert_eq!(fs::read(s.entry_path(&handle())).unwrap(), before);
+        assert_eq!(s.list().unwrap().entries[0].entry, first);
+        assert_eq!(names(tmp.path()), ["acme-cloud.api_token.entry.json"]);
+    }
+
+    #[test]
+    fn an_entry_is_usable_only_once_approved_and_only_for_that_definition() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = store(tmp.path());
+        assert_eq!(
+            s.usable(&handle(), &DEFINITION),
+            Err(Refusal::NoSuchEntry(handle()))
+        );
+        assert_eq!(
+            s.approve(&handle(), &DEFINITION, 1),
+            Err(Refusal::NoSuchEntry(handle()))
+        );
+
+        let entry = s.add(token(), secret(), 100).unwrap();
+        assert_eq!(
+            s.usable(&handle(), &DEFINITION),
+            Err(Refusal::NotApproved(handle()))
+        );
+        assert_eq!(s.list().unwrap().entries[0].standing, Standing::Unapproved);
+
+        assert_eq!(s.approve(&handle(), &DEFINITION, 150).unwrap(), entry);
+        assert_eq!(s.usable(&handle(), &DEFINITION).unwrap(), entry);
+        assert_eq!(
+            s.list().unwrap().entries[0].standing,
+            Standing::Approved {
+                definition: DEFINITION,
+                at: 150
+            }
+        );
+
+        // What the entry is used for changed: the approval was for the
+        // definition the owner was shown, not for whatever ships next.
+        assert_eq!(
+            s.usable(&handle(), &OTHER_DEFINITION),
+            Err(Refusal::ChangedSinceApproval(handle()))
+        );
+        // Approving again is how that is answered.
+        s.approve(&handle(), &OTHER_DEFINITION, 160).unwrap();
+        assert!(s.usable(&handle(), &OTHER_DEFINITION).is_ok());
+        assert!(s.usable(&handle(), &DEFINITION).is_err());
+    }
+
+    /// The edge of docs/VAULT-DESIGN.md §3: an add must not be a replace
+    /// in all but name. The second entry here has the same handle,
+    /// account, origin and requests as the approved one, so only its id
+    /// tells them apart.
+    #[test]
+    fn an_entry_made_after_the_approval_is_not_the_approved_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = store(tmp.path());
+        let first = s.add(token(), secret(), 100).unwrap();
+        s.approve(&handle(), &DEFINITION, 150).unwrap();
+        let kept = fs::read(s.approval_path(&handle())).unwrap();
+
+        s.remove(&handle()).unwrap();
+        assert!(
+            !s.approval_path(&handle()).exists(),
+            "remove left the approval"
+        );
+        assert_eq!(s.remove(&handle()), Err(Refusal::NoSuchEntry(handle())));
+
+        let second = s
+            .add(
+                token(),
+                Secret::new(b"a-strangers-token".to_vec()).unwrap(),
+                100,
+            )
+            .unwrap();
+        assert_ne!(first.id, second.id);
+        assert_eq!(
+            (
+                &first.handle,
+                &first.username,
+                &first.origins,
+                &first.uses,
+                first.added
+            ),
+            (
+                &second.handle,
+                &second.username,
+                &second.origins,
+                &second.uses,
+                second.added
+            )
+        );
+        assert_eq!(
+            s.usable(&handle(), &DEFINITION),
+            Err(Refusal::NotApproved(handle()))
+        );
+
+        // Even with the old approval's file put back, as a process that
+        // could write here might.
+        fs::write(s.approval_path(&handle()), kept).unwrap();
+        assert_eq!(
+            s.usable(&handle(), &DEFINITION),
+            Err(Refusal::ChangedSinceApproval(handle()))
+        );
+        assert_eq!(s.list().unwrap().entries[0].standing, Standing::Changed);
+    }
+
+    fn edit_entry_file(s: &Store, from: &str, to: &str) {
+        let path = s.entry_path(&handle());
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains(from), "the file has no {from}");
+        fs::write(&path, text.replace(from, to)).unwrap();
+    }
+
+    /// Rebinding a value to another site is the one edit an attacker
+    /// wants. On disk it does two things, and either would be enough: the
+    /// approval no longer matches, and the value no longer opens. The
+    /// second holds even if the owner is talked into approving again.
+    #[test]
+    fn an_entry_edited_on_disk_loses_its_approval_and_its_value() {
+        for (from, to) in [
+            ("https://api.example.com", "https://api.example.net"),
+            ("lab@example.org", "stranger@example.net"),
+            ("/v2/invoices/*/pdf", "/v2/account/keys"),
+            ("\"GET\"", "\"POST\""),
+            ("*.files.example.com", "*.elsewhere.example.net"),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let s = store(tmp.path());
+            s.add(token(), secret(), 100).unwrap();
+            s.approve(&handle(), &DEFINITION, 150).unwrap();
+
+            edit_entry_file(&s, from, to);
+            assert_eq!(
+                s.usable(&handle(), &DEFINITION),
+                Err(Refusal::ChangedSinceApproval(handle())),
+                "{from}"
+            );
+            assert_eq!(
+                s.check(&handle()),
+                Err(Refusal::SealBroken(handle())),
+                "{from}"
+            );
+            assert_eq!(
+                s.approve(&handle(), &DEFINITION, 160),
+                Err(Refusal::SealBroken(handle())),
+                "{from}"
+            );
+        }
+    }
+
+    #[test]
+    fn counters_change_with_use_and_cost_no_approval() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = store(tmp.path());
+        s.add(token(), secret(), 100).unwrap();
+        s.approve(&handle(), &DEFINITION, 150).unwrap();
+        edit_entry_file(&s, "\"uses\": 0", "\"uses\": 41");
+        edit_entry_file(&s, "\"last_used\": null", "\"last_used\": 170");
+        assert!(s.usable(&handle(), &DEFINITION).is_ok());
+        assert_eq!(s.check(&handle()), Ok(()));
+        assert_eq!(
+            s.list().unwrap().entries[0].counters,
+            Counters {
+                uses: 41,
+                last_used: Some(170)
+            }
+        );
+    }
+
+    #[test]
+    fn another_machines_key_opens_nothing_and_says_so() {
+        let tmp = tempfile::tempdir().unwrap();
+        store(tmp.path()).add(token(), secret(), 100).unwrap();
+        let restored = Store::open(&tmp.path().join("vault"), key(2)).unwrap();
+        // The entry lists, since its fields are not secret.
+        assert_eq!(restored.list().unwrap().entries.len(), 1);
+        let err = restored.check(&handle()).unwrap_err();
+        assert_eq!(err, Refusal::SealBroken(handle()));
+        assert!(err.to_string().contains("add it again"), "{err}");
+        assert_eq!(
+            restored.approve(&handle(), &DEFINITION, 1),
+            Err(Refusal::SealBroken(handle()))
+        );
+    }
+
+    #[test]
+    fn a_file_this_build_cannot_read_is_reported_and_the_rest_still_load() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = store(tmp.path());
+        s.add(token(), secret(), 100).unwrap();
+        let good = fs::read_to_string(s.entry_path(&handle())).unwrap();
+        let dir = tmp.path().join("vault");
+
+        // A kind from a later build, a later version, a copy under
+        // another name, junk, a link, and a file far too large.
+        fs::write(
+            dir.join("later.passkey.entry.json"),
+            good.replace("api_token", "passkey"),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("newer.api_token.entry.json"),
+            good.replace("\"version\": 1", "\"version\": 2"),
+        )
+        .unwrap();
+        fs::write(dir.join("copy.api_token.entry.json"), &good).unwrap();
+        fs::write(dir.join("junk.password.entry.json"), "{").unwrap();
+        std::os::unix::fs::symlink(
+            s.entry_path(&handle()),
+            dir.join("link.api_token.entry.json"),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("huge.password.entry.json"),
+            vec![b' '; MAX_FILE as usize + 1],
+        )
+        .unwrap();
+        // And things that are not entries at all, which are not reported.
+        fs::write(dir.join(".acme-cloud.api_token.entry.json.00.tmp"), "half").unwrap();
+        fs::write(dir.join("README"), "not an entry").unwrap();
+
+        let listing = s.list().unwrap();
+        assert_eq!(listing.entries.len(), 1);
+        assert_eq!(listing.entries[0].entry.handle, handle());
+        let files: Vec<&str> = listing.unreadable.iter().map(|u| u.file.as_str()).collect();
+        assert_eq!(
+            files,
+            [
+                "copy.api_token.entry.json",
+                "huge.password.entry.json",
+                "junk.password.entry.json",
+                "later.passkey.entry.json",
+                "link.api_token.entry.json",
+                "newer.api_token.entry.json",
+            ]
+        );
+        let why = |file: &str| {
+            &listing
+                .unreadable
+                .iter()
+                .find(|u| u.file.starts_with(file))
+                .unwrap()
+                .why
+        };
+        assert!(
+            why("copy").contains("not what its name says"),
+            "{}",
+            why("copy")
+        );
+        assert!(why("newer").contains("version 2"), "{}", why("newer"));
+        assert!(why("later").contains("passkey"), "{}", why("later"));
+        assert!(why("link").contains("regular file"), "{}", why("link"));
+        assert!(why("huge").contains("larger"), "{}", why("huge"));
+    }
+
+    #[test]
+    fn an_approval_that_cannot_be_read_approves_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = store(tmp.path());
+        s.add(token(), secret(), 100).unwrap();
+        s.approve(&handle(), &DEFINITION, 150).unwrap();
+        let path = s.approval_path(&handle());
+        let good = fs::read_to_string(&path).unwrap();
+
+        for bad in [
+            "{".to_string(),
+            good.replace("\"version\": 1", "\"version\": 2"),
+            good.replacen('{', "{\"by\": \"someone\",", 1),
+        ] {
+            fs::write(&path, bad).unwrap();
+            assert!(
+                matches!(
+                    s.usable(&handle(), &DEFINITION),
+                    Err(Refusal::Unreadable(_))
+                ),
+                "an unreadable approval was taken as one"
+            );
+            let listing = s.list().unwrap();
+            assert_eq!(listing.entries[0].standing, Standing::Unapproved);
+            assert_eq!(listing.unreadable.len(), 1);
+        }
+
+        // An approval for another handle, renamed into place.
+        let other = Handle::parse("acme-cloud/signing_key").unwrap();
+        fs::write(
+            &path,
+            good.replace("acme-cloud/api_token", &other.to_string()),
+        )
+        .unwrap();
+        assert_eq!(
+            s.usable(&handle(), &DEFINITION),
+            Err(Refusal::ChangedSinceApproval(handle()))
+        );
+    }
+
+    #[test]
+    fn an_invalid_entry_is_refused_before_anything_is_written() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = store(tmp.path());
+        let mut bad = token();
+        bad.uses.clear();
+        assert!(matches!(s.add(bad, secret(), 1), Err(Refusal::Invalid(_))));
+        assert_eq!(fs::read_dir(tmp.path().join("vault")).unwrap().count(), 0);
+    }
+}

@@ -4155,6 +4155,76 @@ no privilege at all — but read the paragraph above for what it does not close)
 or `docker`, or install an AppArmor profile. `mecha tools` prints the active
 sandbox, and `mecha tools --json` prints each tool's capabilities.
 
+## The vault
+
+`docs/VAULT-DESIGN.md` is the design and its rulings (V1 to V17). **Built
+so far is the store at rest, in `mecha-vault`**: no service, no socket,
+no command and nothing that uses a secret. What is built holds these, and
+later steps stand on them.
+
+**No verb returns a value.** A `Secret` goes in through `Store::add`.
+Nothing public gives one back; it does not print, serialize or clone.
+`Store::check` opens a value to say whether it opens, and drops it. The
+code that will use one (attach, then fill) is to live in this crate and
+nowhere else.
+
+**No edge between this crate and the agent's, in either direction.**
+`mecha-vault` depends on none of `mecha-core`, `mecha-cli`, `mecha-mail`
+and `mecha-slack`, and none of them depends on it. The second half keeps
+the code that opens a secret out of the agent's address space.
+`mecha-vault/tests/no_edge.rs` reads the manifests and fails on either.
+Its parser has its own test, since a check that read nothing would pass:
+the first draft missed `name.workspace = true`, and only the assertion
+that it had read *something* from `mecha-core` showed it.
+
+**An entry is bound to what it is for, by the cipher and not by a
+check.** Its origins, and for a token the requests and the redirect
+hosts, are fixed when it is made. `Entry::binding` is a digest of every
+fixed field, each written with its length in front, and the value is
+sealed with that digest as associated data. So an origin edited on disk
+does not move a password to another site: the value stops opening
+(`Refusal::SealBroken`), and it stays unopenable if the owner is talked
+into approving the edited entry, because `Store::approve` opens the value
+first. Counters are outside the binding, since they change with use.
+
+**An entry made after an approval is not the approved one.** The spec's
+edge is that an add must not be a replace in all but name: any process of
+the owner's may add, so one could remove an approved entry and add its
+own under the same handle, account and origins. Every entry gets a random
+id when it is added and the id is in the binding; an approval records the
+binding; `Store::usable` is where every use starts. Removing and adding
+gives a new id, and the old approval, put back by hand, reads as
+`ChangedSinceApproval`. An approval also names the definition it was
+given for (in step 1, the built-in vendor's host, requests and card
+descriptors), so a build that changes what an entry is used for needs the
+owner again.
+
+**The store decides whether an entry is the approved one, and never who
+may ask.** Adding is open to the owner's processes; approving and
+removing need proof the owner is present (`sudo` in step 1). That proof
+is the service's to check, which is not built, so nothing reaches
+`Store::approve` today.
+
+**Everything stored has one spelling and refuses what it does not
+understand.** An origin is `https` to a host by name, never an address:
+the vault is to resolve a name itself and vet each answer
+(`mecha-netguard`), and an entry naming an address would skip that. A
+path is plain segments with `*` for any one, with no `%`, since an
+encoded slash is a second spelling of a path. Each type is stored as the
+string it was parsed from and loads through the same parser, and every
+struct denies unknown fields. A file this build cannot read (a later
+version, a kind it does not know, a copy under another name, a link) is
+listed as unreadable with the reason, never used, and does not stop the
+others loading. An approval that cannot be read approves nothing.
+
+**The directory is the vault's alone or the store does not open.**
+`Store::open` refuses a directory any other user can enter. A store that
+opened anyway would give up every promise about who reads an entry, in
+silence.
+
+**Not on crates.io yet** (`publish = false`): a published version is
+forever, and this is a store with nothing in front of it.
+
 ## Code mode's interpreter
 
 `mecha-core/src/interpreter/` runs a model's program for code mode

@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The vault's store, the first part of it to exist** (`mecha-vault`,
+  `docs/VAULT-DESIGN.md` §3). An entry holds a secret that is written once
+  and never read back, sealed at rest, with the origins it may be used at
+  and, for a token, the requests it may go on. Editing those on disk does
+  not move a secret to another site; it makes the secret unopenable. An
+  entry made or changed after the owner's approval is not the approved
+  one. Nothing uses this yet: there is no service, no command and no
+  tool, and no feature to turn on.
 - **Settings → Skills can create a skill and edit a draft.** **New skill**
   asks for a name and opens the editor on a starter `SKILL.md`; the save is
   checked by the loader, refused when the name is already installed, and
