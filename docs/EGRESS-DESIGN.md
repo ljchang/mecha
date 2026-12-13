@@ -63,6 +63,8 @@ Exfiltration needs two things. The bit tracks one.
 | unconfined `shell` | model | **model** (`curl` anywhere) | direct |
 | `web_search` | model | **operator config** (`[[search]]`) | needs the operator's own backend to collude |
 | `web_open` | nobody: the handle picks a result | **the search backend** (a URL it returned) | which result was picked, to that page's host — `log2(N)` bits (`PROVENANCE-DESIGN.md` §4) |
+| `mail_message_pdf` | nobody: the message names its pictures | **the message's sender**, before any model read it | which message was opened, to that message's own sender (`TRIFECTA.md` channel 2b) |
+| `invoice_fetch` | nobody: the one argument is a month | **the owner** (the month's need list, and a definition root placed and the owner approved) | that the month was asked about, to vendors the owner pays (`VAULT-DESIGN.md` §7) |
 
 `WebSearch::input_schema` has three properties — `query`, `limit`, `depth`.
 **There is no destination field.** An injection can fill the channel; it cannot

@@ -1299,6 +1299,31 @@ const INSIDE_PICTURES_TIMEOUT: std::time::Duration = std::time::Duration::from_s
 /// The message `mail_message_pdf` was asked for: the one whose id matches,
 /// or the only one. More than one and none named is a refusal that lists
 /// them, since which receipt is meant is not this server's to guess.
+/// [`MailTools::message_tables`]'s answer for one message.
+fn tables_of(
+    provider: Provider,
+    account: &str,
+    thread_id: &str,
+    email: &Email,
+) -> Result<Value, String> {
+    use sha2::Digest as _;
+    let tables = crate::table::tables(&email.body_html).map_err(|e| e.to_string())?;
+    let sha256: String = sha2::Sha256::digest(email.body_html.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    Ok(json!({
+        "account": account,
+        "thread": thread_id,
+        "message": reply_id(provider, email),
+        "from": email.from_address,
+        "subject": email.subject,
+        "received": email.date_received,
+        "sha256": sha256,
+        "tables": tables,
+    }))
+}
+
 fn pick_message<'a>(
     provider: Provider,
     emails: &'a [Email],
@@ -1484,6 +1509,26 @@ impl MailTools {
             .thread_with_files(account, thread_id, FilesOf::Thread)
             .await?;
         Ok(files_listing(account.provider, &account.name, &emails))
+    }
+
+    /// One message's tables as rows of text, for the owner's page that
+    /// marks a mail as a month's statement (`mecha-mail tables`). Not a
+    /// tool: no model is shown it, and none reads the message on the
+    /// way ([`crate::table`]). With no `message_id`, a thread of one
+    /// message is that message, and a longer one is refused with its
+    /// messages listed, as a save to PDF is.
+    ///
+    /// `sha256` is of the body as the mailbox gave it, so what was read
+    /// can be told from what is there on a later day.
+    pub async fn message_tables(
+        &self,
+        account: Option<&str>,
+        thread_id: &str,
+        message_id: Option<&str>,
+    ) -> Result<Value, String> {
+        let (account, emails) = self.locate_thread(account, thread_id).await?;
+        let email = pick_message(account.provider, &emails, message_id)?;
+        tables_of(account.provider, &account.name, thread_id, email)
     }
 
     /// One of a thread's files, for the owner's reader (`mecha-mail file`):
@@ -4374,6 +4419,42 @@ mod tests {
             .create_account_name(None)
             .unwrap_err();
         assert!(err.contains("no default"), "{err}");
+    }
+
+    /// The owner's statement page is handed one message's tables, the
+    /// id a thread read shows for it, and a hash of the body as the
+    /// mailbox gave it. Nothing of the body but its tables' cells.
+    #[test]
+    fn a_messages_tables_come_with_which_message_and_a_hash_of_its_body() {
+        let mut mail = email("lab@example.org", &["me@example.org"], &[], "Card charges");
+        mail.body_html = "<p>Hello, this week's charges.</p><table>\
+                          <tr><th>Date</th><th>Merchant</th></tr>\
+                          <tr><td>12/03/2026</td><td>ACME CLOUD</td></tr></table>"
+            .into();
+        let out = tables_of(Provider::Google, "work", "t1", &mail).unwrap();
+        assert_eq!(out["account"], "work");
+        assert_eq!(out["thread"], "t1");
+        assert_eq!(out["message"], "<m1@x>");
+        assert_eq!(out["from"], "lab@example.org");
+        assert_eq!(out["received"], "2026-08-05T12:00:00Z");
+        assert_eq!(
+            out["tables"],
+            json!([[["Date", "Merchant"], ["12/03/2026", "ACME CLOUD"]]])
+        );
+        assert!(!out.to_string().contains("Hello"), "{out}");
+        // The hash is the body's, so one changed character is another.
+        let first = out["sha256"].as_str().unwrap().to_string();
+        assert_eq!(first.len(), 64);
+        mail.body_html.push(' ');
+        let again = tables_of(Provider::Outlook, "work", "t1", &mail).unwrap();
+        assert_ne!(again["sha256"], first);
+        // Outlook's id for a message is the provider's own.
+        assert_eq!(again["message"], "1");
+
+        // A body too large to read whole is refused, not read in part.
+        mail.body_html = " ".repeat(crate::table::MAX_HTML + 1);
+        let err = tables_of(Provider::Google, "work", "t1", &mail).unwrap_err();
+        assert!(err.contains("more than"), "{err}");
     }
 
     // ---- gmail reply synthesis ----

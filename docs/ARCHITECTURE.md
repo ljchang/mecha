@@ -4505,8 +4505,31 @@ disk, and only for the tool mecha's table names, so no other server is
 ever sent a method by this path. A vault that could not be told keeps
 the files and hands them over again; the result stays a success, since
 the files are here, with a line in the harness's words saying so. A
-month's need list is still set by hand (`mecha-vault need`): marking a
-statement from mail is not built.
+month's need list is still set by hand (`mecha-vault need`): the route
+that marks a statement from mail is not built.
+
+**The two halves that route will join are built, and neither holds a
+model** (V19). `mecha-mail tables <thread>` (`MailTools::message_tables`,
+`mecha_mail::table`) answers one message's tables as rows of cell text,
+with the id of the message and the SHA-256 of its body as the mailbox
+gave it. The parsing is the sanitizer's: the sender's markup is cut by
+`ammonia` to the tags that make a table and the few that break a line,
+with no attribute on anything, and what is scanned is that output and
+never the sender's bytes. A table inside a table is its own table, since
+mail lays its pages out with tables and the one with the figures is
+inside two others. Too much (a body over 8 MiB, a cell over 1,024
+characters, more than 10,000 rows) is refused and never cut short: a
+statement read in part is a month with charges missing and nothing to
+say so. `statement::read` then takes those rows, the approved vendors
+with the text a statement shows for each (the relay's
+`mecha/vault/vendors`), and a month, and answers the month's need list.
+A row names a vendor when a cell holds one of its descriptors, without
+regard to case or white space; a row is in the month when any date in
+it is. **A reading keeps counts and never a row**, and **a charge that
+could not be dated counts as needed**, with the count beside the vendor
+for the owner to see: leaving it out would be "no invoice needed" said
+of something not known. Dates are read month first (`12/03/2026`),
+unless the first figure cannot be a month.
 
 **Installed by root, run as a user of its own** (`scripts/vault/install.sh`,
 V13). The binary is root's in `/usr/local/bin`, since one the owner's
