@@ -12655,7 +12655,12 @@ records it reads and writes are the memory store's copies.
   is kept back under the key it was read from, as a new revision
   (`reappraisal::Shelf for SessionMemory`). `appraisals.jsonl` and
   `in-run.jsonl` keep each record as first written, and
-  `memory-session appraisals-backfill` leaves a reappraised copy as kept.
+  `memory-session appraisals-backfill` leaves a reappraised copy as kept
+  (`KeptAppraisals::reappraised`; a session's nightly record by its
+  session alone, as the store keys it). The cost is that such a copy no
+  longer gets the new revision a backfill writes when a later build reads
+  a word this one could not; the file still holds the record to read it
+  from.
   A forgotten session's record is not served to the pass and a write back
   to one is refused.
 - **A bearing on a reworded line does not outlive the wording.** Once a
@@ -12664,6 +12669,12 @@ records it reads and writes are the memory store's copies.
   line no longer has. A line left without one is counted
   (`Reappraised::unjudged`). That includes a record stamped with no call.
   The appraisal file still holds the bearing as first written.
+- **A claim's words are shown as they are.** `render` puts each claim's
+  statement between its tags without escaping, as `expectation::render`
+  does, so a claim can close its own envelope. What that can buy is a
+  different closed word for a bearing or an implication, and a second
+  answer for one line is counted (`Reappraised::strays`); no sentence
+  comes back.
 - **Bounded, and a reply that says nothing writes nothing.** At most
   `reappraisal::MAX_PER_PASS` calls a pass, newest record first, a seat
   for each. A record with no claim and no assumption is stamped with no

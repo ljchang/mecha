@@ -306,8 +306,11 @@ fn read_reply(text: &str, asked: &[&Line], claims: usize) -> std::result::Result
             reply.strays += 1;
             continue;
         }
-        // The first answer for a line is the one kept.
+        // The first answer for a line is the one kept, and a second is
+        // counted: a reply that answers one line twice is arguing with
+        // itself, whichever way the second went.
         if reply.judgments.contains_key(&id) {
+            reply.strays += 1;
             continue;
         }
         let mut because = Vec::new();
@@ -511,9 +514,11 @@ where
             continue;
         }
         tally.due += 1;
-        let (reply, model) = if row.claims.is_empty() && row.assumed.is_empty() {
+        // Whether a model was asked is said here, not read off the name
+        // of the model, which a provider may leave empty.
+        let (reply, model, called) = if row.claims.is_empty() && row.assumed.is_empty() {
             tally.nothing_to_read += 1;
-            (Reply::default(), String::new())
+            (Reply::default(), String::new(), false)
         } else {
             let Some(judge) = judge else {
                 tally.no_judge += 1;
@@ -556,14 +561,13 @@ where
                 read_reply(&response.message.text(), &asked, row.claims.len())
             };
             match read {
-                Ok(reply) => (reply, judge.model().to_string()),
+                Ok(reply) => (reply, judge.model().to_string(), true),
                 Err(why) => {
                     *tally.malformed.entry(why).or_default() += 1;
                     continue;
                 }
             }
         };
-        let called = !model.is_empty();
         let differs = apply(&mut row, &asked, reply, current, &model, now);
         match shelf.keep(during, &row) {
             Ok(()) if called => {
@@ -874,7 +878,9 @@ mod tests {
         let stamp = run.reappraised.clone().unwrap();
         assert_eq!((stamp.at, stamp.model.as_str(), stamp.times), (now, "m", 1));
         assert_eq!((stamp.asked, stamp.unjudged), (2, 0));
-        assert_eq!((stamp.support_unread, stamp.strays), (2, 1));
+        // Two strays: the line that was not asked, and the second answer
+        // for a line already answered.
+        assert_eq!((stamp.support_unread, stamp.strays), (2, 2));
         assert_eq!(stamp.under, digests(&after));
         // What happened, and what was expected at the time, are untouched.
         let was = record("apr-run", "s-run", "2026-12-03T00:00:00Z");
@@ -1097,12 +1103,19 @@ mod tests {
         assert_eq!(
             kept.reappraised(),
             [
-                (false, "s-night".to_string(), "apr-night".to_string()),
+                (false, "s-night".to_string(), String::new()),
                 (true, "s-run".to_string(), "apr-run".to_string()),
             ]
             .into_iter()
             .collect()
         );
+        // The store holds one nightly record a session whatever its id,
+        // so a second row for the session is that record; a run's records
+        // are apart by id.
+        use crate::memory_session::KeptAppraisals;
+        let again = kept.reappraised();
+        assert!(again.contains(&KeptAppraisals::key(false, " s-night ", "apr-other")));
+        assert!(!again.contains(&KeptAppraisals::key(true, "s-run", "apr-other")));
         for row in &kept.appraisals {
             assert_eq!(row.reappraised.as_ref().unwrap().times, 1, "{}", row.id);
             assert_eq!(row.implication, Some(Implication::Ask));

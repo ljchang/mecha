@@ -3,7 +3,7 @@
 
 use anyhow::{ensure, Result};
 use mecha_core::memory_session::{
-    learning::LEARNING_PROTOCOL, SessionMemory, SESSION_MEMORY_PROTOCOL,
+    learning::LEARNING_PROTOCOL, KeptAppraisals, SessionMemory, SESSION_MEMORY_PROTOCOL,
 };
 use std::path::PathBuf;
 
@@ -56,7 +56,8 @@ pub enum Cmd {
     LibraryRevert,
     /// Write every session appraisal in the appraisal file into the store,
     /// as this build reads it. Safe to run again: a record already there
-    /// is left as it is. A row that names no session is counted and
+    /// is left as it is, and so is one that was read again under a
+    /// changed charter line. A row that names no session is counted and
     /// passed over, and so is a row of a session that was forgotten, which
     /// is never kept again. A row the store refuses for another reason is
     /// listed and the exit is non-zero.
@@ -269,7 +270,7 @@ pub async fn execute(args: Args) -> Result<()> {
                     forgotten += 1;
                     continue;
                 }
-                if reappraised.contains(&(during, session.to_string(), row.id.clone())) {
+                if reappraised.contains(&KeptAppraisals::key(during, session, &row.id)) {
                     read_again += 1;
                     continue;
                 }
