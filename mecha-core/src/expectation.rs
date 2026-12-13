@@ -1078,9 +1078,14 @@ pub struct Summary {
     /// `held / (held + failed)`: how often an expectation that could be
     /// checked held. `None` over none.
     pub held_rate: Option<f64>,
-    /// `(held + failed) / (held + failed + undetermined)`: how many could
-    /// be checked at all. Read beside `held_rate`, never apart: vaguer
-    /// expectations raise the one by lowering the other. `None` over none.
+    /// `(held + failed) / (held + failed + undetermined)`, the unplaced
+    /// left out: how many could be checked at all. Read beside
+    /// `held_rate`, never apart: vaguer expectations raise the one by
+    /// lowering the other. A record the harness could not place
+    /// ([`Unjudged::Unplaced`]) was never set against what followed, so it
+    /// says nothing about its expectation and is in neither side; one that
+    /// nothing followed, or whose verdict cited nothing, could not be
+    /// checked and is counted. `None` over none.
     pub checkable: Option<f64>,
     /// Assumptions named on the judged records the judge was asked about.
     pub assumptions: usize,
@@ -1130,7 +1135,12 @@ impl Summary {
         }
         let checked = s.held + s.failed;
         s.held_rate = (checked > 0).then(|| s.held as f64 / checked as f64);
-        let all = checked + s.undetermined;
+        let unplaced = s
+            .unjudged
+            .get(Unjudged::Unplaced.wire())
+            .copied()
+            .unwrap_or(0);
+        let all = checked + s.undetermined.saturating_sub(unplaced);
         s.checkable = (all > 0).then(|| checked as f64 / all as f64);
         s
     }
@@ -1156,6 +1166,13 @@ impl Summary {
             pct(self.held_rate),
             pct(self.checkable),
         );
+        if let Some(unplaced) = self.unjudged.get(Unjudged::Unplaced.wire()) {
+            let _ = write!(
+                line,
+                " · {unplaced} of the undetermined could not be placed in their transcript \
+                 and are left out of checkable"
+            );
+        }
         if self.assumptions > 0 {
             let _ = write!(
                 line,
@@ -1702,7 +1719,15 @@ mod tests {
         assert_eq!((s.asked, s.judged), (5, 5));
         assert_eq!((s.held, s.failed, s.undetermined), (0, 1, 4));
         assert_eq!(s.held_rate, Some(0.0));
-        assert_eq!(s.checkable, Some(0.2));
+        // One of the four undetermined was never placed, so it is in
+        // neither side: one checked of four that could have been.
+        assert_eq!(s.checkable, Some(0.25));
+        let line = s.line().unwrap();
+        assert!(
+            line.contains("1 of the undetermined could not be placed")
+                && line.contains("checkable 25%"),
+            "{line}"
+        );
         assert_eq!((s.assumptions, s.assumptions_refuted), (3, 1));
         assert_eq!(s.ungrounded, 4);
     }

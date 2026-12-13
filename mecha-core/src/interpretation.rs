@@ -227,7 +227,7 @@ pub(crate) fn parse_reply(text: &str) -> std::result::Result<ReplyDraft, Malform
             Some(Value::String(b)) => Bearing::parse(b),
             Some(_) => return Err(Malformed::Shape("judgments.bearing")),
         };
-        // Support is the one field read leniently: an entry that is no
+        // Support is read leniently, as the model's own notes are: an entry that is no
         // index into the claims (a sentence, a pointer, a negative number)
         // is dropped and counted, and the judgment stands with what is
         // left. Refusing the reply for it cost the whole record, direction
