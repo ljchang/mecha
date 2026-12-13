@@ -87,7 +87,11 @@ pub async fn execute(args: Args) -> Result<()> {
                 })
                 .and_then(|image| mecha_core::imagegen::server_key(image).ok())
             {
-                findings.extend(doctor::check_image_segmentation(&home, &server));
+                findings.extend(doctor::check_image_segmentation(
+                    &home,
+                    &server,
+                    chrono::Utc::now(),
+                ));
             }
             // The LoRA registry's files are checked against the folders
             // `[image]` and `[video]` name, so it reads the same config.

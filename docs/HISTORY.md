@@ -14,6 +14,65 @@ still worth knowing about, because the next person will otherwise re-derive it.
 
 ## What shipped, and when
 
+### Image learning: the owner's verdicts, Redraw with a reason, and the people count made to run (2026-12-10 to 12-13)
+
+The owner wanted pictures to get better from use without retraining a
+model by hand. `IMAGE-LEARNING-DESIGN.md` (#974) is the plan, and its
+first two steps shipped. Step 1 is the record: #979 (merged `debb52453`)
+adds the `imagelearn` store, the pinned bytes of a judged picture and
+`forget`'s reach into both, and #988 (merged `b167f183d`, deployed
+2026-12-11) adds the routes and the 👍 / 👎 row on a picture card. Step 2a,
+#1009 (merged `ff97928a2`, deployed 2026-12-12), makes the card's
+Regenerate a Redraw that asks why and records the answer. The picture half
+of the embeddings server follows the switch (#1004). The first day of
+marks then led somewhere the plan had not: #1016 has the measurement,
+#1015 (merged `df5039eee`) the doctor finding, and #1020 (merged
+`f7f411395`) the one rule built from it; all three deployed 2026-12-13
+with main `e5e6f9a34`. `ARCHITECTURE.md` §Image generation ("counted
+after it is drawn") has the rules.
+
+What the marks said: 21 of the first 28 👎 were `extra_person`, all on
+one-person scenes. The count that exists for exactly that
+(`imagegen::PeopleCheck`, since 2026-11-12) saw 19 of the 21 when run
+afterwards, and had never run on this machine: 0 of 579 manifests held a
+`people_check`.
+
+Traps worth keeping:
+- **A guard that degrades by design still needs somewhere to say so.** The
+  count keeps the picture when the server cannot segment, which is right
+  for the picture and silent for the owner: a ComfyUI upgrade's model
+  paths listed no checkpoints folder, and for four weeks nothing was
+  counted and nothing said it. The answer is now kept per server and read
+  by `mecha doctor` (`imagegen::Segmenting`,
+  `doctor::check_image_segmentation`). Ask of any check that fails open:
+  who is told, and where.
+- **A reason with marked pictures is measured before it is given an
+  action.** Step 2 planned an action per Redraw reason. Measured first,
+  `extra_person` needed none: a Redraw is already a counted draw at a
+  fresh seed, and the fault was the count not running.
+- **What keeps a restage's room keeps its extra person.** A restage is
+  drawn at its scene's seed. Of the one-person restages that followed a
+  picture counted over at the same seed, 15 of 25 were over themselves,
+  against 16 of 126 after one counted right. So one counted over is drawn
+  again at fresh seeds (the owner's ruling, IL15; `imagegen::Again`), and
+  the first render is kept unless a later one is not over.
+- **A replay without the LoRA does not reproduce a fault the LoRA helps
+  draw.** The 33 restages on record that had counted over were replayed
+  on the rule's build: 18 of the 27 that could be read counted right at
+  the first render, at the scene's own seed, because a replay draws with
+  no LoRA. Of the 9 still over, fresh seeds fixed 4, and moved the room
+  (layout similarity 0.66 at the scene's seed, 0.35 at fresh ones, at the
+  median). The number that matters is the one read from real use, which
+  the manifest's `people_check` now holds.
+- **A count that looks wrong may be right.** Three-person scenes counted
+  over in 23 of 26. Looked at by eye, every count matched its picture:
+  18 were one chat whose pictures hold more people than its scene lists,
+  and 5 a cast member drawn twice. 26 pictures were 10 seeds and three
+  chats, which is not a rate.
+- **Labelling a pull request `ready` straight after a push re-runs the
+  old head's checks and cancels the new head's** (#1009). Re-run the
+  head's own run by id.
+
 ### Mail forwarding, with the attachments chosen (2026-12-10)
 
 Once a chat could fetch an attachment, the owner's next need was to send one

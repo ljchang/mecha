@@ -56,8 +56,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   extra person is never drawn again, and a mask asked for by words is not
   made. The picture tool now keeps the server's answer in
   `~/.mecha/image/segmentation.json`, and the doctor reports a "cannot"
-  with the server's reason and the date it was first given. It clears on
-  the next picture after the server can.
+  with the server's reason, how long ago it was first given, and what
+  mends that reason (the checkpoint in a folder the server reads, or a
+  ComfyUI new enough to have the SAM 3 node). A mask asked for by words
+  records its answer as a counted picture's ask does. It clears on the
+  next such picture after the server can.
 - **An email can be saved as a PDF.** The new `mail_message_pdf` tool prints
   one message (its From, To, Date and Subject, then its body) into the
   chat's folder, so a receipt that arrived as an email with no file can be
