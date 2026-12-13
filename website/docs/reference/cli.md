@@ -687,6 +687,40 @@ mecha replay 20260805T091500 --on-divergence error --json > replay.json   # CI g
 mecha replay ~/.mecha/sessions/20260805T091500-3f2a1b7c.jsonl -m qwen3-14b -p local
 ```
 
+## `imagelearn`
+
+What learns from your thumbs on pictures. Needs `image` and
+`image_learning` on.
+
+```
+mecha imagelearn calibrate [--report | --again] [--limit <N>] [--json]
+```
+
+| Flag | Description |
+|---|---|
+| `--report` | Ask nothing: print the table over the pictures already judged. |
+| `--again` | Ask about every rated picture again, also those already judged. |
+| `--limit <N>` | Judge at most N pictures in this run. |
+| `--json` | Print the table as JSON. |
+
+`calibrate` shows each picture you rated to the judges (the loaded vision
+model and the face reader), once, and prints how often each judge agrees
+with you. A picture counts as rated when a thumb stands on it, or when you
+pressed Redraw on it and did not say "nothing wrong, another". **caught** is
+the share it flagged of the pictures you faulted for the fault it looks for;
+**false alarms** is the share it flagged of the pictures you liked. A judge
+with too few rated pictures on a side reads `unmeasured`, unless a rate it
+does have enough pictures for already rules it out (`misses`). Use `--again`
+after installing the face detector, or when a run was cut short. The run waits while a call is live or another run holds the
+model, and never loads a model the router does not hold; name another with
+`-p`. Your pictures are the ones you chose to rate, so the rates describe
+those, not every picture drawn.
+
+```bash
+mecha imagelearn calibrate              # judge what is new, then the table
+mecha imagelearn calibrate --report     # the table only
+```
+
 ## `outbox`
 
 Review, edit, release, or reject staged outbound actions. `list` is the default

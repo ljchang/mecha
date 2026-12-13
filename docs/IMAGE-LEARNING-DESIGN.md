@@ -298,8 +298,10 @@ every comparison. It is a reward model without the RL.
   and agreement on the hardest cases the model could find is a different
   number every night. Each contact sheet carries a share of uniformly drawn
   pairs beside the least-sure ones. IL7's bar and step 3's judge
-  calibration are read off the uniform share only. **The uniform share is
-  never fitted.** Its picks are kept out of the taste model's training, or
+  calibration are read off the uniform share only. (Step 3's first read,
+  §9, is off the owner's own taps: no uniform share exists until the
+  contact sheet draws one, and its table says which it was read from.)
+  **The uniform share is never fitted.** Its picks are kept out of the taste model's training, or
   the bar would be measured in-sample on a model that then gates bank
   candidates and nightly arms.
 
@@ -817,6 +819,19 @@ Each step is useful on its own, and each has a gate before the next.
     manifest's `people_check.layout` is what real use is read by.
   - A restage onto a room photo is an edit, is counted for the record
     alone (since 2026-12-13), and is not part of this.
+- **IL16. A judge's bar (added 2026-12-13, open).** What a judge must
+  reach on the owner's rated pictures before it may stand in for the owner
+  on its axis: gate a bank candidate, pick among nightly renders, or call
+  for a redraw. *Proposed, and written into `imagelearn::calibrate::Bar`
+  before the first run so the numbers could not choose it:* at least 20
+  pictures the owner faulted for its reason and 50 the owner liked, each
+  scored by the judge; at least 0.70 of the faulted flagged, IL7's figure;
+  at most 0.10 of the liked flagged. A judge short of either count is
+  unmeasured and gates nothing, unless a rate it does have enough pictures
+  for is already outside the bar. Whether the bar is these numbers, whether
+  it is an owner setting beside IL7's, and whether it is read on the
+  owner's taps or waits for the uniform share, are the owner's to rule.
+  Nothing gates on a judge's row until then.
 
 ## 11. Out of scope
 

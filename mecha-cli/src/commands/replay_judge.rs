@@ -333,7 +333,7 @@ fn prompt_of(render: &Value, picture: &Path) -> Option<String> {
 /// ArcFace, fetched on a judge's first use and never by a feature's
 /// install). `None` when the face detector is not installed: faces and
 /// identity are then not judged, and that is said.
-async fn load_faces() -> Result<Option<std::sync::Arc<rj::IdentityJudge>>> {
+pub(super) async fn load_faces() -> Result<Option<std::sync::Arc<rj::IdentityJudge>>> {
     use mecha_core::face;
     let Some(detector) = face::weights()? else {
         eprintln!(
@@ -371,6 +371,12 @@ pub(crate) async fn arcface_weights() -> Result<std::path::PathBuf> {
     .await
 }
 
+/// How a question that never reached the judge is said in a judgement's
+/// errors: the model server down or unreachable, as against a judge that
+/// answered and could not be read. A caller that keeps readings tells the
+/// two apart by it (`mecha imagelearn calibrate`).
+pub(super) const UNREACHED: &str = "the judge could not be reached";
+
 /// One question, answered or not: the answer's text, or why there is none.
 async fn ask(
     provider: &dyn mecha_core::provider::Provider,
@@ -379,7 +385,7 @@ async fn ask(
     let response = provider
         .complete(&request, None)
         .await
-        .map_err(|e| format!("the judge could not be reached ({e:#})"))?;
+        .map_err(|e| format!("{UNREACHED} ({e:#})"))?;
     if response.stop_reason == mecha_core::message::StopReason::Refusal {
         return Err("the judge refused".into());
     }
@@ -512,6 +518,40 @@ async fn judge_one(
             None
         }
     };
+    battery(
+        follower,
+        router,
+        pass,
+        faces,
+        "replay judges",
+        &mut j,
+        bytes,
+        base_bytes,
+        scene,
+    )
+    .await?;
+    Ok(j)
+}
+
+/// The judges over one picture: its people, faces and identities, and
+/// every clause its `scene` says it shows, asked of the picture, of the
+/// picture it started from (`base_bytes`) and of each identified person's
+/// crop. What they said goes into `j`; where the picture and its record
+/// came from is the caller's (a replay's sample here, a picture the owner
+/// rated in `mecha imagelearn calibrate`), and so is `what`, the name its
+/// hold on the model is listed under.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn battery(
+    follower: &Follower,
+    router: Option<&str>,
+    pass: &QuarantinedPass,
+    faces: Option<&std::sync::Arc<rj::IdentityJudge>>,
+    what: &str,
+    j: &mut Judgement,
+    bytes: Vec<u8>,
+    base_bytes: Option<Vec<u8>>,
+    scene: Option<mecha_core::scene::Scene>,
+) -> Result<()> {
     if let Some(s) = &scene {
         j.people_recorded = s.people_known.then_some(s.people.len());
     }
@@ -555,7 +595,7 @@ async fn judge_one(
         Err(e) => {
             j.errors
                 .push(format!("the picture could not be shown: {e:#}"));
-            return Ok(j);
+            return Ok(());
         }
     };
     let shown_base = match shown_base {
@@ -572,7 +612,7 @@ async fn judge_one(
     super::replay_persona::wait_for_owner(router).await?;
     super::replay_persona::guard_load(router, pass.model(), false).await?;
     let (held, bound) = follower
-        .enter("replay judges", |s| {
+        .enter(what, |s| {
             eprintln!("waiting: the model is switching to {}", s.to)
         })
         .await?;
@@ -580,20 +620,20 @@ async fn judge_one(
     j.people_asked = verdict(
         ask_of(provider.as_ref(), pass, &shown, rj::PEOPLE_QUESTION).await,
         rj::count,
-        &mut j,
+        j,
     );
     for clause in clauses.iter().cloned() {
         let question = clause.question();
         let picture_says = verdict(
             ask_of(provider.as_ref(), pass, &shown, &question).await,
             rj::yes_no,
-            &mut j,
+            j,
         );
         let base_says = match &shown_base {
             Some(b) => verdict(
                 ask_of(provider.as_ref(), pass, b, &question).await,
                 rj::yes_no,
-                &mut j,
+                j,
             ),
             None => None,
         };
@@ -633,7 +673,7 @@ async fn judge_one(
             Some(c) => verdict(
                 ask_of(provider.as_ref(), pass, c, &question).await,
                 rj::yes_no,
-                &mut j,
+                j,
             ),
             None => None,
         };
@@ -642,7 +682,7 @@ async fn judge_one(
             let shows = verdict(
                 ask_of(provider.as_ref(), pass, other, &question).await,
                 rj::yes_no,
-                &mut j,
+                j,
             );
             elsewhere.push(rj::Elsewhere { person: *p, shows });
         }
@@ -653,7 +693,7 @@ async fn judge_one(
         });
     }
     drop(held);
-    Ok(j)
+    Ok(())
 }
 
 #[cfg(test)]
