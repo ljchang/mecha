@@ -23,13 +23,16 @@ mecha-slack/    the Slack transport; has no mecha-core dependency, and must
                 never gain one — that is why it is a crate and not a module
 mecha-netguard/ the list of addresses a fetch must not reach; depends on
                 nothing, so every process that vets a hop takes the same one
+mecha-vault/    secrets written once and never read back; the agent's crates
+                and this one must not depend on each other, either way
 eval/           the case set and its fixtures
 website/        the Docusaurus documentation site
 docs/           design and research notes, not user documentation
 results/        local only (untracked since 2026-10-04): run output and scorecards, on the operator's disk
 ```
 
-Five workspace members, all published to crates.io. A new one that anything
+Six workspace members. All but `mecha-vault` are published to crates.io; it
+is `publish = false` until it is more than a store. A new one that anything
 published depends on must be added to the release workflow's publish list in
 the same change that introduces it.
 

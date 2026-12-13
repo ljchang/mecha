@@ -118,6 +118,7 @@ everything that is not a read.
 | [`mecha-mail`](mecha-mail/) | Gmail, Outlook and their calendars behind one provider-neutral surface, as stdio MCP servers. The model names an *account*, never a provider. |
 | [`mecha-slack`](mecha-slack/) | A Slack client — Socket Mode, the Web API, files both ways. Has no `mecha-core` dependency and must never gain one. |
 | [`mecha-netguard`](mecha-netguard/) | The addresses a fetch must never reach (loopback, private, link-local, tailnet, multicast, and the same behind IPv6 spellings). No dependencies, so every process that vets a hop takes one list. |
+| [`mecha-vault`](mecha-vault/) | A write-only store for the secrets the assistant uses and never reads. In progress: the store at rest only. Not yet on crates.io. |
 
 Alongside it, [**mecha-factory**](https://github.com/ljchang/mecha-factory) is
 the public surface in both directions: what the agent makes becomes a durable,
