@@ -130,9 +130,10 @@ pub struct ImageConfig {
     /// `models/loras`; any other server's picture LoRAs are left out until
     /// it is set.
     pub loras_dir: Option<Vec<std::path::PathBuf>>,
-    /// Count the people in a new picture after it is drawn and draw it
-    /// again when it shows more than the scene has ([`PeopleCheck`]). On by
-    /// default; `false` draws every picture once, as before.
+    /// Count the people in a picture after it is drawn ([`PeopleCheck`]):
+    /// a new one is drawn again when it shows more than the scene has, and
+    /// an edit is counted for the record alone. On by default; `false`
+    /// counts nothing and draws every picture once, as before.
     pub people_check: bool,
 }
 
@@ -2223,9 +2224,10 @@ const FAR_OVER: &str = "far over the cast";
 /// twice for the same crowd and then said to be wrong (review of #874).
 fn more_than_listed(next: &crate::scene::Scene, change: &[&str]) -> bool {
     // People by a word for them: read in the place, in what they do
-    // together, and in who each is; and in `change`, the words of an edit
-    // or of a retouch line beside the scene, which can put people in a
-    // picture that no part of its scene names.
+    // together, and in who each is; and in `change`, the caller's own
+    // words for a change to the picture (a retouch line, a painted
+    // region's), which can put people in it that no part of its scene
+    // names.
     const CROWD: &[&str] = &[
         "people",
         "crowd",
@@ -3626,7 +3628,9 @@ impl ImageGenerate {
         // ComfyUI, so a Mac is charged whenever the call may segment.
         // Asked only of a call that may segment or wants the count: with
         // neither, every generation asked the server about SAM ahead of the
-        // gauge (review of #874, pass 6).
+        // gauge (review of #874, pass 6). Any picture may be counted, so
+        // with `people_check` on that is every call: a yes is kept for the
+        // process, and a server that cannot segment is asked each time.
         let can_segment = (may_segment || wants_count)
             && (cfg!(target_os = "macos") || self.backend.segments().await);
         let may_segment = may_segment && can_segment;
@@ -5506,6 +5510,18 @@ impl Tool for ImageGenerate {
         // Known before the plan: a call that changes a picture's own
         // pixels, or carries a retouch line, is never drawn again.
         let draws_again = call.draws_again_when_over();
+        // The caller's own words for a change to the picture, read for a
+        // crowd beside the scene's (`more_than_listed`): a retouch line and
+        // what a painted region asks for. Never a sentence the plan
+        // composes: "Place the people described below in this room." names
+        // people in every placement, and an edit's lines carry clothes and
+        // poses, which a new picture's count does not read either.
+        let change: Vec<String> = call
+            .retouch
+            .iter()
+            .cloned()
+            .chain(call.regions.iter().map(|r| r.words.clone()))
+            .collect();
         let counts_people = match self
             .memory_guard(
                 tuning.model.unwrap_or_default(),
@@ -7645,12 +7661,7 @@ impl Tool for ImageGenerate {
                 (true, true) => Some((plan.people.len(), Again::of(plan.seed, req.seed))),
                 (true, false) => (!eyes).then_some((plan.people.len(), Again::RecordOnly)),
             };
-            // The words of the change itself, read for a crowd beside the
-            // scene's: an edit's instruction and a retouch line.
-            let change: Vec<&str> = [Some(plan.instruction.as_str()), plan.also.as_deref()]
-                .into_iter()
-                .flatten()
-                .collect();
+            let change: Vec<&str> = change.iter().map(String::as_str).collect();
             let mut people_check: Option<PeopleCheck> = None;
             // A crowd in the words is left uncounted, and said so in the
             // manifest: unrecorded, it could not be told from a picture
@@ -7815,12 +7826,14 @@ impl Tool for ImageGenerate {
                 (Some(a), Some(b)) => Some(format!("{a}; {b}")),
                 (a, b) => a.or(b),
             };
-            let temp_said = |left: &str| {
+            let temp_logged = |left: &str| {
                 if ctx.image_trail.is_some() {
                     tracing::debug!("image server temp copies not removed: {left}");
                 } else {
                     tracing::warn!("image server temp copies not removed: {left}");
                 }
+            };
+            let temp_said = |left: &str| {
                 format!(
                     " The image server's temp copies could not all be removed: {left}. Check \
                      [image] server_temp_dir — for ComfyUI, the --temp-directory path with \
@@ -7828,6 +7841,9 @@ impl Tool for ImageGenerate {
                 )
             };
             let mut left_copies = left;
+            if let Some(left) = &left_copies {
+                temp_logged(left);
+            }
             let mut left = left_copies.as_deref().map(temp_said).unwrap_or_default();
             let bytes = match image {
                 Ok(bytes) => bytes,
@@ -7889,8 +7905,15 @@ impl Tool for ImageGenerate {
             // An edit is counted too, for the record alone: the picture as
             // it will be saved, once. A count that cannot be made keeps
             // the picture, as a new one's does: the copy counted is the
-            // count's, and the one saved never leaves this hand.
-            if let Some(expected) = record_only {
+            // count's, and the one saved never leaves this hand. Not asked
+            // of a job already stopped (a re-shoot whose second pass was):
+            // the picture in hand is saved, and nothing more is sent.
+            let stopped = ctx.cancel.as_ref().is_some_and(|c| c.is_cancelled());
+            if let Some(expected) = record_only.filter(|_| !stopped) {
+                // The unload armed above would free the server under the
+                // count where `unload_after_secs` is short: disarmed, and
+                // armed again once the count is done.
+                me.generation.fetch_add(1, Ordering::SeqCst);
                 let mut kept: Vec<String> = Vec::new();
                 let (_, check) = me
                     .counted(
@@ -7905,12 +7928,13 @@ impl Tool for ImageGenerate {
                     )
                     .await;
                 people_check = Some(check);
-                // The count ran after the job's unload was armed.
                 me.arm_unload();
                 if !kept.is_empty() {
+                    let kept = kept.join("; ");
+                    temp_logged(&kept);
                     left_copies = Some(match left_copies.take() {
-                        Some(had) => format!("{had}; {}", kept.join("; ")),
-                        None => kept.join("; "),
+                        Some(had) => format!("{had}; {kept}"),
+                        None => kept,
                     });
                     left = left_copies.as_deref().map(temp_said).unwrap_or_default();
                 }
@@ -13920,6 +13944,39 @@ mod tests {
         std::fs::remove_dir_all(dir).ok();
     }
 
+    /// People placed on a room photo are counted for the record: the
+    /// sentence the plan writes for every placement ("Place the people
+    /// described below in this room.") is not a crowd in anyone's words.
+    #[tokio::test]
+    async fn people_placed_on_a_room_photo_are_counted_for_the_record() {
+        let (url, seen) = counting_server(&[2]).await;
+        let (dir, store) = (tempdir(), tempdir());
+        std::fs::create_dir_all(dir.join("inbox")).unwrap();
+        std::fs::write(dir.join("inbox/room.png"), picture(30, [90, 90, 90])).unwrap();
+        let out = tool(&url)
+            .call(
+                json!({"scene": {"setting": {"photo": "inbox/room.png"}, "people": [
+                    {"who": "a gardener", "wearing": "overalls", "doing": "watering"}]}}),
+                &clean(scene_ctx(&dir, &store, "chat-a")),
+            )
+            .await
+            .unwrap();
+        assert!(!out.is_error, "{}", out.content);
+        let manifest = manifest_of(&dir, &out.content);
+        assert_eq!(manifest["route"], "placed");
+        let sent = seen.lock().unwrap().clone();
+        assert_eq!(prompts(&sent).len(), 2, "one render, one count: {sent:?}");
+        assert!(!out.content.contains("seem"), "{}", out.content);
+        assert_eq!(
+            manifest["people_check"],
+            json!({"expected": 1, "seen": [2], "kept": 0, "stopped": null,
+                   "record_only": true, "layout": null})
+        );
+        for d in [dir, store] {
+            std::fs::remove_dir_all(d).ok();
+        }
+    }
+
     /// An edit of a picture whose camera is someone's eyes is not counted:
     /// a hand of the person not drawn is in the frame, and the plan of an
     /// edit does not say so as a new picture's does.
@@ -14172,7 +14229,7 @@ mod tests {
             },
             &[]
         ));
-        // An edit's own words can name a crowd its scene does not.
+        // A change's own words can name a crowd its scene does not.
         assert!(more_than_listed(
             &crate::scene::Scene::default(),
             &["Add a crowd in the background."]

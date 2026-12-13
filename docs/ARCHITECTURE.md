@@ -1363,8 +1363,10 @@ loop is what stops a picture loop (`IMAGE-DESIGN.md` §5.5).
     said, and the manifest's row has `record_only: true`. The same
     pictures are left out as above, and two more: one whose camera is
     someone's eyes, which an edit of a picture keeps without the plan
-    saying so, and one whose change names a crowd in its own words (an
-    edit's instruction, a retouch line). Counted afterwards over the
+    saying so, and one whose change names a crowd in the caller's own words (a
+    retouch line, a painted region's; never a sentence the plan
+    composes, since "Place the people described below in this room."
+    is every placement's). Counted afterwards over the
     pictures on record, 12 of 112 such one-person pictures were over (6
     of 16 placed, 4 of 30 retouched, 1 of 25 edited, 1 of 27 restaged
     onto a room photo, 0 of 14 re-shot). What a count over means on an
