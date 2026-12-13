@@ -42,10 +42,14 @@ so). Open work:
   (the count is it); `body` has 7 marked pictures and the other four
   reasons none, so none can be measured against a plain Regenerate yet.
   IL11's deliberate variation is not built either.
-- **Not counted:** an edit of a picture (a retouch, a masked edit, a
-  restage or a placement onto a room photo, a re-shoot) and a layered
-  build. Run afterwards over the pictures on record, 12 of 112 such
-  one-person pictures counted over (`IMAGE-LEARNING-DESIGN.md` §9).
+- **Counted, and nothing done with the count:** an edit of a picture (a
+  retouch, a masked edit, a restage or a placement onto a room photo, a
+  re-shoot) and a layered build are counted for the record alone
+  (`imagegen::Again::RecordOnly`, the row's `record_only`). Run afterwards
+  over the pictures on record, 12 of 112 such one-person pictures counted
+  over. Whether one counted over is said, or drawn again, is a decision
+  for after the manifests are read; an edit of a picture nobody has named
+  the people of is still not counted.
 - **Not started:** steps 3 to 7 (judge calibration, the taste model and
   reference bank, the nightly loop and contact sheet, scene-writing, LoRA
   compiling). Nothing in mecha embeds a picture yet, though the embeddings

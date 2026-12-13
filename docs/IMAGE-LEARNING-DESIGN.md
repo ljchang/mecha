@@ -617,7 +617,7 @@ Each step is useful on its own, and each has a gate before the next.
      does on a server that can segment, and there is no second arm to
      measure it against. It is not every Redraw. On a room photo a
      Redraw is drawn onto the photo again, and with no scene record it is an
-     edit of the picture shown: both are edits, and neither is counted; nor is a first-person view, a picture with someone named out
+     edit of the picture shown: both are edits, and neither is drawn again (the first is counted for the record alone since 2026-12-13; the second has no cast to count against); nor is a first-person view, a picture with someone named out
      of frame, or a scene whose words name a crowd. Whether any of the 21
      was one of those last three is not in the records this was read from.
      What the reason is still good for is the readout: a counted
@@ -631,9 +631,12 @@ Each step is useful on its own, and each has a gate before the next.
      names a size, so it was counted and said, never drawn again: 10 of the
      21, and of the 152 such one-person restages on record, 32 count over.
      (Since IL15 it is drawn again at other seeds, §10.)
-     A restage onto a room photo is an edit and is not counted at all (run
+     A restage onto a room photo is an edit and was not counted at all (run
      here anyway, 1 of 27 is over), like a picture placed in a room, a
-     retouch and an edit. IL15 is the first of these.
+     retouch and an edit. IL15 is the first of these. Since 2026-12-13
+     the rest are counted as they are drawn, for the record alone
+     (`imagegen::Again::RecordOnly`): never drawn again and never said,
+     until the manifests say what a count over means on an edit.
 
 3. **Judge calibration.** The replay judges run over verdicted pictures, and
    their agreement with the owner is measured. This decides which judges can
@@ -812,8 +815,8 @@ Each step is useful on its own, and each has a gate before the next.
     the picture restaged from was 0.66 at the median at the scene's seed
     and 0.35 at fresh seeds. The owner shipped it on those numbers; the
     manifest's `people_check.layout` is what real use is read by.
-  - A restage onto a room photo is an edit, is not counted, and is not
-    part of this.
+  - A restage onto a room photo is an edit, is counted for the record
+    alone (since 2026-12-13), and is not part of this.
 
 ## 11. Out of scope
 
