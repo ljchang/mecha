@@ -192,7 +192,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   something other than a sentence, `mecha distill` refused the whole
   appraisal and stored nothing (`malformed … shape:goal_hypotheses`). The
   note is now passed over and counted on the record (`notes_unread`), and
-  the rest of the appraisal is kept.
+  the rest of the appraisal is kept. `mecha sessions appraise` prints the
+  count.
+- **The share of in-run expectations that could be checked leaves out the
+  ones never looked at.** `checkable` on the `in-run expectations` line
+  (`mecha distill`, `mecha sessions appraise`) counted a record the
+  harness could not find its place for as one that could not be checked.
+  Such a record was never set against what followed, so it is now out of
+  the share and the line says how many there were. The figure is higher
+  than 0.1.25 printed for the same store.
+- **An appraisal's support that names no claim is counted.** A judgment
+  that cited claim 7 of two had that entry dropped without a trace; it is
+  now in `support_unread` with the sentences and pointers. A record made
+  before this counts only the latter, so its figure is a floor.
 
 ## [0.1.25] - 2026-12-11
 

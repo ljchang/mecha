@@ -46,8 +46,9 @@ did before this work. Open work:
   verdict out of `checkable` and its line says how many.
 - **To read, the same week:** whether support is still being lost
   (`TextAppraisal::support_unread`, which since #1045 also counts a number
-  that names no claim offered). In the 24 in-run records of 2026-12-12
-  and 12-13 it follows the model: the 8 made by Qwen3.6 kept none of their
+  that names no claim offered; on a record made before it the figure is a
+  floor). The figures here are the stored fields of the 24 in-run records
+  of 2026-12-12 and 12-13, so floors. It follows the model: the 8 made by Qwen3.6 kept none of their
   support (51 entries dropped, one a judgment), and the 16 made by Qwen4
   kept 40 and dropped 40, 38 of those at the end of a run. The in-run
   prompt gave `because` in its example and never said what it was; it
