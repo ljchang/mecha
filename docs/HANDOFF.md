@@ -144,8 +144,11 @@ open has shipped and is in HISTORY (#902 to #914). Open work:
   measure`, 2026-12-06), so the acted-on measure has nothing to count.
 - **GitHub board:** conda and container counts
   (`GITHUB-DASHBOARD-DESIGN.md` §7, step 5).
-- **The vault** waits until this autonomous-work shape is built (owner's
-  ruling), so its use cases are known.
+- **The vault** is designed and not built (`VAULT-DESIGN.md`, merged
+  2026-12-13, rulings V1 to V17). Step 0's count ran on the owner's real
+  list; two questions it raised wait on the owner before step 1 (its
+  §11: how a list that arrives as mail gets marked, and charges the list
+  does not show yet).
 
 **Recall (on in the owner's web chat since 2026-11-17).** `[features] recall`
 hands a web chat clean passages from earlier chats and runs.
