@@ -610,7 +610,7 @@ impl Service {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::client::Client;
     use crate::fetch::tests::{json, mine, ready, served, slow_vendor, vendor, OWNER};
@@ -622,7 +622,7 @@ mod tests {
 
     /// The made-up vendor's list: one invoice for December and two for
     /// November. Its definition says a card is charged the month after.
-    fn listed(target: &str) -> (u16, Vec<u8>) {
+    pub(crate) fn listed(target: &str) -> (u16, Vec<u8>) {
         match target {
             "/v2/invoices?per_page=100&page=1" => json(serde_json::json!({"invoices": [
                 {"invoice_uuid": "inv-12", "invoice_period": "2026-12", "amount": "3.00"},

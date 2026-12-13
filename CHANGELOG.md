@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`mecha-vault-relay`: what mecha will start to reach the vault.** It
+  speaks MCP on its standard streams and forwards to the vault's socket,
+  holding nothing itself. It offers one tool, `invoice_fetch`, whose
+  only argument is a month; a call that names anything else is refused
+  before the vault is asked. A month's invoices come back as a line for
+  each vendor and each PDF as a file mecha saves. Setting a month's
+  need list, saying which files were written, and reading the approved
+  vendors are methods for mecha's own code, not tools. Nothing in mecha
+  starts it yet.
 - **The vault fetches what a month needs and keeps it until it is
   saved** (`mecha-vault need`, `mecha-vault month`). A month's need list
   names the vendors with a charge in it; a call for the month names no

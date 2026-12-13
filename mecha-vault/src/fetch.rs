@@ -592,7 +592,7 @@ pub(crate) mod tests {
         Handle::parse("acme-cloud/api_token").unwrap()
     }
 
-    fn place(dir: &Path, text: &str) {
+    pub(crate) fn place(dir: &Path, text: &str) {
         std::fs::create_dir_all(dir).unwrap();
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         let beside = dir.join(".acme-cloud.json.new");
@@ -602,7 +602,7 @@ pub(crate) mod tests {
     }
 
     /// The fixture's definition, pointed at the made-up vendor's port.
-    fn text(port: u16, edit: impl FnOnce(&mut serde_json::Value)) -> String {
+    pub(crate) fn text(port: u16, edit: impl FnOnce(&mut serde_json::Value)) -> String {
         let mut value: serde_json::Value =
             serde_json::from_str(crate::definition::tests::ACME).unwrap();
         value["origin"] = format!("https://api.example.com:{port}").into();

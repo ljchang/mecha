@@ -25,7 +25,7 @@ use std::sync::Arc;
 /// Where the service answers. Fixed, and never taken from the
 /// environment: mecha clears a child's environment, so a path built from
 /// a variable would point a relay at nothing.
-const SOCKET: &str = "/run/mecha-vault/vault.sock";
+const SOCKET: &str = mecha_vault::relay::SOCKET;
 
 /// Where the vendors' definitions are. Root's directory, apart from the
 /// key's: the service reads this one as its own user, and the key's

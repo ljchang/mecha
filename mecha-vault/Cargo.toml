@@ -24,6 +24,9 @@ publish = false
 ring = "0.17"
 serde.workspace = true
 serde_json.workspace = true
+# A file crosses to mecha as base64 inside a tool's result, which is the
+# only form mecha's client saves one from. The workspace's own.
+base64.workspace = true
 # Wipes a key or a secret when it is dropped. Already in the tree.
 zeroize = "1"
 # The service's socket. The workspace's own, with nothing added.
