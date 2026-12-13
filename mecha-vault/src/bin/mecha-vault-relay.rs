@@ -20,8 +20,9 @@ struct Cli {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let stdin = std::io::stdin();
-    let stdout = std::io::stdout();
-    match relay::serve(stdin.lock(), stdout.lock(), &cli.socket) {
+    // Not the locked handle: answers are written from more than one
+    // thread, a whole line at a time.
+    match relay::serve(stdin.lock(), std::io::stdout(), &cli.socket) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("mecha-vault-relay: {e}");

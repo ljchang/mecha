@@ -32,6 +32,7 @@ use crate::store::Standing;
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
 use std::path::Path;
+use std::sync::{Condvar, Mutex};
 
 /// Where the vault's socket is, on every machine.
 pub const SOCKET: &str = "/run/mecha-vault/vault.sock";
@@ -341,21 +342,75 @@ fn answer(socket: &Path, message: &Value) -> Option<Value> {
     })
 }
 
+/// The most messages being answered at once. Past it the reader waits
+/// for one to end before it takes the next line.
+const AT_ONCE: usize = 16;
+
 /// Reads messages a line at a time and answers each, until the input
 /// ends. A line that is not a message is passed over.
-pub fn serve(input: impl BufRead, mut output: impl Write, socket: &Path) -> io::Result<()> {
-    for line in input.lines() {
-        let line = line?;
-        let Ok(message) = serde_json::from_str::<Value>(line.trim()) else {
-            continue;
-        };
-        if let Some(reply) = answer(socket, &message) {
-            output.write_all(reply.to_string().as_bytes())?;
-            output.write_all(b"\n")?;
-            output.flush()?;
+///
+/// **Each message is answered on its own, and an answer does not wait
+/// for the one before it.** mecha's client sends a turn's calls
+/// together and shares one relay between chats, and a call for a month
+/// can wait on the vault for most of the time mecha allows a server. So
+/// a second call queued behind a first could only run out of time,
+/// though it is the call the vault would have joined to the first's
+/// fetch. The relay holds nothing between messages, so answering them
+/// side by side costs only the order of the answers, and each carries
+/// the id it answers.
+pub fn serve(input: impl BufRead, output: impl Write + Send, socket: &Path) -> io::Result<()> {
+    let output = Mutex::new(output);
+    let failed: Mutex<Option<io::Error>> = Mutex::new(None);
+    let answering = (Mutex::new(0usize), Condvar::new());
+    std::thread::scope(|scope| {
+        for line in input.lines() {
+            let line = match line {
+                Ok(line) => line,
+                Err(e) => {
+                    failed
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .get_or_insert(e);
+                    break;
+                }
+            };
+            let Ok(message) = serde_json::from_str::<Value>(line.trim()) else {
+                continue;
+            };
+            let (count, ended) = &answering;
+            let mut now = count.lock().unwrap_or_else(|e| e.into_inner());
+            while *now >= AT_ONCE {
+                now = ended.wait(now).unwrap_or_else(|e| e.into_inner());
+            }
+            *now += 1;
+            drop(now);
+            let (output, failed, answering) = (&output, &failed, &answering);
+            scope.spawn(move || {
+                if let Some(reply) = answer(socket, &message) {
+                    // One whole line at a time, so two answers never
+                    // share one.
+                    let mut out = output.lock().unwrap_or_else(|e| e.into_inner());
+                    let written = out
+                        .write_all(reply.to_string().as_bytes())
+                        .and_then(|()| out.write_all(b"\n"))
+                        .and_then(|()| out.flush());
+                    if let Err(e) = written {
+                        failed
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .get_or_insert(e);
+                    }
+                }
+                let (count, ended) = answering;
+                *count.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+                ended.notify_one();
+            });
         }
+    });
+    match failed.into_inner().unwrap_or_else(|e| e.into_inner()) {
+        Some(e) => Err(e),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -365,15 +420,29 @@ mod tests {
     use crate::month::tests::listed;
     use std::io::Cursor;
 
-    /// Runs the relay over these lines and returns what it answered.
+    /// Sends these one at a time, each after the last was answered, the
+    /// way mecha's own code sends what must happen in order.
     fn relay(socket: &Path, lines: &[String]) -> Vec<Value> {
+        lines
+            .iter()
+            .flat_map(|line| together(socket, std::slice::from_ref(line)))
+            .collect()
+    }
+
+    /// Sends these together, as a turn's calls arrive, and returns what
+    /// was answered.
+    fn together(socket: &Path, lines: &[String]) -> Vec<Value> {
         let mut out = Vec::new();
         serve(Cursor::new(lines.join("\n")), &mut out, socket).unwrap();
-        String::from_utf8(out)
+        let mut answers: Vec<Value> = String::from_utf8(out)
             .unwrap()
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
-            .collect()
+            .collect();
+        // An answer does not wait for the one before it, so they are
+        // put back in the order they were asked.
+        answers.sort_by_key(|answer| answer["id"].as_u64());
+        answers
     }
 
     fn rpc(id: u64, method: &str, params: Value) -> String {
@@ -462,6 +531,69 @@ mod tests {
         assert!(said(&answers[8]).contains("cannot reach the vault"));
         assert_eq!(answers[9]["error"]["code"], json!(-32601));
         assert_eq!(answers[10]["error"]["code"], json!(-32601));
+    }
+
+    /// mecha sends a turn's calls together. A second call is answered
+    /// while the vault is still holding the first's answer, and is not
+    /// queued behind it to run out of time.
+    #[test]
+    fn a_second_call_does_not_wait_for_the_first() {
+        use crate::proto::Response;
+        use std::io::Read;
+        use std::sync::Arc;
+        let tmp = tempfile::tempdir().unwrap();
+        let socket = tmp.path().join("s.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        // A vault that holds each answer until two calls are with it,
+        // and gives up waiting after a while so a relay that sends one
+        // at a time fails this test without hanging it.
+        let held = Arc::new((Mutex::new((0usize, 0usize)), Condvar::new()));
+        let seen = held.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let (Ok(mut stream), seen) = (stream, seen.clone()) else {
+                    return;
+                };
+                std::thread::spawn(move || {
+                    let mut len = [0u8; 4];
+                    stream.read_exact(&mut len).unwrap();
+                    let mut request = vec![0u8; u32::from_be_bytes(len) as usize];
+                    stream.read_exact(&mut request).unwrap();
+                    let (state, arrived) = &*seen;
+                    let mut now = state.lock().unwrap();
+                    now.0 += 1;
+                    now.1 = now.1.max(now.0);
+                    arrived.notify_all();
+                    let (mut now, _) = arrived
+                        .wait_timeout_while(now, std::time::Duration::from_secs(3), |now| now.1 < 2)
+                        .unwrap();
+                    now.0 -= 1;
+                    drop(now);
+                    let text = serde_json::to_vec(&Response::Month { vendors: vec![] }).unwrap();
+                    stream
+                        .write_all(&(text.len() as u32).to_be_bytes())
+                        .unwrap();
+                    stream.write_all(&text).unwrap();
+                });
+            }
+        });
+        let answers = together(
+            &socket,
+            &[
+                call(1, json!({"period": "2026-11"})),
+                call(2, json!({"period": "2026-12"})),
+            ],
+        );
+        assert_eq!(answers.len(), 2);
+        for answer in &answers {
+            assert_eq!(answer["result"]["isError"], json!(false), "{answer}");
+        }
+        assert!(said(&answers[0]).contains("2026-11") && said(&answers[1]).contains("2026-12"));
+        assert_eq!(
+            held.0.lock().unwrap().1,
+            2,
+            "both were with the vault at once"
+        );
     }
 
     /// A month comes back as a line for each vendor and each file as a
