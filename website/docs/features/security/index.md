@@ -397,7 +397,8 @@ link-local (including the `169.254.169.254` metadata endpoint), CGNAT and
 multicast addresses, and any of those behind an IPv4-mapped or NAT64 IPv6
 spelling, when `block_private_ips` is on, pins the connection to the addresses
 that passed that check (a re-resolve is the classic rebinding TOCTOU),
-ignores a proxy named in the environment for the same reason, and
+ignores a proxy named in the environment for the same reason (as does
+`web_open`, which makes each of its hops this way), and
 does **not** follow redirects — a public host can otherwise 302 straight to an
 internal one. The model is told the redirect target and may re-request it.
 

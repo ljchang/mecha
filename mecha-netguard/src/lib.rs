@@ -22,8 +22,16 @@ use std::net::{IpAddr, Ipv4Addr};
 /// True for an address on this machine, on a network only this machine's
 /// side can see, or with no single host behind it.
 ///
-/// An IPv4 address wearing IPv6 is checked as the IPv4 address it is, in
-/// both spellings: mapped (`::ffff:a.b.c.d`) and NAT64 (`64:ff9b::/96`).
+/// An IPv4 address wearing IPv6 is checked as the IPv4 address it is:
+/// mapped (`::ffff:a.b.c.d`), behind the well-known NAT64 prefix
+/// (`64:ff9b::/96`, RFC 6052), and behind the first `/96` of the prefix
+/// set aside for a network's own translator (`64:ff9b:1::/96`, RFC 8215).
+///
+/// **The limit, so it is known and not found:** a network may run its
+/// translator on any other prefix, of its own or elsewhere in
+/// `64:ff9b:1::/48`, and may embed the IPv4 address at another offset.
+/// Nothing in an address says so, and on such a network an internal IPv4
+/// address behind that prefix reads here as public.
 pub fn is_internal(ip: &IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
@@ -50,7 +58,7 @@ pub fn is_internal(ip: &IpAddr) -> bool {
                 || v6
                     .to_ipv4_mapped()
                     .is_some_and(|v4| is_internal(&IpAddr::V4(v4)))
-                || (v6.segments()[..6] == [0x64, 0xff9b, 0, 0, 0, 0]
+                || (matches!(v6.segments()[..6], [0x64, 0xff9b, 0 | 1, 0, 0, 0])
                     && is_internal(&IpAddr::V4(Ipv4Addr::new(
                         (v6.segments()[6] >> 8) as u8,
                         v6.segments()[6] as u8,
@@ -108,6 +116,9 @@ mod tests {
             "64:ff9b::a00:1",
             "64:ff9b::7f00:1",
             "64:ff9b::a9fe:a9fe",
+            // The same behind a network's own translator (RFC 8215).
+            "64:ff9b:1::a00:1",
+            "64:ff9b:1::a9fe:a9fe",
         ] {
             assert!(internal(inside), "{inside}");
         }
@@ -123,17 +134,21 @@ mod tests {
             "100.128.0.1",
             "2606:2800:220:1:248:1893:25c8:1946",
             "64:ff9b::5db8:d822",
+            "64:ff9b:1::5db8:d822",
             "::ffff:93.184.216.34",
         ] {
             assert!(!internal(outside), "{outside}");
         }
     }
 
-    /// The prefix is `64:ff9b::/96` and nothing wider: an address that
-    /// only starts the same way is judged as the IPv6 address it is.
+    /// The two prefixes are each a `/96` and nothing wider: an address
+    /// that only starts the same way is judged as the IPv6 address it is.
+    /// The first of these is the known limit the function's own words
+    /// name, pinned here so that widening it is a decision.
     #[test]
-    fn only_the_whole_nat64_prefix_unwraps() {
-        assert!(!internal("64:ff9b:1::a00:1"));
+    fn only_a_whole_nat64_prefix_unwraps() {
+        assert!(!internal("64:ff9b:2::a00:1"));
         assert!(!internal("64:ff9b:0:0:0:1:a00:1"));
+        assert!(!internal("64:ff9b:1:0:0:1:a00:1"));
     }
 }

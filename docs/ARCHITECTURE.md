@@ -3445,7 +3445,10 @@ crate that depends on nothing** (`mecha-netguard::is_internal`). `http_fetch`
 and the mail renderer's picture fetch each resolve a name a stranger had a
 hand in, and each kept its own copy of the list; by 2026-12-13 the copies
 differed, and `http_fetch` let through a multicast address and an internal
-IPv4 address behind the NAT64 prefix that the renderer refused. The list is
+IPv4 address behind the NAT64 prefix that the renderer refused. (Review
+then added the first `/96` of RFC 8215's local-use prefix, which neither
+copy had; the function's own comment names what still cannot be known
+from an address.) The list is
 now the wider one, in one place, and the vault takes it too
 (`VAULT-DESIGN.md` §3), which is why it cannot live in `mecha-core`: the
 vault must not link the agent. The crate vets an address and nothing else:
