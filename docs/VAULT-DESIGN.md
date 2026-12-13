@@ -983,16 +983,17 @@ Stated so nobody mistakes it for closed.
   and nothing on it returns a secret. It shares a host with the web app,
   so it can use no cookie (§3). It is still a listener in the one process
   that holds every secret.
-- **Adding an entry is harmless only while the socket stays out of every
-  sandbox.** With attach a general proxy, an entry is also a route to a
-  host. It gains its caller nothing because a tool confined by `bwrap` or
-  docker cannot reach the socket and an unconfined one has the network
-  already. A later mount or grant that put the socket inside a sandbox
-  would turn adding into a way out, and is the change to refuse.
-  `landlock` is a different case with a different reason. A landlocked
-  tool has the network already, so the socket is no new way out for it.
-  What it would gain there is *use* of a key its confinement keeps it
-  from reading today. With no sandbox configured a tool gains the same
+- **The socket has to stay out of every sandbox.** Not because of
+  adding: an added entry is a route to nowhere, since nothing fills or
+  attaches with it until an approval names it as it is (§3). What a
+  confined tool would gain at the socket is *use* of the entries that are
+  approved, a key attached to a request its confinement could not
+  otherwise make. A tool confined by `bwrap` or docker cannot reach the
+  socket, and a later mount or grant that put it inside a sandbox is the
+  change to refuse. `landlock` is the same question on a backend that
+  cannot keep the socket out. A landlocked tool has the network already,
+  so the socket is no new way out for it; what it would gain there is
+  that same *use*, of a key its confinement keeps it from reading today. With no sandbox configured a tool gains the same
   use and loses a read it has today, so the feature starts there and is
   refused under `landlock` (§3): the test is whether a configured guard
   ends up weaker, not whether the socket can be reached.
