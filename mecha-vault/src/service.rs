@@ -1,0 +1,634 @@
+//! The one process that opens the store, and who it answers.
+//!
+//! Nothing tells two processes of one user apart at a socket, so the
+//! service does not try. It asks the kernel which user is on the other
+//! end and answers by that:
+//!
+//! - **The owner's processes may add, list and check.** A new entry gives
+//!   whoever adds it nothing: the value was theirs, it can never be read
+//!   back, and it is not used until it is approved.
+//! - **Only user 0 may approve or remove.** That is `sudo mecha-vault
+//!   approve`, and `sudo` is the proof a step-1 machine has that the owner
+//!   is present: a process of the owner's cannot pass it without the
+//!   owner's password (docs/VAULT-DESIGN.md §3, V17).
+//! - **Anyone else is refused everything.**
+//!
+//! So an owner who is user 0 has no proof to give, and the service does
+//! not start for one.
+
+use crate::entry::{Digest, Handle};
+use crate::proto::{RefusalKind, Request, Response, MAX_FRAME};
+use crate::seal::{Secret, MAX_SECRET};
+use crate::store::Store;
+use std::io;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{UnixListener, UnixStream};
+use zeroize::Zeroizing;
+
+/// How long a connection may sit between frames before it is closed. A
+/// person types a secret into the client before it connects, so nothing
+/// honest is slow here.
+const IDLE: Duration = Duration::from_secs(30);
+
+pub struct Service {
+    store: Mutex<Store>,
+    owner: u32,
+    now: fn() -> u64,
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// What an approval is for when an entry has no built-in definition: the
+/// entry as listed, and nothing more.
+pub fn listed_only() -> Digest {
+    Digest::of(b"mecha-vault: the entry as listed, v1")
+}
+
+impl Service {
+    /// `owner` is the user whose processes may add and list. User 0 is
+    /// refused: where the owner is root every process passes the check
+    /// that approval rests on, and a vault that started anyway would call
+    /// that approved.
+    pub fn new(store: Store, owner: u32) -> Result<Service, String> {
+        if owner == 0 {
+            return Err(
+                "the vault's owner cannot be user 0: approval is proven by becoming user 0, \
+                 which would then prove nothing"
+                    .into(),
+            );
+        }
+        Ok(Service {
+            store: Mutex::new(store),
+            owner,
+            now: unix_now,
+        })
+    }
+
+    #[cfg(test)]
+    fn at(mut self, now: fn() -> u64) -> Service {
+        self.now = now;
+        self
+    }
+
+    fn may(&self, peer: u32, request: &Request) -> bool {
+        match request {
+            Request::Approve { .. } | Request::Remove { .. } => peer == 0,
+            Request::Add { .. } | Request::List | Request::Check { .. } => {
+                peer == 0 || peer == self.owner
+            }
+        }
+    }
+
+    /// Answers one request from the user `peer`. `secret` is the value
+    /// that followed an add on the wire, and is `None` for anything else.
+    pub fn answer(&self, peer: u32, request: Request, secret: Option<Secret>) -> Response {
+        if !self.may(peer, &request) {
+            let why = match request {
+                Request::Approve { .. } | Request::Remove { .. } => {
+                    "this needs the owner's password: run it with sudo"
+                }
+                _ => "the vault answers its owner, and this is another user",
+            };
+            return Response::refused(RefusalKind::NotAllowed, why);
+        }
+        // One request at a time: the store's writes are each whole, and
+        // this is what keeps two of them from interleaving.
+        let store = match self.store.lock() {
+            Ok(store) => store,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let now = (self.now)();
+        match (request, secret) {
+            (Request::Add { entry, .. }, Some(secret)) => match store.add(entry, secret, now) {
+                Ok(entry) => Response::Added { entry },
+                Err(refusal) => refusal.into(),
+            },
+            (Request::Add { .. }, None) => {
+                Response::refused(RefusalKind::Protocol, "an add came with no value")
+            }
+            (Request::Approve { handle, shown }, _) => approve(&store, &handle, &shown, now),
+            (Request::Remove { handle }, _) => match store.remove(&handle) {
+                Ok(()) => Response::Removed,
+                Err(refusal) => refusal.into(),
+            },
+            (Request::List, _) => match store.list() {
+                Ok(listing) => Response::Listing { listing },
+                Err(refusal) => refusal.into(),
+            },
+            (Request::Check { handle }, _) => match store.check(&handle) {
+                Ok(()) => Response::Opens,
+                Err(refusal) => refusal.into(),
+            },
+        }
+    }
+}
+
+/// Approves the entry the owner was shown, or none. Between the listing
+/// the owner read and this request the entry can have been made anew,
+/// and an approval of "whatever is there now" would be for something the
+/// owner never saw.
+fn approve(store: &Store, handle: &Handle, shown: &Digest, now: u64) -> Response {
+    match store.get(handle) {
+        Err(refusal) => refusal.into(),
+        Ok(listed) if listed.entry.binding() != *shown => Response::refused(
+            RefusalKind::NotWhatWasShown,
+            format!("the entry {handle} is not the one that was shown; look at it again"),
+        ),
+        Ok(_) => match store.approve(handle, &listed_only(), now) {
+            Ok(entry) => Response::Approved { entry },
+            Err(refusal) => refusal.into(),
+        },
+    }
+}
+
+async fn read_frame(stream: &mut UnixStream) -> io::Result<Option<Vec<u8>>> {
+    let mut len = [0u8; 4];
+    match stream.read_exact(&mut len).await {
+        Ok(_) => {}
+        // The other end is done.
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
+        Err(e) => return Err(e),
+    }
+    let len = u32::from_be_bytes(len) as usize;
+    if len > MAX_FRAME {
+        return Err(io::Error::other("the frame is larger than any request"));
+    }
+    let mut frame = vec![0u8; len];
+    stream.read_exact(&mut frame).await?;
+    Ok(Some(frame))
+}
+
+async fn write_frame(stream: &mut UnixStream, response: &Response) -> io::Result<()> {
+    let text = serde_json::to_vec(response).map_err(io::Error::other)?;
+    stream.write_all(&(text.len() as u32).to_be_bytes()).await?;
+    stream.write_all(&text).await?;
+    stream.flush().await
+}
+
+/// One connection, until the other end closes it or sends something that
+/// cannot be read. After a frame that does not parse the stream's place
+/// is unknown, so the connection ends with the refusal.
+async fn connection(service: Arc<Service>, mut stream: UnixStream) -> io::Result<()> {
+    let peer = stream.peer_cred()?.uid();
+    loop {
+        let frame = match tokio::time::timeout(IDLE, read_frame(&mut stream)).await {
+            Ok(Ok(Some(frame))) => frame,
+            Ok(Ok(None)) | Err(_) => return Ok(()),
+            Ok(Err(e)) => {
+                let _ = write_frame(
+                    &mut stream,
+                    &Response::refused(RefusalKind::Protocol, e.to_string()),
+                )
+                .await;
+                return Ok(());
+            }
+        };
+        let request: Request = match serde_json::from_slice(&frame) {
+            Ok(request) => request,
+            Err(e) => {
+                // serde's words can quote the input. A request holds no
+                // value, so there is nothing in them to keep back.
+                let refused = Response::refused(RefusalKind::Protocol, e.to_string());
+                let _ = write_frame(&mut stream, &refused).await;
+                return Ok(());
+            }
+        };
+        let secret = match &request {
+            Request::Add { secret_len, .. } => {
+                if *secret_len == 0 || *secret_len > MAX_SECRET {
+                    // Refused before a byte of it is read.
+                    let refused = Response::refused(
+                        RefusalKind::Invalid,
+                        format!("a secret is 1 to {MAX_SECRET} bytes"),
+                    );
+                    let _ = write_frame(&mut stream, &refused).await;
+                    return Ok(());
+                }
+                let mut value = Zeroizing::new(vec![0u8; *secret_len]);
+                match tokio::time::timeout(IDLE, stream.read_exact(&mut value)).await {
+                    Ok(Ok(_)) => {}
+                    // A value that stopped short is not stored short.
+                    _ => return Ok(()),
+                }
+                match Secret::new(std::mem::take(&mut *value)) {
+                    Ok(secret) => Some(secret),
+                    Err(e) => {
+                        let _ =
+                            write_frame(&mut stream, &Response::refused(RefusalKind::Invalid, e.0))
+                                .await;
+                        return Ok(());
+                    }
+                }
+            }
+            _ => None,
+        };
+        // The store's work is short and on disk; it runs where it will
+        // not hold up another connection's reads.
+        let answering = service.clone();
+        let response = tokio::task::spawn_blocking(move || answering.answer(peer, request, secret))
+            .await
+            .map_err(io::Error::other)?;
+        write_frame(&mut stream, &response).await?;
+    }
+}
+
+/// Answers connections until `stop` resolves. Each connection is its own
+/// task, and one that fails ends alone.
+pub async fn serve(
+    listener: UnixListener,
+    service: Arc<Service>,
+    stop: impl std::future::Future<Output = ()>,
+) -> io::Result<()> {
+    tokio::pin!(stop);
+    loop {
+        tokio::select! {
+            _ = &mut stop => return Ok(()),
+            accepted = listener.accept() => {
+                let (stream, _) = accepted?;
+                let service = service.clone();
+                tokio::spawn(async move {
+                    let _ = connection(service, stream).await;
+                });
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::{Client, Refused};
+    use crate::entry::{Method, NewEntry, Origin, Use};
+    use crate::seal::Key;
+    use crate::store::Standing;
+    use std::os::unix::fs::MetadataExt;
+    use std::path::{Path, PathBuf};
+
+    const CANARY: &str = "canary-51c0ffee77aa90b3";
+    const OWNER: u32 = 4242;
+    const STRANGER: u32 = 4343;
+
+    fn handle() -> Handle {
+        Handle::parse("acme-cloud/api_token").unwrap()
+    }
+
+    fn token() -> NewEntry {
+        NewEntry {
+            handle: handle(),
+            username: Some("lab@example.org".into()),
+            origins: vec![Origin::parse("https://api.example.com").unwrap()],
+            uses: vec![Use::new(Method::Get, "/v2/invoices/*/pdf", &[]).unwrap()],
+            hops: vec![],
+        }
+    }
+
+    fn secret() -> Secret {
+        Secret::new(CANARY.as_bytes().to_vec()).unwrap()
+    }
+
+    fn service(dir: &Path, owner: u32) -> Service {
+        let store = Store::open(&dir.join("vault"), Key::from_bytes(&[1; 32]).unwrap()).unwrap();
+        Service::new(store, owner).unwrap().at(|| 1000)
+    }
+
+    fn add() -> Request {
+        Request::Add {
+            entry: token(),
+            secret_len: CANARY.len(),
+        }
+    }
+
+    fn kind(response: &Response) -> Option<RefusalKind> {
+        match response {
+            Response::Refused { kind, .. } => Some(*kind),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn an_owner_who_is_root_has_no_proof_to_give() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::open(&tmp.path().join("v"), Key::from_bytes(&[1; 32]).unwrap()).unwrap();
+        let err = Service::new(store, 0).err().expect("user 0 as the owner");
+        assert!(err.contains("user 0"), "{err}");
+    }
+
+    /// Who may ask for what, every request against every kind of caller.
+    #[test]
+    fn the_owner_adds_root_approves_and_a_stranger_gets_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = service(tmp.path(), OWNER);
+
+        // A stranger: refused before the store is touched.
+        for request in [
+            add(),
+            Request::List,
+            Request::Check { handle: handle() },
+            Request::Approve {
+                handle: handle(),
+                shown: Digest([0; 32]),
+            },
+            Request::Remove { handle: handle() },
+        ] {
+            let secret = matches!(request, Request::Add { .. }).then(secret);
+            let response = s.answer(STRANGER, request.clone(), secret);
+            assert_eq!(
+                kind(&response),
+                Some(RefusalKind::NotAllowed),
+                "{request:?}"
+            );
+        }
+        assert_eq!(
+            std::fs::read_dir(tmp.path().join("vault")).unwrap().count(),
+            0
+        );
+
+        // The owner adds, lists and checks.
+        let Response::Added { entry } = s.answer(OWNER, add(), Some(secret())) else {
+            panic!("the owner's add was refused");
+        };
+        assert_eq!(entry.added, 1000);
+        assert_eq!(
+            s.answer(OWNER, Request::Check { handle: handle() }, None),
+            Response::Opens
+        );
+        let Response::Listing { listing } = s.answer(OWNER, Request::List, None) else {
+            panic!("the owner's list was refused");
+        };
+        assert_eq!(listing.entries[0].standing, Standing::Unapproved);
+
+        // The owner cannot approve or remove, and the refusal says what would.
+        let shown = entry.binding();
+        for request in [
+            Request::Approve {
+                handle: handle(),
+                shown,
+            },
+            Request::Remove { handle: handle() },
+        ] {
+            let response = s.answer(OWNER, request, None);
+            assert_eq!(kind(&response), Some(RefusalKind::NotAllowed));
+            assert!(format!("{response:?}").contains("sudo"), "{response:?}");
+        }
+        let Response::Listing { listing } = s.answer(OWNER, Request::List, None) else {
+            panic!()
+        };
+        assert_eq!(listing.entries.len(), 1);
+        assert_eq!(listing.entries[0].standing, Standing::Unapproved);
+
+        // Root approves, and then removes.
+        let approved = s.answer(
+            0,
+            Request::Approve {
+                handle: handle(),
+                shown,
+            },
+            None,
+        );
+        assert_eq!(approved, Response::Approved { entry });
+        let Response::Listing { listing } = s.answer(0, Request::List, None) else {
+            panic!()
+        };
+        assert_eq!(
+            listing.entries[0].standing,
+            Standing::Approved {
+                definition: listed_only(),
+                at: 1000
+            }
+        );
+        assert_eq!(
+            s.answer(0, Request::Remove { handle: handle() }, None),
+            Response::Removed
+        );
+        assert_eq!(
+            kind(&s.answer(0, Request::Remove { handle: handle() }, None)),
+            Some(RefusalKind::NoSuchEntry)
+        );
+    }
+
+    /// The owner reads a listing, and before the approval lands the entry
+    /// is removed and made again by something else. The approval is for
+    /// what was shown, so it lands on nothing.
+    #[test]
+    fn an_approval_is_for_the_entry_that_was_shown() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = service(tmp.path(), OWNER);
+        let Response::Added { entry: shown } = s.answer(OWNER, add(), Some(secret())) else {
+            panic!()
+        };
+        s.answer(0, Request::Remove { handle: handle() }, None);
+        let Response::Added { entry: swapped } = s.answer(
+            OWNER,
+            add(),
+            Some(Secret::new(b"a-strangers-token".to_vec()).unwrap()),
+        ) else {
+            panic!()
+        };
+        assert_ne!(shown.binding(), swapped.binding());
+
+        let late = s.answer(
+            0,
+            Request::Approve {
+                handle: handle(),
+                shown: shown.binding(),
+            },
+            None,
+        );
+        assert_eq!(kind(&late), Some(RefusalKind::NotWhatWasShown));
+        let Response::Listing { listing } = s.answer(0, Request::List, None) else {
+            panic!()
+        };
+        assert_eq!(listing.entries[0].standing, Standing::Unapproved);
+    }
+
+    #[test]
+    fn nothing_the_service_says_holds_a_value() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = service(tmp.path(), OWNER);
+        let mut said = String::new();
+        let Response::Added { entry } = s.answer(OWNER, add(), Some(secret())) else {
+            panic!()
+        };
+        for (peer, request, value) in [
+            (OWNER, add(), Some(secret())),
+            (STRANGER, add(), Some(secret())),
+            (OWNER, Request::List, None),
+            (OWNER, Request::Check { handle: handle() }, None),
+            (
+                0,
+                Request::Approve {
+                    handle: handle(),
+                    shown: entry.binding(),
+                },
+                None,
+            ),
+            (0, Request::List, None),
+            (0, Request::Remove { handle: handle() }, None),
+        ] {
+            said.push_str(&serde_json::to_string(&s.answer(peer, request, value)).unwrap());
+        }
+        assert!(said.contains("acme-cloud/api_token"));
+        assert!(!said.contains(CANARY), "a response carried the value");
+    }
+
+    /// This process's own user, read off a file it just made, since the
+    /// kernel reports the same one for its end of a socket.
+    fn me(dir: &Path) -> u32 {
+        let probe = dir.join("probe");
+        std::fs::write(&probe, b"").unwrap();
+        std::fs::metadata(&probe).unwrap().uid()
+    }
+
+    async fn serving(dir: &Path, owner: u32) -> (PathBuf, tokio::sync::oneshot::Sender<()>) {
+        let path = dir.join("vault.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        let service = Arc::new(service(dir, owner));
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        tokio::spawn(serve(listener, service, async {
+            let _ = stopped.await;
+        }));
+        (path, stop)
+    }
+
+    /// The whole path a real add takes: a client, the socket, the kernel's
+    /// word on who is asking, and the store.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn over_the_socket_the_kernel_says_who_is_asking() {
+        let tmp = tempfile::tempdir().unwrap();
+        let me = me(tmp.path());
+        // As root every request is allowed and the owner must be someone
+        // else; as anyone else this process is the owner. Both arms
+        // assert something, so neither is a skip.
+        let owner = if me == 0 { OWNER } else { me };
+        let (path, _stop) = serving(tmp.path(), owner).await;
+
+        let dir = tmp.path().to_path_buf();
+        tokio::task::spawn_blocking(move || {
+            let mut client = Client::connect(&path).unwrap();
+            let entry = client.add(&token(), &secret()).unwrap();
+            assert_eq!(client.check(&handle()), Ok(()));
+            assert_eq!(client.list().unwrap().entries[0].entry, entry);
+            assert_eq!(
+                client.add(&token(), &secret()).unwrap_err().kind,
+                RefusalKind::Exists
+            );
+
+            let approval = client.approve(&handle(), &entry.binding());
+            if me == 0 {
+                assert_eq!(approval, Ok(entry));
+            } else {
+                assert_eq!(approval.unwrap_err().kind, RefusalKind::NotAllowed);
+                assert_eq!(
+                    client.remove(&handle()).unwrap_err().kind,
+                    RefusalKind::NotAllowed
+                );
+                assert_eq!(
+                    client.list().unwrap().entries[0].standing,
+                    Standing::Unapproved
+                );
+            }
+
+            // What reached the disk is sealed.
+            let stored =
+                std::fs::read_to_string(dir.join("vault").join("acme-cloud.api_token.entry.json"))
+                    .unwrap();
+            assert!(!stored.contains(CANARY));
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_stranger_on_the_socket_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let me = me(tmp.path());
+        if me == 0 {
+            // Root is never a stranger; the policy's own test covers one.
+            return;
+        }
+        let (path, _stop) = serving(tmp.path(), me + 1).await;
+        tokio::task::spawn_blocking(move || {
+            let mut client = Client::connect(&path).unwrap();
+            let Refused { kind, .. } = client.add(&token(), &secret()).unwrap_err();
+            assert_eq!(kind, RefusalKind::NotAllowed);
+            assert_eq!(client.list().unwrap_err().kind, RefusalKind::NotAllowed);
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            std::fs::read_dir(tmp.path().join("vault")).unwrap().count(),
+            0
+        );
+    }
+
+    async fn raw(path: &Path, bytes: &[u8]) -> Option<Response> {
+        let mut stream = UnixStream::connect(path).await.unwrap();
+        stream.write_all(bytes).await.unwrap();
+        stream.shutdown().await.unwrap();
+        let mut len = [0u8; 4];
+        stream.read_exact(&mut len).await.ok()?;
+        let mut frame = vec![0u8; u32::from_be_bytes(len) as usize];
+        stream.read_exact(&mut frame).await.ok()?;
+        serde_json::from_slice(&frame).ok()
+    }
+
+    fn framed(json: &str) -> Vec<u8> {
+        let mut out = (json.len() as u32).to_be_bytes().to_vec();
+        out.extend_from_slice(json.as_bytes());
+        out
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_request_that_cannot_be_read_stores_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let me = me(tmp.path());
+        let owner = if me == 0 { OWNER } else { me };
+        let (path, _stop) = serving(tmp.path(), owner).await;
+        let add = |len: usize| {
+            serde_json::to_string(&Request::Add {
+                entry: token(),
+                secret_len: len,
+            })
+            .unwrap()
+        };
+
+        // Junk, an unknown op, and a frame that claims to be enormous.
+        for bytes in [
+            framed("{"),
+            framed(r#"{"op":"read","handle":"acme-cloud/api_token"}"#),
+            (u32::MAX).to_be_bytes().to_vec(),
+        ] {
+            let response = raw(&path, &bytes).await.expect("a refusal");
+            assert_eq!(kind(&response), Some(RefusalKind::Protocol), "{response:?}");
+        }
+        // A value of no length or too much is refused by its length.
+        for len in [0, MAX_SECRET + 1] {
+            let response = raw(&path, &framed(&add(len))).await.expect("a refusal");
+            assert_eq!(kind(&response), Some(RefusalKind::Invalid), "{len}");
+        }
+        // A value that stops short is not stored short: the service
+        // waits for the rest, the client is gone, and nothing is written.
+        let mut short = framed(&add(CANARY.len()));
+        short.extend_from_slice(&CANARY.as_bytes()[..5]);
+        assert_eq!(raw(&path, &short).await, None);
+
+        assert_eq!(
+            std::fs::read_dir(tmp.path().join("vault")).unwrap().count(),
+            0
+        );
+
+        // And the service is still answering.
+        let listing = raw(&path, &framed(r#"{"op":"list"}"#)).await;
+        assert!(
+            matches!(listing, Some(Response::Listing { .. })),
+            "{listing:?}"
+        );
+    }
+}

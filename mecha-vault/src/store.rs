@@ -149,7 +149,7 @@ impl From<Invalid> for Refusal {
 /// A file in the vault's directory that is not an entry this build can
 /// read. It is reported and never used, and it does not stop the others
 /// from loading.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unreadable {
     pub file: String,
     pub why: String,
@@ -162,7 +162,8 @@ impl fmt::Display for Unreadable {
 }
 
 /// Where an entry stands with the owner.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "standing", rename_all = "snake_case")]
 pub enum Standing {
     /// No approval has been given for this handle.
     Unapproved,
@@ -175,7 +176,7 @@ pub enum Standing {
 }
 
 /// An entry as a listing shows it: everything but the value.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Listed {
     pub entry: Entry,
     pub counters: Counters,
@@ -184,7 +185,7 @@ pub struct Listed {
 
 /// Every entry that loads, and every file that does not. A listing with
 /// something unreadable in it is not a shorter listing.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Listing {
     pub entries: Vec<Listed>,
     pub unreadable: Vec<Unreadable>,
@@ -340,6 +341,16 @@ impl Store {
             .sort_by(|a, b| a.entry.handle.cmp(&b.entry.handle));
         listing.unreadable.sort_by(|a, b| a.file.cmp(&b.file));
         Ok(listing)
+    }
+
+    /// One entry as a listing shows it: everything but the value.
+    pub fn get(&self, handle: &Handle) -> Result<Listed, Refusal> {
+        let file = self.load(handle)?;
+        Ok(Listed {
+            standing: self.standing(&file.entry)?,
+            entry: file.entry,
+            counters: file.counters,
+        })
     }
 
     /// Records the owner's approval of an entry as it is now, for one

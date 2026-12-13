@@ -2179,10 +2179,13 @@ dependencies = [
 name = "mecha-vault"
 version = "0.1.25"
 dependencies = [
+ "clap",
+ "libc",
  "ring",
  "serde",
  "serde_json",
  "tempfile",
+ "tokio",
  "zeroize",
 ]
 

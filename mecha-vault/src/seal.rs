@@ -125,9 +125,8 @@ impl Secret {
         Ok(Secret(bytes))
     }
 
-    /// For the code that uses a secret, which is in this crate and nowhere
-    /// else.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// For the code that uses a secret or carries one to the service,
+    /// which is in this crate and nowhere else.
     pub(crate) fn expose(&self) -> &[u8] {
         &self.0
     }

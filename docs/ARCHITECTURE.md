@@ -4158,9 +4158,10 @@ sandbox, and `mecha tools --json` prints each tool's capabilities.
 ## The vault
 
 `docs/VAULT-DESIGN.md` is the design and its rulings (V1 to V17). **Built
-so far is the store at rest, in `mecha-vault`**: no service, no socket,
-no command and nothing that uses a secret. What is built holds these, and
-later steps stand on them.
+so far, in `mecha-vault`: the store at rest, the service that opens it,
+and the owner's command.** Nothing uses a secret yet, nothing installs
+the service, and mecha cannot reach it: there is no relay, no tool and
+no feature. What is built holds these, and later steps stand on them.
 
 **No verb returns a value.** A `Secret` goes in through `Store::add`.
 Nothing public gives one back; it does not print, serialize or clone.
@@ -4211,10 +4212,52 @@ approval without it is reported as a file that was not written by this
 vault. Review of #1032 named the gap.
 
 **The store decides whether an entry is the approved one, and never who
-may ask.** Adding is open to the owner's processes; approving and
-removing need proof the owner is present (`sudo` in step 1). That proof
-is the service's to check, which is not built, so nothing reaches
-`Store::approve` today.
+may ask.** That is the service's (`service::Service`), and it asks the
+kernel: a Unix socket reports the user on the other end, and nothing the
+caller says is consulted. The owner's processes may add, list and check.
+**Only user 0 may approve or remove**, which is what `sudo mecha-vault
+approve` is; `sudo` is the proof a step-1 machine has that the owner is
+present (V17). Any other user is refused everything. So an owner who *is*
+user 0 has no proof to give, and `Service::new` refuses to start for
+one: a vault that started there would call every entry approved by
+whoever asked. The command says to use `sudo` before it asks the owner
+anything, and the service is still what refuses.
+
+**An approval is for the entry the owner was shown.** `approve` reads
+the entry, prints every field that decides where the secret can go, and
+sends the binding of what it printed; the service approves that entry or
+none (`RefusalKind::NotWhatWasShown`). Between the reading and the yes an
+entry can be removed and made again, and an approval of whatever is
+there now would be for something nobody saw. The one free-text field, the
+account name, is printed quoted, so it cannot draw an approved-looking
+line of its own.
+
+**A value is typed at a terminal and travels outside the JSON.**
+`mecha-vault add` reads `/dev/tty` with echo off, never stdin and never
+an argument: a value piped or passed in was written somewhere first.
+With no terminal it refuses, and a terminal whose echo will not turn off
+is refused too. On the wire a request is a length and JSON, and an add is
+followed by the value as raw bytes whose count the JSON states, so the
+value is never a string a parser copied and the service reads exactly
+its bytes into a buffer it wipes. A count of zero or over the limit is
+refused before a byte of it is read; a value that stops short is not
+stored short. **Driving the terminal path in a test needs the input to
+arrive after the prompt**: echo is turned off with a flush, as `sudo`
+does, so text sent ahead is discarded, and a first smoke run piped early
+read an empty value.
+
+**The two ends can be different builds**, since the service is installed
+apart from what calls it. A refusal travels as a closed kind and the
+words for it, and a kind this build has not heard of reads as `Unknown`
+instead of failing the answer.
+
+**The socket's path is fixed, never from the environment**
+(`/run/mecha-vault/vault.sock`): mecha clears a child's environment, so a
+relay that built the path from a variable would be pointed at nothing.
+The service takes its directory and key from the unit
+(`STATE_DIRECTORY`, `CREDENTIALS_DIRECTORY`) or from flags. A socket file
+left by a service that died is cleared at the next start; one that still
+answers is another vault, and the second refuses to start.
 
 **Everything stored has one spelling and refuses what it does not
 understand.** An origin is `https` to a host by name, never an address:

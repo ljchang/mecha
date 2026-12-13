@@ -26,6 +26,12 @@ serde.workspace = true
 serde_json.workspace = true
 # Wipes a key or a secret when it is dropped. Already in the tree.
 zeroize = "1"
+# The service's socket. The workspace's own, with nothing added.
+tokio.workspace = true
+# The owner's command. The same parser `mecha` uses, already in the tree.
+clap = { version = "4", features = ["derive"] }
+# Turning a terminal's echo off while a secret is typed.
+libc.workspace = true
 
 [dev-dependencies]
 tempfile = "3"

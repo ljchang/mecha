@@ -1,0 +1,139 @@
+//! The other end of the socket, for the owner's command and, later, the
+//! relay. It blocks, holds one connection and keeps nothing.
+
+use crate::entry::{Digest, Entry, Handle, NewEntry};
+use crate::proto::{RefusalKind, Request, Response, MAX_FRAME};
+use crate::seal::Secret;
+use crate::store::Listing;
+use std::fmt;
+use std::io::{self, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::time::Duration;
+
+/// A refusal from the service, or a failure to reach it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused {
+    pub kind: RefusalKind,
+    pub message: String,
+}
+
+impl fmt::Display for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for Refused {}
+
+fn transport(e: io::Error) -> Refused {
+    Refused {
+        kind: RefusalKind::Protocol,
+        message: format!("the vault did not answer: {e}"),
+    }
+}
+
+fn unexpected(response: Response) -> Refused {
+    match response {
+        Response::Refused { kind, message } => Refused { kind, message },
+        other => Refused {
+            kind: RefusalKind::Protocol,
+            message: format!("the vault answered something else: {other:?}"),
+        },
+    }
+}
+
+pub struct Client {
+    stream: UnixStream,
+}
+
+impl Client {
+    pub fn connect(socket: &Path) -> Result<Client, Refused> {
+        let stream = UnixStream::connect(socket).map_err(|e| Refused {
+            kind: RefusalKind::Protocol,
+            message: format!("cannot reach the vault at {}: {e}", socket.display()),
+        })?;
+        let wait = Some(Duration::from_secs(30));
+        stream.set_read_timeout(wait).map_err(transport)?;
+        stream.set_write_timeout(wait).map_err(transport)?;
+        Ok(Client { stream })
+    }
+
+    fn ask(&mut self, request: &Request, value: Option<&Secret>) -> Result<Response, Refused> {
+        let text = serde_json::to_vec(request).map_err(|e| transport(io::Error::other(e)))?;
+        self.stream
+            .write_all(&(text.len() as u32).to_be_bytes())
+            .and_then(|()| self.stream.write_all(&text))
+            .and_then(|()| match value {
+                Some(secret) => self.stream.write_all(secret.expose()),
+                None => Ok(()),
+            })
+            .and_then(|()| self.stream.flush())
+            .map_err(transport)?;
+
+        let mut len = [0u8; 4];
+        self.stream.read_exact(&mut len).map_err(transport)?;
+        let len = u32::from_be_bytes(len) as usize;
+        if len > MAX_FRAME {
+            return Err(transport(io::Error::other(
+                "the answer is larger than any answer",
+            )));
+        }
+        let mut frame = vec![0u8; len];
+        self.stream.read_exact(&mut frame).map_err(transport)?;
+        serde_json::from_slice(&frame).map_err(|e| transport(io::Error::other(e)))
+    }
+
+    /// Hands a value to the vault. This is the last place it is held
+    /// outside it.
+    pub fn add(&mut self, entry: &NewEntry, secret: &Secret) -> Result<Entry, Refused> {
+        let request = Request::Add {
+            entry: entry.clone(),
+            secret_len: secret.expose().len(),
+        };
+        match self.ask(&request, Some(secret))? {
+            Response::Added { entry } => Ok(entry),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    /// Approves the entry whose binding is `shown`: the one the owner was
+    /// shown, or none.
+    pub fn approve(&mut self, handle: &Handle, shown: &Digest) -> Result<Entry, Refused> {
+        let request = Request::Approve {
+            handle: handle.clone(),
+            shown: *shown,
+        };
+        match self.ask(&request, None)? {
+            Response::Approved { entry } => Ok(entry),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    pub fn remove(&mut self, handle: &Handle) -> Result<(), Refused> {
+        let request = Request::Remove {
+            handle: handle.clone(),
+        };
+        match self.ask(&request, None)? {
+            Response::Removed => Ok(()),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    pub fn list(&mut self) -> Result<Listing, Refused> {
+        match self.ask(&Request::List, None)? {
+            Response::Listing { listing } => Ok(listing),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    pub fn check(&mut self, handle: &Handle) -> Result<(), Refused> {
+        let request = Request::Check {
+            handle: handle.clone(),
+        };
+        match self.ask(&request, None)? {
+            Response::Opens => Ok(()),
+            other => Err(unexpected(other)),
+        }
+    }
+}
