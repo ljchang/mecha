@@ -74,6 +74,7 @@ mod web_memory;
 // web outbox shows, from the same producer (review of #651).
 pub(crate) use review::dashboard_loaders;
 mod settings;
+mod skills;
 mod verdicts;
 
 #[derive(clap::Args, Debug)]
@@ -1313,6 +1314,31 @@ fn api() -> gate::Owned {
             "/api/settings/charter",
             Owner::Core,
             get(settings::charter).post(settings::charter_save),
+        )
+        // Settings → Skills: the owner's store and the drafts beside it.
+        // Routes only — no tool reaches an install, an edit or a discard
+        // (`skills.rs`), so each of these is the owner's act or nobody's.
+        .at("/api/settings/skills", Owner::Core, get(skills::list))
+        .at("/api/settings/skills/show", Owner::Core, get(skills::show))
+        .at(
+            "/api/settings/skills/save",
+            Owner::Core,
+            axum::routing::post(skills::save),
+        )
+        .at(
+            "/api/settings/skills/drafts/show",
+            Owner::Core,
+            get(skills::draft_show),
+        )
+        .at(
+            "/api/settings/skills/drafts/install",
+            Owner::Core,
+            axum::routing::post(skills::draft_install),
+        )
+        .at(
+            "/api/settings/skills/drafts/discard",
+            Owner::Core,
+            axum::routing::post(skills::draft_discard),
         )
         // Settings → GitHub, the picker (GITHUB-DASHBOARD-DESIGN.md step 6):
         // the owner's two files under ~/.mecha/github/, written on the
@@ -3118,6 +3144,15 @@ mod tests {
             ("POST", "/api/settings/images"),
             ("GET", "/api/settings/chats"),
             ("POST", "/api/settings/chats"),
+            // The skill store: an install or a saved edit lands in what
+            // every later run is told it may load, so these are the
+            // owner's or nobody's.
+            ("GET", "/api/settings/skills"),
+            ("GET", "/api/settings/skills/show?name=x"),
+            ("POST", "/api/settings/skills/save"),
+            ("GET", "/api/settings/skills/drafts/show?name=x"),
+            ("POST", "/api/settings/skills/drafts/install"),
+            ("POST", "/api/settings/skills/drafts/discard"),
             // The owner's LoRA registry: names, descriptions and triggers.
             ("GET", "/api/loras/image"),
             ("POST", "/api/loras/image"),
@@ -3801,6 +3836,305 @@ mod tests {
             std::fs::read_to_string(&on_disk).unwrap(),
             good,
             "a refused save must leave the old charter byte-for-byte intact"
+        );
+    }
+
+    /// Settings → Skills, end to end through the router over a scratch home:
+    /// a draft is listed and read, installs only against the digest its page
+    /// read, and a saved edit that the loader would refuse writes nothing.
+    #[tokio::test]
+    async fn a_skill_draft_installs_on_the_owners_request_and_an_edit_is_validated_first() {
+        let home = crate::testenv::HomeGuard::new("serve-skills");
+        let md = |name: &str, description: &str| {
+            format!(
+                "---\nname: {name}\ndescription: {description}\n---\n# Steps\n\nWrite the notes.\n"
+            )
+        };
+        let draft = home.dir.join("skill-drafts/weekly-notes");
+        std::fs::create_dir_all(draft.join("references")).unwrap();
+        let text = md("weekly-notes", "Write the week's notes.");
+        std::fs::write(draft.join("SKILL.md"), &text).unwrap();
+        std::fs::write(draft.join("references/style.md"), "Short sentences.\n").unwrap();
+
+        let ask = |method: &'static str, uri: &'static str, body: Option<serde_json::Value>| async move {
+            let mut req = Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("Tailscale-User-Login", "owner@example.com")
+                .header("x-mecha-request", "1");
+            if body.is_some() {
+                req = req.header("content-type", "application/json");
+            }
+            let body = body.map_or_else(Body::empty, |b| Body::from(b.to_string()));
+            let response = test_router()
+                .oneshot(req.body(body).unwrap())
+                .await
+                .unwrap();
+            let status = response.status();
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let text = String::from_utf8_lossy(&bytes).into_owned();
+            let json = serde_json::from_str::<serde_json::Value>(&text).unwrap_or_default();
+            (status, json, text)
+        };
+
+        // Listed as a draft; the store is empty, because nothing loads from
+        // the drafts folder.
+        let (status, list, _) = ask("GET", "/api/settings/skills", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(list["skills"], serde_json::json!([]));
+        assert_eq!(list["drafts"][0]["name"], "weekly-notes");
+        assert_eq!(list["drafts"][0]["problem"], serde_json::Value::Null);
+
+        let (status, shown, _) = ask(
+            "GET",
+            "/api/settings/skills/drafts/show?name=weekly-notes",
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(shown["raw"], text);
+        assert_eq!(shown["files"][0]["path"], "references/style.md");
+        assert_eq!(shown["files"][0]["text"], "Short sentences.\n");
+        let digest = shown["digest"].as_str().unwrap().to_string();
+
+        // A yes to something other than what the page read is refused.
+        let (status, _, _) = ask(
+            "POST",
+            "/api/settings/skills/drafts/install",
+            Some(serde_json::json!({ "name": "weekly-notes", "base": "stale" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(!home.dir.join("skills/weekly-notes").exists());
+
+        let (status, done, _) = ask(
+            "POST",
+            "/api/settings/skills/drafts/install",
+            Some(serde_json::json!({ "name": "weekly-notes", "base": digest })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(done["installed"], "weekly-notes");
+        assert_eq!(done["state"]["skills"][0]["name"], "weekly-notes");
+        assert_eq!(done["state"]["skills"][0]["carried"], true);
+        assert_eq!(
+            done["state"]["skills"][0]["files"][0]["path"],
+            "references/style.md"
+        );
+        assert_eq!(done["state"]["drafts"], serde_json::json!([]));
+        let installed = home.dir.join("skills/weekly-notes/SKILL.md");
+        assert_eq!(std::fs::read_to_string(&installed).unwrap(), text);
+        assert!(!draft.exists(), "the draft is removed once installed");
+
+        // The editor reads the raw file, and a save is validated first.
+        let (status, read, _) =
+            ask("GET", "/api/settings/skills/show?name=weekly-notes", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(read["raw"], text);
+        let edited = md("weekly-notes", "Write the week's notes on Friday.");
+        let (status, saved, _) = ask(
+            "POST",
+            "/api/settings/skills/save",
+            Some(serde_json::json!({
+                "name": "weekly-notes", "raw": edited, "base": read["digest"],
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            saved["state"]["skills"][0]["description"],
+            "Write the week's notes on Friday."
+        );
+        assert_eq!(std::fs::read_to_string(&installed).unwrap(), edited);
+
+        // Refused saves: the parser's own sentence comes back, and the file
+        // on disk is byte-for-byte what it was.
+        let now = saved["digest"].clone();
+        for raw in [
+            "no frontmatter at all".to_string(),
+            md("monthly-notes", "renamed in the frontmatter"),
+        ] {
+            let (status, _, why) = ask(
+                "POST",
+                "/api/settings/skills/save",
+                Some(serde_json::json!({ "name": "weekly-notes", "raw": raw, "base": now })),
+            )
+            .await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{why}");
+            assert!(!why.trim().is_empty());
+            assert_eq!(std::fs::read_to_string(&installed).unwrap(), edited);
+        }
+
+        // A save with no digest is refused and writes nothing, valid or not.
+        let (status, _, why) = ask(
+            "POST",
+            "/api/settings/skills/save",
+            Some(serde_json::json!({
+                "name": "weekly-notes",
+                "raw": md("weekly-notes", "sent with no base"),
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{why}");
+        assert_eq!(std::fs::read_to_string(&installed).unwrap(), edited);
+
+        // A name is one path component or it is refused before any lookup.
+        let (status, _, _) = ask(
+            "POST",
+            "/api/settings/skills/save",
+            Some(serde_json::json!({ "name": "../skill-drafts/x", "raw": edited, "base": now })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let (status, _, _) = ask(
+            "GET",
+            "/api/settings/skills/show?name=..%2F..%2Fcharter",
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        // A second draft of the same name cannot replace the installed one,
+        // and a discard deletes it.
+        std::fs::create_dir_all(&draft).unwrap();
+        std::fs::write(draft.join("SKILL.md"), md("weekly-notes", "another")).unwrap();
+        let (_, again, _) = ask(
+            "GET",
+            "/api/settings/skills/drafts/show?name=weekly-notes",
+            None,
+        )
+        .await;
+        let (status, _, _) = ask(
+            "POST",
+            "/api/settings/skills/drafts/install",
+            Some(serde_json::json!({ "name": "weekly-notes", "base": again["digest"] })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(std::fs::read_to_string(&installed).unwrap(), edited);
+        let (status, gone, _) = ask(
+            "POST",
+            "/api/settings/skills/drafts/discard",
+            Some(serde_json::json!({ "name": "weekly-notes" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(gone["state"]["drafts"], serde_json::json!([]));
+        assert!(!draft.exists());
+        assert!(installed.exists(), "a discard touches the draft alone");
+    }
+
+    /// A skill that does not load is listed by its directory with the
+    /// loader's reason, and one `[skills] disabled` withholds is listed as
+    /// withheld: neither is dropped.
+    #[tokio::test]
+    async fn the_skills_list_keeps_what_did_not_load_and_what_is_withheld() {
+        let home = crate::testenv::HomeGuard::new("serve-skills-list");
+        std::fs::write(
+            home.dir.join("config.toml"),
+            "[skills]\ndisabled = [\"daily-notes\"]\n",
+        )
+        .unwrap();
+        for (dir, text) in [
+            (
+                "weekly-notes",
+                "---\nname: weekly-notes\ndescription: Write the week's notes.\ntriggers: [notes]\n\
+                 tools: [fs_read]\nneeds:\n  mode: ask\n  folders:\n    - path: ~/notes\n      access: write\n---\nbody\n",
+            ),
+            ("daily-notes", "---\nname: daily-notes\ndescription: d\n---\nbody\n"),
+            ("broken-notes", "---\nname: broken-notes\n---\nbody\n"),
+        ] {
+            let at = home.dir.join("skills").join(dir);
+            std::fs::create_dir_all(&at).unwrap();
+            std::fs::write(at.join("SKILL.md"), text).unwrap();
+        }
+        let response = test_router()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/settings/skills")
+                    .header("Tailscale-User-Login", "owner@example.com")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let list: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let by = |name: &str| {
+            list["skills"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["name"] == name)
+                .unwrap_or_else(|| panic!("{name} missing from {list:#}"))
+                .clone()
+        };
+        assert_eq!(by("weekly-notes")["carried"], true);
+        assert_eq!(by("weekly-notes")["triggers"], serde_json::json!(["notes"]));
+        assert_eq!(by("weekly-notes")["tools"], serde_json::json!(["fs_read"]));
+        assert_eq!(
+            by("weekly-notes")["needs"],
+            serde_json::json!({
+                "mode": "ask",
+                "folders": [{ "path": "~/notes", "access": "write" }],
+            })
+        );
+        assert_eq!(list["dir_error"], serde_json::Value::Null);
+        assert_eq!(by("daily-notes")["carried"], false);
+        assert_eq!(by("daily-notes")["tools"], serde_json::Value::Null);
+        assert_eq!(list["errors"][0]["name"], "broken-notes");
+        assert!(list["errors"][0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("description"));
+    }
+
+    /// The loader reads a store it cannot list as an empty one. The page's
+    /// list says so instead, and a store that is not there yet stays quiet.
+    #[tokio::test]
+    async fn a_skill_store_that_cannot_be_listed_is_said_and_never_shown_as_empty() {
+        let home = crate::testenv::HomeGuard::new("serve-skills-unreadable");
+        let list = || async {
+            let response = test_router()
+                .oneshot(
+                    Request::builder()
+                        .uri("/api/settings/skills")
+                        .header("Tailscale-User-Login", "owner@example.com")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()
+        };
+        // No store yet: no skills, and nothing wrong.
+        let none = list().await;
+        assert_eq!(none["skills"], serde_json::json!([]));
+        assert_eq!(none["dir_error"], serde_json::Value::Null);
+        // `[skills] dir` names something that is not a directory.
+        let not_a_dir = home.dir.join("skilz");
+        std::fs::write(&not_a_dir, "x").unwrap();
+        std::fs::write(
+            home.dir.join("config.toml"),
+            format!("[skills]\ndir = {:?}\n", not_a_dir.display().to_string()),
+        )
+        .unwrap();
+        let broken = list().await;
+        assert_eq!(broken["skills"], serde_json::json!([]));
+        assert!(
+            broken["dir_error"]
+                .as_str()
+                .is_some_and(|why| why.contains("not a directory")),
+            "{broken:#}"
         );
     }
 

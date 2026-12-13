@@ -1915,6 +1915,121 @@ export const personas = {
 // The setting a new chat starts in (Settings → Chats).
 export const chatsSettings = { new_chat_mode: 'ask', error: null, default: 'ask' };
 
+// Settings → Skills: two installed skills, one withheld, and one draft
+// waiting. All of it made up.
+const weeklyNotesMd = `---
+name: weekly-notes
+description: Write the week's lab notes from the board and the calendar. Use on Fridays or when asked for a weekly summary.
+triggers: [weekly notes, lab notes]
+---
+# Weekly notes
+
+1. Read the tasks closed this week.
+2. Read the week's calendar.
+3. Write the notes from \`template.md\`, one line per item.
+`;
+
+const readingListMd = `---
+name: reading-list
+description: Add an article to the reading list with a one-line reason. Use when an article is mentioned as worth reading.
+tools: [fs_read, fs_write]
+needs:
+  mode: ask
+  folders:
+    - path: ~/notes/reading
+      access: write
+---
+# Reading list
+
+Append one line to \`list.md\`: the title, the year, and why it matters.
+`;
+
+const meetingPrepMd = `---
+name: meeting-prep
+description: Prepare one page before a meeting. Use when asked to get ready for a meeting.
+---
+# Meeting prep
+
+1. Find the meeting on the calendar.
+2. List what was agreed last time, from the notes.
+3. Write the open questions, at most five.
+`;
+
+export const skillsSettings = {
+  dir: '~/.mecha/skills',
+  drafts_dir: '~/.mecha/skill-drafts',
+  skills: [
+    {
+      name: 'reading-list',
+      description:
+        'Add an article to the reading list with a one-line reason. Use when an article is mentioned as worth reading.',
+      triggers: [],
+      tools: ['fs_read', 'fs_write'],
+      needs: { mode: 'ask', folders: [{ path: '~/notes/reading', access: 'write' }] },
+      carried: false,
+      linked: false,
+      files: [],
+      files_more: false,
+    },
+    {
+      name: 'weekly-notes',
+      description:
+        "Write the week's lab notes from the board and the calendar. Use on Fridays or when asked for a weekly summary.",
+      triggers: ['weekly notes', 'lab notes'],
+      tools: null,
+      needs: null,
+      carried: true,
+      linked: false,
+      files: [{ path: 'template.md', size: 212 }],
+      files_more: false,
+    },
+  ],
+  errors: [],
+  drafts: [
+    {
+      name: 'meeting-prep',
+      description: 'Prepare one page before a meeting. Use when asked to get ready for a meeting.',
+      problem: null,
+      openable: true,
+      files: 2,
+      bytes: 356,
+    },
+  ],
+  drafts_more: false,
+  dir_error: null,
+  drafts_error: null,
+  limits: { skill_md_bytes: 262144, draft_files: 64, draft_bytes: 4194304, shown_bytes: 32768 },
+};
+
+export const skillText = (name) => ({
+  name: name === 'reading-list' ? 'reading-list' : 'weekly-notes',
+  raw: name === 'reading-list' ? readingListMd : weeklyNotesMd,
+  digest: 'demo',
+  problem: null,
+});
+
+export const skillDraft = {
+  name: 'meeting-prep',
+  raw: meetingPrepMd,
+  digest: 'demo',
+  skill: {
+    name: 'meeting-prep',
+    description: 'Prepare one page before a meeting. Use when asked to get ready for a meeting.',
+    triggers: [],
+    tools: null,
+    needs: null,
+  },
+  problem: null,
+  files: [
+    {
+      path: 'references/page.md',
+      size: 96,
+      shown: 'text',
+      text: '# One page\n\nAgreed last time:\n\nOpen questions:\n',
+    },
+  ],
+};
+
 // The library lock's settings: the default autolock, no password.
 export const lockSettings = {
   idle_minutes: 15,

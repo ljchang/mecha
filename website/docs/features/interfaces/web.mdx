@@ -119,7 +119,7 @@ run inside the server so active conversations stay coordinated.
 | **Tasks** | One tab, three sub-tabs, split by who acts next. **To do** is your own tasks — Next, Scheduled, Waiting and Done as chips, ordered by due date (or by when they were added, or your own order — drag a task, press ⌥↑/⌥↓, or on a phone open it and tap *move up* / *move down*); ↵ or `a` marks one done, ⌫ drops it, `z` undoes within five seconds. **Review** is what mecha needs a verdict on: agent jobs (delegated runs that finished, failed or stopped on a question), the graph's merge queue, the [front door](/docs/features/public-surface/frontdoor), **Proposals** (harness changes, rule proposals, graph entity proposals, and the follow-ups and scheduled jobs a conversation proposed) and what is running now, including [workflows](/docs/features/automation/workflows). **Outbox** is the [outbox](/docs/features/security/outbox): a mail draft reads as mail beside the thread it answers, and ↵ sends it after five seconds in which `z` takes it back. With the task board switched off, Review and Outbox remain under their own **Review** entry. Old `#review/…` and `#tasks/…` addresses still land where they did |
 | **Personas** | Characters you write and talk to, apart from the assistant: each persona's chats, its files, its picture settings and a call in its voice. Everything goes through the persona door, so nothing here reads or writes one of the assistant's conversations. Shares the library's lock |
 | **Library** | The character and style library [`image_generate`](/docs/features/tools/image-generation#recurring-characters-the-image-library) compiles a scene against, in four panes — **Characters**, **Styles**, **Voices** (every voice a persona can speak in, with recording and cloning) and **Candidates** (entries a model proposed, approved or rejected from their detail view). Locked entries stay hidden until you unlock |
-| **Settings** | Behind the gear — upper-right on *every* view, since settings is chrome rather than a place to be. An index of six panes: the [charter](/docs/features/appraisal/charter) (edited as a list — tap a line, drag its grip to re-rank — behind a validated two-tap save); the [learning](/docs/features/learning) store — reflections and rules, read, edited and refused; the [voice](/docs/features/interfaces/voice) stack's health and preferences; **Images**, the chat's [picture settings](/docs/features/tools/image-generation), which a persona follows wherever it leaves one at "chat"; **Lock**, how long an unlock of the library and Personas lasts; and **Features**, every optional part of mecha, off ones included, with the command that turns each on — shown, never run. Each row says what is in there — a count, or a dash where the store could not be read |
+| **Settings** | Behind the gear — upper-right on *every* view, since settings is chrome rather than a place to be. An index of panes: the [charter](/docs/features/appraisal/charter) (edited as a list — tap a line, drag its grip to re-rank — behind a validated two-tap save); the [learning](/docs/features/learning) store — reflections and rules, read, edited and refused; **Skills**, the [skills](/docs/features/learning/skills) you have installed, each one's `SKILL.md` to read and edit, and the drafts waiting to be installed; the [voice](/docs/features/interfaces/voice) stack's health and preferences; **Images**, the chat's [picture settings](/docs/features/tools/image-generation), which a persona follows wherever it leaves one at "chat"; **Lock**, how long an unlock of the library and Personas lasts; and **Features**, every optional part of mecha, off ones included, with the command that turns each on — shown, never run. Each row says what is in there — a count, or a dash where the store could not be read |
 
 On a wider screen the app changes shape rather than stretching a phone
 column: from 900px the bottom nav becomes a left rail, and from 1180px the chat's
@@ -152,7 +152,7 @@ starting a server, which is a terminal's job on this machine.
 
 ![Settings → Features: rows for image generation, personas, voice and its parts, incognito chat and the front door read on; messages between sessions reads off, with the command mecha features enable messages beneath it](/img/screens/ref-web-settings-features.png)
 
-Five of the things settings write are fenced for what they put on disk, and
+Six of the things settings write are fenced for what they put on disk, and
 are worth knowing; the picture settings and the lock's span are on
 [Image generation](/docs/features/tools/image-generation).
 
@@ -185,6 +185,18 @@ promotion's whole justification is that the owner typed the words, and
 re-submitting the model's own sentence would launder them into the rules.
 Neither refusal deletes anything — a drop and a retirement are both flags, both
 stay on the page as evidence, and both undo.
+
+**A skill** is loaded by a run as the owner's own words, so its fences are
+about who puts one in the store and what lands there. Settings → Skills
+edits an installed skill's `SKILL.md` and installs a draft from
+`~/.mecha/skill-drafts/`; both go through the reader every run loads through
+before anything is written, and a refusal writes nothing. An install copies
+regular files only, refuses a draft that holds a symlink, refuses a name
+that is already installed, and refuses a draft that changed after the page
+read it. No model can do either: there is no tool for it, only these routes.
+The change reaches terminal runs at their next start and web chats after
+`mecha serve` next restarts. [Skills](/docs/features/learning/skills#the-settings-pane-and-drafts)
+has the rest.
 
 **A cloned voice** is recorded, uploaded and deleted in Library → Voices,
 beside the voices a persona can speak in, and the fences below hold there.

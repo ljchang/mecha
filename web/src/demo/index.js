@@ -255,6 +255,10 @@ export const ROUTES = [
   ['*', /^\/api\/loras\/(image|video)(\/[^/]+)?$/, () => new Response('the demo keeps no LoRAs', { status: 501 })],
   ['GET', /^\/api\/settings\/lock$/, () => fx.lockSettings],
   ['GET', /^\/api\/settings\/chats$/, () => fx.chatsSettings],
+  // Settings → Skills, made up: the demo's store holds no real procedure.
+  ['GET', /^\/api\/settings\/skills$/, () => fx.skillsSettings],
+  ['GET', /^\/api\/settings\/skills\/show$/, (url) => fx.skillText(url.searchParams.get('name'))],
+  ['GET', /^\/api\/settings\/skills\/drafts\/show$/, () => fx.skillDraft],
   ['GET', /^\/api\/github\/picker$/, () => fx.githubPicker],
   ['GET', /^\/api\/settings\/images$/, () => fx.chatImages],
 
@@ -468,6 +472,8 @@ export const ROUTES = [
           'speak',
           'settings/lock',
           'settings/chats',
+          'settings/skills/save',
+          'settings/skills/drafts/(install|discard)',
           'github/picker/(selection|packages)',
           'settings/images',
           'model/(use|cancel)',
