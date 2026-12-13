@@ -185,6 +185,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   compaction. Before, a resumed conversation kept the procedure's text and
   lost the restriction. A skill since disabled or removed is not restored.
 
+### Fixed
+
+- **A nightly appraisal is no longer thrown away for an oddly written
+  hypothesis or lesson.** When the model wrote one of its own notes as
+  something other than a sentence, `mecha distill` refused the whole
+  appraisal and stored nothing (`malformed … shape:goal_hypotheses`). The
+  note is now passed over and counted on the record (`notes_unread`), and
+  the rest of the appraisal is kept.
+
 ## [0.1.25] - 2026-12-11
 
 ### Changed
