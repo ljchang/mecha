@@ -1,0 +1,285 @@
+#!/usr/bin/env bash
+# Installs the vault's service, or updates its binary (docs/VAULT-DESIGN.md
+# §3, V13). Linux with systemd.
+#
+#   cargo build --release -p mecha-vault
+#   sudo scripts/vault/install.sh --binary target/release/mecha-vault
+#
+# Run it again the same way after a rebuild: it replaces the binary and
+# restarts the service, and it never makes a second key.
+#
+# What it leaves on the machine:
+#
+#   a system user `mecha-vault`, with no shell and no home
+#   /usr/local/bin/mecha-vault                root's, so no process of the
+#                                             owner's can replace what holds
+#                                             the secrets
+#   /etc/mecha-vault/vault.key.cred           the vault's key, encrypted to
+#                                             this machine (systemd-creds)
+#   /etc/systemd/system/mecha-vault.socket    the socket, made by systemd for
+#                                             the owner's group
+#   /etc/systemd/system/mecha-vault.service   the service, as its own user
+#   /etc/sudoers.d/mecha-vault                sudo asks for the password every
+#                                             time for this one command
+#   /var/lib/mecha-vault/                     the entries, the vault user's alone
+#
+# To see the three files it would write, as any user and changing nothing:
+#
+#   scripts/vault/install.sh --render DIR --owner NAME
+#
+# This script asks for nothing secret and reads none. The key is made here
+# from the system's random bytes and goes straight into systemd-creds.
+set -euo pipefail
+
+VAULT_USER=mecha-vault
+BIN=/usr/local/bin/mecha-vault
+# The one path every client looks at. It is compiled into the binary too,
+# and the unit and the binary are compared below.
+SOCKET=/run/mecha-vault/vault.sock
+CRED_DIR=/etc/mecha-vault
+CRED=$CRED_DIR/vault.key.cred
+UNITS=/etc/systemd/system
+SUDOERS=/etc/sudoers.d/mecha-vault
+
+die() {
+  echo "install.sh: $*" >&2
+  exit 1
+}
+
+binary=
+owner=${SUDO_USER:-}
+render=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --binary) binary=${2:?--binary needs a path}; shift 2 ;;
+    --owner)  owner=${2:?--owner needs a user name}; shift 2 ;;
+    --render) render=${2:?--render needs a directory}; shift 2 ;;
+    -h|--help) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) die "unknown argument: $1" ;;
+  esac
+done
+
+[ -n "$owner" ] || die "whose vault? run with sudo from the owner's account, or give --owner NAME"
+owner_uid=$(id -u "$owner" 2>/dev/null) || die "there is no user $owner"
+owner_group=$(id -gn "$owner")
+# Approval is `sudo mecha-vault approve`: the service approves only for
+# user 0. An owner who is user 0 passes that with no password, so the
+# approval would prove nothing, and the service refuses to start for one.
+[ "$owner_uid" != 0 ] || die "the owner cannot be root: approving is what sudo proves, and root needs no sudo"
+case "$owner" in
+  *[!A-Za-z0-9._-]*) die "the owner's name has characters a unit file cannot carry: $owner" ;;
+esac
+case "$owner_group" in
+  *[!A-Za-z0-9._-]*) die "the owner's group has characters a unit file cannot carry: $owner_group" ;;
+esac
+
+# The socket is for the vault's user and the owner's group. Who is
+# answered is decided by the service from the kernel's word on the caller
+# (owner or root), so on a machine where that group has other members
+# they reach the socket and are refused at it.
+socket_unit() {
+  cat <<UNIT
+[Unit]
+Description=mecha vault (socket)
+
+[Socket]
+ListenStream=$SOCKET
+SocketUser=$VAULT_USER
+SocketGroup=$owner_group
+SocketMode=0660
+DirectoryMode=0755
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
+UNIT
+}
+
+# No RuntimeDirectory= here: /run/mecha-vault is the socket unit's, and a
+# runtime directory of the service's would be removed, socket and all,
+# each time the service stopped.
+service_unit() {
+  cat <<UNIT
+[Unit]
+Description=mecha vault
+Requires=mecha-vault.socket
+After=mecha-vault.socket
+
+[Service]
+Type=simple
+User=$VAULT_USER
+Group=$VAULT_USER
+ExecStart=$BIN serve --owner-uid $owner_uid
+StateDirectory=mecha-vault
+StateDirectoryMode=0700
+LoadCredentialEncrypted=vault.key:$CRED
+UMask=0077
+Restart=on-failure
+RestartSec=2
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+}
+
+# sudo remembers a password for some minutes on a terminal, and inside
+# that window a tool call from the same session would pass `approve` with
+# none. For this one command the memory is nothing. Whether sudo honours
+# it is measured at the end of an install, not assumed.
+sudoers_rule() {
+  cat <<RULE
+# Written by mecha's scripts/vault/install.sh. Approving a vault entry is
+# proof the owner is at the keyboard only if sudo asks every time.
+Defaults!$BIN timestamp_timeout=0
+RULE
+}
+
+write_files() {
+  local dir=$1
+  socket_unit > "$dir/mecha-vault.socket"
+  service_unit > "$dir/mecha-vault.service"
+  sudoers_rule > "$dir/mecha-vault.sudoers"
+}
+
+if [ -n "$render" ]; then
+  mkdir -p "$render"
+  write_files "$render"
+  echo "wrote mecha-vault.socket, mecha-vault.service and mecha-vault.sudoers to $render"
+  exit 0
+fi
+
+# ---- everything below changes the machine ---------------------------------
+
+[ "$(id -u)" = 0 ] || die "this needs root: sudo $0 --binary PATH"
+[ -n "$binary" ] || die "which binary? --binary target/release/mecha-vault"
+[ -f "$binary" ] || die "there is no file $binary; build it first: cargo build --release -p mecha-vault"
+for tool in systemctl systemd-creds useradd visudo install; do
+  command -v "$tool" >/dev/null || die "this needs $tool, and it is not here"
+done
+
+# The binary is asked what it is, not trusted from its name: the socket
+# path the unit listens at has to be the one it was built with.
+"$binary" --help 2>/dev/null | grep -q -- "$SOCKET" \
+  || die "$binary does not look for its socket at $SOCKET; it is not the vault this script installs"
+
+# Where the binary goes must be root's alone, or replacing the binary is
+# how a process of the owner's reads every secret.
+bin_dir=$(dirname "$BIN")
+[ -d "$bin_dir" ] || die "there is no $bin_dir"
+[ "$(stat -c %u "$bin_dir")" = 0 ] || die "$bin_dir is not root's"
+case "$(stat -c %A "$bin_dir")" in
+  ?????w????|????????w?) die "$bin_dir can be written by others than root" ;;
+esac
+
+staging=$(mktemp -d)
+trap 'rm -rf "$staging"' EXIT
+write_files "$staging"
+chmod 0440 "$staging/mecha-vault.sudoers"
+visudo -cf "$staging/mecha-vault.sudoers" >/dev/null \
+  || die "sudo does not accept the rule this would write; nothing was changed"
+
+if ! id -u "$VAULT_USER" >/dev/null 2>&1; then
+  useradd --system --user-group --no-create-home --home-dir /nonexistent \
+    --shell /usr/sbin/nologin "$VAULT_USER"
+  echo "made the user $VAULT_USER"
+fi
+
+install -o root -g root -m 0755 "$binary" "$BIN.new"
+mv -f "$BIN.new" "$BIN"
+echo "installed $BIN"
+
+# The key is made once. A second one would leave every stored secret
+# sealed under a key that is gone.
+if [ -e "$CRED" ]; then
+  echo "kept the vault's key at $CRED"
+else
+  install -d -o root -g root -m 0700 "$CRED_DIR"
+  (
+    umask 077
+    head -c 32 /dev/urandom | systemd-creds encrypt --name=vault.key - "$CRED.new"
+  )
+  mv "$CRED.new" "$CRED"
+  echo "made the vault's key, encrypted to this machine, at $CRED"
+fi
+
+install -o root -g root -m 0644 "$staging/mecha-vault.socket" "$UNITS/mecha-vault.socket"
+install -o root -g root -m 0644 "$staging/mecha-vault.service" "$UNITS/mecha-vault.service"
+install -o root -g root -m 0440 "$staging/mecha-vault.sudoers" "$SUDOERS"
+
+systemctl daemon-reload
+systemctl enable --now mecha-vault.socket >/dev/null
+# A service already running holds the old binary. One that is not is
+# started by its first caller.
+systemctl try-restart mecha-vault.service
+
+# ---- ask the installed thing, not the files --------------------------------
+
+as_owner() {
+  # `runuser` and not `sudo -u`, so this check adds nothing to what sudo
+  # remembers.
+  runuser -u "$owner" -- "$@"
+}
+
+if as_owner "$BIN" list >/dev/null 2>"$staging/list.err"; then
+  echo "the vault answers $owner at $SOCKET"
+else
+  cat "$staging/list.err" >&2
+  die "installed, and the vault does not answer $owner; see: journalctl -u mecha-vault.service"
+fi
+
+# Does sudo ask every time? Measured where it can be: when this script was
+# reached through sudo, the owner's password is fresh on this terminal. A
+# plain command should pass without one, and the vault's should not.
+verdict="could not be measured from here"
+if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" = "$owner" ]; then
+  if as_owner sudo -n true 2>/dev/null; then
+    if as_owner sudo -n "$BIN" list >/dev/null 2>&1; then
+      verdict=no
+    else
+      verdict=yes
+    fi
+  fi
+fi
+case "$verdict" in
+  yes)
+    echo "sudo asks for the password every time for mecha-vault (measured: a remembered password passed \`true\` and not \`mecha-vault\`)"
+    ;;
+  no)
+    echo >&2
+    echo "WARNING: sudo ran mecha-vault for $owner with NO password." >&2
+    echo "Either $owner has a NOPASSWD rule, or this sudo does not honour the rule in $SUDOERS." >&2
+    echo "Until that is fixed, \`sudo mecha-vault approve\` proves nothing: any process of $owner's can approve an entry." >&2
+    exit 2
+    ;;
+  *)
+    echo "Whether sudo asks every time $verdict. Check it by hand, on one terminal:"
+    echo "    sudo true && sudo mecha-vault list"
+    echo "The second command must ask for the password again. If it does not, \`sudo mecha-vault approve\` proves nothing."
+    ;;
+esac
+
+echo
+echo "Next, as $owner:"
+echo "    mecha-vault add <vendor>/api_token --origin https://… --use 'GET /…' --as bearer"
+echo "    sudo mecha-vault approve <vendor>/api_token"

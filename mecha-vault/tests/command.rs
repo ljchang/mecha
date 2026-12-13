@@ -220,3 +220,140 @@ fn a_second_service_on_one_socket_is_refused_and_a_dead_ones_socket_is_cleared()
     let again = serve(tmp.path());
     assert!(run(&again.socket, &["list"]).status.success());
 }
+
+/// The service as its unit starts it: the socket is made by someone else
+/// and handed over as descriptor 3 with systemd's two variables.
+fn handed_over(dir: &Path, at: &Path, claimed: &Path, pid: &str) -> Child {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::process::CommandExt;
+    let listener = std::os::unix::net::UnixListener::bind(at).unwrap();
+    let fd = listener.as_raw_fd();
+    // The shell sets the variables for its own process and then becomes
+    // the service, so the process the variables name is the service.
+    let script = format!("LISTEN_PID={pid} LISTEN_FDS=1 exec \"$0\" \"$@\"");
+    let mut command = Command::new("sh");
+    command
+        .arg("-c")
+        .arg(script)
+        .arg(VAULT)
+        .arg("--socket")
+        .arg(claimed)
+        .arg("serve")
+        .arg("--dir")
+        .arg(dir.join("store"))
+        .arg("--key-file")
+        .arg(key(dir))
+        .arg("--owner-uid")
+        .arg(owner(dir).to_string())
+        .stdin(Stdio::null())
+        .stderr(Stdio::piped());
+    // SAFETY: between fork and exec only `dup2` and `fcntl` run, and both
+    // are safe there.
+    unsafe {
+        command.pre_exec(move || {
+            if fd == 3 {
+                // Already in place; it only has to survive the exec.
+                let flags = libc::fcntl(3, libc::F_GETFD);
+                libc::fcntl(3, libc::F_SETFD, flags & !libc::FD_CLOEXEC);
+            } else if libc::dup2(fd, 3) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let child = command.spawn().unwrap();
+    // The child has its own copy. This one is closed so that the only
+    // listener left is the service's.
+    drop(listener);
+    child
+}
+
+/// Waits until something accepts at the service's socket, then lists.
+fn until_answers(running: &Running) -> Output {
+    let started = Instant::now();
+    while std::os::unix::net::UnixStream::connect(&running.socket).is_err() {
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "the service did not start answering"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    run(&running.socket, &["list"])
+}
+
+fn stderr_of(mut child: Child) -> (bool, String) {
+    use std::io::Read;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        assert!(Instant::now() < deadline, "the service did not stop");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let mut said = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut said)
+        .unwrap();
+    (status.success(), said)
+}
+
+#[test]
+fn the_service_answers_on_the_socket_its_unit_hands_over_and_leaves_it_there() {
+    let tmp = tempfile::tempdir().unwrap();
+    let socket = tmp.path().join("v.sock");
+    let child = handed_over(tmp.path(), &socket, &socket, "$$");
+    let running = Running {
+        child,
+        socket: socket.clone(),
+    };
+    let listed = until_answers(&running);
+    assert!(listed.status.success(), "{listed:?}");
+    assert!(String::from_utf8_lossy(&listed.stdout).contains("holds no entries"));
+
+    // Stopped, it leaves the socket where its maker put it. A service
+    // that removed it would leave the unit listening at a name nothing
+    // can find.
+    // SAFETY: `kill` with a child's pid and a signal number.
+    unsafe { libc::kill(running.child.id() as i32, libc::SIGTERM) };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut running = running;
+    while running.child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "the service did not stop");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        socket.exists(),
+        "the service removed a socket it did not make"
+    );
+}
+
+#[test]
+fn a_handed_over_socket_at_another_path_is_refused_and_one_for_another_process_is_not_taken() {
+    // The unit listens somewhere no client looks: refused at the start.
+    let tmp = tempfile::tempdir().unwrap();
+    let elsewhere = tmp.path().join("elsewhere.sock");
+    let claimed = tmp.path().join("v.sock");
+    let (ok, said) = stderr_of(handed_over(tmp.path(), &elsewhere, &claimed, "$$"));
+    assert!(!ok);
+    assert!(said.contains("the unit's socket is at"), "{said}");
+    assert!(!claimed.exists(), "it made a socket of its own instead");
+
+    // The variables name another process: descriptor 3 is not this
+    // one's, so the service makes its own socket as if they were unset.
+    let tmp = tempfile::tempdir().unwrap();
+    let elsewhere = tmp.path().join("elsewhere.sock");
+    let claimed = tmp.path().join("v.sock");
+    let child = handed_over(tmp.path(), &elsewhere, &claimed, "1");
+    let running = Running {
+        child,
+        socket: claimed.clone(),
+    };
+    let listed = until_answers(&running);
+    assert!(listed.status.success(), "{listed:?}");
+    let mode = std::fs::metadata(&claimed).unwrap().mode() & 0o777;
+    assert_eq!(mode, 0o660);
+}

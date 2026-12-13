@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The vault can be installed** (`scripts/vault/install.sh`, Linux with
+  systemd). Run with `sudo`, it makes a system user, puts the binary in
+  `/usr/local/bin` as root's, makes the vault's key encrypted to the
+  machine, installs a socket unit and a service unit, and writes a `sudo`
+  rule so that `sudo mecha-vault approve` asks for the password every
+  time. It then checks that the vault answers and measures whether
+  `sudo` really asks. `--render DIR` shows the files it would write and
+  changes nothing. Run again after a rebuild, it replaces the binary and
+  keeps the key. Nothing uses the vault yet.
 - **The vault can put a token on a request** (`mecha-vault`, `attach`).
   An entry for a token now says how it is sent (`mecha-vault add … --as
   bearer`, or `--as header:<name>`), and the vault's own code can make a
