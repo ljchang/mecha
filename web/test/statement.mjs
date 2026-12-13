@@ -172,14 +172,19 @@ await test('what was done is said, and a vault left holding its old list is said
     takenBackLine({ month: '2026-12', need: [], vault: 'kept' }),
     'Taken back. No mail is marked for December 2026 now, and the vault still holds the list it had.',
   );
-  assert.equal(wouldBeLine('2026-12', describe(shown)), "The vault's list for December 2026 would be: Acme Cloud, other-co (with the mail already marked).");
+  assert.equal(wouldBeLine('2026-12', describe(shown)), "The vault's list for December 2026 would be: Acme Cloud, other-co (with the other mail marked for the month).");
   assert.equal(wouldBeLine('2026-12', { need: [], marksBefore: 0 }), "The vault's list for December 2026 would be: no vendor.");
-  assert.equal(wouldBeLine('2026-12', { need: ['a'], marksBefore: 3 }), "The vault's list for December 2026 would be: a (with the 3 mails already marked).");
+  assert.equal(wouldBeLine('2026-12', { need: ['a'], marksBefore: 3 }), "The vault's list for December 2026 would be: a (with the 3 other mails marked for the month).");
   // What this mail adds is said only when other mails made a list before it.
   assert.equal(addsLine(describe(shown)), 'This mail adds: other-co.');
   assert.equal(addsLine({ marksBefore: 2, adds: [] }), 'This mail adds nothing to it.');
   assert.equal(addsLine({ marksBefore: 0, adds: ['a'] }), '');
   assert.equal(addsLine(undefined), '');
+  // A mail read again after it was marked, the month's only one: the
+  // server answers no other marks, so the list is said to be its own.
+  const alone = describe({ ...shown, marked: { marks: 0, need: [] }, already_marked: true });
+  assert.equal(addsLine(alone), '');
+  assert.equal(wouldBeLine('2026-12', alone), "The vault's list for December 2026 would be: Acme Cloud, other-co.");
 });
 
 console.log(`statement: ${passed} passed`);
