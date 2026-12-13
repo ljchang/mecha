@@ -11,11 +11,12 @@
   // own reading of the message, and are text nodes only.
   import { untrack } from 'svelte';
   import { apiFetch as fetch } from './api.js';
-  import { isMonth, monthOf, monthName, readStatement, markStatement, unmarkStatement, monthMarks, markOf, describe, markedLine, takenBackLine, wouldBeLine } from './statement.js';
+  import { isMonth, monthOf, monthName, readStatement, markStatement, unmarkStatement, monthMarks, markOf, describe, markedLine, takenBackLine, wouldBeLine, addsLine } from './statement.js';
 
-  // `id` is the message's own (`parseThread`); `date` is the thread's,
-  // which is only where the month picker starts.
-  let { account, thread, id = null, date = '' } = $props();
+  // `id` is the message's own (`parseThread`), and the reader draws this
+  // only for a message that has one. `date` is the thread's, which is only
+  // where the month picker starts.
+  let { account, thread, id, date = '' } = $props();
 
   let open = $state(false);
   let month = $state('');
@@ -61,6 +62,10 @@
   function toggle() {
     open = !open;
     if (!open) return;
+    // An answer still owed to a closed panel is dropped by the number
+    // taken below, so its `finally` will not clear `busy`: it is cleared
+    // here, or opening again mid-read leaves every button disabled.
+    busy = '';
     if (!month) month = monthOf(date);
     loadMarks(++asks);
   }
@@ -180,6 +185,7 @@
           {/if}
           {#each d.notes as note}<p class="note">{note}</p>{/each}
           <p class="would">{wouldBeLine(shown.month, d)}</p>
+          {#if addsLine(d)}<p class="note">{addsLine(d)}</p>{/if}
           <button class="go mark" type="button" disabled={!!busy} onclick={mark}>
             {busy === 'mark' ? 'Marking…' : `${mine ? 'Mark again' : 'Mark'} as ${monthName(shown.month)}'s statement`}
           </button>

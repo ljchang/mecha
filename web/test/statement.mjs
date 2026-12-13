@@ -1,6 +1,6 @@
 // Marking a statement: what the page asks the server and what it draws.
 import assert from 'node:assert/strict';
-import { STATEMENT_ENDPOINTS, isMonth, monthOf, monthName, readStatement, markStatement, unmarkStatement, monthMarks, markOf, describe, markedLine, takenBackLine, wouldBeLine } from '../src/lib/statement.js';
+import { STATEMENT_ENDPOINTS, isMonth, monthOf, monthName, readStatement, markStatement, unmarkStatement, monthMarks, markOf, describe, markedLine, takenBackLine, wouldBeLine, addsLine } from '../src/lib/statement.js';
 
 let passed = 0;
 const test = async (name, fn) => {
@@ -67,7 +67,7 @@ await test('a read names the message and the month, and nothing else', async () 
   assert.deepEqual(asked[1].body, { account: 'work', thread: 't-1', month: '2026-12' });
 });
 
-await test('a mark carries what the read answered, the hash included', async () => {
+await test('a mark carries what the read answered: the message, the hash and the list', async () => {
   const { asked, fetcher } = server({ '/api/invoices/statement/mark': { ok: true, need: ['acme-cloud', 'other-co'] } });
   // The read answered another message id than the page asked with: the
   // mark names the one the server read.
@@ -78,7 +78,12 @@ await test('a mark carries what the read answered, the hash included', async () 
     message: '<the-one-read@example.org>',
     month: '2026-12',
     sha256: 'a'.repeat(64),
+    need: ['acme-cloud', 'other-co'],
+    unreadable: 0,
   });
+  // What the vault said of its own files goes back as it was shown.
+  await markStatement(fetcher, { ...shown, unreadable: 2, need_after: undefined });
+  assert.deepEqual([asked[1].body.need, asked[1].body.unreadable], [[], 2]);
 });
 
 await test("a refusal is the server's own sentence, and a long or many-lined one is not shown", async () => {
@@ -105,7 +110,7 @@ await test('a mark is taken back by its own message, and a month is asked by nam
   for (const { url } of asked) assert.ok(STATEMENT_ENDPOINTS.includes(url.split('?')[0]), url);
 });
 
-await test("a message's mark is found by its id, and never guessed between two", () => {
+await test("a message's mark is found by its id, and a message with no id has none", () => {
   const marks = [
     { account: 'work', thread: 't-1', message: '<m1@example.org>' },
     { account: 'work', thread: 't-1', message: '<m2@example.org>' },
@@ -115,7 +120,10 @@ await test("a message's mark is found by its id, and never guessed between two",
   const marked = { marks };
   assert.equal(markOf(marked, { account: 'work', thread: 't-1', message: '<m2@example.org>' }), marks[1]);
   assert.equal(markOf(marked, { account: 'work', thread: 't-1', message: '<m3@example.org>' }), null);
-  assert.equal(markOf(marked, { account: 'work', thread: 't-2', message: null }), marks[2]);
+  // No id, no mark: not even a thread's only one.
+  assert.equal(markOf(marked, { account: 'work', thread: 't-2', message: null }), null);
+  assert.equal(markOf(marked, { account: 'work', thread: 't-2', message: '' }), null);
+  assert.equal(markOf(marked, { account: 'work', thread: 't-2', message: '<m9@example.org>' }), marks[2]);
   assert.equal(markOf(marked, { account: 'work', thread: 't-1', message: null }), null);
   assert.equal(markOf(null, { account: 'work', thread: 't-1', message: null }), null);
   assert.equal(markOf({}, { account: 'work', thread: 't-1', message: 'x' }), null);
@@ -167,6 +175,11 @@ await test('what was done is said, and a vault left holding its old list is said
   assert.equal(wouldBeLine('2026-12', describe(shown)), "The vault's list for December 2026 would be: Acme Cloud, other-co (with the mail already marked).");
   assert.equal(wouldBeLine('2026-12', { need: [], marksBefore: 0 }), "The vault's list for December 2026 would be: no vendor.");
   assert.equal(wouldBeLine('2026-12', { need: ['a'], marksBefore: 3 }), "The vault's list for December 2026 would be: a (with the 3 mails already marked).");
+  // What this mail adds is said only when other mails made a list before it.
+  assert.equal(addsLine(describe(shown)), 'This mail adds: other-co.');
+  assert.equal(addsLine({ marksBefore: 2, adds: [] }), 'This mail adds nothing to it.');
+  assert.equal(addsLine({ marksBefore: 0, adds: ['a'] }), '');
+  assert.equal(addsLine(undefined), '');
 });
 
 console.log(`statement: ${passed} passed`);

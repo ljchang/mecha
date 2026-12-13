@@ -12,6 +12,7 @@ import {
   askIsEmpty,
   askRefusal,
   askKey,
+  isTyping,
   laneOf,
   sortRows,
   acceptVerb,
@@ -287,6 +288,14 @@ t('Esc cancels and Enter returns to the bar, whatever it holds', askKey('Escape'
 t('an empty park says why it will not go', /waiting for/.test(askRefusal({ required: true }, ' ', '')) && askRefusal({ required: true }, 'their dates', '') === null);
 t('a forward with no recipient says so', /recipient/.test(askRefusal({ wantTo: true }, 'fyi', '')) && askRefusal({ wantTo: true }, '', 'a@b.c') === null);
 t('an optional steer submits empty', askRefusal({ verb: 'reply' }, '', '') === null);
+
+// A key belongs to what has focus when that is a text field, or anything
+// inside a panel that takes its own keys.
+const inPanel = { tagName: 'BUTTON', closest: (sel) => (sel === '[data-own-keys]' ? {} : null) };
+const inReader = { tagName: 'BUTTON', closest: () => null };
+t('a key in a text field is the field\'s', isTyping({ tagName: 'INPUT' }) && isTyping({ tagName: 'TEXTAREA' }) && isTyping({ tagName: 'DIV', isContentEditable: true }));
+t('a key on a button inside a panel that takes its own keys is the panel\'s', isTyping(inPanel) === true);
+t('a key on any other button, or with nothing focused, is the desk\'s', isTyping(inReader) === false && isTyping({ tagName: 'BODY' }) === false && isTyping(null) === false && isTyping(undefined) === false);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);
