@@ -1060,6 +1060,34 @@ pub(crate) enum Fetched {
     },
 }
 
+/// The client one vetted hop is made with: no redirect followed, and the
+/// connection pinned to the addresses `check_url` passed.
+fn vetted_client(
+    vetted: Option<&(String, Vec<std::net::SocketAddr>)>,
+) -> reqwest::Result<reqwest::Client> {
+    let mut builder = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        // Following a redirect re-opens everything check_url just closed:
+        // a public host can 302 straight to 169.254.169.254.
+        .redirect(reqwest::redirect::Policy::none());
+    // Pin the connection to the addresses that passed the private-IP
+    // check. Without this the client re-resolves the hostname itself, and
+    // a DNS answer with TTL 0 can hand the check a public address and the
+    // connection 169.254.169.254 — the classic rebinding TOCTOU.
+    if let Some((host, addrs)) = vetted {
+        builder = builder
+            .resolve_to_addrs(host, addrs)
+            // A proxy named in the environment resolves the host itself,
+            // so the pin above is never consulted and the check is advice
+            // again: the same hole, opened by `HTTPS_PROXY` in place of
+            // DNS. With the guard on, the connection is made from here.
+            // With it off there is no pin to lose, and a proxy is used as
+            // before.
+            .no_proxy();
+    }
+    builder.build()
+}
+
 /// One GET of `url`, vetted by `check_url` and pinned to the addresses that
 /// passed it, with redirects reported rather than followed.
 ///
@@ -1072,19 +1100,7 @@ pub(crate) async fn fetch_vetted(url: &str, ctx: &ToolCtx) -> Result<Fetched> {
         Err(e) => return Ok(Fetched::Done(ToolOutput::err(e.to_string()))),
     };
 
-    let mut builder = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(30))
-        // Following a redirect re-opens everything check_url just closed:
-        // a public host can 302 straight to 169.254.169.254.
-        .redirect(reqwest::redirect::Policy::none());
-    // Pin the connection to the addresses that passed the private-IP
-    // check. Without this the client re-resolves the hostname itself, and
-    // a DNS answer with TTL 0 can hand the check a public address and the
-    // connection 169.254.169.254 — the classic rebinding TOCTOU.
-    if let Some((host, addrs)) = &vetted {
-        builder = builder.resolve_to_addrs(host, addrs);
-    }
-    let client = builder.build()?;
+    let client = vetted_client(vetted.as_ref())?;
     // Every failure past this point is `from_outside`: the redirect
     // target is a header the remote server chose, and a transport error's
     // text can carry what the far end said. An error built clean let
@@ -2067,6 +2083,91 @@ mod tests {
             .await
             .unwrap()
             .is_none());
+    }
+
+    /// A pinned connection goes to the address that was vetted, whatever
+    /// proxy the environment names. The proxy would resolve the host
+    /// itself, and the check would have vetted an address nothing
+    /// connects to.
+    ///
+    /// The environment is the child's alone: this test runs itself again
+    /// with the proxy variables set, since setting them here would hand a
+    /// proxy to every other test in the process.
+    #[tokio::test]
+    async fn a_pinned_connection_ignores_a_proxy_from_the_environment() {
+        const CHILD: &str = "MECHA_HTTP_FETCH_PROXY_TEST_CHILD";
+        if let Ok(direct) = std::env::var(CHILD) {
+            let addr: std::net::SocketAddr = direct.parse().unwrap();
+            let vetted = ("pinned.example".to_string(), vec![addr]);
+            let status = vetted_client(Some(&vetted))
+                .unwrap()
+                .get(format!("http://pinned.example:{}/x", addr.port()))
+                .send()
+                .await
+                .unwrap()
+                .status();
+            assert_eq!(status, 200);
+            return;
+        }
+
+        async fn listener() -> (
+            std::net::SocketAddr,
+            std::sync::Arc<std::sync::atomic::AtomicUsize>,
+            tokio::task::JoinHandle<()>,
+        ) {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let seen = count.clone();
+            let task = tokio::spawn(async move {
+                while let Ok((mut socket, _)) = listener.accept().await {
+                    seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let mut buf = [0; 4096];
+                    let _ = socket.read(&mut buf).await;
+                    let _ = socket
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        )
+                        .await;
+                }
+            });
+            (addr, count, task)
+        }
+
+        let (direct, reached, direct_task) = listener().await;
+        let (proxy, proxied, proxy_task) = listener().await;
+        let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "tool::builtin::tests::a_pinned_connection_ignores_a_proxy_from_the_environment",
+                "--nocapture",
+            ])
+            .env(CHILD, direct.to_string())
+            .env("NO_PROXY", "")
+            .env("no_proxy", "");
+        for key in [
+            "HTTP_PROXY",
+            "http_proxy",
+            "HTTPS_PROXY",
+            "https_proxy",
+            "ALL_PROXY",
+            "all_proxy",
+        ] {
+            command.env(key, format!("http://{proxy}"));
+        }
+        let output = command.output().await.unwrap();
+        direct_task.abort();
+        proxy_task.abort();
+        let ord = std::sync::atomic::Ordering::SeqCst;
+        assert_eq!(proxied.load(ord), 0, "the request went to the proxy");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(reached.load(ord), 1, "the vetted address was not reached");
     }
 
     #[tokio::test]

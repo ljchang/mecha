@@ -93,7 +93,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   §3). A public address behind that prefix is still fetched. A URL that
   names an IPv6 address in brackets is now judged like any other: it used
   to fail to resolve before the check, so a public one could not be
-  fetched at all with the guard on. **The first
+  fetched at all with the guard on. And with the guard on, `http_fetch`
+  no longer uses a proxy named in the environment (`HTTPS_PROXY` and its
+  kin): a proxy resolves the name itself, so the connection was not the
+  one that had been checked. A network that can only reach the web
+  through a proxy sets `block_private_ips = false`, which is what a proxy
+  already made of the guard. **The first
   release that carries this needs `mecha-netguard` published by hand
   once**, before the tag, as the first release of any crate does.
 - **An edited picture's people are counted too, for the record.** The

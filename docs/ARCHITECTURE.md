@@ -3451,7 +3451,12 @@ now the wider one, in one place, and the vault takes it too
 vault must not link the agent. The crate vets an address and nothing else:
 resolving once and pinning the connection to what was vetted stays each
 caller's job, and a caller that checks and then lets its client resolve
-again has checked nothing. The same change found that `http_fetch` asked
+again has checked nothing. **A proxy is such a client**: named in the
+environment (`HTTPS_PROXY`), it is handed the name and resolves it itself,
+so the pin is never consulted. The renderer's fetch already refused one
+and `http_fetch` did not, the second place the two copies had come apart;
+with `block_private_ips` on, both now connect from here (`vetted_client`).
+The same change found that `http_fetch` asked
 the resolver for an IPv6 literal with its URL brackets on, so every such
 address failed to resolve before it was judged; it is judged now.
 
