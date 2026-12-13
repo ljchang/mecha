@@ -1,7 +1,13 @@
 # Situated appraisal — design
 
-**Status: designed, and §8 ruled, 2026-12-10.** One
-measurement round has run (§3); the pull requests it becomes are in §9.
+**Status: the five pull requests of §9 are built, merged and installed,
+2026-12-13; designed and §8 ruled 2026-12-10, with a fifth ruling
+2026-12-12.** Which merged when, and what the first nights said, is in
+`HISTORY.md`; what is open is in `HANDOFF.md`. Of §6, steps 1 and 2 are
+what is built: the appraisal is recorded and its expectation judged.
+Delivery to the run (step 3) waits on §10's measures, and gating
+(step 4) on the owner's ruling. One measurement round ran before the
+build (§3).
 
 It designs one thing: **an appraisal the harness makes during a run, in
 language, of what the run's events mean for the goals in force, stored so

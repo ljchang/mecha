@@ -52,8 +52,9 @@ reads an appraisal back into a run. Open work:
 - **Not built:** delivery of an appraisal to the main model (waits on the
   measures above) and gating a run on one (waits on the owner's ruling).
 - **Owed:** an `unplaced` verdict caused only by a transcript that may
-  have been cut short is never tried again; #1024 is merged and not yet
-  installed.
+  have been cut short is never tried again (`expectation::judge_due`
+  passes over a record that has a verdict).
+- **Not installed:** #1024, which changes none of that.
 - Review minors, the owner's to weigh:
   - `KeptAppraisals` holds its records and their kinds as two vectors in
     step, checked where they are read and not made one.
