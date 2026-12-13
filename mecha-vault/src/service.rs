@@ -105,7 +105,7 @@ impl Service {
         self
     }
 
-    fn definitions(&self) -> Definitions {
+    pub(crate) fn definitions(&self) -> Definitions {
         match &self.vendors {
             Some((dir, whose)) => Definitions::load(dir, *whose),
             None => Definitions::default(),
@@ -250,6 +250,22 @@ impl Service {
         // The definition as it is now. An entry approved for another,
         // or for none, is not the approved one.
         let approved_for = self.approved_for(handle).map_err(NotSent::Entry)?;
+        self.attach_for(net, handle, &approved_for, method, target, limits)
+            .await
+    }
+
+    /// The same, for a caller that has read the definition itself and
+    /// is making that definition's requests: the approval must be for
+    /// `approved_for`, whatever the directory holds by now.
+    pub(crate) async fn attach_for(
+        &self,
+        net: &Net,
+        handle: &Handle,
+        approved_for: &Digest,
+        method: Method,
+        target: &str,
+        limits: &Limits,
+    ) -> Result<Answer, NotSent> {
         let (entry, secret) = {
             let store = match self.store.lock() {
                 Ok(store) => store,
@@ -257,9 +273,7 @@ impl Service {
             };
             // Checked before the value is taken: a request the entry does
             // not list is not a use, and is not counted as one.
-            let entry = store
-                .usable(handle, &approved_for)
-                .map_err(NotSent::Entry)?;
+            let entry = store.usable(handle, approved_for).map_err(NotSent::Entry)?;
             if !entry.admits(method, target) {
                 return Err(NotSent::Request(attach::Refused::NotListed {
                     method,
@@ -267,7 +281,7 @@ impl Service {
                 }));
             }
             store
-                .take(handle, &approved_for, (self.now)())
+                .take(handle, approved_for, (self.now)())
                 .map_err(NotSent::Entry)?
         };
         attach::send(net, &entry, &secret, method, target, limits)
