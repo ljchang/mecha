@@ -415,16 +415,20 @@ pub fn check_image_segmentation(home: &Path, server: &str, now: DateTime<Utc>) -
         return Vec::new();
     };
     // By the answer: the checkpoint's folder is no help to a ComfyUI that
-    // has no node to load it with.
+    // has no node to load it with. A reason this build does not know (the
+    // record is a file, and another build may have written it) gets no
+    // advice: none is better than the wrong one said plainly.
     let mend = if said.why == crate::imagegen::SEGMENT_NO_NODE {
-        "The server's ComfyUI must have the `SAM3_Detect` node, which ships with ComfyUI \
+        " The server's ComfyUI must have the `SAM3_Detect` node, which ships with ComfyUI \
          itself in the releases that have SAM 3: this one predates it and needs updating."
             .to_string()
-    } else {
+    } else if said.why == crate::imagegen::SEGMENT_NO_MODEL {
         format!(
-            "The server must list `{}` among its checkpoints, from a folder it reads.",
+            " The server must list `{}` among its checkpoints, from a folder it reads.",
             crate::imagegen::SEGMENT_MODEL
         )
+    } else {
+        String::new()
     };
     vec![Finding {
         component: "image".to_string(),
@@ -434,7 +438,7 @@ pub fn check_image_segmentation(home: &Path, server: &str, now: DateTime<Utc>) -
         detail: format!(
             "{server} first said so {}: {}. Until it can, a picture's people are not counted \
              or drawn again when there are too many, and a mask asked for by words is not \
-             made. {mend} A picture that would be counted, or a mask asked for by words, \
+             made.{mend} A picture that would be counted, or a mask asked for by words, \
              asks again, and this clears when the answer changes.",
             render_age(now, &said.since),
             said.why,
@@ -3820,7 +3824,9 @@ mod tests {
     /// silent; a record that does not read is said, never taken for "can".
     #[test]
     fn an_image_server_that_cannot_segment_is_said() {
-        use crate::imagegen::{segment_record, Segmenting, SEGMENT_MODEL, SEGMENT_NO_NODE};
+        use crate::imagegen::{
+            segment_record, Segmenting, SEGMENT_MODEL, SEGMENT_NO_MODEL, SEGMENT_NO_NODE,
+        };
         let home = std::env::temp_dir().join(format!("mecha-doctor-{}", uuid::Uuid::new_v4()));
         let record = segment_record(&home);
         std::fs::create_dir_all(record.parent().unwrap()).unwrap();
@@ -3832,7 +3838,7 @@ mod tests {
             check_image_segmentation(&home, here, now).is_empty(),
             "no record"
         );
-        let why = std::cell::Cell::new("no such checkpoint");
+        let why = std::cell::Cell::new(SEGMENT_NO_MODEL);
         let write = |entries: &[(&str, bool)]| {
             let all: std::collections::BTreeMap<String, Segmenting> = entries
                 .iter()
@@ -3869,7 +3875,7 @@ mod tests {
         for part in [
             here,
             "first said so 3d ago",
-            "no such checkpoint",
+            SEGMENT_NO_MODEL,
             SEGMENT_MODEL,
         ] {
             assert!(
@@ -3886,6 +3892,15 @@ mod tests {
         let found = check_image_segmentation(&home, here, now);
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(found[0].detail.contains("needs updating"), "{found:?}");
+        assert!(!found[0].detail.contains(SEGMENT_MODEL), "{found:?}");
+        // A reason this build does not know is said as written, with no
+        // advice: neither mend is claimed for it.
+        why.set("a reason from another build");
+        write(&[(here, false)]);
+        let found = check_image_segmentation(&home, here, now);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].detail.contains("a reason from another build"));
+        assert!(!found[0].detail.contains("needs updating"), "{found:?}");
         assert!(!found[0].detail.contains(SEGMENT_MODEL), "{found:?}");
         std::fs::write(&record, "not json").unwrap();
         let found = check_image_segmentation(&home, here, now);
