@@ -2406,12 +2406,20 @@ for line in sys.stdin:
             .write(true)
             .open(root.join("bin/mecha-mail"))
             .unwrap();
+        let hold = std::time::Duration::from_millis(200);
+        let began = std::time::Instant::now();
         let release = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(200));
+            std::thread::sleep(hold);
             drop(held);
         });
         let tool = attachment_tool(&root, "mecha-mail", true).await;
         assert_eq!(tool.name(), "mail_attachment_get");
+        // A start that returned before the descriptor closed never met it,
+        // and would say nothing about the retry.
+        assert!(
+            began.elapsed() >= hold,
+            "the fixture started inside the hold"
+        );
         release.join().unwrap();
         let _ = std::fs::remove_dir_all(&root);
     }
