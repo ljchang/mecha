@@ -796,6 +796,7 @@ pub fn examine_with(home: &Path, mail: &MailStores, now: DateTime<Utc>) -> Vec<F
     findings.extend(check_questions(&home.join("questions"), now, charter));
     findings.extend(check_followups(&home.join("followups"), now));
     findings.extend(check_job_proposals(&home.join("job-proposals")));
+    findings.extend(check_statements(home));
     findings.extend(check_frontdoor(&home.join("requests"), now, charter));
     findings.extend(check_triggers(&home.join("triggers"), now, charter));
     findings.extend(check_hud(&home.join("hud"), now));
@@ -1652,6 +1653,38 @@ fn check_job_proposals(root: &Path) -> Vec<Finding> {
         )),
     }
     out
+}
+
+/// The owner's marks of card statements (`statement::Marks`): only whether
+/// each month's file reads. One that does not is a month no mail can be
+/// marked for, since the month's list is added up from that file. Whether
+/// the vault holds the same list is not asked: that is a socket, and this
+/// reads files.
+fn check_statements(home: &Path) -> Vec<Finding> {
+    let months = match crate::statement::Marks::under(home).months() {
+        Ok(months) => months,
+        Err(why) => {
+            return vec![Finding::unreadable(
+                "invoices",
+                "the marked card statements",
+                why,
+            )]
+        }
+    };
+    months
+        .into_iter()
+        .filter_map(|(month, marked)| {
+            let why = marked.err()?;
+            Some(Finding::unreadable(
+                "invoices",
+                &format!(
+                    "the card statements marked for {month} — no mail can be marked for that \
+                     month until the file is fixed or removed"
+                ),
+                why,
+            ))
+        })
+        .collect()
 }
 
 // --- frontdoor --------------------------------------------------------------
@@ -3699,6 +3732,51 @@ mod tests {
             .summary
             .contains("1 proposed job record could not be read"));
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// No marks is no finding, and neither is a month that reads; a month
+    /// whose file does not read is named, and the others are still read.
+    #[test]
+    fn a_month_of_marked_statements_that_does_not_read_is_named() {
+        let home = std::env::temp_dir().join(format!("mecha-doctor-stmt-{}", uuid::Uuid::new_v4()));
+        assert!(check_statements(&home).is_empty());
+        let marks = crate::statement::Marks::under(&home);
+        let month = |text: &str| crate::statement::Month::parse(text).unwrap();
+        let mark = crate::statement::Mark {
+            account: "work".into(),
+            thread: "t-1".into(),
+            message: "<m1@example.org>".into(),
+            sha256: "a".repeat(64),
+            marked_at: "2026-12-13T12:00:00Z".into(),
+            vendors: vec!["acme-cloud".into()],
+        };
+        marks.add(month("2026-11"), mark.clone()).unwrap();
+        marks.add(month("2026-12"), mark).unwrap();
+        assert!(check_statements(&home).is_empty());
+
+        let dir = home.join("statements");
+        std::fs::write(dir.join("2026-12.json"), "{").unwrap();
+        // Neither a month's file: a half-written one and a stranger's.
+        std::fs::write(dir.join(".2026-10.json.new"), "{").unwrap();
+        std::fs::write(dir.join("notes.json"), "{").unwrap();
+        let found = check_statements(&home);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].component, "invoices");
+        assert!(found[0].summary.contains("marked for 2026-12"), "{found:?}");
+        assert!(found[0].detail.contains("2026-12.json"), "{found:?}");
+        // The month that reads is still listed, oldest first.
+        let months = marks.months().unwrap();
+        assert_eq!(months.len(), 2);
+        assert_eq!(months[0].0, month("2026-11"));
+        assert!(months[0].1.is_ok() && months[1].1.is_err());
+
+        // A directory that cannot be listed is one finding, not none.
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::write(&dir, "a file where the directory goes").unwrap();
+        let found = check_statements(&home);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].summary.contains("the marked card statements"));
+        let _ = std::fs::remove_dir_all(home);
     }
 
     /// No store is no finding; an unreadable record is one, because it stops

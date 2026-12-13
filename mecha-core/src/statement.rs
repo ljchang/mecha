@@ -399,6 +399,10 @@ impl Marked {
     }
 }
 
+/// A month there is a file of marks for, and its marks or why the file
+/// could not be read.
+pub type MonthRead = (Month, Result<Marked, String>);
+
 /// The marks on disk: a file a month under the mecha home, the owner's
 /// alone. It holds which mails were marked and the vendors each showed,
 /// and nothing else of a statement.
@@ -432,6 +436,29 @@ impl Marks {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Marked::default()),
             Err(e) => Err(format!("{} could not be read: {e}", path.display())),
         }
+    }
+
+    /// Every month there is a file of marks for, oldest first, each with
+    /// its marks or why they could not be read. For the doctor: a month
+    /// whose file does not read is one no mail can be marked for, and
+    /// nothing else says why. No directory is no months.
+    pub fn months(&self) -> Result<Vec<MonthRead>, String> {
+        let entries = match std::fs::read_dir(&self.dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(format!("{} could not be listed: {e}", self.dir.display())),
+        };
+        let mut months: Vec<Month> = entries
+            .filter_map(|entry| {
+                let name = entry.ok()?.file_name();
+                Month::parse(name.to_str()?.strip_suffix(".json")?)
+            })
+            .collect();
+        months.sort();
+        Ok(months
+            .into_iter()
+            .map(|month| (month, self.read(month)))
+            .collect())
     }
 
     /// Adds a mark and answers the month as it now stands. The same
