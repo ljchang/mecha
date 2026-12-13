@@ -990,7 +990,8 @@ pub struct TextAppraisal {
     pub support_unread: usize,
     /// Hypotheses and lessons the appraiser wrote as something other than
     /// a sentence. Each was passed over and the record kept, so the two
-    /// lists here can be shorter than their author meant. Zero on a row
+    /// lists here can be shorter than their author meant. A floor: a
+    /// value that was no list counts once whatever it held. Zero on a row
     /// from before the field, when such a reply was refused whole.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub notes_unread: usize,
@@ -4183,9 +4184,11 @@ mod tests {
         });
         d.unreadable_goals = 1;
         d.unreadable_support = 2;
+        d.unreadable_notes = 1;
         store.record(&evidence, d, "m", &known()).unwrap();
         let got = &store.for_owner().unwrap().0[0];
         assert_eq!(got.support_unread, 2, "counted on the record");
+        assert_eq!(got.notes_unread, 1, "counted on the record");
         assert_eq!(
             got.judgments[0].goal,
             Some(GoalRef::Task("t-budget".into()))

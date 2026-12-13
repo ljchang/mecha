@@ -189,6 +189,7 @@ pub(crate) fn parse_reply(text: &str) -> std::result::Result<ReplyDraft, Malform
                 unreadable_notes += a.len() - kept.len();
                 kept
             }
+            Some(Value::String(s)) if s.trim().is_empty() => Vec::new(),
             Some(Value::String(s)) => vec![s.clone()],
             Some(_) => {
                 unreadable_notes += 1;
@@ -424,7 +425,11 @@ mod tests {
         ))
         .expect("the reply is read");
         assert!(got.goal_hypotheses.is_empty() && got.lessons.is_empty());
+        // One for the value, however many notes it held: a floor.
         assert_eq!(got.unreadable_notes, 1);
+        let got = parse_reply(&reply(r#""lessons": "  ""#)).expect("the reply is read");
+        assert!(got.lessons.is_empty());
+        assert_eq!(got.unreadable_notes, 0);
         assert_eq!((got.judgments.len(), got.claims.len()), (1, 1));
     }
 }
