@@ -23,8 +23,8 @@ maps which document holds what.
 ## Where the work is
 
 **Situated appraisal (2026-12-13).** All five steps of
-`SITUATED-APPRAISAL-DESIGN.md` §9 are merged, deployed and on on this
-machine (`[agent] in_run_appraisal = true`,
+`SITUATED-APPRAISAL-DESIGN.md` §9 are merged, deployed and switched on on
+this machine (`[agent] in_run_appraisal = true`,
 builds with `memory-prototype`); HISTORY has the entry. A run started by
 `mecha run` or a typed web-chat turn is appraised at its decision points
 by a quarantined pass (`appraisal_run::InRunAppraiser`), each record's

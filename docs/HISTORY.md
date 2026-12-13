@@ -37,9 +37,9 @@ with main `0609897a2` on 2026-12-12 and #1024 with main `31b5c8b32` on
 `ARCHITECTURE.md` §the goal system has the rules, and the design's §8 the
 owner's five rulings.
 
-What the first nights said: on 2026-12-13 the nightly judged 8 in-run
-expectations (3 held, none failed, 3 undetermined, 2 waiting for something
-to follow), and wrote the charter's baseline. Before placement shipped, 39
+What the first nights said: on 2026-12-13 the nightly had 8 in-run
+expectations due and judged 6 (3 held, none failed, 3 undetermined; 2
+wait for something to follow), and wrote the charter's baseline. Before placement shipped, 39
 records of one web session were judged undetermined because nothing said
 where in the transcript they were made.
 
