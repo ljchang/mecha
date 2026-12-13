@@ -451,3 +451,46 @@ fn the_definitions_go_where_the_binary_reads_them_and_placing_one_needs_root() {
         assert!(said(&out).contains("this needs root"), "{}", said(&out));
     }
 }
+
+/// The relay goes beside the vault, root's, under the one file name
+/// mecha takes for the vault's own, and it is asked what it forwards to
+/// before it is placed.
+#[test]
+fn the_relay_is_placed_by_root_under_the_name_mecha_starts() {
+    const RELAY: &str = env!("CARGO_BIN_EXE_mecha-vault-relay");
+    let script = std::fs::read_to_string(INSTALL).unwrap();
+    let at = script
+        .lines()
+        .find_map(|line| line.strip_prefix("RELAY_BIN="))
+        .expect("the installer names where the relay goes");
+    assert_eq!(at, "/usr/local/bin/mecha-vault-relay");
+    assert_eq!(
+        Path::new(at).file_name(),
+        Path::new(RELAY).file_name(),
+        "the installed name is the built one"
+    );
+    let socket = script
+        .lines()
+        .find_map(|line| line.strip_prefix("SOCKET="))
+        .unwrap();
+    let help = stdout(RELAY, &["--help"]);
+    assert!(
+        help.contains(socket),
+        "the relay does not say {socket}:\n{help}"
+    );
+    // The vault's own binary is not taken for it.
+    assert!(script.contains(r#""$relay" --help 2>/dev/null | grep -qF -- "$SOCKET""#));
+    assert!(script.contains(r#"not_roots_alone_to_the_top "$(dirname "$RELAY_BIN")""#));
+
+    let out = Command::new("bash")
+        .arg(INSTALL)
+        .arg("--relay")
+        .arg(RELAY)
+        .output()
+        .unwrap();
+    // SAFETY: `geteuid` reads this process's user and cannot fail.
+    if unsafe { libc::geteuid() } != 0 {
+        assert!(!out.status.success());
+        assert!(said(&out).contains("this needs root"), "{}", said(&out));
+    }
+}

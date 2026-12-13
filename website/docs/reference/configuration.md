@@ -520,6 +520,7 @@ setup` asks about it. `mecha features enable <id>` writes `true` in place; a
 # mail = false       # mail and calendar
 # mail_rules = false # owner-approved automatic mail rules (requires mail)
 # docs = false       # Google Docs, Sheets and Slides
+# invoices = false   # a month's vendor invoices, fetched by the vault (invoice_fetch)
 # graph = false      # the knowledge graph and the task board
 # search = false     # web search and open
 # documents = false  # PDF extraction (OCR and layout are [documents] settings)

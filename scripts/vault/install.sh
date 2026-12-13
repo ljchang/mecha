@@ -14,6 +14,10 @@
 #   /usr/local/bin/mecha-vault                root's, so no process of the
 #                                             owner's can replace what holds
 #                                             the secrets
+#   /usr/local/bin/mecha-vault-relay          with --relay: what mecha starts
+#                                             to reach the socket; it holds
+#                                             no secret, and is root's so the
+#                                             name mecha trusts is one file
 #   /etc/mecha-vault/vault.key.cred           the vault's key, encrypted to
 #                                             this machine (systemd-creds)
 #   /etc/mecha-vault-vendors/                 the vendors' definitions: what is
@@ -35,12 +39,19 @@
 #
 #   sudo scripts/vault/install.sh --vendor FILE
 #
+# To put in place the small program mecha starts to reach the vault
+# (`mecha features enable invoices` then finds it), with --binary or alone
+# once the vault is installed:
+#
+#   sudo scripts/vault/install.sh --relay target/release/mecha-vault-relay
+#
 # This script asks for nothing secret and reads none. The key is made here
 # from the system's random bytes and goes straight into systemd-creds.
 set -euo pipefail
 
 VAULT_USER=mecha-vault
 BIN=/usr/local/bin/mecha-vault
+RELAY_BIN=/usr/local/bin/mecha-vault-relay
 # The one path every client looks at. It is compiled into the binary too,
 # and the unit and the binary are compared below.
 SOCKET=/run/mecha-vault/vault.sock
@@ -117,6 +128,20 @@ not_roots_alone_to_the_top() {
     dir=$(dirname "$dir")
   done
 }
+# Puts the relay in place. It is asked what it is first, as the vault's
+# binary is: the socket it forwards to has to be the one the unit binds.
+place_relay() {
+  local relay=$1 why
+  [ -f "$relay" ] || die "there is no file $relay; build it first: cargo build --release -p mecha-vault"
+  "$relay" --help 2>/dev/null | grep -qF -- "$SOCKET" \
+    || die "$relay does not look for the vault at $SOCKET; it is not the relay this script installs"
+  why=$(not_roots_alone_to_the_top "$(dirname "$RELAY_BIN")")
+  [ -z "$why" ] || die "$why; the relay there would not be root's alone"
+  install -o root -g root -m 0755 "$relay" "$RELAY_BIN.new"
+  mv -f "$RELAY_BIN.new" "$RELAY_BIN"
+  echo "installed $RELAY_BIN"
+}
+
 
 # Sourced, this file gives its functions and does nothing: that is how
 # the two above are tested. Run, it goes on.
@@ -128,13 +153,15 @@ binary=
 owner=${SUDO_USER:-}
 render=
 vendor=
+relay=
 while [ $# -gt 0 ]; do
   case "$1" in
     --binary) binary=${2:?--binary needs a path}; shift 2 ;;
     --owner)  owner=${2:?--owner needs a user name}; shift 2 ;;
     --render) render=${2:?--render needs a directory}; shift 2 ;;
     --vendor) vendor=${2:?--vendor needs a file}; shift 2 ;;
-    -h|--help) sed -n '2,39p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --relay)  relay=${2:?--relay needs a path}; shift 2 ;;
+    -h|--help) sed -n '2,49p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
 done
@@ -165,6 +192,15 @@ if [ -n "$vendor" ]; then
   mv -f "$VENDORS/.$name.new" "$VENDORS/$name"
   echo "placed $VENDORS/$name"
   echo "an entry for this vendor is approved against this file: one approved before now needs approving again"
+  exit 0
+fi
+
+# ---- the relay alone, beside a vault already installed ---------------------
+
+if [ -n "$relay" ] && [ -z "$binary" ] && [ -z "$render" ]; then
+  [ "$(id -u)" = 0 ] || die "this needs root: sudo $0 --relay $relay"
+  [ -x "$BIN" ] || die "the vault is not installed; run with --binary first"
+  place_relay "$relay"
   exit 0
 fi
 
@@ -342,6 +378,9 @@ fi
 install -o root -g root -m 0755 "$binary" "$BIN.new"
 mv -f "$BIN.new" "$BIN"
 echo "installed $BIN"
+if [ -n "$relay" ]; then
+  place_relay "$relay"
+fi
 
 # Root's to write and anyone's to read: the service reads it as its own
 # user, and what it says is no secret from the owner.

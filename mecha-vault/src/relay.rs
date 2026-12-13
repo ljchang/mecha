@@ -343,8 +343,25 @@ fn answer(socket: &Path, message: &Value) -> Option<Value> {
 }
 
 /// The most messages being answered at once. Past it the reader waits
-/// for one to end before it takes the next line.
-const AT_ONCE: usize = 16;
+/// for one to end before it takes the next line. Small on purpose: one
+/// answer can hold a month's files three times over while it is written
+/// (the bytes, their base64, the line), near 90 MB at the vault's bound,
+/// and the vault joins calls for one month whatever their number, so a
+/// larger figure buys memory and little else.
+const AT_ONCE: usize = 4;
+
+/// One answer's place among [`AT_ONCE`], given back when it is dropped,
+/// so an answer that panicked gives its place back too and the reader
+/// is never left waiting on places nothing will return.
+struct Place<'a>(&'a (Mutex<usize>, Condvar));
+
+impl Drop for Place<'_> {
+    fn drop(&mut self) {
+        let (count, ended) = self.0;
+        *count.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+        ended.notify_one();
+    }
+}
 
 /// Reads messages a line at a time and answers each, until the input
 /// ends. A line that is not a message is passed over.
@@ -386,6 +403,7 @@ pub fn serve(input: impl BufRead, output: impl Write + Send, socket: &Path) -> i
             drop(now);
             let (output, failed, answering) = (&output, &failed, &answering);
             scope.spawn(move || {
+                let _place = Place(answering);
                 if let Some(reply) = answer(socket, &message) {
                     // One whole line at a time, so two answers never
                     // share one.
@@ -401,9 +419,6 @@ pub fn serve(input: impl BufRead, output: impl Write + Send, socket: &Path) -> i
                             .get_or_insert(e);
                     }
                 }
-                let (count, ended) = answering;
-                *count.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
-                ended.notify_one();
             });
         }
     });
@@ -594,6 +609,17 @@ mod tests {
             2,
             "both were with the vault at once"
         );
+    }
+
+    /// The two keys are half of an agreement with mecha's saving code,
+    /// which this crate cannot share a constant with. Written out here,
+    /// so a change to either is a failing test on this side as well.
+    #[test]
+    fn the_keys_mecha_reads_are_spelled_as_mecha_spells_them() {
+        assert_eq!(FILENAME_KEY, "mecha-factory.ai/filename");
+        assert_eq!(SAVED_KEY, "mecha-factory.ai/saved");
+        assert_eq!(SAVED, "mecha/vault/saved");
+        assert_eq!(TOOL, "invoice_fetch");
     }
 
     /// A month comes back as a line for each vendor and each file as a

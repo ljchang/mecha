@@ -2201,6 +2201,7 @@ mecha features disable <id>...
 | Feature | Requirement and next step |
 |---|---|
 | `mail_rules` | Requires `mail`; `mecha features enable mail mail_rules`. Install the sibling mail binary and [five-minute timer](#mail-rule). Defaults off. |
+| `invoices` | Needs the vault and its relay, which root installs: `sudo scripts/vault/install.sh --binary target/release/mecha-vault --relay target/release/mecha-vault-relay`, then `mecha features enable invoices` writes the `[[mcp]]` entry. mecha builds and fetches nothing for it. Defaults off. |
 | `github` | Needs the GitHub CLI on `PATH`, logged in (`gh auth login`), and `~/.mecha/github/repos.toml`; install `scripts/mecha-github-collect.{service,timer}` to [collect](#github) on a schedule. Defaults off. |
 
 Every optional feature has a switch in the global `config.toml`'s `[features]`
@@ -2307,7 +2308,7 @@ embeddings and OCR servers, started on their first request — each logging to
 model is chosen, so switching on the web app does not stand behind a chat
 model's download. A file mecha did not write is never replaced.
 
-`enable mail`, `docs` and `graph` also write the feature's `[[mcp]]` entry
+`enable mail`, `docs`, `invoices` and `graph` also write the feature's `[[mcp]]` entry
 where none runs its program or carries its name — the program by its
 absolute path, from `PATH` or `~/.cargo/bin`, results untrusted — and, where
 the config has no `[outbox]`, one staging mail's sends and documents' writes.

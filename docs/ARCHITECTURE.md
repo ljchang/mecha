@@ -4482,8 +4482,31 @@ mecha allows a server, and a second call queued behind it could only
 run out of time, though it is the call the vault would have joined to
 the first's fetch. So each message is answered on its own and each
 answer carries the id it answers; what must happen in order is sent
-after the last answer came back. **Nothing in mecha starts the relay
-yet.**
+after the last answer came back.
+
+**mecha's side is the `invoices` feature** (`Feature::Invoices`), and
+all of it is an `[[mcp]]` entry in the global config running the relay
+root's installer placed (`install.sh --relay`); mecha builds and fetches
+nothing for it. The relay's file name is what makes the operator's entry
+first-party (`effect::VAULT_RELAY`, `feature::server_feature`), and
+mecha's own table gives `invoice_fetch` its class: its files written
+here (`Workspace`) and a blind sender (`effect::fetches_fixed`), since
+its one argument is a month. The entry `features enable invoices` writes
+forces `untrusted_input` and `destructive` (every call may use a token
+the owner approved, so the tool is never read-only and is asked about),
+and never `external_send`, which would make the class `Chosen` and the
+tool refused in every armed chat with nothing to say why.
+`the_vaults_tool_is_a_blind_sender_through_the_entry_the_feature_writes`
+reads the class off the tool as connected through that entry. **The
+harness tells the vault which files it wrote** (`effect::told_what_was_saved`,
+`McpTool::say_saved`): each written file's own `mecha-factory.ai/saved`
+object, back to the server it came from, only for a file that is on
+disk, and only for the tool mecha's table names, so no other server is
+ever sent a method by this path. A vault that could not be told keeps
+the files and hands them over again; the result stays a success, since
+the files are here, with a line in the harness's words saying so. A
+month's need list is still set by hand (`mecha-vault need`): marking a
+statement from mail is not built.
 
 **Installed by root, run as a user of its own** (`scripts/vault/install.sh`,
 V13). The binary is root's in `/usr/local/bin`, since one the owner's

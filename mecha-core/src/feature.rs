@@ -41,6 +41,9 @@ pub enum Feature {
     Mail,
     MailRules,
     Docs,
+    /// `invoice_fetch`: a month's vendor invoices, fetched by the vault
+    /// and reached through its relay (`VAULT-DESIGN.md` §7).
+    Invoices,
     Graph,
     Tasks,
     Search,
@@ -110,6 +113,7 @@ impl Feature {
         Feature::Mail,
         Feature::MailRules,
         Feature::Docs,
+        Feature::Invoices,
         Feature::Graph,
         Feature::Tasks,
         Feature::Search,
@@ -148,6 +152,7 @@ impl Feature {
             Feature::Mail => "mail",
             Feature::MailRules => "mail_rules",
             Feature::Docs => "docs",
+            Feature::Invoices => "invoices",
             Feature::Graph => "graph",
             Feature::Tasks => "tasks",
             Feature::Search => "search",
@@ -186,6 +191,7 @@ impl Feature {
             Feature::Mail => "Mail and calendar",
             Feature::MailRules => "Automatic mail rules",
             Feature::Docs => "Google Docs, Sheets and Slides",
+            Feature::Invoices => "Vendor invoices",
             Feature::Graph => "Knowledge graph",
             Feature::Tasks => "Task board",
             Feature::Search => "Web search",
@@ -306,6 +312,9 @@ impl Feature {
             | Feature::Mail
             | Feature::MailRules
             | Feature::Docs
+            // Off, the relay is not started, so no run is offered
+            // `invoice_fetch` and nothing reaches the vault from mecha.
+            | Feature::Invoices
             | Feature::Graph
             | Feature::Search
             | Feature::Documents
@@ -379,6 +388,10 @@ impl Feature {
             | Feature::Mail
             | Feature::MailRules
             | Feature::Docs
+            // The operator's vault: a service on this machine holding tokens
+            // the operator approved, behind a socket only the operator's own
+            // user may ask.
+            | Feature::Invoices
             // The operator's backends and keys (`MACHINE_TABLES`).
             | Feature::Search
             // The operator's machine, read through its own series.
@@ -689,6 +702,7 @@ pub fn server_feature(server: &McpServerConfig) -> Option<Feature> {
     match program {
         "mecha-mail" => Some(Feature::Mail),
         "mecha-docs" => Some(Feature::Docs),
+        crate::tool::effect::VAULT_RELAY => Some(Feature::Invoices),
         "mecha-graph-mcp" => Some(Feature::Graph),
         // The front door's other half, gated with its queue in step 3b — never
         // one half first, or the notice called the front door "still working"
@@ -725,6 +739,9 @@ pub struct Facts {
     pub has_mail_rules_binary: bool,
     pub mail_rules_stored: Option<bool>,
     pub has_docs_binary: bool,
+    /// The vault's relay, which root's installer places. Never built or
+    /// fetched by mecha.
+    pub has_vault_relay: bool,
     pub has_graph_binary: bool,
     pub has_factory_binary: bool,
     /// `None` where the store could not be read.
@@ -791,6 +808,7 @@ impl Facts {
             has_docs_binary: current_on_path("mecha-docs") || crate::mail_mcp::installed(home),
             has_graph_binary: current_on_path("mecha-graph-mcp")
                 || crate::graph_mcp::installed(home),
+            has_vault_relay: find_program(crate::tool::effect::VAULT_RELAY).is_some(),
             has_factory_binary: find_program("factory-publish").is_some(),
             mail_accounts: mail_store_dir().and_then(|d| count_accounts(&d)),
             docs_accounts: docs_store_dir().and_then(|d| count_accounts(&d)),
@@ -1140,6 +1158,9 @@ fn evidence(facts: &Facts, f: Feature) -> bool {
         Feature::Mail => mcp_entry(facts, "mecha-mail").is_some_and(|m| !m.disabled),
         Feature::MailRules => facts.mail_rules_stored == Some(true),
         Feature::Docs => mcp_entry(facts, "mecha-docs").is_some_and(|m| !m.disabled),
+        Feature::Invoices => {
+            mcp_entry(facts, crate::tool::effect::VAULT_RELAY).is_some_and(|m| !m.disabled)
+        }
         Feature::Graph => mcp_entry(facts, "mecha-graph-mcp").is_some_and(|m| !m.disabled),
         Feature::Search => cfg.search.iter().any(|b| !b.disabled),
         Feature::Documents => cfg.documents.is_some(),
@@ -1358,6 +1379,11 @@ pub struct McpWiring {
     /// A function of the machine, never a constant — an install that kept
     /// harrier must not have its graph told the catalog's default.
     pub embedder_env: bool,
+    /// Whether a new entry also forces `destructive = true`: a server whose
+    /// one tool spends something of the owner's on every call, whatever the
+    /// server says of itself. Never `external_send`, which means a
+    /// destination the model names and nothing less.
+    pub destructive: bool,
 }
 
 /// The graph server's embedder address: mecha's on-demand embeddings
@@ -1403,6 +1429,7 @@ pub fn mcp_wiring(f: Feature) -> Option<McpWiring> {
             prefix_tools: true,
             env: &[],
             embedder_env: false,
+            destructive: false,
             outbox: &[
                 "mail__mail_send",
                 "mail__mail_reply",
@@ -1419,6 +1446,7 @@ pub fn mcp_wiring(f: Feature) -> Option<McpWiring> {
             prefix_tools: true,
             env: &[],
             embedder_env: false,
+            destructive: false,
             // Writing into a document a third party can read is a send
             // (`documents.md`): the three verbs that write into an existing
             // file stage for review (review of #669).
@@ -1438,6 +1466,27 @@ pub fn mcp_wiring(f: Feature) -> Option<McpWiring> {
             outbox: &[],
             env: GRAPH_EMBED_ENV,
             embedder_env: true,
+            destructive: false,
+        },
+        // The vault's relay (`VAULT-DESIGN.md` §4). Root's installer places
+        // it, so there is nothing for `enable` to build: the entry is the
+        // whole of mecha's side. Not confined, which is an entry's default
+        // and is why no line here says so: the relay is the only thing of
+        // mecha's that reaches the vault's socket.
+        Feature::Invoices => McpWiring {
+            name: "vault",
+            program: crate::tool::effect::VAULT_RELAY,
+            install:
+                "sudo scripts/vault/install.sh --binary <mecha-vault> --relay <mecha-vault-relay>",
+            prefix_tools: true,
+            // Nothing is staged: the tool's one argument is a month, and
+            // what it sends is that month, to vendors the owner's statement
+            // already named.
+            outbox: &[],
+            env: &[],
+            embedder_env: false,
+            // Every call may use a token the owner approved.
+            destructive: true,
         },
         _ => return None,
     })
@@ -1512,7 +1561,11 @@ pub struct McpWrite {
 /// config, where a route beside an operator rule stops every start (review of
 /// #669, pass 9).
 #[cfg(test)]
-fn write_mcp_entry(path: &Path, wiring: &McpWiring, command: &Path) -> anyhow::Result<McpWrite> {
+pub(crate) fn write_mcp_entry(
+    path: &Path,
+    wiring: &McpWiring,
+    command: &Path,
+) -> anyhow::Result<McpWrite> {
     Ok(write_mcp_entries(path, &[(wiring, command)], &|_| false, &[])?.remove(0))
 }
 
@@ -1690,6 +1743,9 @@ pub fn write_mcp_entries(
             }
             let mut caps = toml_edit::Table::new();
             caps.insert("untrusted_input", toml_edit::value(true));
+            if wiring.destructive {
+                caps.insert("destructive", toml_edit::value(true));
+            }
             entry.insert("capabilities", toml_edit::Item::Table(caps));
             match doc.get_mut("mcp") {
                 Some(item) => item
@@ -1988,6 +2044,17 @@ fn own_state(facts: &Facts, f: Feature) -> State {
             installs(Feature::Docs),
             Some(facts.docs_accounts),
             "mecha-docs auth",
+        ),
+        // No account to count: what the vault holds is the vault's to say
+        // (`mecha-vault list`), and mecha reads none of it to draw a row.
+        Feature::Invoices => server_state(
+            Feature::Invoices,
+            facts,
+            crate::tool::effect::VAULT_RELAY,
+            facts.has_vault_relay,
+            installs(Feature::Invoices),
+            None,
+            "",
         ),
         Feature::Graph => server_state(
             Feature::Graph,
@@ -3022,6 +3089,7 @@ mod tests {
                 | Feature::Mail
                 | Feature::MailRules
                 | Feature::Docs
+                | Feature::Invoices
                 | Feature::Graph
                 | Feature::Tasks
                 | Feature::Search
@@ -3052,9 +3120,9 @@ mod tests {
                 | Feature::ImageLearning => {}
             }
         }
-        // The match above lists 33 — raise this with it, and a variant
+        // The match above lists 34 — raise this with it, and a variant
         // added to the match but not to `ALL` fails here.
-        assert_eq!(Feature::ALL.len(), 33);
+        assert_eq!(Feature::ALL.len(), 34);
     }
 
     #[test]
