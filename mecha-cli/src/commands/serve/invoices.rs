@@ -39,6 +39,14 @@ pub struct Asked {
     /// On a mark: the body's hash as the read showed it.
     #[serde(default)]
     sha256: Option<String>,
+    /// On a mark: the month's list as the read showed it would stand
+    /// (`need_after`). The list is what the owner looked at.
+    #[serde(default)]
+    need: Option<Vec<String>>,
+    /// On a mark: how much of the vault's own files the read said could
+    /// not be read.
+    #[serde(default)]
+    unreadable: usize,
 }
 
 /// What `mecha-mail tables` answers.
@@ -70,6 +78,8 @@ enum Refused {
     NothingRead,
     /// The message is not the one that was shown.
     Changed,
+    /// The list is not the one that was shown.
+    ListChanged,
     /// mecha's own record of the month.
     Store(String),
     /// Recorded here, and the vault was not told.
@@ -92,6 +102,13 @@ impl Refused {
                 StatusCode::CONFLICT,
                 "The message is not the one that was shown: its body changed, or another \
                  message was named. Read it again before marking it."
+                    .to_string(),
+            ),
+            Refused::ListChanged => (
+                StatusCode::CONFLICT,
+                "The list is not the one that was shown: the vault's approved vendors, or the \
+                 month's other marked mails, changed since the read. Nothing was marked. Read \
+                 it again."
                     .to_string(),
             ),
             Refused::Store(why) => (StatusCode::INTERNAL_SERVER_ERROR, why),
@@ -213,11 +230,25 @@ async fn read_at(
     Ok(shown(&seen, &marked))
 }
 
-/// Marks the message, if it is still the one that was shown, and hands
-/// the vault the month's whole list. The record is written first: the
-/// list is always derived from it, so a vault that could not be told is
-/// told by marking again, and is never left holding a list mecha has no
-/// record of.
+/// One mark or unmark at a time in this server, held from the record's
+/// change to the vault's answer. Without it two marks could change the
+/// record in one order and reach the vault in the other, and the vault
+/// would hold a list short of what the record adds up to with nothing
+/// to say so. Two servers on one home are not held apart by this.
+static TELLING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Marks the message, if it and the list are still what was shown, and
+/// hands the vault the month's whole list.
+///
+/// **What the owner looked at is the list**, and the list comes of three
+/// things: the message, the vendors the vault says are approved, and
+/// the month's other marks. So the mark names all of it (the message
+/// and its hash, the list, and how much of the vault's files did not
+/// read) and is refused when any differs from this reading.
+///
+/// The record is written first, and the list is derived from it, so a
+/// vault that could not be told is told by marking again, and is never
+/// left holding a list mecha has no record of.
 async fn mark_at(
     program: &std::path::Path,
     config: &Config,
@@ -225,14 +256,21 @@ async fn mark_at(
     asked: &Asked,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<serde_json::Value, Refused> {
-    let (Some(message), Some(shown_hash)) = (&asked.message, &asked.sha256) else {
+    let (Some(message), Some(shown_hash), Some(shown_need)) =
+        (&asked.message, &asked.sha256, &asked.need)
+    else {
         return Err(Refused::Asked(
-            "a mark names the message and the hash its read showed".into(),
+            "a mark names the message, and the hash and the list its read showed".into(),
         ));
     };
     let seen = see(program, config, asked).await?;
     if seen.tables.sha256 != *shown_hash || seen.tables.message != *message {
         return Err(Refused::Changed);
+    }
+    let _telling = TELLING.lock().await;
+    let before = marks.read(seen.month).map_err(Refused::Store)?;
+    if need_with(&before, &seen) != *shown_need || seen.vendors.unreadable != asked.unreadable {
+        return Err(Refused::ListChanged);
     }
     let marked = marks
         .add(seen.month, mark_of(&seen, now.to_rfc3339()))
@@ -263,6 +301,7 @@ async fn unmark_at(
     let Some(message) = &asked.message else {
         return Err(Refused::Asked("which message's mark is not named".into()));
     };
+    let _telling = TELLING.lock().await;
     let (marked, was) = marks
         .remove(month, &asked.account, &asked.thread, message)
         .map_err(Refused::Store)?;
@@ -415,8 +454,14 @@ for line in sys.stdin:
         reply["result"] = {"vendors": [
             {"vendor": "acme-cloud", "name": "Acme Cloud", "descriptors": ["ACME*CLOUD"]},
             {"vendor": "other-co", "name": "Other Co", "descriptors": ["OTHER CO"]}],
-            "not_approved": ["quiet-co"], "unreadable": 0}
+            "not_approved": ["quiet-co"],
+            "unreadable": 2 if os.path.exists(os.path.join(here, "short")) else 0}
     elif method == "mecha/vault/need":
+        # `slow`: a list of one vendor takes its time, so a later call
+        # with more can overtake it.
+        if os.path.exists(os.path.join(here, "slow")) and len(msg["params"]["vendors"]) == 1:
+            import time
+            time.sleep(0.6)
         if os.path.exists(os.path.join(here, "deaf")):
             reply["error"] = {"code": -32000, "message": "refused (store)"}
         else:
@@ -487,6 +532,16 @@ for line in sys.stdin:
             message: shown.map(|_| "<m1@x>".to_string()),
             month: month.into(),
             sha256: shown.map(str::to_string),
+            need: None,
+            unreadable: 0,
+        }
+    }
+
+    /// A mark of December's statement, naming what its read showed.
+    fn marking(thread: &str, hash: &str, need: &[&str]) -> Asked {
+        Asked {
+            need: Some(need.iter().map(|v| v.to_string()).collect()),
+            ..asked(thread, "2026-12", Some(hash))
         }
     }
 
@@ -534,7 +589,7 @@ for line in sys.stdin:
             &w.mail,
             &w.config,
             &w.marks,
-            &asked("t-1", "2026-12", Some(&hash)),
+            &marking("t-1", &hash, &["acme-cloud"]),
             now(),
         )
         .await
@@ -561,7 +616,7 @@ for line in sys.stdin:
             &w.mail,
             &w.config,
             &w.marks,
-            &asked("t-other", "2026-12", Some(&hash)),
+            &marking("t-other", &hash, &["acme-cloud", "other-co"]),
             now(),
         )
         .await
@@ -598,7 +653,7 @@ for line in sys.stdin:
             &w.mail,
             &w.config,
             &w.marks,
-            &asked("t-1", "2026-12", Some(&shown)),
+            &marking("t-1", &shown, &["acme-cloud"]),
             now(),
         )
         .await
@@ -652,7 +707,7 @@ for line in sys.stdin:
             &w.mail,
             &w.config,
             &w.marks,
-            &asked("t-empty", "2026-12", Some(&hash)),
+            &marking("t-empty", &hash, &[]),
             now(),
         )
         .await
@@ -668,12 +723,13 @@ for line in sys.stdin:
     async fn a_mark_taken_back_sends_the_rest_and_the_last_one_sends_nothing() {
         let w = world();
         let hash = "a".repeat(64);
-        for thread in ["t-1", "t-other"] {
+        let both = ["acme-cloud", "other-co"];
+        for (thread, need) in [("t-1", &both[..1]), ("t-other", &both[..])] {
             mark_at(
                 &w.mail,
                 &w.config,
                 &w.marks,
-                &asked(thread, "2026-12", Some(&hash)),
+                &marking(thread, &hash, need),
                 now(),
             )
             .await
@@ -699,7 +755,7 @@ for line in sys.stdin:
         let last = unmark_at(
             &w.config,
             &w.marks,
-            &asked("t-other", "2026-12", Some(&hash)),
+            &marking("t-other", &hash, &["acme-cloud", "other-co"]),
         )
         .await
         .unwrap();
@@ -708,6 +764,103 @@ for line in sys.stdin:
             (&json!("kept"), &json!(0))
         );
         assert_eq!(needs(&w).len(), sent, "no empty list was sent");
+    }
+
+    /// The list is what the owner looked at. A mark whose list is not
+    /// the one this reading gives is refused, and nothing is recorded or
+    /// sent: another mail marked since, a vendor's approval changed, or
+    /// a vault that now says its own files did not all read.
+    #[tokio::test]
+    async fn a_list_that_changed_since_it_was_shown_is_not_marked() {
+        let w = world();
+        let hash = "a".repeat(64);
+        let december = Month::parse("2026-12").unwrap();
+        // Read t-1 (its list would be acme-cloud alone), and then
+        // another mail is marked before the yes arrives.
+        mark_at(
+            &w.mail,
+            &w.config,
+            &w.marks,
+            &marking("t-other", &hash, &["other-co"]),
+            now(),
+        )
+        .await
+        .unwrap();
+        let stale = mark_at(
+            &w.mail,
+            &w.config,
+            &w.marks,
+            &marking("t-1", &hash, &["acme-cloud"]),
+            now(),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(stale, Refused::ListChanged), "{stale:?}");
+
+        // The vault now says two of its files did not read, which the
+        // read that was shown did not say.
+        std::fs::write(w.dir.path().join("short"), "").unwrap();
+        let short = mark_at(
+            &w.mail,
+            &w.config,
+            &w.marks,
+            &marking("t-1", &hash, &["acme-cloud", "other-co"]),
+            now(),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(short, Refused::ListChanged), "{short:?}");
+        // Shown with that said, it is the owner's to mark.
+        let told = Asked {
+            unreadable: 2,
+            ..marking("t-1", &hash, &["acme-cloud", "other-co"])
+        };
+        mark_at(&w.mail, &w.config, &w.marks, &told, now())
+            .await
+            .unwrap();
+
+        // A mark that names no list is not one.
+        let bare = Asked {
+            need: None,
+            ..marking("t-1", &hash, &[])
+        };
+        let refused = mark_at(&w.mail, &w.config, &w.marks, &bare, now())
+            .await
+            .unwrap_err();
+        assert!(matches!(refused, Refused::Asked(_)), "{refused:?}");
+
+        // Two refusals: one mark before them, one after, and no more.
+        assert_eq!(needs(&w).len(), 2);
+        assert_eq!(w.marks.read(december).unwrap().marks.len(), 2);
+    }
+
+    /// Two marks in flight together: the vault is last told the list
+    /// the record adds up to, however slow the first call to it is.
+    #[tokio::test]
+    async fn two_marks_at_once_leave_the_vault_the_list_the_record_adds_up_to() {
+        let w = world();
+        let hash = "a".repeat(64);
+        let december = Month::parse("2026-12").unwrap();
+        std::fs::write(w.dir.path().join("slow"), "").unwrap();
+        let first = marking("t-1", &hash, &["acme-cloud"]);
+        let second = marking("t-other", &hash, &["acme-cloud", "other-co"]);
+        let one = mark_at(&w.mail, &w.config, &w.marks, &first, now());
+        let two = async {
+            // Started once the first is on record, while its slow call
+            // to the vault is still out.
+            while w.marks.read(december).unwrap().marks.is_empty() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            mark_at(&w.mail, &w.config, &w.marks, &second, now()).await
+        };
+        let (one, two) = tokio::join!(one, two);
+        one.unwrap();
+        two.unwrap();
+        assert_eq!(
+            needs(&w).last().unwrap()["vendors"],
+            json!(w.marks.read(december).unwrap().need())
+        );
+        assert_eq!(needs(&w).len(), 2);
     }
 
     /// A vault that could not be told leaves the mark on record, says
@@ -721,7 +874,7 @@ for line in sys.stdin:
             &w.mail,
             &w.config,
             &w.marks,
-            &asked("t-1", "2026-12", Some(&hash)),
+            &marking("t-1", &hash, &["acme-cloud"]),
             now(),
         )
         .await
@@ -735,7 +888,7 @@ for line in sys.stdin:
             &w.mail,
             &w.config,
             &w.marks,
-            &asked("t-1", "2026-12", Some(&hash)),
+            &marking("t-1", &hash, &["acme-cloud"]),
             now(),
         )
         .await

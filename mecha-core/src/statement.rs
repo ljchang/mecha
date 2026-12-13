@@ -514,7 +514,7 @@ fn relay_entry(config: &crate::config::Config) -> Option<&crate::config::McpServ
     config
         .mcp
         .iter()
-        .find(|m| !m.disabled && FirstParty::of(m) == Some(FirstParty::Vault))
+        .find(|m| !m.disabled && m.from_operator && FirstParty::of(m) == Some(FirstParty::Vault))
 }
 
 /// One of the vault's harness-only methods: the relay is started for
@@ -883,6 +883,7 @@ mod tests {
     const RELAY: &str = r#"#!/usr/bin/env python3
 import json, os, sys
 asked = os.path.join(os.path.dirname(os.path.abspath(__file__)), "asked.jsonl")
+open(os.path.join(os.path.dirname(asked), "started"), "a").close()
 for line in sys.stdin:
     msg = json.loads(line)
     if "id" not in msg:
@@ -985,7 +986,11 @@ for line in sys.stdin:
         // An entry a project's file brought is not the operator's.
         let mut theirs = config_with(tmp.path(), crate::tool::effect::VAULT_RELAY);
         theirs.mcp[0].from_operator = false;
-        assert!(vendors(&theirs).await.is_err());
+        let why = vendors(&theirs).await.unwrap_err();
+        assert!(why.contains("mecha features enable invoices"), "{why}");
         assert!(asked(tmp.path()).is_empty());
+        // None of the four started a program: the made-up relay leaves
+        // a file the moment it runs.
+        assert!(!tmp.path().join("started").exists());
     }
 }

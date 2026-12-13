@@ -4514,9 +4514,15 @@ neither is a tool** (V19; `serve/invoices.rs`, `statement::Marks`).
 a month: each approved vendor it shows a charge from, the counts, what
 the vault holds no approved definition for, and the month's need list as
 it would stand. It changes nothing. `POST …/mark` is the owner's yes to
-that, and names the message and the body hash the read showed: the
-message is read again, and one whose hash is not the one shown is
-refused, so what is marked is what was looked at. **The list handed to
+that. **What the owner looked at is the list**, and the list comes of
+the message, the vendors the vault says are approved, and the month's
+other marks; so the mark names all of it (the message and its body
+hash, the list as shown, and how much of the vault's files did not
+read), everything is read again, and a mark is refused when any of it
+differs. A mark or an unmark holds one lock in the server from the
+record's change to the vault's answer, so two at once cannot reach the
+vault in the other order and leave it a list short of the record's. Two
+servers on one home are not held apart. **The list handed to
 the vault is always every vendor a month's marks showed**, never one
 mail's: a statement comes a week to a mail, and the vault replaces a
 month's list whole. So mecha keeps the marks
@@ -4536,7 +4542,8 @@ methods** (`McpClient::harness_request`, `effect::harness_methods`:
 mecha's table for a server it recognised as its own, so no other
 server is ever sent one, and no tool reaches either.
 
-**The two halves that route joins hold no model** (V19). `mecha-mail tables <thread>` (`MailTools::message_tables`,
+**The two halves that route joins hold no model** (V19). `mecha-mail
+tables <thread>` (`MailTools::message_tables`,
 `mecha_mail::table`) answers one message's tables as rows of cell text,
 with the id of the message and the SHA-256 of its body as the mailbox
 gave it. The parsing is the sanitizer's: the sender's markup is cut by
@@ -4549,12 +4556,13 @@ more than 10,000 rows or 256 tables) is refused and never cut short: a
 statement read in part is a month with charges missing and nothing to
 say so. A cell's own bound is far above any charge's (64 KiB), since
 mail puts its prose in cells too and a bound a legal footer can pass
-would refuse the whole statement for words that are no charge. **A message with no HTML
-body is refused by name**, never answered as "no tables": the mailbox
-gives none for a plain-text mail, and its hash would be the hash of
-nothing. And `statement::read` answers nothing at all, not an empty
-list, when no row has any text. `statement::read` then takes those rows, the approved vendors
-with the text a statement shows for each (the relay's
+would refuse the whole statement for words that are no charge. **A
+message with no HTML body is refused by name**, never answered as "no
+tables": the mailbox gives none for a plain-text mail, and its hash
+would be the hash of nothing. And `statement::read` answers nothing at
+all, not an empty list, when no row has any text. `statement::read`
+then takes those rows, the approved vendors with the text a statement
+shows for each (the relay's
 `mecha/vault/vendors`), and a month, and answers the month's need list.
 A row names a vendor when a cell holds one of its descriptors, without
 regard to case or white space; a row is in the month when any date in
