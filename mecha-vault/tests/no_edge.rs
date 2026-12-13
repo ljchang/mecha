@@ -78,9 +78,8 @@ fn the_agent_does_not_depend_on_the_vault() {
 /// each shape of table that could hold the edge.
 #[test]
 fn the_parser_sees_every_kind_of_dependency_table() {
-    let dir = std::env::temp_dir().join(format!("mecha-vault-no-edge-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let manifest = dir.join("Cargo.toml");
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = dir.path().join("Cargo.toml");
     std::fs::write(
         &manifest,
         r#"
@@ -112,7 +111,6 @@ not-a-dep = []
     )
     .unwrap();
     let deps = dependencies(&manifest);
-    std::fs::remove_dir_all(&dir).unwrap();
     for want in [
         "plain", "dotted", "quoted", "dev", "build", "targeted", "tabled",
     ] {

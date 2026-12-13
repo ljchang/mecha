@@ -327,6 +327,11 @@ impl fmt::Display for Method {
 
 stored_as_its_string!(Method);
 
+/// The most an entry lists of anything: origins, requests, the query keys
+/// of one request, redirect hosts. With the length each may have, it is
+/// also what keeps an entry's file far under the size the store reads.
+const MAX_LISTED: usize = 32;
+
 /// The characters a path segment or a query value may be made of. There is
 /// no `%` here on purpose: an encoded slash or dot is a second spelling of
 /// a path, and a request that needs one is not one an entry can list.
@@ -419,6 +424,9 @@ impl Use {
     }
 
     fn check(&self) -> Result<(), Invalid> {
+        if self.query.len() > MAX_LISTED {
+            return invalid(format!("a request lists at most {MAX_LISTED} query keys"));
+        }
         for key in &self.query {
             if key.is_empty() || key.len() > 64 || !key.bytes().all(plain) {
                 return invalid(format!("{key:?} is not a query key an entry can list"));
@@ -550,8 +558,6 @@ pub struct Entry {
     /// Seconds since the epoch.
     pub added: u64,
 }
-
-const MAX_LISTED: usize = 32;
 
 impl Entry {
     /// Builds the entry a [`NewEntry`] asks for, or says what is wrong
@@ -837,6 +843,12 @@ mod tests {
         ] {
             assert!(!u.admits(method, target), "{method} {target}");
         }
+        // The keys of one request are bounded like every other list.
+        let keys: Vec<String> = (0..=MAX_LISTED).map(|i| format!("k{i:02}")).collect();
+        let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+        assert!(Use::new(Method::Get, "/v2/x", &keys[..MAX_LISTED]).is_ok());
+        assert!(Use::new(Method::Get, "/v2/x", &keys).is_err());
+
         // A use that lists no key admits no query, an empty one included.
         let bare = Use::new(Method::Get, "/v2/balance", &[]).unwrap();
         assert!(bare.admits(Method::Get, "/v2/balance"));

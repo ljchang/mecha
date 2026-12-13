@@ -347,7 +347,9 @@ uses**, and the vault enforces the edge. An approval covers the entries
 the recipe names, as they were when it was signed: each one's handle,
 account name and origins, never its value. An entry that appears or
 changes afterwards is not the approved one, and neither fill nor attach
-will use it until the owner approves again. Without this an add would be a
+will use it until the owner approves again. The stored approval carries
+a mark only the vault's key can make, so a file written into the vault's
+directory by anything else is not an approval, whatever it says. Without this an add would be a
 replace in all but name: a recipe approved today, its entry not yet made,
 and any process of the owner's could make that entry with a stranger's
 password and account name, which §6's check of whose account it is would

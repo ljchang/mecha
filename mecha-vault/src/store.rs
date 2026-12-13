@@ -62,6 +62,31 @@ struct ApprovalFile {
     definition: Digest,
     /// Seconds since the epoch.
     at: u64,
+    /// The vault's mark over the fields above ([`Key::mark`]). An
+    /// entry's binding is a digest of fields anyone may read, so without
+    /// this an approval is whatever a process that can write in the
+    /// directory says it is. With it, an approval is one this vault
+    /// wrote.
+    mark: String,
+}
+
+impl ApprovalFile {
+    /// What the mark is over. Each field with its length in front, as in
+    /// [`Entry::binding`] and for the same reason.
+    fn record(handle: &Handle, entry: &Digest, definition: &Digest, at: u64) -> Vec<u8> {
+        let mut buf = Vec::new();
+        for field in [
+            b"mecha-vault approval v1".as_slice(),
+            handle.to_string().as_bytes(),
+            &entry.0,
+            &definition.0,
+            &at.to_be_bytes(),
+        ] {
+            buf.extend_from_slice(&(field.len() as u64).to_be_bytes());
+            buf.extend_from_slice(field);
+        }
+        buf
+    }
 }
 
 /// Why the store would not do what was asked. Each is a different thing
@@ -331,10 +356,14 @@ impl Store {
     ) -> Result<Entry, Refusal> {
         let file = self.load(handle)?;
         self.opens(&file)?;
+        let binding = file.entry.binding();
         let approval = ApprovalFile {
             version: VERSION,
+            mark: self
+                .key
+                .mark(&ApprovalFile::record(handle, &binding, definition, now)),
             handle: handle.clone(),
-            entry: file.entry.binding(),
+            entry: binding,
             definition: *definition,
             at: now,
         };
@@ -404,6 +433,21 @@ impl Store {
                 ),
             }));
         }
+        // Before anything it says is believed: is it this vault's? One
+        // written by hand, or by another machine's vault, is not an
+        // approval at all, and is reported as a file that cannot be used.
+        let record = ApprovalFile::record(
+            &approval.handle,
+            &approval.entry,
+            &approval.definition,
+            approval.at,
+        );
+        if !self.key.marked(&record, &approval.mark) {
+            return Err(Refusal::Unreadable(Unreadable {
+                file: name(),
+                why: "it was not written by this vault".into(),
+            }));
+        }
         if approval.handle != entry.handle || approval.entry != entry.binding() {
             return Ok(Standing::Changed);
         }
@@ -462,6 +506,15 @@ impl Store {
             .dir
             .join(format!(".{name}.{}.tmp", crate::to_hex(&rand)));
         let text = serde_json::to_string_pretty(value).map_err(io::Error::other)?;
+        // Nothing is written that `read_capped` would refuse. The limits
+        // on an entry keep every file far under this; it is here so that
+        // a limit loosened later cannot leave a handle taken by a file
+        // nobody can read.
+        if text.len() as u64 >= MAX_FILE {
+            return Err(io::Error::other(
+                "it would be larger than any file the vault reads",
+            ));
+        }
         let result = (|| {
             let mut f = fs::OpenOptions::new()
                 .write(true)
@@ -935,17 +988,143 @@ mod tests {
             assert_eq!(listing.unreadable.len(), 1);
         }
 
-        // An approval for another handle, renamed into place.
+        // The vault's own approval of another entry, copied into place:
+        // it is the vault's, and it is not this entry's.
         let other = Handle::parse("acme-cloud/signing_key").unwrap();
-        fs::write(
-            &path,
-            good.replace("acme-cloud/api_token", &other.to_string()),
-        )
-        .unwrap();
+        let mut key_entry = token();
+        key_entry.handle = other.clone();
+        s.add(key_entry, secret(), 100).unwrap();
+        s.approve(&other, &DEFINITION, 150).unwrap();
+        fs::copy(s.approval_path(&other), &path).unwrap();
         assert_eq!(
             s.usable(&handle(), &DEFINITION),
             Err(Refusal::ChangedSinceApproval(handle()))
         );
+    }
+
+    /// An entry's binding is a digest of fields anyone may read, so a
+    /// process that could write in the directory could work out the
+    /// approval it wants. It cannot make the vault's mark. Each of these
+    /// is an approval that says the right thing and was not given.
+    #[test]
+    fn an_approval_the_vault_did_not_write_approves_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = store(tmp.path());
+        let first = s.add(token(), secret(), 100).unwrap();
+        s.approve(&handle(), &DEFINITION, 150).unwrap();
+        let path = s.approval_path(&handle());
+        let given = fs::read_to_string(&path).unwrap();
+
+        let forged = |text: String| {
+            fs::write(&path, text).unwrap();
+            let refused = s.usable(&handle(), &DEFINITION);
+            assert!(
+                matches!(&refused, Err(Refusal::Unreadable(u)) if u.why.contains("not written by this vault")),
+                "{refused:?}"
+            );
+            assert_eq!(s.list().unwrap().entries[0].standing, Standing::Unapproved);
+        };
+
+        // The old approval, pointed at the entry made after it.
+        s.remove(&handle()).unwrap();
+        let second = s
+            .add(
+                token(),
+                Secret::new(b"a-strangers-token".to_vec()).unwrap(),
+                100,
+            )
+            .unwrap();
+        let repointed = given.replace(&first.binding().to_string(), &second.binding().to_string());
+        assert_ne!(repointed, given);
+        forged(repointed);
+
+        // A real approval of this entry, moved to another definition or
+        // another time, or with its mark cut short or taken away.
+        s.approve(&handle(), &DEFINITION, 150).unwrap();
+        let given = fs::read_to_string(&path).unwrap();
+        assert!(s.usable(&handle(), &DEFINITION).is_ok());
+        let edited = |from: &str, to: &str| {
+            let text = given.replace(from, to);
+            assert_ne!(text, given, "the approval has no {from}");
+            text
+        };
+        forged(edited(
+            &DEFINITION.to_string(),
+            &OTHER_DEFINITION.to_string(),
+        ));
+        forged(edited("\"at\": 150", "\"at\": 151"));
+        let mark = given
+            .split("\"mark\": \"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap();
+        assert_eq!(mark.len(), 64);
+        forged(edited(mark, &mark[..62]));
+        forged(edited(mark, ""));
+
+        // And one from another machine's vault, which holds another key.
+        let theirs = ApprovalFile {
+            version: VERSION,
+            mark: key(2).mark(&ApprovalFile::record(
+                &handle(),
+                &second.binding(),
+                &DEFINITION,
+                150,
+            )),
+            handle: handle(),
+            entry: second.binding(),
+            definition: DEFINITION,
+            at: 150,
+        };
+        forged(serde_json::to_string_pretty(&theirs).unwrap());
+
+        // The real one still stands when it is put back.
+        fs::write(&path, &given).unwrap();
+        assert!(s.usable(&handle(), &DEFINITION).is_ok());
+    }
+
+    /// The largest entry the rules allow is one the store can read back.
+    /// A limit that let `add` write a file `list` refuses would leave the
+    /// handle taken by something nobody can use.
+    #[test]
+    fn the_largest_entry_the_rules_allow_reads_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = store(tmp.path());
+        let long = |seed: usize, len: usize| -> String {
+            format!("{seed:04}").chars().cycle().take(len).collect()
+        };
+        let uses = (0..32)
+            .map(|u| {
+                let keys: Vec<String> = (0..32).map(|k| long(u * 100 + k, 64)).collect();
+                let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+                let path = format!("/{}/{}", long(u, 250), long(u, 250));
+                Use::new(Method::Get, &path, &keys).unwrap()
+            })
+            .collect();
+        let hops = (0..32)
+            .map(|h| {
+                let label = long(h, 60);
+                HostPattern::parse(&format!("*.{label}.{label}.{label}.{label}.example")).unwrap()
+            })
+            .collect();
+        let largest = NewEntry {
+            handle: handle(),
+            username: Some("a".repeat(254)),
+            origins: vec![Origin::parse("https://api.example.com").unwrap()],
+            uses,
+            hops,
+        };
+        let value = Secret::new(vec![b'x'; crate::seal::MAX_SECRET]).unwrap();
+        let added = s.add(largest, value, 100).unwrap();
+        assert_eq!((added.uses.len(), added.hops.len()), (32, 32));
+        let size = fs::metadata(s.entry_path(&handle())).unwrap().len();
+        assert!(size < MAX_FILE, "{size}");
+        let listing = s.list().unwrap();
+        assert_eq!(listing.unreadable, []);
+        assert_eq!(listing.entries[0].entry, added);
+        assert_eq!(s.check(&handle()), Ok(()));
     }
 
     #[test]

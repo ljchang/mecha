@@ -9,6 +9,7 @@
 use crate::entry::{Digest, Invalid};
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305, NONCE_LEN};
 use ring::hkdf::{Salt, HKDF_SHA256};
+use ring::hmac;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -72,6 +73,31 @@ impl Key {
             .expand(&[b"seal v1"], &CHACHA20_POLY1305)
             .expect("a key's length is one HKDF can give");
         LessSafeKey::new(UnboundKey::from(okm))
+    }
+}
+
+impl Key {
+    /// The key the vault marks its own records with, so that a file in
+    /// its directory is known to be one it wrote. Derived, like the
+    /// sealing key, and for this alone.
+    fn marking(&self) -> hmac::Key {
+        let prk = Salt::new(HKDF_SHA256, b"mecha-vault").extract(self.0.as_ref());
+        let okm = prk
+            .expand(&[b"mark v1"], hmac::HMAC_SHA256)
+            .expect("a key's length is one HKDF can give");
+        hmac::Key::from(okm)
+    }
+
+    /// A mark over `record` that only a holder of this key can make.
+    pub(crate) fn mark(&self, record: &[u8]) -> String {
+        crate::to_hex(hmac::sign(&self.marking(), record).as_ref())
+    }
+
+    /// Whether `mark` is this key's mark over `record`. Compared in
+    /// constant time, by `ring`.
+    pub(crate) fn marked(&self, record: &[u8], mark: &str) -> bool {
+        crate::from_hex(mark)
+            .is_some_and(|mark| hmac::verify(&self.marking(), record, &mark).is_ok())
     }
 }
 
@@ -310,6 +336,20 @@ mod tests {
         assert!(err.contains("key") && !err.contains("canary"), "{err}");
         std::fs::write(&path, [5u8; 32]).unwrap();
         assert!(Key::read(&path).is_ok());
+    }
+
+    #[test]
+    fn a_mark_is_one_keys_over_one_record() {
+        let mark = key(1).mark(b"record");
+        assert!(key(1).marked(b"record", &mark));
+        assert!(!key(2).marked(b"record", &mark));
+        assert!(!key(1).marked(b"another record", &mark));
+        for junk in ["", "zz", &mark[2..], &mark.to_uppercase()] {
+            assert!(!key(1).marked(b"record", junk), "{junk:?}");
+        }
+        // The mark is not the sealing key's work in another coat: the two
+        // are derived apart, so neither is the other's.
+        assert_ne!(mark, key(1).mark(b"recorD"));
     }
 
     #[test]

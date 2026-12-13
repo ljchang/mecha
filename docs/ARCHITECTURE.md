@@ -4199,6 +4199,17 @@ given for (in step 1, the built-in vendor's host, requests and card
 descriptors), so a build that changes what an entry is used for needs the
 owner again.
 
+**An approval is one the vault wrote, or it is not an approval.** The
+binding is a digest of fields anyone may read, so the id stops an old
+approval being *replayed* and does nothing against one being *forged* by
+whoever can write in the directory. Under the ruled layout no process of
+the owner's can; the store does not rest on that. Each approval carries
+the vault's mark, an HMAC under a key derived from the vault's own
+(`Key::mark`), over the handle, the binding, the definition and the
+time. `Store::usable` checks the mark before it believes a field, and an
+approval without it is reported as a file that was not written by this
+vault. Review of #1032 named the gap.
+
 **The store decides whether an entry is the approved one, and never who
 may ask.** Adding is open to the owner's processes; approving and
 removing need proof the owner is present (`sudo` in step 1). That proof
