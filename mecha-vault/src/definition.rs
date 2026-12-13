@@ -106,6 +106,19 @@ pub struct Definition {
     pub file: File,
 }
 
+/// Whether text from outside may stand as one segment of a path or one
+/// part of a file's name: letters, digits and `. _ ~ -`, at most 128 of
+/// them, and not `.` or `..`. The one rule for an invoice's id wherever
+/// it names something.
+pub fn plain_segment(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 128
+        && s != "."
+        && s != ".."
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'~' | b'-'))
+}
+
 fn shown_text(what: &str, s: &str, min: usize, max: usize) -> Result<(), Invalid> {
     let n = s.chars().count();
     let ok = (min..=max).contains(&n)
@@ -269,14 +282,7 @@ impl Definition {
     /// a plain path segment. An id is a vendor's text and goes into a
     /// path, so one with a slash, a dot-dot or a `%` is not used.
     pub fn file_target(&self, id: &str) -> Option<String> {
-        let plain = !id.is_empty()
-            && id.len() <= 128
-            && id != "."
-            && id != ".."
-            && id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'~' | b'-'));
-        plain.then(|| self.file.path.replace("{id}", id))
+        plain_segment(id).then(|| self.file.path.replace("{id}", id))
     }
 
     /// The entry this definition is for, with the owner's account name.

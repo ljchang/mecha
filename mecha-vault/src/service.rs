@@ -238,7 +238,11 @@ impl Service {
         vendor: &str,
         period: crate::fetch::Period,
     ) -> Result<Vec<crate::fetch::Invoice>, Box<Response>> {
-        if peer != 0 && peer != self.owner {
+        let request = Request::Fetch {
+            vendor: vendor.to_string(),
+            period,
+        };
+        if !self.may(peer, &request) {
             return Err(Box::new(Response::refused(
                 RefusalKind::NotAllowed,
                 "the vault answers its owner, and this is another user",

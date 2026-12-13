@@ -8,7 +8,7 @@ mod tty;
 
 use clap::{Parser, Subcommand};
 use mecha_vault::client::Client;
-use mecha_vault::definition::{Charged, Definition};
+use mecha_vault::definition::{plain_segment, Charged, Definition};
 use mecha_vault::fetch::{Invoice, Period};
 use mecha_vault::proto::RefusalKind;
 use mecha_vault::service::{serve, Service};
@@ -463,13 +463,7 @@ fn save(dir: &Path, vendor: &str, invoice: &Invoice) -> Result<PathBuf, String> 
     use std::os::unix::fs::OpenOptionsExt;
     // Both name a file here, so both are looked at here, whatever the
     // service already checked.
-    let plain = |s: &str| {
-        !s.is_empty()
-            && s.len() <= 128
-            && s.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'~' | b'-'))
-    };
-    if !plain(vendor) || !plain(&invoice.id) {
+    if !plain_segment(vendor) || !plain_segment(&invoice.id) {
         return Err("the vendor or the invoice's id is not a name a file can have".into());
     }
     let path = dir.join(format!("{vendor}-{}-{}.pdf", invoice.period, invoice.id));
@@ -1241,6 +1235,8 @@ mod tests {
 
         for (vendor, id) in [
             ("acme-cloud", "../x"),
+            ("acme-cloud", ".."),
+            ("acme-cloud", "."),
             ("acme-cloud", "a/b"),
             ("acme-cloud", ""),
             ("../acme", "inv-1"),

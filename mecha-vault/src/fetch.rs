@@ -320,7 +320,8 @@ impl Service {
     /// lists, is counted as a use, and goes where [`Service::attach`]
     /// would send it.
     ///
-    /// The socket has no request for this yet.
+    /// The socket's `Request::Fetch` is this, behind who may ask and a
+    /// bound on the whole of it ([`Service::fetched`]).
     pub async fn fetch(
         &self,
         net: &Net,
@@ -1116,10 +1117,29 @@ mod tests {
         assert_eq!(fetched[1].file, b"%PDF-1.7 the second");
         assert!(!format!("{fetched:?}").contains(CANARY));
 
-        // A month with none is an answer with none, and the connection
-        // is good for another request after a fetch.
+        // A month with none is an answer with none.
         let none = ask("acme-cloud", "2026-09").await.unwrap();
         assert_eq!(none, Ok(vec![]));
+
+        // One connection carries a fetch, another fetch and then a
+        // listing. The files follow each frame as raw bytes, so a byte
+        // over or under on either side would make the next frame's
+        // length garbage, and the listing is what would show it.
+        let reused = socket.clone();
+        let (first, second, entries, wait) = tokio::task::spawn_blocking(move || {
+            let mut client = crate::client::Client::connect(&reused).unwrap();
+            let first = client.fetch("acme-cloud", Period::parse("2026-11").unwrap());
+            let second = client.fetch("acme-cloud", Period::parse("2026-11").unwrap());
+            let entries = client.list().map(|listing| listing.entries.len());
+            (first, second, entries, client.waits())
+        })
+        .await
+        .unwrap();
+        assert_eq!(first.unwrap(), fetched);
+        assert_eq!(second.unwrap(), fetched);
+        assert_eq!(entries, Ok(1));
+        // And the long wait was the fetch's alone.
+        assert_eq!(wait, Some(std::time::Duration::from_secs(30)));
 
         let refused = ask("other-co", "2026-11").await.unwrap().unwrap_err();
         assert_eq!(refused.kind, crate::proto::RefusalKind::NoDefinition);
