@@ -1,7 +1,7 @@
 //! The other end of the socket, for the owner's command and, later, the
 //! relay. It blocks, holds one connection and keeps nothing.
 
-use crate::definition::Definitions;
+use crate::definition::{plain_segment, Definitions};
 use crate::entry::{Digest, Entry, Handle, NewEntry};
 use crate::fetch::{Invoice, Period, BUDGET, MAX_FILE, MAX_INVOICES};
 use crate::proto::{RefusalKind, Request, Response, MAX_ANSWER};
@@ -194,6 +194,13 @@ impl Client {
         if rows.len() > MAX_INVOICES || rows.iter().any(|row| row.len > MAX_FILE) {
             return Err(transport(io::Error::other(
                 "the answer names more than a fetch hands over",
+            )));
+        }
+        // An invoice's id is a plain segment wherever one is held, and
+        // the service's word for it is not taken either.
+        if !rows.iter().all(|row| plain_segment(&row.id)) {
+            return Err(transport(io::Error::other(
+                "the answer names an invoice by an id that is not a plain name",
             )));
         }
         let mut invoices = Vec::with_capacity(rows.len());

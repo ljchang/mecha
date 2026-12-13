@@ -283,8 +283,10 @@ impl Service {
     /// **The socket has no request for it yet.** The design's forwarding
     /// door (docs/VAULT-DESIGN.md §3, V7) is this function behind a socket
     /// request with a streamed answer, and it is added with the first
-    /// client that needs it, not before: until then nothing outside this
-    /// process can ask for a token to be put on a request.
+    /// client that needs it, not before. What the socket does take is a
+    /// fetch (`Request::Fetch`), which reaches this for the two requests
+    /// a vendor's definition names and no other: a caller says a vendor
+    /// and a month, never a request.
     ///
     /// The store is held only while the value is taken out, never across
     /// the request, so a slow vendor does not stop an add or a listing.

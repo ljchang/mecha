@@ -198,7 +198,7 @@ impl From<NotFetched> for Response {
             | NotFetched::FileStatus { .. }
             | NotFetched::NotAPdf { .. } => RefusalKind::Vendor,
         };
-        Response::refused(kind, why.to_string())
+        Response::refused(kind, why.crossing())
     }
 }
 

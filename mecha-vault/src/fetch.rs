@@ -152,8 +152,12 @@ impl Default for FetchLimits {
     }
 }
 
-/// Why nothing was fetched. No variant holds a value, a server's prose,
-/// or more of an answer than a status and a count.
+/// Why nothing was fetched. No variant holds a value or more of an
+/// answer than a status and a count. One holds text a vendor chose: a
+/// request that was not sent names its host, which for a redirect is
+/// the vendor's. So what crosses the socket is [`NotFetched::crossing`],
+/// which holds nothing of a vendor's but an invoice's id, a plain
+/// segment checked where it was read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotFetched {
     /// The vendor has no definition, so there is nothing to fetch by.
@@ -226,6 +230,18 @@ impl fmt::Display for NotFetched {
 }
 
 impl std::error::Error for NotFetched {}
+
+impl NotFetched {
+    /// The words for a person that cross the socket: `Display`, except
+    /// that a request that was not sent is said in fixed words
+    /// ([`crate::attach::Refused::in_fixed_words`]).
+    pub fn crossing(&self) -> String {
+        match self {
+            NotFetched::NotSent(NotSent::Request(refused)) => refused.in_fixed_words(),
+            other => other.to_string(),
+        }
+    }
+}
 
 /// An invoice in the list, before its file is fetched.
 struct Listed {
@@ -1173,7 +1189,14 @@ mod tests {
         let within = vec![row(4); MAX_INVOICES];
         let too_many = vec![row(4); MAX_INVOICES + 1];
         let too_large = vec![row(MAX_FILE + 1)];
-        for (named, taken) in [(within, true), (too_many, false), (too_large, false)] {
+        let mut no_name = vec![row(4)];
+        no_name[0].id = "../inv-1".into();
+        for (named, taken) in [
+            (within, true),
+            (too_many, false),
+            (too_large, false),
+            (no_name, false),
+        ] {
             let tmp = tempfile::tempdir().unwrap();
             let socket = tmp.path().join("s.sock");
             let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
@@ -1208,7 +1231,12 @@ mod tests {
             } else {
                 let refused = fetched.unwrap_err();
                 assert_eq!(refused.kind, crate::proto::RefusalKind::Protocol);
-                assert!(refused.message.contains("more than a fetch hands over"));
+                assert!(
+                    refused.message.contains("more than a fetch hands over")
+                        || refused.message.contains("not a plain name"),
+                    "{}",
+                    refused.message
+                );
                 // And nothing more is read from it as a frame.
                 assert!(client.list().is_err());
             }
@@ -1264,6 +1292,39 @@ mod tests {
                 }
                 other => panic!("{other:?}"),
             }
+        }
+
+        // Every place a refusal can hold text a vendor chose, with a
+        // marked text in it: the host of a redirect, a host under a
+        // listed pattern, a target, a transport error's words. None of
+        // it crosses.
+        let chosen = "vendor-chosen-7c1e.example";
+        let host = || chosen.to_string();
+        let carrying = [
+            Refused::HopNotListed { host: host() },
+            Refused::SecondHop { host: host() },
+            Refused::Unresolved { host: host() },
+            Refused::Internal { host: host() },
+            Refused::Transport {
+                host: host(),
+                why: format!("error sending request: {chosen}"),
+            },
+            Refused::NotListed {
+                method: Method::Get,
+                target: format!("/v2/{chosen}"),
+            },
+        ];
+        for refused in carrying {
+            let why = NotFetched::NotSent(NotSent::Request(refused));
+            assert!(why.to_string().contains(chosen), "the case holds it");
+            let crossed = Response::from(why);
+            let Response::Refused { kind, message } = &crossed else {
+                panic!("{crossed:?}");
+            };
+            assert_eq!(*kind, K::NotSent);
+            assert!(!message.is_empty());
+            assert!(!message.contains(chosen), "{message}");
+            assert!(!format!("{crossed:?}").contains(chosen));
         }
     }
 
