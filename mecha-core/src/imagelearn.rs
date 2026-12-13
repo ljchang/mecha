@@ -32,13 +32,16 @@
 //!   the owner's byte budget ([`Settings::pin_budget_mb`]); at the budget a
 //!   new pin is refused and the refusal is written on the event's own line,
 //!   never an oldest-first eviction of what the owner liked.
-//! - **A forgotten chat takes its lines and its pins** ([`Store::forget`]),
+//! - **A forgotten chat takes its lines, its pins and what the judges said
+//!   of its pictures** ([`Store::forget`], [`calibrate`]),
 //!   leaving any picture another chat's line still names.
 //! - **Development runs are hidden by default** ([`Event::owner_use`]): the
 //!   line carries its chat's [`SessionKind`] from the moment it is written,
 //!   because a mark added later cannot label lines already on file. Their
 //!   lines pin nothing ([`Event::pins`]): a smoke test against the real
 //!   store must not spend the owner's budget, which nothing evicts.
+
+pub mod calibrate;
 
 use crate::session::{Session, SessionKind};
 use crate::workspace_files::WorkspaceFiles;
@@ -773,7 +776,9 @@ impl Store {
             // some budget, and goes when the chat is forgotten.
             if event.kind == Kind::Clear {
                 if let Err(e) = self.release(&event.sha) {
-                    tracing::warn!("a taken-back picture's pin was not released: {e:#}");
+                    tracing::warn!(
+                        "a taken-back picture's pin or its judges' reading was not released: {e:#}"
+                    );
                 }
             }
             Ok(())
@@ -787,12 +792,15 @@ impl Store {
         let path = self.events_path();
         let text = std::fs::read_to_string(&path)
             .with_context(|| format!("reading {}", path.display()))?;
-        if still_pinned(text.lines()).contains(sha) {
+        let named = still_pinned(text.lines());
+        if named.contains(sha) {
             return Ok(());
         }
         if let Some(pin) = pinned(&self.blobs(), sha)? {
             std::fs::remove_file(&pin).with_context(|| format!("removing {}", pin.display()))?;
         }
+        // What the judges said of it goes with it.
+        self.forget_judged(&named)?;
         Ok(())
     }
 
@@ -947,6 +955,8 @@ impl Store {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => return Err(e).with_context(|| format!("listing {}", blobs.display())),
             }
+            // What the judges said of a picture goes with the picture.
+            self.forget_judged(&named)?;
             Ok(Forgot { lines, pins })
         })
     }
@@ -1526,8 +1536,35 @@ mod tests {
         text.push_str("{\"chat\":\"c9\",\"garbled\n");
         std::fs::write(store.events_path(), text).unwrap();
 
+        // What the judges said of each picture, kept beside the verdicts.
+        let said = |bytes: &[u8]| calibrate::Reading {
+            sha: sha_of(bytes),
+            battery: calibrate::BATTERY.into(),
+            judges: "judges".into(),
+            model: None,
+            at: Utc::now(),
+            people: Some(1),
+            asked: Some(1),
+            faces: None,
+            cast: Vec::new(),
+            clauses: Vec::new(),
+            own: Vec::new(),
+            bleeds: Vec::new(),
+            unanswered: 0,
+            errors: 0,
+        };
+        for bytes in [&b"shared"[..], b"own", b"hers"] {
+            store.add_judged(&said(bytes)).unwrap();
+        }
+
         let f = store.forget(Chat::Assistant("c1")).unwrap();
         assert_eq!(f, Forgot { lines: 3, pins: 1 });
+        // The forgotten chat's own picture is no longer read by any judge's
+        // line; the one another chat still names is.
+        let judged = store.judged().unwrap().readings;
+        assert!(!judged.contains_key(&sha_of(b"own")));
+        assert!(judged.contains_key(&sha_of(b"shared")));
+        assert!(judged.contains_key(&sha_of(b"hers")));
         let read = store.load().unwrap();
         assert_eq!(read.unreadable, 1, "the line naming nobody here is kept");
         let chats: Vec<_> = read
@@ -1722,12 +1759,24 @@ mod tests {
         put(&c1, Kind::Up, &b, &[]);
         put(&c2, Kind::Down, &b, &[]);
         put(&her, Kind::Up, &b, &[]);
+        // What the judges said of it stays exactly as long as its bytes do.
+        store
+            .add_judged(&calibrate::Reading::of(
+                &b.sha(),
+                &Default::default(),
+                None,
+                Utc::now(),
+            ))
+            .unwrap();
+        let judged = || store.judged().unwrap().readings.contains_key(&b.sha());
         put(&c1, Kind::Clear, &b, &[]);
         assert!(held(&b));
         put(&c2, Kind::Clear, &b, &[]);
         assert!(held(&b), "the persona chat's tap still stands");
+        assert!(judged());
         put(&her, Kind::Clear, &b, &[]);
         assert!(!held(&b));
+        assert!(!judged(), "a reading outlived its picture's pin");
         // Released on the owner's word, which is never a pin gone missing:
         // the doctor reads the store by the same rule the release did.
         assert_eq!(lost(), 0);

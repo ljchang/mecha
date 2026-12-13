@@ -556,6 +556,11 @@ pub enum Command {
     /// approve a model's proposal, lock for browsing.
     Imagelib(commands::imagelib::Args),
 
+    /// What learns from your thumbs on pictures. `calibrate` asks the
+    /// automatic judges about every picture you rated and shows how often
+    /// each agrees with you.
+    Imagelearn(commands::imagelearn::Args),
+
     /// Personas — characters you write and talk to, kept apart from the
     /// assistant. Make one, edit who they are, lock, group; relationship
     /// templates.
@@ -672,6 +677,9 @@ impl Command {
             // its whole life, two of them would each wait on the other's
             // hold forever. Its judges hold per picture, the same way.
             Command::Replay(a) => a.persona.is_none() && a.judge.is_empty(),
+            // The same judges over the pictures the owner rated: a hold per
+            // picture, never one for the run's whole life.
+            Command::Imagelearn(_) => false,
             // **Per subcommand where only some run a model** (review of D13):
             // held per command, `tasks stop` — the documented way to stop a
             // detached `tasks work` — waited behind a switch that was waiting
@@ -851,6 +859,9 @@ impl Command {
             // `collect` asks a model for its summaries unless told not to;
             // the pass observes again after its own hold (`commands::github`).
             Command::Github(a) => a.cmd.runs_a_model(),
+            // `calibrate` asks the judge's model about each picture, unless
+            // it only reports what is already judged.
+            Command::Imagelearn(a) => a.runs_a_model(),
             // Readers of stores, and `mecha model`, which asks the router
             // directly rather than through a snapshot.
             Command::Reflections(_)
@@ -1169,6 +1180,7 @@ async fn dispatch() -> Result<()> {
         Command::Tools(args) => commands::tools::execute(&cli.global, args).await,
         Command::Skills(args) => commands::skills::execute(&cli.global, args).await,
         Command::Imagelib(args) => commands::imagelib::execute(&cli.global, args).await,
+        Command::Imagelearn(args) => commands::imagelearn::execute(&cli.global, args).await,
         Command::Document(args) => commands::document::execute(args).await,
         Command::Persona(args) => commands::persona::execute(&cli.global, args).await,
         Command::Charter(args) => commands::charter::execute(&cli.global, args).await,
@@ -1342,6 +1354,11 @@ mod tests {
         assert!(!cmd(&["mecha", "model", "list"]).runs_a_model());
         assert!(cmd(&["mecha", "run", "hello"]).runs_a_model());
         assert!(cmd(&["mecha", "mail", "classify"]).runs_a_model());
+        // Reading the judges' table asks nothing; asking takes the hold a
+        // picture at a time, never for the whole run.
+        let judged = cmd(&["mecha", "imagelearn", "calibrate"]);
+        assert!(judged.runs_a_model() && !judged.is_one_run());
+        assert!(!cmd(&["mecha", "imagelearn", "calibrate", "--report"]).runs_a_model());
         // The collector's summary pass asks a model, and holds for itself.
         assert!(cmd(&["mecha", "github", "collect"]).runs_a_model());
         assert!(!cmd(&["mecha", "github", "collect"]).is_one_run());
