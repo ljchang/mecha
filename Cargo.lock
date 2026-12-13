@@ -2181,6 +2181,8 @@ version = "0.1.25"
 dependencies = [
  "clap",
  "libc",
+ "mecha-netguard",
+ "reqwest",
  "ring",
  "serde",
  "serde_json",

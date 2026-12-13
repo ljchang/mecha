@@ -32,6 +32,13 @@ fn dependencies(manifest: &Path) -> Vec<String> {
                 let name = key.trim().split('.').next().unwrap_or_default();
                 names.push(name.trim_matches('"').to_string());
             }
+            // `core = { package = "mecha-core" }` depends on `mecha-core`
+            // whatever it is called here.
+            if let Some(renamed) = line.split("package").nth(1) {
+                if let Some(real) = renamed.split('"').nth(1) {
+                    names.push(real.to_string());
+                }
+            }
         }
     }
     names
@@ -89,6 +96,7 @@ version = "1"
 
 [dependencies]
 plain = "1"
+alias = { package = "renamed", version = "1" }
 dotted.workspace = true
 # commented = "1"
 "quoted" = { version = "1" }
@@ -112,7 +120,7 @@ not-a-dep = []
     .unwrap();
     let deps = dependencies(&manifest);
     for want in [
-        "plain", "dotted", "quoted", "dev", "build", "targeted", "tabled",
+        "plain", "renamed", "dotted", "quoted", "dev", "build", "targeted", "tabled",
     ] {
         assert!(deps.iter().any(|d| d == want), "missed {want}: {deps:?}");
     }

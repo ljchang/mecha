@@ -16,10 +16,12 @@
 //! So an owner who is user 0 has no proof to give, and the service does
 //! not start for one.
 
-use crate::entry::{Digest, Handle};
+use crate::attach::{self, Answer, Limits, Net};
+use crate::entry::{Digest, Handle, Method};
 use crate::proto::{RefusalKind, Request, Response, MAX_FRAME};
 use crate::seal::{Secret, MAX_SECRET};
-use crate::store::Store;
+use crate::store::{Refusal, Store};
+use std::fmt;
 use std::io;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -140,6 +142,71 @@ impl Service {
                 Err(refusal) => refusal.into(),
             },
         }
+    }
+}
+
+/// Why the vault did not make a request: the entry would not be used, or
+/// the request would not be sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotSent {
+    Entry(Refusal),
+    Request(attach::Refused),
+}
+
+impl fmt::Display for NotSent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            NotSent::Entry(why) => write!(f, "{why}"),
+            NotSent::Request(why) => write!(f, "{why}"),
+        }
+    }
+}
+
+impl std::error::Error for NotSent {}
+
+impl Service {
+    /// Makes one request an approved entry lists, with its token on it.
+    ///
+    /// The first caller is the vault's own work, the fetch of an invoice.
+    /// **The socket has no request for it yet.** The design's forwarding
+    /// door (docs/VAULT-DESIGN.md §3, V7) is this function behind a socket
+    /// request with a streamed answer, and it is added with the first
+    /// client that needs it, not before: until then nothing outside this
+    /// process can ask for a token to be put on a request.
+    ///
+    /// The store is held only while the value is taken out, never across
+    /// the request, so a slow vendor does not stop an add or a listing.
+    pub async fn attach(
+        &self,
+        net: &Net,
+        handle: &Handle,
+        method: Method,
+        target: &str,
+        limits: &Limits,
+    ) -> Result<Answer, NotSent> {
+        let (entry, secret) = {
+            let store = match self.store.lock() {
+                Ok(store) => store,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            // Checked before the value is taken: a request the entry does
+            // not list is not a use, and is not counted as one.
+            let entry = store
+                .usable(handle, &listed_only())
+                .map_err(NotSent::Entry)?;
+            if !entry.admits(method, target) {
+                return Err(NotSent::Request(attach::Refused::NotListed {
+                    method,
+                    target: target.to_string(),
+                }));
+            }
+            store
+                .take(handle, &listed_only(), (self.now)())
+                .map_err(NotSent::Entry)?
+        };
+        attach::send(net, &entry, &secret, method, target, limits)
+            .await
+            .map_err(NotSent::Request)
     }
 }
 
@@ -278,7 +345,7 @@ pub async fn serve(
 mod tests {
     use super::*;
     use crate::client::{Client, Refused};
-    use crate::entry::{Method, NewEntry, Origin, Use};
+    use crate::entry::{NewEntry, Origin, Use};
     use crate::seal::Key;
     use crate::store::Standing;
     use std::os::unix::fs::MetadataExt;
@@ -299,6 +366,7 @@ mod tests {
             origins: vec![Origin::parse("https://api.example.com").unwrap()],
             uses: vec![Use::new(Method::Get, "/v2/invoices/*/pdf", &[]).unwrap()],
             hops: vec![],
+            carried: Some(crate::entry::Carried::Bearer),
         }
     }
 
@@ -530,6 +598,119 @@ mod tests {
         assert_eq!(kind(s.answer(0, get(), None)), RefusalKind::Unreadable);
         let text = serde_json::to_string(&s.answer(OWNER, get(), None)).unwrap();
         assert!(!text.contains(CANARY));
+    }
+
+    /// The vault's own request: nothing goes out for an entry the owner
+    /// has not approved, and a request that does go out is counted.
+    #[tokio::test]
+    async fn the_vault_attaches_only_an_approved_entry_and_counts_each_use() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let reached = Arc::new(AtomicUsize::new(0));
+        let seen = reached.clone();
+        let carried = Arc::new(Mutex::new(String::new()));
+        let heard = carried.clone();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                seen.fetch_add(1, SeqCst);
+                let mut buf = [0u8; 4096];
+                let n = socket.read(&mut buf).await.unwrap_or(0);
+                *heard.lock().unwrap() = String::from_utf8_lossy(&buf[..n]).into_owned();
+                let _ = socket
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\n%PDF",
+                    )
+                    .await;
+            }
+        });
+
+        let tmp = tempfile::tempdir().unwrap();
+        let s = service(tmp.path(), OWNER);
+        let here = || {
+            let mut new = token();
+            new.origins = vec![Origin::parse(&format!("https://api.example.com:{port}")).unwrap()];
+            new
+        };
+        let request = Request::Add {
+            entry: here(),
+            secret_len: CANARY.len(),
+        };
+        let Response::Added { entry } = s.answer(OWNER, request, Some(secret())) else {
+            panic!("the add was refused")
+        };
+        let net = Net::fixed(vec![("api.example.com", "127.0.0.1".parse().unwrap())]);
+        let limits = Limits {
+            max_bytes: 1024,
+            hop: Duration::from_secs(5),
+        };
+        let pdf = "/v2/invoices/inv-1/pdf";
+        let uses = |s: &Service| {
+            let Response::Listing { listing } = s.answer(OWNER, Request::List, None) else {
+                panic!("no listing")
+            };
+            listing.entries[0].counters
+        };
+
+        // Not approved: nothing is sent.
+        let refused = s.attach(&net, &handle(), Method::Get, pdf, &limits).await;
+        assert_eq!(refused, Err(NotSent::Entry(Refusal::NotApproved(handle()))));
+        assert_eq!(reached.load(SeqCst), 0);
+
+        let approve = Request::Approve {
+            handle: handle(),
+            shown: entry.binding(),
+        };
+        assert!(matches!(
+            s.answer(0, approve, None),
+            Response::Approved { .. }
+        ));
+
+        // Approved, and a request the entry does not list: nothing is
+        // sent and no use is counted.
+        let refused = s
+            .attach(&net, &handle(), Method::Get, "/v2/account/keys", &limits)
+            .await;
+        assert!(matches!(
+            refused,
+            Err(NotSent::Request(attach::Refused::NotListed { .. }))
+        ));
+        assert_eq!(reached.load(SeqCst), 0);
+        assert_eq!(uses(&s).uses, 0);
+
+        // Approved and listed: sent, with the token, and counted.
+        let got = s
+            .attach(&net, &handle(), Method::Get, pdf, &limits)
+            .await
+            .unwrap();
+        assert_eq!(got.body, b"%PDF");
+        assert_eq!(reached.load(SeqCst), 1);
+        assert!(carried
+            .lock()
+            .unwrap()
+            .contains(&format!("Bearer {CANARY}")));
+        assert_eq!(
+            uses(&s),
+            crate::store::Counters {
+                uses: 1,
+                last_used: Some(1000)
+            }
+        );
+
+        // Removed and made again under the same name: not the approved
+        // entry, and nothing is sent for it.
+        assert!(matches!(
+            s.answer(0, Request::Remove { handle: handle() }, None),
+            Response::Removed
+        ));
+        let again = Request::Add {
+            entry: here(),
+            secret_len: 5,
+        };
+        s.answer(OWNER, again, Some(Secret::new(b"other".to_vec()).unwrap()));
+        let refused = s.attach(&net, &handle(), Method::Get, pdf, &limits).await;
+        assert_eq!(refused, Err(NotSent::Entry(Refusal::NotApproved(handle()))));
+        assert_eq!(reached.load(SeqCst), 1);
     }
 
     /// This process's own user, read off a file it just made, since the

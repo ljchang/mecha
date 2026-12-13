@@ -32,6 +32,12 @@ tokio.workspace = true
 clap = { version = "4", features = ["derive"] }
 # Turning a terminal's echo off while a secret is typed.
 libc.workspace = true
+# The one list of addresses a request must not reach, shared with
+# `http_fetch` and the mail renderer. It depends on nothing.
+mecha-netguard = { path = "../mecha-netguard", version = "0.1.25" }
+# The request a token goes on. The workspace's own client and TLS, so the
+# vault speaks to a vendor with the stack the rest of mecha is run on.
+reqwest.workspace = true
 
 [dev-dependencies]
 tempfile = "3"

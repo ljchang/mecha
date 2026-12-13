@@ -25,6 +25,7 @@
 //! This crate must not depend on the agent, and the agent must not depend
 //! on it (`tests/no_edge.rs`).
 
+pub mod attach;
 pub mod client;
 mod entry;
 pub mod proto;
@@ -33,7 +34,7 @@ pub mod service;
 mod store;
 
 pub use entry::{
-    Digest, Entry, EntryId, Handle, HostPattern, Invalid, Kind, Method, NewEntry, Origin,
+    Carried, Digest, Entry, EntryId, Handle, HostPattern, Invalid, Kind, Method, NewEntry, Origin,
     PathPattern, Use,
 };
 pub use seal::{Key, Secret, MAX_SECRET};

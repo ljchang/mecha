@@ -11,7 +11,8 @@ use mecha_vault::client::Client;
 use mecha_vault::proto::RefusalKind;
 use mecha_vault::service::{serve, Service};
 use mecha_vault::{
-    Handle, HostPattern, Key, Listed, NewEntry, Origin, Secret, Standing, Store, Use, MAX_SECRET,
+    Carried, Handle, HostPattern, Key, Listed, NewEntry, Origin, Secret, Standing, Store, Use,
+    MAX_SECRET,
 };
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -72,6 +73,10 @@ enum Command {
         /// `files.example.com` or `*.files.example.com`.
         #[arg(long = "hop")]
         hops: Vec<HostPattern>,
+        /// For a token: how it goes on a request, as `bearer`
+        /// (`Authorization: Bearer …`) or `header:<name>`.
+        #[arg(long = "as")]
+        carried: Option<Carried>,
     },
     /// Approve an entry for use. Needs the owner's password: run with sudo.
     Approve { handle: Handle },
@@ -108,6 +113,7 @@ fn run(cli: Cli) -> Result<(), String> {
             account,
             uses,
             hops,
+            carried,
         } => {
             let entry = NewEntry {
                 handle,
@@ -115,6 +121,7 @@ fn run(cli: Cli) -> Result<(), String> {
                 origins,
                 uses,
                 hops,
+                carried,
             };
             let added = add(&socket, &entry, |prompt| {
                 let mut typed = tty::hidden(prompt, MAX_SECRET).map_err(|e| e.to_string())?;
@@ -199,8 +206,10 @@ fn add(
     entry: &NewEntry,
     typed: impl FnOnce(&str) -> Result<Secret, String>,
 ) -> Result<mecha_vault::Entry, String> {
-    // Reached first, and let go: a vault that is not there is said
-    // before the owner has typed a secret at nothing.
+    // Both before the question: an entry the vault will refuse, and a
+    // vault that is not there, are said before the owner has typed a
+    // secret at nothing. The connection is let go again.
+    entry.check().map_err(|e| e.to_string())?;
     drop(connect(socket)?);
     let secret = typed(&format!("Value for {} (it is not shown): ", entry.handle))?;
     connect(socket)?
@@ -261,6 +270,12 @@ fn describe(listed: &Listed) -> String {
     }
     for origin in &entry.origins {
         row("used at", origin.to_string());
+    }
+    if let Some(carried) = &entry.carried {
+        row(
+            "sent as",
+            format!("the header {}: {}…", carried.header(), carried.prefix()),
+        );
     }
     for request in &entry.uses {
         row("goes on", request.to_string());
@@ -438,6 +453,7 @@ mod tests {
             origins: vec!["https://api.example.com".parse().unwrap()],
             uses: vec!["GET /v2/invoices/*/pdf".parse().unwrap()],
             hops: vec![],
+            carried: Some("bearer".parse().unwrap()),
         }
     }
 
@@ -477,6 +493,20 @@ mod tests {
             assert!(!said.contains("did not answer"), "{said}");
             assert_eq!(standing, Standing::Unapproved);
         }
+    }
+
+    #[test]
+    fn an_entry_that_would_be_refused_is_refused_before_a_value_is_typed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (socket, _, _stop) = vault(tmp.path(), Duration::from_secs(5));
+        let mut unsaid = token();
+        unsaid.carried = None;
+        let refused = add(&socket, &unsaid, |_| panic!("asked for a value"));
+        assert!(refused.unwrap_err().contains("how it is carried"));
+        // And with no vault there at all, the same.
+        let nowhere = tmp.path().join("no.sock");
+        let refused = add(&nowhere, &token(), |_| panic!("asked for a value"));
+        assert!(refused.unwrap_err().contains("cannot reach the vault"));
     }
 
     /// An approval file the vault did not write is a finding the owner
@@ -553,13 +583,14 @@ mod tests {
                 "username":"lab@example.org","origins":["https://api.example.com"],
                 "uses":[{"method":"GET","path":"/v2/invoices","query":["page"]},
                         {"method":"GET","path":"/v2/invoices/*/pdf"}],
-                "hops":["*.files.example.com"],"added":1797170700}"#,
+                "hops":["*.files.example.com"],"carried":"header:x-api-key","added":1797170700}"#,
             Standing::Unapproved,
         ));
         for shown in [
             "acme-cloud/api_token",
             "\"lab@example.org\"",
             "https://api.example.com",
+            "the header x-api-key:",
             "GET /v2/invoices?page",
             "GET /v2/invoices/*/pdf",
             "*.files.example.com",
@@ -604,6 +635,8 @@ mod tests {
             "GET /v2/invoices/*/pdf",
             "--hop",
             "*.files.example.com",
+            "--as",
+            "bearer",
         ])
         .unwrap();
         assert_eq!(cli.socket, Path::new(SOCKET));
