@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The web server can mark a mail as a month's card statement**
+  (`POST /api/invoices/statement/read`, then `…/mark`; `GET
+  /api/invoices/statement?month=`). The read shows which of your approved
+  vendors the mail has a charge from in the month, and the list as it
+  would be sent; the mark sends it to the vault, and is refused if the
+  message is no longer the one that was shown. A month's list is every
+  vendor its marked mails showed, since a statement comes a week to a
+  mail, and `…/unmark` takes a mark back. No page has the button yet.
 - **A card statement in a mail is read with no model** (`mecha-mail
   tables <thread>`, `statement::read`). The mail program answers one
   message's tables as rows of text, with a hash of the body; mecha's own

@@ -51,6 +51,7 @@ mod gate;
 mod github;
 mod hud;
 pub(crate) mod incognito;
+mod invoices;
 mod jobs;
 mod late;
 mod library;
@@ -1202,6 +1203,26 @@ fn api() -> gate::Owned {
             "/api/mail/act",
             Owner::Of(Feature::Mail),
             axum::routing::post(mail::act),
+        )
+        .at(
+            "/api/invoices/statement",
+            Owner::Of(Feature::Invoices),
+            get(invoices::marked),
+        )
+        .at(
+            "/api/invoices/statement/read",
+            Owner::Of(Feature::Invoices),
+            axum::routing::post(invoices::read),
+        )
+        .at(
+            "/api/invoices/statement/mark",
+            Owner::Of(Feature::Invoices),
+            axum::routing::post(invoices::mark),
+        )
+        .at(
+            "/api/invoices/statement/unmark",
+            Owner::Of(Feature::Invoices),
+            axum::routing::post(invoices::unmark),
         )
         .at("/api/tasks", Owner::Of(Feature::Tasks), get(board::tasks))
         .at(
