@@ -10,8 +10,8 @@ tool, `invoice_fetch`, that a run calls.
 **Step 1 is being built** (2026-12-13): the vault at rest, the fetch by
 API, the relay and mecha's `invoices` feature exist, and
 `ARCHITECTURE.md` §The vault says what each holds. The web server's
-routes that mark a statement exist and no page offers them yet; nothing
-of step 2 is built. §9 is the order; §11 holds
+routes that mark a statement exist, and the mail reader has the panel
+for them; nothing of step 2 is built. §9 is the order; §11 holds
 nothing open. This is the design `GITHUB-DASHBOARD-DESIGN.md`
 G9 and §8 were waiting for, and that file's collector becomes a later client
 (§10).

@@ -4506,7 +4506,7 @@ ever sent a method by this path. A vault that could not be told keeps
 the files and hands them over again; the result stays a success, since
 the files are here, with a line in the harness's words saying so. A
 month's need list is set by hand (`mecha-vault need`) or by the owner
-marking a statement in the web app, below; no page offers the mark yet.
+marking a statement in the web app, below.
 
 **The owner marks a mail as a month's statement, in two steps, and
 neither is a tool** (V19; `serve/invoices.rs`, `statement::Marks`).
@@ -4535,6 +4535,16 @@ methods** (`McpClient::harness_request`, `effect::harness_methods`:
 `mecha/vault/vendors` and `mecha/vault/need`): the method must be on
 mecha's table for a server it recognised as its own, so no other
 server is ever sent one, and no tool reaches either.
+
+**The page is a panel under a message in the mail reader**
+(`MailStatement.svelte`, `statement.js`), drawn only while `invoices` is
+shown. Closed it is one button; open, the owner picks a month and reads,
+and only a read's answer brings the button that marks. The mark sends
+back what the read answered (the message id and the hash included), so
+it names the message the server read, never the one the page asked for:
+the page's id for a message is parsed out of prose, and the subject,
+sender and date drawn are the server's own. A mail already marked for
+the month says so, with what it showed and a way to take it back.
 
 **The two halves that route joins hold no model** (V19). `mecha-mail tables <thread>` (`MailTools::message_tables`,
 `mecha_mail::table`) answers one message's tables as rows of cell text,

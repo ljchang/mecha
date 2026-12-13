@@ -138,6 +138,9 @@ export const ROUTES = [
   // The reader's files: the demo's threads carry none.
   ['GET', /^\/api\/mail\/files$/, () => ({ account: 'demo', messages: [] })],
   ['GET', /^\/api\/mail\/file$/, () => new Response('the demo keeps no files', { status: 404 })],
+  // Marking a card statement: the demo has no vault and no mailbox to read.
+  ['GET', /^\/api\/invoices\/statement$/, (url) => ({ month: url.searchParams.get('month') ?? '', need: [], marks: [] })],
+  ['POST', /^\/api\/invoices\/statement\/(read|mark|unmark)$/, () => new Response('the demo has no vault and reads no mailbox', { status: 501 })],
   [
     'GET',
     /^\/api\/mail\/read$/,

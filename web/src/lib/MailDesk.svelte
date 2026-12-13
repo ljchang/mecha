@@ -8,6 +8,7 @@
   import { LANES, laneOf, sortRows, acceptVerb, keyOf, senderOf, sweepGroups, ageOf, tickedGroups, batchKeyVerb, askIsEmpty, askRefusal, askKey } from './mail-desk.js';
   import { MailQueue, HOLD_MS, VERB_PAST, VERB_LABEL, UNSEEN } from './mail-queue.svelte.js';
   import MailFiles from './MailFiles.svelte';
+  import MailStatement from './MailStatement.svelte';
   import MailBody from './MailBody.svelte';
   import RecipientInput from './RecipientInput.svelte';
   import { recipientLine, addressList } from './recipients.js';
@@ -46,6 +47,8 @@
   // until the owner presses Install there.
   let { navigate = () => {} } = $props();
   const rulesOn = $derived(isShown(features.rows, 'mail_rules'));
+  // Marking a mail as a month's card statement is the vault's feature.
+  const invoicesOn = $derived(isShown(features.rows, 'invoices'));
   function makeRule(row) {
     offerRuleFrom(row);
     navigate('mail/rules');
@@ -456,7 +459,10 @@
 
   function onKey(e) {
     const t = e.target;
-    const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
+    // A key pressed inside a panel that takes its own keys (`data-own-keys`:
+    // the statement panel) is that panel's, as one in a text field is the
+    // field's: Enter on its focused button must not also accept the thread.
+    const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable || !!t.closest?.('[data-own-keys]'));
     // **An empty bar that lost focus gives way before any key is read**
     // (`askKey`, mail-desk.js), as it does to a click on another thread. Here
     // and not beside the other bar keys below: ⌘A and the batch keys (⇧E,
@@ -803,6 +809,7 @@
                   {#if m.subject && m.subject !== cur.subject}<div class="msgsubj">{m.subject}</div>{/if}
                   <MailBody text={m.body} />
                   <MailFiles account={cur.account} thread={cur.thread_id} id={m.id} first={mi === 0} />
+                  {#if invoicesOn}<MailStatement account={cur.account} thread={cur.thread_id} id={m.id} date={cur.date} />{/if}
                 </article>
               {/each}
             {:else}

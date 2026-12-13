@@ -8,6 +8,7 @@
   import { LANES, sortRows, acceptVerb, keyOf, senderOf, sweepGroups, ageOf, tickedGroups } from './mail-desk.js';
   import { MailQueue, HOLD_MS, VERB_PAST, VERB_LABEL, UNSEEN } from './mail-queue.svelte.js';
   import MailFiles from './MailFiles.svelte';
+  import MailStatement from './MailStatement.svelte';
   import MailBody from './MailBody.svelte';
   import RecipientInput from './RecipientInput.svelte';
   import { recipientLine, addressList } from './recipients.js';
@@ -39,6 +40,7 @@
   // until the owner presses Install there.
   let { navigate = () => {} } = $props();
   const rulesOn = $derived(isShown(features.rows, 'mail_rules'));
+  const invoicesOn = $derived(isShown(features.rows, 'invoices'));
   function makeRule(row) {
     offerRuleFrom(row);
     navigate('mail/rules');
@@ -492,6 +494,7 @@
                  where it really leads, no image ever fetched. -->
             <div class="quoted"><span class="gutter"></span><div class="mailbody"><MailBody text={msg.body} /></div></div>
             <MailFiles account={cur.account} thread={cur.thread_id} id={msg.id} first={mi === 0} />
+            {#if invoicesOn}<MailStatement account={cur.account} thread={cur.thread_id} id={msg.id} date={cur.date} />{/if}
           </div>
         {/each}
       {:else}

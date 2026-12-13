@@ -66,6 +66,9 @@ for (const path of rulesEndpoints) paths.add(path);
 // The reader's files, which `mail-files.js` builds the same way.
 const {MAIL_FILES_ENDPOINTS: mailFilesEndpoints} = await import(join(web, 'src/lib/mail-files.js'));
 for (const path of mailFilesEndpoints) paths.add(path);
+// Marking a card statement, which `statement.js` builds the same way.
+const {STATEMENT_ENDPOINTS: statementEndpoints} = await import(join(web, 'src/lib/statement.js'));
+for (const path of statementEndpoints) paths.add(path);
 // The picture cards' verdicts in the assistant's chat, which `verdict.js`
 // builds the same way (a persona chat's are in `persona.js`'s list above).
 const {VERDICT_ENDPOINTS: verdictEndpoints} = await import(join(web, 'src/lib/verdict.js'));
