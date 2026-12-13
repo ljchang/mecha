@@ -8,6 +8,7 @@ mod tty;
 
 use clap::{Parser, Subcommand};
 use mecha_vault::client::Client;
+use mecha_vault::proto::RefusalKind;
 use mecha_vault::service::{serve, Service};
 use mecha_vault::{
     Handle, HostPattern, Key, Listed, NewEntry, Origin, Secret, Standing, Store, Use, MAX_SECRET,
@@ -115,14 +116,10 @@ fn run(cli: Cli) -> Result<(), String> {
                 uses,
                 hops,
             };
-            // Reached first, so a vault that is not there is said before
-            // the owner has typed a secret at nothing.
-            let mut client = Client::connect(&socket).map_err(|e| e.to_string())?;
-            let prompt = format!("Value for {} (it is not shown): ", entry.handle);
-            let typed = tty::hidden(&prompt, MAX_SECRET).map_err(|e| e.to_string())?;
-            let mut typed = typed;
-            let secret = Secret::new(std::mem::take(&mut *typed)).map_err(|e| e.to_string())?;
-            let added = client.add(&entry, &secret).map_err(|e| e.to_string())?;
+            let added = add(&socket, &entry, |prompt| {
+                let mut typed = tty::hidden(prompt, MAX_SECRET).map_err(|e| e.to_string())?;
+                Secret::new(std::mem::take(&mut *typed)).map_err(|e| e.to_string())
+            })?;
             println!("Added {}.", added.handle);
             println!(
                 "It is not used until it is approved: sudo mecha-vault approve {}",
@@ -132,37 +129,22 @@ fn run(cli: Cli) -> Result<(), String> {
         }
         Command::Approve { handle } => {
             needs_root("approve", &handle)?;
-            let mut client = Client::connect(&socket).map_err(|e| e.to_string())?;
-            let listed = find(&mut client, &handle)?;
-            print!("{}", describe(&listed));
-            let asked =
-                tty::yes("Approve this entry for use? Type yes: ").map_err(|e| e.to_string())?;
-            if !asked {
-                return Err("not approved".into());
-            }
-            client
-                .approve(&handle, &listed.entry.binding())
-                .map_err(|e| e.to_string())?;
+            approve(&socket, &handle, |prompt| {
+                tty::yes(prompt).map_err(|e| e.to_string())
+            })?;
             println!("Approved {handle}.");
             Ok(())
         }
         Command::Remove { handle } => {
             needs_root("remove", &handle)?;
-            let mut client = Client::connect(&socket).map_err(|e| e.to_string())?;
-            let listed = find(&mut client, &handle)?;
-            print!("{}", describe(&listed));
-            let asked = tty::yes("Remove this entry and its value? Type yes: ")
-                .map_err(|e| e.to_string())?;
-            if !asked {
-                return Err("not removed".into());
-            }
-            client.remove(&handle).map_err(|e| e.to_string())?;
+            remove(&socket, &handle, |prompt| {
+                tty::yes(prompt).map_err(|e| e.to_string())
+            })?;
             println!("Removed {handle}.");
             Ok(())
         }
         Command::List => {
-            let mut client = Client::connect(&socket).map_err(|e| e.to_string())?;
-            let listing = client.list().map_err(|e| e.to_string())?;
+            let listing = connect(&socket)?.list().map_err(|e| e.to_string())?;
             if listing.entries.is_empty() && listing.unreadable.is_empty() {
                 println!("The vault holds no entries.");
             }
@@ -180,8 +162,9 @@ fn run(cli: Cli) -> Result<(), String> {
             }
         }
         Command::Check { handle } => {
-            let mut client = Client::connect(&socket).map_err(|e| e.to_string())?;
-            client.check(&handle).map_err(|e| e.to_string())?;
+            connect(&socket)?
+                .check(&handle)
+                .map_err(|e| e.to_string())?;
             println!("The value of {handle} opens with this machine's key.");
             Ok(())
         }
@@ -202,13 +185,67 @@ fn needs_root(verb: &str, handle: &Handle) -> Result<(), String> {
     }
 }
 
-fn find(client: &mut Client, handle: &Handle) -> Result<Listed, String> {
-    let listing = client.list().map_err(|e| e.to_string())?;
-    listing
-        .entries
-        .into_iter()
-        .find(|listed| listed.entry.handle == *handle)
-        .ok_or_else(|| format!("there is no entry {handle}"))
+/// A connection for one request. **No connection is open while the owner
+/// reads or types**: the service closes one that sits idle, and a
+/// connection held across a prompt timed out the owner who read the
+/// approval screen with care and not the one who typed yes at once.
+fn connect(socket: &Path) -> Result<Client, String> {
+    Client::connect(socket).map_err(|e| e.to_string())
+}
+
+/// Adds an entry with the value `typed` returns.
+fn add(
+    socket: &Path,
+    entry: &NewEntry,
+    typed: impl FnOnce(&str) -> Result<Secret, String>,
+) -> Result<mecha_vault::Entry, String> {
+    // Reached first, and let go: a vault that is not there is said
+    // before the owner has typed a secret at nothing.
+    drop(connect(socket)?);
+    let secret = typed(&format!("Value for {} (it is not shown): ", entry.handle))?;
+    connect(socket)?
+        .add(entry, &secret)
+        .map_err(|e| e.to_string())
+}
+
+/// Shows the entry and approves the one that was shown, if `yes` says so.
+fn approve(
+    socket: &Path,
+    handle: &Handle,
+    yes: impl FnOnce(&str) -> Result<bool, String>,
+) -> Result<(), String> {
+    // An entry whose approval file cannot be read is refused here, with
+    // the reason, before the owner is asked anything.
+    let listed = connect(socket)?.get(handle).map_err(|e| e.to_string())?;
+    print!("{}", describe(&listed));
+    if !yes("Approve this entry for use? Type yes: ")? {
+        return Err("not approved".into());
+    }
+    connect(socket)?
+        .approve(handle, &listed.entry.binding())
+        .map(drop)
+        .map_err(|e| e.to_string())
+}
+
+/// Shows the entry and removes it, if `yes` says so.
+fn remove(
+    socket: &Path,
+    handle: &Handle,
+    yes: impl FnOnce(&str) -> Result<bool, String>,
+) -> Result<(), String> {
+    match connect(socket)?.get(handle) {
+        Ok(listed) => print!("{}", describe(&listed)),
+        // A file the vault cannot read is still one the owner can remove,
+        // and removing it is the way out. Shown as what it is.
+        Err(refused) if refused.kind == RefusalKind::Unreadable => {
+            println!("{handle}\n  {refused}");
+        }
+        Err(refused) => return Err(refused.to_string()),
+    }
+    if !yes("Remove this entry and its value? Type yes: ")? {
+        return Err("not removed".into());
+    }
+    connect(socket)?.remove(handle).map_err(|e| e.to_string())
 }
 
 /// An entry as the owner reads it before approving: every field that
@@ -280,6 +317,15 @@ fn serve_at(
     let dir = dir
         .or_else(|| std::env::var_os("STATE_DIRECTORY").map(PathBuf::from))
         .ok_or("no directory for the vault: give --dir, or run under the unit")?;
+    // systemd joins several state directories with colons. The vault has
+    // one, and a joined list read as a path would be a directory nobody
+    // meant.
+    if dir.to_string_lossy().contains(':') {
+        return Err(format!(
+            "the vault has one directory, and {} names several",
+            dir.display()
+        ));
+    }
     let key_file = key_file
         .or_else(|| {
             std::env::var_os("CREDENTIALS_DIRECTORY").map(|d| PathBuf::from(d).join("vault.key"))
@@ -308,11 +354,19 @@ fn serve_at(
         .build()
         .map_err(|e| e.to_string())?;
     runtime.block_on(async {
-        let listener = tokio::net::UnixListener::bind(socket)
-            .map_err(|e| format!("cannot listen at {}: {e}", socket.display()))?;
         // The owner and the group, and nobody else. Who is answered is
         // decided by the kernel's word on the caller, not by this; this
-        // keeps other users from reaching the parser at all.
+        // keeps other users from reaching the parser at all. The mask is
+        // set around the bind, so the socket is never there with a wider
+        // mode, whatever mask the unit gave; the mode is then set by
+        // name as well.
+        // SAFETY: `umask` only swaps this process's mask and cannot fail.
+        // Nothing else in the process is making files yet.
+        let mask = unsafe { libc::umask(0o117) };
+        let bound = tokio::net::UnixListener::bind(socket);
+        // SAFETY: as above.
+        unsafe { libc::umask(mask) };
+        let listener = bound.map_err(|e| format!("cannot listen at {}: {e}", socket.display()))?;
         std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o660))
             .map_err(|e| format!("cannot set the mode of {}: {e}", socket.display()))?;
         eprintln!(
@@ -342,6 +396,136 @@ fn serve_at(
 mod tests {
     use super::*;
     use mecha_vault::{Counters, Entry, Method};
+    use std::time::Duration;
+
+    /// A real service on a socket in `dir`, with its own patience. Returns
+    /// the socket, this process's user, and what stops the service when
+    /// dropped.
+    fn vault(dir: &Path, idle: Duration) -> (PathBuf, u32, tokio::sync::oneshot::Sender<()>) {
+        // SAFETY: `geteuid` reads this process's user and cannot fail.
+        let me = unsafe { libc::geteuid() };
+        // As root the owner must be someone else, and root may do
+        // everything; as anyone else this process is the owner.
+        let owner = if me == 0 { 4242 } else { me };
+        let store = Store::open(&dir.join("vault"), Key::from_bytes(&[1; 32]).unwrap()).unwrap();
+        let service = Arc::new(Service::new(store, owner).unwrap().idle(idle));
+        let socket = dir.join("s.sock");
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        let path = socket.clone();
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime.block_on(async move {
+                let listener = tokio::net::UnixListener::bind(&path).unwrap();
+                ready.send(()).unwrap();
+                let _ = serve(listener, service, async {
+                    let _ = stopped.await;
+                })
+                .await;
+            });
+        });
+        is_ready.recv().unwrap();
+        (socket, me, stop)
+    }
+
+    fn token() -> NewEntry {
+        NewEntry {
+            handle: "acme-cloud/api_token".parse().unwrap(),
+            username: None,
+            origins: vec!["https://api.example.com".parse().unwrap()],
+            uses: vec!["GET /v2/invoices/*/pdf".parse().unwrap()],
+            hops: vec![],
+        }
+    }
+
+    /// The owner takes as long as they take. The service closes a
+    /// connection that sits idle, and none is open while a person reads
+    /// or types, so a pause far past its patience costs nothing.
+    #[test]
+    fn a_pause_longer_than_the_services_patience_costs_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (socket, me, _stop) = vault(tmp.path(), Duration::from_millis(100));
+        let slow = Duration::from_millis(600);
+        let entry = token();
+
+        let added = add(&socket, &entry, |_| {
+            std::thread::sleep(slow);
+            Secret::new(b"made-up".to_vec()).map_err(|e| e.to_string())
+        });
+        assert_eq!(added.map(|e| e.handle), Ok(entry.handle.clone()));
+
+        let approved = approve(&socket, &entry.handle, |_| {
+            std::thread::sleep(slow);
+            Ok(true)
+        });
+        let standing = connect(&socket)
+            .unwrap()
+            .get(&entry.handle)
+            .unwrap()
+            .standing;
+        if me == 0 {
+            assert_eq!(approved, Ok(()));
+            assert!(matches!(standing, Standing::Approved { .. }));
+        } else {
+            // Not root, so the service says no. It is the service that
+            // says it, after the pause: the yes was heard.
+            let said = approved.unwrap_err();
+            assert!(said.contains("sudo") || said.contains("root"), "{said}");
+            assert!(!said.contains("did not answer"), "{said}");
+            assert_eq!(standing, Standing::Unapproved);
+        }
+    }
+
+    /// An approval file the vault did not write is a finding the owner
+    /// sees before being asked to approve, not after typing yes. The same
+    /// entry can still be removed, which is the way out.
+    #[test]
+    fn an_unreadable_approval_is_said_before_the_question_and_does_not_block_removal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (socket, me, _stop) = vault(tmp.path(), Duration::from_secs(5));
+        let entry = token();
+        add(&socket, &entry, |_| {
+            Secret::new(b"made-up".to_vec()).map_err(|e| e.to_string())
+        })
+        .unwrap();
+        let planted = tmp.path().join("vault/acme-cloud.api_token.approval.json");
+        std::fs::write(&planted, "{}").unwrap();
+
+        let mut asked = false;
+        let refused = approve(&socket, &entry.handle, |_| {
+            asked = true;
+            Ok(true)
+        });
+        assert!(
+            !asked,
+            "the owner was asked to approve what cannot be approved"
+        );
+        let said = refused.unwrap_err();
+        assert!(
+            said.contains("acme-cloud.api_token.approval.json"),
+            "{said}"
+        );
+
+        let mut asked = false;
+        let removed = remove(&socket, &entry.handle, |_| {
+            asked = true;
+            Ok(true)
+        });
+        assert!(asked, "removal stopped at the file it is the way out of");
+        if me == 0 {
+            assert_eq!(removed, Ok(()));
+            assert!(!planted.exists());
+        } else {
+            assert!(!removed.unwrap_err().contains("did not answer"));
+        }
+        // An entry that is not there is still said plainly.
+        let missing: Handle = "other-co/api_token".parse().unwrap();
+        let refused = remove(&socket, &missing, |_| panic!("asked about nothing"));
+        assert!(refused.unwrap_err().contains("no entry"));
+    }
 
     #[test]
     fn a_date_reads_as_a_date() {

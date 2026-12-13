@@ -10,12 +10,20 @@
 //! for it, and a kind this build has not heard of still reads.
 
 use crate::entry::{Digest, Entry, Handle, NewEntry};
-use crate::store::{Listing, Refusal};
+use crate::store::{Listed, Listing, Refusal};
 use serde::{Deserialize, Serialize};
 
-/// The largest frame either end will read. A listing of every entry a
-/// vault could hold is far under it.
+/// The largest request the service will read. The largest there is, an
+/// add of the largest entry the rules allow, is about a tenth of it. Kept
+/// small because it is what a caller's four bytes can make the service
+/// set aside.
 pub const MAX_FRAME: usize = 1 << 20;
+
+/// The largest answer a client will read. A listing of every entry a
+/// vault can hold is under it: the store holds at most
+/// [`crate::store::MAX_ENTRIES`], and a test fills one with the largest
+/// entries the rules allow and measures the frame, which came to 12 MB.
+pub const MAX_ANSWER: usize = 16 << 20;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
@@ -35,6 +43,12 @@ pub enum Request {
         handle: Handle,
     },
     List,
+    /// One entry, as a listing would show it. What `approve` and `remove`
+    /// show the owner, so neither pays for, or fails with, the whole
+    /// listing.
+    Get {
+        handle: Handle,
+    },
     /// Whether an entry's value opens under this machine's key.
     Check {
         handle: Handle,
@@ -48,6 +62,7 @@ pub enum Response {
     Approved { entry: Entry },
     Removed,
     Listing { listing: Listing },
+    Entry { listed: Listed },
     Opens,
     Refused { kind: RefusalKind, message: String },
 }
@@ -65,6 +80,8 @@ pub enum RefusalKind {
     SealBroken,
     Unreadable,
     Store,
+    /// The vault holds as many entries as it will.
+    Full,
     /// The caller is not one who may ask this.
     NotAllowed,
     /// The entry is not the one the owner was shown.
@@ -96,6 +113,7 @@ impl From<Refusal> for Response {
             Refusal::SealBroken(_) => RefusalKind::SealBroken,
             Refusal::Unreadable(_) => RefusalKind::Unreadable,
             Refusal::Store(_) => RefusalKind::Store,
+            Refusal::Full => RefusalKind::Full,
         };
         Response::refused(kind, refusal.to_string())
     }

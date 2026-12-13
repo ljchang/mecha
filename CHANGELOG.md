@@ -19,8 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   asking, as the kernel reports it: the owner's processes may add and
   list, and only `sudo mecha-vault approve` (or `remove`) changes what is
   approved. `mecha-vault add` reads the value at the terminal with echo
-  off. Nothing uses this yet and nothing installs it: there is no unit,
-  no tool, and no feature to turn on.
+  off, and has no connection open while it waits for it. A vault holds at
+  most 128 entries. Nothing uses this yet and nothing installs it: there
+  is no unit, no tool, and no feature to turn on.
 - **Settings → Skills can create a skill and edit a draft.** **New skill**
   asks for a name and opens the editor on a starter `SKILL.md`; the save is
   checked by the loader, refused when the name is already installed, and

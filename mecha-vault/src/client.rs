@@ -2,9 +2,9 @@
 //! relay. It blocks, holds one connection and keeps nothing.
 
 use crate::entry::{Digest, Entry, Handle, NewEntry};
-use crate::proto::{RefusalKind, Request, Response, MAX_FRAME};
+use crate::proto::{RefusalKind, Request, Response, MAX_ANSWER};
 use crate::seal::Secret;
-use crate::store::Listing;
+use crate::store::{Listed, Listing};
 use std::fmt;
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -74,7 +74,7 @@ impl Client {
         let mut len = [0u8; 4];
         self.stream.read_exact(&mut len).map_err(transport)?;
         let len = u32::from_be_bytes(len) as usize;
-        if len > MAX_FRAME {
+        if len > MAX_ANSWER {
             return Err(transport(io::Error::other(
                 "the answer is larger than any answer",
             )));
@@ -123,6 +123,17 @@ impl Client {
     pub fn list(&mut self) -> Result<Listing, Refused> {
         match self.ask(&Request::List, None)? {
             Response::Listing { listing } => Ok(listing),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    /// One entry, as a listing would show it.
+    pub fn get(&mut self, handle: &Handle) -> Result<Listed, Refused> {
+        let request = Request::Get {
+            handle: handle.clone(),
+        };
+        match self.ask(&request, None)? {
+            Response::Entry { listed } => Ok(listed),
             other => Err(unexpected(other)),
         }
     }

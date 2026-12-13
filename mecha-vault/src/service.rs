@@ -27,15 +27,17 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 use zeroize::Zeroizing;
 
-/// How long a connection may sit between frames before it is closed. A
-/// person types a secret into the client before it connects, so nothing
-/// honest is slow here.
+/// How long a connection may sit between frames before it is closed.
+/// Nothing honest is slow here, because no person is ever between two
+/// frames: the command opens a connection for each request and has none
+/// open while its owner reads or types.
 const IDLE: Duration = Duration::from_secs(30);
 
 pub struct Service {
     store: Mutex<Store>,
     owner: u32,
     now: fn() -> u64,
+    idle: Duration,
 }
 
 fn unix_now() -> u64 {
@@ -68,6 +70,7 @@ impl Service {
             store: Mutex::new(store),
             owner,
             now: unix_now,
+            idle: IDLE,
         })
     }
 
@@ -77,10 +80,16 @@ impl Service {
         self
     }
 
+    /// Another wait between frames than the service's own.
+    pub fn idle(mut self, idle: Duration) -> Service {
+        self.idle = idle;
+        self
+    }
+
     fn may(&self, peer: u32, request: &Request) -> bool {
         match request {
             Request::Approve { .. } | Request::Remove { .. } => peer == 0,
-            Request::Add { .. } | Request::List | Request::Check { .. } => {
+            Request::Add { .. } | Request::List | Request::Get { .. } | Request::Check { .. } => {
                 peer == 0 || peer == self.owner
             }
         }
@@ -120,6 +129,10 @@ impl Service {
             },
             (Request::List, _) => match store.list() {
                 Ok(listing) => Response::Listing { listing },
+                Err(refusal) => refusal.into(),
+            },
+            (Request::Get { handle }, _) => match store.get(&handle) {
+                Ok(listed) => Response::Entry { listed },
                 Err(refusal) => refusal.into(),
             },
             (Request::Check { handle }, _) => match store.check(&handle) {
@@ -178,7 +191,7 @@ async fn write_frame(stream: &mut UnixStream, response: &Response) -> io::Result
 async fn connection(service: Arc<Service>, mut stream: UnixStream) -> io::Result<()> {
     let peer = stream.peer_cred()?.uid();
     loop {
-        let frame = match tokio::time::timeout(IDLE, read_frame(&mut stream)).await {
+        let frame = match tokio::time::timeout(service.idle, read_frame(&mut stream)).await {
             Ok(Ok(Some(frame))) => frame,
             Ok(Ok(None)) | Err(_) => return Ok(()),
             Ok(Err(e)) => {
@@ -212,7 +225,7 @@ async fn connection(service: Arc<Service>, mut stream: UnixStream) -> io::Result
                     return Ok(());
                 }
                 let mut value = Zeroizing::new(vec![0u8; *secret_len]);
-                match tokio::time::timeout(IDLE, stream.read_exact(&mut value)).await {
+                match tokio::time::timeout(service.idle, stream.read_exact(&mut value)).await {
                     Ok(Ok(_)) => {}
                     // A value that stopped short is not stored short.
                     _ => return Ok(()),
@@ -476,6 +489,47 @@ mod tests {
         }
         assert!(said.contains("acme-cloud/api_token"));
         assert!(!said.contains(CANARY), "a response carried the value");
+    }
+
+    /// One entry by name: what the command shows before `approve` and
+    /// `remove`, without the listing.
+    #[test]
+    fn one_entry_is_read_by_name_by_the_owner_or_root_and_nobody_else() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = service(tmp.path(), OWNER);
+        let Response::Added { entry } = s.answer(OWNER, add(), Some(secret())) else {
+            panic!("the add was refused")
+        };
+        let get = || Request::Get { handle: handle() };
+        for peer in [OWNER, 0] {
+            let Response::Entry { listed } = s.answer(peer, get(), None) else {
+                panic!("no entry for {peer}")
+            };
+            assert_eq!(listed.entry, entry);
+            assert_eq!(listed.standing, Standing::Unapproved);
+        }
+        let kind = |response: Response| match response {
+            Response::Refused { kind, .. } => kind,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            kind(s.answer(STRANGER, get(), None)),
+            RefusalKind::NotAllowed
+        );
+        let missing = Request::Get {
+            handle: Handle::parse("other-co/api_token").unwrap(),
+        };
+        assert_eq!(
+            kind(s.answer(OWNER, missing, None)),
+            RefusalKind::NoSuchEntry
+        );
+        // An approval the vault cannot vouch for is the answer, so the
+        // owner reads it before being asked to approve.
+        let planted = tmp.path().join("vault/acme-cloud.api_token.approval.json");
+        std::fs::write(planted, "{}").unwrap();
+        assert_eq!(kind(s.answer(0, get(), None)), RefusalKind::Unreadable);
+        let text = serde_json::to_string(&s.answer(OWNER, get(), None)).unwrap();
+        assert!(!text.contains(CANARY));
     }
 
     /// This process's own user, read off a file it just made, since the

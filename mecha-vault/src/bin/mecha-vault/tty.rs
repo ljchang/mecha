@@ -17,7 +17,10 @@ fn terminal() -> io::Result<File> {
         .map_err(|e| io::Error::other(format!("this needs a terminal, and there is none: {e}")))
 }
 
-/// Puts the terminal's settings back when dropped, however the read ends.
+/// Puts the terminal's settings back when dropped: on an answer, an error
+/// or a panic. Not on a signal, which ends the process with nothing
+/// dropped; after Ctrl-C at the prompt, `stty echo` or `reset` brings the
+/// echo back, as with any command that reads a password.
 struct EchoOff<'a> {
     tty: &'a File,
     saved: libc::termios,

@@ -37,7 +37,7 @@ pub use entry::{
     PathPattern, Use,
 };
 pub use seal::{Key, Secret, MAX_SECRET};
-pub use store::{Counters, Listed, Listing, Refusal, Standing, Store, Unreadable};
+pub use store::{Counters, Listed, Listing, Refusal, Standing, Store, Unreadable, MAX_ENTRIES};
 
 pub(crate) fn to_hex(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);

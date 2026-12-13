@@ -4246,6 +4246,29 @@ arrive after the prompt**: echo is turned off with a flush, as `sudo`
 does, so text sent ahead is discarded, and a first smoke run piped early
 read an empty value.
 
+**No connection is open while the owner reads or types.** The command
+opens one for each request: to see that the vault is there, then, after
+the value is typed, to add it; to fetch the entry for the approval
+screen, then, after the yes, to approve the entry that was shown. The
+service closes a connection idle for thirty seconds, and the first
+build held one connection across the prompt, so thirty-five seconds
+reading the screen lost the owner's yes while two seconds kept it: a
+guard that timed out the careful reader and taught typing yes fast.
+
+**One entry is fetched by name, and the vault's size has a measured
+bound.** `approve` and `remove` ask for their entry alone
+(`Request::Get`), since fetching the whole listing made both fail with a
+large vault, and they are the way out of one. An entry whose approval
+file cannot be read is refused there with the reason, before the owner
+is asked to approve; `remove` shows the reason and goes on, since
+removing it is the cure. The store holds at most `MAX_ENTRIES` (128): an
+ordinary process of the owner's may add, and without a bound it could
+grow the listing past any frame. A test fills a vault with the largest
+entries the rules allow and measures the listing (12 MB) against
+`MAX_ANSWER`, the most a client reads. What the service reads is
+bounded apart and smaller (`MAX_FRAME`), since that is what a caller's
+four bytes can make it set aside.
+
 **The two ends can be different builds**, since the service is installed
 apart from what calls it. A refusal travels as a closed kind and the
 words for it, and a kind this build has not heard of reads as `Unknown`
