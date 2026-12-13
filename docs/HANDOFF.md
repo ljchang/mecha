@@ -44,13 +44,17 @@ did before this work. Open work:
   verdicts are `unplaced`, 39 of them one web session's records from
   before `Placed` existed. `expectation::Summary` leaves an unplaced
   verdict out of `checkable` and its line says how many.
-- **To read, the same week:** whether support citations are still
-  unreadable (`TextAppraisal::support_unread`). The in-run appraiser's
-  prompt gave `because` in its example and never said what it was; a
-  model then wrote a sentence or a pointer there. On a made-up scenario,
-  six replies each way, 6 of 30 entries were unreadable before the prompt
-  said so and 0 of 32 after. The records before 2026-12-14 ran higher
-  than that, so the prompt may not be all of it.
+- **To read, the same week:** whether support is still being lost
+  (`TextAppraisal::support_unread`, which since #1045 also counts a number
+  that names no claim offered). In the 24 in-run records of 2026-12-12
+  and 12-13 it follows the model: the 8 made by Qwen3.6 kept none of their
+  support (51 entries dropped, one a judgment), and the 16 made by Qwen4
+  kept 40 and dropped 40, 38 of those at the end of a run. The in-run
+  prompt gave `because` in its example and never said what it was; it
+  says so now, as the nightly's does. That is not shown to be the cause:
+  on a made-up end-of-run scenario Qwen4 dropped 5 of 90 entries without
+  the line and 3 of 83 with it, fifteen replies each way, and Qwen3.6 was
+  not tried (it was not the model loaded).
 - **To read, the same week:** `notes_unread` on the nightly records. A
   nightly appraisal was refused whole for a hypothesis written as
   something other than a sentence (two of two on 2026-12-13, #1034); such

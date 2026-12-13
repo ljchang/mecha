@@ -39,7 +39,8 @@ owner's five rulings.
 
 What the first nights said: on 2026-12-13 the nightly had 8 in-run
 expectations due and judged 6 (3 held, none failed, 3 undetermined; 2
-wait for something to follow), and wrote the charter's baseline. 39 records of one web session, made
+wait for something to follow), and wrote the charter's baseline. 39
+records of one web session, made
 before a record said where in the transcript it was made, were judged
 undetermined once it did (`why: unplaced`).
 

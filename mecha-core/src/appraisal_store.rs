@@ -1181,7 +1181,9 @@ impl TextAppraisal {
                 // several, and the cut is flagged like every other bound
                 // (review of #308). Then renumbered to the claims kept —
                 // an index to a dropped claim is grounding's loss, already
-                // counted there, not a cut.
+                // counted there, not a cut. (An index to no claim at all
+                // never gets here: `interpretation::parse_reply` drops and
+                // counts it.)
                 let because = crate::interpretation::remap_support(
                     j.because,
                     &admission,

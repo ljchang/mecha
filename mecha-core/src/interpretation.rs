@@ -205,6 +205,9 @@ pub(crate) fn parse_reply(text: &str) -> std::result::Result<ReplyDraft, Malform
         return Err(Malformed::NoInterpretation);
     }
 
+    // How many claims the reply offers: an index at or past it names none
+    // of them.
+    let offered = list("claims")?.len();
     let mut unreadable_goals = 0usize;
     let mut unreadable_support = 0usize;
     let mut judgments = Vec::new();
@@ -227,19 +230,23 @@ pub(crate) fn parse_reply(text: &str) -> std::result::Result<ReplyDraft, Malform
             Some(Value::String(b)) => Bearing::parse(b),
             Some(_) => return Err(Malformed::Shape("judgments.bearing")),
         };
-        // Support is read leniently, as the model's own notes are: an entry that is no
-        // index into the claims (a sentence, a pointer, a negative number)
-        // is dropped and counted, and the judgment stands with what is
-        // left. Refusing the reply for it cost the whole record, direction
-        // and all, and on the local model that was most in-run replies
-        // (7 of 10 on 2026-12-11). A dropped entry can only leave a
-        // judgment with less support, never with support it did not cite.
+        // Support is read leniently, as the model's own notes are: an
+        // entry that is no index of a claim the reply offers (a sentence,
+        // a pointer, a negative number, a number past the last claim) is
+        // dropped and counted, and the judgment stands with what is left.
+        // Refusing the reply for it cost the whole record, direction and
+        // all, and on the local model that was most in-run replies (7 of
+        // 10 on 2026-12-11). A dropped entry can only leave a judgment
+        // with less support, never with support it did not cite. A number
+        // past the last claim was once dropped later and counted nowhere,
+        // so the count could read nothing while support was being lost.
         let index = |v: &Value| -> Option<usize> {
             match v {
                 Value::Number(n) => n.as_u64().and_then(|i| usize::try_from(i).ok()),
                 Value::String(s) => s.trim().parse::<usize>().ok(),
                 _ => None,
             }
+            .filter(|i| *i < offered)
         };
         let because = match j.get("because").filter(|v| !v.is_null()) {
             None => Vec::new(),
