@@ -202,7 +202,7 @@ grant.rs     the jail's owner-made exceptions: config, /grant, or a request_acce
 compact.rs   the cut, the rebuild, and the state carried across one
 pressure.rs  how big the *next* request will be, from what the last one cost
 statement.rs a card statement's rows against the vendors the owner approved: the
-             month's need list, counts kept and never a row, no model
+             month's need list, counts kept and never a row, no model; the owner's marks
 step.rs      what a finished plan step actually did, from the run's own trace
 planning.rs  verified step feedback, bounded advice, and goal-specific context
 mismatch.rs  isolated artifact-task grading and owner-bound criterion evidence

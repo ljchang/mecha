@@ -877,6 +877,24 @@ impl McpClient {
         stopped
     }
 
+    /// A method only mecha's own code calls, sent to a first-party
+    /// server: the one public way past the tool list
+    /// (`VAULT-DESIGN.md` §7). Which server and which method are mecha's
+    /// own table's (`effect::harness_methods`), so this reaches nothing
+    /// an operator's entry or a server's own word could add, and it is
+    /// refused here, before anything is written to the server.
+    pub async fn harness_request(&self, method: &str, params: Value) -> Result<Value> {
+        let allowed = self
+            .first_party
+            .is_some_and(|s| crate::tool::effect::harness_methods(s).contains(&method));
+        anyhow::ensure!(
+            allowed,
+            "`{method}` is not a method mecha's own code sends the server `{}`",
+            self.name
+        );
+        self.request(method, params).await
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -2586,6 +2604,11 @@ for line in sys.stdin:
         reply["result"] = {"isError": False, "content": [
             {"type": "text", "text": "acme-cloud: fetched"},
             part("acme-cloud", "inv-11", b"%PDF-1.7 one"), second]}
+    elif method in ("mecha/vault/vendors", "mecha/vault/need", "mecha/vault/approve"):
+        with open(os.path.join(os.path.dirname(told), "asked.jsonl"), "a") as f:
+            f.write(method + "\n")
+        reply["result"] = {"vendors": [{"vendor": "acme-cloud", "name": "Acme Cloud",
+                                        "descriptors": ["ACME*CLOUD"]}]}
     elif method == "mecha/vault/saved":
         if "deaf" in sys.argv:
             reply["error"] = {"code": -32000, "message": "the vendor's own words"}
@@ -2753,6 +2776,51 @@ for line in sys.stdin:
         // As the feature writes it, neither.
         let written = relay_tool_with(&root, relay, false, &[], "").await;
         assert_eq!(written.capabilities().egress, Egress::Blind);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The one way past the tool list is for the methods mecha's table
+    /// names, on the server the table names, and for nothing else: a
+    /// method not in the table, or any method on a server that is not
+    /// the operator's own relay, is refused before a byte is written.
+    #[tokio::test]
+    async fn a_harness_only_method_is_sent_to_the_tables_server_and_no_other() {
+        let root = attachment_root("vault-harness");
+        let relay = crate::tool::effect::VAULT_RELAY;
+        // Connected as the feature's entry connects it.
+        let _ = relay_tool(&root, relay, false, false).await;
+        let cfg =
+            crate::config::Config::load_layers(Some(&root.join("config.toml")), None).unwrap();
+        let client = McpClient::connect(&cfg.mcp[0], &unconfined(), &root)
+            .await
+            .unwrap();
+        let listed = client
+            .harness_request("mecha/vault/vendors", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(listed["vendors"][0]["vendor"], "acme-cloud");
+        for not in ["mecha/vault/saved", "tools/call", "mecha/vault/approve", ""] {
+            let refused = client.harness_request(not, json!({})).await.unwrap_err();
+            assert!(
+                refused
+                    .to_string()
+                    .contains("not a method mecha's own code sends"),
+                "{not}: {refused}"
+            );
+        }
+        // The same program in a project's file is no server of mecha's.
+        let theirs =
+            crate::config::Config::load_layers(None, Some(&root.join("config.toml"))).unwrap();
+        let client = McpClient::connect(&theirs.mcp[0], &unconfined(), &root)
+            .await
+            .unwrap();
+        assert!(client
+            .harness_request("mecha/vault/vendors", json!({}))
+            .await
+            .is_err());
+        // Only the one that was allowed reached the server.
+        let asked = std::fs::read_to_string(root.join("bin/asked.jsonl")).unwrap();
+        assert_eq!(asked.lines().collect::<Vec<_>>(), ["mecha/vault/vendors"]);
         let _ = std::fs::remove_dir_all(&root);
     }
 

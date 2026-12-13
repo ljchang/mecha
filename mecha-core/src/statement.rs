@@ -348,6 +348,219 @@ fn dates(cell: &str) -> Vec<Month> {
     found
 }
 
+/// What the vault's relay answers about who a statement is matched
+/// against (`mecha/vault/vendors`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Vendors {
+    /// Each vendor whose definition is the one its entry is approved
+    /// for now.
+    pub vendors: Vec<Vendor>,
+    /// Vendors with a definition and no approval for it as it is.
+    #[serde(default)]
+    pub not_approved: Vec<String>,
+    /// How much of the vault's own files could not be read. Not zero
+    /// means the list above may be short.
+    #[serde(default)]
+    pub unreadable: usize,
+}
+
+/// One mail the owner marked as a month's statement, and what it showed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mark {
+    pub account: String,
+    pub thread: String,
+    pub message: String,
+    /// Of the body as the mailbox gave it when it was read.
+    pub sha256: String,
+    /// When it was marked, as RFC 3339.
+    pub marked_at: String,
+    /// The vendors it showed a charge from: its part of the need list.
+    pub vendors: Vec<String>,
+}
+
+/// A month's marks. A statement can come as several mails, a week
+/// each, so a month has as many marks as the owner made for it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Marked {
+    #[serde(default)]
+    pub marks: Vec<Mark>,
+}
+
+impl Marked {
+    /// The month's need list: every vendor any of its marks showed,
+    /// each once, in order.
+    pub fn need(&self) -> Vec<String> {
+        let all: std::collections::BTreeSet<&str> = self
+            .marks
+            .iter()
+            .flat_map(|mark| mark.vendors.iter().map(String::as_str))
+            .collect();
+        all.into_iter().map(str::to_string).collect()
+    }
+}
+
+/// The marks on disk: a file a month under the mecha home, the owner's
+/// alone. It holds which mails were marked and the vendors each showed,
+/// and nothing else of a statement.
+pub struct Marks {
+    dir: std::path::PathBuf,
+}
+
+/// One change to a month's marks at a time in this process: a change
+/// reads the file and writes it whole, and two at once would lose one.
+static CHANGING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+impl Marks {
+    pub fn under(mecha_home: &std::path::Path) -> Marks {
+        Marks {
+            dir: mecha_home.join("statements"),
+        }
+    }
+
+    fn file(&self, month: Month) -> std::path::PathBuf {
+        self.dir.join(format!("{month}.json"))
+    }
+
+    /// A month's marks. A month nothing was marked for is no marks; a
+    /// file that is there and cannot be read is an error, never an
+    /// empty month.
+    pub fn read(&self, month: Month) -> Result<Marked, String> {
+        let path = self.file(month);
+        match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map_err(|e| format!("{} could not be read: {e}", path.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Marked::default()),
+            Err(e) => Err(format!("{} could not be read: {e}", path.display())),
+        }
+    }
+
+    /// Adds a mark and answers the month as it now stands. The same
+    /// message marked again takes the place of its earlier mark, so a
+    /// mail read a second time is not counted twice.
+    pub fn add(&self, month: Month, mark: Mark) -> Result<Marked, String> {
+        let _held = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
+        let mut marked = self.read(month)?;
+        marked.marks.retain(|kept| {
+            (&kept.account, &kept.thread, &kept.message)
+                != (&mark.account, &mark.thread, &mark.message)
+        });
+        marked.marks.push(mark);
+        self.write(month, &marked)?;
+        Ok(marked)
+    }
+
+    /// Takes a message's mark off a month and answers the month as it
+    /// now stands, and whether there was such a mark.
+    pub fn remove(
+        &self,
+        month: Month,
+        account: &str,
+        thread: &str,
+        message: &str,
+    ) -> Result<(Marked, bool), String> {
+        let _held = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
+        let mut marked = self.read(month)?;
+        let before = marked.marks.len();
+        marked.marks.retain(|kept| {
+            (
+                kept.account.as_str(),
+                kept.thread.as_str(),
+                kept.message.as_str(),
+            ) != (account, thread, message)
+        });
+        let was = marked.marks.len() != before;
+        if was {
+            self.write(month, &marked)?;
+        }
+        Ok((marked, was))
+    }
+
+    fn write(&self, month: Month, marked: &Marked) -> Result<(), String> {
+        use std::io::Write as _;
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+        let failed = |what: &str, e: std::io::Error| {
+            format!(
+                "the month's marks could not be {what} in {}: {e}",
+                self.dir.display()
+            )
+        };
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&self.dir)
+            .map_err(|e| failed("kept", e))?;
+        let path = self.file(month);
+        let beside = self.dir.join(format!(".{month}.json.new"));
+        let text = serde_json::to_vec_pretty(marked).map_err(|e| e.to_string())?;
+        let written = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&beside)
+            .and_then(|mut file| {
+                file.write_all(&text)?;
+                file.sync_all()
+            })
+            .and_then(|()| std::fs::rename(&beside, &path));
+        written.map_err(|e| failed("written", e))
+    }
+}
+
+/// The operator's entry that runs the vault's relay, if the config has
+/// one that is not disabled.
+fn relay_entry(config: &crate::config::Config) -> Option<&crate::config::McpServerConfig> {
+    use crate::tool::effect::FirstParty;
+    config
+        .mcp
+        .iter()
+        .find(|m| !m.disabled && FirstParty::of(m) == Some(FirstParty::Vault))
+}
+
+/// One of the vault's harness-only methods: the relay is started for
+/// the one question and closed after it. What a relay answers to a
+/// failure is the vault's closed words (`mecha-vault`'s `failed`), which
+/// are kept; anything else is said as not reaching it.
+async fn ask_vault(
+    config: &crate::config::Config,
+    method: &str,
+    params: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let entry = relay_entry(config).ok_or_else(|| {
+        "no [[mcp]] entry runs the vault's relay; `mecha features enable invoices` writes it"
+            .to_string()
+    })?;
+    let sandbox = crate::sandbox::Sandbox::new(config.sandbox.clone());
+    // The relay reads and writes no file, so where it is started is
+    // nowhere in particular.
+    let client = crate::mcp::McpClient::connect(entry, &sandbox, &std::env::temp_dir())
+        .await
+        .map_err(|e| format!("the vault's relay did not start: {e}"))?;
+    let answer = client.harness_request(method, params).await;
+    let _ = client.close().await;
+    answer.map_err(|e| format!("the vault did not answer: {e}"))
+}
+
+/// The approved vendors and the text a statement shows for each.
+pub async fn vendors(config: &crate::config::Config) -> Result<Vendors, String> {
+    let answer = ask_vault(config, "mecha/vault/vendors", serde_json::json!({})).await?;
+    serde_json::from_value(answer)
+        .map_err(|e| format!("the vault's list of vendors could not be read: {e}"))
+}
+
+/// Hands the vault a month's need list, which takes the place of the
+/// one it had.
+pub async fn set_need(
+    config: &crate::config::Config,
+    month: Month,
+    vendors: &[String],
+) -> Result<(), String> {
+    let params = serde_json::json!({"period": month.to_string(), "vendors": vendors});
+    ask_vault(config, "mecha/vault/need", params)
+        .await
+        .map(|_| ())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -357,6 +570,13 @@ mod tests {
             vendor: id.into(),
             name: format!("{id} (named)"),
             descriptors: descriptors.iter().map(|d| d.to_string()).collect(),
+        }
+    }
+
+    fn vendor_named(id: &str, name: &str, descriptors: &[&str]) -> Vendor {
+        Vendor {
+            name: name.into(),
+            ..vendor(id, descriptors)
         }
     }
 
@@ -576,5 +796,196 @@ mod tests {
         ] {
             assert_eq!(dates(not), [], "{not}");
         }
+    }
+
+    /// A directory of this test's own, removed when the test ends.
+    struct Scratch(std::path::PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Scratch {
+            let dir = std::env::temp_dir()
+                .join(format!("mecha-statement-{name}-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).unwrap();
+            Scratch(dir.canonicalize().unwrap())
+        }
+
+        fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn mark(message: &str, vendors: &[&str]) -> Mark {
+        Mark {
+            account: "work".into(),
+            thread: "t1".into(),
+            message: message.into(),
+            sha256: "0".repeat(64),
+            marked_at: "2026-12-13T12:00:00Z".into(),
+            vendors: vendors.iter().map(|v| v.to_string()).collect(),
+        }
+    }
+
+    /// A statement comes as several mails, so a month's need list is
+    /// every vendor any of its marks showed. A mail marked again takes
+    /// the place of its earlier mark.
+    #[test]
+    fn a_months_marks_add_up_and_a_mail_marked_again_is_one_mark() {
+        let tmp = Scratch::new("marks");
+        let marks = Marks::under(tmp.path());
+        assert_eq!(marks.read(december()).unwrap(), Marked::default());
+        marks
+            .add(december(), mark("<m1@x>", &["other-co", "acme-cloud"]))
+            .unwrap();
+        let two = marks
+            .add(december(), mark("<m2@x>", &["quiet-co", "acme-cloud"]))
+            .unwrap();
+        assert_eq!(two.marks.len(), 2);
+        assert_eq!(two.need(), ["acme-cloud", "other-co", "quiet-co"]);
+        // Read again under a list that lost a vendor: the first mail's
+        // part is what it shows now.
+        let again = marks
+            .add(december(), mark("<m1@x>", &["acme-cloud"]))
+            .unwrap();
+        assert_eq!(again.marks.len(), 2);
+        assert_eq!(again.need(), ["acme-cloud", "quiet-co"]);
+        assert_eq!(marks.read(december()).unwrap(), again);
+        // Another month is its own.
+        assert!(marks
+            .read(Month::parse("2026-11").unwrap())
+            .unwrap()
+            .marks
+            .is_empty());
+
+        // The owner's alone.
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&tmp.path().join("statements")), 0o700);
+        assert_eq!(mode(&tmp.path().join("statements/2026-12.json")), 0o600);
+
+        // A file that is there and cannot be read is not an empty
+        // month, and a mark is not added on top of it.
+        std::fs::write(tmp.path().join("statements/2026-12.json"), b"{").unwrap();
+        assert!(marks
+            .read(december())
+            .unwrap_err()
+            .contains("could not be read"));
+        assert!(marks.add(december(), mark("<m3@x>", &["x"])).is_err());
+    }
+
+    /// A made-up relay: the two harness-only methods, and a record
+    /// beside itself of every method it was sent.
+    const RELAY: &str = r#"#!/usr/bin/env python3
+import json, os, sys
+asked = os.path.join(os.path.dirname(os.path.abspath(__file__)), "asked.jsonl")
+for line in sys.stdin:
+    msg = json.loads(line)
+    if "id" not in msg:
+        continue
+    method = msg.get("method")
+    reply = {"jsonrpc": "2.0", "id": msg["id"]}
+    if method == "initialize":
+        reply["result"] = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
+                           "serverInfo": {"name": "mecha-vault-relay", "version": "0"}}
+    else:
+        with open(asked, "a") as f:
+            f.write(json.dumps({"method": method, "params": msg.get("params")}) + "\n")
+        if method == "mecha/vault/vendors":
+            reply["result"] = {"vendors": [{"vendor": "acme-cloud", "name": "Acme Cloud",
+                "descriptors": ["ACME*CLOUD"], "charged": "next_month"}],
+                "not_approved": ["other-co"], "unreadable": 1}
+        elif method == "mecha/vault/need":
+            if msg["params"]["period"] == "2026-10":
+                reply["error"] = {"code": -32000, "message": "refused (invalid)"}
+            else:
+                reply["result"] = {"period": msg["params"]["period"], "vendors": msg["params"]["vendors"]}
+        else:
+            reply["result"] = {}
+    sys.stdout.write(json.dumps(reply) + "\n")
+    sys.stdout.flush()
+"#;
+
+    /// A config whose one entry runs the made-up relay under `program`.
+    fn config_with(dir: &std::path::Path, program: &str) -> crate::config::Config {
+        use std::os::unix::fs::PermissionsExt;
+        let script = dir.join(program);
+        std::fs::write(&script, RELAY).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut config = crate::config::Config::default();
+        config.mcp.push(crate::config::McpServerConfig {
+            name: "vault".into(),
+            command: script.display().to_string(),
+            from_operator: true,
+            ..Default::default()
+        });
+        config
+    }
+
+    fn asked(dir: &std::path::Path) -> Vec<serde_json::Value> {
+        std::fs::read_to_string(dir.join("asked.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    /// The vendors come from the vault and the need list goes to it,
+    /// through the relay the operator's entry runs and by the two
+    /// methods mecha's table names.
+    #[tokio::test]
+    async fn the_vendors_are_asked_of_the_vault_and_the_need_list_is_handed_to_it() {
+        let tmp = Scratch::new("relay");
+        let config = config_with(tmp.path(), crate::tool::effect::VAULT_RELAY);
+        let listed = vendors(&config).await.unwrap();
+        assert_eq!(
+            listed.vendors,
+            [vendor_named("acme-cloud", "Acme Cloud", &["ACME*CLOUD"])]
+        );
+        assert_eq!(listed.not_approved, ["other-co"]);
+        assert_eq!(listed.unreadable, 1);
+
+        set_need(&config, december(), &["acme-cloud".to_string()])
+            .await
+            .unwrap();
+        assert_eq!(
+            asked(tmp.path())[1],
+            serde_json::json!({"method": "mecha/vault/need",
+                "params": {"period": "2026-12", "vendors": ["acme-cloud"]}})
+        );
+        // What the vault refuses is an error here, never a list taken
+        // as set.
+        let refused = set_need(&config, Month::parse("2026-10").unwrap(), &[])
+            .await
+            .unwrap_err();
+        assert!(refused.contains("the vault did not answer"), "{refused}");
+    }
+
+    /// With no entry running the relay, or one that is disabled, or a
+    /// program of another name, nothing is started and the owner is
+    /// told what writes the entry.
+    #[tokio::test]
+    async fn with_no_relay_entry_nothing_is_asked() {
+        let tmp = Scratch::new("norelay");
+        let none = crate::config::Config::default();
+        let why = vendors(&none).await.unwrap_err();
+        assert!(why.contains("mecha features enable invoices"), "{why}");
+
+        let mut off = config_with(tmp.path(), crate::tool::effect::VAULT_RELAY);
+        off.mcp[0].disabled = true;
+        assert!(vendors(&off).await.is_err());
+
+        let other = config_with(tmp.path(), "some-relay");
+        assert!(vendors(&other).await.is_err());
+
+        // An entry a project's file brought is not the operator's.
+        let mut theirs = config_with(tmp.path(), crate::tool::effect::VAULT_RELAY);
+        theirs.mcp[0].from_operator = false;
+        assert!(vendors(&theirs).await.is_err());
+        assert!(asked(tmp.path()).is_empty());
     }
 }

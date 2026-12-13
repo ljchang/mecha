@@ -286,6 +286,20 @@ pub fn told_what_was_saved(server: FirstParty, tool: &str) -> Option<&'static st
     }
 }
 
+/// The methods mecha's own code may send a first-party server beside
+/// its tools (`McpClient::harness_request`): the table's own list, so
+/// the entry point reaches no other server and no other method. The
+/// vault's two set a month's need list and read the approved vendors a
+/// statement is matched against (`mecha-vault/src/relay.rs`, `NEED` and
+/// `VENDORS`). No model's registry holds either: a model reaches a
+/// server through the tools it lists.
+pub fn harness_methods(server: FirstParty) -> &'static [&'static str] {
+    match server {
+        FirstParty::Vault => &["mecha/vault/need", "mecha/vault/vendors"],
+        FirstParty::Mail | FirstParty::Docs | FirstParty::Graph => &[],
+    }
+}
+
 /// Whether a first-party tool sends workspace files with its call: the
 /// table's own word, like `Workspace` above, so no third-party server can
 /// have the harness read a file for it ([`crate::carried`]).
