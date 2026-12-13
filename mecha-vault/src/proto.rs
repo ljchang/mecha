@@ -146,6 +146,9 @@ pub enum RefusalKind {
     NotSent,
     /// The vendor answered, and not with what its definition describes.
     Vendor,
+    /// The whole fetch ran out of time. Requests were sent and uses of
+    /// the token were counted before it did; nothing is handed over.
+    TookTooLong,
     /// The request could not be read.
     Protocol,
     /// A kind a later build added.
@@ -185,9 +188,9 @@ impl From<NotFetched> for Response {
             NotFetched::NoDefinition(_) => RefusalKind::NoDefinition,
             // The entry's own refusal keeps its own word.
             NotFetched::NotSent(NotSent::Entry(refusal)) => return refusal.clone().into(),
-            NotFetched::NotSent(NotSent::Request(_)) | NotFetched::TookTooLong => {
-                RefusalKind::NotSent
-            }
+            NotFetched::NotSent(NotSent::Request(_)) => RefusalKind::NotSent,
+            // Not `NotSent`: it ran out of time after requests went out.
+            NotFetched::TookTooLong => RefusalKind::TookTooLong,
             NotFetched::ListStatus(_)
             | NotFetched::ListUnreadable(_)
             | NotFetched::ListNotReadWhole { .. }
@@ -220,12 +223,14 @@ mod tests {
             RefusalKind::SealBroken,
             RefusalKind::Unreadable,
             RefusalKind::Store,
+            RefusalKind::Full,
             RefusalKind::NotAllowed,
             RefusalKind::NotWhatWasShown,
             RefusalKind::Definition,
             RefusalKind::NoDefinition,
             RefusalKind::NotSent,
             RefusalKind::Vendor,
+            RefusalKind::TookTooLong,
             RefusalKind::Protocol,
         ] {
             let text = serde_json::to_string(&Response::refused(kind, "x")).unwrap();

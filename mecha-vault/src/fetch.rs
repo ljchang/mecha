@@ -1157,6 +1157,66 @@ mod tests {
         );
     }
 
+    /// The client sets nothing aside on a service's say-so: an answer
+    /// that names more files than a fetch hands over, or a larger one,
+    /// is refused before a byte of a file is read, and the connection
+    /// it left part way is closed.
+    #[test]
+    fn the_client_bounds_what_a_fetch_may_name_before_it_reads_a_file() {
+        use std::io::{Read, Write};
+        let row = |len: usize| crate::proto::Fetched {
+            id: "inv-1".into(),
+            period: november(),
+            amount_cents: None,
+            len,
+        };
+        let within = vec![row(4); MAX_INVOICES];
+        let too_many = vec![row(4); MAX_INVOICES + 1];
+        let too_large = vec![row(MAX_FILE + 1)];
+        for (named, taken) in [(within, true), (too_many, false), (too_large, false)] {
+            let tmp = tempfile::tempdir().unwrap();
+            let socket = tmp.path().join("s.sock");
+            let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+            let answer = Response::Fetched {
+                invoices: named.clone(),
+            };
+            // A service that says whatever it likes. It sends only the
+            // files an honest answer would carry.
+            let service = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut len = [0u8; 4];
+                stream.read_exact(&mut len).unwrap();
+                let mut request = vec![0u8; u32::from_be_bytes(len) as usize];
+                stream.read_exact(&mut request).unwrap();
+                let text = serde_json::to_vec(&answer).unwrap();
+                stream
+                    .write_all(&(text.len() as u32).to_be_bytes())
+                    .unwrap();
+                stream.write_all(&text).unwrap();
+                if taken {
+                    for file in &named {
+                        stream.write_all(&vec![b'%'; file.len]).unwrap();
+                    }
+                }
+                // Held open until the client is done with it.
+                let _ = stream.read(&mut [0u8; 1]);
+            });
+            let mut client = crate::client::Client::connect(&socket).unwrap();
+            let fetched = client.fetch("acme-cloud", november());
+            if taken {
+                assert_eq!(fetched.unwrap().len(), MAX_INVOICES);
+            } else {
+                let refused = fetched.unwrap_err();
+                assert_eq!(refused.kind, crate::proto::RefusalKind::Protocol);
+                assert!(refused.message.contains("more than a fetch hands over"));
+                // And nothing more is read from it as a frame.
+                assert!(client.list().is_err());
+            }
+            drop(client);
+            service.join().unwrap();
+        }
+    }
+
     #[test]
     fn every_reason_nothing_was_fetched_has_a_word_and_no_words_of_the_vendors() {
         use crate::attach::Refused;
@@ -1181,7 +1241,7 @@ mod tests {
                 })),
                 K::NotSent,
             ),
-            (NotFetched::TookTooLong, K::NotSent),
+            (NotFetched::TookTooLong, K::TookTooLong),
             (NotFetched::ListStatus(503), K::Vendor),
             (NotFetched::ListUnreadable("it is not JSON"), K::Vendor),
             (NotFetched::ListNotReadWhole { pages: 3 }, K::Vendor),

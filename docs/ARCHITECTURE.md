@@ -4409,7 +4409,7 @@ it reads a byte. Who may ask is the kernel's word on the caller, the
 owner or root, as for a listing: what comes back is the owner's own
 invoice, and what it costs is a use of a token the owner approved for
 exactly these requests. A refusal crosses as a closed word beside words
-for a person (`NoDefinition`, `NotSent`, `Vendor`, or the entry's own),
+for a person (`NoDefinition`, `NotSent`, `Vendor`, `TookTooLong`, or the entry's own),
 with nothing of the vendor's in either. `mecha-vault fetch <vendor>
 <YYYY-MM> --out DIR` is the first caller: it writes each file under a
 name made of checked parts, as the owner's alone, and never over a file
