@@ -4548,7 +4548,10 @@ server is ever sent one, and no tool reaches either.
 **The page is a panel under a message in the mail reader**
 (`MailStatement.svelte`, `statement.js`), drawn only while `invoices` is
 shown. Closed it is one button; open, the owner picks a month and reads,
-and only a read's answer brings the button that marks. The mark sends
+and only a read's answer brings the button that marks. A read is set
+beside the month's *other* marked mails (the server answers the record
+without this message's own mark), so a mail read again after it was
+marked is not said to add nothing to a list it alone made. The mark sends
 back what the read answered (the message id, the hash and the list as
 drawn), so it names the message the server read, never the one the page
 asked for: the page's id for a message is parsed out of prose, and the

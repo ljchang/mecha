@@ -172,8 +172,17 @@ async fn see(program: &std::path::Path, config: &Config, asked: &Asked) -> Resul
 /// marks showed, and this one in place of any earlier mark of the same
 /// message.
 fn need_with(marked: &Marked, seen: &Seen) -> Vec<String> {
-    let mut with = marked.clone();
-    with.marks.retain(|kept| {
+    let (mut with, _) = others(marked, seen);
+    with.marks.push(mark_of(seen, String::new()));
+    with.need()
+}
+
+/// The month's marks without this message's own, and whether it had
+/// one. What a read is set beside is the *other* mails: a mail counted
+/// against itself would be said to add nothing to a list it alone made.
+fn others(marked: &Marked, seen: &Seen) -> (Marked, bool) {
+    let mut rest = marked.clone();
+    rest.marks.retain(|kept| {
         (&kept.account, &kept.thread, &kept.message)
             != (
                 &seen.tables.account,
@@ -181,8 +190,8 @@ fn need_with(marked: &Marked, seen: &Seen) -> Vec<String> {
                 &seen.tables.message,
             )
     });
-    with.marks.push(mark_of(seen, String::new()));
-    with.need()
+    let had = rest.marks.len() != marked.marks.len();
+    (rest, had)
 }
 
 fn mark_of(seen: &Seen, marked_at: String) -> Mark {
@@ -199,6 +208,7 @@ fn mark_of(seen: &Seen, marked_at: String) -> Mark {
 /// What the page shows before a mark: the reading, what could not be
 /// matched and why, and the month's list as it would stand.
 fn shown(seen: &Seen, marked: &Marked) -> serde_json::Value {
+    let (rest, already) = others(marked, seen);
     json!({
         "month": seen.month.to_string(),
         "account": seen.tables.account,
@@ -214,7 +224,9 @@ fn shown(seen: &Seen, marked: &Marked) -> serde_json::Value {
         "other_months": seen.reading.other_months,
         "not_approved": seen.vendors.not_approved,
         "unreadable": seen.vendors.unreadable,
-        "marked": {"marks": marked.marks.len(), "need": marked.need()},
+        // The month's other marked mails, and whether this one is marked.
+        "marked": {"marks": rest.marks.len(), "need": rest.need()},
+        "already_marked": already,
         "need_after": need_with(marked, seen),
     })
 }
@@ -573,6 +585,7 @@ for line in sys.stdin:
         assert_eq!(shown["not_approved"], json!(["quiet-co"]));
         assert_eq!(shown["need_after"], json!(["acme-cloud"]));
         assert_eq!(shown["marked"], json!({"marks": 0, "need": []}));
+        assert_eq!(shown["already_marked"], false);
         assert_eq!(shown["message"], "<m1@x>");
         // Nothing of a row is in what the page is handed.
         assert!(!shown.to_string().contains("NOBODY APPROVED"), "{shown}");
@@ -639,6 +652,15 @@ for line in sys.stdin:
                 "t-other"
             ]
         );
+
+        // Read again once marked, a mail is not counted against itself:
+        // what it is set beside is the month's other mails.
+        let again = read_at(&w.mail, &w.config, &w.marks, &asked("t-1", "2026-12", None))
+            .await
+            .unwrap();
+        assert_eq!(again["marked"], json!({"marks": 1, "need": ["other-co"]}));
+        assert_eq!(again["already_marked"], true);
+        assert_eq!(again["need_after"], json!(["acme-cloud", "other-co"]));
     }
 
     /// A mark is the owner's yes to what was shown. A message whose

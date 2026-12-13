@@ -132,11 +132,11 @@ export const takenBackLine = (done) =>
 /** The list as it would stand after a mark, as one line. */
 export const wouldBeLine = (month, d) =>
   `The vault's list for ${monthName(month)} would be: ${listed(d.need)}` +
-  (d.marksBefore ? ` (with the ${d.marksBefore === 1 ? 'mail' : `${d.marksBefore} mails`} already marked).` : '.');
+  (d.marksBefore ? ` (with the ${d.marksBefore === 1 ? 'other mail' : `${d.marksBefore} other mails`} marked for the month).` : '.');
 
 /**
  * What this mail adds to a list other marked mails already made, or `''`
- * when it is the month's first: then the whole list is its own.
+ * when no other mail is marked: then the whole list is its own.
  */
 export const addsLine = (d) => {
   if (!d?.marksBefore) return '';
@@ -151,7 +151,9 @@ const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
  * - `vendors`: each approved vendor the mail shows a charge from.
  * - `notes`: what was left out and why, and what may make the list short.
  * - `need`: the month's list as it would stand after a mark; `adds` is
- *   what this mail adds to it.
+ *   what this mail adds to the list the month's *other* marked mails
+ *   make. The server answers `marked` without this mail's own mark, so a
+ *   mail read again after it was marked is not counted against itself.
  * - `nothing`: the mail shows no charge from any approved vendor.
  */
 export function describe(shown) {

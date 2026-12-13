@@ -31,8 +31,10 @@
   let asks = 0;
 
   $effect(() => {
-    [account, thread, id];
+    // Read here, outside `untrack`, so a change to any of the three runs this.
+    const watched = [account, thread, id];
     untrack(() => {
+      if (!watched.length) return;
       asks++;
       open = false;
       month = '';
@@ -66,6 +68,9 @@
     // taken below, so its `finally` will not clear `busy`: it is cleared
     // here, or opening again mid-read leaves every button disabled.
     busy = '';
+    // A read drawn before the panel was closed is still drawn. That is
+    // safe to mark from: the server reads again and refuses a list that
+    // is no longer this one.
     if (!month) month = monthOf(date);
     loadMarks(++asks);
   }
@@ -159,7 +164,11 @@
       >
         <label>
           Month
-          <input type="month" placeholder="YYYY-MM" bind:value={month} onchange={pickMonth} />
+          <!-- Held while a request is out, as the buttons are: changing the
+               month then would drop the answer on its way back. `oninput`,
+               since where the browser draws this as a text field `change`
+               waits for the field to lose focus. -->
+          <input type="month" placeholder="YYYY-MM" bind:value={month} oninput={pickMonth} disabled={!!busy} />
         </label>
         <button class="go" type="submit" disabled={!isMonth(month) || !!busy}>{busy === 'read' ? 'Reading…' : 'Read it'}</button>
       </form>
