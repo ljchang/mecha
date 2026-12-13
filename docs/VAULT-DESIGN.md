@@ -158,7 +158,8 @@ store an injection asks to read, and "the owner may read it" is a verb that
 a same-user process can call too.
 
 **What an entry is.** A handle (`<vendor>/<kind>`), a kind (`password`,
-`totp_seed`, `api_token`), a username where the kind has one, **the origins
+`totp_seed`, `api_token`, or `signing_key` for an API whose requests are
+signed), a username where the kind has one, **the origins
 it may be used at**, and counters (added, last used, uses). The value is
 encrypted at rest. Origins are fixed when the entry is made; rebinding an
 existing value to a new origin is not an edit, it is remove-and-add with
@@ -181,8 +182,9 @@ Both report success or a typed refusal, and nothing else.
 
 **Two things the signed-request class adds to attach**, found when a
 second API vendor was read (§2). Some APIs take no header key: the request
-is signed with a secret, so the vault signs, which is a fourth kind of
-entry (`signing_key`) and still a use that returns nothing. And the answer
+is signed with a secret, so the vault signs, with the fourth kind of
+entry (`signing_key`). That is attach by another code path: the signature
+goes on the request the entry lists and nothing comes back. And the answer
 can be a link to the file on a different host, good for minutes, which the
 next rule covers.
 
