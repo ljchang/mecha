@@ -3,6 +3,7 @@
 
 use crate::definition::Definitions;
 use crate::entry::{Digest, Entry, Handle, NewEntry};
+use crate::fetch::{Invoice, Period, BUDGET, MAX_FILE, MAX_INVOICES};
 use crate::proto::{RefusalKind, Request, Response, MAX_ANSWER};
 use crate::seal::Secret;
 use crate::store::{Listed, Listing};
@@ -153,6 +154,40 @@ impl Client {
             Response::Opens => Ok(()),
             other => Err(unexpected(other)),
         }
+    }
+
+    /// A vendor's invoices for one month. The service bounds the whole
+    /// fetch, and this waits that long and a little more.
+    pub fn fetch(&mut self, vendor: &str, period: Period) -> Result<Vec<Invoice>, Refused> {
+        self.stream
+            .set_read_timeout(Some(BUDGET + Duration::from_secs(30)))
+            .map_err(transport)?;
+        let request = Request::Fetch {
+            vendor: vendor.to_string(),
+            period,
+        };
+        let rows = match self.ask(&request, None)? {
+            Response::Fetched { invoices } => invoices,
+            other => return Err(unexpected(other)),
+        };
+        // What is set aside is bounded before a byte is read.
+        if rows.len() > MAX_INVOICES || rows.iter().any(|row| row.len > MAX_FILE) {
+            return Err(transport(io::Error::other(
+                "the answer names more than a fetch hands over",
+            )));
+        }
+        let mut invoices = Vec::with_capacity(rows.len());
+        for row in rows {
+            let mut file = vec![0u8; row.len];
+            self.stream.read_exact(&mut file).map_err(transport)?;
+            invoices.push(Invoice {
+                id: row.id,
+                period: row.period,
+                amount_cents: row.amount_cents,
+                file,
+            });
+        }
+        Ok(invoices)
     }
 
     pub fn definitions(&mut self) -> Result<Definitions, Refused> {

@@ -31,6 +31,14 @@ use std::fmt;
 /// lists more is not one this reads right, and the owner is told.
 pub const MAX_INVOICES: usize = 4;
 
+/// The largest invoice file. Under what mecha saves from one tool result
+/// (25 MB), and with [`MAX_INVOICES`] it bounds what one answer carries.
+pub const MAX_FILE: usize = 8 << 20;
+
+/// How long one whole fetch may take, every page and every file. A
+/// caller waits this long and no longer.
+pub const BUDGET: std::time::Duration = std::time::Duration::from_secs(240);
+
 /// A calendar month.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Period {
@@ -137,7 +145,7 @@ impl Default for FetchLimits {
                 hop,
             },
             file: Limits {
-                max_bytes: 8 << 20,
+                max_bytes: MAX_FILE,
                 hop,
             },
         }
@@ -168,6 +176,8 @@ pub enum NotFetched {
     FileStatus { id: String, status: u16 },
     /// What came back for an invoice is not a PDF.
     NotAPdf { id: String },
+    /// The whole fetch did not finish inside [`BUDGET`].
+    TookTooLong,
 }
 
 impl fmt::Display for NotFetched {
@@ -206,6 +216,11 @@ impl fmt::Display for NotFetched {
             NotFetched::NotAPdf { id } => {
                 write!(f, "what the vendor sent for invoice {id} is not a PDF")
             }
+            NotFetched::TookTooLong => write!(
+                f,
+                "the fetch did not finish in {} seconds and was stopped",
+                BUDGET.as_secs()
+            ),
         }
     }
 }
@@ -1030,5 +1045,185 @@ mod tests {
         ] {
             assert_eq!(cents(&unread), None, "{unread}");
         }
+    }
+
+    /// A service answering on a real socket in `tmp`, reaching the
+    /// made-up vendor. Returns the socket and what stops it when dropped.
+    async fn served(s: Service, tmp: &Path) -> (PathBuf, tokio::sync::oneshot::Sender<()>) {
+        let socket = tmp.join("s.sock");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        tokio::spawn(crate::service::serve(listener, Arc::new(s), async {
+            let _ = stopped.await;
+        }));
+        (socket, stop)
+    }
+
+    /// The owner of a service a test's own client can call: this user,
+    /// whom the kernel names as the peer. Root is nobody's owner, and
+    /// is answered anyway.
+    fn mine(tmp: &Path) -> u32 {
+        match std::fs::metadata(tmp).unwrap().uid() {
+            0 => OWNER,
+            me => me,
+        }
+    }
+
+    /// Over the socket the files travel after the frame, never inside
+    /// the JSON, and a refusal is a word the caller can act on beside
+    /// words for a person, with nothing of the vendor's in either.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_socket_hands_over_the_files_or_a_refusal_with_a_word() {
+        let v = vendor(two_in_november).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("vendors");
+        place(&dir, &text(v.port, |_| {}));
+        let me = std::fs::metadata(&dir).unwrap().uid();
+        let store = Store::open(
+            &tmp.path().join("vault"),
+            Key::from_bytes(&[1; 32]).unwrap(),
+        )
+        .unwrap();
+        let s = Service::new(store, mine(tmp.path()))
+            .unwrap()
+            .vendors(dir.clone(), me)
+            .reaching(net(), limits());
+        let definition = Definition::parse(&text(v.port, |_| {})).unwrap();
+        let request = Request::Add {
+            entry: definition.entry(None).unwrap(),
+            secret_len: CANARY.len(),
+        };
+        let secret = Secret::new(CANARY.as_bytes().to_vec()).unwrap();
+        let Response::Added { entry } = s.answer(mine(tmp.path()), request, Some(secret)) else {
+            panic!("not added");
+        };
+        approve(&s, &entry, &definition);
+        let (socket, _stop) = served(s, tmp.path()).await;
+
+        let ask = |vendor: &'static str, month: &'static str| {
+            let socket = socket.clone();
+            tokio::task::spawn_blocking(move || {
+                crate::client::Client::connect(&socket)
+                    .unwrap()
+                    .fetch(vendor, Period::parse(month).unwrap())
+            })
+        };
+        let fetched = ask("acme-cloud", "2026-11").await.unwrap().unwrap();
+        assert_eq!(fetched.len(), 2);
+        assert_eq!(fetched[0].id, "inv-11a");
+        assert_eq!(fetched[0].amount_cents, Some(4107));
+        assert_eq!(fetched[0].file, b"%PDF-1.7 the first");
+        assert_eq!(fetched[1].file, b"%PDF-1.7 the second");
+        assert!(!format!("{fetched:?}").contains(CANARY));
+
+        // A month with none is an answer with none, and the connection
+        // is good for another request after a fetch.
+        let none = ask("acme-cloud", "2026-09").await.unwrap();
+        assert_eq!(none, Ok(vec![]));
+
+        let refused = ask("other-co", "2026-11").await.unwrap().unwrap_err();
+        assert_eq!(refused.kind, crate::proto::RefusalKind::NoDefinition);
+
+        // The definition replaced after the approval: the entry's own
+        // refusal keeps its own word across the socket.
+        place(
+            &dir,
+            &text(v.port, |d| d["list"]["path"] = "/v2/refuses".into()),
+        );
+        let changed = ask("acme-cloud", "2026-11").await.unwrap().unwrap_err();
+        assert_eq!(
+            changed.kind,
+            crate::proto::RefusalKind::ChangedSinceApproval
+        );
+    }
+
+    #[test]
+    fn every_reason_nothing_was_fetched_has_a_word_and_no_words_of_the_vendors() {
+        use crate::attach::Refused;
+        use crate::proto::RefusalKind as K;
+        let id = || "inv-1".to_string();
+        let cases = [
+            (
+                NotFetched::NoDefinition("acme-cloud".into()),
+                K::NoDefinition,
+            ),
+            (
+                NotFetched::NotSent(NotSent::Entry(Refusal::NotApproved(handle()))),
+                K::NotApproved,
+            ),
+            (
+                NotFetched::NotSent(NotSent::Entry(Refusal::ChangedSinceApproval(handle()))),
+                K::ChangedSinceApproval,
+            ),
+            (
+                NotFetched::NotSent(NotSent::Request(Refused::Unresolved {
+                    host: "api.example.com".into(),
+                })),
+                K::NotSent,
+            ),
+            (NotFetched::TookTooLong, K::NotSent),
+            (NotFetched::ListStatus(503), K::Vendor),
+            (NotFetched::ListUnreadable("it is not JSON"), K::Vendor),
+            (NotFetched::ListNotReadWhole { pages: 3 }, K::Vendor),
+            (NotFetched::TooMany { found: 5 }, K::Vendor),
+            (
+                NotFetched::FileStatus {
+                    id: id(),
+                    status: 404,
+                },
+                K::Vendor,
+            ),
+            (NotFetched::NotAPdf { id: id() }, K::Vendor),
+        ];
+        for (why, word) in cases {
+            let said = why.to_string();
+            match Response::from(why) {
+                Response::Refused { kind, message } => {
+                    assert_eq!(kind, word, "{said}");
+                    assert!(!message.is_empty());
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    /// Who may ask is the kernel's word on the caller, as for a listing.
+    #[tokio::test]
+    async fn a_fetch_is_for_the_owner_or_root_and_nobody_else() {
+        let v = vendor(two_in_november).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let (s, _, _) = approved(tmp.path(), v.port, |_| {});
+        let s = s.reaching(net(), limits());
+        let stranger = s.fetched(OWNER + 1, "acme-cloud", november()).await;
+        assert!(matches!(
+            stranger.map_err(|r| *r),
+            Err(Response::Refused {
+                kind: crate::proto::RefusalKind::NotAllowed,
+                ..
+            })
+        ));
+        assert!(v.targets().is_empty());
+        for peer in [OWNER, 0] {
+            assert_eq!(
+                s.fetched(peer, "acme-cloud", november())
+                    .await
+                    .unwrap()
+                    .len(),
+                2
+            );
+        }
+        // Not through the one-at-a-time door, which would hold the store
+        // for as long as a vendor took.
+        let request = Request::Fetch {
+            vendor: "acme-cloud".into(),
+            period: november(),
+        };
+        assert!(matches!(
+            s.answer(OWNER, request, None),
+            Response::Refused {
+                kind: crate::proto::RefusalKind::Protocol,
+                ..
+            }
+        ));
     }
 }

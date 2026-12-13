@@ -11,6 +11,8 @@
 
 use crate::definition::Definitions;
 use crate::entry::{Digest, Entry, Handle, NewEntry};
+use crate::fetch::{NotFetched, Period};
+use crate::service::NotSent;
 use crate::store::{Listed, Listing, Refusal};
 use serde::{Deserialize, Serialize};
 
@@ -61,19 +63,57 @@ pub enum Request {
     /// The vendors' definitions the service reads, and the files beside
     /// them that are not one.
     Definitions,
+    /// A vendor's invoices for one month, fetched by its definition. The
+    /// vendor is named as its handle names it. Nothing else is the
+    /// caller's to say: the host and the requests are the definition's.
+    Fetch {
+        vendor: String,
+        period: Period,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "result", rename_all = "snake_case")]
 pub enum Response {
-    Added { entry: Entry },
-    Approved { entry: Entry },
+    Added {
+        entry: Entry,
+    },
+    Approved {
+        entry: Entry,
+    },
     Removed,
-    Listing { listing: Listing },
-    Entry { listed: Listed },
+    Listing {
+        listing: Listing,
+    },
+    Entry {
+        listed: Listed,
+    },
     Opens,
-    Definitions { definitions: Definitions },
-    Refused { kind: RefusalKind, message: String },
+    Definitions {
+        definitions: Definitions,
+    },
+    /// Followed on the wire by each invoice's file, in this order, each
+    /// `len` bytes. A file is never inside the JSON.
+    Fetched {
+        invoices: Vec<Fetched>,
+    },
+    Refused {
+        kind: RefusalKind,
+        message: String,
+    },
+}
+
+/// One fetched invoice, without its file. Everything in it is the
+/// vendor's, checked: the id is a plain path segment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Fetched {
+    pub id: String,
+    pub period: Period,
+    /// Hundredths, or `None` for a total that was not read. Never zero
+    /// for "not read".
+    pub amount_cents: Option<i64>,
+    /// The bytes of its file that follow the frame.
+    pub len: usize,
 }
 
 /// Why, as one closed word a caller can act on. The words for a person
@@ -98,6 +138,14 @@ pub enum RefusalKind {
     /// The vendor's definition cannot be read, or the entry is not the
     /// one it describes.
     Definition,
+    /// The vendor has no definition.
+    NoDefinition,
+    /// A request was not sent, or its answer was not used: a name that
+    /// did not resolve, an address that is internal, a redirect off the
+    /// entry's list, an answer over the size allowed.
+    NotSent,
+    /// The vendor answered, and not with what its definition describes.
+    Vendor,
     /// The request could not be read.
     Protocol,
     /// A kind a later build added.
@@ -131,6 +179,26 @@ impl From<Refusal> for Response {
     }
 }
 
+impl From<NotFetched> for Response {
+    fn from(why: NotFetched) -> Response {
+        let kind = match &why {
+            NotFetched::NoDefinition(_) => RefusalKind::NoDefinition,
+            // The entry's own refusal keeps its own word.
+            NotFetched::NotSent(NotSent::Entry(refusal)) => return refusal.clone().into(),
+            NotFetched::NotSent(NotSent::Request(_)) | NotFetched::TookTooLong => {
+                RefusalKind::NotSent
+            }
+            NotFetched::ListStatus(_)
+            | NotFetched::ListUnreadable(_)
+            | NotFetched::ListNotReadWhole { .. }
+            | NotFetched::TooMany { .. }
+            | NotFetched::FileStatus { .. }
+            | NotFetched::NotAPdf { .. } => RefusalKind::Vendor,
+        };
+        Response::refused(kind, why.to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,6 +223,9 @@ mod tests {
             RefusalKind::NotAllowed,
             RefusalKind::NotWhatWasShown,
             RefusalKind::Definition,
+            RefusalKind::NoDefinition,
+            RefusalKind::NotSent,
+            RefusalKind::Vendor,
             RefusalKind::Protocol,
         ] {
             let text = serde_json::to_string(&Response::refused(kind, "x")).unwrap();
