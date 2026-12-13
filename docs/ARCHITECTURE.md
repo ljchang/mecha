@@ -4196,9 +4196,9 @@ id when it is added and the id is in the binding; an approval records the
 binding; `Store::usable` is where every use starts. Removing and adding
 gives a new id, and the old approval, put back by hand, reads as
 `ChangedSinceApproval`. An approval also names the definition it was
-given for (in step 1, the built-in vendor's host, requests and card
-descriptors), so a build that changes what an entry is used for needs the
-owner again.
+given for (in step 1, the file root placed for the vendor: its host,
+requests and card descriptors, below), so an edit to that file, which
+changes what an entry is used for, needs the owner again.
 
 **An approval is one the vault wrote, or it is not an approval.** The
 binding is a digest of fields anyone may read, so the id stops an old

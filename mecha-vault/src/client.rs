@@ -98,8 +98,6 @@ impl Client {
         }
     }
 
-    /// Approves the entry whose binding is `shown`: the one the owner was
-    /// shown, or none.
     /// Approves the entry that was shown, for the definition that was
     /// shown with it, if its vendor has one.
     pub fn approve(
