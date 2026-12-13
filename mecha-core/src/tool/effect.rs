@@ -7,8 +7,12 @@
 //! may do, and is not built yet; and boredom keys only a declared read by its
 //! target (`Boredom::reads`), every other call whole, so the one reading it
 //! fails toward *not* interrupting a run. Nothing may read it to loosen a
-//! guard: the interlock, the jail, approval and taint all decide exactly as
-//! they did before it existed.
+//! guard: the interlock, the jail and taint all decide exactly as they did
+//! before it existed. Approval reads it in one place, by the owner's ruling
+//! (2026-12-12): a background task run in a folder of its own passes a call
+//! that resolves [`EffectClass::Workspace`] without asking
+//! ([`WorkFolderApprover`](super::WorkFolderApprover)), and that is the only
+//! class it reads and the only run that reads it.
 //!
 //! **`read_only()` cannot stand in for it.** `read_only()` means "skips the
 //! approval gate", not "has no effect": `message_send`, `image_generate`,

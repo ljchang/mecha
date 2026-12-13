@@ -145,6 +145,31 @@ pub fn posture_for(
     }
 }
 
+/// Whether this run works in its own folder without asking
+/// (`mecha_core::tool::WorkFolderApprover`, the owner's ruling of
+/// 2026-12-12): a front end said the workspace is one the harness made for
+/// it ([`GlobalOpts::own_work_folder`]), nobody is at it, and the mode is
+/// `ask` — the one mode whose answer with nobody there was "refuse every
+/// write". `read-only` still refuses them and `allow` still passes all, as
+/// the owner set them. One function, so the approver, the grants and what
+/// the run is told cannot disagree.
+pub fn works_unasked(opts: &GlobalOpts, interactive: bool, mode: PermissionMode) -> bool {
+    opts.own_work_folder && !interactive && mode == PermissionMode::Ask
+}
+
+/// The approver of a run [`works_unasked`] is true of, from the config it
+/// runs under. A function, so the front end that tells the run what goes
+/// ahead (`tasks::Reach`) asks the same value that decides it.
+pub fn work_folder_approver(cfg: &Config) -> mecha_core::tool::WorkFolderApprover {
+    // The sandbox as configured: such a run's grants read only, so no call
+    // mounts a writable place this does not already count.
+    let sandbox = mecha_core::sandbox::Sandbox::new(cfg.sandbox.clone());
+    mecha_core::tool::WorkFolderApprover {
+        routed: cfg.outbox.tools.clone(),
+        commands_confined: sandbox.writes_stay_in_workspace() && !sandbox.can_reach_network(),
+    }
+}
+
 /// Whether `request_access` belongs on this registry: a person can answer it
 /// here ([`jail_requests_answered`]), no allowlist or `[tools]` list left it
 /// out, and grants are on. The whole gate, in one place, so it is tested
@@ -1428,7 +1453,19 @@ pub fn standing_grants(
     if opts.no_grants {
         (mecha_core::grant::Grants::off(), Vec::new())
     } else {
-        mecha_core::grant::Grants::from_config(&cfg.grants)
+        let (grants, refused) = mecha_core::grant::Grants::from_config(&cfg.grants);
+        // A run that writes in its own folder without asking reads a
+        // granted folder and writes nowhere in it: the approval in front of
+        // each write there is what that run does without. Only a front end
+        // with nobody at it sets the option, hence `false`.
+        // (`tasks work --unattended`, `questions answer --unattended`); a
+        // front end that set it with a person present would turn the
+        // owner's write grants read-only in an attended run.
+        if works_unasked(opts, false, cfg.tools.permission_mode) {
+            (grants.reading_only(), refused)
+        } else {
+            (grants, refused)
+        }
     }
 }
 
@@ -2659,6 +2696,8 @@ async fn prepare_tools_carrying(
         Arc::new(mecha_core::driven::DrivenApprover)
     } else if interactive && cfg.tools.permission_mode == PermissionMode::Ask {
         Arc::new(TerminalApprover::default())
+    } else if works_unasked(opts, interactive, cfg.tools.permission_mode) {
+        Arc::new(work_folder_approver(&cfg))
     } else {
         Arc::new(ModeApprover {
             mode: cfg.tools.permission_mode,
@@ -4145,6 +4184,53 @@ mod tests {
     /// Only a surface with a person at the approver is interactive; a
     /// delegated task never is, whatever its approver; and everything else is
     /// the direction that refuses a closure (S8).
+    /// Working in its own folder without asking takes all three: the front
+    /// end's word that the folder is the run's own, nobody at it, and `ask`.
+    /// And such a run's granted folders read only, where every other run's
+    /// are as the owner made them.
+    #[test]
+    fn a_run_works_unasked_only_in_its_own_folder_with_nobody_there() {
+        use super::{standing_grants, works_unasked};
+        use mecha_core::config::PermissionMode as M;
+        let own = GlobalOpts {
+            own_work_folder: true,
+            ..GlobalOpts::default()
+        };
+        let named = GlobalOpts::default();
+        assert!(works_unasked(&own, false, M::Ask));
+        assert!(!works_unasked(&own, true, M::Ask), "a person answers");
+        assert!(
+            !works_unasked(&named, false, M::Ask),
+            "not the run's folder"
+        );
+        assert!(!works_unasked(&own, false, M::ReadOnly), "read-only holds");
+        assert!(
+            !works_unasked(&own, false, M::Allow),
+            "allow is its own answer"
+        );
+
+        let dir = std::env::temp_dir().join(format!("mecha-own-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let mut cfg = Config::default();
+        cfg.tools.permission_mode = M::Ask;
+        cfg.grants = vec![mecha_core::grant::GrantConfig {
+            path: dir.clone(),
+            access: mecha_core::grant::Access::Write,
+        }];
+        let file = dir.join("a.txt");
+        let write = mecha_core::grant::Access::Write;
+        let (narrowed, _) = standing_grants(&cfg, &own);
+        assert!(narrowed.covering(&file, write).is_none());
+        assert!(narrowed.read_only_at(&file).is_some());
+        let (whole, _) = standing_grants(&cfg, &named);
+        assert!(whole.covering(&file, write).is_some(), "the control");
+        cfg.tools.permission_mode = M::Allow;
+        let (allowed, _) = standing_grants(&cfg, &own);
+        assert!(allowed.covering(&file, write).is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_run_is_interactive_only_with_a_person_at_the_approver() {
         use mecha_core::closure::RunPosture as P;

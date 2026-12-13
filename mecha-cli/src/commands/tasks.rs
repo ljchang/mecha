@@ -168,9 +168,10 @@ pub enum Cmd {
         /// Start a run on a task already handed over.
         #[arg(long)]
         again: bool,
-        /// Nobody is at the terminal: run at the trigger posture — reads run,
-        /// sends stage, anything needing approval is refused rather than
-        /// waiting on a person who is not there.
+        /// Nobody is at the terminal: reads run, sends stage, and the run
+        /// writes files and runs sandboxed commands in the task's own work
+        /// directory. Anything else needing approval is refused rather
+        /// than waiting on a person who is not there.
         #[arg(long)]
         unattended: bool,
         /// Continue an existing conversation instead of starting one.
@@ -2903,7 +2904,11 @@ async fn work(
     // An explicit `-w` still wins, because a person naming a directory means
     // it.
     let mut global = global.clone();
-    if global.workspace.is_none() {
+    // Whether the workspace is the task's own, made here: the one place a
+    // run nobody is at may write without asking (below). A directory a
+    // person named with `-w` holds their files, and stays behind approval.
+    let own_folder = global.workspace.is_none();
+    if own_folder {
         // The id already reads `task-1a2b3c4d`, so it *is* the producer name —
         // and `ensure` creates the directory, which `producer_dir` alone does
         // not.
@@ -2916,7 +2921,18 @@ async fn work(
     // permission by having. Unattended when a detached caller says so — the
     // phone's button, a trigger — and then the trigger posture is the honest
     // one: reads run, sends stage, and anything needing approval is refused
-    // by `ModeApprover` rather than waiting on a terminal that is not there.
+    // by the approver rather than waiting on a terminal that is not there.
+    //
+    // **With one thing that no longer needs it** (the owner's ruling,
+    // 2026-12-12): in the task's own work directory, what stays inside that
+    // directory runs without asking — `fs_write`, `fs_edit`, a sandboxed
+    // `shell` (`WorkFolderApprover`, chosen by `setup::works_unasked`). A
+    // task run is handed work, and one that could only read and draft
+    // reported back the contents of files it had not been allowed to create.
+    // D3 still holds for everything else: a send stages, a write to one of
+    // the owner's folders is refused (a granted folder reads only in such a
+    // run), and a tool that changes anything outside waits for a person
+    // unless an approval rule allows it.
     //
     // Not sniffed from stdin. A tty check would make the posture depend on
     // how the process happened to be launched, which is exactly the kind of
@@ -2936,6 +2952,7 @@ async fn work(
         // that (`RunConfig::rules_goal`) even where `--resume` keeps an
         // older anchor below.
         goal: task_goal.clone(),
+        own_work_folder: unattended && own_folder,
         ..global.clone()
     };
     let mut prepared = setup::prepare(&opts, !unattended).await?;
@@ -3193,7 +3210,13 @@ async fn work(
     // **After every registry mutation**, for the same reason `RunConfig::of`
     // is: what the seed may point at is what the run can actually dispatch,
     // and this surface has had a tool taken off it (D6) and one added (D13).
-    let reach = Reach::of(prepared.agent.registry());
+    let mut reach = Reach::of(prepared.agent.registry());
+    if setup::works_unasked(&opts, !unattended, prepared.config.tools.permission_mode) {
+        reach.unasked = Reach::unasked_in(
+            prepared.agent.registry(),
+            &setup::work_folder_approver(&prepared.config),
+        );
+    }
     // **What the owner just did, said to the run.** A hand-over is a change of
     // posture, not a new task: the plan is already above this in the same
     // conversation, so restating it would replace what was agreed with a
@@ -3485,6 +3508,10 @@ pub(crate) struct Reach {
     mail_thread: Option<String>,
     /// The graph lookups present, in the order a run would reach for them.
     graph: Vec<String>,
+    /// The tools this run may call without asking although nobody is at it,
+    /// because what they do stays in its own folder. Empty for every run
+    /// that is not a background one in a task's own work directory.
+    unasked: Vec<String>,
 }
 
 impl Reach {
@@ -3498,8 +3525,36 @@ impl Reach {
                 .iter()
                 .filter_map(|bare| named(bare))
                 .collect(),
+            unasked: Vec::new(),
         }
     }
+
+    /// What `WorkFolderApprover` passes on this registry, by the test it
+    /// makes: a tool that would have asked, whose class is `Workspace`.
+    /// Read off the registry for the reason `of` is: a run told it may run
+    /// `shell` where the sandbox does not hold it would be told wrong.
+    fn unasked_in(
+        registry: &mecha_core::tool::Registry,
+        approver: &mecha_core::tool::WorkFolderApprover,
+    ) -> Vec<String> {
+        registry
+            .iter()
+            .filter(|t| !t.read_only() && approver.passes(t.as_ref()))
+            .map(|t| t.name().to_string())
+            .collect()
+    }
+}
+
+/// Whether `workspace` is the work directory the harness makes for the task
+/// `task_id` (`work::ensure`), compared as both resolve. An id that names no
+/// producer, or a directory that is some other one, is not; and a path that
+/// does not resolve is compared as written, which can only answer no.
+pub(crate) fn is_own_work_folder(task_id: &str, workspace: &std::path::Path) -> bool {
+    let Ok(own) = mecha_core::work::producer_dir(task_id) else {
+        return false;
+    };
+    let resolved = |p: &std::path::Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    resolved(&own) == resolved(workspace)
 }
 
 /// What the run is asked to do, built from the record and nothing else (D4).
@@ -3993,11 +4048,25 @@ fn work_prompt(
         // Told, because it changes what is worth attempting. A run that
         // discovers its writes are refused one call at a time spends its
         // budget finding out what it could have been told once.
-        p.push_str(
-            "\nNobody is at a keyboard for this run: you can read and you can draft, but \
-             anything needing approval will be refused. Do the part you can do, and say \
-             plainly what needs a person.\n",
-        );
+        if reach.unasked.is_empty() {
+            p.push_str(
+                "\nNobody is at a keyboard for this run: you can read and you can draft, but \
+                 anything needing approval will be refused. Do the part you can do, and say \
+                 plainly what needs a person.\n",
+            );
+        } else {
+            // Named, and by registered name, because the run cannot tell
+            // from its tool list which calls go ahead with nobody there.
+            let tools: Vec<String> = reach.unasked.iter().map(|n| format!("`{n}`")).collect();
+            p.push_str(&format!(
+                "\nNobody is at a keyboard for this run. You can read, you can draft, and you \
+                 can work in this run's own folder without asking: {} run there as they are \
+                 called. Anything else needing approval will be refused, and so will a write \
+                 outside that folder. Do the part you can do, and say plainly what needs a \
+                 person.\n",
+                tools.join(", ")
+            ));
+        }
     }
     p.push_str(
         "\nWork this task as far as you can. How this run works, so you can plan around it:\n\n\
@@ -4159,6 +4228,7 @@ mod tests {
         Reach {
             mail_thread: Some("mail__mail_get_thread".into()),
             graph: vec!["graph__kg_search".into(), "graph__kg_entity".into()],
+            unasked: Vec::new(),
         }
     }
 
@@ -4314,6 +4384,44 @@ mod tests {
     /// An unattended run is told so, because it changes what is worth
     /// attempting: a run that discovers its writes are refused one call at a
     /// time spends its budget finding out what one sentence could have said.
+    /// A question's resume works unasked only in the directory the harness
+    /// made for that task.
+    #[test]
+    fn only_the_tasks_own_work_directory_is_its_own() {
+        let _home = crate::testenv::HomeGuard::new("own-work-folder");
+        let own = mecha_core::work::ensure("task-1a2b3c4d").unwrap();
+        let other = mecha_core::work::ensure("task-9f8e7d6c").unwrap();
+        assert!(is_own_work_folder("task-1a2b3c4d", &own));
+        assert!(!is_own_work_folder("task-1a2b3c4d", &other));
+        assert!(!is_own_work_folder("task-1a2b3c4d", own.parent().unwrap()));
+        assert!(!is_own_work_folder("../escape", &own));
+    }
+
+    /// A background run in its own folder is told which tools go ahead
+    /// there, by the names it would call; one with none is told what it was
+    /// always told.
+    #[test]
+    fn a_run_in_its_own_folder_is_told_what_goes_ahead_there() {
+        let mut own = reach();
+        own.unasked = vec!["fs_edit".into(), "fs_write".into()];
+        let p = work_prompt(&task(), "2026-08-26", None, true, &own);
+        assert!(
+            p.contains("without asking: `fs_edit`, `fs_write` run there"),
+            "{p}"
+        );
+        assert!(p.contains("Anything else needing approval will be refused"));
+        assert!(!p.contains("you can read and you can draft, but"), "{p}");
+        // Attended, the list says nothing: a person answers each call.
+        let attended = work_prompt(&task(), "2026-08-26", None, false, &own);
+        assert!(!attended.contains("without asking"), "{attended}");
+        // And with nothing to name, the old sentence stands.
+        let bare = work_prompt(&task(), "2026-08-26", None, true, &reach());
+        assert!(
+            bare.contains("you can read and you can draft, but"),
+            "{bare}"
+        );
+    }
+
     #[test]
     fn an_unattended_run_is_told_nobody_is_there() {
         let attended = work_prompt(&task(), "2026-08-26", None, false, &reach());

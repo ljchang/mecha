@@ -133,6 +133,12 @@ pub struct GlobalOpts {
     /// a question resume are `delegated` whatever their approver.
     #[arg(skip)]
     pub run_posture: Option<mecha_core::closure::RunPosture>,
+    /// This run's workspace is a folder the harness made for it and nobody
+    /// is at it: what stays inside the folder runs without asking
+    /// (`setup::works_unasked`). Set by `tasks work --unattended` on a task's
+    /// own work directory, and by nothing a person types.
+    #[arg(skip)]
+    pub own_work_folder: bool,
 
     /// Only carry these skills (repeatable). Names are matched exactly.
     ///
