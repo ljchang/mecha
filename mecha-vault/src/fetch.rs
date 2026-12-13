@@ -156,8 +156,9 @@ pub enum NotFetched {
     ListStatus(u16),
     /// The list's answer is not what the definition says it is.
     ListUnreadable(&'static str),
-    /// The last page the definition allows still had invoices on it, and
-    /// none read so far is for the month: there may be one further on.
+    /// The last page the definition allows still had invoices on it, so
+    /// the list goes on: there may be an invoice for the month further
+    /// on, whatever was found so far.
     ListNotReadWhole { pages: u32 },
     /// More invoices for the month than one vendor is fetched for.
     /// `found` is how many had been read when the count passed the
@@ -192,7 +193,7 @@ impl fmt::Display for NotFetched {
             NotFetched::ListNotReadWhole { pages } => write!(
                 f,
                 "the list of invoices goes on past the {pages} pages the definition allows, \
-                 and none read is for that month"
+                 so not every invoice for that month may have been read"
             ),
             NotFetched::TooMany { found } => write!(
                 f,
@@ -344,7 +345,14 @@ impl Service {
                 return Err(NotFetched::ListStatus(answer.status));
             }
             let (found, on_page) = read_page(definition, period, &answer.body)?;
-            listed.extend(found);
+            // A list that moves while it is read shows an invoice on two
+            // pages, and a vendor that ignores the page shows every one
+            // on each. An invoice is one invoice: the first is kept.
+            for invoice in found {
+                if !listed.iter().any(|kept| kept.id == invoice.id) {
+                    listed.push(invoice);
+                }
+            }
             if listed.len() > MAX_INVOICES {
                 return Err(NotFetched::TooMany {
                     found: listed.len(),
@@ -354,8 +362,11 @@ impl Service {
                 break;
             }
             // A list with no pages is whole by its definition. One with
-            // pages is whole when a page comes back empty.
-            if page == pages && definition.list.pages.is_some() && listed.is_empty() {
+            // pages is whole when a page comes back empty, and only
+            // then: an invoice found before the last page allowed does
+            // not say there is no other further on, and part of a month
+            // is not handed over as the month.
+            if page == pages && definition.list.pages.is_some() {
                 return Err(NotFetched::ListNotReadWhole { pages });
             }
         }
@@ -732,6 +743,18 @@ mod tests {
                 NotFetched::ListNotReadWhole { pages: 3 },
             ),
             (
+                "a list still going at the last page allowed, with one found",
+                |target| match target {
+                    "/v2/invoices?per_page=100&page=1" => json(serde_json::json!({"invoices": [
+                        {"invoice_uuid": "a", "invoice_period": "2026-11"}
+                    ]})),
+                    _ => json(serde_json::json!({"invoices": [
+                        {"invoice_uuid": "old", "invoice_period": "2026-01"}
+                    ]})),
+                },
+                NotFetched::ListNotReadWhole { pages: 3 },
+            ),
+            (
                 "more invoices for the month than are fetched",
                 |target| match target {
                     "/v2/invoices?per_page=100&page=1" => json(serde_json::json!({"invoices": [
@@ -789,6 +812,38 @@ mod tests {
     }
 
     /// A list with no pages is whole by its definition: one request.
+    /// A list that moved between two pages shows an invoice twice, and
+    /// it is fetched once.
+    #[tokio::test]
+    async fn an_invoice_listed_on_two_pages_is_one_invoice() {
+        let v = vendor(|target| match target {
+            "/v2/invoices?per_page=100&page=1" => json(serde_json::json!({"invoices": [
+                {"invoice_uuid": "inv-11", "invoice_period": "2026-11", "amount": "41.07"},
+            ]})),
+            "/v2/invoices?per_page=100&page=2" => json(serde_json::json!({"invoices": [
+                {"invoice_uuid": "inv-11", "invoice_period": "2026-11", "amount": "41.07"},
+                {"invoice_uuid": "inv-10", "invoice_period": "2026-10", "amount": "9"},
+            ]})),
+            "/v2/invoices?per_page=100&page=3" => json(serde_json::json!({"invoices": []})),
+            "/v2/invoices/inv-11/pdf" => (200, b"%PDF-1.7 the one".to_vec()),
+            _ => (404, b"no".to_vec()),
+        })
+        .await;
+        let tmp = tempfile::tempdir().unwrap();
+        let (s, _, _) = approved(tmp.path(), v.port, |_| {});
+        let fetched = s
+            .fetch(&net(), "acme-cloud", november(), &limits())
+            .await
+            .unwrap();
+        assert_eq!(fetched.len(), 1);
+        let files = v
+            .targets()
+            .iter()
+            .filter(|target| target.ends_with("/pdf"))
+            .count();
+        assert_eq!(files, 1, "the file was asked for once");
+    }
+
     #[tokio::test]
     async fn a_list_with_no_pages_is_one_request() {
         let v = vendor(|target| match target {

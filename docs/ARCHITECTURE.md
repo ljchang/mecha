@@ -4386,15 +4386,15 @@ owner approved, and the next fetch reads the new file and is
 `ChangedSinceApproval`. **What cannot be known is never "no invoice".**
 `Ok` with nothing in it means the whole list was read and has no invoice
 for that month; a list that is not JSON, has no list where the definition
-says, holds an invoice with no month, or still has invoices on the last
-page allowed when none read is for the month, is a refusal
-(`NotFetched`), as are more than `MAX_INVOICES` for one month, a file
-that answers anything but 200, and a file that does not start `%PDF-`
-(the bytes say what it is; a header only claims). A total is hundredths
-or `None`, never zero for "not read". No refusal holds a vendor's words.
-One limit is known and stated: invoices found before the last page
-allowed are returned even when the list goes on, so a second one for the
-same month further on than the definition's pages reach would be missed.
+says, holds an invoice with no month or one written another way, or
+still has invoices on the last page allowed, is a refusal (`NotFetched`),
+as are a list or a file that answers anything but 200, more than
+`MAX_INVOICES` for one month, and a file that does not start `%PDF-`
+(the bytes say what it is; a header only claims). **Part of a month is
+never handed over as the month**: a list with pages is whole only when a
+page comes back empty, whatever was found before it, and an invoice
+shown on two pages is one invoice. A total is hundredths or `None`,
+never zero for "not read". No refusal holds a vendor's words.
 **The socket has no request for a fetch yet.**
 
 **Installed by root, run as a user of its own** (`scripts/vault/install.sh`,
