@@ -4158,9 +4158,10 @@ sandbox, and `mecha tools --json` prints each tool's capabilities.
 ## The vault
 
 `docs/VAULT-DESIGN.md` is the design and its rulings (V1 to V17). **Built
-so far is the store at rest, in `mecha-vault`**: no service, no socket,
-no command and nothing that uses a secret. What is built holds these, and
-later steps stand on them.
+so far, in `mecha-vault`: the store at rest, the service that opens it,
+and the owner's command.** Nothing uses a secret yet, nothing installs
+the service, and mecha cannot reach it: there is no relay, no tool and
+no feature. What is built holds these, and later steps stand on them.
 
 **No verb returns a value.** A `Secret` goes in through `Store::add`.
 Nothing public gives one back; it does not print, serialize or clone.
@@ -4211,10 +4212,75 @@ approval without it is reported as a file that was not written by this
 vault. Review of #1032 named the gap.
 
 **The store decides whether an entry is the approved one, and never who
-may ask.** Adding is open to the owner's processes; approving and
-removing need proof the owner is present (`sudo` in step 1). That proof
-is the service's to check, which is not built, so nothing reaches
-`Store::approve` today.
+may ask.** That is the service's (`service::Service`), and it asks the
+kernel: a Unix socket reports the user on the other end, and nothing the
+caller says is consulted. The owner's processes may add, list and check.
+**Only user 0 may approve or remove**, which is what `sudo mecha-vault
+approve` is; `sudo` is the proof a step-1 machine has that the owner is
+present (V17). Any other user is refused everything. So an owner who *is*
+user 0 has no proof to give, and `Service::new` refuses to start for
+one: a vault that started there would call every entry approved by
+whoever asked. The command says to use `sudo` before it asks the owner
+anything, and the service is still what refuses.
+
+**An approval is for the entry the owner was shown.** `approve` reads
+the entry, prints every field that decides where the secret can go, and
+sends the binding of what it printed; the service approves that entry or
+none (`RefusalKind::NotWhatWasShown`). Between the reading and the yes an
+entry can be removed and made again, and an approval of whatever is
+there now would be for something nobody saw. The one free-text field, the
+account name, is printed quoted, so it cannot draw an approved-looking
+line of its own.
+
+**A value is typed at a terminal and travels outside the JSON.**
+`mecha-vault add` reads `/dev/tty` with echo off, never stdin and never
+an argument: a value piped or passed in was written somewhere first.
+With no terminal it refuses, and a terminal whose echo will not turn off
+is refused too. On the wire a request is a length and JSON, and an add is
+followed by the value as raw bytes whose count the JSON states, so the
+value is never a string a parser copied and the service reads exactly
+its bytes into a buffer it wipes. A count of zero or over the limit is
+refused before a byte of it is read; a value that stops short is not
+stored short. **Driving the terminal path in a test needs the input to
+arrive after the prompt**: echo is turned off with a flush, as `sudo`
+does, so text sent ahead is discarded, and a first smoke run piped early
+read an empty value.
+
+**No connection is open while the owner reads or types.** The command
+opens one for each request: to see that the vault is there, then, after
+the value is typed, to add it; to fetch the entry for the approval
+screen, then, after the yes, to approve the entry that was shown. The
+service closes a connection idle for thirty seconds, and the first
+build held one connection across the prompt, so thirty-five seconds
+reading the screen lost the owner's yes while two seconds kept it: a
+guard that timed out the careful reader and taught typing yes fast.
+
+**One entry is fetched by name, and the vault's size has a measured
+bound.** `approve` and `remove` ask for their entry alone
+(`Request::Get`), since fetching the whole listing made both fail with a
+large vault, and they are the way out of one. An entry whose approval
+file cannot be read is refused there with the reason, before the owner
+is asked to approve; `remove` shows the reason and goes on, since
+removing it is the cure. The store holds at most `MAX_ENTRIES` (128): an
+ordinary process of the owner's may add, and without a bound it could
+grow the listing past any frame. A test fills a vault with the largest
+entries the rules allow and measures the listing (12 MB) against
+`MAX_ANSWER`, the most a client reads. What the service reads is
+bounded apart and smaller (`MAX_FRAME`), since that is what a caller's
+four bytes can make it set aside.
+
+**The two ends can be different builds**, since the service is installed
+apart from what calls it. A refusal travels as a closed kind and the
+words for it, and a kind this build has not heard of reads as `Unknown`
+instead of failing the answer.
+
+**The socket's path is fixed, never from the environment**
+(`/run/mecha-vault/vault.sock`): mecha clears a child's environment, so a
+relay that built the path from a variable would be pointed at nothing.
+The service takes its directory and key from the unit
+(`STATE_DIRECTORY`, `CREDENTIALS_DIRECTORY`) or from flags. A socket file
+left by a service that died is cleared at the next start; one that still
+answers is another vault, and the second refuses to start.
 
 **Everything stored has one spelling and refuses what it does not
 understand.** An origin is `https` to a host by name, never an address:

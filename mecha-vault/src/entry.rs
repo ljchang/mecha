@@ -464,15 +464,47 @@ impl Use {
     }
 }
 
+impl Use {
+    /// The form the owner types and a listing prints: `GET /v2/invoices`,
+    /// or `GET /v2/invoices?page&per_page` with the query keys it may
+    /// carry.
+    pub fn parse(s: &str) -> Result<Use, Invalid> {
+        let Some((method, target)) = s.split_once(' ') else {
+            return invalid(format!(
+                "{s:?} is not a request: it is a method, a space and a path"
+            ));
+        };
+        let (path, keys) = match target.split_once('?') {
+            Some((path, keys)) => (path, keys.split('&').collect::<Vec<_>>()),
+            None => (target, Vec::new()),
+        };
+        Use::new(Method::parse(method)?, path, &keys)
+    }
+}
+
 impl fmt::Display for Use {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{} {}", self.method, self.path)?;
         if !self.query.is_empty() {
-            write!(f, " ?{}", self.query.join("&"))?;
+            write!(f, "?{}", self.query.join("&"))?;
         }
         Ok(())
     }
 }
+
+/// The same parser, for a command line.
+macro_rules! parsed_from_str {
+    ($($t:ty),*) => {$(
+        impl std::str::FromStr for $t {
+            type Err = Invalid;
+            fn from_str(s: &str) -> Result<Self, Invalid> {
+                <$t>::parse(s)
+            }
+        }
+    )*};
+}
+
+parsed_from_str!(Handle, Origin, HostPattern, Use);
 
 /// Thirty-two bytes that stand for something larger: an entry's binding,
 /// or the definition an approval was given for.
@@ -532,7 +564,8 @@ impl fmt::Display for EntryId {
 stored_as_its_string!(EntryId);
 
 /// What the owner states when adding an entry. Everything but the value.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NewEntry {
     pub handle: Handle,
     /// The account the secret belongs to. A password has one; a token may.
@@ -848,6 +881,22 @@ mod tests {
         let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
         assert!(Use::new(Method::Get, "/v2/x", &keys[..MAX_LISTED]).is_ok());
         assert!(Use::new(Method::Get, "/v2/x", &keys).is_err());
+
+        // What the owner types and what a listing prints are one form.
+        assert_eq!(u.to_string(), "GET /v2/invoices?page&per_page");
+        assert_eq!(Use::parse("GET /v2/invoices?per_page&page").unwrap(), u);
+        assert_eq!(Use::parse(&u.to_string()).unwrap(), u);
+        for bad in [
+            "GET",
+            "/v2/invoices",
+            "get /v2/invoices",
+            "GET  /v2/invoices",
+            "GET /v2/invoices?",
+            "GET /v2/invoices?a=1",
+            "TRACE /x",
+        ] {
+            assert!(Use::parse(bad).is_err(), "{bad}");
+        }
 
         // A use that lists no key admits no query, an empty one included.
         let bare = Use::new(Method::Get, "/v2/balance", &[]).unwrap();

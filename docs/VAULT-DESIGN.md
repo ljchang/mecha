@@ -376,6 +376,10 @@ the terminal, `sudo mecha-vault approve`, which shows the handle, the
 account name, the host and those descriptors, so what picks the vendor
 off a statement is approved in step 1 as it is later. `sudo` is the proof a step-1 machine has: a
 process of the owner's cannot pass it without the owner's password.
+**How the vault sees it:** the service asks the kernel which user is on
+the other end of its socket and approves only for user 0, so the command
+needs no token to forge and no file to write. It follows that the owner
+must not themselves be user 0, and the service does not start for one.
 **That holds only if it asks every time.** `sudo` remembers a password
 for some minutes on a terminal, and inside that window a `shell` call
 from the same session would pass with none. So the rule the installer

@@ -1,0 +1,648 @@
+//! `mecha-vault`: the service, and the owner's command for it.
+//!
+//! The command is the vault's own binary and not a `mecha` subcommand:
+//! nothing of mecha's links the code that opens a secret
+//! (docs/VAULT-DESIGN.md §3).
+
+mod tty;
+
+use clap::{Parser, Subcommand};
+use mecha_vault::client::Client;
+use mecha_vault::proto::RefusalKind;
+use mecha_vault::service::{serve, Service};
+use mecha_vault::{
+    Handle, HostPattern, Key, Listed, NewEntry, Origin, Secret, Standing, Store, Use, MAX_SECRET,
+};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Arc;
+
+/// Where the service answers. Fixed, and never taken from the
+/// environment: mecha clears a child's environment, so a path built from
+/// a variable would point a relay at nothing.
+const SOCKET: &str = "/run/mecha-vault/vault.sock";
+
+#[derive(Parser)]
+#[command(
+    name = "mecha-vault",
+    version,
+    about = "Secrets that are written once and never read back."
+)]
+struct Cli {
+    /// The service's socket.
+    #[arg(long, global = true, default_value = SOCKET)]
+    socket: PathBuf,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Run the service. This is what the unit starts; it is not for a
+    /// terminal.
+    Serve {
+        /// The vault's directory. Defaults to the unit's state directory.
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// The vault's key, 32 bytes. Defaults to the unit's credential.
+        #[arg(long)]
+        key_file: Option<PathBuf>,
+        /// The user whose processes may add and list. Never 0.
+        #[arg(long)]
+        owner_uid: u32,
+    },
+    /// Add an entry. The value is typed here, with echo off, and goes
+    /// nowhere but the vault. It is not used until it is approved.
+    Add {
+        /// `<vendor>/<kind>`; kind is password, totp_seed, api_token or
+        /// signing_key.
+        handle: Handle,
+        /// Where it may be used: `https://host`. A token takes one.
+        #[arg(long = "origin", required = true)]
+        origins: Vec<Origin>,
+        /// The account it belongs to.
+        #[arg(long)]
+        account: Option<String>,
+        /// For a token: a request it may go on, as `"GET /v2/invoices"` or
+        /// `"GET /v2/invoices?page&per_page"`. `*` is any one path segment.
+        #[arg(long = "use")]
+        uses: Vec<Use>,
+        /// For a token: another host a redirect may lead to, as
+        /// `files.example.com` or `*.files.example.com`.
+        #[arg(long = "hop")]
+        hops: Vec<HostPattern>,
+    },
+    /// Approve an entry for use. Needs the owner's password: run with sudo.
+    Approve { handle: Handle },
+    /// Remove an entry. Needs the owner's password: run with sudo.
+    Remove { handle: Handle },
+    /// Every entry, and where it stands. Never a value.
+    List,
+    /// Whether an entry's value opens under this machine's key.
+    Check { handle: Handle },
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    match run(cli) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(why) => {
+            eprintln!("mecha-vault: {why}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(cli: Cli) -> Result<(), String> {
+    let socket = cli.socket;
+    match cli.command {
+        Command::Serve {
+            dir,
+            key_file,
+            owner_uid,
+        } => serve_at(&socket, dir, key_file, owner_uid),
+        Command::Add {
+            handle,
+            origins,
+            account,
+            uses,
+            hops,
+        } => {
+            let entry = NewEntry {
+                handle,
+                username: account,
+                origins,
+                uses,
+                hops,
+            };
+            let added = add(&socket, &entry, |prompt| {
+                let mut typed = tty::hidden(prompt, MAX_SECRET).map_err(|e| e.to_string())?;
+                Secret::new(std::mem::take(&mut *typed)).map_err(|e| e.to_string())
+            })?;
+            println!("Added {}.", added.handle);
+            println!(
+                "It is not used until it is approved: sudo mecha-vault approve {}",
+                added.handle
+            );
+            Ok(())
+        }
+        Command::Approve { handle } => {
+            needs_root("approve", &handle)?;
+            approve(&socket, &handle, |prompt| {
+                tty::yes(prompt).map_err(|e| e.to_string())
+            })?;
+            println!("Approved {handle}.");
+            Ok(())
+        }
+        Command::Remove { handle } => {
+            needs_root("remove", &handle)?;
+            remove(&socket, &handle, |prompt| {
+                tty::yes(prompt).map_err(|e| e.to_string())
+            })?;
+            println!("Removed {handle}.");
+            Ok(())
+        }
+        Command::List => {
+            let listing = connect(&socket)?.list().map_err(|e| e.to_string())?;
+            if listing.entries.is_empty() && listing.unreadable.is_empty() {
+                println!("The vault holds no entries.");
+            }
+            for listed in &listing.entries {
+                print!("{}", describe(listed));
+            }
+            for file in &listing.unreadable {
+                println!("{file}");
+            }
+            // A file that cannot be read is a finding, and the exit says so.
+            if listing.unreadable.is_empty() {
+                Ok(())
+            } else {
+                Err("some of the vault's files could not be read".into())
+            }
+        }
+        Command::Check { handle } => {
+            connect(&socket)?
+                .check(&handle)
+                .map_err(|e| e.to_string())?;
+            println!("The value of {handle} opens with this machine's key.");
+            Ok(())
+        }
+    }
+}
+
+/// Says to use sudo before the owner is asked anything. The service is
+/// what refuses; this only spares a question whose answer would be thrown
+/// away.
+fn needs_root(verb: &str, handle: &Handle) -> Result<(), String> {
+    // SAFETY: `geteuid` reads this process's user and cannot fail.
+    if unsafe { libc::geteuid() } == 0 {
+        Ok(())
+    } else {
+        Err(format!(
+            "this needs the owner's password: sudo mecha-vault {verb} {handle}"
+        ))
+    }
+}
+
+/// A connection for one request. **No connection is open while the owner
+/// reads or types**: the service closes one that sits idle, and a
+/// connection held across a prompt timed out the owner who read the
+/// approval screen with care and not the one who typed yes at once.
+fn connect(socket: &Path) -> Result<Client, String> {
+    Client::connect(socket).map_err(|e| e.to_string())
+}
+
+/// Adds an entry with the value `typed` returns.
+fn add(
+    socket: &Path,
+    entry: &NewEntry,
+    typed: impl FnOnce(&str) -> Result<Secret, String>,
+) -> Result<mecha_vault::Entry, String> {
+    // Reached first, and let go: a vault that is not there is said
+    // before the owner has typed a secret at nothing.
+    drop(connect(socket)?);
+    let secret = typed(&format!("Value for {} (it is not shown): ", entry.handle))?;
+    connect(socket)?
+        .add(entry, &secret)
+        .map_err(|e| e.to_string())
+}
+
+/// Shows the entry and approves the one that was shown, if `yes` says so.
+fn approve(
+    socket: &Path,
+    handle: &Handle,
+    yes: impl FnOnce(&str) -> Result<bool, String>,
+) -> Result<(), String> {
+    // An entry whose approval file cannot be read is refused here, with
+    // the reason, before the owner is asked anything.
+    let listed = connect(socket)?.get(handle).map_err(|e| e.to_string())?;
+    print!("{}", describe(&listed));
+    if !yes("Approve this entry for use? Type yes: ")? {
+        return Err("not approved".into());
+    }
+    connect(socket)?
+        .approve(handle, &listed.entry.binding())
+        .map(drop)
+        .map_err(|e| e.to_string())
+}
+
+/// Shows the entry and removes it, if `yes` says so.
+fn remove(
+    socket: &Path,
+    handle: &Handle,
+    yes: impl FnOnce(&str) -> Result<bool, String>,
+) -> Result<(), String> {
+    match connect(socket)?.get(handle) {
+        Ok(listed) => print!("{}", describe(&listed)),
+        // A file the vault cannot read is still one the owner can remove,
+        // and removing it is the way out. Shown as what it is.
+        Err(refused) if refused.kind == RefusalKind::Unreadable => {
+            println!("{handle}\n  {refused}");
+        }
+        Err(refused) => return Err(refused.to_string()),
+    }
+    if !yes("Remove this entry and its value? Type yes: ")? {
+        return Err("not removed".into());
+    }
+    connect(socket)?.remove(handle).map_err(|e| e.to_string())
+}
+
+/// An entry as the owner reads it before approving: every field that
+/// decides where the secret can go, and no value.
+fn describe(listed: &Listed) -> String {
+    let entry = &listed.entry;
+    let mut out = format!("{}\n", entry.handle);
+    let mut row = |label: &str, value: String| out.push_str(&format!("  {label:<12}{value}\n"));
+    if let Some(account) = &entry.username {
+        // Debug-quoted, so a name with odd characters cannot draw a line
+        // of its own into what the owner is approving.
+        row("account", format!("{account:?}"));
+    }
+    for origin in &entry.origins {
+        row("used at", origin.to_string());
+    }
+    for request in &entry.uses {
+        row("goes on", request.to_string());
+    }
+    for hop in &entry.hops {
+        row(
+            "may follow",
+            format!("a redirect to {hop}, once, with nothing attached"),
+        );
+    }
+    row("added", date(entry.added));
+    row(
+        "standing",
+        match listed.standing {
+            Standing::Unapproved => "not approved".into(),
+            Standing::Changed => "made or changed after its approval; needs one again".into(),
+            Standing::Approved { at, .. } => format!("approved {}", date(at)),
+        },
+    );
+    row(
+        "used",
+        match listed.counters.last_used {
+            None => "never".into(),
+            Some(at) => format!("{} times, last {}", listed.counters.uses, date(at)),
+        },
+    );
+    out
+}
+
+/// Seconds since the epoch as `2026-12-13 14:05 UTC`.
+fn date(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let (hour, minute) = ((secs % 86_400) / 3600, (secs % 3600) / 60);
+    // Days to a civil date, after Howard Hinnant's `civil_from_days`.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02} UTC")
+}
+
+fn serve_at(
+    socket: &Path,
+    dir: Option<PathBuf>,
+    key_file: Option<PathBuf>,
+    owner: u32,
+) -> Result<(), String> {
+    // The unit names both; the flags are for a machine without one.
+    let dir = dir
+        .or_else(|| std::env::var_os("STATE_DIRECTORY").map(PathBuf::from))
+        .ok_or("no directory for the vault: give --dir, or run under the unit")?;
+    // systemd joins several state directories with colons. The vault has
+    // one, and a joined list read as a path would be a directory nobody
+    // meant.
+    if dir.to_string_lossy().contains(':') {
+        return Err(format!(
+            "the vault has one directory, and {} names several",
+            dir.display()
+        ));
+    }
+    let key_file = key_file
+        .or_else(|| {
+            std::env::var_os("CREDENTIALS_DIRECTORY").map(|d| PathBuf::from(d).join("vault.key"))
+        })
+        .ok_or("no key for the vault: give --key-file, or run under the unit")?;
+    let key = Key::read(&key_file).map_err(|e| e.to_string())?;
+    let store = Store::open(&dir, key).map_err(|e| e.to_string())?;
+    let service = Arc::new(Service::new(store, owner)?);
+
+    // A socket file left by a service that died is cleared. One that
+    // answers is another vault, and two must not share a directory.
+    if socket.exists() {
+        if std::os::unix::net::UnixStream::connect(socket).is_ok() {
+            return Err(format!(
+                "a vault is already answering at {}",
+                socket.display()
+            ));
+        }
+        std::fs::remove_file(socket)
+            .map_err(|e| format!("cannot clear {}: {e}", socket.display()))?;
+    }
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    runtime.block_on(async {
+        // The owner and the group, and nobody else. Who is answered is
+        // decided by the kernel's word on the caller, not by this; this
+        // keeps other users from reaching the parser at all. The mask is
+        // set around the bind, so the socket is never there with a wider
+        // mode, whatever mask the unit gave; the mode is then set by
+        // name as well.
+        // SAFETY: `umask` only swaps this process's mask and cannot fail.
+        // Nothing else in the process is making files yet.
+        let mask = unsafe { libc::umask(0o117) };
+        let bound = tokio::net::UnixListener::bind(socket);
+        // SAFETY: as above.
+        unsafe { libc::umask(mask) };
+        let listener = bound.map_err(|e| format!("cannot listen at {}: {e}", socket.display()))?;
+        std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o660))
+            .map_err(|e| format!("cannot set the mode of {}: {e}", socket.display()))?;
+        eprintln!(
+            "mecha-vault: answering at {} for user {owner}",
+            socket.display()
+        );
+        let stop = async {
+            let mut term =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = async {
+                    match term.as_mut() {
+                        Some(term) => { term.recv().await; }
+                        None => std::future::pending().await,
+                    }
+                } => {}
+            }
+        };
+        let served = serve(listener, service, stop).await;
+        let _ = std::fs::remove_file(socket);
+        served.map_err(|e| e.to_string())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mecha_vault::{Counters, Entry, Method};
+    use std::time::Duration;
+
+    /// A real service on a socket in `dir`, with its own patience. Returns
+    /// the socket, this process's user, and what stops the service when
+    /// dropped.
+    fn vault(dir: &Path, idle: Duration) -> (PathBuf, u32, tokio::sync::oneshot::Sender<()>) {
+        // SAFETY: `geteuid` reads this process's user and cannot fail.
+        let me = unsafe { libc::geteuid() };
+        // As root the owner must be someone else, and root may do
+        // everything; as anyone else this process is the owner.
+        let owner = if me == 0 { 4242 } else { me };
+        let store = Store::open(&dir.join("vault"), Key::from_bytes(&[1; 32]).unwrap()).unwrap();
+        let service = Arc::new(Service::new(store, owner).unwrap().idle(idle));
+        let socket = dir.join("s.sock");
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        let path = socket.clone();
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime.block_on(async move {
+                let listener = tokio::net::UnixListener::bind(&path).unwrap();
+                ready.send(()).unwrap();
+                let _ = serve(listener, service, async {
+                    let _ = stopped.await;
+                })
+                .await;
+            });
+        });
+        is_ready.recv().unwrap();
+        (socket, me, stop)
+    }
+
+    fn token() -> NewEntry {
+        NewEntry {
+            handle: "acme-cloud/api_token".parse().unwrap(),
+            username: None,
+            origins: vec!["https://api.example.com".parse().unwrap()],
+            uses: vec!["GET /v2/invoices/*/pdf".parse().unwrap()],
+            hops: vec![],
+        }
+    }
+
+    /// The owner takes as long as they take. The service closes a
+    /// connection that sits idle, and none is open while a person reads
+    /// or types, so a pause far past its patience costs nothing.
+    #[test]
+    fn a_pause_longer_than_the_services_patience_costs_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (socket, me, _stop) = vault(tmp.path(), Duration::from_millis(100));
+        let slow = Duration::from_millis(600);
+        let entry = token();
+
+        let added = add(&socket, &entry, |_| {
+            std::thread::sleep(slow);
+            Secret::new(b"made-up".to_vec()).map_err(|e| e.to_string())
+        });
+        assert_eq!(added.map(|e| e.handle), Ok(entry.handle.clone()));
+
+        let approved = approve(&socket, &entry.handle, |_| {
+            std::thread::sleep(slow);
+            Ok(true)
+        });
+        let standing = connect(&socket)
+            .unwrap()
+            .get(&entry.handle)
+            .unwrap()
+            .standing;
+        if me == 0 {
+            assert_eq!(approved, Ok(()));
+            assert!(matches!(standing, Standing::Approved { .. }));
+        } else {
+            // Not root, so the service says no. It is the service that
+            // says it, after the pause: the yes was heard.
+            let said = approved.unwrap_err();
+            assert!(said.contains("sudo") || said.contains("root"), "{said}");
+            assert!(!said.contains("did not answer"), "{said}");
+            assert_eq!(standing, Standing::Unapproved);
+        }
+    }
+
+    /// An approval file the vault did not write is a finding the owner
+    /// sees before being asked to approve, not after typing yes. The same
+    /// entry can still be removed, which is the way out.
+    #[test]
+    fn an_unreadable_approval_is_said_before_the_question_and_does_not_block_removal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (socket, me, _stop) = vault(tmp.path(), Duration::from_secs(5));
+        let entry = token();
+        add(&socket, &entry, |_| {
+            Secret::new(b"made-up".to_vec()).map_err(|e| e.to_string())
+        })
+        .unwrap();
+        let planted = tmp.path().join("vault/acme-cloud.api_token.approval.json");
+        std::fs::write(&planted, "{}").unwrap();
+
+        let mut asked = false;
+        let refused = approve(&socket, &entry.handle, |_| {
+            asked = true;
+            Ok(true)
+        });
+        assert!(
+            !asked,
+            "the owner was asked to approve what cannot be approved"
+        );
+        let said = refused.unwrap_err();
+        assert!(
+            said.contains("acme-cloud.api_token.approval.json"),
+            "{said}"
+        );
+
+        let mut asked = false;
+        let removed = remove(&socket, &entry.handle, |_| {
+            asked = true;
+            Ok(true)
+        });
+        assert!(asked, "removal stopped at the file it is the way out of");
+        if me == 0 {
+            assert_eq!(removed, Ok(()));
+            assert!(!planted.exists());
+        } else {
+            assert!(!removed.unwrap_err().contains("did not answer"));
+        }
+        // An entry that is not there is still said plainly.
+        let missing: Handle = "other-co/api_token".parse().unwrap();
+        let refused = remove(&socket, &missing, |_| panic!("asked about nothing"));
+        assert!(refused.unwrap_err().contains("no entry"));
+    }
+
+    #[test]
+    fn a_date_reads_as_a_date() {
+        assert_eq!(date(0), "1970-01-01 00:00 UTC");
+        assert_eq!(date(951_782_400), "2000-02-29 00:00 UTC");
+        assert_eq!(date(1_797_170_700), "2026-12-13 14:05 UTC");
+        assert_eq!(date(1_798_761_599), "2026-12-31 23:59 UTC");
+        assert_eq!(date(1_798_761_600), "2027-01-01 00:00 UTC");
+    }
+
+    fn listed(json: &str, standing: Standing) -> Listed {
+        Listed {
+            entry: serde_json::from_str::<Entry>(json).unwrap(),
+            counters: Counters::default(),
+            standing,
+        }
+    }
+
+    /// What the owner approves is what decides where the secret can go,
+    /// so every such field is on the screen.
+    #[test]
+    fn what_is_shown_for_approval_names_every_place_the_secret_can_go() {
+        let text = describe(&listed(
+            r#"{"id":"07070707070707070707070707070707","handle":"acme-cloud/api_token",
+                "username":"lab@example.org","origins":["https://api.example.com"],
+                "uses":[{"method":"GET","path":"/v2/invoices","query":["page"]},
+                        {"method":"GET","path":"/v2/invoices/*/pdf"}],
+                "hops":["*.files.example.com"],"added":1797170700}"#,
+            Standing::Unapproved,
+        ));
+        for shown in [
+            "acme-cloud/api_token",
+            "\"lab@example.org\"",
+            "https://api.example.com",
+            "GET /v2/invoices?page",
+            "GET /v2/invoices/*/pdf",
+            "*.files.example.com",
+            "2026-12-13 14:05 UTC",
+            "not approved",
+            "never",
+        ] {
+            assert!(text.contains(shown), "missing {shown:?} in:\n{text}");
+        }
+        assert!(Use::parse("GET /v2/invoices?page")
+            .unwrap()
+            .admits(Method::Get, "/v2/invoices"));
+    }
+
+    /// An account name is the one free-text field. It cannot draw a
+    /// second, approved-looking entry into the review.
+    #[test]
+    fn an_account_name_cannot_write_lines_of_its_own() {
+        let text = describe(&listed(
+            r#"{"id":"07070707070707070707070707070707","handle":"acme-cloud/password",
+                "username":"lab   standing  approved","origins":["https://login.example.com"],
+                "uses":[],"hops":[],"added":0}"#,
+            Standing::Changed,
+        ));
+        assert_eq!(text.lines().count(), 6, "{text}");
+        assert!(text.contains("needs one again"));
+    }
+
+    #[test]
+    fn the_command_line_takes_what_the_help_says() {
+        let cli = Cli::try_parse_from([
+            "mecha-vault",
+            "add",
+            "acme-cloud/api_token",
+            "--origin",
+            "https://api.example.com",
+            "--account",
+            "lab@example.org",
+            "--use",
+            "GET /v2/invoices?page",
+            "--use",
+            "GET /v2/invoices/*/pdf",
+            "--hop",
+            "*.files.example.com",
+        ])
+        .unwrap();
+        assert_eq!(cli.socket, Path::new(SOCKET));
+        assert!(matches!(cli.command, Command::Add { ref uses, .. } if uses.len() == 2));
+
+        // There is no way to hand a value in as an argument.
+        for arg in ["--value", "--secret", "--token", "--password"] {
+            let tried = Cli::try_parse_from([
+                "mecha-vault",
+                "add",
+                "acme-cloud/api_token",
+                "--origin",
+                "https://api.example.com",
+                arg,
+                "x",
+            ]);
+            assert!(tried.is_err(), "{arg} was taken");
+        }
+        // And what does not parse is refused here, before the vault is asked.
+        for bad in [
+            vec!["mecha-vault", "add", "acme-cloud/api_token"],
+            vec![
+                "mecha-vault",
+                "add",
+                "acme-cloud/api_token",
+                "--origin",
+                "http://api.example.com",
+            ],
+            vec![
+                "mecha-vault",
+                "add",
+                "acme-cloud/token",
+                "--origin",
+                "https://api.example.com",
+            ],
+            vec!["mecha-vault", "serve"],
+            vec!["mecha-vault", "read", "acme-cloud/api_token"],
+        ] {
+            assert!(Cli::try_parse_from(&bad).is_err(), "{bad:?}");
+        }
+    }
+}

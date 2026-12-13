@@ -22,6 +22,11 @@ use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+/// The most entries a vault holds. An ordinary process of the owner's may
+/// add, so without a bound it could grow a listing past the largest frame
+/// the wire carries and take `list` away from the owner.
+pub const MAX_ENTRIES: usize = 128;
+
 const VERSION: u32 = 1;
 const ENTRY_SUFFIX: &str = ".entry.json";
 const APPROVAL_SUFFIX: &str = ".approval.json";
@@ -112,6 +117,8 @@ pub enum Refusal {
     Unreadable(Unreadable),
     /// The directory or a file in it could not be used.
     Store(String),
+    /// The vault holds [`MAX_ENTRIES`] entries.
+    Full,
 }
 
 impl fmt::Display for Refusal {
@@ -134,6 +141,10 @@ impl fmt::Display for Refusal {
             ),
             Refusal::Unreadable(u) => write!(f, "{u}"),
             Refusal::Store(why) => f.write_str(why),
+            Refusal::Full => write!(
+                f,
+                "the vault holds {MAX_ENTRIES} entries, the most it will; remove one first"
+            ),
         }
     }
 }
@@ -149,7 +160,7 @@ impl From<Invalid> for Refusal {
 /// A file in the vault's directory that is not an entry this build can
 /// read. It is reported and never used, and it does not stop the others
 /// from loading.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unreadable {
     pub file: String,
     pub why: String,
@@ -162,7 +173,8 @@ impl fmt::Display for Unreadable {
 }
 
 /// Where an entry stands with the owner.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "standing", rename_all = "snake_case")]
 pub enum Standing {
     /// No approval has been given for this handle.
     Unapproved,
@@ -175,7 +187,7 @@ pub enum Standing {
 }
 
 /// An entry as a listing shows it: everything but the value.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Listed {
     pub entry: Entry,
     pub counters: Counters,
@@ -184,7 +196,7 @@ pub struct Listed {
 
 /// Every entry that loads, and every file that does not. A listing with
 /// something unreadable in it is not a shorter listing.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Listing {
     pub entries: Vec<Listed>,
     pub unreadable: Vec<Unreadable>,
@@ -263,6 +275,10 @@ impl Store {
         if path.symlink_metadata().is_ok() {
             return Err(Refusal::Exists(entry.handle));
         }
+        // Counted by file, readable or not: each is a line of a listing.
+        if self.entry_files()? >= MAX_ENTRIES {
+            return Err(Refusal::Full);
+        }
         let file = EntryFile {
             version: VERSION,
             sealed: seal::seal(&self.key, &entry.binding(), &secret)?,
@@ -276,6 +292,21 @@ impl Store {
             Err(e) => Err(store_err("write", &path, e)),
             Ok(()) => Ok(file.entry),
         }
+    }
+
+    /// How many entry files the directory holds.
+    fn entry_files(&self) -> Result<usize, Refusal> {
+        let dir = fs::read_dir(&self.dir).map_err(|e| store_err("read", &self.dir, e))?;
+        let mut count = 0;
+        for item in dir {
+            let item = item.map_err(|e| store_err("read", &self.dir, e))?;
+            let name = item.file_name();
+            let name = name.to_string_lossy();
+            if name.ends_with(ENTRY_SUFFIX) && !name.starts_with('.') {
+                count += 1;
+            }
+        }
+        Ok(count)
     }
 
     /// Removes an entry and any approval under its handle.
@@ -340,6 +371,16 @@ impl Store {
             .sort_by(|a, b| a.entry.handle.cmp(&b.entry.handle));
         listing.unreadable.sort_by(|a, b| a.file.cmp(&b.file));
         Ok(listing)
+    }
+
+    /// One entry as a listing shows it: everything but the value.
+    pub fn get(&self, handle: &Handle) -> Result<Listed, Refusal> {
+        let file = self.load(handle)?;
+        Ok(Listed {
+            standing: self.standing(&file.entry)?,
+            entry: file.entry,
+            counters: file.counters,
+        })
     }
 
     /// Records the owner's approval of an entry as it is now, for one
@@ -1092,6 +1133,69 @@ mod tests {
     fn the_largest_entry_the_rules_allow_reads_back() {
         let tmp = tempfile::tempdir().unwrap();
         let s = store(tmp.path());
+        let value = Secret::new(vec![b'x'; crate::seal::MAX_SECRET]).unwrap();
+        let added = s.add(largest(handle()), value, 100).unwrap();
+        assert_eq!((added.uses.len(), added.hops.len()), (32, 32));
+        let size = fs::metadata(s.entry_path(&handle())).unwrap().len();
+        assert!(size < MAX_FILE, "{size}");
+        let listing = s.list().unwrap();
+        assert_eq!(listing.unreadable, []);
+        assert_eq!(listing.entries[0].entry, added);
+        assert_eq!(s.check(&handle()), Ok(()));
+    }
+
+    /// A vault as full as it gets, of the largest entries the rules
+    /// allow, still lists in one frame. The owner's only verbs for
+    /// getting out of a full vault go over that wire.
+    #[test]
+    fn a_full_vault_of_the_largest_entries_lists_in_one_frame() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = store(tmp.path());
+        let vendor = |n: usize| Handle::parse(&format!("vendor-{n:03}/api_token")).unwrap();
+        for n in 0..MAX_ENTRIES {
+            let value = Secret::new(vec![b'x'; crate::seal::MAX_SECRET]).unwrap();
+            s.add(largest(vendor(n)), value, 100).unwrap();
+        }
+        let listing = s.list().unwrap();
+        assert_eq!(listing.entries.len(), MAX_ENTRIES);
+        let frame = serde_json::to_vec(&crate::proto::Response::Listing { listing }).unwrap();
+        assert!(
+            frame.len() < crate::proto::MAX_ANSWER,
+            "a full listing is {} bytes",
+            frame.len()
+        );
+        // And not so far under that the bound says nothing.
+        assert!(
+            frame.len() > crate::proto::MAX_ANSWER / 2,
+            "{}",
+            frame.len()
+        );
+        // The largest request, an add of one such entry, fits the
+        // smaller frame the service reads.
+        let request = crate::proto::Request::Add {
+            entry: largest(vendor(0)),
+            secret_len: crate::seal::MAX_SECRET,
+        };
+        let request = serde_json::to_vec(&request).unwrap();
+        assert!(
+            request.len() < crate::proto::MAX_FRAME / 4,
+            "{}",
+            request.len()
+        );
+
+        // One more is refused, by name, with nothing written; a removal
+        // makes room.
+        let before = names(tmp.path()).len();
+        assert_eq!(
+            s.add(largest(vendor(MAX_ENTRIES)), secret(), 100).err(),
+            Some(Refusal::Full)
+        );
+        assert_eq!(names(tmp.path()).len(), before);
+        s.remove(&vendor(0)).unwrap();
+        s.add(largest(vendor(MAX_ENTRIES)), secret(), 100).unwrap();
+    }
+
+    fn largest(handle: Handle) -> NewEntry {
         let long = |seed: usize, len: usize| -> String {
             format!("{seed:04}").chars().cycle().take(len).collect()
         };
@@ -1109,22 +1213,13 @@ mod tests {
                 HostPattern::parse(&format!("*.{label}.{label}.{label}.{label}.example")).unwrap()
             })
             .collect();
-        let largest = NewEntry {
-            handle: handle(),
+        NewEntry {
+            handle,
             username: Some("a".repeat(254)),
             origins: vec![Origin::parse("https://api.example.com").unwrap()],
             uses,
             hops,
-        };
-        let value = Secret::new(vec![b'x'; crate::seal::MAX_SECRET]).unwrap();
-        let added = s.add(largest, value, 100).unwrap();
-        assert_eq!((added.uses.len(), added.hops.len()), (32, 32));
-        let size = fs::metadata(s.entry_path(&handle())).unwrap().len();
-        assert!(size < MAX_FILE, "{size}");
-        let listing = s.list().unwrap();
-        assert_eq!(listing.unreadable, []);
-        assert_eq!(listing.entries[0].entry, added);
-        assert_eq!(s.check(&handle()), Ok(()));
+        }
     }
 
     #[test]
