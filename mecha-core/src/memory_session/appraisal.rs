@@ -85,7 +85,7 @@ impl KeptAppraisals {
     /// whatever its id. So a second nightly row for a session is the same
     /// record here as the first.
     pub fn key(during: bool, session: &str, id: &str) -> (bool, String, String) {
-        let id = if during { id } else { "" };
+        let id = if during { id.trim() } else { "" };
         (during, session.trim().to_string(), id.to_string())
     }
 }

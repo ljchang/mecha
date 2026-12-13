@@ -1033,8 +1033,8 @@ pub struct Reappraised {
     /// Support entries that named no claim of the record, dropped.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub support_unread: usize,
-    /// Answers about a goal that was not asked, or with no bearing this
-    /// build reads, dropped.
+    /// Answers dropped: about a goal that was not asked, with no bearing
+    /// this build reads, or a second one for a goal already answered.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub strays: usize,
     /// How many times the record has been read again.

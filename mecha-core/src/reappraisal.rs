@@ -272,8 +272,8 @@ struct Reply {
     implication: Option<Implication>,
     /// Support entries that were no index of a claim the record holds.
     support_unread: usize,
-    /// Entries about a goal that was not asked, or with no bearing this
-    /// build reads.
+    /// Entries about a goal that was not asked, with no bearing this
+    /// build reads, or a second one for a goal already answered.
     strays: usize,
 }
 
@@ -1120,6 +1120,28 @@ mod tests {
             assert_eq!(row.reappraised.as_ref().unwrap().times, 1, "{}", row.id);
             assert_eq!(row.implication, Some(Implication::Ask));
         }
+        // And the store agrees with the key: a second nightly row for the
+        // session, under another id, lands on the record already there,
+        // while another id in a run is a record of its own.
+        memory
+            .retain_appraisal(&record("apr-other", "s-night", "2026-11-22T00:00:00Z"))
+            .unwrap();
+        let after = memory.appraisals_kept().unwrap();
+        assert_eq!((after.appraisals.len(), after.in_run), (2, 1));
+        memory
+            .retain_in_run_appraisal(&record(" apr-run ", "s-run", "2026-11-22T00:00:00Z"))
+            .unwrap();
+        let after = memory.appraisals_kept().unwrap();
+        assert_eq!((after.appraisals.len(), after.in_run), (2, 1));
+        assert_eq!(
+            KeptAppraisals::key(true, "s-run", " apr-run "),
+            KeptAppraisals::key(true, "s-run", "apr-run")
+        );
+        memory
+            .retain_in_run_appraisal(&record("apr-other", "s-run", "2026-11-22T00:00:00Z"))
+            .unwrap();
+        let after = memory.appraisals_kept().unwrap();
+        assert_eq!((after.appraisals.len(), after.in_run), (3, 2));
         let _ = std::fs::remove_dir_all(&root);
     }
 

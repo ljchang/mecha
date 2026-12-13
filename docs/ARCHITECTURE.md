@@ -12633,7 +12633,9 @@ records it reads and writes are the memory store's copies.
   returns a bearing for each asked line, the indices of the record's own
   claims, and an implication. An index that names no claim is dropped and
   counted (`Reappraised::support_unread`), as is an answer about a line
-  not asked (`strays`). The record's origin and taint are untouched.
+  not asked, one with no bearing this build reads, or a second one for a
+  line already answered (`strays`). The record's origin and taint are
+  untouched.
 - **The expectation is not re-made.** A prediction written after the fact
   is a postdiction, which the backfill refuses for the same reason, and
   the verdict and score on record are of the one made at the time (a
