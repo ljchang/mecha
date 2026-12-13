@@ -68,16 +68,25 @@ pub struct KeptAppraisals {
 
 impl KeptAppraisals {
     /// The kept records that were read again under a changed charter line
-    /// (`reappraisal.rs`), by the key each is kept under: whether it was
-    /// made during a run, its session and its id. What a copy of the
-    /// appraisal file into the store must leave as kept.
+    /// (`reappraisal.rs`), each by [`KeptAppraisals::key`]. What a copy of
+    /// the appraisal file into the store must leave as kept.
     pub fn reappraised(&self) -> std::collections::BTreeSet<(bool, String, String)> {
         self.during
             .iter()
             .zip(&self.appraisals)
             .filter(|(_, a)| a.reappraised.is_some())
-            .map(|(during, a)| (*during, a.session_id.trim().to_string(), a.id.clone()))
+            .map(|(during, a)| Self::key(*during, &a.session_id, &a.id))
             .collect()
+    }
+
+    /// What a record is kept under, as far as two records can differ: one
+    /// made during a run by its session and its id, a session's nightly
+    /// one by its session alone, since the store holds one a session
+    /// whatever its id. So a second nightly row for a session is the same
+    /// record here as the first.
+    pub fn key(during: bool, session: &str, id: &str) -> (bool, String, String) {
+        let id = if during { id.trim() } else { "" };
+        (during, session.trim().to_string(), id.to_string())
     }
 }
 
