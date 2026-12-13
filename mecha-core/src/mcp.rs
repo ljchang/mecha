@@ -2395,7 +2395,10 @@ for line in sys.stdin:
 
     /// The fixture outlasts a write descriptor still open on its program:
     /// what another test thread's fork holds for an instant on a busy
-    /// runner, held here for longer so the spawn must meet it.
+    /// runner, held here for longer so the spawn must meet it. Linux
+    /// only: macOS runs a file that is open for writing, so there the
+    /// start never meets the hold and the test would say nothing.
+    #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn the_attachment_fixture_outlasts_a_program_still_open_for_writing() {
         let root = attachment_root("busy");
