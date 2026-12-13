@@ -1584,6 +1584,52 @@ chat with no tap and otherwise hashes each picture once per process
 are `Feature::ImageLearning`'s, so with the switch off they answer
 `feature_off` and nothing is written.
 
+**The judges are read beside the owner's verdicts by `imagelearn::calibrate`,
+and a reading holds no words** (`IMAGE-LEARNING-DESIGN.md` §9 step 3).
+`mecha imagelearn calibrate` asks the replay judges' questions
+(`persona::replay_judge`, through the one `battery` the replay's own
+`--judge` uses) of every picture the owner rated, from the pinned bytes
+(`Store::pinned_bytes`, checked against the hash they are named by) and
+the scene record in the picture's own chat's store. What they said is kept
+per picture as a `Reading` under `imagelearn/judged/<battery>.jsonl`:
+counts, similarities and each clause's field and answer, never the clause's
+text, a character's name or an error's sentence, which is the events file's
+own rule and is held by `a_reading_holds_no_words`. **A reading lives
+exactly as long as its picture's pin.** `Store::add_judged` writes one only
+while the picture is pinned, looked at under the store's lock, because
+asking takes minutes and a chat forgotten meanwhile must not get its
+picture's reading written back; and `forget_judged` removes readings
+wherever a pin is removed, a forget and a take-back both, in every
+battery's file. `Read::rated` is the owner's side, and it is not
+`Read::taps`: it reads the owner's own use only (`Event::owner_use`); a
+chat's word on a picture is its standing tap, or with none its last Redraw
+that counted against the version showing (`Event::carries_verdict`); and a
+picture liked in one chat and faulted in another is `Mixed`, in neither
+count. `calibrate` reads each `Judge` on its own axis: the pictures the
+owner faulted for the reason it stands for (`caught`) and the pictures the
+owner liked (`false_alarms`); a picture faulted for another reason is in
+neither rate, because a verdict names one fault and says nothing of the
+others. A judge that had nothing to read against returns `None`, which is
+counted as unscored and never as a pass, and a rate over nothing is `None`:
+a clause judge with one clause unanswered and none read as missing cannot
+say, and the identity judge cannot say where the picture has fewer faces
+than its scene has people, since the one face found may be somebody else's.
+`Bar::reads` gives `Unmeasured` to a judge with too few pictures on a side,
+which gates nothing, unless a rate it does have the pictures for is already
+outside the bar (`Misses`); the bar's numbers are a proposal (IL16), and
+nothing in mecha gates on a judge's row yet. A run keeps only what the
+judge said of a picture. Where a question did not reach it, or every
+question came back empty (the command's `heard`, off the two prefixes
+`commands::replay_judge` says those failures with), nothing is kept, the
+picture is asked about again next time, and three such pictures in a row
+stop the run: a model server that is down, or whose thinking eats every
+reply, cannot fill the file with readings that say nothing. A refusal and
+an answer nobody could read are the picture's own outcome and are kept, and
+`--again` is the way to ask afresh. The count SAM makes of a new
+picture (`PeopleCheck`) is not one of these judges: it runs only inside a
+picture job that has just drawn (`SEGMENTATION-DESIGN.md` §3), so a
+picture drawn before it could be counted is not counted here.
+
 ## Video generation
 
 `videogen.rs` is the port of the private H3 server into mecha, in seam

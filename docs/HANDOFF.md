@@ -95,13 +95,28 @@ so). Open work:
   over. Whether one counted over is said, or drawn again, is a decision
   for after the manifests are read; an edit of a picture nobody has named
   the people of is still not counted.
-- **Not started:** steps 3 to 7 (judge calibration, the taste model and
-  reference bank, the nightly loop and contact sheet, scene-writing, LoRA
-  compiling). Nothing in mecha embeds a picture yet, though the embeddings
-  server loads its picture half while image learning is on
-  (`embedder::follow_image_learning`).
+- **Step 3 built, and its first read is in** (`imagelearn::calibrate`,
+  `mecha imagelearn calibrate`; the design's §9 has the table). The replay
+  judges were asked about the 102 pictures rated in the first two days, and
+  none clears the proposed bar: the vision model's people count caught 21
+  of 21 `extra_person` pictures and flagged 9 of 68 liked ones; identity
+  by `face_id` called 8 of 51 liked pictures not them; a clause read as not
+  shown flags one liked picture in three. Only SAM's count gates anything,
+  as before. To do next with it: run `mecha imagelearn calibrate` again as
+  verdicts come in (it asks only about what is new), above all once there
+  are marks of `not_them`, `not_asked` or `clothes`, of which there is 1.
+  The readings on this machine were made from the branch's build before it
+  merged, in `~/.mecha/imagelearn/judged/`.
+- **Not started:** steps 4 to 7 (the taste model and reference bank, the
+  nightly loop and contact sheet, scene-writing, LoRA compiling). Nothing
+  in mecha embeds a picture yet, though the embeddings server loads its
+  picture half while image learning is on
+  (`embedder::follow_image_learning`). Nothing stands for the `body`
+  fault (12 of 34 faulted pictures), which is the taste model's to learn.
 - **Open decisions:** IL12 (the GPU quiet window), IL13 (the pin budget,
-  2,048 MB as built) and IL14 (several first renders with the best shown).
+  2,048 MB as built), IL14 (several first renders with the best shown) and
+  IL16 (the bar a judge must clear before it gates; proposed in
+  `calibrate::Bar`, not ruled).
 - Review minors, the owner's to weigh:
   - A segmentation record that does not parse is written over by the next
     answer (`ComfyUi::segment_said`), which drops another server's entry

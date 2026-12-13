@@ -194,6 +194,16 @@ Under each picture:
   pictures can learn from them
   ([what is kept](#what-a-picture-leaves-behind)). An incognito chat has no
   thumbs and records nothing.
+- **Checking the automatic judges against your thumbs.** `mecha imagelearn
+  calibrate` shows every picture you rated to the local model and the face
+  reader, asks what each sees (how many people, whether the faces are the
+  characters', whether the picture shows what its scene says), and prints
+  how often each judge's complaint matches yours: of the pictures you
+  faulted for its reason (a thumbs down, or a Redraw with that reason), how
+  many it flagged, and of the pictures you liked, how many it flagged
+  anyway. It decides nothing; it is how you see
+  which judges are worth trusting. Each picture is asked about once, and
+  `--report` prints the table again without asking.
 - **Redraw**, also with image learning on, is what Regenerate becomes. Press
   it and it asks why: one of the same six reasons, "nothing wrong, another",
   or "no reason"; the ✕ closes the row without drawing. It then draws the
@@ -423,7 +433,10 @@ stay in its cache until you clear the site's data.
   so does `mecha persona memory forget <name> --chat <id>` for a persona
   chat. Nothing is recorded from an incognito chat. Taking a thumb back needs
   the picture still among the chat's files: once the file is gone the page
-  cannot say which picture the thumb was on. Switching image learning
+  cannot say which picture the thumb was on. What `mecha imagelearn
+  calibrate` learned of a rated picture is kept in
+  `~/.mecha/imagelearn/judged/` as numbers and yes/no answers, with none of
+  the scene's words, and goes when the chat's lines do. Switching image learning
   on also has the [embeddings server](../models/embeddings.md#switching) load
   its picture half, about 1 GiB more while that server is loaded. Recording
   verdicts does not use it; the learning that comes after will.

@@ -298,8 +298,10 @@ every comparison. It is a reward model without the RL.
   and agreement on the hardest cases the model could find is a different
   number every night. Each contact sheet carries a share of uniformly drawn
   pairs beside the least-sure ones. IL7's bar and step 3's judge
-  calibration are read off the uniform share only. **The uniform share is
-  never fitted.** Its picks are kept out of the taste model's training, or
+  calibration are read off the uniform share only. (Step 3's first read,
+  §9, is off the owner's own taps: no uniform share exists until the
+  contact sheet draws one, and its table says which it was read from.)
+  **The uniform share is never fitted.** Its picks are kept out of the taste model's training, or
   the bar would be measured in-sample on a model that then gates bank
   candidates and nightly arms.
 
@@ -641,6 +643,95 @@ Each step is useful on its own, and each has a gate before the next.
 3. **Judge calibration.** The replay judges run over verdicted pictures, and
    their agreement with the owner is measured. This decides which judges can
    gate.
+
+   **Built** (`imagelearn::calibrate`, `mecha imagelearn calibrate`;
+   `ARCHITECTURE.md` §Image generation, "The judges are read beside the
+   owner's verdicts"). The replay battery's questions are asked once of
+   every picture the owner rated, from its pinned bytes and its own chat's
+   scene record, and each judge's flags are set beside the owner's on its
+   own axis: of the pictures faulted for the reason the judge stands for,
+   how many it flagged (*caught*), and of the pictures liked, how many it
+   flagged anyway (*false alarms*). A picture counts as rated by a standing
+   thumb, or by a Redraw that named a fault or no reason. A picture faulted
+   for another reason is in neither rate. What a judge said is kept as
+   counts and closed names with none of the scene's words, and goes when
+   the picture's pin does. It gates nothing: the table is for IL16.
+
+   **Not in it: the count SAM makes of a new picture.** It runs only inside
+   a picture job that has just drawn, so that SAM never loads without the
+   image model (`SEGMENTATION-DESIGN.md` §3), and a picture drawn before
+   2026-12-12 was never counted. Its figures here are the ones measured by
+   hand that day (step 2 above); in use it is read from the manifests.
+
+   **Measured 2026-12-13, on the first two days' verdicts: no judge in the
+   battery clears the proposed bar, and only the people counts are close.**
+   102 rated pictures, every one judged, every question answered, by one
+   local vision model (`qwen4-35b-a3b-uncensored`): 68 liked, 34 faulted
+   (21 `extra_person`, 12 `body`, 1 `not_asked`). All but 7 are one-person
+   scenes. The sample is what the owner chose to rate over two days in 15
+   chats, not a uniform draw, so these are rates on those pictures.
+
+   | Judge | Stands for | Caught | False alarms | Against the bar |
+   |---|---|---|---|---|
+   | the vision model's count over the scene's people | `extra_person` | 21 of 21 | 9 of 68 | misses (false alarms) |
+   | more faces found than people | `extra_person` | 3 of 21 | 0 of 68 | misses (catches) |
+   | a library character matches no face | `not_them` | no marks | 8 of 51 | misses (false alarms) |
+   | a clause other than clothes read as not shown | `not_asked` | 0 of 1 | 23 of 68 | misses (false alarms) |
+   | a clothes clause read as not shown | `clothes` | no marks | 3 of 68 | unmeasured |
+
+   - **The vision model's count caught all 21 pictures marked for an extra
+     person and flagged one liked picture in eight.** Every flag is one
+     over. Beside SAM's count on
+     the 86 of these pictures counted on 2026-12-12: SAM was over on 19 of
+     the 21 marked and on 4 of 58 liked; the vision model on 21 of 21 and 7
+     of the same 58. Both were over on 4 liked pictures, so some of what the
+     table calls a false alarm is a second figure the owner did not mind,
+     which no count can tell from one they would. SAM's count stays the
+     gate: fewer liked pictures flagged, and it costs a second where a
+     question costs several.
+   - **The face count is blind to it.** An extra figure seldom shows a face
+     the detector finds: 3 of 21.
+   - **Identity by `face_id` flags too many liked pictures to gate as it
+     stands, and whether it catches a wrong face is not measured.** Nobody
+     has faulted a picture `not_them` yet. On the liked pictures it could
+     score, it calls 8 of 51 not them, at the one threshold
+     (`IDENTITY_MATCH`) and against the one portrait a character has. It
+     could not say for 17 more, which have fewer faces than their scene has
+     people: 16 show no face the detector finds. §6.1's guess that this
+     judge "probably needs no owner taps at all" needs the marks before it
+     can be kept or dropped; what the liked pictures say is that the
+     threshold would have to move, or the comparison widen past one pose
+     (the reference bank of §6.2), first.
+   - **The clause questions are too noisy to gate.** One in three liked
+     pictures has a clause read as not shown. By field, on the liked
+     pictures: style 8 of 19, doing 11 of 73, expression 6 of 49, setting 3
+     of 61, clothes 3 of 72. A yes/no on style reads worst, as
+     `replay_judge::clauses` already says of light and camera.
+   - **Nothing stands for `body`,** the second most common fault (12 of
+     34). That, and taste, is where the taps are worth most (step 4).
+
+   - **What was fixed before the run, and what was not.** The bar (IL16)
+     and the judges' reasons were written before any picture was judged.
+     Three rules changed while the run was under way, with about a tenth of
+     the pictures read, and each flag is worked out again from the kept
+     reading whenever the table is printed, so all 102 are read by the
+     final rules. Identity says nothing where the picture has fewer faces
+     than its scene has people (it first read that as not them), and the
+     17 unscored are that rule's. A clause judge says nothing where a
+     clause went unanswered and none was read as missing (it first read
+     that as a pass); no question went unanswered, so it moved nothing. And
+     a Redraw that names a fault counts as the owner's verdict where no
+     thumb stands, which added one `body` picture. A thumb and a Redraw on
+     one picture in one chat read as the thumb: one picture here has both,
+     a thumbs down for `not_asked` and a Redraw for `extra_person`, and it
+     is the table's one `not_asked` mark.
+
+   So of §6.1's uses, only the people count may stand in for the owner
+   today, and it already does (step 2). Bank candidates and nightly renders
+   cannot be gated on identity or clauses as they stand. What would change
+   that: marks of `not_them`, `not_asked` and `clothes`, of which there is
+   1 between them; an identity judge that compares with more than the
+   portrait (the reference bank of §6.2); and the taste model.
 4. **Taste model and reference bank,** with bank candidates waiting for the
    owner at first. Bank entries gain their source-chat field and
    `forget::forget` its `imagelib/` arm (§5). If candidates are ranked in the
@@ -817,6 +908,19 @@ Each step is useful on its own, and each has a gate before the next.
     manifest's `people_check.layout` is what real use is read by.
   - A restage onto a room photo is an edit, is counted for the record
     alone (since 2026-12-13), and is not part of this.
+- **IL16. A judge's bar (added 2026-12-13, open).** What a judge must
+  reach on the owner's rated pictures before it may stand in for the owner
+  on its axis: gate a bank candidate, pick among nightly renders, or call
+  for a redraw. *Proposed, and written into `imagelearn::calibrate::Bar`
+  before the first run so the numbers could not choose it:* at least 20
+  pictures the owner faulted for its reason and 50 the owner liked, each
+  scored by the judge; at least 0.70 of the faulted flagged, IL7's figure;
+  at most 0.10 of the liked flagged. A judge short of either count is
+  unmeasured and gates nothing, unless a rate it does have enough pictures
+  for is already outside the bar. Whether the bar is these numbers, whether
+  it is an owner setting beside IL7's, and whether it is read on the
+  owner's taps or waits for the uniform share, are the owner's to rule.
+  Nothing gates on a judge's row until then.
 
 ## 11. Out of scope
 
