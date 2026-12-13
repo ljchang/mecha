@@ -1539,7 +1539,14 @@ impl MailTools {
         message_id: Option<&str>,
     ) -> Result<Value, String> {
         let (account, emails) = self.locate_thread(account, thread_id).await?;
-        let email = pick_message(account.provider, &emails, message_id)?;
+        // `pick_message` words its refusal for the tool that saves a
+        // PDF; from here the flag is `--message` and nothing is saved.
+        let email = pick_message(account.provider, &emails, message_id).map_err(|why| {
+            why.replace(
+                "pass `message_id` for the one to save",
+                "pass `--message` with the id of the one meant",
+            )
+        })?;
         tables_of(account.provider, &account.name, thread_id, email)
     }
 

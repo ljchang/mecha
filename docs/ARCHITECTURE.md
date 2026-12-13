@@ -4517,10 +4517,12 @@ gave it. The parsing is the sanitizer's: the sender's markup is cut by
 with no attribute on anything, and what is scanned is that output and
 never the sender's bytes. A table inside a table is its own table, since
 mail lays its pages out with tables and the one with the figures is
-inside two others. Too much (a body over 8 MiB, a cell over 1,024
-characters, a row over 64 cells, more than 10,000 rows or 256 tables)
-is refused and never cut short: a statement read in part is a month
-with charges missing and nothing to say so. **A message with no HTML
+inside two others. Too much (a body over 8 MiB, a row over 64 cells,
+more than 10,000 rows or 256 tables) is refused and never cut short: a
+statement read in part is a month with charges missing and nothing to
+say so. A cell's own bound is far above any charge's (64 KiB), since
+mail puts its prose in cells too and a bound a legal footer can pass
+would refuse the whole statement for words that are no charge. **A message with no HTML
 body is refused by name**, never answered as "no tables": the mailbox
 gives none for a plain-text mail, and its hash would be the hash of
 nothing. And `statement::read` answers nothing at all, not an empty
@@ -4537,7 +4539,10 @@ unless the first figure cannot be a month, and three bare numbers with
 a two-digit year are a date only when written with slashes: with
 hyphens they are as likely a reference number, and reading one as a
 date in another month is the one way this reader could take a vendor
-off the list.
+off the list. A date with no year (`12/03`, `Dec 3`) is read by its
+month alone, and only when it is all its cell holds: a date column
+often leaves the year to the heading, and the same figures inside a
+description are not a date.
 
 **Installed by root, run as a user of its own** (`scripts/vault/install.sh`,
 V13). The binary is root's in `/usr/local/bin`, since one the owner's

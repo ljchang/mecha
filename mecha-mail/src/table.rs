@@ -25,12 +25,17 @@ use std::collections::{HashMap, HashSet};
 
 /// The largest body read. A statement is a few hundred rows.
 pub const MAX_HTML: usize = 8 << 20;
-/// The most tables, rows in all, cells in a row and characters in a
-/// cell. Past any of them the message is refused.
+/// The most tables, rows in all and cells in a row. Past any of them
+/// the message is refused: a row or a table left out is a charge
+/// missing.
 pub const MAX_TABLES: usize = 256;
 pub const MAX_ROWS: usize = 10_000;
 pub const MAX_CELLS: usize = 64;
-pub const MAX_CELL: usize = 1024;
+/// The most characters in one cell. Far above any charge's cell, on
+/// purpose: mail puts its prose in cells too (a greeting, a legal
+/// footer of a few thousand characters), and a bound a footer can pass
+/// would refuse the whole statement for words that are no charge.
+pub const MAX_CELL: usize = 64 * 1024;
 
 /// One table: its rows, each a row's cells as text.
 pub type Table = Vec<Vec<String>>;
@@ -274,6 +279,25 @@ mod tests {
         assert!(tables("<table><tr><td> </td></tr></table>")
             .unwrap()
             .is_empty());
+    }
+
+    /// A cell of prose beside the figures does not cost the figures:
+    /// mail puts a greeting and a legal footer in cells of their own.
+    #[test]
+    fn a_long_cell_of_prose_does_not_cost_the_statement_its_rows() {
+        let prose = "Please do not reply to this message. ".repeat(60);
+        assert!(prose.len() > 2000);
+        let html = format!(
+            "<table><tr><td><p>{prose}</p></td></tr><tr><td><table>\
+             <tr><td>12/03/2026</td><td>ACME CLOUD</td><td>$41.07</td></tr>\
+             </table></td></tr></table>"
+        );
+        let found = tables(&html).unwrap();
+        assert_eq!(
+            rows(&found[0]),
+            [vec!["12/03/2026", "ACME CLOUD", "$41.07"]]
+        );
+        assert_eq!(found[1][0][0], prose.trim());
     }
 
     /// Too much is refused whole: a statement cut short would be a

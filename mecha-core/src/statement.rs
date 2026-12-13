@@ -131,9 +131,12 @@ pub fn read(tables: &[Vec<Vec<String>>], vendors: &[Vendor], month: Month) -> Op
         }
         reading.rows += 1;
         let months: Vec<Month> = row.iter().flat_map(|cell| dates(cell)).collect();
-        let when = if months.contains(&month) {
+        // A date column often prints no year. Such a cell is read by its
+        // month alone, and only when the date is all the cell holds.
+        let bare: Vec<u32> = row.iter().filter_map(|cell| yearless(cell)).collect();
+        let when = if months.contains(&month) || bare.contains(&month.month) {
             When::InMonth
-        } else if months.is_empty() {
+        } else if months.is_empty() && bare.is_empty() {
             When::Undated
         } else {
             When::Another
@@ -274,6 +277,38 @@ fn from_parts(a: &str, b: &str, c: &str, slashed: bool) -> Option<Month> {
         _ => return None,
     };
     Month::of(y, m)
+}
+
+/// The month of a date written with no year, when that date is all a
+/// cell holds: `12/03`, `Dec 3`, `03 Dec`. A statement's date column
+/// often prints the day and leaves the year to the heading.
+///
+/// Only a whole cell, and only a slash or a month's name. Read out of
+/// the middle of a description, `24/7` or `1/2 PRICE` would be a date
+/// in some other month, and a date in another month is what takes a
+/// row's vendor off the list.
+fn yearless(cell: &str) -> Option<u32> {
+    let words: Vec<&str> = cell
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|w| !w.is_empty())
+        .collect();
+    let month = match words[..] {
+        [one] => {
+            let (m, d) = one.split_once('/')?;
+            if m.len() > 2 || d.contains('/') {
+                return None;
+            }
+            day(d)?;
+            digits(m)?
+        }
+        [a, b] => match (named_month(a), named_month(b)) {
+            (Some(m), None) => day(b).map(|_| m)?,
+            (None, Some(m)) => day(a).map(|_| m)?,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    (1..=12).contains(&month).then_some(month)
 }
 
 /// The month of every date written in a cell.
@@ -435,6 +470,20 @@ mod tests {
         let blank = read(&tables, &[vendor("x", &["", "  "])], december()).unwrap();
         assert!(blank.vendors.is_empty());
 
+        // A date column with no year is read by its month: this row is
+        // December's and the next is not.
+        let bare = [table(&[
+            &["12/03", "ACME*CLOUD", "$41.07"],
+            &["Nov 28", "OTHER CO", "$9.00"],
+        ])];
+        let reading = read(&bare, &vendors, december()).unwrap();
+        assert_eq!(reading.need(), ["acme-cloud"]);
+        assert_eq!(
+            (reading.vendors[0].in_month, reading.vendors[0].undated),
+            (1, 0)
+        );
+        assert_eq!(reading.other_months, 1);
+
         // No table, or tables of nothing, is not a statement with no
         // charges: there is no reading at all.
         assert_eq!(read(&[], &vendors, december()), None);
@@ -446,6 +495,43 @@ mod tests {
         let reading = read(&numbered, &vendors, december()).unwrap();
         assert_eq!(reading.need(), ["acme-cloud"]);
         assert_eq!(reading.vendors[0].undated, 1);
+    }
+
+    /// A date with no year is read only when it is the whole cell, and
+    /// only with a slash or a month's name.
+    #[test]
+    fn a_date_with_no_year_is_read_only_as_a_whole_cell() {
+        for written in [
+            "12/03",
+            "12/3",
+            " 12/03 ",
+            "Dec 3",
+            "DEC 03",
+            "03 Dec",
+            "Dec. 3",
+            "3 December",
+        ] {
+            assert_eq!(yearless(written), Some(12), "{written}");
+        }
+        for not in [
+            "12-03",
+            "12.03",
+            "13/03",
+            "12/32",
+            "0/3",
+            "12/03/2026",
+            "ACME 12/03",
+            "1/2 PRICE",
+            "24/7",
+            "Dec",
+            "3",
+            "May be",
+            "Dec 3 2026",
+            "$41.07",
+            "",
+        ] {
+            assert_eq!(yearless(not), None, "{not}");
+        }
     }
 
     #[test]
