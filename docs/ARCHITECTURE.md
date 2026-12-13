@@ -879,8 +879,9 @@ The routes, in the result's own words and the manifest's `route`:
   seen from behind (owner, 2026-11-13). Where the faces cannot be compared
   it is kept only for a view from in front, and a view from beside or
   behind is asked in words with no face in them (`DETAIL_PROMPT_AWAY`).
-  Never on a first-person picture (`Plan::camera_only`), and never counted
-  for its people (an edit of one picture, not a new one).
+  Never on a first-person picture (`Plan::camera_only`). Its people are
+  counted once, on the pass that is kept, for the record alone (below,
+  "counted after it is drawn").
 - **A first-person camera's holder is the viewer** (`picture::first_person_holder`
   for what the camera says and the owner's character, `picture::plan` for
   the order and what the cast adds):
@@ -1317,12 +1318,12 @@ loop is what stops a picture loop (`IMAGE-DESIGN.md` §5.5).
   model the admission gauge assumes. A call that may segment asks for
   `SEGMENT_NEED_MB` on top, where the server can segment (a Mac, which is
   not asked, always). A call may segment when `mask` is words or a painted
-  region's words are about a face. The count below is asked for beside it
-  only for a call that may be counted (`picture::Call::counts_people`: no
-  mask, regions or retouch) and
-  only where the memory is there: short of it the picture is admitted as
-  it was before the count existed and is not counted, never refused for
-  it.
+  region's words are about a face. The count below is asked for beside it for every call, since any
+  picture may be counted (drawn again only where
+  `picture::Call::draws_again_when_over` holds: no mask, regions or
+  retouch), and only where the memory is there: short of it the picture is
+  admitted as it was before the count existed and is not counted, never
+  refused for it.
   - **S1: words in `mask`** become the mask SAM finds for them, prepared as
     paint is. Anything that keeps them from being one (not installed, an
     error, nothing found, too small) draws the whole picture and says why;
@@ -1337,8 +1338,9 @@ loop is what stops a picture loop (`IMAGE-DESIGN.md` §5.5).
 - **A new picture is counted after it is drawn** (`imagegen::PeopleCheck`,
   2026-11-12). The finished picture goes back to SAM in the same job, one
   mask a find (`people_graph`, `people_in`), and a picture showing more
-  people than its scene has is drawn again at a fresh seed, at most twice
-  more (`PEOPLE_REDRAWS`); the kept render's seed is the record's.
+  people than its scene has is drawn again at a fresh seed, never one the job has
+  already drawn at, at most twice more (`PEOPLE_REDRAWS`); the kept
+  render's seed is the record's.
   - **"person" is what SAM is asked for.** It returns two people who
     touch as one find, and a forearm reaching into the frame as a person.
     "head" finds the touching copy but calls two heads in many faces seen
@@ -1350,7 +1352,27 @@ loop is what stops a picture loop (`IMAGE-DESIGN.md` §5.5).
     out of frame (`Plan::offstage`) and no first-person view
     (`Plan::seen_from`): there a hand or an arm of the person not drawn
     is in the frame, and SAM counts it (3 to 5 finds where the scene had
-    2). An edit and a layered build are not counted.
+    2).
+  - **Every other picture whose scene lists its people is counted for
+    the record alone** (`Again::RecordOnly`, since 2026-12-13): an edit of a
+    picture (edited, retouched, re-shot, a painted or worded mask),
+    people placed or restaged onto a room photo, a layered build, and a
+    new picture with a retouch line beside its scene. Counted once, as
+    the picture will be saved: after a re-shoot's second pass, and after
+    a masked edit is laid over its original. Never drawn again and never
+    said, and the manifest's row has `record_only: true`. The same
+    pictures are left out as above, and two more: one whose camera is
+    someone's eyes, which an edit of a picture keeps without the plan
+    saying so, and one whose change names a crowd in the caller's own words (a
+    retouch line, a painted region's; never a sentence the plan
+    composes, since "Place the people described below in this room."
+    is every placement's). Counted afterwards over the
+    pictures on record, 12 of 112 such one-person pictures were over (6
+    of 16 placed, 4 of 30 retouched, 1 of 25 edited, 1 of 27 restaged
+    onto a room photo, 0 of 14 re-shot). What a count over means on an
+    edit, where the extra person may have been on the canvas before it,
+    and what drawing again would cost the edit, are not measured: the
+    record is kept to read them from.
   - **Which are drawn again, and which render is kept, follow how the
     picture took its seed** (`imagegen::Again`). At a seed of its own: the
     render with the fewest people, the first on a tie. A restage at its
@@ -1390,7 +1412,9 @@ loop is what stops a picture loop (`IMAGE-DESIGN.md` §5.5).
     its place may look different from the picture it was restaged from;
     and, when none did or none was allowed, how many people the picture
     seems to show against the scene's. The manifest's `people_check` holds
-    the counts, and for a restage drawn more than once its `layout`: each
+    the counts, `record_only` for a picture counted for the record alone
+    (of which the result says nothing), and for a restage drawn more than
+    once its `layout`: each
     render's `layout_similarity` to the picture restaged from, the first at
     the scene's seed and the rest not, which is what a fresh seed cost the
     room.
@@ -1414,13 +1438,15 @@ loop is what stops a picture loop (`IMAGE-DESIGN.md` §5.5).
     `stopped` in the manifest, no SAM on the server or no memory for the
     count leaves `people_check` null, and none is a refusal. `[image] people_check = false` draws every picture once.
   - **A server that cannot segment is said by the doctor, since no
-    picture says it.** Each answer the count's ask gets
-    (`ComfyUi::segments`) is kept per server in
+    picture says it.** Each answer a count's ask or a worded mask's gets
+    (`ComfyUi::asked_to_segment`) is kept per server in
     `~/.mecha/image/segmentation.json` (`imagegen::Segmenting`),
     rewritten only when the answer changes, and `mecha doctor` reports a
-    "cannot" for the server `[image]` names, with why and since when
-    (`check_image_segmentation`). A server that could not be asked writes
-    nothing. On 2026-12-12 a machine whose ComfyUI model paths listed no
+    "cannot" for the server `[image]` names, with why, how long ago it was
+    first said, and what mends that reason: a ComfyUI with no SAM 3 node
+    needs updating, and one with the node needs the checkpoint in a folder
+    it reads (`check_image_segmentation`). A server that could not be
+    asked writes nothing. On 2026-12-12 a machine whose ComfyUI model paths listed no
     checkpoints folder was found to have counted none of 579 pictures in
     four weeks; of the 428 with one person in the scene, 64 counted over
     when the count was run afterwards.

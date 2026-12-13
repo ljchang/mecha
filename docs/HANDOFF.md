@@ -22,6 +22,52 @@ maps which document holds what.
 
 ## Where the work is
 
+**Image learning (2026-12-13).** Steps 1 and 2a of
+`IMAGE-LEARNING-DESIGN.md` §9 are merged, deployed and switched on on this
+machine (`mecha features enable image_learning`); HISTORY has the entry.
+The owner's taps are recorded (`imagelearn`,
+`mecha-cli/src/commands/serve/verdicts.rs`), the
+picture card's Regenerate is Redraw and asks why, and a new picture's
+people are counted on a server that can segment, which this machine's
+could not until 2026-12-12 (`doctor::check_image_segmentation` now says
+so). Open work:
+- **To read, from 2026-12-20:** the manifests' `people_check` on pictures
+  drawn in real use, with the owner's LoRA. A restage that counts a person
+  too many is drawn again at fresh seeds (IL15, `imagegen::Again::IfRight`),
+  and on a replay with no LoRA that fixed 4 of 9. `seen` and `kept` give
+  the fix rate, and `layout` how far the room moved. One redraw, not two,
+  is the fallback if the wait is not worth it.
+- **Not built: the rest of step 2.** A Redraw's reason is recorded and
+  does not change the draw. `extra_person` needs no action of its own
+  (the count is it); `body` has 7 marked pictures and the other four
+  reasons none, so none can be measured against a plain Regenerate yet.
+  IL11's deliberate variation is not built either.
+- **Counted, and nothing done with the count:** an edit of a picture (a
+  retouch, a masked edit, a restage or a placement onto a room photo, a
+  re-shoot) and a layered build are counted for the record alone
+  (`imagegen::Again::RecordOnly`, the row's `record_only`). Run afterwards
+  over the pictures on record, 12 of 112 such one-person pictures counted
+  over. Whether one counted over is said, or drawn again, is a decision
+  for after the manifests are read; an edit of a picture nobody has named
+  the people of is still not counted.
+- **Not started:** steps 3 to 7 (judge calibration, the taste model and
+  reference bank, the nightly loop and contact sheet, scene-writing, LoRA
+  compiling). Nothing in mecha embeds a picture yet, though the embeddings
+  server loads its picture half while image learning is on
+  (`embedder::follow_image_learning`).
+- **Open decisions:** IL12 (the GPU quiet window), IL13 (the pin budget,
+  2,048 MB as built) and IL14 (several first renders with the best shown).
+- Review minors, the owner's to weigh:
+  - A segmentation record that does not parse is written over by the next
+    answer (`ComfyUi::segment_said`), which drops another server's entry
+    until that server is asked again.
+  - A "cannot" on file stays while nothing asks: with
+    `[image] people_check = false` and no mask asked for by words, the
+    doctor keeps saying it after the server is mended.
+  - `Again::keeps`' two rules give the same answer in every state the loop
+    can reach today, since a first count two or more over stops it
+    (`FAR_OVER`). They are kept apart on purpose.
+
 **Qwen4 on two slots (2026-12-10).** Merged and deployed (#970, #972);
 HISTORY has the entry, and the machine's state is under "Environment as
 left". Two things are open:

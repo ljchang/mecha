@@ -152,12 +152,16 @@ It also picks a size: `square` (1024×1024), `landscape` (1344×768) or
   it is drawn again at other seeds as well, and the first is kept unless a
   later one no longer shows too many: the room can look different in a
   picture fixed this way, and the result says so.
+  A picture that changes an earlier one (an edit, a retouch, people placed
+  in a room photo) is counted too, but only for the record: it is not
+  drawn again and nothing is said.
   `[image] people_check = false` turns the count off. The count needs SAM
   3.1 on the image server, which installs with the image feature. On a
   server without it every picture is still drawn, none is counted, and
-  `mecha doctor` says so, with the server's reason: on a ComfyUI you set up
-  yourself, the checkpoint has to be in a folder the server reads its
-  checkpoints from.
+  `mecha doctor` says so, with the server's reason and what mends it: on a
+  ComfyUI you set up yourself, either the checkpoint has to be in a folder
+  the server reads its checkpoints from, or the ComfyUI is older than its
+  SAM 3 node and needs updating.
 
 `mecha run`, `mecha batch` and evals can also pass a `seed` to reproduce a
 new picture. A chat's schema has no seed, since models mostly copied an

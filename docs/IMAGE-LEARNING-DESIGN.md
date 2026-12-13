@@ -593,7 +593,22 @@ Each step is useful on its own, and each has a gate before the next.
      one-person scenes: 15 of 144 new, 33 of 179 restaged, 5 of 20 redrawn,
      6 of 16 placed, 4 of 30 retouched, 1 of 25 edited, 0 of 14 reshot. It
      is over in 15 of 83 two-person scenes and in 23 of 26 three-person
-     ones, which nobody has looked at.
+     ones.
+   - **The three-person count is right, and 18 of the 23 are one chat**
+     (looked at 2026-12-13, every picture by eye against its count). The
+     26 were drawn at 10 seeds, 7 of them with a picture over, and the
+     count matched what each picture shows. In 5 pictures at 2 seeds, the
+     cast three library characters, the extra figure is a second copy of
+     one of them: the doubling of `IMAGE-COMPILER-RESEARCH.md` E14. In 18
+     at 5 seeds, one chat over three days, the picture holds one or two
+     people more than the three its scene lists, guests of the gathering
+     it is set at: 2 of those scenes name others in their words
+     (`more_than_listed` leaves them uncounted) and 16 do not. 13 of the
+     18 are restages, which kept the guests with the seed. Of the 23, 12
+     are two or more over, which the count records and neither draws
+     again nor says (`FAR_OVER`). Nothing here is a counter fault, and
+     three chats are not a rate: three-person scenes are read again from
+     the manifests of pictures counted as they are drawn.
    - **So a Redraw of these is already the counted draw.** All 21 are
      scenes on record with their setting in words, and a Redraw of such a
      picture is drawn new at a fresh seed (`Render::New`), which the count
@@ -602,7 +617,7 @@ Each step is useful on its own, and each has a gate before the next.
      does on a server that can segment, and there is no second arm to
      measure it against. It is not every Redraw. On a room photo a
      Redraw is drawn onto the photo again, and with no scene record it is an
-     edit of the picture shown: both are edits, and neither is counted; nor is a first-person view, a picture with someone named out
+     edit of the picture shown: both are edits, and neither is drawn again (the first is counted for the record alone since 2026-12-13; the second has no cast to count against); nor is a first-person view, a picture with someone named out
      of frame, or a scene whose words name a crowd. Whether any of the 21
      was one of those last three is not in the records this was read from.
      What the reason is still good for is the readout: a counted
@@ -613,11 +628,15 @@ Each step is useful on its own, and each has a gate before the next.
      words, far over the cast) is not a pass.
    - **What the count does not reach** is where most of the marks are. A
      restage with its setting in words keeps the scene's seed unless it
-     names a size, so it is counted and said, never drawn again: 10 of the
+     names a size, so it was counted and said, never drawn again: 10 of the
      21, and of the 152 such one-person restages on record, 32 count over.
-     A restage onto a room photo is an edit and is not counted at all (run
+     (Since IL15 it is drawn again at other seeds, §10.)
+     A restage onto a room photo is an edit and was not counted at all (run
      here anyway, 1 of 27 is over), like a picture placed in a room, a
-     retouch and an edit. IL15 is the first of these.
+     retouch and an edit. IL15 is the first of these. Since 2026-12-13
+     the rest are counted as they are drawn, for the record alone
+     (`imagegen::Again::RecordOnly`): never drawn again and never said,
+     until the manifests say what a count over means on an edit.
 
 3. **Judge calibration.** The replay judges run over verdicted pictures, and
    their agreement with the owner is measured. This decides which judges can
@@ -796,8 +815,8 @@ Each step is useful on its own, and each has a gate before the next.
     the picture restaged from was 0.66 at the median at the scene's seed
     and 0.35 at fresh seeds. The owner shipped it on those numbers; the
     manifest's `people_check.layout` is what real use is read by.
-  - A restage onto a room photo is an edit, is not counted, and is not
-    part of this.
+  - A restage onto a room photo is an edit, is counted for the record
+    alone (since 2026-12-13), and is not part of this.
 
 ## 11. Out of scope
 
