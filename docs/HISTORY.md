@@ -32,7 +32,8 @@ slot, its records in `in-run.jsonl` and the store. #990 (merged
 expectation against what the run received next. #1008 (merged
 `ffce8a74e`) and its minors #1024 (merged `4f9538c9e`) read a kept record
 again under a charter line that changed. Deployed as each merged, the last
-with main `0609897a2` on 2026-12-12; #1024 is not yet installed.
+with main `0609897a2` on 2026-12-12 and #1024 with main `31b5c8b32` on
+2026-12-13.
 `ARCHITECTURE.md` §the goal system has the rules, and the design's §8 the
 owner's five rulings.
 

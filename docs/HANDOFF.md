@@ -23,8 +23,8 @@ maps which document holds what.
 ## Where the work is
 
 **Situated appraisal (2026-12-13).** All five steps of
-`SITUATED-APPRAISAL-DESIGN.md` §9 are merged, and all but #1024's minors
-are deployed and on on this machine (`[agent] in_run_appraisal = true`,
+`SITUATED-APPRAISAL-DESIGN.md` §9 are merged, deployed and on on this
+machine (`[agent] in_run_appraisal = true`,
 builds with `memory-prototype`); HISTORY has the entry. A run started by
 `mecha run` or a typed web-chat turn is appraised at its decision points
 by a quarantined pass (`appraisal_run::InRunAppraiser`), each record's
@@ -54,7 +54,6 @@ reads an appraisal back into a run. Open work:
 - **Owed:** an `unplaced` verdict caused only by a transcript that may
   have been cut short is never tried again (`expectation::judge_due`
   passes over a record that has a verdict).
-- **Not installed:** #1024, which changes none of that.
 - Review minors, the owner's to weigh:
   - `KeptAppraisals` holds its records and their kinds as two vectors in
     step, checked where they are read and not made one.
