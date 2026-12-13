@@ -12,6 +12,7 @@
 use crate::definition::Definitions;
 use crate::entry::{Digest, Entry, Handle, NewEntry};
 use crate::fetch::{NotFetched, Period};
+use crate::month::{SavedFile, VendorRow};
 use crate::service::NotSent;
 use crate::store::{Listed, Listing, Refusal};
 use serde::{Deserialize, Serialize};
@@ -70,6 +71,25 @@ pub enum Request {
         vendor: String,
         period: Period,
     },
+    /// Sets the vendors a month needs an invoice from: the ones with a
+    /// charge on the owner's statement for it. The owner's side sets
+    /// it; a call for the month cannot.
+    Need {
+        period: Period,
+        vendors: Vec<String>,
+    },
+    /// The invoices a month needs: a fetch for each vendor on its list
+    /// with nothing kept, and every kept file not yet said to be saved.
+    /// The month is the one the charges are in.
+    Month {
+        period: Period,
+    },
+    /// The files of a month the caller wrote. They are not handed over
+    /// again.
+    Saved {
+        period: Period,
+        files: Vec<SavedFile>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,6 +117,16 @@ pub enum Response {
     Fetched {
         invoices: Vec<Fetched>,
     },
+    /// The list as it was stored: each vendor once, in order.
+    Needed {
+        vendors: Vec<String>,
+    },
+    /// Followed on the wire by each row's files, row by row and in each
+    /// row's order, each `len` bytes.
+    Month {
+        vendors: Vec<VendorRow>,
+    },
+    Noted,
     Refused {
         kind: RefusalKind,
         message: String,
@@ -149,6 +179,8 @@ pub enum RefusalKind {
     /// The whole fetch ran out of time. Requests were sent and uses of
     /// the token were counted before it did; nothing is handed over.
     TookTooLong,
+    /// The month has no list of the vendors it needs.
+    NoNeedList,
     /// The request could not be read.
     Protocol,
     /// A kind a later build added.
@@ -186,6 +218,7 @@ impl From<NotFetched> for Response {
     fn from(why: NotFetched) -> Response {
         let kind = match &why {
             NotFetched::NoDefinition(_) => RefusalKind::NoDefinition,
+            NotFetched::NoMonthBefore(_) => RefusalKind::Invalid,
             // The entry's own refusal keeps its own word.
             NotFetched::NotSent(NotSent::Entry(refusal)) => return refusal.clone().into(),
             NotFetched::NotSent(NotSent::Request(_)) => RefusalKind::NotSent,
@@ -231,6 +264,7 @@ mod tests {
             RefusalKind::NotSent,
             RefusalKind::Vendor,
             RefusalKind::TookTooLong,
+            RefusalKind::NoNeedList,
             RefusalKind::Protocol,
         ] {
             let text = serde_json::to_string(&Response::refused(kind, "x")).unwrap();

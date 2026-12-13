@@ -10,6 +10,7 @@ use clap::{Parser, Subcommand};
 use mecha_vault::client::Client;
 use mecha_vault::definition::{plain_segment, Charged, Definition};
 use mecha_vault::fetch::{Invoice, Period};
+use mecha_vault::month::{SavedFile, VendorRow, VendorState};
 use mecha_vault::proto::RefusalKind;
 use mecha_vault::service::{serve, Service};
 use mecha_vault::{
@@ -114,6 +115,28 @@ enum Command {
         #[arg(long)]
         out: PathBuf,
     },
+    /// Say which vendors a month needs an invoice from: the ones with a
+    /// charge in it. mecha sets this from the month's statement; this
+    /// is the same by hand.
+    Need {
+        /// The month the charges are in: YYYY-MM.
+        period: Period,
+        /// The vendors, as their handles name them.
+        vendors: Vec<String>,
+        /// The month needs no vendor.
+        #[arg(long, conflicts_with = "vendors")]
+        none: bool,
+    },
+    /// Fetch what a month needs, and show where each vendor stands.
+    /// What was fetched is kept by the vault until it is saved.
+    Month {
+        /// The month the charges are in: YYYY-MM.
+        period: Period,
+        /// Where the files go. Nothing there is replaced, and a file
+        /// written is not handed over again.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// The vendors the vault has a definition for, and what each says.
     Vendors {
         /// Read this file instead, and say whether it is a definition the
@@ -214,6 +237,79 @@ fn run(cli: Cli) -> Result<(), String> {
                 .check(&handle)
                 .map_err(|e| e.to_string())?;
             println!("The value of {handle} opens with this machine's key.");
+            Ok(())
+        }
+        Command::Need {
+            period,
+            vendors,
+            none,
+        } => {
+            if vendors.is_empty() && !none {
+                return Err(
+                    "name the vendors with a charge that month, or say --none for a month \
+                     that needs no vendor"
+                        .into(),
+                );
+            }
+            let stored = connect(&socket)?
+                .need(period, &vendors)
+                .map_err(|e| e.to_string())?;
+            match stored.as_slice() {
+                [] => println!("{period} needs no vendor."),
+                vendors => println!("{period} needs: {}", vendors.join(", ")),
+            }
+            Ok(())
+        }
+        Command::Month { period, out } => {
+            let mut client = connect(&socket)?;
+            let rows = client.month(period).map_err(|e| e.to_string())?;
+            if rows.is_empty() {
+                println!("{period} needs no vendor.");
+            }
+            let mut written = Vec::new();
+            let mut not_written = 0;
+            let mut handed = 0;
+            for (row, files) in &rows {
+                print!("{}", describe_row(row));
+                handed += files.len();
+                let Some(out) = &out else { continue };
+                for (named, file) in row.files.iter().zip(files) {
+                    let invoice = Invoice {
+                        id: named.id.clone(),
+                        period: named.period,
+                        amount_cents: named.amount_cents,
+                        file: file.clone(),
+                    };
+                    match save(out, &row.vendor, &invoice) {
+                        Ok(path) => {
+                            println!("  saved {}", path.display());
+                            written.push(SavedFile {
+                                vendor: row.vendor.clone(),
+                                id: named.id.clone(),
+                            });
+                        }
+                        Err(why) => {
+                            println!("  not saved: {why}");
+                            not_written += 1;
+                        }
+                    }
+                }
+            }
+            // Only what was written is said to be saved; the rest is
+            // still the vault's to hand over.
+            if !written.is_empty() {
+                client.saved(period, &written).map_err(|e| {
+                    format!("the files were written, and the vault was not told: {e}")
+                })?;
+            }
+            if out.is_none() && handed > 0 {
+                println!("The vault keeps them. Give --out DIR to save them.");
+            }
+            if not_written > 0 {
+                return Err(format!(
+                    "{not_written} file(s) were not saved; the vault still keeps them"
+                ));
+            }
             Ok(())
         }
         Command::Fetch {
@@ -483,6 +579,48 @@ fn save(dir: &Path, vendor: &str, invoice: &Invoice) -> Result<PathBuf, String> 
         .and_then(|()| file.sync_all())
         .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     Ok(path)
+}
+
+/// One vendor's row for a month, as the owner reads it.
+fn describe_row(row: &VendorRow) -> String {
+    let mut out = match &row.state {
+        VendorState::Fetched => format!("{}: fetched\n", row.vendor),
+        VendorState::NoInvoice => format!(
+            "{}: its list was read whole and has no invoice for that month's charge\n",
+            row.vendor
+        ),
+        VendorState::InProgress => {
+            format!("{}: still fetching; ask again\n", row.vendor)
+        }
+        VendorState::Broken { message, .. } => {
+            format!("{}: not fetched: {message}\n", row.vendor)
+        }
+        VendorState::Unknown => format!(
+            "{}: in a state this command does not know; the vault is a later build\n",
+            row.vendor
+        ),
+    };
+    for file in &row.files {
+        // The id is the vendor's text, checked to be a plain segment.
+        let amount = file.amount_cents.map_or("amount not read".into(), money);
+        out.push_str(&format!(
+            "  invoice {} for {} ({}, {})\n",
+            file.id,
+            file.period,
+            amount,
+            size(file.len)
+        ));
+    }
+    if row.later > 0 {
+        out.push_str(&format!(
+            "  {} more kept, to come with the next call\n",
+            row.later
+        ));
+    }
+    if row.saved > 0 {
+        out.push_str(&format!("  {} saved before\n", row.saved));
+    }
+    out
 }
 
 /// Hundredths as `41.07`.
@@ -1006,6 +1144,33 @@ mod tests {
             .command,
             Command::Fetch { .. }
         ));
+        assert!(matches!(
+            Cli::try_parse_from(["mecha-vault", "need", "2026-12", "acme-cloud", "other-co"])
+                .unwrap()
+                .command,
+            Command::Need { none: false, .. }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["mecha-vault", "need", "2026-12", "--none"])
+                .unwrap()
+                .command,
+            Command::Need { none: true, .. }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["mecha-vault", "month", "2026-12"])
+                .unwrap()
+                .command,
+            Command::Month { out: None, .. }
+        ));
+        for bad in [
+            vec!["mecha-vault", "need", "2026-12", "acme-cloud", "--none"],
+            vec!["mecha-vault", "need", "acme-cloud"],
+            // A call for a month names no vendor.
+            vec!["mecha-vault", "month", "2026-12", "acme-cloud"],
+            vec!["mecha-vault", "month", "December"],
+        ] {
+            assert!(Cli::try_parse_from(&bad).is_err(), "{bad:?}");
+        }
         // A month is YYYY-MM, and where the files go is said.
         for bad in [
             vec!["mecha-vault", "fetch", "acme-cloud", "2026-11"],
@@ -1187,6 +1352,49 @@ mod tests {
         assert!(refused.unwrap_err().contains("is not usable"));
         let refused = entry_to_add(&socket, named("acme-cloud/api_token", None));
         assert!(refused.unwrap_err().contains("is not usable"));
+    }
+
+    #[test]
+    fn a_months_row_is_shown_as_where_the_vendor_stands() {
+        use mecha_vault::proto::Fetched;
+        let row = |state: VendorState| VendorRow {
+            vendor: "acme-cloud".into(),
+            state,
+            files: vec![],
+            later: 0,
+            saved: 0,
+        };
+        let mut fetched = row(VendorState::Fetched);
+        fetched.files = vec![Fetched {
+            id: "inv-11".into(),
+            period: "2026-11".parse().unwrap(),
+            amount_cents: Some(4107),
+            len: 17,
+        }];
+        fetched.later = 1;
+        fetched.saved = 2;
+        assert_eq!(
+            describe_row(&fetched),
+            "acme-cloud: fetched\n  invoice inv-11 for 2026-11 (41.07, 17 bytes)\n  \
+             1 more kept, to come with the next call\n  2 saved before\n"
+        );
+        // A row that is not fetched says which of the other things it
+        // is, and none of them reads as "no invoice" but the one.
+        let broken = VendorState::Broken {
+            kind: RefusalKind::Vendor,
+            message: "the vendor answered the list of invoices with status 503".into(),
+        };
+        for (state, says) in [
+            (VendorState::NoInvoice, "has no invoice"),
+            (VendorState::InProgress, "still fetching"),
+            (broken, "not fetched: the vendor answered"),
+            (VendorState::Unknown, "a later build"),
+        ] {
+            let shown = describe_row(&row(state));
+            assert!(shown.contains(says), "{shown}");
+            assert_eq!(shown.lines().count(), 1, "{shown}");
+            assert_eq!(shown.contains("no invoice"), says == "has no invoice");
+        }
     }
 
     #[test]

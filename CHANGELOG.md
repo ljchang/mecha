@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The vault fetches what a month needs and keeps it until it is
+  saved** (`mecha-vault need`, `mecha-vault month`). A month's need list
+  names the vendors with a charge in it; a call for the month names no
+  vendor, and a month with no list is refused, never read as needing
+  nothing. Each vendor is its own row (fetched, no invoice, still
+  fetching, or not fetched and why), so one vendor failing does not cost
+  the others their files. What was fetched is kept under the vault's own
+  directory and handed over on every call until the caller says which
+  files it wrote; a file said to be saved is not handed over twice. One
+  fetch runs for a vendor and a month however many calls ask, and a call
+  that stops waiting does not stop it. `mecha-vault month <YYYY-MM>
+  --out DIR` writes the files and says so. Nothing in mecha calls this
+  yet.
 - **The vault can fetch a vendor's invoices for a month** (`mecha-vault`,
   `Service::fetch`), by the vendor's definition: it lists the vendor's
   invoices with the approved token, takes the ones for that month and

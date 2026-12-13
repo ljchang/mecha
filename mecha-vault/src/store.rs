@@ -249,6 +249,11 @@ impl Store {
         })
     }
 
+    /// The vault's own directory.
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     fn entry_path(&self, handle: &Handle) -> PathBuf {
         self.dir
             .join(format!("{}{ENTRY_SUFFIX}", handle.file_stem()))

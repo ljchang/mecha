@@ -30,6 +30,7 @@ pub mod client;
 pub mod definition;
 mod entry;
 pub mod fetch;
+pub mod month;
 pub mod proto;
 mod seal;
 pub mod service;
