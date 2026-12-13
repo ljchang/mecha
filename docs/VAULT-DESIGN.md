@@ -66,7 +66,7 @@ case is read here as the end of that wait.
 a run ──▶ invoice_fetch(period)                  typed; a month, no vendor, no URL
             │   MCP over stdio, on the turn
             ▼
-      a relay                   (a child of mecha, one per build of its tools; holds no secret)
+      a relay                   (a child of mecha, one per build of its tools; holds nothing)
             │   the service's socket
             ▼
       the vendor service        (long-lived; its own process and, on Linux, its own user)
@@ -421,10 +421,8 @@ from the vault's crate. **mecha starts one wherever it builds an agent's
 tools, which is not once per session**: a `run` or a `chat` builds them
 once, and `mecha serve` builds them once and shares that one registry and
 its clients across every chat (`follow::Bound`). The relay forwards calls
-to the service's socket and holds no credential, no vendor session and
-nothing of a vendor's. It carries one fact of its own, what it answered
-about `destructive` when its tools were listed (§7), and sends it with
-every call; the service, which sees installs, is what acts on it. Two things rest on
+to the service's socket and holds no credential, no vendor session,
+nothing of a vendor's and no state of its own. Two things rest on
 it and are stated here so they are not accidents. The relay's file name,
 in an entry from the operator's own global config (`from_operator`), is
 what makes the server first-party (`FirstParty::of`), so it is the relay
@@ -778,30 +776,26 @@ background work while nothing decodes.
 | `private_data` | yes | an invoice is the owner's |
 | `untrusted_input` | yes, by the entry mecha writes, and the result is `external` in code | the typed rows and the PDF came from outside |
 | `egress` | **`Blind`** (V12) | the schema has no destination: the model sends a month, and the vendors come from the owner's marked statement and installed recipes |
-| `destructive` | **decided when the server lists its tools**, never claimed read-only | see below; this moves the capability the approver reads, not the effect class, which stays `Workspace` |
+| `destructive` | **yes, fixed**, and never claimed read-only | see below; on mecha's side this is a label, and the effect class stays `Workspace` |
 
-**`destructive` cannot be a fixed no.** A recipe may name a request that is
-not a `GET` (§4), the harness cannot check that list, and one tool serves
-every vendor, so a fixed value would be earned against a file. The server
-therefore answers from what is installed: not destructive only while every
-approved recipe's non-`GET` requests are its sign-in's own, and destructive
-as soon as one recipe names any other, a read sent as a `POST` included.
-mecha reads this once, when it builds its tools and lists the server's,
-and the answer is frozen there: nothing in `mcp.rs` listens for a server
-saying its tools changed. That is once per `run` or `chat`, and **once per
-binding of `mecha serve`**, whose chats share one registry, so a new chat
-does not get a fresh reading. A binding is rebuilt, and the servers
-connected again, when the web app switches model (`follow::build`, a private function), and
-otherwise lasts as long as the process. The enforcement is therefore the
-service's. The relay sends the answer it gave with every call, and the
-service will not run, for a caller that was told "not destructive", a
-recipe whose install would have changed that answer: its row says mecha
-must build its tools again, which for the web app is a new binding: a
-restart of `mecha serve` is the sure way, and a model switch does it too.
-The page that approves such a recipe says so before the owner signs.
-The cost is honest and blunt: one such vendor makes the tool destructive
-for all of them, and installing the first one costs the web app a rebuild. If that bites, those vendors get a tool of their own,
-designed then.
+**`destructive` is a fixed yes, and it is a label, not a control.** A
+recipe may name a request that is not a `GET` (§4), the harness cannot
+check that list, and one tool serves every vendor, so a "no" would be
+earned against a file mecha cannot read. An earlier draft had the server
+answer from what was installed and built a mechanism to keep that answer
+honest after a later install. Review showed the answer moves nothing here:
+`effect::resolve` returns `Workspace` before it looks at `destructive`,
+and what the approver reads is `read_only`, which an MCP tool has only by
+claiming it. This tool never claims it. So a call meets the approver, or
+an approval rule of the owner's, the same way whatever is installed, and
+the mechanism guarded a difference that did not exist. It is gone, and with it the relay's one
+fact and the rebuild an install would have cost.
+
+**What stands between a recipe's write and a vendor's site is the vault's
+alone**: the owner approved that recipe's request list by its hash with
+the passkey (§5), and the service refuses on the wire any request the
+list does not name (§4). mecha's approver was never that control and this
+file no longer writes as if it were.
 
 **`Blind` is earned in code, as `TRIFECTA.md` channel 2b requires, and
 met as the class is written.** `Egress::Blind` is a recipient that
@@ -948,7 +942,7 @@ Stated so nobody mistakes it for closed.
 | Step | What | Gate |
 |---|---|---|
 | 0 | From the last cycle's list, count the missing receipts each route would have covered. Read the last cycle's statement with a program and no model, and count the charges it matches to a vendor. Kept in the chat's folder, not here. | The count exists before step 1 is built. The owner chose step 1's vendor ahead of it (V14); a count in which that vendor covers no missing receipt goes back to the owner. The statement's lines can be read and matched without a model, or V12 goes back to the owner. |
-| 1 | The vault at rest, `mecha-vault add` and `approve`, the relay, the API route, the statement mark and the need list, `invoice_fetch` for one built-in API vendor. `TRIFECTA.md` channel 2b gains the fourth blind sender, with §7's argument, and `EGRESS-DESIGN.md`'s table of senders gains its row (and `mail_message_pdf`'s, which it lacks). | A real invoice lands in a chat folder and matches its charge to the cent. A canary token appears in no transcript, log, or session record. With `block_sends_after_private` on, the call is refused and the refusal says why. The tool's schema has one field. Connected through the entry the feature writes, the tool's class is `Egress::Blind`, asserted as the mail tool's test asserts it, and the same test shows it `Chosen` with `external_send` forced or `openWorldHint` set. A caller told "not destructive" is refused a recipe whose install changed that answer, from a second chat of one `mecha serve` as from the first, and is served it after a restart or a model switch. A month with no marked statement is refused; a vendor with no charge on the marked statement is not signed in to; a file a tool wrote into the upload folder is not a statement until the owner marks it, and no tool can mark; a statement that is only a picture is refused, and a PDF with a text layer on a machine without `pdftotext` is refused by that name instead. The need list is made from the descriptors the built-in vendor's definition states, and `approve` printed them. A request the entry does not list is refused, and a redirect to an unlisted host is refused with nothing sent to it. An entry whose host resolves to a loopback, private or tailnet address is refused with nothing sent. An entry added or changed after its approval is not attached to, and `approve` without `sudo` is refused; run seconds after another `sudo` on the same terminal, it still asks for the password. The internal-address list is one crate's, taken by `http_fetch`, the mail renderer and the vault, and what the first two refused before they still refuse. The list is the widest of them, so `http_fetch` newly refuses a multicast address and one under `64:ff9b::/96`, each measured, since those are the cases a wrong merge would lose. A confined child's connection to the socket fails, measured on each backend the feature allows, and with `landlock` configured the feature refuses to start; with no sandbox configured it starts, and setup says in words that every tool can use what an entry lists. Under V13's layout the vault's files cannot be read as the owner; in the same-user fallback they cannot be read by a confined tool, which is all that row buys. |
+| 1 | The vault at rest, `mecha-vault add` and `approve`, the relay, the API route, the statement mark and the need list, `invoice_fetch` for one built-in API vendor. `TRIFECTA.md` channel 2b gains the fourth blind sender, with §7's argument, and `EGRESS-DESIGN.md`'s table of senders gains its row (and `mail_message_pdf`'s, which it lacks). | A real invoice lands in a chat folder and matches its charge to the cent. A canary token appears in no transcript, log, or session record. With `block_sends_after_private` on, the call is refused and the refusal says why. The tool's schema has one field. Connected through the entry the feature writes, the tool's class is `Egress::Blind`, asserted as the mail tool's test asserts it, and the same test shows it `Chosen` with `external_send` forced or `openWorldHint` set. The tool lists as destructive and not read-only whatever is installed, and its effect class is `Workspace`. A month with no marked statement is refused; a vendor with no charge on the marked statement is not signed in to; a file a tool wrote into the upload folder is not a statement until the owner marks it, and no tool can mark; a statement that is only a picture is refused, and a PDF with a text layer on a machine without `pdftotext` is refused by that name instead. The need list is made from the descriptors the built-in vendor's definition states, and `approve` printed them. A request the entry does not list is refused, and a redirect to an unlisted host is refused with nothing sent to it. An entry whose host resolves to a loopback, private or tailnet address is refused with nothing sent. An entry added or changed after its approval is not attached to, and `approve` without `sudo` is refused; run seconds after another `sudo` on the same terminal, it still asks for the password. The internal-address list is one crate's, taken by `http_fetch`, the mail renderer and the vault, and what the first two refused before they still refuse. The list is the widest of them, so `http_fetch` newly refuses a multicast address and one under `64:ff9b::/96`, each measured, since those are the cases a wrong merge would lose. A confined child's connection to the socket fails, measured on each backend the feature allows, and with `landlock` configured the feature refuses to start; with no sandbox configured it starts, and setup says in words that every tool can use what an entry lists. Under V13's layout the vault's files cannot be read as the owner; in the same-user fallback they cannot be read by a confined tool, which is all that row buys. |
 | 2 | The browser service, recipes, vault fill, live view, for the password vendors. The vault's own pages: the add form (V9), passkey enrolment and approval (V8), the live view; and the link to them on the web app's settings page, which is the way in V9 asked for. | From an empty profile, sign-in and fetch succeed unattended on three separate days. A canary password appears in no transcript, log, screenshot, or recall index, the last checked by a query for it against each store recall reads, named in the gate. A request to a host off the recipe's list is refused, by name, by number and by loopback address; a page that opens a data channel to an unlisted address gets nothing out; and a listed host whose name resolves to a loopback, private or tailnet address is refused too. A scripted `POST` the recipe does not name is refused, and the result names it, sent in turn from the page, from a cross-origin frame and from a worker. A recipe whose files were edited after approval is refused by name. An upload, a download that is not a PDF, and a download over the size cap are each refused under a recipe that would have allowed them. An install with no signature, with a signature over another hash, or with one from a key that was not enrolled, is refused. An entry added or changed after its recipe's approval is neither filled nor attached to, and the refusal says an approval is needed. The vault's pages answer on their own port only: setup with the web app's origin is refused. A signature made from the web app's origin is refused. The live view: opening it with no signature, or one from a key not enrolled, is refused; while the owner drives, a request to a host off the recipe's list is still refused; it closes when the signed-in mark appears, and, driven as its own case, when the time runs out with no sign-in. A sign-in that lands in an account other than the entry's ends signed out with a refusal. A failure's screenshot opens only on the vault's page with a signature; under V13's layout it is in no file a process of the owner's can read, and in the same-user fallback in none a confined tool can. No response from the vault's web surface sets a cookie, checked over every route it serves and not one case. The settings page's link opens the vault's own origin, and with the feature off the page shows no link. A canary typed into the add form appears in nothing `mecha serve` wrote, and no request for it reached `mecha serve`. |
 | 3 | The emailed link and code rung. | The same three-day gate for a vendor with no password. The link appears in no transcript. A message from another sender, one that fails DMARC, one with a link off the stated path, or one older than the request, is not used. Nor is one addressed to an alias of the entry's address, nor any of two that arrive in one window. The gate names the mail provider it was measured on. |
 | 4 | Recipe repair drafted by a quarantined pass over an outline of the page (roles and names, no text), installed by the owner. The reconciliation skill calls `invoice_fetch` before it asks the owner for anything. | One full monthly cycle: the count of receipts the owner had to fetch by hand, against step 0's. |
