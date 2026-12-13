@@ -238,6 +238,9 @@ Allowed:
   the permission mode cannot stop them);
 - `web_search` / `web_open` / `http_fetch` (R4);
 - `image_generate` (§6.3);
+- `skill` (the owner's ruling, 2026-12-12): it reads a procedure the owner
+  installed and writes nothing, and which skills the chat loaded is kept in
+  memory under its key and dropped when the room closes;
 - the builtins, with `fs_*` and `shell` jailed to the tmpfs folder and still
   subject to the chat's read-only / ask / allow toggle — `shell` only in a
   sealed sandbox (`bwrap` or `docker`, no extra `writable` or `readable`

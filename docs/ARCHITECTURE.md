@@ -1413,6 +1413,17 @@ loop is what stops a picture loop (`IMAGE-DESIGN.md` §5.5).
   - **A count that cannot be made keeps the picture**: a failed job is
     `stopped` in the manifest, no SAM on the server or no memory for the
     count leaves `people_check` null, and none is a refusal. `[image] people_check = false` draws every picture once.
+  - **A server that cannot segment is said by the doctor, since no
+    picture says it.** Each answer the count's ask gets
+    (`ComfyUi::segments`) is kept per server in
+    `~/.mecha/image/segmentation.json` (`imagegen::Segmenting`),
+    rewritten only when the answer changes, and `mecha doctor` reports a
+    "cannot" for the server `[image]` names, with why and since when
+    (`check_image_segmentation`). A server that could not be asked writes
+    nothing. On 2026-12-12 a machine whose ComfyUI model paths listed no
+    checkpoints folder was found to have counted none of 579 pictures in
+    four weeks; of the 428 with one person in the scene, 64 counted over
+    when the count was run afterwards.
   - **The picture panel's "remove the copy" is another try.** A record
     holds each person once, so the reader can only answer by taking the
     one person out, which drew an empty room (`Extracted::removes_a_copy`:
@@ -5950,6 +5961,48 @@ child a question that *ends the run* and waits in the store. That is a fact
 about the owner, not about the run, which is why the button is worded as
 leaving rather than as launching.
 
+**A background run in the task's own work directory writes there without
+asking** (the owner's ruling, 2026-12-12; before it, `ModeApprover { Ask }`
+refused every write and the run could read and draft and nothing else).
+`setup::works_unasked` is the whole condition — `tasks work --unattended`
+said the workspace is the one it made (`GlobalOpts::own_work_folder`, false
+under `-w`), nobody is at the approver, and the mode is `ask` — and it picks
+three things that must agree:
+
+- **The approver is `tool::WorkFolderApprover`.** It passes a call whose
+  resolved class is `EffectClass::Workspace` and refuses every other call
+  that would have asked, as `Blocked`. The class is the one place approval
+  reads the effect axis, and it is read because it cannot be claimed: a
+  built-in declares it, `[[mcp]] effects` may not, a routed name resolves
+  `Staged`, and a tool whose recipient the model names resolves
+  `Irreversible` first, which is where an unconfined or networked `shell`
+  lands. The class is not the whole test (`WorkFolderApprover::passes`,
+  review of #1021): `shell`'s class keys on the network alone, so it passes
+  only where the run's sandbox also keeps writes in the workspace
+  (`commands_confined`, `Tool::confines_commands`'s test, with no
+  `[sandbox] writable` mount), and no server's tool passes, since the
+  first-party table gives the class to two mail tools an operator can make
+  ask. An approval rule's `allow` still reaches `permit`, a `prompt` rule
+  and every escalation are still `Blocked`, and the interlock and the hooks
+  sit ahead of it as before.
+- **The run's grants read only** (`Grants::reading_only`, applied by
+  `setup::standing_grants`). A granted folder is the owner's, and the
+  approval in front of each write to it is what this run does without, so a
+  write grant covers no write here and `shell` mounts it read-only. Applied
+  where grants are read (`Grants::all`) and never to `Grants::live`, which is
+  carried back onto the conversation as the owner made it.
+- **The run is told which tools go ahead**, by registered name
+  (`tasks::Reach::unasked_in`, the approver's own test over the registry), in
+  the opening of a fresh run. The two continuing seeds still say only
+  `agent::UNATTENDED_TERMS`, which a compaction matches word for word.
+
+A subagent of such a run keeps `ModeApprover`, so its writes are refused. A
+parked question's resume (`questions answer --unattended`) is on the same
+terms when the jail it recorded is that task's own work directory
+(`tasks::is_own_work_folder`), so a run does not come back from a question
+able to do less; one parked by a web chat's task conversation has another
+jail and keeps `ModeApprover`.
+
 **The card's *run in background* is that crossing started from the board, and
 a detached start answers with what happened.** `board::task_work` continues
 the task's conversation and tells the run which kind of continuing it is
@@ -6391,12 +6444,18 @@ Decisions, each a bug if undone:
   was written before the line existed. A load in a turn a rewrite removed is
   not restored either. Losing one leaves the surface as wide as if the skill
   had never been loaded.
-- **The web chat and Slack still carry no skills** (`no_skills` in
-  `serve::chat::web_agent_opts` and the Slack connector). Shared state is no
-  longer the reason. The web switch waits on a ruling about incognito chats,
-  which run on the web agent and would get the level-1 list in their system
-  prompt with `skill` withheld; Slack stamps no conversation and forgets no
-  thread.
+- **The web chat carries skills; Slack still carries none.** The web door's
+  one agent is built with skills on (`serve::chat::web_agent_opts`), which
+  per-conversation loads made safe. An incognito chat runs on that agent and
+  may load them (the owner's ruling, 2026-12-12): `skill` is on
+  `incognito::ALLOWED_BUILTINS`, so the level-1 list in its system prompt
+  names nothing it cannot reach, and a closed room's loads go with it
+  (`chat::forget_chat_state`). The enabled set is read when the agent is
+  built, so an edit to the store reaches web chats at the next `serve` start
+  or rebuild. A persona chat's prompt replaces the assistant's and carries
+  none. Slack (`no_skills` in its connector) stamps no conversation and
+  forgets no thread, which is what still holds it; `serve/memory_chat.rs`
+  is off as well.
 - **The store has one writer besides a text editor: the owner's Settings
   page** (`skill::owner`, behind `serve/skills.rs`). The rules below are
   that door's.

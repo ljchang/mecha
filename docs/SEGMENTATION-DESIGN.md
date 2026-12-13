@@ -92,6 +92,7 @@ Out of scope here. It needs the person split from the scene's record, which is a
 - **SAM 3 not installed, or its load fails:** words in `mask` are left out and said exactly as today, the snap is skipped and said, and the composite falls back to the paint. Never a refusal of an edit that would have drawn without it.
 - **A segmentation that times out or errors:** said, and the edit goes on unmasked or with the paint, the same as a missing install.
 - **The checkpoint's sha256 mismatches:** treated as not installed (`fetch::Cached::Mismatch`), as the face detector does.
+- **The count after a new picture (added 2026-12-12):** on a server that cannot segment, a new picture's people are not counted (`ARCHITECTURE.md`, "counted after it is drawn"), and the picture has nothing to say it with. The server's answer is kept in `~/.mecha/image/segmentation.json`, and `mecha doctor` reports a "cannot" with its reason and date. A machine ran four weeks that way before this was added.
 
 ## 6. The owner's rulings (2026-10-16)
 

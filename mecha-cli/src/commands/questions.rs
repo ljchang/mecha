@@ -303,6 +303,18 @@ async fn answer_and_resume(
     let mut opts = global.clone();
     if opts.workspace.is_none() {
         opts.workspace = q.workspace.clone();
+        // A task's background run that asked from its own work directory
+        // continues on the terms it had there (`setup::works_unasked`): it
+        // still writes in that folder without asking, or a run that parked a
+        // question would come back able to do less than when it left. Only
+        // the task's own directory, compared as it resolves; a question a
+        // web chat's task conversation parked has another jail and keeps
+        // the approver it always had.
+        opts.own_work_folder = unattended
+            && matches!(
+                (q.task_id.as_deref(), q.workspace.as_deref()),
+                (Some(task), Some(jail)) if super::tasks::is_own_work_folder(task, jail)
+            );
     }
     // The asking session, read once and before the MCP servers start: its
     // transcript is the conversation the run resumes, and its first run

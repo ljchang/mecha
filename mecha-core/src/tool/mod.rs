@@ -547,7 +547,11 @@ pub trait Tool: Send + Sync {
     /// about a tool (`tool::episodes`: a server's first working call is
     /// worth keeping; the harness's own tools are described by the harness).
     /// Never asked by the loop, which does not learn where a tool came
-    /// from.
+    /// from. One approver asks it, and depends on the answer:
+    /// [`WorkFolderApprover::passes`] refuses every server's tool, which is
+    /// what keeps a first-party mail tool of class `Workspace` behind
+    /// approval in a run nobody is at. A wrapper that hides a server's tool
+    /// behind `false` would let it through there.
     fn provided_by_a_server(&self) -> bool {
         false
     }
@@ -2267,6 +2271,88 @@ impl Approver for FileDenyApprover {
             Some(d) => d,
             None => self.inner.permit(tool, input).await,
         }
+    }
+}
+
+/// The approver of a background run working in a folder of its own, with
+/// nobody to ask: a call whose whole effect is inside that folder goes
+/// ahead, an approval rule's `allow` goes ahead as it does under
+/// [`ModeApprover`], and every other call that would have asked is refused.
+///
+/// The owner's ruling (2026-12-12), for `mecha tasks work --unattended`: a
+/// task run is handed work to do, and under `ModeApprover { Ask }` its first
+/// `fs_write` was refused, so it could read and draft and nothing else.
+///
+/// **What "inside that folder" means is [`effect::class_of`]'s
+/// `Workspace`, and nothing looser.** That class is earned in code (a
+/// built-in's own declaration, or mecha's first-party table), an `[[mcp]]
+/// effects` line cannot claim it, and a tool whose recipient the model
+/// names resolves `Irreversible` ahead of it, which is where an unconfined
+/// `shell` lands. A routed name is `Staged`. So what this lets through is
+/// `fs_write`, `fs_edit` and a sandboxed `shell`, and a new tool joins them
+/// only by declaring the class. The jail still bounds each call: a path
+/// outside it is the tool's own question for a person, which reaches
+/// `escalate_access` and is refused here by the default.
+///
+/// **Two things the class does not say, checked beside it** (review of
+/// #1021). `shell`'s class keys on the network alone, so a sandbox with a
+/// `writable` mount still resolves `Workspace` while its commands can delete
+/// outside the folder: `shell` passes only where `commands_confined` says
+/// the run's sandbox keeps writes in the workspace, which is
+/// [`Tool::confines_commands`]'s test. And mecha's first-party table gives
+/// the class to two mail tools whose file the harness saves; they skip
+/// approval as reads, and an operator who makes the mail server ask
+/// (`[mcp.capabilities] destructive`) has said these calls need a person, so
+/// no server's tool passes here.
+///
+/// Build it only for a run whose workspace is a folder the harness made for
+/// it. Rooted at a directory a person named, the same class would be
+/// writes to their files with nobody asked.
+pub struct WorkFolderApprover {
+    /// The operator's outbox routing (`[outbox] tools`): a routed call is
+    /// staged, never this approver's to pass.
+    pub routed: Vec<String>,
+    /// Whether the run's sandbox keeps a command's writes in the workspace
+    /// and off the network (`Sandbox::writes_stay_in_workspace`, no
+    /// network), read once from the run's own sandbox. The grants of such a
+    /// run read only, so no call's mounts can widen it afterwards.
+    pub commands_confined: bool,
+}
+
+impl WorkFolderApprover {
+    /// Whether a call to `tool` goes ahead without asking. One test, so the
+    /// run can be told what it may do by the same answer that decides it.
+    pub fn passes(&self, tool: &dyn Tool) -> bool {
+        let routed = self.routed.iter().any(|r| r == tool.name());
+        effect::class_of(tool, routed) == effect::EffectClass::Workspace
+            && !tool.provided_by_a_server()
+            // By name, because the trait cannot say "runs commands" apart
+            // from "confines them": `confines_commands` is `false` for a
+            // file tool too. A server's tool under this name was refused
+            // on the line above.
+            && (tool.name() != "shell" || self.commands_confined)
+    }
+}
+
+#[async_trait]
+impl Approver for WorkFolderApprover {
+    /// As [`ModeApprover`] in `ask`: the rule is the yes nobody is here to
+    /// give.
+    async fn permit(&self, _tool: &dyn Tool, _input: &Value) -> Decision {
+        Decision::Allow
+    }
+
+    async fn approve(&self, tool: &dyn Tool, _input: &Value) -> Decision {
+        if self.passes(tool) {
+            return Decision::Allow;
+        }
+        // `Blocked`, not `Deny`: nobody was asked.
+        Decision::Blocked(format!(
+            "`{}` needs approval and nobody is at this run. A background run works in its \
+             own folder and runs what an approval rule allows; anything else waits for a \
+             person",
+            tool.name()
+        ))
     }
 }
 

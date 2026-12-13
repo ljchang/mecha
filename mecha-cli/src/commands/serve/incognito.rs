@@ -67,6 +67,10 @@ const ALLOWED_BUILTINS: &[&str] = &[
     "http_fetch",
     "image_generate",
     "image_view",
+    // Reads a procedure the owner installed and writes nothing: which skills
+    // a chat has loaded is kept in memory under its key, and dropped with
+    // the room (`chat::forget_chat_state`). The owner's ruling, 2026-12-12.
+    "skill",
     // Reads the owner's library and writes nothing.
     "image_library",
     // The two writers outside the room on purpose, each staging only a
@@ -487,6 +491,17 @@ mod tests {
         let held = withheld([("goal_context", true), ("fs_read", true)], &[], true, true);
         assert_eq!(held, ["goal_context"]);
         assert!(!ALLOWED_BUILTINS.contains(&"goal_context"));
+    }
+
+    /// The owner's skills are within reach (ruling of 2026-12-12), unless
+    /// the owner routed the name through the outbox, which stages on disk.
+    #[test]
+    fn an_incognito_chat_may_load_a_skill() {
+        assert!(withheld([("skill", true)], &[], false, false).is_empty());
+        assert_eq!(
+            withheld([("skill", true)], &["skill".to_string()], true, true),
+            ["skill"]
+        );
     }
 
     #[test]

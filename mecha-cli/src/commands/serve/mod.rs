@@ -5194,6 +5194,50 @@ mod boundary_tests {
         panic!("the model was never asked");
     }
 
+    /// The web door's agent carries the owner's skills, and what one chat
+    /// loads is that chat's alone.
+    #[tokio::test]
+    async fn a_web_chat_loads_a_skill_of_its_own() {
+        let _home = crate::testenv::HomeGuard::new("web-skill");
+        let (chat, skill) = chat::test_chat_loading_skill("notes");
+        let app = app(Arc::clone(&chat));
+        converse(&app, "plain", "lay the notes out").await;
+        let of = |k: &str| mecha_core::tool::ConversationKey::Conversation(k.to_string());
+        assert_eq!(skill.loaded_in(&of("plain")), ["notes"]);
+        assert!(skill.loaded_in(&of("other")).is_empty());
+        let got = chat::test_first_result(&chat, "plain").await.unwrap();
+        assert!(got.contains("the notes procedure"), "{got}");
+    }
+
+    /// An incognito chat may load one too (the owner's ruling, 2026-12-12),
+    /// and closing it drops the load with the room, leaving the others'.
+    #[tokio::test]
+    async fn an_incognito_chat_loads_a_skill_and_forgets_it_at_close() {
+        let _home = crate::testenv::HomeGuard::new("incognito-skill");
+        let Some(_runtime) = RuntimeDir::new() else {
+            return;
+        };
+        let (chat, skill) = chat::test_chat_loading_skill("notes");
+        let app = app(Arc::clone(&chat));
+        let of = |k: &str| mecha_core::tool::ConversationKey::Conversation(k.to_string());
+        converse(&app, "plain", "lay the notes out").await;
+        let key = chat.open_incognito().await.unwrap();
+        converse(&app, &key, "lay the notes out").await;
+        let got = chat::test_first_result(&chat, &key).await.unwrap();
+        assert!(
+            got.contains("the notes procedure"),
+            "the room was refused its skill: {got}"
+        );
+        assert_eq!(skill.loaded_in(&of(&key)), ["notes"]);
+
+        assert!(chat.close_incognito(&key).await);
+        assert!(
+            skill.loaded_in(&of(&key)).is_empty(),
+            "a closed room's load outlived it"
+        );
+        assert_eq!(skill.loaded_in(&of("plain")), ["notes"]);
+    }
+
     #[tokio::test]
     async fn an_incognito_chat_leaves_no_trace_and_an_ordinary_one_does() {
         let home = crate::testenv::HomeGuard::new("incognito-trace");

@@ -40,6 +40,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   document. A draft's file comes from the new
   `GET /api/outbox/{id}/file?name=`, which serves the kept copy after the
   check a release makes of it.
+- **`mecha doctor` says when the image server cannot segment.** A server
+  without the SAM 3.1 checkpoint draws every picture and counts none: an
+  extra person is never drawn again, and a mask asked for by words is not
+  made. The picture tool now keeps the server's answer in
+  `~/.mecha/image/segmentation.json`, and the doctor reports a "cannot"
+  with the server's reason and the date it was first given. It clears on
+  the next picture after the server can.
 - **An email can be saved as a PDF.** The new `mail_message_pdf` tool prints
   one message (its From, To, Date and Subject, then its body) into the
   chat's folder, so a receipt that arrived as an email with no file can be
@@ -62,6 +69,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A background task run can write in its own work folder.** A task handed
+  to a background run (`mecha tasks work --unattended`, the board's *run in
+  background*) used to have every write refused, so it could read and draft
+  and nothing else. In the task's own work directory, `fs_write`, `fs_edit`
+  and a sandboxed `shell` now run without asking. Everything else is as it
+  was: sends are staged, a tool an approval rule allows runs, and any other
+  call that needs approval is refused. A folder you granted is read-only to
+  such a run even where the grant says `write`, and a directory you name
+  with `-w` stays behind approval. `permission_mode = "read-only"` still
+  refuses every write.
 - **A picture that continues an earlier one is drawn again when it shows a
   person too many.** Such a picture is drawn at the earlier one's seed,
   which keeps its room, and until now it was counted but never drawn again:
@@ -80,7 +97,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   them and its procedure would have been carried into each one's compaction.
   It is now kept per conversation, and the tool surface is worked out for
   the run that asks. `mecha chat`, `mecha tui` and `mecha batch` behave as
-  before. Web chat and Slack still load no skills.
+  before.
+- **Web chats carry your skills.** The web app's assistant now lists your
+  enabled skills and can load one, in an ordinary chat, a task's
+  conversation, a call, and an incognito chat (loading one reads a file you
+  wrote and writes nothing, and a closed incognito chat's loads go with its
+  room). A skill you add or edit reaches web chats after `mecha serve`
+  restarts. Slack still loads none.
 - **A resumed conversation gets its loaded skills back.** `mecha chat
   --resume`, `mecha tui`, `mecha run` and a resumed question now read which
   skills the conversation had loaded from its transcript, so a skill's
