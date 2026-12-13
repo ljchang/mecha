@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The vault can put a token on a request** (`mecha-vault`, `attach`).
+  An entry for a token now says how it is sent (`mecha-vault add … --as
+  bearer`, or `--as header:<name>`), and the vault's own code can make a
+  request that entry lists: to the entry's one host, resolved and vetted
+  by the vault and pinned to the addresses it vetted, with no proxy. A
+  redirect back to that host is checked like a first request; a redirect
+  or link to another host is followed only if the entry lists the host,
+  once, as a `GET`, with nothing attached. Nothing calls it yet outside
+  tests, and the socket has no request for it. The stored form of an
+  entry changed with this; no vault is installed anywhere yet.
 - **The vault's store, the first part of it to exist** (`mecha-vault`,
   `docs/VAULT-DESIGN.md` §3). An entry holds a secret that is written once
   and never read back, sealed at rest, with the origins it may be used at

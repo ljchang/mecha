@@ -428,6 +428,33 @@ impl Store {
         }
     }
 
+    /// The entry and its value, for the code in this crate that uses one.
+    /// Only for the entry the owner approved for this definition, and the
+    /// use is counted before the value is handed over.
+    pub(crate) fn take(
+        &self,
+        handle: &Handle,
+        definition: &Digest,
+        now: u64,
+    ) -> Result<(Entry, Secret), Refusal> {
+        let entry = self.usable(handle, definition)?;
+        let mut file = self.load(handle)?;
+        // `usable` and this read are two reads; the service makes them
+        // one request, and this makes a file swapped between them a
+        // refusal and not a use of something else.
+        if file.entry != entry {
+            return Err(Refusal::ChangedSinceApproval(handle.clone()));
+        }
+        let secret = seal::unseal(&self.key, &entry.binding(), &file.sealed)
+            .map_err(|_| Refusal::SealBroken(handle.clone()))?;
+        file.counters.uses = file.counters.uses.saturating_add(1);
+        file.counters.last_used = Some(now);
+        let path = self.entry_path(handle);
+        self.write(&path, &file, Replace::Always)
+            .map_err(|e| store_err("write", &path, e))?;
+        Ok((entry, secret))
+    }
+
     /// Whether an entry's value opens under this machine's key, with the
     /// entry's fields as they are. The value is opened and dropped; what
     /// comes back is yes or a refusal.
@@ -566,16 +593,19 @@ impl Store {
             f.write_all(b"\n")?;
             f.sync_all()?;
             match replace {
-                Replace::Always => fs::rename(&tmp, path)?,
-                Replace::Never => {
-                    fs::hard_link(&tmp, path)?;
-                    fs::remove_file(&tmp)?;
-                }
+                Replace::Always => fs::rename(&tmp, path),
+                Replace::Never => fs::hard_link(&tmp, path),
             }
-            fs::File::open(&self.dir)?.sync_all()
         })();
-        if result.is_err() {
-            let _ = fs::remove_file(&tmp);
+        // Whatever happened, the hidden name is not left behind. After a
+        // rename it is already gone.
+        let _ = fs::remove_file(&tmp);
+        // Past this point the file is in place, and saying otherwise
+        // would be wrong: a caller told an add failed would find the
+        // handle taken. A directory that will not sync costs durability
+        // across a power cut and nothing else.
+        if result.is_ok() {
+            let _ = fs::File::open(&self.dir).and_then(|d| d.sync_all());
         }
         result
     }
@@ -643,6 +673,7 @@ mod tests {
             origins: vec![Origin::parse("https://api.example.com").unwrap()],
             uses: vec![Use::new(Method::Get, "/v2/invoices/*/pdf", &[]).unwrap()],
             hops: vec![HostPattern::parse("*.files.example.com").unwrap()],
+            carried: Some(crate::entry::Carried::Bearer),
         }
     }
 
@@ -898,6 +929,41 @@ mod tests {
     }
 
     #[test]
+    fn a_value_is_handed_over_only_for_the_approved_entry_and_each_use_is_counted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = store(tmp.path());
+        s.add(token(), secret(), 100).unwrap();
+        assert_eq!(
+            s.take(&handle(), &DEFINITION, 200).err(),
+            Some(Refusal::NotApproved(handle()))
+        );
+        s.approve(&handle(), &DEFINITION, 150).unwrap();
+        assert_eq!(
+            s.take(&handle(), &OTHER_DEFINITION, 200).err(),
+            Some(Refusal::ChangedSinceApproval(handle()))
+        );
+        // A refused take is not a use.
+        assert_eq!(s.get(&handle()).unwrap().counters, Counters::default());
+
+        let (entry, value) = s.take(&handle(), &DEFINITION, 200).unwrap();
+        assert_eq!(value.expose(), CANARY.as_bytes());
+        assert_eq!(entry.handle, handle());
+        s.take(&handle(), &DEFINITION, 300).unwrap();
+        let listed = s.get(&handle()).unwrap();
+        assert_eq!(
+            listed.counters,
+            Counters {
+                uses: 2,
+                last_used: Some(300)
+            }
+        );
+        // Counting a use does not cost the approval or the value.
+        assert!(matches!(listed.standing, Standing::Approved { .. }));
+        assert_eq!(s.check(&handle()), Ok(()));
+        assert_eq!(names(tmp.path()).len(), 2, "{:?}", names(tmp.path()));
+    }
+
+    #[test]
     fn counters_change_with_use_and_cost_no_approval() {
         let tmp = tempfile::tempdir().unwrap();
         let s = store(tmp.path());
@@ -1034,6 +1100,7 @@ mod tests {
         let other = Handle::parse("acme-cloud/signing_key").unwrap();
         let mut key_entry = token();
         key_entry.handle = other.clone();
+        key_entry.carried = None;
         s.add(key_entry, secret(), 100).unwrap();
         s.approve(&other, &DEFINITION, 150).unwrap();
         fs::copy(s.approval_path(&other), &path).unwrap();
@@ -1219,6 +1286,7 @@ mod tests {
             origins: vec![Origin::parse("https://api.example.com").unwrap()],
             uses,
             hops,
+            carried: Some(crate::entry::Carried::Bearer),
         }
     }
 

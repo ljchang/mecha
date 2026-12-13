@@ -279,6 +279,83 @@ impl fmt::Display for HostPattern {
 
 stored_as_its_string!(HostPattern);
 
+/// How a token goes on a request: which header, and what stands in front
+/// of it. Fixed when the entry is made, like where it may go.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Carried {
+    /// `Authorization: Bearer <value>`.
+    Bearer,
+    /// `<name>: <value>`, for an API with a header of its own.
+    Header(String),
+}
+
+/// Headers an entry may not name as its own. Each either decides where a
+/// request goes or how it is framed, or is one the vault sets itself.
+const NOT_A_KEY_HEADER: [&str; 12] = [
+    "accept",
+    "authorization",
+    "connection",
+    "content-length",
+    "content-type",
+    "cookie",
+    "host",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+    "user-agent",
+];
+
+impl Carried {
+    pub fn parse(s: &str) -> Result<Carried, Invalid> {
+        if s == "bearer" {
+            return Ok(Carried::Bearer);
+        }
+        let name = s.strip_prefix("header:").unwrap_or_default();
+        let ok = !name.is_empty()
+            && name.len() <= 64
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            && !NOT_A_KEY_HEADER.contains(&name)
+            && !name.starts_with("proxy-")
+            && !name.starts_with("sec-");
+        if !ok {
+            return invalid(format!(
+                "{s:?} is not how a token is carried: `bearer`, or `header:<name>` in lowercase"
+            ));
+        }
+        Ok(Carried::Header(name.to_string()))
+    }
+
+    /// The header's name, in lowercase.
+    pub fn header(&self) -> &str {
+        match self {
+            Carried::Bearer => "authorization",
+            Carried::Header(name) => name,
+        }
+    }
+
+    /// What stands in front of the value.
+    pub fn prefix(&self) -> &'static str {
+        match self {
+            Carried::Bearer => "Bearer ",
+            Carried::Header(_) => "",
+        }
+    }
+}
+
+impl fmt::Display for Carried {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Carried::Bearer => f.write_str("bearer"),
+            Carried::Header(name) => write!(f, "header:{name}"),
+        }
+    }
+}
+
+stored_as_its_string!(Carried);
+
 /// The methods an entry may list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Method {
@@ -453,7 +530,11 @@ impl Use {
         };
         let mut seen: Vec<&str> = Vec::new();
         for pair in query.split('&') {
-            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+            // `key=value`, and only that: `?page` and `?page=` would be
+            // two spellings of one request.
+            let Some((key, value)) = pair.split_once('=') else {
+                return false;
+            };
             let listed = self.query.iter().any(|k| k == key);
             if !listed || seen.contains(&key) || !value.bytes().all(plain) {
                 return false;
@@ -504,7 +585,7 @@ macro_rules! parsed_from_str {
     )*};
 }
 
-parsed_from_str!(Handle, Origin, HostPattern, Use);
+parsed_from_str!(Handle, Origin, HostPattern, Use, Carried);
 
 /// Thirty-two bytes that stand for something larger: an entry's binding,
 /// or the definition an approval was given for.
@@ -576,6 +657,17 @@ pub struct NewEntry {
     /// For a token or a signing key: other hosts a redirect or a returned
     /// link may lead to, taken once, as a `GET`, with nothing attached.
     pub hops: Vec<HostPattern>,
+    /// For a token: how it goes on a request.
+    #[serde(default)]
+    pub carried: Option<Carried>,
+}
+
+impl NewEntry {
+    /// Whether the store would take this as an entry. The command asks
+    /// before the owner types a value for something that will be refused.
+    pub fn check(&self) -> Result<(), Invalid> {
+        Entry::make(self.clone(), EntryId([0; 16]), 0).map(drop)
+    }
 }
 
 /// An entry as stored: what the owner stated, an id and a time.
@@ -588,6 +680,8 @@ pub struct Entry {
     pub origins: Vec<Origin>,
     pub uses: Vec<Use>,
     pub hops: Vec<HostPattern>,
+    #[serde(default)]
+    pub carried: Option<Carried>,
     /// Seconds since the epoch.
     pub added: u64,
 }
@@ -603,6 +697,7 @@ impl Entry {
             mut origins,
             mut uses,
             mut hops,
+            carried,
         } = new;
         origins.sort();
         origins.dedup();
@@ -617,6 +712,7 @@ impl Entry {
             origins,
             uses,
             hops,
+            carried,
             added,
         };
         entry.check()?;
@@ -629,7 +725,7 @@ impl Entry {
     pub(crate) fn check(&self) -> Result<(), Invalid> {
         let kind = self.handle.kind();
         if let Some(name) = &self.username {
-            if name.is_empty() || name.len() > 254 || name.chars().any(char::is_control) {
+            if name.is_empty() || name.chars().count() > 254 || name.chars().any(char::is_control) {
                 return invalid("an account name is 1 to 254 characters with no control character");
             }
         }
@@ -665,7 +761,14 @@ impl Entry {
                     "a {kind} with no request listed could be used for nothing, or for anything"
                 ));
             }
-        } else if !self.uses.is_empty() || !self.hops.is_empty() {
+            // A signing key is not carried at all; the request is signed.
+            if (kind == Kind::ApiToken) != self.carried.is_some() {
+                return invalid(match kind {
+                    Kind::ApiToken => "a token's entry says how it is carried: bearer, or a header",
+                    _ => "a signing key signs a request and is carried in no header",
+                });
+            }
+        } else if !self.uses.is_empty() || !self.hops.is_empty() || self.carried.is_some() {
             return invalid(format!(
                 "a {kind} is typed into a page and never sent on a request, so it lists none"
             ));
@@ -719,6 +822,13 @@ impl Entry {
         count(&mut buf, self.hops.len());
         for hop in &self.hops {
             put(&mut buf, hop.to_string().as_bytes());
+        }
+        match &self.carried {
+            None => buf.push(0),
+            Some(carried) => {
+                buf.push(1);
+                put(&mut buf, carried.to_string().as_bytes());
+            }
         }
         buf.extend_from_slice(&self.added.to_be_bytes());
         Digest::of(&buf)
@@ -818,6 +928,37 @@ mod tests {
     }
 
     #[test]
+    fn a_token_is_carried_as_a_bearer_or_in_a_header_of_its_own() {
+        let bearer = Carried::parse("bearer").unwrap();
+        assert_eq!(
+            (bearer.header(), bearer.prefix()),
+            ("authorization", "Bearer ")
+        );
+        let own = Carried::parse("header:x-api-key").unwrap();
+        assert_eq!((own.header(), own.prefix()), ("x-api-key", ""));
+        assert_eq!(own.to_string(), "header:x-api-key");
+        // A header that decides where a request goes or how it is framed
+        // is not one a token rides in, and a name has one spelling.
+        for bad in [
+            "Bearer",
+            "basic",
+            "header:",
+            "header:X-Api-Key",
+            "header:host",
+            "header:authorization",
+            "header:cookie",
+            "header:content-length",
+            "header:transfer-encoding",
+            "header:proxy-authorization",
+            "header:sec-fetch-site",
+            "header:x api key",
+            "header:x-api-key: v",
+        ] {
+            assert!(Carried::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn a_path_pattern_matches_segment_by_segment() {
         let p = PathPattern::parse("/v2/invoices/*/pdf").unwrap();
         assert!(p.matches("/v2/invoices/abc-123/pdf"));
@@ -869,6 +1010,8 @@ mod tests {
             (Method::Get, "/v2/invoices?cursor=x"),
             (Method::Get, "/v2/invoices?page=1&page=2"),
             (Method::Get, "/v2/invoices?page=1&"),
+            (Method::Get, "/v2/invoices?page"),
+            (Method::Get, "/v2/invoices?page&per_page=2"),
             (Method::Get, "/v2/invoices?page=a%26b"),
             (Method::Get, "/v2/invoices?page=1#frag"),
             (Method::Get, "/v2/invoices?page=1?per_page=2"),
@@ -915,6 +1058,7 @@ mod tests {
                 Use::new(Method::Get, "/v2/invoices", &["page"]).unwrap(),
             ],
             hops: vec![HostPattern::parse("*.files.example.com").unwrap()],
+            carried: Some(Carried::Bearer),
         }
     }
 
@@ -946,8 +1090,21 @@ mod tests {
             ],
             uses: vec![],
             hops: vec![],
+            carried: None,
         };
         assert!(Entry::make(password.clone(), ID, 1).is_ok());
+        let mut carried = password.clone();
+        carried.carried = Some(Carried::Bearer);
+        assert!(Entry::make(carried, ID, 1).is_err());
+        // A token says how it is carried; a signing key is carried in nothing.
+        let mut unsaid = token();
+        unsaid.carried = None;
+        assert!(Entry::make(unsaid, ID, 1).is_err());
+        let mut signing = token();
+        signing.handle = Handle::parse("acme-cloud/signing_key").unwrap();
+        assert!(Entry::make(signing.clone(), ID, 1).is_err());
+        signing.carried = None;
+        assert!(Entry::make(signing, ID, 1).is_ok());
         let mut anonymous = password.clone();
         anonymous.username = None;
         assert!(Entry::make(anonymous, ID, 1).is_err());
@@ -1007,7 +1164,11 @@ mod tests {
         differs("hop", Entry::make(e, ID, 1).unwrap());
         let mut e = token();
         e.handle = Handle::parse("acme-cloud/signing_key").unwrap();
+        e.carried = None;
         differs("kind", Entry::make(e, ID, 1).unwrap());
+        let mut e = token();
+        e.carried = Some(Carried::parse("header:x-api-key").unwrap());
+        differs("carried", Entry::make(e, ID, 1).unwrap());
     }
 
     /// The length in front of each field is what this rests on: without

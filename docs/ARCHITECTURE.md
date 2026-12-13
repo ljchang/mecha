@@ -4299,6 +4299,46 @@ others loading. An approval that cannot be read approves nothing.
 opened anyway would give up every promise about who reads an entry, in
 silence.
 
+**A token goes on a request to its entry's one host, and the caller
+never names a host** (`attach.rs`). The caller gives a method and a path;
+where the request goes, which requests it may be, and how the token is
+carried (`Carried`: `Authorization: Bearer`, or a header the entry names)
+are the entry's, fixed when it was made and inside what the owner
+approved. A header that decides where a request goes or how it is framed
+(`host`, `cookie`, `content-length`, anything `proxy-`) is not one an
+entry may name.
+
+**Every hop is resolved by the vault, vetted, and pinned.** The name is
+resolved once, refused when *any* answer is an internal address
+(`mecha-netguard`, the list `http_fetch` and the mail renderer use), and
+the connection is pinned to the answers that were vetted, with no proxy,
+since a proxy would resolve the name again. The client follows no
+redirect by itself.
+
+**A redirect or a returned link is a new hop, and the key never follows
+it off the entry's host.** Back to the entry's own host it is a new
+request, checked against the entry's list like the first, at most three
+in one call. To another host it is taken only when the entry lists that
+host, only as a `GET`, only once, and with nothing attached: `link_hop`
+takes no secret among its arguments, so there is none in scope to send. A
+second redirect from there is refused, and so is a `307` or `308` that
+asks for a write to be sent again. An invoice endpoint that answers with
+a redirect to a signed address at a file store is the common case, and a
+client left to its defaults would send the header there.
+
+**A value leaves the store in one place** (`Store::take`, private to the
+crate): only for the entry the owner approved, re-read and compared so a
+file swapped between the check and the read is a refusal, and counted
+before it is handed over. Its one caller is `Service::attach`, which
+checks the request against the entry's list first, so a refused request
+is not a use, and which holds the store only while the value is taken out
+and never across the request. **The socket has no request for attach
+yet**: the design's forwarding door (`docs/VAULT-DESIGN.md` §3) is this
+function behind a socket request with a streamed answer, added with its
+first client. Until then nothing outside the service can ask for a token
+to be put on a request. No refusal holds a value, a server's own words,
+or the path of the request that failed.
+
 **Not on crates.io yet** (`publish = false`): a published version is
 forever, and this is a store with nothing in front of it.
 
