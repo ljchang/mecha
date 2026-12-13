@@ -110,14 +110,15 @@ impl From<NotFetched> for Outcome {
     }
 }
 
+// The three files below are read by whatever build runs next, an older
+// one included. None refuses a field it does not know: a file a later
+// build wrote would otherwise be a month nothing can fetch for again.
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Need {
     vendors: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Kept {
     invoices: Vec<KeptInvoice>,
 }
@@ -125,7 +126,6 @@ struct Kept {
 /// One invoice as kept. Its file is beside this list under its place in
 /// it, `0.pdf` for the first, so no name on disk is a vendor's text.
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct KeptInvoice {
     id: String,
     period: Period,
@@ -195,7 +195,12 @@ impl Disk {
                 file.write_all(bytes)?;
                 file.sync_all()
             })
-            .and_then(|()| fs::rename(&beside, path));
+            .and_then(|()| fs::rename(&beside, path))
+            // The rename is in the directory, and is made to last there.
+            .and_then(|()| match path.parent() {
+                Some(dir) => fs::File::open(dir)?.sync_all(),
+                None => Ok(()),
+            });
         written.map_err(|e| failed("write", path, e))
     }
 
@@ -608,7 +613,7 @@ impl Service {
 mod tests {
     use super::*;
     use crate::client::Client;
-    use crate::fetch::tests::{json, mine, ready, served, vendor, OWNER};
+    use crate::fetch::tests::{json, mine, ready, served, slow_vendor, vendor, OWNER};
     use std::os::unix::fs::PermissionsExt;
 
     fn december() -> Period {
@@ -829,17 +834,19 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_call_that_stops_waiting_leaves_the_fetch_running_and_the_next_joins_it() {
         // Counted as each list arrives, before the vendor is slow about
-        // it, so a second fetch shows the moment it starts.
+        // it, so a second fetch shows the moment it starts. The vendor
+        // waits without holding a thread, so the fetch cannot end before
+        // the first call stops waiting, on any machine.
         let lists = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let arrived = lists.clone();
-        let v = vendor(move |target| {
+        let slow = move |target: &str| {
             if target.ends_with("page=1") {
                 arrived.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                std::thread::sleep(Duration::from_millis(400));
+                return Duration::from_millis(400);
             }
-            listed(target)
-        })
-        .await;
+            Duration::ZERO
+        };
+        let v = slow_vendor(slow, listed).await;
         let tmp = tempfile::tempdir().unwrap();
         let s = Arc::new(
             ready(tmp.path(), v.port, OWNER).months(Duration::from_millis(40), MAX_HANDED),
@@ -895,6 +902,12 @@ mod tests {
         ));
         assert!(rows[0].1.is_empty() && rows[0].0.files.is_empty());
         fs::write(kept.join("1.pdf"), whole).unwrap();
+        assert_eq!(s.month(OWNER, december()).await.unwrap()[0].1.len(), 2);
+
+        // A field a later build added is read past, not refused.
+        let list = fs::read_to_string(kept.join("kept.json")).unwrap();
+        let later = list.replacen('{', "{\"written_by\":\"a later build\",", 1);
+        fs::write(kept.join("kept.json"), later).unwrap();
         assert_eq!(s.month(OWNER, december()).await.unwrap()[0].1.len(), 2);
 
         fs::write(kept.join("kept.json"), b"{").unwrap();

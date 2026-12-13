@@ -278,9 +278,6 @@ impl Definition {
         }
     }
 
-    /// The file request for one invoice, or `None` for an id that is not
-    /// a plain path segment. An id is a vendor's text and goes into a
-    /// path, so one with a slash, a dot-dot or a `%` is not used.
     /// The month of the invoice a charge in `charged` pays for. `None`
     /// for the first month there is, charged a month on.
     pub fn invoiced(&self, charged: crate::fetch::Period) -> Option<crate::fetch::Period> {
@@ -290,6 +287,9 @@ impl Definition {
         }
     }
 
+    /// The file request for one invoice, or `None` for an id that is not
+    /// a plain path segment. An id is a vendor's text and goes into a
+    /// path, so one with a slash, a dot-dot or a `%` is not used.
     pub fn file_target(&self, id: &str) -> Option<String> {
         plain_segment(id).then(|| self.file.path.replace("{id}", id))
     }

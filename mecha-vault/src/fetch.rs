@@ -525,14 +525,25 @@ pub(crate) mod tests {
     pub(crate) async fn vendor(
         reply: impl Fn(&str) -> (u16, Vec<u8>) + Send + Sync + 'static,
     ) -> Vendor {
+        slow_vendor(|_| std::time::Duration::ZERO, reply).await
+    }
+
+    /// The same, slow about what `slow` says: asked as a request
+    /// arrives, and waited out without holding a thread, so the delay
+    /// is the same however few threads a test is given.
+    pub(crate) async fn slow_vendor(
+        slow: impl Fn(&str) -> std::time::Duration + Send + Sync + 'static,
+        reply: impl Fn(&str) -> (u16, Vec<u8>) + Send + Sync + 'static,
+    ) -> Vendor {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let log = seen.clone();
         let reply = Arc::new(reply);
+        let slow = Arc::new(slow);
         tokio::spawn(async move {
             while let Ok((mut socket, _)) = listener.accept().await {
-                let (log, reply) = (log.clone(), reply.clone());
+                let (log, reply, slow) = (log.clone(), reply.clone(), slow.clone());
                 tokio::spawn(async move {
                     let mut bytes = Vec::new();
                     let mut buf = [0u8; 4096];
@@ -554,6 +565,10 @@ pub(crate) mod tests {
                         .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
                         .map(|(_, value)| value.to_string())
                         .unwrap_or_default();
+                    let wait = slow(&target);
+                    if !wait.is_zero() {
+                        tokio::time::sleep(wait).await;
+                    }
                     let (status, body) = reply(&target);
                     log.lock().unwrap().push((target, key));
                     let head = format!(
