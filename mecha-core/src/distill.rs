@@ -2902,7 +2902,9 @@ mod tests {
                "judgments": [{"bearing": "advances", "because": ["the read worked", 1, -1, "2"]},
                              {"bearing": "obstructs", "because": "the write failed"},
                              {"bearing": "none", "because": 0},
-                             {"bearing": "advances", "because": {"claim": 0}}]}"#,
+                             {"bearing": "advances", "because": {"claim": 0}}],
+               "goal_hypotheses": [{"goal": "task:t-1"}, "Wants it short."],
+               "lessons": 7}"#,
         )
         .unwrap();
         assert_eq!(loose.judgments.len(), 4);
@@ -2913,6 +2915,10 @@ mod tests {
         assert_eq!(loose.judgments[2].because, vec![0]);
         assert_eq!(loose.judgments[3].because, Vec::<usize>::new());
         assert_eq!(loose.unreadable_support, 4);
+        // And the model's own notes the same way, the count carried from
+        // the parser onto the draft the store is given.
+        assert_eq!(loose.goal_hypotheses, vec!["Wants it short.".to_string()]);
+        assert_eq!(loose.unreadable_notes, 2);
     }
 
     /// Cut off at the budget and refused are their own diagnoses, and each
