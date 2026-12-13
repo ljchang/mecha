@@ -1223,13 +1223,22 @@ async fn check_url(
         // Resolve first and check every address: a hostname under the
         // attacker's control can point at 127.0.0.1 or the metadata service.
         let port = parsed.port_or_known_default().unwrap_or(80);
-        let addrs = tokio::net::lookup_host((host.as_str(), port))
+        // A URL spells an IPv6 address in brackets and the resolver takes
+        // it bare. Asked with the brackets on, every IPv6 literal failed
+        // to resolve, a public one included, so none was ever judged.
+        let name = host
+            .strip_prefix('[')
+            .and_then(|h| h.strip_suffix(']'))
+            .unwrap_or(host.as_str());
+        let addrs = tokio::net::lookup_host((name, port))
             .await
             .map_err(|e| anyhow::anyhow!("cannot resolve {host}: {e}"))?;
 
         let mut vetted = Vec::new();
         for addr in addrs {
-            if is_internal(&addr.ip()) {
+            // One list, shared with the mail renderer and the vault, so the
+            // three cannot come to disagree (`mecha-netguard`).
+            if mecha_netguard::is_internal(&addr.ip()) {
                 anyhow::bail!(
                     "{host} resolves to the internal address {} — refused",
                     addr.ip()
@@ -1244,35 +1253,6 @@ async fn check_url(
     }
 
     Ok(None)
-}
-
-/// Addresses an agent has no business reaching on the user's behalf.
-fn is_internal(ip: &std::net::IpAddr) -> bool {
-    use std::net::IpAddr;
-    match ip {
-        IpAddr::V4(v4) => {
-            v4.is_loopback()
-                || v4.is_private()
-                // 169.254.0.0/16 — includes the cloud metadata endpoint.
-                || v4.is_link_local()
-                || v4.is_broadcast()
-                || v4.is_documentation()
-                || v4.is_unspecified()
-                // 100.64.0.0/10, carrier-grade NAT and tailnets.
-                || (v4.octets()[0] == 100 && (64..128).contains(&v4.octets()[1]))
-                // 0.0.0.0/8
-                || v4.octets()[0] == 0
-        }
-        IpAddr::V6(v6) => {
-            v6.is_loopback()
-                || v6.is_unspecified()
-                // fc00::/7 unique-local, fe80::/10 link-local.
-                || (v6.segments()[0] & 0xfe00) == 0xfc00
-                || (v6.segments()[0] & 0xffc0) == 0xfe80
-                // IPv4-mapped addresses must be checked as IPv4.
-                || v6.to_ipv4_mapped().is_some_and(|v4| is_internal(&IpAddr::V4(v4)))
-        }
-    }
 }
 
 /// Summarise the middle of the transcript now, rather than when the threshold
@@ -2033,10 +2013,39 @@ mod tests {
             "http://localhost/x",
             "http://127.0.0.1/x",
             "http://169.254.169.254/meta",
+            // Refused since the list became `mecha-netguard`'s: this
+            // tool's own copy let a multicast address through, and an
+            // internal IPv4 address behind the NAT64 prefix.
+            "http://224.0.0.1/x",
+            "http://[ff02::1]/x",
+            "http://[64:ff9b::a00:1]/x",
+            "http://[64:ff9b::a9fe:a9fe]/meta",
         ] {
             let err = check_url(url, &ctx).await.unwrap_err().to_string();
             assert!(err.contains("internal"), "{url}: {err}");
         }
+
+        // An IPv6 literal is judged like any other address. It used to
+        // fail before the check, brackets and all, as a name nobody had.
+        let err = check_url("http://[::1]/x", &ctx)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("internal"), "{err}");
+        let (host, addrs) = check_url("http://[2606:2800:220:1:248:1893:25c8:1946]:8080/x", &ctx)
+            .await
+            .unwrap()
+            .expect("the guard is on, so there is a pin");
+        assert_eq!(host, "[2606:2800:220:1:248:1893:25c8:1946]");
+        assert_eq!(
+            addrs,
+            vec!["[2606:2800:220:1:248:1893:25c8:1946]:8080".parse().unwrap()]
+        );
+
+        // The NAT64 prefix in front of a public address is still public.
+        assert!(check_url("http://[64:ff9b::5db8:d822]/x", &ctx)
+            .await
+            .is_ok());
 
         // A public literal passes, and the vetted addresses come back so the
         // caller can pin the connection to them — returning only Ok(()) here

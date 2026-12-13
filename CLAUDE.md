@@ -10,7 +10,7 @@ decision here is downstream of that last clause — a personal assistant has
 private data, third-party content and a way to send *by definition*, so the
 lethal trifecta is the permanent condition rather than an edge case.
 
-Four crates:
+Five crates:
 
 - `mecha-core/` — the library. Knows nothing about any CLI or application.
 - `mecha-cli/` — the `mecha` binary. Thin; all logic belongs in core.
@@ -19,6 +19,9 @@ Four crates:
   on the same library, sharing its OAuth and token lifecycle.
 - `mecha-slack/` — the Slack transport. No `mecha-core` dependency, ever;
   that is the whole reason it is a crate, and it is checkable in `Cargo.toml`.
+- `mecha-netguard/` — the one list of addresses a fetch must not reach.
+  No dependency at all, so `http_fetch`, the mail renderer and the vault
+  take the same list (`docs/VAULT-DESIGN.md` §3).
 
 Interfaces: `mecha run` (one-shot), `mecha chat` (readline REPL), `mecha tui`
 (full-screen; the input line stays live so you can steer a run in flight), and

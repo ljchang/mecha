@@ -2098,6 +2098,7 @@ dependencies = [
  "landlock",
  "libc",
  "matrixmultiply",
+ "mecha-netguard",
  "monty-pool",
  "monty-types",
  "regex",
@@ -2134,6 +2135,7 @@ dependencies = [
  "libc",
  "mailparse",
  "mecha-core",
+ "mecha-netguard",
  "pulldown-cmark",
  "rand 0.10.4",
  "reqwest",
@@ -2149,6 +2151,10 @@ dependencies = [
  "tracing-subscriber",
  "url",
 ]
+
+[[package]]
+name = "mecha-netguard"
+version = "0.1.25"
 
 [[package]]
 name = "mecha-slack"

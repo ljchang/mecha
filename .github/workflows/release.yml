@@ -80,8 +80,9 @@ jobs:
       - uses: rust-lang/crates-io-auth-action@v1
         id: auth
 
-      # Dependency order (mecha-cli stands on both mecha-core and
-      # mecha-slack; mecha-mail stands on mecha-core), and "already
+      # Dependency order (mecha-core and mecha-mail stand on
+      # mecha-netguard, which stands on nothing; mecha-cli stands on both
+      # mecha-core and mecha-slack; mecha-mail stands on mecha-core), and "already
       # uploaded" is success rather than failure: re-running a tag's
       # workflow must be idempotent, and the first release of any crate is
       # published by hand (Trusted Publishing can only be configured on a
@@ -99,7 +100,7 @@ jobs:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
         run: |
           set -euo pipefail
-          for crate in mecha-core mecha-mail mecha-slack mecha-cli; do
+          for crate in mecha-netguard mecha-core mecha-mail mecha-slack mecha-cli; do
             echo "== $crate"
             if out=$(cargo publish -p "$crate" 2>&1); then
               echo "$out"
