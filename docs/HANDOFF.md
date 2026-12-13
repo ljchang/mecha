@@ -25,7 +25,8 @@ maps which document holds what.
 **Image learning (2026-12-13).** Steps 1 and 2a of
 `IMAGE-LEARNING-DESIGN.md` §9 are merged, deployed and switched on on this
 machine (`mecha features enable image_learning`); HISTORY has the entry.
-The owner's taps are recorded (`imagelearn`, `serve/verdicts.rs`), the
+The owner's taps are recorded (`imagelearn`,
+`mecha-cli/src/commands/serve/verdicts.rs`), the
 picture card's Regenerate is Redraw and asks why, and a new picture's
 people are counted on a server that can segment, which this machine's
 could not until 2026-12-12 (`doctor::check_image_segmentation` now says
