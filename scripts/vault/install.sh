@@ -79,10 +79,31 @@ not_roots_alone() {
   case "$(stat -c %A "$dir")" in
     ?????w????|????????w?) echo "$dir can be written by others than root"; return ;;
   esac
-  if command -v getfacl >/dev/null \
-    && [ -n "$(getfacl --omit-header --skip-base --absolute-names "$dir" 2>/dev/null)" ]; then
-    echo "$dir has an access list beyond its mode; see: getfacl $dir"
+  if command -v getfacl >/dev/null; then
+    # A list that could not be read is not a list that is empty.
+    local lists
+    if ! lists=$(getfacl --omit-header --skip-base --absolute-names "$dir" 2>&1); then
+      echo "the access lists on $dir could not be read: $lists"
+    elif [ -n "$lists" ]; then
+      echo "$dir has an access list beyond its mode; see: getfacl $dir"
+    fi
   fi
+}
+
+# The same, for a directory and every directory above it: whoever can
+# write one of those can move the one below aside and put their own in
+# its place.
+not_roots_alone_to_the_top() {
+  local dir=$1 why
+  while :; do
+    why=$(not_roots_alone "$dir")
+    if [ -n "$why" ]; then
+      echo "$why"
+      return
+    fi
+    [ "$dir" != / ] || return 0
+    dir=$(dirname "$dir")
+  done
 }
 
 # Sourced, this file gives its functions and does nothing: that is how
@@ -228,15 +249,17 @@ done
   || die "$binary does not look for its socket at $SOCKET; it is not the vault this script installs"
 
 # Where the binary goes must be root's alone, or replacing the binary is
-# how a process of the owner's reads every secret.
-# Checked all the way up: whoever can write a directory above it can
-# move the one below aside and put their own in its place.
-dir=$(dirname "$BIN")
-while :; do
-  why=$(not_roots_alone "$dir")
-  [ -z "$why" ] || die "$why; the vault's binary would not be root's alone there"
-  [ "$dir" != / ] || break
-  dir=$(dirname "$dir")
+# how a process of the owner's reads every secret. The same holds for
+# where the unit goes, which names the binary to start, and for where
+# the key is, which could be swapped for one somebody else also holds.
+# The key's directory is checked when it is there, which is every run
+# after the first; the first makes it.
+for guarded in "$(dirname "$BIN")" "$UNITS" "$CRED_DIR"; do
+  if [ ! -e "$guarded" ] && [ "$guarded" = "$CRED_DIR" ]; then
+    guarded=$(dirname "$CRED_DIR")
+  fi
+  why=$(not_roots_alone_to_the_top "$guarded")
+  [ -z "$why" ] || die "$why; what the vault runs from would not be root's alone"
 done
 command -v getfacl >/dev/null \
   || echo "note: getfacl is not here, so access lists on $(dirname "$BIN") were not checked; only its mode was"
@@ -294,10 +317,12 @@ if [ "$socket_changed" = yes ]; then
   systemctl stop mecha-vault.service mecha-vault.socket
   echo "the socket's unit changed; it is bound again"
 fi
-systemctl enable --now mecha-vault.socket >/dev/null
+systemctl enable --now mecha-vault.socket >/dev/null \
+  || die "the socket did not start; see: systemctl status mecha-vault.socket"
 # A service already running holds the old binary. One that is not is
 # started by its first caller.
-systemctl try-restart mecha-vault.service
+systemctl try-restart mecha-vault.service \
+  || die "the service did not restart; see: journalctl -u mecha-vault.service"
 
 # ---- ask the installed thing, not the files --------------------------------
 

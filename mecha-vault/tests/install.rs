@@ -365,3 +365,49 @@ fn a_directory_others_can_write_by_mode_or_by_access_list_is_not_roots_alone() {
     set(0o755);
     assert_eq!(why(), "");
 }
+
+/// A list that could not be read is not a list that is empty: with a
+/// `getfacl` that fails, the directory is refused and the reason is its.
+#[test]
+fn access_lists_that_cannot_be_read_are_a_refusal() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("bin");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let tools = tmp.path().join("tools");
+    std::fs::create_dir(&tools).unwrap();
+    let fake = tools.join("getfacl");
+    std::fs::write(
+        &fake,
+        "#!/bin/sh\necho 'Operation not supported' >&2\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let me = std::fs::metadata(&dir).unwrap().uid().to_string();
+    let path = format!(
+        "{}:{}",
+        tools.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let out = Command::new("bash")
+        .arg("-c")
+        .arg("source \"$1\"; shift; \"$@\"")
+        .arg("a-test")
+        .arg(INSTALL)
+        .arg("not_roots_alone")
+        .arg(&dir)
+        .arg(&me)
+        .env("PATH", path)
+        .output()
+        .unwrap();
+    let why = said(&out);
+    assert!(why.contains("could not be read"), "{why}");
+    assert!(why.contains("Operation not supported"), "{why}");
+
+    // And the walk to the top stops at the first directory that fails,
+    // which for a directory under /tmp is /tmp itself or sooner.
+    let walked = function("not_roots_alone_to_the_top", &[dir.to_str().unwrap()]);
+    assert!(!walked.is_empty());
+    assert_eq!(function("not_roots_alone_to_the_top", &["/usr/bin"]), "");
+}

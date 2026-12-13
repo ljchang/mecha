@@ -346,14 +346,14 @@ fn serve_at(
             std::env::var_os("CREDENTIALS_DIRECTORY").map(|d| PathBuf::from(d).join("vault.key"))
         })
         .ok_or("no key for the vault: give --key-file, or run under the unit")?;
+    // Under its unit the socket is systemd's: made by root with the
+    // owner's group and handed over, so the service needs no group of
+    // the owner's and the owner needs no new one. Taken before anything
+    // else is opened, so descriptor 3 can be nothing this process made.
+    let handed = inherited(socket)?;
     let key = Key::read(&key_file).map_err(|e| e.to_string())?;
     let store = Store::open(&dir, key).map_err(|e| e.to_string())?;
     let service = Arc::new(Service::new(store, owner)?);
-
-    // Under its unit the socket is systemd's: made by root with the
-    // owner's group and handed over, so the service needs no group of
-    // the owner's and the owner needs no new one.
-    let handed = inherited(socket)?;
 
     // A socket file left by a service that died is cleared. One that
     // answers is another vault, and two must not share a directory. A
@@ -454,8 +454,10 @@ fn inherited(socket: &Path) -> Result<Option<std::os::unix::net::UnixListener>, 
         ));
     }
     // SAFETY: the two variables together are systemd's word that
-    // descriptor 3 is open and is this process's to own. Nothing else in
-    // the process has opened a descriptor yet that could be 3.
+    // descriptor 3 is open and is this process's to own, and this runs
+    // before the process opens anything of its own. Were it something
+    // else all the same, the check below is what refuses it: only a
+    // socket at the vault's path gets past.
     let listener = unsafe { std::os::unix::net::UnixListener::from_raw_fd(3) };
     let at = listener
         .local_addr()
