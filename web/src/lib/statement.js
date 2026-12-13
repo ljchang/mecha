@@ -77,7 +77,10 @@ export const readStatement = (fetcher, asked) => post(fetcher, `${BASE}/read`, w
 /**
  * Marks what a read showed. Everything comes from the read's own answer,
  * the message id and hash included, so the mark names the message the
- * server read and not the one the page asked for.
+ * server read and not the one the page asked for. **The list is what the
+ * owner looked at**, so it goes back too, with how much of the vault's
+ * files the read said did not read: the server reads again and refuses a
+ * mark whose list is no longer the one drawn here.
  */
 export const markStatement = (fetcher, shown) =>
   post(fetcher, `${BASE}/mark`, {
@@ -86,6 +89,8 @@ export const markStatement = (fetcher, shown) =>
     message: shown.message,
     month: shown.month,
     sha256: shown.sha256,
+    need: shown.need_after ?? [],
+    unreadable: shown.unreadable ?? 0,
   });
 
 /** Takes a mark back. */
@@ -100,14 +105,13 @@ export async function monthMarks(fetcher, month) {
 }
 
 /**
- * This message's mark among a month's, or `null`. With no id for the
- * message, a thread's only mark is taken as its own; two are not guessed
- * between.
+ * This message's mark among a month's, or `null`. A message with no id
+ * has none: a thread's mark is never taken for it, since that would let
+ * something that is not the marked message take the mark back.
  */
 export function markOf(marked, { account, thread, message }) {
-  const inThread = (marked?.marks ?? []).filter((m) => m.account === account && m.thread === thread);
-  if (message) return inThread.find((m) => m.message === message) ?? null;
-  return inThread.length === 1 ? inThread[0] : null;
+  if (!message) return null;
+  return (marked?.marks ?? []).find((m) => m.account === account && m.thread === thread && m.message === message) ?? null;
 }
 
 const listed = (need) => (need?.length ? need.join(', ') : 'no vendor');
@@ -129,6 +133,15 @@ export const takenBackLine = (done) =>
 export const wouldBeLine = (month, d) =>
   `The vault's list for ${monthName(month)} would be: ${listed(d.need)}` +
   (d.marksBefore ? ` (with the ${d.marksBefore === 1 ? 'mail' : `${d.marksBefore} mails`} already marked).` : '.');
+
+/**
+ * What this mail adds to a list other marked mails already made, or `''`
+ * when it is the month's first: then the whole list is its own.
+ */
+export const addsLine = (d) => {
+  if (!d?.marksBefore) return '';
+  return d.adds.length ? `This mail adds: ${d.adds.join(', ')}.` : 'This mail adds nothing to it.';
+};
 
 const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 

@@ -196,6 +196,17 @@ export function askRefusal(asking, text, to) {
 }
 
 /**
+ * Whether a key pressed with `target` focused belongs to what has focus and
+ * not to the desk: a text field, or anything inside a panel that takes its
+ * own keys (`data-own-keys`, the statement panel). Enter on a focused
+ * button in such a panel must not also accept the thread.
+ */
+export function isTyping(target) {
+  if (!target) return false;
+  return target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || !!target.isContentEditable || !!target.closest?.('[data-own-keys]');
+}
+
+/**
  * What a key means while the bar is open but focus is elsewhere (a click in
  * the reader took it):
  *

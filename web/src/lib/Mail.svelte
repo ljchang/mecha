@@ -494,7 +494,7 @@
                  where it really leads, no image ever fetched. -->
             <div class="quoted"><span class="gutter"></span><div class="mailbody"><MailBody text={msg.body} /></div></div>
             <MailFiles account={cur.account} thread={cur.thread_id} id={msg.id} first={mi === 0} />
-            {#if invoicesOn}<MailStatement account={cur.account} thread={cur.thread_id} id={msg.id} date={cur.date} />{/if}
+            {#if invoicesOn && msg.id}<MailStatement account={cur.account} thread={cur.thread_id} id={msg.id} date={cur.date} />{/if}
           </div>
         {/each}
       {:else}
