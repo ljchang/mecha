@@ -5515,7 +5515,8 @@ impl Tool for ImageGenerate {
         // what a painted region asks for. Never a sentence the plan
         // composes: "Place the people described below in this room." names
         // people in every placement, and an edit's lines carry clothes and
-        // poses, which a new picture's count does not read either.
+        // poses, which a new picture's count does not read either. Nor
+        // `mask` in words: it picks out what is there and adds nobody.
         let change: Vec<String> = call
             .retouch
             .iter()
@@ -13828,7 +13829,8 @@ mod tests {
     /// A picture of one person that counts right, on a server that counts
     /// each later render to show `counts` people in turn and then answers
     /// `plain` renders nobody counts: the tool, the picture, the requests
-    /// so far, the workspace and its context.
+    /// so far, the workspace (its parent folder holds the scene store too)
+    /// and its context.
     async fn a_counted_picture(
         counts: &[usize],
         plain: usize,
@@ -13865,7 +13867,12 @@ mod tests {
             ..Fake::default()
         })
         .await;
-        let (dir, store) = (tempdir(), tempdir());
+        // Both under one folder, which is what a test removes when done.
+        let root = tempdir();
+        let (dir, store) = (root.join("work"), root.join("store"));
+        for d in [&dir, &store] {
+            std::fs::create_dir_all(d).unwrap();
+        }
         let t = tool(&url);
         let cx = clean(scene_ctx(&dir, &store, "chat-a"));
         let first = t
@@ -13904,7 +13911,7 @@ mod tests {
             json!({"expected": 1, "seen": [2], "kept": 0, "stopped": null,
                    "record_only": true, "layout": null})
         );
-        std::fs::remove_dir_all(dir).ok();
+        std::fs::remove_dir_all(dir.parent().unwrap()).ok();
     }
 
     /// What an edit's count leaves out: a change whose own words name a
@@ -13941,7 +13948,7 @@ mod tests {
         let sent = seen.lock().unwrap().clone();
         assert_eq!(prompts(&sent).len(), 1, "the edit alone: {sent:?}");
         assert_eq!(manifest_of(&dir, &out.content)["people_check"], Value::Null);
-        std::fs::remove_dir_all(dir).ok();
+        std::fs::remove_dir_all(dir.parent().unwrap()).ok();
     }
 
     /// People placed on a room photo are counted for the record: the
@@ -14005,7 +14012,7 @@ mod tests {
         let sent = seen.lock().unwrap().clone();
         assert_eq!(prompts(&sent).len(), 1, "the edit alone: {sent:?}");
         assert_eq!(manifest["people_check"], Value::Null);
-        std::fs::remove_dir_all(dir).ok();
+        std::fs::remove_dir_all(dir.parent().unwrap()).ok();
     }
 
     /// A masked edit is counted after its render, as the last job: the
