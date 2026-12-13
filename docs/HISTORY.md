@@ -14,6 +14,62 @@ still worth knowing about, because the next person will otherwise re-derive it.
 
 ## What shipped, and when
 
+### Situated appraisal: a run appraised as it goes, its expectations judged, and a record read again when the charter changes (2026-12-10 to 12-13)
+
+The owner's aim was appraisal in words: what an event means against the
+run's goals, kept as a record that can be read again when the goals
+change. `SITUATED-APPRAISAL-DESIGN.md` (#975) is the plan, and its five
+steps shipped in order. #977 (merged `8896d76b7`) makes one record of the
+nightly appraiser's: a closed goal list, bearings in three words, what was
+assumed, and an implication from a closed set. #981 (merged `38c3f0376`)
+keeps a copy in the memory store as its own hidden kind
+(`memory_session/appraisal.rs`). #982 (merged `690479550`), #983 (merged
+`058841bc6`) and #986 (merged `59eb67c0b`) are the appraiser a run's
+starter may give it: a quarantined pass at each decision point, behind
+`[agent] in_run_appraisal`, armed only where the served model has a spare
+slot, its records in `in-run.jsonl` and the store. #990 (merged
+`4dc84bb66`) and its minors #1003 (merged `5880910e7`) judge each record's
+expectation against what the run received next. #1008 (merged
+`ffce8a74e`) and its minors #1024 (merged `4f9538c9e`) read a kept record
+again under a charter line that changed. Deployed as each merged, the last
+with main `0609897a2` on 2026-12-12 and #1024 with main `31b5c8b32` on
+2026-12-13.
+`ARCHITECTURE.md` §the goal system has the rules, and the design's §8 the
+owner's five rulings.
+
+What the first nights said: on 2026-12-13 the nightly had 8 in-run
+expectations due and judged 6 (3 held, none failed, 3 undetermined; 2
+wait for something to follow), and wrote the charter's baseline. Before placement shipped, 39
+records of one web session were judged undetermined because nothing said
+where in the transcript they were made.
+
+Traps worth keeping:
+
+- **A record made after the fact predicts nothing, and that reaches every
+  later writer.** The store's write door strips a backfilled record's
+  prediction, expected act and implication. The reappraisal wrote past
+  that door and gave one an implication until review caught it (#1008);
+  `reappraisal::apply` now leaves it empty.
+- **Fail closed on where a record was made.** An expectation is judged
+  against the events after its record, so a record the harness cannot
+  place is `undetermined` with `why: unplaced` and never guessed at
+  (`appraisal_store::Placed`). The cost is that every record from before
+  the field existed stays undetermined.
+- **A ledger read whole needs a whole write.** `charter-seen.jsonl`
+  refuses to load with one unreadable line, since "nothing changed" would
+  be the wrong reading of a ledger half read. Its append was at first
+  two writes and no sync, so one short write would have stopped
+  reappraisal for good (#1008's second review).
+- **Ask the store what it keys on.** A test of the backfill's skip
+  compared `KeptAppraisals::key` with itself. The one that measures
+  retains a second row and counts what the store holds (#1024).
+- **A review that posts nothing is not a pass.** #1024's first review job
+  ended in success with no comment; it was run again before anything was
+  read into it.
+- **Merging main into a branch re-runs the suite on main's tests.** A test
+  from another pull request that ran `/bin/true` failed #1008's macOS job;
+  the fix was the other lane's (#1012).
+
 ### Image learning: the owner's verdicts, Redraw with a reason, and the people count made to run (2026-12-10 to 12-13)
 
 The owner wanted pictures to get better from use without retraining a

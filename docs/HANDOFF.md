@@ -22,6 +22,51 @@ maps which document holds what.
 
 ## Where the work is
 
+**Situated appraisal (2026-12-13).** All five steps of
+`SITUATED-APPRAISAL-DESIGN.md` §9 are merged, deployed and switched on on
+this machine (`[agent] in_run_appraisal = true`,
+builds with `memory-prototype`); HISTORY has the entry. A run started by
+`mecha run` or a typed web-chat turn is appraised at its decision points
+by a quarantined pass (`appraisal_run::InRunAppraiser`), each record's
+expectation is judged against what the run received next
+(`expectation::Judge`, nightly), and a kept record is read again when a
+charter line changes (`reappraisal::reappraise_due`, nightly). Nothing
+reads an in-run or a reappraised record back into a run; a clean nightly
+one still reaches a later run where `Lever::PastAppraisals` is on, as it
+did before this work. Open work:
+- **To read, after a week or two of ordinary use:** the measures of §10
+  that decide whether delivery (§6 step 3) is built. On 2026-12-13 the
+  store held too little: 8 in-run records from 4 sessions since placement
+  shipped (#990), two of the sessions real. `mecha distill` prints the
+  line (`in-run expectations: …`), and `verdicts.jsonl` holds each verdict
+  with its `why`.
+- **Read the undetermined count with its cause.** 42 of the first 44
+  undetermined verdicts are `unplaced`, and 39 of those are one web
+  session's records from before `Placed` existed. They stay undetermined
+  and should be left out of any rate.
+- **Not looked into:** a record's support citations are often unreadable
+  (`TextAppraisal::support_unread`; one end-of-run record had 16 against 3
+  claims). Whether the model cites what it was not shown, or the parser
+  misses a shape it writes, is not known.
+- **Reappraisal has not yet read a record.** The charter's baseline was
+  written on 2026-12-13 (`charter-seen.jsonl`); the first record is read
+  again on the night after a charter line is added or reworded.
+- **Not built:** delivery of an appraisal to the main model (waits on the
+  measures above) and gating a run on one (waits on the owner's ruling).
+- **Owed:** an `unplaced` verdict caused only by a transcript that may
+  have been cut short is never tried again (`expectation::judge_due`
+  passes over a record that has a verdict).
+- Review minors, the owner's to weigh:
+  - `KeptAppraisals` holds its records and their kinds as two vectors in
+    step, checked where they are read and not made one.
+  - `memory-session appraisals-backfill`'s skip of a reappraised copy is
+    not driven through the binary.
+  - `reappraisal::read_under` takes the charter ledger to be in time
+    order, which a clock stepped backwards would break until the next
+    charter edit.
+  - The store's copy of a reappraised record keeps the first writing's
+    `goals_unjudged`; nothing reads it from the store.
+
 **Image learning (2026-12-13).** Steps 1 and 2a of
 `IMAGE-LEARNING-DESIGN.md` §9 are merged, deployed and switched on on this
 machine (`mecha features enable image_learning`); HISTORY has the entry.
