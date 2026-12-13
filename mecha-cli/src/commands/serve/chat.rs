@@ -412,15 +412,12 @@ pub(crate) fn web_agent_opts(dynamic_goals: bool) -> Result<GlobalOpts> {
         // servers already point (the limitation is real and written
         // down in the Slack section of docs/ARCHITECTURE.md).
         workspace: Some(producer_root()?),
-        // Still off, and no longer for the registry's sake: a loaded skill
-        // is kept per conversation now (`ConversationKey`), so one chat's
-        // does not narrow or ride into another's. What holds the switch is
-        // the incognito chat, which runs on this same agent: with skills on,
-        // every enabled skill's name and description would sit in its
-        // system prompt while `skill` itself is withheld there
-        // (`incognito::withheld`). Whether that is wanted is the owner's
-        // call, not this line's.
-        no_skills: true,
+        // Skills are on (`no_skills` left at its default): a loaded skill is
+        // kept per conversation (`ConversationKey`), so one chat's does not
+        // narrow or ride into another's on this shared agent. The incognito
+        // chat runs on it too and may load them (the owner's ruling,
+        // 2026-12-12; `skill` is on `incognito::ALLOWED_BUILTINS`), so the
+        // list in its system prompt names nothing it cannot reach.
         // The surface every session on this agent is matched as —
         // the board's task door too, whose session is recorded as a
         // task: the recorded key is the matched key.
@@ -7820,7 +7817,10 @@ mod tests {
                 "the parsed serve opt-in must reach the options used by setup"
             );
             assert!(opts.global_config_only);
-            assert!(opts.no_skills);
+            assert!(
+                !opts.no_skills,
+                "a web chat carries the owner's skills (ruling of 2026-12-12)"
+            );
             assert_eq!(opts.workspace, Some(super::producer_root().unwrap()));
             assert_eq!(opts.surface, Some(mecha_core::session::SessionKind::Web));
             assert!(!opts.yes);
@@ -9476,6 +9476,30 @@ pub(super) fn test_chat_proposing_job(name: &'static str) -> Arc<ChatState> {
         }),
         registry,
     )
+}
+
+/// A chat whose model loads the skill `name` every turn, on an agent that
+/// carries it, and the tool it loads through — so a test can ask what each
+/// conversation has loaded.
+#[cfg(test)]
+pub(super) fn test_chat_loading_skill(
+    name: &'static str,
+) -> (Arc<ChatState>, Arc<mecha_core::tool::skill::SkillTool>) {
+    let skill = Arc::new(mecha_core::tool::skill::SkillTool::new(vec![
+        mecha_core::skill::Skill {
+            name: name.to_string(),
+            description: "How the weekly notes are laid out".into(),
+            triggers: Vec::new(),
+            tools: None,
+            needs: None,
+            body: format!("the {name} procedure"),
+            dir: test_scratch_root().join("skills").join(name),
+        },
+    ]));
+    let mut registry = mecha_core::tool::Registry::new();
+    registry.insert(Arc::clone(&skill) as Arc<dyn mecha_core::tool::Tool>);
+    let chat = test_chat_calling("skill", serde_json::json!({ "name": name }), registry);
+    (chat, skill)
 }
 
 /// A chat whose model calls `tool` with `input` once every turn, and then

@@ -6444,12 +6444,18 @@ Decisions, each a bug if undone:
   was written before the line existed. A load in a turn a rewrite removed is
   not restored either. Losing one leaves the surface as wide as if the skill
   had never been loaded.
-- **The web chat and Slack still carry no skills** (`no_skills` in
-  `serve::chat::web_agent_opts` and the Slack connector). Shared state is no
-  longer the reason. The web switch waits on a ruling about incognito chats,
-  which run on the web agent and would get the level-1 list in their system
-  prompt with `skill` withheld; Slack stamps no conversation and forgets no
-  thread.
+- **The web chat carries skills; Slack still carries none.** The web door's
+  one agent is built with skills on (`serve::chat::web_agent_opts`), which
+  per-conversation loads made safe. An incognito chat runs on that agent and
+  may load them (the owner's ruling, 2026-12-12): `skill` is on
+  `incognito::ALLOWED_BUILTINS`, so the level-1 list in its system prompt
+  names nothing it cannot reach, and a closed room's loads go with it
+  (`chat::forget_chat_state`). The enabled set is read when the agent is
+  built, so an edit to the store reaches web chats at the next `serve` start
+  or rebuild. A persona chat's prompt replaces the assistant's and carries
+  none. Slack (`no_skills` in its connector) stamps no conversation and
+  forgets no thread, which is what still holds it; `serve/memory_chat.rs`
+  is off as well.
 - **A loaded skill crosses a compaction verbatim**, via `carried_state`. A
   summariser preserves what is true and drops how far you got, and for a
   procedure it does something worse: a paraphrased procedure is a *different*

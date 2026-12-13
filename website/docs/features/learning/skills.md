@@ -222,6 +222,15 @@ The [front door's](/docs/features/public-surface/frontdoor) extractor gets none 
 — it is issued a request with an empty tool list and no system prompt, so there
 is nothing to reach and no block to read.
 
+**A web chat carries your skills**, the set `mecha chat` carries outside a
+project (a project's `mecha.toml` can narrow it there and is not read here), and
+so does an [incognito chat](/docs/features/interfaces/incognito): loading one
+reads a file you wrote and writes nothing. What a chat has loaded is that
+chat's alone, and a `tools:` list narrows only the chat that loaded it. The
+server reads the store when it builds its agent, so a skill you add or edit
+reaches web chats after `mecha serve` restarts, or sooner if you switch models. A persona chat carries none, since a
+persona's prompt replaces the assistant's. Slack carries none yet.
+
 ## When a skill will not load
 
 Reported at startup by name and reason, and `mecha skills` exits non-zero:
