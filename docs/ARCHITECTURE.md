@@ -6457,16 +6457,24 @@ Decisions, each a bug if undone:
   forgets no thread, which is what still holds it; `serve/memory_chat.rs`
   is off as well.
 - **The store has one writer besides a text editor: the owner's Settings
-  page** (`skill::owner`, behind `serve/skills.rs`). The rules below are
-  that door's.
+  page** (`skill::owner`, behind `serve/skills.rs`). It writes the store in
+  three ways: it saves an edit of an installed `SKILL.md`, it creates a
+  skill from text the owner typed, and it installs a draft. It also edits a
+  draft's `SKILL.md`, which writes the drafts folder and not the store. The
+  rules below are that door's.
+  - **Every writer is the owner's typing or the owner's tap.** A created
+    skill and a saved edit are text typed into the owner's authenticated
+    page; an installed draft is text the page showed and the owner said yes
+    to. No writer takes text from a run, a tool or a session, which is what
+    keeps "a skill is the owner's words, so it arms no taint" true.
   - **Owner-only routes, and no tool.** `/api/settings/skills…` sit behind
     the owner guard with the other settings routes
     (`the_settings_routes_sit_behind_the_owner_guard`). Nothing in
     `skill::owner` is registered on a registry or called by a tool. A skill
     arms no taint because it is the owner's words, and that holds only while
     no model can put one in the store.
-  - **Validate before write.** A saved edit and an installed draft go
-    through `Skill::parse`, and the frontmatter `name` must equal the
+  - **Validate before write.** A saved edit, a created skill, an edited
+    draft and an installed draft go through `Skill::parse`, and the frontmatter `name` must equal the
     directory name. A refusal writes nothing and returns the parser's
     sentence. An edit is a temp sibling and a rename, so a dropped
     connection leaves the old file whole.
@@ -6474,6 +6482,20 @@ Decisions, each a bug if undone:
     `base` answers 400 and one whose file changed since answers 409; there
     is no save that skips the comparison, so an edit made at a terminal is
     never overwritten from a stale page.
+  - **A create never writes over a skill, and never keeps the
+    placeholder.** `create_skill` claims the name with the same single
+    `create_dir` an install uses and removes the directory if the write
+    fails. A description left as `PLACEHOLDER_DESCRIPTION` is refused,
+    because the level-1 line is all a run sees before it loads a skill.
+  - **A draft edit carries the whole-draft digest and installs nothing.**
+    `save_draft_md` reads the draft strictly first, so a link anywhere in
+    it refuses the write, and it is refused with 409 when the draft changed
+    since the page read it. The write is a temp sibling and a rename of
+    `SKILL.md` alone. The page reads the draft again afterwards, so the
+    install that follows carries the digest of the edited text.
+  - **A store this door makes is private.** The store directory is created
+    0700 when it does not exist, like each skill directory (0700) and file
+    (0600) put in it. One that is there already keeps its permissions.
   - **A store that cannot be listed is said.** `SkillStore::load` reads an
     unreadable store as an empty one, so the list carries `dir_error`
     (`owner::store_problem`) when the store path is there and is not a

@@ -112,11 +112,22 @@ through, and its `name` still has to match its directory. A save that fails
 either check is refused with the parser's own sentence and the file on disk
 is left as it was.
 
+**New skill** at the top of the list writes one in the page. You give it a
+name (lowercase letters, digits and hyphens; it is also the folder name) and
+the editor opens on a starter `SKILL.md` with that name, a placeholder
+description and a short body. Saving it is checked the same way as an edit,
+and two more things are refused: a name that is already installed, and a
+description that is still the placeholder. The name and the description are
+all a run sees before it loads a skill, so a run decides from that line
+alone and a placeholder would tell it nothing. A refused create leaves no
+folder behind. A skill made this way is text you typed in your own page,
+which is why it is trusted like one you wrote in an editor.
+
 A **draft** is a directory in `~/.mecha/skill-drafts/<name>/` holding a
 `SKILL.md` and, optionally, other files, with at most one level of folder.
 **Nothing loads from that directory.** A draft is text waiting for you to
 read it. The pane shows each draft's `SKILL.md` and the text of its other
-files, and offers two things:
+files, and offers three things:
 
 - **Install** copies the draft into the store and removes the draft. It is
   refused if the `SKILL.md` would not load, if a skill of that name is
@@ -124,6 +135,12 @@ files, and offers two things:
   regular file, or if the draft holds more than 64 files or 4 MB. It is also
   refused if the draft changed after the page read it, so what you install is
   what you read.
+- **Edit** opens the draft's `SKILL.md` in the editor, so you can change it
+  before you install it. A save has to parse and keep the draft's name, as
+  an install would require, and it is refused if the draft changed after the
+  page read it. It writes the draft and installs nothing; the page then
+  reads the draft again, so Install is a yes to the edited text. The other
+  files in a draft are shown and are not edited here.
 - **Discard** deletes the draft.
 
 **Only your tap installs a draft.** There is no tool for it and no command a
@@ -133,12 +150,12 @@ Read a draft before installing it, wherever it came from. A file too long to
 show whole, or one that is not text, is marked on the page as installing
 unread.
 
-An install or a saved edit takes effect at the next start: a terminal run
+A new skill, an install or a saved edit takes effect at the next start: a terminal run
 reads the store when it starts, and web chats carry the change after
 `mecha serve` next restarts. The page says so each time.
 
-The pane does not create a skill from nothing, delete an installed one, or
-change `[skills] enabled` and `disabled`. Those stay at a terminal.
+The pane does not delete an installed skill, add files beside a `SKILL.md`,
+or change `[skills] enabled` and `disabled`. Those stay at a terminal.
 
 ### Which is why a skill arms no taint
 

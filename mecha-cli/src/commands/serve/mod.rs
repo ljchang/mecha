@@ -1326,6 +1326,16 @@ fn api() -> gate::Owned {
             axum::routing::post(skills::save),
         )
         .at(
+            "/api/settings/skills/create",
+            Owner::Core,
+            axum::routing::post(skills::create),
+        )
+        .at(
+            "/api/settings/skills/drafts/save",
+            Owner::Core,
+            axum::routing::post(skills::draft_save),
+        )
+        .at(
             "/api/settings/skills/drafts/show",
             Owner::Core,
             get(skills::draft_show),
@@ -3150,6 +3160,8 @@ mod tests {
             ("GET", "/api/settings/skills"),
             ("GET", "/api/settings/skills/show?name=x"),
             ("POST", "/api/settings/skills/save"),
+            ("POST", "/api/settings/skills/create"),
+            ("POST", "/api/settings/skills/drafts/save"),
             ("GET", "/api/settings/skills/drafts/show?name=x"),
             ("POST", "/api/settings/skills/drafts/install"),
             ("POST", "/api/settings/skills/drafts/discard"),
@@ -4045,6 +4057,9 @@ mod tests {
             ),
             ("daily-notes", "---\nname: daily-notes\ndescription: d\n---\nbody\n"),
             ("broken-notes", "---\nname: broken-notes\n---\nbody\n"),
+            // A folder whose name is not a skill name: it cannot load, and
+            // it cannot be asked for by name either.
+            ("Notes Folder", "---\nname: notes-folder\ndescription: d\n---\nbody\n"),
         ] {
             let at = home.dir.join("skills").join(dir);
             std::fs::create_dir_all(&at).unwrap();
@@ -4087,11 +4102,207 @@ mod tests {
         assert_eq!(list["dir_error"], serde_json::Value::Null);
         assert_eq!(by("daily-notes")["carried"], false);
         assert_eq!(by("daily-notes")["tools"], serde_json::Value::Null);
-        assert_eq!(list["errors"][0]["name"], "broken-notes");
-        assert!(list["errors"][0]["error"]
+        let failed = |name: &str| {
+            list["errors"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["name"] == name)
+                .unwrap_or_else(|| panic!("{name} missing from {list:#}"))
+                .clone()
+        };
+        assert!(failed("broken-notes")["error"]
             .as_str()
             .unwrap()
             .contains("description"));
+        assert_eq!(failed("broken-notes")["openable"], true);
+        assert_eq!(failed("Notes Folder")["openable"], false);
+    }
+
+    /// Settings → Skills, the two acts added after the first: a skill
+    /// created from text typed in the page, and a draft's `SKILL.md` edited
+    /// before it is installed. Each is validated first and each refusal
+    /// writes nothing.
+    #[tokio::test]
+    async fn a_skill_is_created_from_the_page_and_a_draft_is_edited_before_install() {
+        let home = crate::testenv::HomeGuard::new("serve-skills-create");
+        let md = |name: &str, description: &str| {
+            format!(
+                "---\nname: {name}\ndescription: {description}\n---\n# Steps\n\nWrite the notes.\n"
+            )
+        };
+        let ask = |method: &'static str, uri: &'static str, body: Option<serde_json::Value>| async move {
+            let mut req = Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("Tailscale-User-Login", "owner@example.com")
+                .header("x-mecha-request", "1");
+            if body.is_some() {
+                req = req.header("content-type", "application/json");
+            }
+            let body = body.map_or_else(Body::empty, |b| Body::from(b.to_string()));
+            let response = test_router()
+                .oneshot(req.body(body).unwrap())
+                .await
+                .unwrap();
+            let status = response.status();
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let text = String::from_utf8_lossy(&bytes).into_owned();
+            let json = serde_json::from_str::<serde_json::Value>(&text).unwrap_or_default();
+            (status, json, text)
+        };
+        let store = home.dir.join("skills");
+
+        // The starter the page opens on is refused until its description is
+        // the owner's own, and the refusal says why.
+        let (_, list, _) = ask("GET", "/api/settings/skills", None).await;
+        let placeholder = list["placeholder_description"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let (status, _, why) = ask(
+            "POST",
+            "/api/settings/skills/create",
+            Some(serde_json::json!({
+                "name": "weekly-notes", "text": md("weekly-notes", &placeholder),
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{why}");
+        assert!(why.contains("all a run sees"), "{why}");
+        // Text that does not parse, another name in the frontmatter, and a
+        // name that is a path: none of them leaves a directory.
+        for (name, text, want) in [
+            (
+                "weekly-notes",
+                "no frontmatter".to_string(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            ),
+            (
+                "weekly-notes",
+                md("monthly-notes", "d"),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            ),
+            (
+                "../charter",
+                md("weekly-notes", "d"),
+                StatusCode::BAD_REQUEST,
+            ),
+        ] {
+            let (status, _, why) = ask(
+                "POST",
+                "/api/settings/skills/create",
+                Some(serde_json::json!({ "name": name, "text": text })),
+            )
+            .await;
+            assert_eq!(status, want, "{name}: {why}");
+        }
+        assert!(!store.exists(), "a refused create makes nothing");
+
+        let text = md("weekly-notes", "Write the week's notes.");
+        let (status, made, why) = ask(
+            "POST",
+            "/api/settings/skills/create",
+            Some(serde_json::json!({ "name": "weekly-notes", "text": text })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{why}");
+        assert_eq!(made["created"], "weekly-notes");
+        assert_eq!(made["state"]["skills"][0]["name"], "weekly-notes");
+        let installed = store.join("weekly-notes/SKILL.md");
+        assert_eq!(std::fs::read_to_string(&installed).unwrap(), text);
+        // A second create of the name is refused and the first stands.
+        let (status, _, _) = ask(
+            "POST",
+            "/api/settings/skills/create",
+            Some(
+                serde_json::json!({ "name": "weekly-notes", "text": md("weekly-notes", "again") }),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(std::fs::read_to_string(&installed).unwrap(), text);
+
+        // A draft's SKILL.md is edited before it is installed.
+        let draft = home.dir.join("skill-drafts/daily-notes");
+        std::fs::create_dir_all(&draft).unwrap();
+        let first = md("daily-notes", "as it arrived");
+        std::fs::write(draft.join("SKILL.md"), &first).unwrap();
+        let (_, shown, _) = ask(
+            "GET",
+            "/api/settings/skills/drafts/show?name=daily-notes",
+            None,
+        )
+        .await;
+        let read = shown["digest"].clone();
+        let edited = md("daily-notes", "as the owner wants it");
+        // No digest, a stale one, and text an install would refuse.
+        for (body, want) in [
+            (
+                serde_json::json!({ "name": "daily-notes", "text": edited }),
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                serde_json::json!({ "name": "daily-notes", "text": edited, "base": "stale" }),
+                StatusCode::CONFLICT,
+            ),
+            (
+                serde_json::json!({ "name": "daily-notes", "text": "no frontmatter", "base": read }),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            ),
+        ] {
+            let (status, _, why) =
+                ask("POST", "/api/settings/skills/drafts/save", Some(body)).await;
+            assert_eq!(status, want, "{why}");
+            assert_eq!(
+                std::fs::read_to_string(draft.join("SKILL.md")).unwrap(),
+                first
+            );
+        }
+        let (status, _, why) = ask(
+            "POST",
+            "/api/settings/skills/drafts/save",
+            Some(serde_json::json!({ "name": "daily-notes", "text": edited, "base": read })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{why}");
+        assert_eq!(
+            std::fs::read_to_string(draft.join("SKILL.md")).unwrap(),
+            edited
+        );
+        assert!(
+            !store.join("daily-notes").exists(),
+            "a draft save installs nothing"
+        );
+        // The digest the page read before the edit no longer installs; the
+        // one it reads after does, and what lands is the edited text.
+        let (status, _, _) = ask(
+            "POST",
+            "/api/settings/skills/drafts/install",
+            Some(serde_json::json!({ "name": "daily-notes", "base": read })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        let (_, again, _) = ask(
+            "GET",
+            "/api/settings/skills/drafts/show?name=daily-notes",
+            None,
+        )
+        .await;
+        assert_eq!(again["raw"], edited);
+        let (status, _, why) = ask(
+            "POST",
+            "/api/settings/skills/drafts/install",
+            Some(serde_json::json!({ "name": "daily-notes", "base": again["digest"] })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{why}");
+        assert_eq!(
+            std::fs::read_to_string(store.join("daily-notes/SKILL.md")).unwrap(),
+            edited
+        );
     }
 
     /// The loader reads a store it cannot list as an empty one. The page's

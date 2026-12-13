@@ -9,6 +9,8 @@ import {
   fileNote,
   installBlocked,
   dirty,
+  nameProblem,
+  starterSkill,
 } from '../src/lib/skills.js';
 
 let n = 0;
@@ -86,9 +88,37 @@ test('a file not shown whole says so, with the size that was sent', () => {
   assert.match(fileNote({ shown: 'not_shown', size: 3 }), /Not shown/);
 });
 
-test('a store that could not be read is not "no skills"', () => {
+test('a store that could not be read is not "no skills", and drafts are still counted', () => {
   const line = skillsLine({ skills: [], errors: [], drafts: [], dir_error: '/x is not a directory' });
   assert.deepEqual(line, { text: 'the skill store could not be read', bad: true });
+  assert.equal(
+    skillsLine({ skills: [], errors: [], drafts: [{}, {}], dir_error: 'x' }).text,
+    'the skill store could not be read · 2 drafts waiting',
+  );
+  assert.equal(
+    skillsLine({ skills: [], errors: [], drafts: [], dir_error: 'x', drafts_error: 'y' }).text,
+    'the skill store could not be read · drafts unreadable',
+  );
+});
+
+test('a new skill\'s name is checked before the tap', () => {
+  const state = { skills: [{ name: 'weekly-notes' }], errors: [{ name: 'broken-notes' }] };
+  assert.equal(nameProblem('daily-notes', state), null);
+  assert.equal(nameProblem('  daily-notes ', state), null);
+  assert.equal(nameProblem('', state), 'a skill needs a name');
+  assert.match(nameProblem('Daily Notes', state), /lowercase/);
+  assert.match(nameProblem('../x', state), /lowercase/);
+  assert.match(nameProblem('a'.repeat(65), state), /64/);
+  assert.match(nameProblem('claude-notes', state), /vendor/);
+  assert.match(nameProblem('weekly-notes', state), /already installed/);
+  assert.match(nameProblem('broken-notes', state), /already installed/);
+  assert.equal(nameProblem('daily-notes', null), null);
+});
+
+test('the starter carries the name and the placeholder a create refuses', () => {
+  const text = starterSkill('daily-notes', 'Replace this line.');
+  assert.ok(text.startsWith('---\nname: daily-notes\ndescription: Replace this line.\n---\n'));
+  assert.match(text, /# Steps/);
 });
 
 test('install is blocked by a problem or a draft not read whole', () => {

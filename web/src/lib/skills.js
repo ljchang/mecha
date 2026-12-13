@@ -12,13 +12,15 @@ export function skillsLine(state) {
   const n = state.skills?.length ?? 0;
   const broken = state.errors?.length ?? 0;
   const drafts = state.drafts?.length ?? 0;
-  // A store that could not be read is unknown, never "no skills".
-  if (state.dir_error) return { text: 'the skill store could not be read', bad: true };
-  const parts = [n ? `${n} skill${n === 1 ? '' : 's'}` : 'no skills'];
-  if (broken) parts.push(`${broken} did not load`);
+  // A store that could not be read is unknown, never "no skills". Drafts
+  // are in another folder, so they are still counted beside it.
+  const parts = state.dir_error
+    ? ['the skill store could not be read']
+    : [n ? `${n} skill${n === 1 ? '' : 's'}` : 'no skills'];
+  if (broken && !state.dir_error) parts.push(`${broken} did not load`);
   if (state.drafts_error) parts.push('drafts unreadable');
   else if (drafts) parts.push(`${drafts}${state.drafts_more ? '+' : ''} draft${drafts === 1 ? '' : 's'} waiting`);
-  return { text: parts.join(' · '), bad: broken > 0 || !!state.drafts_error };
+  return { text: parts.join(' · '), bad: broken > 0 || !!state.drafts_error || !!state.dir_error };
 }
 
 // Whether a run carries an installed skill, in words.
@@ -74,4 +76,23 @@ export function installBlocked(view) {
 // Whether the editor holds something a save would change.
 export function dirty(editor) {
   return !!editor && editor.draft !== editor.raw;
+}
+
+// Why a name typed for a new skill will not do, or null when it will. The
+// server decides (`skill::validate_name`); this says it before the tap.
+export function nameProblem(typed, state) {
+  const name = (typed ?? '').trim();
+  if (!name) return 'a skill needs a name';
+  if (name.length > 64) return 'a name is at most 64 characters';
+  if (!/^[a-z0-9-]+$/.test(name)) return 'lowercase letters, digits and hyphens only';
+  if (/anthropic|claude/.test(name)) return 'a name may not contain a vendor name';
+  const taken = (list) => (list ?? []).some((s) => s.name === name);
+  if (taken(state?.skills) || taken(state?.errors)) return `a skill named ${name} is already installed`;
+  return null;
+}
+
+// The SKILL.md a new skill's editor opens on. The description is the
+// server's placeholder, which a create refuses until it is replaced.
+export function starterSkill(name, placeholder) {
+  return `---\nname: ${name}\ndescription: ${placeholder}\n---\n# Steps\n\n1. Write the first step here.\n`;
 }

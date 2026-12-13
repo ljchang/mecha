@@ -1,5 +1,6 @@
 //! The owner's own acts on the skill store: read one `SKILL.md`, save an
-//! edit of it, and install or discard a draft.
+//! edit of it, create a skill from text typed in the page, edit a draft's
+//! `SKILL.md`, and install or discard a draft.
 //!
 //! **Nothing here is reachable by a model.** No tool calls into this module
 //! and none may: the callers are the owner's guarded routes behind the web
@@ -15,8 +16,8 @@
 //!
 //! Rules, each structural:
 //!
-//! - **Validate before writing.** A saved edit and an installed draft both
-//!   go through [`Skill::parse`], the reader every run loads through, and
+//! - **Validate before writing.** A saved edit, a created skill, an edited
+//!   draft and an installed draft all go through [`Skill::parse`], the reader every run loads through, and
 //!   the frontmatter `name` must equal the directory name. A refusal writes
 //!   nothing and carries the parser's own sentence.
 //! - **Regular files only, and never through a link.** Every entry is asked
@@ -31,6 +32,10 @@
 //! - **A half-installed skill never loads.** `SKILL.md` is written last, so
 //!   a destination that stops midway holds no `SKILL.md` and the loader
 //!   skips it; a failed copy removes the destination as well.
+//! - **A created skill is the owner's typing.** [`create_skill`] takes the
+//!   text the owner typed into their own page and nothing else, so what it
+//!   puts in the store is the owner's words in the plainest sense. It claims
+//!   the name the way an install does and never writes over a skill.
 //! - **Bounded.** A draft has a file count and a total size limit, stated in
 //!   the refusal, and one level of subdirectory.
 
@@ -809,13 +814,103 @@ pub fn install_draft(
     Ok(Installed { skill, draft_left })
 }
 
+/// The description a starter `SKILL.md` carries until the owner writes
+/// their own. A skill saved with it is refused.
+pub const PLACEHOLDER_DESCRIPTION: &str =
+    "Replace this line with what the skill does and when to use it.";
+
+/// The `SKILL.md` a new skill's editor opens on.
+pub fn starter(name: &str) -> String {
+    format!(
+        "---\nname: {name}\ndescription: {PLACEHOLDER_DESCRIPTION}\n---\n\
+         # Steps\n\n1. Write the first step here.\n"
+    )
+}
+
+/// Create a skill from text the owner typed: validate, claim the name, then
+/// write. Never over an existing skill; a failure leaves no directory.
+pub fn create_skill(store: &Path, name: &str, text: &str) -> Result<Skill, Refusal> {
+    checked_name(name)?;
+    if text.len() > MAX_SKILL_MD_BYTES {
+        return Err(Refusal::Invalid(format!(
+            "{} bytes is more than a SKILL.md may hold here ({MAX_SKILL_MD_BYTES} bytes)",
+            text.len()
+        )));
+    }
+    let dest = store.join(name);
+    let skill = parse_as(text, &dest, name).map_err(Refusal::Invalid)?;
+    if skill.description.trim() == PLACEHOLDER_DESCRIPTION {
+        return Err(Refusal::Invalid(
+            "the description is still the placeholder. Write what the skill does and when to \
+             use it: the name and the description are all a run sees before it loads the skill, \
+             so a run decides from that line alone"
+                .into(),
+        ));
+    }
+    if exists(&dest) {
+        return Err(Refusal::Conflict(already_installed(name)));
+    }
+    place(
+        &dest,
+        &[DraftFile {
+            path: SKILL_MD.into(),
+            bytes: text.as_bytes().to_vec(),
+        }],
+    )?;
+    Ok(skill)
+}
+
+/// Save an edit of a draft's `SKILL.md`: validate, then write. `base` is
+/// the whole-draft digest the page read, so a draft that changed since is
+/// refused. The text must parse and match the draft's name, as an install
+/// would require. Bundled files are not written here.
+pub fn save_draft_md(drafts: &Path, name: &str, text: &str, base: &str) -> Result<Skill, Refusal> {
+    // The strict read: a link anywhere in the draft, its `SKILL.md`
+    // included, refuses before anything is written.
+    let draft = read_draft(drafts, name)?;
+    if text.len() > MAX_SKILL_MD_BYTES {
+        return Err(Refusal::Invalid(format!(
+            "{} bytes is more than a SKILL.md may hold here ({MAX_SKILL_MD_BYTES} bytes)",
+            text.len()
+        )));
+    }
+    let dir = drafts.join(name);
+    let skill = parse_as(text, &dir, name).map_err(Refusal::Invalid)?;
+    if draft.digest != base {
+        return Err(Refusal::Conflict(format!(
+            "draft `{name}` changed since this page read it; reload to read it again, then edit"
+        )));
+    }
+    if draft.skill_md().is_none() {
+        return Err(Refusal::Invalid(format!(
+            "draft `{name}` holds no SKILL.md to edit"
+        )));
+    }
+    // Temp sibling and rename, as an installed skill's save. The rename
+    // replaces the name itself, so it never writes through a link.
+    let path = dir.join(SKILL_MD);
+    let tmp = dir.join(format!("SKILL.md.tmp.{}", stamp()));
+    let write = write_new(&tmp, text.as_bytes()).and_then(|()| std::fs::rename(&tmp, &path));
+    if let Err(e) = write {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(io("writing the draft's SKILL.md", e));
+    }
+    Ok(skill)
+}
+
 /// Write a skill's files at `dest`, which must not exist. `SKILL.md` goes
 /// last, so a destination that stops midway holds none and never loads; any
 /// failure removes the destination as well.
 fn place(dest: &Path, files: &[DraftFile]) -> Result<(), Refusal> {
     use std::os::unix::fs::DirBuilderExt;
+    // A store made here is made private, like everything put in it. One
+    // that is there already keeps the permissions its owner gave it.
     if let Some(store) = dest.parent() {
-        std::fs::create_dir_all(store).map_err(|e| io("creating the store", e))?;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(store)
+            .map_err(|e| io("creating the store", e))?;
     }
     let private = |path: &Path| std::fs::DirBuilder::new().mode(0o700).create(path);
     // `create`, never `create_all`: this is the claim on the name, and it
@@ -842,7 +937,7 @@ fn place(dest: &Path, files: &[DraftFile]) -> Result<(), Refusal> {
     };
     if let Err(e) = write_all() {
         let _ = std::fs::remove_dir_all(dest);
-        return Err(io("copying the draft into the store", e));
+        return Err(io("writing the skill into the store", e));
     }
     Ok(())
 }
@@ -1453,6 +1548,195 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(s.0.join("outside/keep.md")).unwrap(),
             "kept\n"
+        );
+    }
+    #[test]
+    fn a_created_skill_lands_private_and_the_loader_takes_it() {
+        let s = Scratch::new();
+        // No store yet: creating the first skill makes it, private.
+        let store = s.0.join("fresh/skills");
+        let text = md("weekly-notes", "Write the week's notes.");
+        let made = create_skill(&store, "weekly-notes", &text).unwrap();
+        assert_eq!(made.description, "Write the week's notes.");
+        assert_eq!(
+            std::fs::read_to_string(store.join("weekly-notes/SKILL.md")).unwrap(),
+            text
+        );
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&store), 0o700, "a store made here is private");
+        assert_eq!(mode(&s.0.join("fresh")), 0o700);
+        assert_eq!(mode(&store.join("weekly-notes")), 0o700);
+        assert_eq!(mode(&store.join("weekly-notes/SKILL.md")), 0o600);
+        let (loaded, errors) = super::super::SkillStore::load(&store);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(loaded.get("weekly-notes").is_some());
+        // A store that is there already keeps its own permissions.
+        std::fs::set_permissions(s.store(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        create_skill(&s.store(), "daily-notes", &md("daily-notes", "d")).unwrap();
+        assert_eq!(mode(&s.store()), 0o755);
+    }
+
+    #[test]
+    fn a_create_over_an_existing_skill_is_refused_and_changes_nothing() {
+        let s = Scratch::new();
+        let old = md("weekly-notes", "the one already there");
+        s.write("skills/weekly-notes/SKILL.md", &old);
+        s.write("skills/weekly-notes/template.md", "# Week\n");
+        let e =
+            create_skill(&s.store(), "weekly-notes", &md("weekly-notes", "a new one")).unwrap_err();
+        assert!(matches!(e, Refusal::Conflict(_)), "{e:?}");
+        assert_eq!(
+            std::fs::read_to_string(s.store().join("weekly-notes/SKILL.md")).unwrap(),
+            old
+        );
+        assert!(s.store().join("weekly-notes/template.md").exists());
+        // A directory with no SKILL.md is still a taken name.
+        std::fs::create_dir_all(s.store().join("empty-notes")).unwrap();
+        let e = create_skill(&s.store(), "empty-notes", &md("empty-notes", "d")).unwrap_err();
+        assert!(matches!(e, Refusal::Conflict(_)), "{e:?}");
+        assert!(!s.store().join("empty-notes/SKILL.md").exists());
+    }
+
+    #[test]
+    fn a_create_that_is_refused_leaves_nothing() {
+        let s = Scratch::new();
+        let starter_text = starter("weekly-notes");
+        // The starter parses; it is the placeholder that refuses it.
+        assert!(Skill::parse(&starter_text, &s.store()).is_ok());
+        let cases = [
+            ("the starter, unedited", starter_text),
+            ("no frontmatter", "just some text".to_string()),
+            ("another name", md("monthly-notes", "d")),
+            (
+                "no description",
+                "---\nname: weekly-notes\n---\nbody\n".to_string(),
+            ),
+            (
+                "too large",
+                format!(
+                    "{}{}",
+                    md("weekly-notes", "d"),
+                    "x".repeat(MAX_SKILL_MD_BYTES)
+                ),
+            ),
+        ];
+        for (what, text) in cases {
+            let e = create_skill(&s.store(), "weekly-notes", &text).unwrap_err();
+            assert!(matches!(e, Refusal::Invalid(_)), "{what}: {e:?}");
+            assert!(!s.store().join("weekly-notes").exists(), "{what}");
+        }
+        let e = create_skill(&s.store(), "weekly-notes", &starter("weekly-notes")).unwrap_err();
+        assert!(e.message().contains("all a run sees"), "it says why: {e}");
+        for bad in ["../x", "a/b", "", "Weekly", "."] {
+            let e = create_skill(&s.store(), bad, &md("x", "d")).unwrap_err();
+            assert!(matches!(e, Refusal::BadName(_)), "{bad:?}: {e:?}");
+        }
+        assert_eq!(std::fs::read_dir(s.store()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn an_edited_draft_lands_and_its_digest_moves() {
+        let s = Scratch::new();
+        s.write(
+            "skill-drafts/weekly-notes/SKILL.md",
+            &md("weekly-notes", "one"),
+        );
+        s.write("skill-drafts/weekly-notes/template.md", "# Week\n");
+        let read = digest_of(&s, "weekly-notes");
+        let text = md("weekly-notes", "two");
+        let saved = save_draft_md(&s.drafts(), "weekly-notes", &text, &read).unwrap();
+        assert_eq!(saved.description, "two");
+        let dir = s.drafts().join("weekly-notes");
+        assert_eq!(std::fs::read_to_string(dir.join("SKILL.md")).unwrap(), text);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("template.md")).unwrap(),
+            "# Week\n",
+            "a bundled file is not written"
+        );
+        let mut left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["SKILL.md", "template.md"], "no temp sibling stays");
+        // The page has to read the draft again before it can install it.
+        let now = digest_of(&s, "weekly-notes");
+        assert_ne!(now, read);
+        assert!(matches!(
+            install_draft(&s.drafts(), &s.store(), "weekly-notes", &read),
+            Err(Refusal::Conflict(_))
+        ));
+        install_draft(&s.drafts(), &s.store(), "weekly-notes", &now).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(s.store().join("weekly-notes/SKILL.md")).unwrap(),
+            text
+        );
+    }
+
+    #[test]
+    fn a_draft_edit_that_is_refused_writes_nothing() {
+        let s = Scratch::new();
+        let old = md("weekly-notes", "one");
+        s.write("skill-drafts/weekly-notes/SKILL.md", &old);
+        let read = digest_of(&s, "weekly-notes");
+        let path = s.drafts().join("weekly-notes/SKILL.md");
+        // A stale page, or no digest at all.
+        for base in ["stale", ""] {
+            let e = save_draft_md(
+                &s.drafts(),
+                "weekly-notes",
+                &md("weekly-notes", "two"),
+                base,
+            )
+            .unwrap_err();
+            assert!(matches!(e, Refusal::Conflict(_)), "{base:?}: {e:?}");
+        }
+        // Text an install would refuse.
+        for text in ["no frontmatter".to_string(), md("monthly-notes", "renamed")] {
+            let e = save_draft_md(&s.drafts(), "weekly-notes", &text, &read).unwrap_err();
+            assert!(matches!(e, Refusal::Invalid(_)), "{e:?}");
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
+        assert_eq!(
+            std::fs::read_dir(s.drafts().join("weekly-notes"))
+                .unwrap()
+                .count(),
+            1,
+            "no temp sibling stays"
+        );
+        for bad in ["../skills/x", "a/b", ""] {
+            let e = save_draft_md(&s.drafts(), bad, &old, &read).unwrap_err();
+            assert!(matches!(e, Refusal::BadName(_)), "{bad:?}: {e:?}");
+        }
+        assert!(matches!(
+            save_draft_md(&s.drafts(), "no-such", &md("no-such", "d"), &read),
+            Err(Refusal::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn a_draft_whose_skill_md_is_a_link_is_never_written_through() {
+        let s = Scratch::new();
+        let outside = s.0.join("outside.md");
+        let theirs = md("weekly-notes", "outside the drafts folder");
+        std::fs::write(&outside, &theirs).unwrap();
+        std::fs::create_dir_all(s.drafts().join("weekly-notes")).unwrap();
+        std::os::unix::fs::symlink(&outside, s.drafts().join("weekly-notes/SKILL.md")).unwrap();
+        let e = save_draft_md(&s.drafts(), "weekly-notes", &md("weekly-notes", "mine"), "")
+            .unwrap_err();
+        assert!(matches!(e, Refusal::Invalid(_)), "{e:?}");
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), theirs);
+        // So is a draft that is itself a link, and one with a link beside
+        // its SKILL.md.
+        s.write("elsewhere/SKILL.md", &md("linked-notes", "d"));
+        std::os::unix::fs::symlink(s.0.join("elsewhere"), s.drafts().join("linked-notes")).unwrap();
+        let e = save_draft_md(&s.drafts(), "linked-notes", &md("linked-notes", "mine"), "")
+            .unwrap_err();
+        assert!(matches!(e, Refusal::Invalid(_)), "{e:?}");
+        assert_eq!(
+            std::fs::read_to_string(s.0.join("elsewhere/SKILL.md")).unwrap(),
+            md("linked-notes", "d")
         );
     }
 }
