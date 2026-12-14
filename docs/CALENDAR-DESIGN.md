@@ -171,7 +171,7 @@ The owner's own edits go directly to the provider, held for `HOLD_MS` first.
 | Act | Reaches | Before it goes |
 |---|---|---|
 | Create with no guests | the provider, directly, on the calendar the owner picked | the undo window |
-| Create with guests | the outbox, as today | the owner releases the card |
+| Create with guests | the provider, directly (ruled 2026-12-14; first ruled as the outbox) | the undo window, which says how many are invited |
 | Move, resize, retitle | the provider | the undo window |
 | Delete | the provider | the undo window |
 
@@ -337,6 +337,7 @@ it is not in the first build.
 | C4 | Views | Week is probably the default; day and month as well |
 | C5 | How the owner's own edit to an event with guests is released | Directly, after the undo window, with the number of people who will be told |
 | C6 | Editing a recurring event | Offers *only this one* and *this and all following* |
+| C10 | Guests on an event the owner makes on the page (2026-12-14) | Added on the form and invited directly, with no outbox card, which was bad to use for one's own event. An invitation a model writes still stages |
 | C7 | The cache | As §4 proposes: in `serve`'s memory, shown stale, refreshed behind |
 | C8 | Where the tab sits in the nav (2026-12-14) | Before Mail |
 | C9 | Which calendars are on the page, and whether a hidden one is remembered (2026-12-14) | Two choices, both kept by the server across reloads and restarts: a calendar is included or not, decided once, and one left out is not read; an included one can be ticked off and on |

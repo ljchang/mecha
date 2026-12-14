@@ -152,6 +152,17 @@ impl OutlookCalendarProvider {
         Ok(parse_event(&made, calendar_id))
     }
 
+    /// `patch_raw`, read back as the event it left.
+    pub async fn patch_event(
+        &self,
+        calendar_id: &str,
+        event_id: &str,
+        body: &Value,
+    ) -> Result<CalendarEvent, MailError> {
+        let left = self.patch_raw(event_id, body).await?;
+        Ok(parse_event(&left, calendar_id))
+    }
+
     async fn sent(&self, request: reqwest::RequestBuilder) -> Result<Value, MailError> {
         let resp = send_with_retry(request.bearer_auth(&self.access_token)).await?;
         if !resp.status().is_success() {

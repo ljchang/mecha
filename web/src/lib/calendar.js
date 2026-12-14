@@ -560,7 +560,7 @@ export function draftAt(date, minutes, cal) {
   return {
     op: 'create', account: cal.account, calendar_id: cal.id, event_id: null,
     title: '', location: '', description: '', all_day: false,
-    repeat: 'none', until: '',
+    repeat: 'none', until: '', guests_text: '',
     date, start: hhmm(start),
     end_date: end >= 1440 ? addDays(date, 1) : date, end: hhmm(end % 1440),
   };
@@ -571,6 +571,7 @@ export function draftOf(event, zone) {
   const base = {
     op: 'update', account: event.account, calendar_id: event.calendar_id, event_id: event.event_id,
     title: event.title ?? '', location: event.location ?? '', description: event.description ?? '',
+    guests_text: (event.attendees ?? []).join(', '),
   };
   if (event.is_all_day) {
     if (!isDate(event.start_time)) return null;
@@ -615,6 +616,9 @@ export function editBody(form, was = null) {
     const rule = repeatOf(form);
     if (rule.error) return rule;
     if (rule.repeat) body.repeat = rule.repeat;
+    const invited = guestsOf(form.guests_text);
+    if (invited.error) return invited;
+    if (invited.list.length) body.attendees = invited.list;
     return { body };
   }
   const body = { ...head, event_id: form.event_id };
@@ -624,7 +628,15 @@ export function editBody(form, was = null) {
   for (const key of form.notes_locked ? ['location'] : ['location', 'description']) if ((form[key] ?? '') !== (was?.[key] ?? '')) body[key] = form[key] ?? '';
   const before = was ? stamps(was) : {};
   if (!was || !!was.all_day !== times.all_day || before.start_time !== times.start_time || before.end_time !== times.end_time) Object.assign(body, times);
+  // The whole list, and only when it is not the list the event had.
+  const invited = guestsOf(form.guests_text);
+  if (invited.error) return invited;
+  const had = guestsOf(was?.guests_text).list ?? [];
+  const lower = (list) => list.map((a) => a.toLowerCase()).sort().join('\n');
+  const guestsChanged = lower(invited.list) !== lower(had);
+  if (guestsChanged) body.attendees = invited.list;
   if (Object.keys(body).length === 4) return { same: true };
+  if (guestsChanged && form.scope === 'following') return { error: 'Guests are changed on this one only, or in the calendar itself.' };
   // How far a change to one of a series reaches. From this one on, the
   // day and the kind stay: the series' rule names both (the server
   // refuses the same, after reading the series).
@@ -635,6 +647,24 @@ export function editBody(form, was = null) {
     body.scope = 'following';
   }
   return { body };
+}
+
+/** Most guests one event takes from the form, as the server bounds it. */
+export const GUESTS_MAX = 100;
+
+/**
+ * The addresses typed into the form's guests field, split on commas,
+ * semicolons and spaces, each once: `{ list }` or `{ error }`. The server
+ * refuses the same things.
+ */
+export function guestsOf(text) {
+  const list = [];
+  for (const word of String(text ?? '').split(/[\s,;]+/).filter(Boolean)) {
+    if (!/^[^\s@]+@[^\s@.][^\s@]*\.[^\s@]*[^\s@.]$/.test(word)) return { error: `“${word}” is not an address.` };
+    if (!list.some((a) => a.toLowerCase() === word.toLowerCase())) list.push(word);
+  }
+  if (list.length > GUESTS_MAX) return { error: `An event takes at most ${GUESTS_MAX} guests from here.` };
+  return { list };
 }
 
 /** How a new event may repeat, in the order the form lists them. */
@@ -676,7 +706,7 @@ export { HOLD_MS } from './keymap.js';
 
 /**
  * What the held action says about the event's guests, or '' when it has
- * none (a create never has: one with guests goes through the outbox).
+ * none.
  * `quiet` is whether this calendar can stay silent at all.
  */
 export function guestLine(count, quiet, notify) {

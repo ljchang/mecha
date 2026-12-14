@@ -17,6 +17,7 @@ pub mod builtin;
 pub mod forward;
 pub mod freebusy;
 pub mod google;
+pub mod guests;
 pub mod http;
 pub mod mcp;
 pub mod microsoft;
