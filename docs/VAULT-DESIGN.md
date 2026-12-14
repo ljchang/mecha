@@ -14,7 +14,7 @@ the statement mark and its panel in the mail reader are on main;
 §The vault says what each holds. Nothing is installed, nothing has run
 on a real invoice, and nothing of step 2 is built. `HANDOFF.md` has what
 the gate needs. §9 is the order; §11 holds
-nothing open. This is the design `GITHUB-DASHBOARD-DESIGN.md`
+one question, O12. This is the design `GITHUB-DASHBOARD-DESIGN.md`
 G9 and §8 were waiting for, and that file's collector becomes a later client
 (§10).
 
@@ -1120,7 +1120,23 @@ Stated so nobody mistakes it for closed.
 
 ## 11. Open
 
-Nothing is open. O1 and O3 were ruled on 2026-12-12 and are V5 and V6; O5
+One question is open, O12, raised while step 1 was built (2026-12-14).
+
+**O12. Does a month need the owner to say "that is all of it"?** As
+built, a month's list is every vendor its marked mails showed, and each
+mark sends the vault the list as it then stands. That was chosen on the
+guess that a statement can come as several mails; the owner's statement
+was not looked at to find out. Nothing says the last mail has been
+marked, so a fetch asked for after the first mark answers for a list
+that may be short, and reads as the month. The choices: (a) leave it,
+and a later mark lengthens the list; (b) a month is closed by the
+owner's own act, and `invoice_fetch` refuses a month that is not closed
+as it refuses one with no list; (c) one mail a month, a second mark
+replacing the first. Recommended: (a) until the first real statement
+shows whether it is one mail or several, then (c) if it is one and (b)
+if it is several.
+
+Everything before it is ruled. O1 and O3 were ruled on 2026-12-12 and are V5 and V6; O5
 and O6 are V8 and V10; O8, rewritten after V11, is V12. O2, O4 and O7 were
 ruled on 2026-12-13 and are V13, V14 and V15; O9, in two halves the same
 day, is V16 and V17. O10 and O11 came from step 0's run on 2026-12-13 and

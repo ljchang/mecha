@@ -287,11 +287,12 @@ open has shipped and is in HISTORY (#902 to #914). Open work:
     never opened in a browser. `statement::read` has only seen made-up
     markup; which date form and table shape the owner's statement uses
     was not looked up.
-  - **Whether a month needs a "this is all of it".** A month's list is
-    every vendor its marked mails showed (`Marked::need`), because a
-    statement can come as several mails. Nothing says the last one has
-    been marked, so after the first mark the vault's list may be short for
-    the month. The owner's call.
+  - **Whether a month needs a "this is all of it"** (`VAULT-DESIGN.md`
+    §11, O12, with the choices). A month's list is every vendor its marked
+    mails showed (`Marked::need`), and nothing says the last mail has been
+    marked, so after the first mark the vault's list may be short for the
+    month. The owner's call, best made once the first real statement shows
+    whether it comes as one mail or several.
   - **V20 needs no code here.** A charge newer than the list is gathered
     with the mail tools mecha has, and using them for that unasked is the
     reconciliation skill's, which is step 4.
