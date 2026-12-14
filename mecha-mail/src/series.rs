@@ -287,13 +287,44 @@ pub fn google_following(
                     .ok_or("the occurrence does not say when it starts")?,
             };
             same_day(start, on)?;
-            if *all_day {
-                (json!({"date": start}), json!({"date": end}))
-            } else {
-                (
+            // The rule is counted in the series' own zone (its weekday, its
+            // day of the month, its change of clocks), so the owner's new
+            // times are said in that zone, and must leave the occurrence
+            // on its day there.
+            let there = master["start"]["timeZone"]
+                .as_str()
+                .filter(|named| *named != zone)
+                .and_then(|named| Some((named, named.parse::<chrono_tz::Tz>().ok()?)));
+            match there {
+                _ if *all_day => (json!({"date": start}), json!({"date": end})),
+                None => (
                     json!({"dateTime": start, "timeZone": zone}),
                     json!({"dateTime": end, "timeZone": zone}),
-                )
+                ),
+                Some((named, there)) => {
+                    use chrono::TimeZone as _;
+                    let said = |stamp: &str| {
+                        let wall = stamp
+                            .get(..19)
+                            .and_then(|s| {
+                                chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S").ok()
+                            })
+                            .ok_or("a time is written 2031-05-20T09:00:00")?;
+                        tz.from_local_datetime(&wall)
+                            .earliest()
+                            .map(|at| at.with_timezone(&there).naive_local())
+                            .ok_or_else(|| "that time does not exist on that day".to_string())
+                    };
+                    let (from, to) = (said(start)?, said(end)?);
+                    let was = stamp(&occurrence["originalStartTime"]["dateTime"])
+                        .or_else(|| stamp(&occurrence["start"]["dateTime"]))
+                        .map(|at| at.with_timezone(&there).date_naive());
+                    if was != Some(from.date()) {
+                        return Err(OTHER_ZONE.into());
+                    }
+                    let write = |at: chrono::NaiveDateTime| json!({"dateTime": at.format("%Y-%m-%dT%H:%M:%S").to_string(), "timeZone": named});
+                    (write(from), write(to))
+                }
             }
         }
         None => {
@@ -722,6 +753,48 @@ mod tests {
         for key in ["id", "etag", "iCalUID", "htmlLink"] {
             assert!(body.get(key).is_none(), "{key}");
         }
+
+        // An owner in another zone: the new times are said in the series'
+        // zone, where BYDAY=TU is counted. 16:15 in Berlin is 09:15 there.
+        let abroad = google_following(
+            &google_master(),
+            &google_occurrence(),
+            &Changes {
+                times: Some((
+                    "2031-05-20T16:15:00".into(),
+                    "2031-05-20T16:45:00".into(),
+                    false,
+                )),
+                ..Changes::default()
+            },
+            "Europe/Berlin",
+        )
+        .unwrap();
+        assert_eq!(
+            abroad["start"],
+            json!({"dateTime": "2031-05-20T09:15:00", "timeZone": "America/Chicago"})
+        );
+        assert_eq!(
+            abroad["end"],
+            json!({"dateTime": "2031-05-20T09:45:00", "timeZone": "America/Chicago"})
+        );
+        // A time that is another day there is refused: the rule's Tuesday
+        // would no longer be the occurrence's day. 03:00 in Berlin on the
+        // 20th is the evening of the 19th in the series' zone.
+        let crossed = google_following(
+            &google_master(),
+            &google_occurrence(),
+            &Changes {
+                times: Some((
+                    "2031-05-20T03:00:00".into(),
+                    "2031-05-20T03:30:00".into(),
+                    false,
+                )),
+                ..Changes::default()
+            },
+            "Europe/Berlin",
+        );
+        assert!(crossed.unwrap_err().contains("another time zone"));
 
         // No time changed: the occurrence's own, with the series' zone.
         let kept = google_following(

@@ -5947,9 +5947,10 @@ and the day, week and month views) are what is built.
   series is cut short before the occurrence and, for a change, a new one
   is made from it on with the master's own fields and guests; if that is
   refused the old rule is put back, and the answer says which happened
-  (`series::half_done`): put back is a refusal, and not put back is
-  answered as the change it is, with a `warning`, so it is recorded
-  (`ended_only`) and the page reads again. A Graph series counts its days
+  (`series::half_done`): both outcomes are answered as the change they
+  are, with a `warning`, so each is recorded (`put_back` or `ended_only`)
+  and the page reads again. A Google series' new times are said in the
+  master's own zone, where its rule is counted. A Graph series counts its days
   in its own `recurrenceTimeZone`, so the cut is made on the occurrence's
   day there (`series::graph_range_day`), not the owner's; for a zone only
   Outlook can name, the master is read once more in it and the wall time

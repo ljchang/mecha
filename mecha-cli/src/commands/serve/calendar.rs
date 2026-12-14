@@ -600,10 +600,15 @@ fn edit_record(at: DateTime<Utc>, request: &Value, answer: &Value) -> Value {
     if request["scope"] == "following" {
         record["scope"] = json!("following");
     }
-    // The series was ended and the new one was not made
-    // (`mecha_mail::series::half_done`): the one write most worth finding.
+    // The new series was not made (`mecha_mail::series::half_done`): the
+    // old one was put back as it was, or is ended with nothing in its
+    // place, which is the one write most worth finding.
     if answer["warning"].is_string() {
-        record["ended_only"] = json!(true);
+        let mark = match answer["put_back"].as_bool() {
+            Some(true) => "put_back",
+            _ => "ended_only",
+        };
+        record[mark] = json!(true);
     }
     record
 }
@@ -902,6 +907,13 @@ mod tests {
         let half = edit_record(at, &onward, &json!({"op": "update", "warning": "gone"}));
         assert_eq!(half["scope"], "following");
         assert_eq!(half["ended_only"], true);
+        let back = edit_record(
+            at,
+            &onward,
+            &json!({"op": "update", "warning": "put back", "put_back": true}),
+        );
+        assert_eq!(back["put_back"], true);
+        assert!(back.get("ended_only").is_none());
         assert!(edit_record(at, &onward, &json!({}))
             .get("ended_only")
             .is_none());

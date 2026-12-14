@@ -2572,17 +2572,13 @@ impl MailTools {
                 .map(window_event)
                 .unwrap_or(Value::Null)
         }
-        // The new series was refused after the old one was cut. Put back,
-        // nothing changed and it is a refusal; not put back, the provider
-        // holds a change, and that is answered as one, with a `warning`,
-        // so it is recorded and the page reads the months again.
+        // The new series was refused after the old one was cut. Either
+        // way two writes reached the provider (guests may have heard of
+        // the first, and a later occurrence's own change does not come
+        // back with the rule), so both are answered as a change, with a
+        // `warning`: recorded, and the page reads the months again.
         fn half_way(why: &str, put_back: bool) -> Result<Value, String> {
-            let said = series::half_done(why, put_back);
-            if put_back {
-                Err(said)
-            } else {
-                Ok(json!({ "warning": said }))
-            }
+            Ok(json!({ "warning": series::half_done(why, put_back), "put_back": put_back }))
         }
         // The inner error is this code's own refusal, in words; the outer
         // one is the provider's.
@@ -2757,7 +2753,7 @@ impl MailTools {
         Ok(match done {
             Value::Null => json!({ "op": op, "scope": "following" }),
             half if half["warning"].is_string() => {
-                json!({ "op": op, "scope": "following", "warning": half["warning"] })
+                json!({ "op": op, "scope": "following", "warning": half["warning"], "put_back": half["put_back"] })
             }
             event => json!({ "op": op, "scope": "following", "event": event }),
         })
