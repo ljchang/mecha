@@ -4242,9 +4242,9 @@ id when it is added and the id is in the binding; an approval records the
 binding; `Store::usable` is where every use starts. Removing and adding
 gives a new id, and the old approval, put back by hand, reads as
 `ChangedSinceApproval`. An approval also names the definition it was
-given for (in step 1, the built-in vendor's host, requests and card
-descriptors), so a build that changes what an entry is used for needs the
-owner again.
+given for (in step 1, the file root placed for the vendor: its host,
+requests and card descriptors, below), so an edit to that file, which
+changes what an entry is used for, needs the owner again.
 
 **An approval is one the vault wrote, or it is not an approval.** The
 binding is a digest of fields anyone may read, so the id stops an old
@@ -4387,6 +4387,38 @@ prose, and a failed connection names the host and not the path. A
 refusal after a redirect does name where the server sent the request:
 the path on the entry's own host, or the other host, each as `Url`
 normalised it.
+
+**What a token is used for is a file root placed, and the approval
+names it** (`definition.rs`, V18). A vendor's definition is data in a
+closed format with no script: one host, one fixed list request, one file
+request with an id in it, fixed pointers to an invoice's id, month and
+amount, and the names its charges appear under on a statement. It is
+never code in this repository, which is also what keeps a vendor's name
+out of it. `Definitions::load` reads one directory
+(`/etc/mecha-vault-vendors`, compiled in) and uses nothing that is not
+root's alone: a directory or file somebody else owns or can write, a
+link, a file named for another vendor, an unknown field or a later
+version is reported (`mecha-vault vendors`) and not used. The directory
+is read again for each request that needs it, so there is no copy to go
+stale. **Three answers, never two** (`Definitions::of`): the vendor's
+definition, none, or *cannot be known*. A definition that cannot be read
+approves nothing and sends nothing, because an approval "as listed"
+given then would be one the owner gave with no definition in front of
+them, and would hold once the file was taken away. A vendor that has a
+definition takes its entry from it (`Definition::entry`; `add` with the
+name alone), and an entry stated by hand for that vendor is refused when
+added (`RefusalKind::Definition`), so one place says where a vendor's
+token goes. `approve` shows the entry and the definition and sends both
+digests; the service approves for `Definition::digest`, which is what
+`Store::usable` was built to compare, and `Service::attach` asks for the
+definition as it is now. So a file edited after the approval, or taken
+away, or placed for a vendor approved without one, each leaves the entry
+`ChangedSinceApproval` until the owner looks again. A definition is
+checked by building the real thing: `Definition::check` makes the two
+`Use`s and the whole entry and asks them to admit each request as it
+would be sent, so a bad one is refused when read and not on the first
+fetch. An invoice's id is a vendor's text that goes into a path, and
+`file_target` takes only a plain segment.
 
 **Installed by root, run as a user of its own** (`scripts/vault/install.sh`,
 V13). The binary is root's in `/usr/local/bin`, since one the owner's

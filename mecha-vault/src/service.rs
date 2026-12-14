@@ -17,12 +17,14 @@
 //! not start for one.
 
 use crate::attach::{self, Answer, Limits, Net};
-use crate::entry::{Digest, Handle, Method};
+use crate::definition::Definitions;
+use crate::entry::{Digest, Entry, EntryId, Handle, Method, NewEntry};
 use crate::proto::{RefusalKind, Request, Response, MAX_FRAME};
 use crate::seal::{Secret, MAX_SECRET};
 use crate::store::{Refusal, Store};
 use std::fmt;
 use std::io;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -40,6 +42,9 @@ pub struct Service {
     owner: u32,
     now: fn() -> u64,
     idle: Duration,
+    /// Where the vendors' definitions are, and whose the directory and
+    /// its files must be. `None` is a vault with no vendors.
+    vendors: Option<(PathBuf, u32)>,
 }
 
 fn unix_now() -> u64 {
@@ -73,6 +78,7 @@ impl Service {
             owner,
             now: unix_now,
             idle: IDLE,
+            vendors: None,
         })
     }
 
@@ -88,12 +94,44 @@ impl Service {
         self
     }
 
+    /// The directory the vendors' definitions are read from, and the
+    /// user it and its files must belong to: root, except in a test.
+    ///
+    /// It is read again for each request that needs it. A definition is
+    /// a few small files and a request is rare, and a copy kept from
+    /// start would go on describing a file root has since replaced.
+    pub fn vendors(mut self, dir: PathBuf, whose: u32) -> Service {
+        self.vendors = Some((dir, whose));
+        self
+    }
+
+    fn definitions(&self) -> Definitions {
+        match &self.vendors {
+            Some((dir, whose)) => Definitions::load(dir, *whose),
+            None => Definitions::default(),
+        }
+    }
+
+    /// What an approval of this entry has to be for, as things stand:
+    /// its vendor's definition, or the entry as listed when the vendor
+    /// has none. `Err` when there is a definition that cannot be read,
+    /// which is not the same as there being none.
+    fn approved_for(&self, handle: &Handle) -> Result<Digest, Refusal> {
+        match self.definitions().of(handle) {
+            Ok(Some(definition)) => Ok(definition.digest()),
+            Ok(None) => Ok(listed_only()),
+            Err(unreadable) => Err(Refusal::Unreadable(unreadable)),
+        }
+    }
+
     fn may(&self, peer: u32, request: &Request) -> bool {
         match request {
             Request::Approve { .. } | Request::Remove { .. } => peer == 0,
-            Request::Add { .. } | Request::List | Request::Get { .. } | Request::Check { .. } => {
-                peer == 0 || peer == self.owner
-            }
+            Request::Add { .. }
+            | Request::List
+            | Request::Get { .. }
+            | Request::Check { .. }
+            | Request::Definitions => peer == 0 || peer == self.owner,
         }
     }
 
@@ -117,14 +155,36 @@ impl Service {
         };
         let now = (self.now)();
         match (request, secret) {
-            (Request::Add { entry, .. }, Some(secret)) => match store.add(entry, secret, now) {
-                Ok(entry) => Response::Added { entry },
-                Err(refusal) => refusal.into(),
-            },
+            (Request::Add { entry, .. }, Some(secret)) => {
+                // An entry its vendor's definition does not describe
+                // could never be approved. Said now, and the value is
+                // not kept.
+                if let Some(refused) = misfit(&self.definitions(), &entry) {
+                    return refused;
+                }
+                match store.add(entry, secret, now) {
+                    Ok(entry) => Response::Added { entry },
+                    Err(refusal) => refusal.into(),
+                }
+            }
             (Request::Add { .. }, None) => {
                 Response::refused(RefusalKind::Protocol, "an add came with no value")
             }
-            (Request::Approve { handle, shown }, _) => approve(&store, &handle, &shown, now),
+            (
+                Request::Approve {
+                    handle,
+                    shown,
+                    definition,
+                },
+                _,
+            ) => approve(
+                &store,
+                &self.definitions(),
+                &handle,
+                &shown,
+                definition.as_ref(),
+                now,
+            ),
             (Request::Remove { handle }, _) => match store.remove(&handle) {
                 Ok(()) => Response::Removed,
                 Err(refusal) => refusal.into(),
@@ -140,6 +200,9 @@ impl Service {
             (Request::Check { handle }, _) => match store.check(&handle) {
                 Ok(()) => Response::Opens,
                 Err(refusal) => refusal.into(),
+            },
+            (Request::Definitions, _) => Response::Definitions {
+                definitions: self.definitions(),
             },
         }
     }
@@ -184,6 +247,9 @@ impl Service {
         target: &str,
         limits: &Limits,
     ) -> Result<Answer, NotSent> {
+        // The definition as it is now. An entry approved for another,
+        // or for none, is not the approved one.
+        let approved_for = self.approved_for(handle).map_err(NotSent::Entry)?;
         let (entry, secret) = {
             let store = match self.store.lock() {
                 Ok(store) => store,
@@ -192,7 +258,7 @@ impl Service {
             // Checked before the value is taken: a request the entry does
             // not list is not a use, and is not counted as one.
             let entry = store
-                .usable(handle, &listed_only())
+                .usable(handle, &approved_for)
                 .map_err(NotSent::Entry)?;
             if !entry.admits(method, target) {
                 return Err(NotSent::Request(attach::Refused::NotListed {
@@ -201,7 +267,7 @@ impl Service {
                 }));
             }
             store
-                .take(handle, &listed_only(), (self.now)())
+                .take(handle, &approved_for, (self.now)())
                 .map_err(NotSent::Entry)?
         };
         attach::send(net, &entry, &secret, method, target, limits)
@@ -210,21 +276,105 @@ impl Service {
     }
 }
 
-/// Approves the entry the owner was shown, or none. Between the listing
-/// the owner read and this request the entry can have been made anew,
-/// and an approval of "whatever is there now" would be for something the
+/// The refusal for an entry its vendor's definition does not allow.
+/// `None` for the entry the definition describes, and for any entry when
+/// the vendor has no definition.
+fn misfit(definitions: &Definitions, entry: &NewEntry) -> Option<Response> {
+    match definitions.of(&entry.handle) {
+        Ok(None) => None,
+        Ok(Some(definition)) => match Entry::make(entry.clone(), EntryId([0; 16]), 0) {
+            Ok(made) if !definition.describes(&made) => Some(Response::refused(
+                RefusalKind::Definition,
+                format!(
+                    "{} has a definition, and this is not the entry it describes: add it with \
+                     no --origin, --use, --hop or --as",
+                    definition.vendor
+                ),
+            )),
+            // Described, or not an entry at all, which the store says.
+            _ => None,
+        },
+        Err(unreadable) => Some(Response::refused(
+            RefusalKind::Definition,
+            format!(
+                "the definition for {} is not usable: {unreadable}",
+                entry.handle.vendor()
+            ),
+        )),
+    }
+}
+
+/// Approves the entry the owner was shown, for the definition shown with
+/// it, or nothing. Between what the owner read and this request the
+/// entry can have been made anew and the definition's file replaced, and
+/// an approval of "whatever is there now" would be for something the
 /// owner never saw.
-fn approve(store: &Store, handle: &Handle, shown: &Digest, now: u64) -> Response {
-    match store.get(handle) {
-        Err(refusal) => refusal.into(),
-        Ok(listed) if listed.entry.binding() != *shown => Response::refused(
+fn approve(
+    store: &Store,
+    definitions: &Definitions,
+    handle: &Handle,
+    shown: &Digest,
+    shown_definition: Option<&Digest>,
+    now: u64,
+) -> Response {
+    let listed = match store.get(handle) {
+        Ok(listed) => listed,
+        Err(refusal) => return refusal.into(),
+    };
+    if listed.entry.binding() != *shown {
+        return Response::refused(
             RefusalKind::NotWhatWasShown,
             format!("the entry {handle} is not the one that was shown; look at it again"),
-        ),
-        Ok(_) => match store.approve(handle, &listed_only(), now) {
-            Ok(entry) => Response::Approved { entry },
-            Err(refusal) => refusal.into(),
-        },
+        );
+    }
+    let approved_for = match definitions.of(handle) {
+        // A definition that cannot be read is not the absence of one:
+        // approving the entry "as listed" here would be an approval the
+        // owner gave without the definition in front of them.
+        Err(unreadable) => {
+            return Response::refused(
+                RefusalKind::Definition,
+                format!(
+                    "the definition for {} is not usable, so nothing is approved against it: \
+                     {unreadable}",
+                    handle.vendor()
+                ),
+            )
+        }
+        Ok(None) if shown_definition.is_some() => {
+            return Response::refused(
+                RefusalKind::NotWhatWasShown,
+                format!(
+                    "{} has no definition now, and one was shown; look at it again",
+                    handle.vendor()
+                ),
+            )
+        }
+        Ok(None) => listed_only(),
+        Ok(Some(definition)) if !definition.describes(&listed.entry) => {
+            return Response::refused(
+                RefusalKind::Definition,
+                format!(
+                    "the entry {handle} is not the one {}'s definition describes; remove it \
+                     and add it again",
+                    definition.vendor
+                ),
+            )
+        }
+        Ok(Some(definition)) if shown_definition != Some(&definition.digest()) => {
+            return Response::refused(
+                RefusalKind::NotWhatWasShown,
+                format!(
+                    "the definition for {} is not the one that was shown; look at it again",
+                    definition.vendor
+                ),
+            )
+        }
+        Ok(Some(definition)) => definition.digest(),
+    };
+    match store.approve(handle, &approved_for, now) {
+        Ok(entry) => Response::Approved { entry },
+        Err(refusal) => refusal.into(),
     }
 }
 
@@ -413,6 +563,7 @@ mod tests {
             Request::List,
             Request::Check { handle: handle() },
             Request::Approve {
+                definition: None,
                 handle: handle(),
                 shown: Digest([0; 32]),
             },
@@ -449,6 +600,7 @@ mod tests {
         let shown = entry.binding();
         for request in [
             Request::Approve {
+                definition: None,
                 handle: handle(),
                 shown,
             },
@@ -468,6 +620,7 @@ mod tests {
         let approved = s.answer(
             0,
             Request::Approve {
+                definition: None,
                 handle: handle(),
                 shown,
             },
@@ -517,6 +670,7 @@ mod tests {
         let late = s.answer(
             0,
             Request::Approve {
+                definition: None,
                 handle: handle(),
                 shown: shown.binding(),
             },
@@ -545,6 +699,7 @@ mod tests {
             (
                 0,
                 Request::Approve {
+                    definition: None,
                     handle: handle(),
                     shown: entry.binding(),
                 },
@@ -658,6 +813,7 @@ mod tests {
         assert_eq!(reached.load(SeqCst), 0);
 
         let approve = Request::Approve {
+            definition: None,
             handle: handle(),
             shown: entry.binding(),
         };
@@ -755,7 +911,7 @@ mod tests {
                 RefusalKind::Exists
             );
 
-            let approval = client.approve(&handle(), &entry.binding());
+            let approval = client.approve(&handle(), &entry.binding(), None);
             if me == 0 {
                 assert_eq!(approval, Ok(entry));
             } else {
@@ -865,5 +1021,252 @@ mod tests {
             matches!(listing, Some(Response::Listing { .. })),
             "{listing:?}"
         );
+    }
+
+    /// A directory of definitions this test's user owns, with `acme`'s.
+    fn vendors(tmp: &Path, text: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tmp.join("vendors");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let file = dir.join("acme-cloud.json");
+        // Written beside and moved in, as an installer does: the file is
+        // never there half-written.
+        let beside = dir.join(".acme-cloud.json.new");
+        std::fs::write(&beside, text).unwrap();
+        std::fs::set_permissions(&beside, std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::fs::rename(&beside, &file).unwrap();
+        dir
+    }
+
+    fn defined(tmp: &Path) -> (Service, crate::definition::Definition) {
+        let definition = crate::definition::tests::acme();
+        let dir = vendors(tmp, crate::definition::tests::ACME);
+        let me = std::fs::metadata(&dir).unwrap().uid();
+        (service(tmp, OWNER).vendors(dir, me), definition)
+    }
+
+    fn approve_request(entry: &Entry, definition: Option<Digest>) -> Request {
+        Request::Approve {
+            handle: handle(),
+            shown: entry.binding(),
+            definition,
+        }
+    }
+
+    fn nowhere() -> (Net, Limits) {
+        let limits = Limits {
+            max_bytes: 1024,
+            hop: Duration::from_secs(5),
+        };
+        (Net::fixed(vec![]), limits)
+    }
+
+    /// The approval is for the entry and the definition the owner was
+    /// shown, together. Every other pairing approves nothing.
+    #[test]
+    fn an_entry_with_a_definition_is_approved_only_for_the_definition_shown() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (s, definition) = defined(tmp.path());
+
+        // The owner can read what the vault reads.
+        let Response::Definitions { definitions } = s.answer(OWNER, Request::Definitions, None)
+        else {
+            panic!("no definitions");
+        };
+        assert_eq!(definitions.found, std::slice::from_ref(&definition));
+        assert_eq!(
+            kind(&s.answer(STRANGER, Request::Definitions, None)),
+            Some(RefusalKind::NotAllowed)
+        );
+
+        // An entry stated by hand for a vendor that has a definition is
+        // refused when it is added, and nothing is kept.
+        assert_eq!(
+            kind(&s.answer(OWNER, add(), Some(secret()))),
+            Some(RefusalKind::Definition)
+        );
+        let Response::Listing { listing } = s.answer(OWNER, Request::List, None) else {
+            panic!("no listing");
+        };
+        assert!(listing.entries.is_empty());
+
+        // The entry the definition describes is added.
+        let described = Request::Add {
+            entry: definition.entry(Some("lab@example.org".into())).unwrap(),
+            secret_len: CANARY.len(),
+        };
+        let Response::Added { entry } = s.answer(OWNER, described, Some(secret())) else {
+            panic!("not added");
+        };
+
+        // Approved with no definition shown, or with another: nothing.
+        let other = Digest::of(b"another definition");
+        for shown in [None, Some(other), Some(listed_only())] {
+            assert_eq!(
+                kind(&s.answer(0, approve_request(&entry, shown), None)),
+                Some(RefusalKind::NotWhatWasShown),
+                "{shown:?}"
+            );
+        }
+        assert!(matches!(
+            s.store.lock().unwrap().get(&handle()).unwrap().standing,
+            Standing::Unapproved
+        ));
+
+        // With the one shown: approved, and for that definition.
+        let approved = s.answer(0, approve_request(&entry, Some(definition.digest())), None);
+        assert!(
+            matches!(approved, Response::Approved { .. }),
+            "{approved:?}"
+        );
+        let store = s.store.lock().unwrap();
+        assert!(store.usable(&handle(), &definition.digest()).is_ok());
+        assert_eq!(
+            store.usable(&handle(), &listed_only()),
+            Err(Refusal::ChangedSinceApproval(handle()))
+        );
+    }
+
+    /// Root edits the file after the approval: the entry is no longer
+    /// the approved one, for any request, until the owner looks again.
+    #[tokio::test]
+    async fn a_definition_edited_after_the_approval_stops_the_entry_being_used() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (s, definition) = defined(tmp.path());
+        let described = Request::Add {
+            entry: definition.entry(None).unwrap(),
+            secret_len: CANARY.len(),
+        };
+        let Response::Added { entry } = s.answer(OWNER, described, Some(secret())) else {
+            panic!("not added");
+        };
+        s.answer(0, approve_request(&entry, Some(definition.digest())), None);
+        assert_eq!(s.approved_for(&handle()), Ok(definition.digest()));
+
+        // A change that leaves the entry as it was: only what the charge
+        // is called on a statement.
+        let edited = crate::definition::tests::ACME.replace("ACMECLOUD.EXAMPLE", "SOMEONE ELSE");
+        vendors(tmp.path(), &edited);
+        let now = s.approved_for(&handle()).unwrap();
+        assert_ne!(now, definition.digest());
+        let (net, limits) = nowhere();
+        let refused = s
+            .attach(&net, &handle(), Method::Get, "/v2/invoices", &limits)
+            .await;
+        assert_eq!(
+            refused.unwrap_err(),
+            NotSent::Entry(Refusal::ChangedSinceApproval(handle()))
+        );
+        // And it is not counted as a use.
+        let uses = |s: &Service| {
+            s.store
+                .lock()
+                .unwrap()
+                .get(&handle())
+                .unwrap()
+                .counters
+                .uses
+        };
+        assert_eq!(uses(&s), 0);
+
+        // The old approval cannot be given again for the new file.
+        assert_eq!(
+            kind(&s.answer(0, approve_request(&entry, Some(definition.digest())), None)),
+            Some(RefusalKind::NotWhatWasShown)
+        );
+        // The new one can.
+        assert!(matches!(
+            s.answer(0, approve_request(&entry, Some(now)), None),
+            Response::Approved { .. }
+        ));
+
+        // The file taken away: approved for a definition, there is none.
+        std::fs::remove_file(tmp.path().join("vendors/acme-cloud.json")).unwrap();
+        assert_eq!(s.approved_for(&handle()), Ok(listed_only()));
+        let refused = s
+            .attach(&net, &handle(), Method::Get, "/v2/invoices", &limits)
+            .await;
+        assert_eq!(
+            refused.unwrap_err(),
+            NotSent::Entry(Refusal::ChangedSinceApproval(handle()))
+        );
+        assert_eq!(uses(&s), 0);
+    }
+
+    /// A definition that cannot be read is not the absence of one. An
+    /// approval "as listed" given then would be one the owner gave with
+    /// no definition in front of them, and would hold once the file was
+    /// taken away.
+    #[tokio::test]
+    async fn a_definition_that_cannot_be_read_approves_and_sends_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (s, definition) = defined(tmp.path());
+        let described = Request::Add {
+            entry: definition.entry(None).unwrap(),
+            secret_len: CANARY.len(),
+        };
+        let Response::Added { entry } = s.answer(OWNER, described, Some(secret())) else {
+            panic!("not added");
+        };
+        s.answer(0, approve_request(&entry, Some(definition.digest())), None);
+
+        vendors(tmp.path(), "{ not a definition");
+        assert!(matches!(
+            s.approved_for(&handle()),
+            Err(Refusal::Unreadable(_))
+        ));
+        for shown in [None, Some(definition.digest()), Some(listed_only())] {
+            assert_eq!(
+                kind(&s.answer(0, approve_request(&entry, shown), None)),
+                Some(RefusalKind::Definition),
+                "{shown:?}"
+            );
+        }
+        let (net, limits) = nowhere();
+        let refused = s
+            .attach(&net, &handle(), Method::Get, "/v2/invoices", &limits)
+            .await;
+        assert!(matches!(
+            refused.unwrap_err(),
+            NotSent::Entry(Refusal::Unreadable(_))
+        ));
+        // Nor is another entry for that vendor taken in the meantime.
+        s.answer(0, Request::Remove { handle: handle() }, None);
+        assert_eq!(
+            kind(&s.answer(OWNER, add(), Some(secret()))),
+            Some(RefusalKind::Definition)
+        );
+    }
+
+    /// A vendor with no definition is as it was: the entry as listed.
+    #[test]
+    fn an_entry_with_no_definition_is_approved_as_listed_and_not_for_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        // The directory is there and holds another vendor's file.
+        let dir = vendors(
+            tmp.path(),
+            &crate::definition::tests::ACME.replace("acme-cloud", "other-co"),
+        );
+        std::fs::rename(dir.join("acme-cloud.json"), dir.join("other-co.json")).unwrap();
+        let me = std::fs::metadata(&dir).unwrap().uid();
+        let s = service(tmp.path(), OWNER).vendors(dir, me);
+        let Response::Added { entry } = s.answer(OWNER, add(), Some(secret())) else {
+            panic!("not added");
+        };
+        assert_eq!(
+            kind(&s.answer(0, approve_request(&entry, Some(listed_only())), None)),
+            Some(RefusalKind::NotWhatWasShown)
+        );
+        assert!(matches!(
+            s.answer(0, approve_request(&entry, None), None),
+            Response::Approved { .. }
+        ));
+        assert!(s
+            .store
+            .lock()
+            .unwrap()
+            .usable(&handle(), &listed_only())
+            .is_ok());
     }
 }
