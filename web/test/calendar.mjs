@@ -355,6 +355,14 @@ assert.equal(layerHues(null).size, 0);
   assert.deepEqual([was.date, was.start, was.end], ['2026-12-15', '14:00', '15:00']);
   assert.deepEqual(editBody({ ...was }, was), { same: true });
   assert.deepEqual(editBody({ ...was, title: 'Review 2' }, was).body, { op: 'update', account: 'work', calendar_id: 'c', event_id: 'e1', title: 'Review 2' });
+  // One of a series, from this one on: said in the request, never for a
+  // change that changes nothing, and not for one that moves the day.
+  assert.equal(editBody({ ...was, title: 'Review 2', scope: 'following' }, was).body.scope, 'following');
+  assert.equal(editBody({ ...was, title: 'Review 2', scope: 'one' }, was).body.scope, undefined);
+  assert.deepEqual(editBody({ ...was, scope: 'following' }, was), { same: true });
+  assert.ok(editBody({ ...was, date: '2026-12-25', end_date: '2026-12-25', scope: 'following' }, was).error);
+  assert.equal(deleteBody({ account: 'work', calendar_id: 'c', event_id: 'e1' }, true).scope, 'following');
+  assert.equal(deleteBody({ account: 'work', calendar_id: 'c', event_id: 'e1' }).scope, undefined);
   // Notes that are a preview of a longer body are never sent back.
   assert.deepEqual(editBody({ ...was, description: 'a preview, edited', notes_locked: true }, was), { same: true });
   assert.equal(editBody({ ...was, description: 'new notes' }, was).body.description, 'new notes');

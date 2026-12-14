@@ -23,6 +23,7 @@ pub mod microsoft;
 pub mod pdf;
 pub mod polls;
 pub mod rules;
+pub mod series;
 pub mod table;
 pub mod text;
 pub mod time;

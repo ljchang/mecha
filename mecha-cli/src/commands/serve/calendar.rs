@@ -584,7 +584,7 @@ const EDIT_MAX: usize = 64 * 1024;
 
 /// One line of `EDITS_FILE` for a write the provider accepted.
 fn edit_record(at: DateTime<Utc>, request: &Value, answer: &Value) -> Value {
-    json!({
+    let mut record = json!({
         "at": stamp(at),
         "op": request["op"],
         "account": request["account"],
@@ -595,7 +595,12 @@ fn edit_record(at: DateTime<Utc>, request: &Value, answer: &Value) -> Value {
             None => answer["event"]["event_id"].clone(),
         },
         "notify": request["notify"].as_bool().unwrap_or(true),
-    })
+    });
+    // How far it reached, when it was more than the one event.
+    if request["scope"] == "following" {
+        record["scope"] = json!("following");
+    }
+    record
 }
 
 fn append_edit(path: &std::path::Path, record: &Value) -> std::io::Result<()> {

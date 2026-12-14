@@ -208,7 +208,8 @@ starts, and the held action names the choice.
   providers keep as an exception to the series.
 - **This and all following** has no single call: end the original series
   before this occurrence (an `UNTIL` on its rule), then create a new series
-  that starts at this occurrence with the change. **Not built.** Read on
+  that starts at this occurrence with the change. Built as
+  `mecha_mail::series`, and not yet run against a real calendar. Read on
   2026-12-14: Google's recurring-events guide no longer spells the two
   calls out (it says only not to change instances one by one for this),
   and Graph's event update lists `recurrence` as a property a patch may
@@ -230,10 +231,19 @@ Three things follow from the two-call shape:
   `UpdateEventRequest` have no recurrence field, so ending a series and
   creating one both need it added, on both providers.
 - **A failure between the calls is reported as what it is.** If the series
-  was ended and the new one was not made, the page says the following
-  occurrences are gone and offers to make them again from the rule it read.
-  It does not report the edit as failed and leave the owner to find the
-  gap.
+  was ended and the new one was not made, the old rule is put back, and
+  the page is told which happened: the series is as it was (less any
+  one-off change to a later occurrence), or, when putting it back failed
+  too, the following occurrences are gone. It does not report the edit as
+  failed and leave the owner to find the gap. As built this differs from
+  the first ruling's "offers to make them again": putting the rule back
+  needs nothing from the owner.
+- **Three things are refused rather than guessed**, each before a write:
+  a series that ends after a set number of times (the count left for the
+  new series is not in either provider's answer), a change that moves the
+  occurrence to another day, and one that turns an all-day event into a
+  timed one. Each is still possible on *only this one*, or in the
+  provider's own calendar.
 - **The new series is a new event.** One-off changes the owner or a guest
   made to later occurrences of the old series are not carried over, and
   guests are told of an ending and of a new invitation. The held action says

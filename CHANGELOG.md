@@ -21,8 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Repeating events from the calendar tab.** A new event can repeat every
   day, weekday, week, month or year, until a last day or for good. An
   event that repeats now has **Edit this one** and **Delete this one**,
-  which change that occurrence and leave the rest of the series alone.
-  Changing a series from one occurrence onward is not built yet.
+  which change that occurrence and leave the rest of the series alone, and
+  **This and all following**, which ends the series before that occurrence
+  and, for a change, starts a new one there. A series that ends after a
+  set number of times, and a change of day, are done on one occurrence or
+  in the provider's own calendar.
 - **The calendar tab remembers which calendars you want.** **Choose
   calendars…** under the list leaves a calendar out for good: it is not
   read from the provider and is off the page until you tick it there again.
