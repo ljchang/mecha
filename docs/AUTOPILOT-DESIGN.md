@@ -301,7 +301,14 @@ none of them and can start now. Step 3 should wait for #1066 to merge.
 ## 10. Not in this design
 
 - The browser service itself (the vault design owns it).
-- General, model-driven browsing.
+- General, model-driven browsing. **The owner wants it** (2026-12-14: "I
+  want to allow general browsing I think. It will make the system more
+  flexible and resilient to different ways to login and also help with
+  debugging"). That changes `VAULT-DESIGN.md` V4, which read the owner's
+  earlier words as recipes and "not a free-driving browser agent", so it
+  is a design of its own, written against that file and `TRIFECTA.md`
+  before any code. What this page owes it is the live view on a run card
+  (§5) and a place to take over a sign-in.
 - Slack: no new Slack sender or view. The Slack surface is to be redesigned
   as a whole after Autopilot works.
 - Event triggers (webhooks, file watchers); they fit the schedule object and

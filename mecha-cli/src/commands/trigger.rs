@@ -1006,7 +1006,7 @@ async fn fire(
     record.finished_at = Some(Utc::now());
     store.clear_running(&t.name);
     store.append_run(&record)?;
-    post_notification(store, &record);
+    post_notification(&record);
     Ok(())
 }
 
@@ -1016,16 +1016,15 @@ async fn fire(
 /// It is said on stderr, where the daemon's journal keeps it: a run that
 /// needed the owner and could not say so is the silence this exists to end.
 ///
-/// The store sits beside the trigger store, under the same home, so a test
-/// with a store of its own writes nothing into the owner's.
-fn post_notification(store: &TriggerStore, record: &RunRecord) {
+/// The store resolves its own place under the mecha home, as the question
+/// store beside it does. It is not derived from the trigger store's root:
+/// `MECHA_TRIGGERS_DIR` moves that root alone, and the web app's reader
+/// would then be looking at another log and showing an empty bell.
+fn post_notification(record: &RunRecord) {
     let Some(notification) = Notification::of_trigger_run(record) else {
         return;
     };
-    let Some(home) = store.root().parent() else {
-        return;
-    };
-    let posted = NotificationStore::open(NotificationStore::root_under(home))
+    let posted = NotificationStore::open_default()
         .and_then(|notifications| notifications.post(&notification));
     if let Err(e) = posted {
         eprintln!(
