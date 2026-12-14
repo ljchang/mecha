@@ -294,9 +294,10 @@ The parts that bite hardest:
     least one sees the other, and the run is the side that yields — there is
     no window where a run starts on the old model after the switch looked.
     `scripts/test_hold_model.py` walks every interleaving of these file
-    operations for a few runs and switches; a change to their order in
-    `try_hold`, `begin_switch`, `wait_for_runs` or `Drop for Switching`
-    changes the model with it. It pins three schedules, all through
+    operations for a few runs and switches; a change to their order
+    anywhere in `hold.rs`, or in `use_`, `wait_for_runs` and
+    `cancel_switch` in `mecha-cli/src/commands/model.rs`, changes the model
+    with it (its docstring maps each step to its function). It pins three schedules, all through
     `cancel-switch` after a switch's last check: in two a run starts while
     a switch loads, and in one a second switch loads beside the first.
   - **Where holds are taken:** per turn in `Follower::enter` (serve, voice),
