@@ -5874,7 +5874,9 @@ week) is what is built.
   live read at a time; a request that waited behind one takes the month it
   left, and only a refresh insists on a read younger than `FRESH_SECS`. The
   page keeps one refresh in flight per month, so a read of another month
-  never holds one back.
+  never holds one back, and reads a stale month again only if it is still
+  the one shown after `SETTLE_MS`: a month paged straight past is neither
+  refreshed nor has its neighbours fetched.
 - **The owner's zone cuts the month and places the day.** `serve` reads
   `[agent] timezone`, sends it with the answer, and the page places every
   instant in it (`calendar.js`, `inZone`), so a browser in another zone draws
