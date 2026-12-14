@@ -264,11 +264,50 @@ open has shipped and is in HISTORY (#902 to #914). Open work:
   measure`, 2026-12-06), so the acted-on measure has nothing to count.
 - **GitHub board:** conda and container counts
   (`GITHUB-DASHBOARD-DESIGN.md` §7, step 5).
-- **The vault** is designed and not built (`VAULT-DESIGN.md`, merged
-  2026-12-13, rulings V1 to V17). Step 0's count ran on the owner's real
-  list and raised two questions for the owner (its §11). How a list that
-  arrives as mail gets marked is the one step 1 waits on; charges the
-  list does not show yet is open and blocks nothing.
+- **The vault: step 1's code is merged and its gate is not passed**
+  (`VAULT-DESIGN.md` §9, rulings V1 to V20; HISTORY has what shipped).
+  The gate is a real invoice landing in a chat, and nothing here has run
+  against a real vault, a real vendor or a real statement mail. **Nothing
+  is installed** (seen 2026-12-14: no `/usr/local/bin/mecha-vault`, no
+  `mecha-vault` user, and the installed `mecha` predates the stack). What
+  is open, in the order it has to happen:
+  - **The owner's acts, which no session can do.** Root's installer
+    (`scripts/vault/install.sh`, with `--binary` and `--relay`, then
+    `--vendor` for a definition file); `mecha-vault add` for the vendor's
+    token, typed by the owner; `sudo mecha-vault approve`; `mecha features
+    enable invoices`. A session never holds the token and never runs the
+    installer.
+  - **A vendor definition for the first vendor.** One is drafted outside
+    the repository, where V18 says such files live, with three things the
+    owner has not confirmed: the text the statement shows for the vendor,
+    whether a month's use is charged the month after, and the token's
+    scope.
+  - **The first real run**, and with it the first look at the mail
+    reader's panel: `MailStatement.svelte` has been compiled and read and
+    never opened in a browser. `statement::read` has only seen made-up
+    markup; which date form and table shape the owner's statement uses
+    was not looked up.
+  - **Whether a month needs a "this is all of it".** A month's list is
+    every vendor its marked mails showed (`Marked::need`), because a
+    statement can come as several mails. Nothing says the last one has
+    been marked, so after the first mark the vault's list may be short for
+    the month. The owner's call.
+  - **V20 is not built**: a charge newer than the list is not gathered
+    from mail first.
+  - **No user page** in `website/docs/` for marking a statement and
+    fetching a month. Owed after the first real run, so that it describes
+    what happened.
+  - Minor, from review, unfixed: taking a mark back names no list, as
+    marking does (it can only shorten one); two `mecha serve` processes on
+    one home are not held apart (`TELLING` is one process's lock); a
+    descriptor matches as part of a longer word, which errs toward
+    "needed"; dates are read month first, so a statement that writes the
+    day first would be misread; Escape does nothing inside the panel; the
+    panel's `<form class="row">` shares a class name with `MailDesk`'s
+    Enter guard, harmless while `isTyping` runs first; the relay ignores a
+    cancel; kept invoices are not encrypted at rest.
+  - Steps 2 to 4 (the browser service, the emailed link, recipe repair)
+    are not started.
 
 **Recall (on in the owner's web chat since 2026-11-17).** `[features] recall`
 hands a web chat clean passages from earlier chats and runs.
@@ -5076,6 +5115,17 @@ not link `mecha-core`.
 `~/.mecha/test-residue-backup-20261001`: 251 `provider: test` sessions and
 the `work/web/{srctest,libtest}*` uploads (under `work-web/`). A persona of the
 owner's that a lane had used as a test name was not touched.
+
+**The vault's code is on main and nothing of it is on the box
+(2026-12-14).** Checked at main `74fefe55d`: `ls /usr/local/bin/mecha-vault*`
+finds nothing, `id mecha-vault` finds no such user, `mecha --version` says
+`0.1.25 (git 0e44978f0)`, which predates the invoices feature, and
+`mecha features` lists no `invoices` row. So no route under
+`/api/invoices/` is served and no chat has the `invoice_fetch` tool.
+Installing it is the owner's, with root; deploying `mecha` and
+`mecha-mail` past `74fefe55d` is the update skill's, on the owner's word.
+`mecha-mail` must be installed with it: `mecha-mail tables` is the command
+the statement routes run.
 
 ## What the measurements say
 

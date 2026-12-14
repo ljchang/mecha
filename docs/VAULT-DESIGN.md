@@ -7,11 +7,13 @@ sign-in secret held where no model and no tool can read it. Three parts: a
 that drives a browser through a recipe the owner installed, and one typed
 tool, `invoice_fetch`, that a run calls.
 
-**Step 1 is being built** (2026-12-13): the vault at rest, the fetch by
-API, the relay and mecha's `invoices` feature exist, and
-`ARCHITECTURE.md` §The vault says what each holds. The web server's
-routes that mark a statement exist, and the mail reader has the panel
-for them; nothing of step 2 is built. §9 is the order; §11 holds
+**Step 1's code is merged (2026-12-14) and its gate is not passed.** The
+vault at rest, the fetch by API, the relay, mecha's `invoices` feature,
+the statement mark and its panel in the mail reader are on main;
+`HISTORY.md` says which pull request holds what, and `ARCHITECTURE.md`
+§The vault what each holds. Nothing is installed and nothing has run on
+a real invoice, V20's gathering from mail is not built, and nothing of
+step 2 is. `HANDOFF.md` has what the gate needs. §9 is the order; §11 holds
 nothing open. This is the design `GITHUB-DASHBOARD-DESIGN.md`
 G9 and §8 were waiting for, and that file's collector becomes a later client
 (§10).

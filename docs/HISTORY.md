@@ -14,6 +14,72 @@ still worth knowing about, because the next person will otherwise re-derive it.
 
 ## What shipped, and when
 
+### The vault, step 1: a token the model never holds, a month's invoices fetched by it, and a statement marked from mail (2026-12-13 to 12-14)
+
+The owner's aim was the monthly card reconciliation without signing in
+to vendor sites by hand. `VAULT-DESIGN.md` is the plan (rulings V1 to
+V20), and step 1's code is all of it that is built: the vault and one
+vendor reached by API. **None of it is installed and none of it has run
+on real data**; step 1's gate, a real invoice landing in a chat, is
+still ahead, and HANDOFF holds what that needs.
+
+The vault at rest came first, on 2026-12-13. #1030 (merged `c95dd879f`)
+made one list of addresses a fetch must not reach, shared by `http_fetch`
+and the mail renderer. #1032 (merged `02f09a4b6`) is the store: entries
+sealed under a key the owner's processes cannot read, and an approval
+that names what it approved. #1033 (merged `3dfaa7ff2`) is the service
+and the owner's command (`mecha-vault add`, `approve`, `list`), where no
+verb returns a secret. #1035 (merged `cf2abc0ef`) puts a token on a
+request to its entry's one host and nowhere else. #1036 (merged
+`5dc416539`) is root's installer (`scripts/vault/install.sh`) and a
+socket handed over by systemd, where the kernel's word for who is asking
+decides who may ask.
+
+The fetch followed, merged 2026-12-14. #1038 (merged `bf1c27bc3`): what
+a token fetches is a definition file root places, and the approval names
+that file's digest (V18), so a changed file is an unapproved one. #1039
+(merged `0ccc7054c`) fetches one vendor's invoices for one month by its
+definition. #1040 (merged `a609fb163`) has the socket answer a fetch.
+#1041 (merged `0e6792f4c`) is the month: a need list of vendors, each
+fetched once and kept until the harness says the files were saved, with
+three answers kept apart (an invoice, no invoice, not known) and part of
+a month never handed over as the month. #1042 (merged `69e297de8`) is
+`mecha-vault-relay`, which speaks MCP on its standard streams and
+forwards to the socket, and its one tool, `invoice_fetch`, whose only
+argument is a month.
+
+mecha's side is the `invoices` feature (#1044, merged `c4152b697`,
+`Feature::Invoices`). The tool is a blind sender by mecha's own table
+(`effect::fetches_fixed`), since its schema names no destination, and
+`TRIFECTA.md` and `EGRESS-DESIGN.md` carry the row. Each PDF lands in the
+chat's `attachments/`, and the harness tells the vault which files it
+wrote (`effect::told_what_was_saved`), so a file is not handed over
+twice.
+
+A month's need list comes from the owner marking the statement mail
+(V19), with no model anywhere on the path. #1046 (merged `7fb78e9ff`):
+`mecha-mail tables` answers one message's tables as rows of text with a
+hash of the body, the markup cut by the sanitizer first, and
+`statement::read` matches rows to the approved vendors and a month,
+keeping counts and never a row. A charge it could not date still puts
+its vendor on the list. #1047 (merged `dab6e8200`) is the web server's
+part (`serve/invoices.rs`): a read that shows the list as it would
+stand, a mark that names the message, its hash and that list and is
+refused when any has changed, and an unmark. mecha keeps the marks
+(`statement::Marks`), and reaches the relay through
+`McpClient::harness_request`, which sends only the methods on
+`effect::harness_methods`. #1048 (merged `b226a6d46`) is the panel under
+a message in the mail reader (`MailStatement.svelte`, `statement.js`).
+#1049 (merged `74fefe55d`) has `mecha doctor` name a month whose marks
+do not read (`check_statements`).
+
+Review earned its place twice in ways worth keeping. A message with no
+HTML body was first answered as "no tables" with the hash of nothing,
+which one step on read as a statement with no charges. And the mark at
+first pinned the message but not the list the owner had looked at, which
+also comes of the vault's approved vendors and the month's other marks.
+Both are the same shape: the thing confirmed was not the thing reviewed.
+
 ### Situated appraisal: a run appraised as it goes, its expectations judged, and a record read again when the charter changes (2026-12-10 to 12-13)
 
 The owner's aim was appraisal in words: what an event means against the
