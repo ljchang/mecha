@@ -10,7 +10,7 @@
   import {
     addDays, weekStart, weekDates, monthFor, addMonths, nowIn, layers, eventsOf, placeWeek, clock,
     weekLabel, dayLabel, whenLine, asOf, ageSeconds, troubles, layerHues, DAY_NAMES, MIN_DRAWN,
-    STALE_AFTER, REFRESH_EVERY, mayRefresh,
+    STALE_AFTER, REFRESH_EVERY, SETTLE_MS, mayRefresh,
   } from './calendar.js';
 
   // Pixels an hour is tall in the grid.
@@ -110,7 +110,13 @@
         return;
       }
     }
-    if (ageSeconds(answers[m]) > STALE_AFTER) await refresh(m);
+    if (ageSeconds(answers[m]) > STALE_AFTER) {
+      // Paging back through cached months would otherwise start a refresh
+      // for each one passed, and the server reads them one after another.
+      await new Promise((r) => setTimeout(r, SETTLE_MS));
+      if (m !== month) return;
+      await refresh(m);
+    }
     // The months either side, so paging does not wait. Quietly: a failure
     // here is found again, and said, when that month is opened.
     for (const near of [addMonths(m, 1), addMonths(m, -1)]) {

@@ -351,6 +351,10 @@ export function ageSeconds(answer, now = Date.now()) {
 export const STALE_AFTER = 60;
 /** How often an open, visible page reads again, in milliseconds. */
 export const REFRESH_EVERY = 5 * 60 * 1000;
+/** How long a stale month must stay on screen before it is read again, ms:
+ *  each refresh is a read of every calendar, and a month paged straight past
+ *  is not worth one. */
+export const SETTLE_MS = 400;
 
 /**
  * Whether a refresh of month `m` may start, given the months being read

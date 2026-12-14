@@ -1822,22 +1822,31 @@ fn window_calendar(cal: &Value, events: Result<Vec<Value>, String>) -> Value {
 
 /// Calendars of one account read at once by `calendar_window`. Graph's
 /// documented Outlook limit is four requests in flight per app per mailbox,
-/// and it answers past that with a 429; an account with twenty calendars asked all at once is sixteen over.
+/// and it answers past that with a 429; an account with twenty calendars
+/// asked all at once is sixteen over.
 /// Accounts are still read side by side: the limit is per mailbox.
 const WINDOW_READS_PER_ACCOUNT: usize = 4;
 
 /// `work` over every item, at most `limit` in flight, answers in the order
-/// the items came.
-async fn in_order_at_most<T, R, F, Fut>(limit: usize, items: Vec<T>, work: F) -> Vec<R>
+/// the items came. Unordered underneath and sorted at the end: `buffered`
+/// counts an answer it has not yet handed over against its limit, so one
+/// slow item at the head would leave the slots behind it idle.
+async fn in_order_at_most<T, R, F, Fut>(limit: usize, items: Vec<T>, mut work: F) -> Vec<R>
 where
     F: FnMut(T) -> Fut,
     Fut: std::future::Future<Output = R>,
 {
     use futures::StreamExt;
-    futures::stream::iter(items.into_iter().map(work))
-        .buffered(limit.max(1))
+    let numbered = items.into_iter().enumerate().map(|(i, item)| {
+        let answer = work(item);
+        async move { (i, answer.await) }
+    });
+    let mut done: Vec<(usize, R)> = futures::stream::iter(numbered)
+        .buffer_unordered(limit.max(1))
         .collect()
-        .await
+        .await;
+    done.sort_by_key(|(i, _)| *i);
+    done.into_iter().map(|(_, answer)| answer).collect()
 }
 
 /// `calendar_window`'s rows, in the order asked. Every account failing is a
@@ -3607,6 +3616,31 @@ mod tests {
         assert_eq!(out, (0..20).collect::<Vec<_>>());
         assert_eq!(peak.load(Ordering::SeqCst), 4);
     }
+
+    /// One slow calendar holds one slot, not all of them: the rest are read
+    /// while it is still out, and its answer still comes back first.
+    #[tokio::test]
+    async fn a_slow_read_at_the_head_does_not_idle_the_slots_behind_it() {
+        use std::time::{Duration, Instant};
+        let began = Instant::now();
+        let out = in_order_at_most(4, (0..8u64).collect(), |n| async move {
+            let started = began.elapsed();
+            let wait = if n == 0 { 600 } else { 10 };
+            tokio::time::sleep(Duration::from_millis(wait)).await;
+            (n, started)
+        })
+        .await;
+        assert_eq!(
+            out.iter().map(|(n, _)| *n).collect::<Vec<_>>(),
+            (0..8).collect::<Vec<_>>()
+        );
+        let last = out[7].1;
+        assert!(
+            last < Duration::from_millis(300),
+            "the last read began {last:?} in, behind the slow one"
+        );
+    }
+
     #[test]
     fn window_rows_keep_a_failed_account_and_fail_only_when_all_do() {
         let rows = window_rows(vec![
