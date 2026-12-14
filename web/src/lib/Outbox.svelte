@@ -3,6 +3,8 @@
   import { SvelteSet } from 'svelte/reactivity';
   import MailBody from './MailBody.svelte';
   import FileViewer from './FileViewer.svelte';
+  import ReplyRecipients from './ReplyRecipients.svelte';
+  import { mayRelease, approveRequest } from './reply-recipients.js';
   import { pickRefusal, read as readFile, forRequest } from './compose-files.js';
   import {
     kindOf, KINDS, editsAsEvent, eventFields, eventArgs, inclusiveEnd, whenLabel, eventZone,
@@ -365,9 +367,25 @@
   //
   // The press holds the send for HOLD_MS and moves on; `commitHeld` makes
   // it. The button goes through the same hold as ↵ — one way to send.
+  // Who the open reply goes to, as `ReplyRecipients` read it. A reply is
+  // sent from here only with that list, and the release is held to it.
+  // The read is kept with the draft it was made for: the next draft opens
+  // in the same place, and must not be sendable on the last one's list.
+  let heldRead = $state(null);
+  // Bumped by a send that failed, so the reply on screen by then is read
+  // again. With one draft waiting that is the one that failed, reopened
+  // with the same arguments, which nothing else would read again.
+  let heldStamp = $state(0);
+  const heldNow = $derived(heldRead && heldRead.id === detail?.id ? heldRead.read : null);
+  const sendable = $derived(!!detail && mayRelease(detail.tool, detail.args, heldNow));
+
   async function approve(pending = null) {
     if (typeof pending !== 'string') pending = null;
     if (!detail || busy || detail.delivery_uncertain || sending.has(detail.id)) return;
+    if (!sendable) {
+      say('Who this reply goes to has not been read yet, so it cannot be sent.');
+      return;
+    }
     if (tooSoon(openedAt)) {
       say('This draft just opened — press again to send it.');
       return;
@@ -376,7 +394,10 @@
     if (held) commitHeld();
     const id = detail.id;
     const after = neighbourOf(id);
-    held = { id, title: title || 'the draft', note: pending, timer: setTimeout(commitHeld, HOLD_MS) };
+    // The request is made now, from the list on screen at the press: the
+    // draft on screen will be another one by the time the hold ends.
+    const request = approveRequest(detail.tool, detail.args, heldNow);
+    held = { id, title: title || 'the draft', note: pending, request, timer: setTimeout(commitHeld, HOLD_MS) };
     notice = null;
     error = null; // a retry must not sit under the last failure's reason
     next(after);
@@ -391,7 +412,7 @@
     held = null;
     delete cache[h.id];
     try {
-      const res = await fetch(`/api/outbox/${h.id}/approve`, { method: 'POST' });
+      const res = await fetch(`/api/outbox/${h.id}/approve`, h.request);
       const text = await res.text();
       if (!res.ok) throw new Error(text.trim());
       // Only once it went: a late `z` must not claim a failed send was sent.
@@ -410,6 +431,7 @@
       // in progress on another draft, though: that would throw the typing
       // away, so the failure is named and the draft waits in the list.
       const why = `“${h.title}” was not sent: ${String(e?.message ?? e)}`;
+      heldStamp += 1;
       if (!alive) {
         orphaned.unsent = { id: h.id, why };
         return;
@@ -974,6 +996,7 @@
             <div class="card pad"><div class="kicker">notes</div><MailBody text={args.description} compact /></div>
           {/if}
         {:else if kind === 'mail'}
+          <ReplyRecipients id={detail.id} tool={detail.tool} args={detail.args} stamp={heldStamp} onread={(read, id) => (heldRead = { id, read })} />
           {#if readThread}
             <section class="answering" aria-label="What this answers">
               <!-- Only a verified split may say who a reply goes back to: a
@@ -1228,7 +1251,7 @@
               </form>
             </div>
           {:else if mode === 'read'}
-            <button class="btn primary big" disabled={busy} onclick={() => approve()}>
+            <button class="btn primary big" disabled={busy || !sendable} onclick={() => approve()}>
               {busy ? 'sending…' : approveLabel}{#if wide}<kbd>↵</kbd>{/if}
             </button>
             <button class="btn" disabled={busy || !canEdit} onclick={startEdit}>Edit{#if wide}<kbd>e</kbd>{/if}</button>
