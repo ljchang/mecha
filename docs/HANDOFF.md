@@ -44,18 +44,18 @@ did before this work. Open work:
   verdicts are `unplaced`, 39 of them one web session's records from
   before `Placed` existed. `expectation::Summary` leaves an unplaced
   verdict out of `checkable` and its line says how many.
-- **To read, the same week:** whether support is still being lost
-  (`TextAppraisal::support_unread`, which since #1045 also counts a number
-  that names no claim offered; on a record made before it the figure is a
-  floor). The figures here are the stored fields of the 24 in-run records
-  of 2026-12-12 and 12-13, so floors. It follows the model: the 8 made by Qwen3.6 kept none of their
-  support (51 entries dropped, one a judgment), and the 16 made by Qwen4
-  kept 40 and dropped 40, 38 of those at the end of a run. The in-run
-  prompt gave `because` in its example and never said what it was; it
-  says so now, as the nightly's does. That is not shown to be the cause:
-  on a made-up end-of-run scenario Qwen4 dropped 5 of 90 entries without
-  the line and 3 of 83 with it, fifteen replies each way, and Qwen3.6 was
-  not tried (it was not the model loaded).
+- **Lost support had a cause, and the ask is reordered for it.** The
+  in-run ask wanted the judgments before the claims they cite by index,
+  and a local model cited claims it then did not write, or wrote a
+  sentence. On the eleven end-of-run prompts of 2026-12-12 and 12-13
+  replayed against Qwen4, four replies each: 159 of 269 support entries
+  named no claim as the ask was, 53 of 380 once it said what `because`
+  is (#1045), 0 of 358 with the claims asked for first. Qwen3.6, which
+  kept none of its support in the store, was not replayed (it was not the
+  model loaded). The nightly's ask has the old order and is left alone:
+  its three records since 2026-12-12 dropped none of 13. **To read:**
+  `TextAppraisal::support_unread` on in-run records made after this is
+  installed; a figure from before #1045 is a floor.
 - **To read, the same week:** `notes_unread` on the nightly records. A
   nightly appraisal was refused whole for a hypothesis written as
   something other than a sentence (two of two on 2026-12-13, #1034); such
