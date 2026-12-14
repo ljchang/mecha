@@ -12,6 +12,7 @@ belonged in three other places.
 | [`README.md`](../README.md) | The front door: what mecha is, how to run it | present | slowly |
 | [`CLAUDE.md`](../CLAUDE.md) | The cross-cutting invariants any session may need on any run — the expensive file, loaded into every agent's context | present | slowly |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | The per-subsystem invariants and the incident behind each — read a section before changing that subsystem | present | with subsystems |
+| [`RULE-ENFORCEMENT.md`](RULE-ENFORCEMENT.md) | For each rule in `CLAUDE.md` a machine could check: the type, test, CI step or hook that holds it, or that nothing does. Open it when a correction repeats | present | a row per rule |
 | [`AGENTS.md`](../AGENTS.md) | Orientation for an AI agent working here; points at CLAUDE.md rather than restating it | present | rarely |
 | [`CONTRIBUTING.md`](../CONTRIBUTING.md) | Build, test, review expectations | present | rarely |
 | [`SECURITY.md`](../SECURITY.md) | Reporting a vulnerability; the threat model and accepted limitations | present | rarely |
