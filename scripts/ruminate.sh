@@ -224,15 +224,4 @@ echo "· proposals awaiting review"
 echo "· harness candidates awaiting review"
 "$MECHA" harness list
 
-# The lesson-source pass runs last, after everything that changes what the
-# next run carries and after the two readouts the morning reads, so a slow or
-# stalled pass delays nothing the morning depends on. It holds one background
-# seat per intervention and defers the rest when every seat stays held; it
-# reads no rule and writes none, and it is the unbounded one: its arms run to
-# the recording's own turn limit.
-echo "· lesson sources (the reflector's lessons against the text appraisal's, on the"
-echo "  same interventions — shadow, measurement only; the real-session evidence R25"
-echo "  gates folding the reflector in on, and 2e-2 gates feeding learn on)"
-"$MECHA" learn ${PIN[@]+"${PIN[@]}"} --compare-sources
-
 echo "── rumination done $(date -Is) ──"

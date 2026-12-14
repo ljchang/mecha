@@ -140,8 +140,8 @@ class Scripts(unittest.TestCase):
         self.assert_follows(
             self.run_script("ruminate.sh"),
             # `sessions compare` sits between validate and learn (its Rules arm
-            # measures yesterday's rules), and the lesson-source pass runs
-            # last; both follow like every other stage (#333 on top of #346 —
+            # measures yesterday's rules); it follows like every other stage
+            # (#333 on top of #346 —
             # found when #333's lines still named the removed $PROVIDER, which
             # `set -u` turned into the whole night stopping at compare).
             [
@@ -160,7 +160,6 @@ class Scripts(unittest.TestCase):
                 # ...and again after learn, which can re-widen a narrowing.
                 ["rules"],
                 ["harness", "ruminate"],
-                ["learn"],
             ],
         )
         # The compare pass reads a bounded window (owner, 2026-09-27).
@@ -175,7 +174,7 @@ class Scripts(unittest.TestCase):
             calls,
             "-p",
             "x",
-            ["reflect", "distill", "persona", "validate", "compare", "learn", "propose-retirements", "ruminate", "--compare-sources"],
+            ["reflect", "distill", "persona", "validate", "compare", "learn", "propose-retirements", "ruminate"],
         )
         self.assert_pinned(calls, "--judge-provider", "j", ["validate"])
         # A pinned night with the judge unset judges on the pinned model, not
@@ -189,7 +188,7 @@ class Scripts(unittest.TestCase):
             calls,
             "-p",
             "local",
-            ["reflect", "distill", "persona", "validate", "compare", "learn", "propose-retirements", "ruminate", "--compare-sources"],
+            ["reflect", "distill", "persona", "validate", "compare", "learn", "propose-retirements", "ruminate"],
         )
         self.assert_pinned(calls, "--judge-provider", "local", ["validate"])
         # An unreadable config is not a router, nor is a flag mecha ignores.
@@ -225,7 +224,7 @@ class Scripts(unittest.TestCase):
         after = calls[[c[:2] for c in calls].index(["sessions", "compare"]) + 1 :]
         self.assertEqual(
             [c[:2] if c[0] == "harness" else c[:1] for c in after],
-            [["learn"], ["rules"], ["harness", "ruminate"], ["learn"]],
+            [["learn"], ["rules"], ["harness", "ruminate"]],
         )
 
     def test_a_missing_pin_rule_stops_every_script(self):

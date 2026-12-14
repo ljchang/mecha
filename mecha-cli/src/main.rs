@@ -9,7 +9,6 @@ mod exe;
 mod follow;
 mod harness_probe;
 mod interrupt;
-mod lesson_pass;
 mod logs;
 mod pointwise_pass;
 mod probe;
@@ -994,7 +993,7 @@ async fn follow_the_loaded_model(global: &GlobalOpts, may_follow: bool) {
     let Ok(cfg) = load_config(global) else { return };
     // A process given `--model` or `--provider` has named what it runs, so it
     // does not follow — the passes that resolve `cfg.provider(global.provider)`
-    // themselves (lesson, pointwise, gossip, …) never reach `setup`'s pin. It
+    // themselves (pointwise, gossip, …) never reach `setup`'s pin. It
     // is still observed: its permit pool is sized to what is loaded.
     let follows = may_follow && global.model.is_none() && global.provider.is_none();
     let line = mecha_core::provider::router::CommandLine {
