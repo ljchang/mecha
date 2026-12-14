@@ -278,13 +278,18 @@ step.
 
 ### 3.6 A new draft replaces the one it revises
 
-When a chat stages a draft through the same tool, to the same thread (or,
-for a new mail, the same recipients and subject), while an earlier one
-from that same chat is still waiting, the earlier one is the **older
-version** of a pair. The match is by tool, not by the page's kind: a reply
-and a forward on one thread are both "mail" to `kindOf`, and they are
-different acts to different people. The surfaces
-that list drafts show the pair together, newest first.
+When a chat stages a draft through the same tool, to the same thread and
+answering the same message (or, for a new mail, the same recipients and
+subject), while an earlier one from that same chat is still waiting, the
+earlier one is the **older version** of a pair. The match is by tool, not
+by the page's kind: a reply and a forward on one thread are both "mail" to
+`kindOf`, and they are different acts to different people. The same is
+true of two replies that answer different messages on one thread: §3.5's
+rule reads To and Cc from the message answered, so their recipients can
+share nobody. So a reply matches on its `message_id` too, and two that
+name none match, since both then answer the newest; so do `reply_all`
+and `from_only`, which change the list the same way. The surfaces that
+list drafts show the pair together, newest first.
 
 **The release is where it is enforced.** Staging takes no lock, so that the
 agent loop never waits on a review session (`outbox.rs`), and that stays.
@@ -335,7 +340,8 @@ draft would mark a workflow's actions resolved when the owner never looked.
 `distill.rs` writes the episode for a rejection through a catch-all arm,
 so a replaced draft would enter the knowledge graph as "it was rejected".
 `backlog.rs`, `outbox_depth` counts any `rejected` as the owner having
-given up on a commitment. And `brief/attempts.rs`, `owner_act` tells a
+given up on a commitment. And `brief/attempts.rs`, `act_of` (the
+`OwnerAct::DraftRejectedNotOwners` case, worded by `act_words`) tells a
 later run "draft rejected" for any `rejected` that is not the owner's, in
 the brief that says what the owner made of what the assistant tried. All
 four must tell the harness's close from a decision: the first and third
