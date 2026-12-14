@@ -30,7 +30,7 @@ pub struct Prepared {
     /// block to a private clone of the agent config (the registry it is
     /// matched against exists only there), so a caller that builds another
     /// agent from this field starts without rules — every current one
-    /// (`probe`, `harness_probe`, `replay`) overwrites `system_prompt` from
+    /// (`probe`, `replay`) overwrites `system_prompt` from
     /// a recorded config anyway.
     pub config: Config,
     /// The active sandbox, for surfaces that describe what `shell` actually

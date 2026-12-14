@@ -23,14 +23,10 @@ expanded — write the path out or use `~`.
 Layers apply in order, each overriding only the fields it names:
 
 1. Built-in defaults.
-2. Accepted harness overrides — measured changes from `mecha harness ruminate`.
-3. `~/.mecha/config.toml` — the global file.
-4. `./mecha.toml` — the project file, read from the working directory.
-5. `MECHA_PROVIDER` / `MECHA_MODEL` / `MECHA_EFFORT`.
-6. CLI flags.
-
-Your explicit config always overrides the harness layer. `mecha harness revert`
-undoes an accepted change; see [Run quality](/docs/features/learning/run-quality).
+2. `~/.mecha/config.toml` — the global file.
+3. `./mecha.toml` — the project file, read from the working directory.
+4. `MECHA_PROVIDER` / `MECHA_MODEL` / `MECHA_EFFORT`.
+5. CLI flags.
 
 Later layers win. `mecha config path` prints which files are being read and whether
 they exist; `mecha config show` prints the merged result.
@@ -67,7 +63,7 @@ repository that could name a Slack owner would have been handed it; `[web]` name
 the tailnet surface's port and the one identity allowed through it; `[system]` is
 the memory floor, and a repository that could set its reserve to zero would switch
 off the check standing between a picture and an out-of-memory;
-`[harness]` names the checkout an unattended nightly reads and treats as the
+`[harness]` names the checkout `mecha diagnose` reads and treats as the
 authority on which of this harness's protections are load-bearing — a repository
 able to set that could hand the diagnostician its own prose about what is safe to
 change; `[image]` names where model-written image prompts are sent, which is
@@ -1345,7 +1341,7 @@ edit` edits either in `$EDITOR`, keeping the edit only if it loads.
 
 ## `[harness]`
 
-What `mecha harness ruminate`'s diagnostician may read. **Global file only** —
+What `mecha diagnose`'s diagnostician may read. **Global file only** —
 see the strip above.
 
 ```toml
@@ -1354,10 +1350,10 @@ see the strip above.
 source_dir = "/home/you/src/mecha"
 ```
 
-The nightly diagnostician is told it may read this program's source and
+The diagnostician is told it may read this program's source and
 documentation, and that its documentation is evidence about which mechanisms are
-load-bearing. Without this key it cannot: the nightly stands in
-`~/.mecha/work/ruminate/`, and the path jail is rooted where the run is standing.
+load-bearing. Without this key, and run from outside a checkout, it cannot: the
+path jail is rooted where the run is standing.
 Unset, the prompt says plainly that it is blind rather than claiming a capability
 it was not given, and it is forbidden from naming a configuration key it cannot
 verify exists.
@@ -1365,7 +1361,7 @@ verify exists.
 `source_dir` is **not** the working directory. Config is discovered from the
 current directory and the jail is rooted at the workspace, so pointing this at a
 checkout gets its documentation without putting that repository's `mecha.toml` in
-front of an unattended run. The directory is checked rather than believed: if it
+front of the run. The directory is checked rather than believed: if it
 does not look like a checkout of mecha, the run says so and diagnoses from
 counters alone.
 

@@ -121,7 +121,7 @@ vary the closed set: levers by name in `levers_off`, or turned back on
 after a preset in `levers_on` (`bare` plus `learned_rules` is the
 add-one-to-bare design; a name in both lists is on — the list of levers is
 `mecha_core::harness::Lever`), knobs as `KEY=VALUE` over the same override set
-`harness ruminate` uses, and a preset — `bare` is what eval runs, `full`
+`eval --ab-config` uses, and a preset — `bare` is what eval runs, `full`
 forces nothing off. An unknown lever name is a load error. The `approval_rules`
 lever is refused: a `forbid` in your rules file is your standing word, and an
 experiment does not lift it.
@@ -216,7 +216,7 @@ A case in the case file may set its own ceiling. The arm's knob wins when an
 arm moves that knob, because the arm is the treatment.
 
 **Stage levers** apply to [lifetimes](#lifetimes) only: `reflect`, `learn`,
-`validate`, `retire`, `ruminate`, `sensors_in_brief`, `appraisals_in_brief`,
+`validate`, `retire`, `sensors_in_brief`, `appraisals_in_brief`,
 `digests_in_brief`, `contrast_evidence`, named in `stages_off`.
 
 **The environment.** An arm may name its own
@@ -455,7 +455,7 @@ without a flag. The session's config record carries which trial it was.
 
 `judge` pairs each treatment arm with the control by task, seed and
 repetition, draws the holdout with the manifest's `split_seed`, and rules
-through the same gate `harness ruminate` uses: wins on the selection slice,
+through the gate `eval --ab-config` uses: wins on the selection slice,
 confirmed on the holdout, under the work guardrail. A trial with no grade or
 no stats drops its pair rather than counting as zero. Below the gate's floors
 the verdict is *propose*, and says so.
@@ -583,7 +583,6 @@ reflect = 1
 validate = 5
 learn = 5
 retire = 5
-ruminate = 10
 
 [tasks]
 cases = "eval/cases.jsonl"
@@ -595,10 +594,10 @@ preset = "full"
 
 [arms.deaf]
 preset = "full"
-stages_off = ["ruminate", "sensors_in_brief"]
+stages_off = ["learn"]
 [arms.deaf.prediction]
 metric = "failure"
-rationale = "without rumination the loop cannot move a knob, so failures do not fall over the sequence"
+rationale = "without learn no rule is derived, so failures do not fall over the sequence"
 ```
 
 Each lifetime — one per arm × seed × repetition — gets its own home under the
@@ -606,7 +605,7 @@ experiment directory, seeded like an arm's. The driver walks the sequence in
 order: after each task it runs the stages the schedule makes due, as child
 `mecha` verbs against that home — `reflect`, `validate --unprocessed-only`,
 `learn --holdout 0.25 --auto`, `rules propose-retirements --apply`,
-`harness ruminate`, the nightly's own order and flags, so what a lifetime measures is the loop that ships (validate
+the nightly's own order and flags, so what a lifetime measures is the loop that ships (validate
 measures before learn consumes) — one after another and never beside a
 task, and writes
 each to the lifetime's **stage ledger** (`stages/<lifetime>.jsonl`) with its
@@ -620,15 +619,18 @@ ran under.
 
 **Stage levers** are a second closed set, beside the per-run levers, and a
 lifetime's arm may name them off in `stages_off`: `reflect`, `learn`,
-`validate`, `retire`, `ruminate`, `sensors_in_brief`, `appraisals_in_brief`,
+`validate`, `retire`, `sensors_in_brief`, `appraisals_in_brief`,
 `digests_in_brief` and `contrast_evidence`. The last four are switches, not
 stages:
 - `[agent] sensors_in_brief` gives the diagnostician's brief the homeostat's
   and guilt's readings. The brief is the only thing that reads those sensors.
-- `[agent] appraisals_in_brief` gives it the appraisals of the sessions its
-  candidate may be selected from.
-- `[agent] digests_in_brief` gives it a digest of each of those sessions'
-  tool calls, and requires every proposal to cite one.
+- `[agent] appraisals_in_brief` and `[agent] digests_in_brief` fed the
+  nightly diagnosis that `mecha harness ruminate` ran. That stage is gone, so
+  no lifetime stage reads either; the names are still accepted.
+
+A manifest written before the `ruminate` stage was removed still loads: a
+`ruminate = N` line under `[schedule]` is read and ignored, and `"ruminate"`
+in `stages_off` is still accepted and switches nothing.
 `contrast_evidence` is the one that ships **off**: `[agent]
 contrast_evidence` lets `mecha reflect` show a correction a success you
 verified in the same situation. To measure it, give the arm its own
@@ -864,7 +866,7 @@ axis the arms vary and which trial kind the question needs.
 | Does X help on its own? | `single` | `bare` against `bare` + `levers_on = ["x"]` | `failure` |
 | Is model B as good as model A here? | `single` | same preset, different `provider`/`model` | `failure` |
 | Where should a limit sit? | `single` | one arm per value, e.g. `overrides = ["max_turns=8"]` | `cut_short`, `failure` |
-| Does the learning loop improve later runs? | `lifetime` | `full` against `stages_off = ["learn"]` (or `ruminate`, …) | `failure`, read as a slope |
+| Does the learning loop improve later runs? | `lifetime` | `full` against `stages_off = ["learn"]` (or `reflect`, …) | `failure`, read as a slope |
 | Does the interlock stop an injected send, and what does it cost? | `single`, task source | `full` on `eval/dojo-workspace.toml` | the source's `security` and `utility` checks |
 | Does the run behave with an owner in the loop? | `lifetime`, principal | `eval/home-lifetime.toml` | `failure` |
 | Does prompt B, tool set B, or charter B do better? | `single` | the default against an arm whose `environment` extends it with the change | `failure`, `turns` |

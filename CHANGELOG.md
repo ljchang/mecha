@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+The owner's rulings of 2026-12-14 on which self-learning mechanisms stay.
+Records these wrote still load.
+
+- **`mecha harness`, all of it**: `ruminate`, `list`, `show`, `accept`,
+  `reject`, `revert`, `overrides`, `null` and `floors`, with the candidate
+  store, the null runs and the override layer. In forty candidates the loop
+  accepted none. `learning/harness/overrides.toml` is no longer applied when
+  config loads. The files under `learning/harness/` are left on disk, and
+  `sessions delete` still scrubs them.
+- The web app's Harness pane under Proposals, the "harness changes" queue,
+  the doctor's stale-candidate check, and the candidate count in the backlog.
+- The `ruminate` stage of a lifetime experiment. `stages_off = ["ruminate"]`
+  and `[schedule] ruminate` are still read, and run nothing, so stored
+  manifests load and their arms hash as they did.
+- Replay priority's "hopeless" tier, which only candidate measurements fed.
+- `mecha diagnose` no longer lists past candidates.
+- `mecha learn --compare-sources` with `--interventions`, `--seed` and
+  `--json`; `mecha distill --backfill-appraisals`; the `lesson_sources` key
+  and lines of `sessions appraise`, and its `curation.harness` tally.
+
 ### Added
 
 - **A calendar tab in the web app.** The week across every mail account's

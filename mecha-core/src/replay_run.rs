@@ -93,7 +93,7 @@ struct ReplayState {
     ///
     /// The message already existed — it is what the diverging call is
     /// refused with — but it went only to the model, so every caller
-    /// upstream saw a bare bool. `mecha harness show` could name the
+    /// upstream saw a bare bool. A reader of a measurement could name the
     /// episodes that diverged and nothing about how, which is the
     /// difference between "the replay is unreliable" and "the change did
     /// something", and those want opposite responses.
@@ -3549,7 +3549,7 @@ mod divergence_reason_tests {
     /// **The regression.** The reason a replay left its recording was built
     /// in `ReplayTool::decide`, handed to the model in a refusal, and then
     /// dropped: `ArmOutcome.diverged` was a bare `bool`, so
-    /// `mecha harness show` could name twelve dropped episodes and say
+    /// a measurement's readout could name twelve dropped episodes and say
     /// nothing about how any of them diverged.
     ///
     /// Fails on the old behaviour, where nothing carried the string at all.

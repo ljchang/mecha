@@ -7,7 +7,6 @@ mod commands;
 mod editor;
 mod exe;
 mod follow;
-mod harness_probe;
 mod interrupt;
 mod logs;
 mod pointwise_pass;
@@ -454,13 +453,6 @@ pub enum Command {
     /// arranged so that being wrong costs one measurement.
     Diagnose(commands::diagnose::Args),
 
-    /// The harness improving itself, on the record: `ruminate` diagnoses one
-    /// change nightly, measures it by counterfactual replay of recent
-    /// sessions, and auto-applies only a measured, holdout-confirmed config
-    /// win — reversibly, through an override layer your own config always
-    /// beats. Everything else stages here for review.
-    Harness(commands::harness::Args),
-
     /// A designed comparison over a chosen set of runs: arms that vary the
     /// closed lever set, a control, a prediction per treatment arm, and one
     /// isolated home per arm. A peer of `eval`, never a flag on it. Takes no
@@ -654,7 +646,7 @@ impl Command {
     /// the holder it waits on (`trigger <name>`, `web chat`) — the place to
     /// look (review of #350).
     fn is_one_run(&self) -> bool {
-        use commands::{exp, frontdoor, harness, mail, questions, sessions, tasks};
+        use commands::{exp, frontdoor, mail, questions, sessions, tasks};
         match self {
             #[cfg(feature = "memory-prototype")]
             // Memory commands with explicit local endpoint/model arguments manage
@@ -702,15 +694,6 @@ impl Command {
                 Some(frontdoor::Cmd::Extract { .. } | frontdoor::Cmd::Triage { .. })
             ),
             Command::Questions(a) => matches!(a.cmd, Some(questions::Cmd::Answer { .. })),
-            // `null` replays on the served model as `ruminate` does, so a
-            // switch must wait for it too: unheld, the model could change
-            // between its pick and its replays, and they would name the old
-            // one — the load `diagnose::Pick` exists to prevent. It spawns no
-            // `mecha` child, so it cannot deadlock a switch (review of #726).
-            Command::Harness(a) => matches!(
-                a.cmd,
-                harness::Cmd::Ruminate { .. } | harness::Cmd::Null { .. }
-            ),
             Command::Exp(a) => matches!(a.cmd, exp::Cmd::Run { .. } | exp::Cmd::Judge { .. }),
             // The collector's summary pass holds the router for itself, after
             // the collection, and refuses rather than waits on a switch: held
@@ -822,7 +805,6 @@ impl Command {
             | Command::Setup(_)
             | Command::Serve(_)
             | Command::Diagnose(_)
-            | Command::Harness(_)
             | Command::Exp(_)
             | Command::Frontdoor(_)
             | Command::Tasks(_)
@@ -1149,7 +1131,6 @@ async fn dispatch() -> Result<()> {
         Command::Features(args) => commands::features::execute(args).await,
         Command::Serve(args) => commands::serve::execute(args, cli.global.dynamic_goals).await,
         Command::Diagnose(args) => commands::diagnose::execute(&cli.global, args).await,
-        Command::Harness(args) => commands::harness::execute(&cli.global, args).await,
         Command::Exp(args) => {
             let edits = commands::exp::arm_edits(&Cli::command(), &matches)?;
             commands::exp::execute(args, edits).await
@@ -1280,8 +1261,6 @@ mod tests {
             &["mecha", "tasks", "work", "task-1a2b3c4d"],
             &["mecha", "mail", "classify"],
             &["mecha", "frontdoor", "triage"],
-            &["mecha", "harness", "ruminate"],
-            &["mecha", "harness", "null"],
             &["mecha", "sessions", "appraise", "--probe"],
         ] {
             assert!(one_run(held), "{held:?} runs a model and must hold");
@@ -1292,7 +1271,6 @@ mod tests {
             &["mecha", "mail", "recent"],
             &["mecha", "frontdoor", "list"],
             &["mecha", "workflow", "list"],
-            &["mecha", "harness", "list"],
             &["mecha", "serve"],
             &["mecha", "sessions", "list"],
             &["mecha", "model", "list"],

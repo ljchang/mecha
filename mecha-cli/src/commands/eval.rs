@@ -160,9 +160,9 @@ pub struct Args {
 /// settings, which are never a measurement's to decide.
 fn apply_override(opts: &mut GlobalOpts, spec: &str) -> Result<()> {
     // The closed set itself lives in `mecha_core::harness` — one definition,
-    // because `mecha harness` measures candidates by replay and applies them
+    // because an experiment arm sets its knobs
     // through the same parse, and a second spelling of the set here is how
-    // the two arms would silently stop being comparable.
+    // the two would silently stop being comparable.
     use mecha_core::harness::{parse_change, OverrideKey};
     let change =
         parse_change(spec).with_context(|| format!("--ab-config could not use `{spec}`"))?;

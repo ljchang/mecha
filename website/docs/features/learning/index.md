@@ -674,7 +674,7 @@ does not govern an unattended learning pass.
 ```text
 reflect → distill → validate --unprocessed-only --cover 1
         → learn --holdout 0.25 --auto → rules propose-retirements --apply
-        → work clean → harness ruminate
+        → work clean
 ```
 
 `validate` runs before `learn` consumes fresh reflections. Both learning paths

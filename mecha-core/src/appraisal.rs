@@ -5564,7 +5564,6 @@ text = "Tell me the truth early."
         let mut s = stats();
         s.homeostat = Some(crate::homeostat::Homeostat {
             backlog_delta: Some(crate::backlog::BacklogDelta {
-                candidates: Some(-5),
                 proposals: Some(-2),
                 outbox: Some(0),
                 ..Default::default()
@@ -6222,7 +6221,7 @@ mod owner_verdict_tests {
         assert_eq!(before.label, after.label);
         assert_eq!(before.errors, after.errors);
 
-        // Rule and candidate verdicts have no way in at all: nothing in
+        // Rule verdicts have no way in at all: nothing in
         // `SessionRecords` carries a curation ledger, and the tally reads
         // them beside the runs. The reflection verdicts are counted there,
         // against the reflector.
@@ -6238,12 +6237,7 @@ mod owner_verdict_tests {
                 None,
             ),
         ];
-        let harness = vec![crate::curation::Verdict::now(
-            crate::curation::Target::Candidate("hc-1".into()),
-            crate::curation::Act::Reverted,
-            None,
-        )];
-        let t = crate::curation::Tally::of(Some(&rules), Some(&curated), Some(&harness));
+        let t = crate::curation::Tally::of(Some(&rules), Some(&curated));
         assert_eq!(
             t.reflections,
             Some(crate::curation::ReflectionTally {
@@ -6252,7 +6246,6 @@ mod owner_verdict_tests {
             })
         );
         assert_eq!(t.rules.map(|r| (r.retired, r.restored)), Some((1, 1)));
-        assert_eq!(t.harness.map(|h| h.reverted), Some(1));
     }
 
     #[test]

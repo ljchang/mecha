@@ -2896,14 +2896,6 @@ async fn appraise(
         ))
     );
     println!(
-        "    {:<24} {}",
-        "harness candidates",
-        curation.harness.map_or(unread.to_string(), |t| format!(
-            "{} accepted · {} rejected · {} reverted",
-            t.accepted, t.rejected, t.reverted
-        ))
-    );
-    println!(
         "    {:<24} not readable here — the graph's decided verdicts carry no origin episode on \
          any surface mecha reads",
         "graph fact rejections"

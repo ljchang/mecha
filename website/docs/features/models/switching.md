@@ -134,7 +134,7 @@ for all of them.**
   turn or each fire. They rebuild their agent only when the loaded model
   changed.
 - **A one-shot command reads the router once, when it starts.** `mecha run`,
-  `batch`, the nightly `learn` / `validate` / `harness ruminate` passes: each
+  `batch`, the nightly `learn` / `validate` passes: each
   is one model from start to finish.
 - **A named provider is a pin, and never moves.** `--provider`, `--model`, a
   trigger's `provider`, an experiment arm. In router mode a pin is also a

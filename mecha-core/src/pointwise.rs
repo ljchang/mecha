@@ -452,11 +452,6 @@ pub fn draw<T>(mut items: Vec<T>, seed: u64, point: impl Fn(&T) -> &Point) -> Ve
 /// sessions carrying the most regret are compared first, and among equal
 /// priorities the seed still decides. A session missing from `priorities`
 /// has every factor unknown.
-///
-/// **Never the harness candidate's draw.** `compare_candidate`'s points are
-/// R36's confirming sample (held out from what the proposer was shown,
-/// ruled 2026-10-29), and a prioritised confirming sample is a biased one (`GOAL-SYSTEM-DESIGN.md`
-/// §8.1); it keeps [`draw`] (R39).
 pub fn draw_ranked<T>(
     items: Vec<T>,
     seed: u64,
@@ -915,7 +910,6 @@ mod tests {
                 surprises: Some(0),
                 recurrence: Some(1),
                 age_days: 0.0,
-                hopeless: Some(false),
             })
         };
         let priorities: std::collections::BTreeMap<String, Priority> = [

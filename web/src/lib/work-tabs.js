@@ -14,7 +14,7 @@
 //   #tasks/background                                    → Jobs · Running now
 //   #tasks/workflows                                     → Jobs · Workflows
 //   #review/outbox, #review                              → Outbox
-//   #review/<graph|frontdoor|harness|rules|…>            → Review · that queue
+//   #review/<graph|frontdoor|rules|…>                    → Review · that queue
 
 /** Sub-routes of `tasks` that belong to Review rather than To do — Tasks.svelte's
  *  JOBS, pinned against it by test/work-tabs.mjs. */
@@ -25,7 +25,7 @@ export const REVIEW_TASK_SUBS = ['jobs'];
 export const JOBS_TASK_SUBS = ['workflows', 'background'];
 
 /** Review's panes other than the outbox (Review.svelte's `panes`). */
-export const REVIEW_PANES = ['graph', 'frontdoor', 'harness', 'rules', 'entities', 'followups', 'proposedjobs'];
+export const REVIEW_PANES = ['graph', 'frontdoor', 'rules', 'entities', 'followups', 'proposedjobs'];
 
 /** 'todo' | 'review' | 'outbox' | 'jobs' for a route. */
 export function workTab(view, sub) {
@@ -47,7 +47,7 @@ export const REVIEW_CHIPS = [
   ['Results', 'tasks/jobs'],
   ['Graph queue', 'review/graph'],
   ['Front door', 'review/frontdoor'],
-  ['Proposals', 'review/harness'],
+  ['Proposals', 'review/rules'],
 ];
 
 /** The Jobs chips, in order: [label, route]. Running now and Workflows
@@ -66,10 +66,10 @@ export function jobsChip(view, sub) {
 /** The proposal stores, which all live under the one Proposals chip. */
 // Pinned against Review.svelte by test/work-tabs.mjs, so a new store lights
 // its chip or fails the test.
-export const PROPOSAL_STORES = ['harness', 'rules', 'entities', 'followups', 'proposedjobs'];
+export const PROPOSAL_STORES = ['rules', 'entities', 'followups', 'proposedjobs'];
 
 /** Which Review chip a route lights, by its route. */
 export function reviewChip(view, sub) {
-  if (view === 'review' && PROPOSAL_STORES.includes(sub)) return 'review/harness';
+  if (view === 'review' && PROPOSAL_STORES.includes(sub)) return 'review/rules';
   return `${view}/${sub}`;
 }

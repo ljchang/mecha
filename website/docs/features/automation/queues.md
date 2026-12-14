@@ -6,14 +6,13 @@ description: Every store waiting on you, in one list — and the knowledge graph
 
 # The queues
 
-Six stores accumulate work for you, and each has its own verb: the
+Five stores accumulate work for you, and each has its own verb: the
 [outbox](/docs/features/security/outbox) holds drafts, the question store holds
 the questions a delegated run stopped to ask you (`mecha questions`), the
 [front door](/docs/features/public-surface/frontdoor) holds
-strangers' requests, [learning](/docs/features/learning) stages rule changes,
-[run quality](/docs/features/learning/run-quality) stages harness changes, and — in another
+strangers' requests, [learning](/docs/features/learning) stages rule changes, and — in another
 repository entirely — the [knowledge graph](/docs/features/memory/graph) holds a merge
-queue of proposed facts. Knowing what was waiting meant remembering six
+queue of proposed facts. Knowing what was waiting meant remembering five
 commands, which is how a queue can grow to thousands of items without anybody
 deciding to let it.
 
@@ -30,7 +29,6 @@ $ mecha review
       1      3h  blocked questions      1 asked with third-party content in the conversation
       1      5d  front-door requests    5 closed
       0          rule proposals         0 decided
-      0          harness changes        0 resolved
 ```
 
 The `graph shadow` row is the graph's *surfaced-verdict* queue

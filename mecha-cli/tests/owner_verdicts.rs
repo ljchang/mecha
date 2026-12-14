@@ -1,8 +1,8 @@
 //! The verdicts the owner already gives, read back by `mecha sessions
 //! appraise` (`docs/APPRAISAL-WIRING-DESIGN.md` S3a, PR 1d): task closures
 //! and reopens from 1b's record, workflow close / cancel / reopen / verify,
-//! reasoned draft rejections, and the owner's curation of rules and harness
-//! candidates — exercised through the real binary against a fixture home,
+//! reasoned draft rejections, and the owner's curation of rules —
+//! exercised through the real binary against a fixture home,
 //! with no provider and no network.
 use mecha_core::closure::{Actor, ClosureStore, Entry, Move, Surface, Transition};
 use mecha_core::session::{Record, RunStats, Session, SessionMeta};
@@ -121,32 +121,6 @@ fn seed_rule(home: &Path) {
         .unwrap();
 }
 
-fn seed_candidates(home: &Path) {
-    let store =
-        mecha_core::harness::HarnessStore::open(home.join("learning").join("harness")).unwrap();
-    for (id, change) in [("hc-kept", "max_turns=40"), ("hc-refused", "max_turns=12")] {
-        store
-            .write(&mecha_core::harness::HarnessCandidate {
-                id: id.into(),
-                created_at: "2026-09-25T00:00:00Z".into(),
-                class: mecha_core::candidate::ChangeClass::Config,
-                change: change.into(),
-                metric: mecha_core::candidate::Metric::Turns,
-                rationale: "fixture".into(),
-                evidence: "fixture".into(),
-                model: None,
-                status: mecha_core::harness::STATUS_STAGED.into(),
-                measurement: None,
-                resolved_at: None,
-                reason: None,
-                rejection: None,
-                cites: None,
-                shown: None,
-            })
-            .unwrap();
-    }
-}
-
 #[test]
 fn sessions_appraise_reads_every_verdict_the_owner_already_gives() {
     let f = Fixture::new();
@@ -242,16 +216,6 @@ fn sessions_appraise_reads_every_verdict_the_owner_already_gives() {
     seed_rule(&f.home());
     f.ok(&["rules", "retire", "rule-fixture", "--reason", "too broad"]);
     f.ok(&["rules", "restore", "rule-fixture"]);
-    seed_candidates(&f.home());
-    f.ok(&["harness", "accept", "hc-kept"]);
-    f.ok(&["harness", "revert", "hc-kept"]);
-    f.ok(&[
-        "harness",
-        "reject",
-        "hc-refused",
-        "--reason",
-        "turns are not the problem",
-    ]);
 
     let v: Value =
         serde_json::from_str(&f.ok(&["sessions", "appraise", "--json", "--include-tests"]))
@@ -272,9 +236,6 @@ fn sessions_appraise_reads_every_verdict_the_owner_already_gives() {
     assert_eq!(v["unattributed_rejections"], 1);
     assert_eq!(v["curation"]["rules"]["retired"], 1);
     assert_eq!(v["curation"]["rules"]["restored"], 1);
-    assert_eq!(v["curation"]["harness"]["accepted"], 1);
-    assert_eq!(v["curation"]["harness"]["reverted"], 1);
-    assert_eq!(v["curation"]["harness"]["rejected"], 1);
     assert_eq!(v["curation"]["reflections"]["dropped"], 0);
     assert!(
         v["graph_fact_rejections"].is_null(),
@@ -298,7 +259,6 @@ fn sessions_appraise_reads_every_verdict_the_owner_already_gives() {
         "rejected, other reason",
         "owner verdicts on the learner (never a run's score)",
         "1 retired · 1 restored",
-        "1 accepted · 1 rejected · 1 reverted",
         "graph fact rejections",
     ] {
         assert!(text.contains(needle), "`{needle}` missing from:\n{text}");

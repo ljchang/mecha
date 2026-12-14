@@ -2,23 +2,21 @@
   import { features } from './features.svelte.js';
   import { refuses } from './features.js';
   import { apiFetch as fetch } from './api.js';
-  // The proposal stores on the phone: harness candidates, rule proposals,
+  // The proposal stores on the phone: rule proposals,
   // the graph's entity proposals, and the follow-ups and scheduled jobs a
-  // conversation proposed. One pane over five stores, because they
+  // conversation proposed. One pane over four stores, because they
   // answer the same shape and take the same verbs — the same argument the
-  // TUI's `/queues` review level is built on, and the reason `mecha harness
-  // list` used to be printed on a card nobody could open.
+  // TUI's `/queues` review level is built on.
   //
   // Read-then-decide: the buttons live in the detail view and nowhere else.
-  // A harness candidate carries a prediction, a rationale and the evidence
-  // the diagnostician saw, and accepting a change to your own config off a
+  // Accepting a proposal off a
   // one-line title is the failure this queue exists to prevent. The server
   // refuses an unread decision too — a greyed button is only a suggestion.
-  let { store = 'harness', onstore = () => {} } = $props();
+  let { store = 'rules', onstore = () => {} } = $props();
 
   // Short enough to sit three-across on a phone. The store's own word for
-  // itself ("harness candidates") comes from the API and heads the list.
-  const shortName = { harness: 'Harness', rules: 'Rules', entities: 'Entities', followups: 'Follow-ups', proposedjobs: 'Jobs' };
+  // itself ("rule proposals") comes from the API and heads the list.
+  const shortName = { rules: 'Rules', entities: 'Entities', followups: 'Follow-ups', proposedjobs: 'Jobs' };
 
   let stores = $state(null);
   let listing = $state(null); // { label, rows }
@@ -60,7 +58,7 @@
 
   loadStores();
   // Re-runs whenever the chip selection changes; `store` is a prop so a deep
-  // link (#review/harness) lands on the right store with no extra plumbing.
+  // link (#review/rules) lands on the right store with no extra plumbing.
   $effect(() => {
     store;
     reading = null;
@@ -110,8 +108,8 @@
       );
       const text = await res.text();
       if (!res.ok) throw new Error(text.trim());
-      // The child's own first line: an accept can *apply* something — an
-      // override-layer entry, a merge — and what it did is the child's to say.
+      // The child's own first line: an accept can *apply* something —
+      // a merge — and what it did is the child's to say.
       const out = JSON.parse(text);
       toast = out.said || `${verb}ed`;
       setTimeout(() => (toast = null), 5000);
@@ -126,7 +124,7 @@
 
   // Entity proposals quote text that came out of somebody's mail or Slack, so
   // their evidence gets the third-party gutter the front door and mail bodies
-  // use. Harness candidates and rule proposals are the harness's own account
+  // use. Rule proposals are the harness's own account
   // of its own runs — marking those would say something untrue about where
   // the words came from.
   const thirdParty = $derived(store === 'entities');
@@ -165,7 +163,7 @@
     <div class="chips">
       <!-- The entities store is the graph's: with the graph off its routes
            answer `feature_off`, so it is not offered. -->
-      {#each (stores ?? [{ store: 'harness' }, { store: 'rules' }, { store: 'entities' }, { store: 'followups' }, { store: 'proposedjobs' }]).filter((s) => s.store !== 'entities' || !refuses(features.rows, 'graph')) as s}
+      {#each (stores ?? [{ store: 'rules' }, { store: 'entities' }, { store: 'followups' }, { store: 'proposedjobs' }]).filter((s) => s.store !== 'entities' || !refuses(features.rows, 'graph')) as s}
         <button class="chipbtn" class:active={s.store === store} onclick={() => pick(s.store)}>
           {shortName[s.store] ?? s.store}
           <span class="chipcount">{dash(s.depth)}</span>
@@ -238,10 +236,7 @@
         </button>
       </div>
       <div class="barnote">
-        {#if store === 'harness'}
-          A config change inside the closed override set applies on accept — reversibly, through
-          a layer your own config beats. Anything else is only marked.
-        {:else if noUndo}
+        {#if noUndo}
           Accepting applies the proposal to the graph. A merge cannot be undone.
         {:else if store === 'followups'}
           Accepting schedules it: at its time a reminder appears in Tasks → Workflows, with a

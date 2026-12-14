@@ -6188,7 +6188,7 @@ fn handle_queues_key(app: &mut App, key: KeyEvent) -> Result<()> {
             let base = if accepting { &src.accept } else { &src.reject };
             let mut argv: Vec<String> = base.clone();
             argv.push(id.clone());
-            // `mecha proposals reject` and `mecha harness reject` both want a
+            // `mecha proposals reject` wants a
             // reason, and a reason nobody typed is worse than none — say
             // where it came from rather than inventing a justification.
             if !accepting && !src.graph {

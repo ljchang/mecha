@@ -115,7 +115,6 @@ fn mail_rules_review_queue_follows_the_existing_queues() {
             "blocked questions",
             "front-door requests",
             "rule proposals",
-            "harness changes",
             "follow-ups",
             "proposed jobs",
             "image candidates",

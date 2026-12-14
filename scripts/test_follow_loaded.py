@@ -35,7 +35,7 @@ if [ "$1" = work ] && [ "$2" = path ]; then
     mkdir -p "{root}/work/$3" && echo "{root}/work/$3"
 fi
 if [ "$1" = config ] && [ "$2" = show ]; then
-    [ -n "$STUB_WARN" ] && echo "WARN mecha: overrides.toml could not be read" >&2
+    [ -n "$STUB_WARN" ] && echo "WARN mecha: a warning beside a good config" >&2
     cat "{root}/config.toml"
 fi
 if [ "$1" = sessions ] && [ "$2" = compare ] && [ -n "$STUB_HANG_COMPARE" ]; then
@@ -115,12 +115,12 @@ class Scripts(unittest.TestCase):
         # Only the calls that reach a model — or, for `rules`, resolve one:
         # `work path`, `work clean` and the listings take no provider.
         return [
-            c.split() for c in calls if not c.startswith(("work ", "proposals", "harness list", "config show"))
+            c.split() for c in calls if not c.startswith(("work ", "proposals", "config show"))
         ]
 
     def assert_follows(self, calls, expected):
         self.assertEqual(
-            [c[:2] if c[0] in ("frontdoor", "harness", "sessions") else c[:1] for c in calls], expected
+            [c[:2] if c[0] in ("frontdoor", "sessions") else c[:1] for c in calls], expected
         )
         for c in calls:
             self.assertNotIn("-p", c, f"unpinned by default, but: {c}")
@@ -159,7 +159,6 @@ class Scripts(unittest.TestCase):
                 ["learn"],
                 # ...and again after learn, which can re-widen a narrowing.
                 ["rules"],
-                ["harness", "ruminate"],
             ],
         )
         # The compare pass reads a bounded window (owner, 2026-09-27).
@@ -174,7 +173,7 @@ class Scripts(unittest.TestCase):
             calls,
             "-p",
             "x",
-            ["reflect", "distill", "persona", "validate", "compare", "learn", "propose-retirements", "ruminate"],
+            ["reflect", "distill", "persona", "validate", "compare", "learn", "propose-retirements"],
         )
         self.assert_pinned(calls, "--judge-provider", "j", ["validate"])
         # A pinned night with the judge unset judges on the pinned model, not
@@ -188,7 +187,7 @@ class Scripts(unittest.TestCase):
             calls,
             "-p",
             "local",
-            ["reflect", "distill", "persona", "validate", "compare", "learn", "propose-retirements", "ruminate"],
+            ["reflect", "distill", "persona", "validate", "compare", "learn", "propose-retirements"],
         )
         self.assert_pinned(calls, "--judge-provider", "local", ["validate"])
         # An unreadable config is not a router, nor is a flag mecha ignores.
@@ -223,8 +222,8 @@ class Scripts(unittest.TestCase):
         self.assertLess(elapsed, 15, f"the night waited {elapsed:.0f}s on a hung compare")
         after = calls[[c[:2] for c in calls].index(["sessions", "compare"]) + 1 :]
         self.assertEqual(
-            [c[:2] if c[0] == "harness" else c[:1] for c in after],
-            [["learn"], ["rules"], ["harness", "ruminate"]],
+            [c[:1] for c in after],
+            [["learn"], ["rules"]],
         )
 
     def test_a_missing_pin_rule_stops_every_script(self):

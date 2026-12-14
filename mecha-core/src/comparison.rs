@@ -159,10 +159,12 @@ pub enum Role {
     /// over the recorded config (R26's point-wise half, row 2d-2).
     Candidate,
     /// The recorded prompt with no rules but the reflector's lesson for this
-    /// intervention, in the learned-rules frame (row 2e-1).
+    /// intervention, in the learned-rules frame (row 2e-1). No pass writes
+    /// this role since 2026-12-14; it stays so old rows load.
     ReflectorLesson,
     /// The recorded prompt with no rules but the lessons of the session's
-    /// clean text appraisal, in the same frame (row 2e-1).
+    /// clean text appraisal, in the same frame (row 2e-1). No pass writes
+    /// this role since 2026-12-14; it stays so old rows load.
     AppraisalLesson,
     #[default]
     #[serde(other)]

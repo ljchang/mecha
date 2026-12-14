@@ -135,7 +135,6 @@
     'graph entities': 'Graph entities',
     'rule proposals': 'Rule proposals',
     'mail rules': 'Mail rules',
-    'harness changes': 'Harness',
     'follow-ups': 'Follow-ups',
     'proposed jobs': 'Proposed jobs',
     'image candidates': 'Image library',
@@ -150,9 +149,8 @@
     'front-door requests': 'review/frontdoor',
     'graph candidates': 'review/graph',
     'graph shadow': 'review/graph',
-    // The three proposal stores share one pane and one component; the pane
+    // The proposal stores share one pane and one component; the pane
     // name is the store, so a card lands on the store it names.
-    'harness changes': 'review/harness',
     'rule proposals': 'review/rules',
     'graph entities': 'review/entities',
     'follow-ups': 'review/followups',
