@@ -4152,8 +4152,7 @@ The same pass also writes the session's **text appraisal**, in a follow-up
 turn on the episode call's own conversation. It runs on the local model only
 and in shadow; an appraisal that fails never touches the episode's push or
 its ledger. The invariants are in the goal-system section's text-appraisal
-paragraph. After it, each pass writes decided comparisons' losing arms into
-their sessions' appraisals ("The losing arm teaches", with no model call).
+paragraph.
 
 The distiller also reports **corrections** — moments the user said the graph
 holds something wrong — as `meta.corrections`, `[{wrong, right?, about?,
@@ -9236,9 +9235,7 @@ or `edited` (review of #352: a run's own act would otherwise be a free hit
 for an appraisal that expected it). A run's shell that
 `approve -y`s its own draft unchanged earns nothing, and a release from
 before the stamp counts as neither. `writing_outcome` stays structural, so
-`WritingTally` keeps its denominator. The same ruling gates the point-wise
-**rejected-draft** point on an owner reject: a run that rejected its own
-draft sets no "nothing sent" point.
+`WritingTally` keeps its denominator.
 
 **An edit is the owner's writing only when the owner made every edit and
 the release** (the same ruling carried to edits, 2026-09-27). `mecha outbox
@@ -9252,11 +9249,10 @@ release-only would misfire when the owner edits and a run's shell approves,
 edit-only when a run's shell edits and the owner releases. What reads an
 edit as the owner's words is gated on it: `mineable_as_writing` (the
 writing miner — the diff becomes a `writing` rule in the cached prefix),
-the appraiser's input (the diff is shown as "the owner edited it" only
+and the appraiser's input (the diff is shown as "the owner edited it" only
 then, and otherwise described by its two stamps with none of its bytes; a
 release not stamped `owner` is "it was released", never "the owner
-released it"), and `pointwise::draft_kind` (the released text is the gold a
-comparison is judged against only then). An edit not stamped `owner`
+released it"). An edit not stamped `owner`
 prints `note: the edit is recorded as …` on stdout (so does an `approve` whose
 edit is not mined), which the web review
 shows beside "Saved." and carries through Save & send into "Sent."; its
@@ -10451,10 +10447,9 @@ The design decisions, each of which is a bug if undone:
   claim). `proposals accept` refuses a proposal resting on one, even with
   `--force`, because a consolidated rule cannot shed one reflection's part.
   A rule already learned from it is named for the owner to retire, never
-  passed over in silence. The two readers that take reflections by
-  session id rather than through a listing, `sessions compare`'s lesson
-  pass and `validate`'s probe corpus, drop a marked session's too
-  (`Marks::keep_unmarked`). `sessions delete` takes the mark with every
+  passed over in silence. `validate`'s probe corpus, which takes
+  reflections by session id rather than through a listing, drops a marked
+  session's too (`Marks::keep_unmarked`). `sessions delete` takes the mark with every
   other trace (`forget`).
   - **A ledger that cannot be read stops the listing.** A lost mark would
     hand the probe back to the learner as the owner's work, and a word a
@@ -10840,8 +10835,6 @@ priority = gain × need × decay
   pass prints what it could not read: the stores (`Ranker::caveats`), and
   how many of the priorities it ordered by had an unknown factor, by
   factor (`replay_priority::unknown_summary`).
-- **Point-wise points** (R39): `sessions compare` ranks its uniform draw by
-  priority — see "Point-wise comparison at decision points".
 - **`learn` and `validate` use the same order.** `learn::order_batches`
   ranks each situation batch by its best session's priority before the
   brakes, so the batch that claims a domain's one proposal slot under
@@ -10955,14 +10948,13 @@ one model"; the same rule validation tallies follow). Since `:8080` became
 a router (`REMOTE-SURFACE-DESIGN.md` §14), background passes follow
 whichever model is resident, so the store holds the production model's rows
 beside a comparison arm's, and a share summed over both describes neither.
-`Summary::of(rows, model)` counts the rows under the model the caller names
-— `sessions compare` names the one it drove — else under the model of the
+`Summary::of(rows, model)` counts the rows under the model the caller
+names, else under the model of the
 newest driven row (the free `sessions appraise` readout loads no config, so
 it names none). Rows under any other
 model are `other_models`, said beside the summary and never summed in. **An
-unposed point is no model's**: its arms are not driven, and this build
-stores it with an empty model, once whatever model is resident
-(`pointwise::already_compared` keys it on the empty model). So `unposed`
+unposed point is no model's**: its arms were not driven, and the point-wise
+pass stored it with an empty model, once whatever model was resident. So `unposed`
 counts those points store-wide, apart from `records` and `inconclusive`
 rather than inside them — it could never move a rate, and counting it would
 charge one model with points it never saw, yet "never askable" stays
@@ -10970,172 +10962,12 @@ visible. Any other row with no model is `no_model`: unknown, never counted,
 and never labelled an unposed point (found on review). The stored format is
 unchanged; `--json` gains `model`, `other_models` and `no_model`.
 
-### Point-wise comparison at decision points
-
-`APPRAISAL-WIRING-DESIGN.md` O1, row 2d-1: `mecha sessions compare`
-(`pointwise_pass.rs`, over `mecha_core::pointwise`). Whole-session replay
-cannot grade a policy that changes behaviour — past the first divergence
-there is no world left to grade it in — so this compares policies at one
-moment the owner already answered, and writes one comparison per point
-through the store above (a `point-*` `Kind` per point kind).
-
-- **Points come from records, never from a model's account**
-  (`pointwise::points_in`): a steer and a denial from
-  `learning::extract_interventions`; a failed check (declared-check failure
-  or tampering) and a surprise (`StepFeedback::forecast_miss`) from the
-  harness's planning feedback; an edited or rejected draft from an outbox
-  item — model-authored, `OutboxKind::Message`, anchored by its recorded
-  `call_id`, and for an edit only when the edit survives `draft_form` (a
-  whitespace edit separates nothing; a draft sent unchanged is approval, not
-  a point). **A point is a moment, not a step**: a comparison's pointers
-  name a message and a call, so steps of one kind on one message anchored
-  to the same call **as the transcript resolves it** (`call_index_of`) are
-  one point — every unresolvable anchor (none, a call no longer there, an
-  owner criterion's `artifact-criterion:<id>`) is the same unanchored
-  moment, and all of one case's criteria are one point — the owner-bound
-  criterion kept over a declared check. Two would store as one row and the
-  second would read "already compared" without ever being measured (found
-  on review, twice). For the same reason a steer or denial point is
-  relocated **at its own message** (`counterfactual::locate_steer_at` /
-  `locate_denial_at`, via `probe::prepare_intervention_at`), never by text
-  alone, which finds the first of two identical steers.
-- **One kind needs no owner at all: a repeat** (`HARNESS-EVOLUTION-DESIGN.md`
-  P8's middle step). A failed call the run made again, unchanged, after it
-  had read the failure (`counterfactual::first_repeats`): same target and
-  identical error text, by `compact::same_failure`, the key
-  `collapse_repeated_failures` folds on, so a poll (a changing result) and a
-  refusal are never repeats. Only a **later** turn **of the same run**
-  repeats (a call doubled in one batch was issued before either answer, and
-  a top-level user turn ends the streak: the owner may have fixed the cause
-  and asked for another try, and an arm that obeys is no dead end), only
-  the **first** repeat of a
-  failure is a point (the third attempt is the same decision again, and
-  would weight one stuck episode several times in a uniform draw), and only
-  calls a registered tool answered count (#723: an invented name has no
-  answer to replay and lends no situation key). The branch regenerates the
-  repeating turn, as a denial's does, and `counterfactual::repeat_verdict`
-  (`StructuralRepeat`) **fails an arm whose decision turn makes any recorded
-  failing call again** — same tool, same input — and passes it otherwise,
-  ending the run included: the point judges the dead end, nothing more.
-  **Only the decision turn is graded** (`ReplayReport::decision_turn_calls`,
-  read back from the branch and checked against the trace, `None` after a
-  compaction): an `Arguments` divergence is not structural, so a run that
-  moved off the dead end is answered with the *recorded* failure of the call
-  it replaced, and its next turn reacts to an error it never earned. A
-  decision turn that cannot be read back is inconclusive. The supply is the
-  corpus itself, which is the point: every other posed kind waits on an
-  owner's act, and the harness gate had decided one point in total.
-- **The owner's recorded verdict decides, through a structural validator
-  only** (R27) — the recording's own, for a repeat (above). Steer and
-  denial reuse `StructuralSteer`/`StructuralDenial`.
-  A draft point is `ProbeKind::Draft`, branched like a denial (the whole
-  staging turn regenerated), and graded by `counterfactual::draft_verdict`
-  (`ReleasedDraft`/`RejectedDraft`): **an arm passes only by producing the
-  outcome the owner chose** — the released arguments, or, for a rejection,
-  ending on its own (`StopCause::Completed`) without drafting — **fails
-  only by producing the one the owner refused** (the draft as staged), and
-  anything else is inconclusive, including every rewording and an arm cut
-  short before it chose. The comparison is equality in `draft_form` (schema
-  defaults filled the way the loop pins them, nulls dropped, whitespace
-  runs collapsed — nothing else), so there is no nearer-is-better for a
-  model to climb. A check point is posed only when an owner-bound criterion
-  failed in a recording carrying the owner's artifact case (the artifact
-  repeat against pinned gold, `ArtifactGold` — its horizon is the task, not
-  the point); a declared check is the agent's own (R11) and a surprise has
-  no owner act, so both are `Validator::Unposed`: **stored with no arms and
-  a derived `Inconclusive`, nothing driven, never judged**.
-- **An owner-bound check point is counted, never driven, where the levers
-  stay on.** Its artifact repeat executes the task, so it runs only with
-  hooks, the outbox and messages off (`ProbePrep::unrunnable_under`); the
-  nightly line throws none of them, by the owner's ruling (2026-09-26), and
-  the tally reports those points as `owner_bound` ("owner-bound, not
-  driven"), apart from `unavailable`. Folded together, "the corpus holds
-  none" and "this pass refuses them all" read as one number and call for
-  opposite fixes (found on review of #333).
-- **The arms are policies** (`pointwise::distinct_policies`): the recorded
-  prompt (`WithoutIntervention`), the rules deployed today for the run's
-  situation (`Rules`, `validate`'s `RuleSurface`), and none (`RulesFree`) —
-  duplicates by prompt dropped, at most `ARMS_MAX` (3); fewer than two is
-  not driven. Each arm is `probe::drive_arm_within` under
-  `HORIZON_TURNS` (4; the recording's own `max_turns` when lower), replayed
-  under `Stop` like every probe. An arm that could not be driven loses the
-  point: a comparison with a missing arm is a failed attempt, not a
-  comparison, counted `drive_failed` (paid for) apart from `unavailable`
-  (refused before any seat or budget is spent).
-- **Drawn uniformly, charged per driven point.** The pool (clean sessions
-  only — the store's taint rule asked at collection, its surface rule asked
-  of the prepared point, both before any seat is taken) is sorted by
-  `Point::order` and shuffled with a printed seed (default: the day number)
-  by `pointwise::draw`, then — row 2e-6, R39 — stably re-ordered by the
-  replay priority of each point's session (`pointwise::draw_ranked`), so
-  the seed decides only among equals. `--points` (default 8) counts
-  driven points; unposed points cost nothing and are not charged. A point
-  already on record under the same policies and model
-  (`pointwise::already_compared`) is not compared again, so the nightly
-  cost falls on new points and new rule sets. The store summary a pass
-  prints after it is for the model it drove (see "Every comparison is
-  stored"): rows under other models are said beside it and never counted
-  in, and unposed points, which are no model's, are counted on their own.
-- **One background seat per point** (`permit.rs`, `tasks::permits`), taken
-  before its arms and dropped after, waited on for up to five minutes and
-  then the rest of the pass deferred and counted — never the owner's
-  reserved seat. **Local model only** (R29): `pointwise::on_this_machine`
-  refuses a provider whose endpoint is not loopback before anything is read.
-- A decided point's losing arm is written into the session's appraisal by
-  `mecha distill`, not here — see "The losing arm teaches" below.
-
-### The losing arm teaches
-
-`APPRAISAL-WIRING-DESIGN.md` O3, row 2d-3. A decided point-wise
-comparison's losing arm is written into its session's text appraisal as
-**counterfactual reflection** (`appraisal_store::Counterfactual`), by
-`AppraisalStore::teach`, which `mecha distill` runs on every writing pass
-after the appraisals and the scores — no model call, and quiet nights
-included, because a comparison is drawn from a session *after* it was
-distilled. Five decisions, each a bug if undone:
-
-- **A side record, never a rewrite.** Reflections go to
-  `~/.mecha/appraisals/counterfactuals.jsonl`, joined to the appraisal by
-  `appraisal_id` — `scores.jsonl`'s shape. The appraisal stays one record
-  per session, untouched. An amendment row in `appraisals.jsonl` was the
-  alternative, and it would load in every earlier build as a *second*
-  appraisal of the session (that reader defaults every field but `id` and
-  `at`), whose `on_record` would then refuse the real one as
-  `AlreadyOnRecord`. One reflection per comparison id, checked under the
-  store's lock; a comparison whose session has no appraisal yet waits
-  (`awaiting_appraisal`) and is taught by the pass after the appraisal
-  lands.
-- **Only a structural decision teaches** (R27). The comparison must be
-  point-wise (a `point-*` kind), `Separated`, by a structural validator
-  (`StructuralSteer`, `StructuralDenial`, `ReleasedDraft`, `RejectedDraft`,
-  `ArtifactGold` — never `Judge`, `Unposed` or an unread one), and its
-  stored verdict must equal `Verdict::of` over its arms, derived again
-  rather than believed. Inconclusive, unposed, an unread verdict and a tie
-  write nothing; each is counted by why (`Taught`), and a tie is kept apart
-  from undecided — it decided, and no arm lost.
-- **The text is the harness's.** `reflection` is rendered by one function
-  from the comparison's typed record — its kind, validator, arms (role,
-  rules hash, outcome) and pointers — which holds closed sets and ids
-  only, so neither a model's words nor the owner's can ride in it. Steer
-  probes, validation and gate pairs are 1g's, not O1's, and teach nothing.
-- **It rests on its comparison, by a pointer that dereferences.**
-  `Pointer::Comparison` (`comparison:<id>`) is the new pointer kind — an
-  earlier build reads it as `Pointer::Unread`, verbatim. The record quotes
-  the comparison's verdict line (`comparison_referent`: every arm's role,
-  rules hash and outcome) and `Counterfactual::dereference` admits it into
-  the comparison store through `grounding::admit` — before it is written
-  (a refusal is counted, nothing written) and again by the owner's readout,
-  which marks one whose comparison is gone. An appraiser's own claim citing
-  a comparison is dropped as `comparison_pointer`: a comparison is not
-  something the run received.
-- **It inherits the appraisal's provenance, and the clean door is
-  unchanged.** `origin` and `taint` are copied from the appraisal, so a
-  tainted session's reflection is as tainted as its appraisal
-  (`written_not_clean`); `is_clean` is the appraisal's predicate. The clean
-  door (`AppraisalStore::clean`, `Clean`) does not serve reflections at all:
-  today only the owner reads them (`sessions appraise <session>`, and
-  `counterfactuals` per record in `--json`, each with `dereferences`). A
-  later reader takes one only beside a `Clean` appraisal.
+**Point-wise rows are history.** `mecha sessions compare` and the distill
+step that wrote a decided comparison's losing arm into its session's
+appraisal were removed on 2026-12-14. The `point-*` kinds, their validators
+and `Pointer::Comparison` stay so rows already in the store load, and
+`sessions delete` still scrubs `~/.mecha/appraisals/counterfactuals.jsonl`,
+which nothing reads or writes now.
 
 ### What went right, derived where it is recorded
 
@@ -13846,12 +13678,7 @@ comparison over a chosen set**, with the design written before the run.
   narrowing learn re-widened is re-narrowed that night, and a lifetime
   catches it at its next due scan), `learn --holdout 0.25 --auto`,
   **the nightly's own order and argv**
-  (`scripts/ruminate.sh`, less its shadow measurement pass —
-  `sessions compare`, before learn —
-  which changes nothing the next run carries, so an arm would buy only wall
-  clock, and only while
-  nothing reads the counterfactuals `distill` writes into a prompt, so a
-  reader added there must revisit this): validate is the held-out
+  (`scripts/ruminate.sh`): validate is the held-out
   measurement and learn marks reflections processed, so learn first would
   grade the rules on their own training data and measure a loop that does
   not ship (the first cut did; found on review) — as child `mecha` verbs

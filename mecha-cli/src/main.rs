@@ -9,7 +9,6 @@ mod exe;
 mod follow;
 mod interrupt;
 mod logs;
-mod pointwise_pass;
 mod probe;
 mod render;
 mod review_policy;
@@ -700,11 +699,8 @@ impl Command {
             // for the command's life, a switch would wait behind eight minutes
             // of `gh` calls for a pass that has not started.
             Command::Github(_) => false,
-            // `appraise --probe` and `compare` replay sessions against a model.
-            Command::Sessions(a) => matches!(
-                a,
-                sessions::Args::Appraise { probe: true, .. } | sessions::Args::Compare { .. }
-            ),
+            // `appraise --probe` replays sessions against a model.
+            Command::Sessions(a) => matches!(a, sessions::Args::Appraise { probe: true, .. }),
             // `persona memory write` runs the memory writer on the local
             // model, so it holds and follows like `distill`; every other
             // `persona` verb reads or edits the store and runs no model.
@@ -975,7 +971,7 @@ async fn follow_the_loaded_model(global: &GlobalOpts, may_follow: bool) {
     let Ok(cfg) = load_config(global) else { return };
     // A process given `--model` or `--provider` has named what it runs, so it
     // does not follow — the passes that resolve `cfg.provider(global.provider)`
-    // themselves (pointwise, gossip, …) never reach `setup`'s pin. It
+    // themselves (gossip, …) never reach `setup`'s pin. It
     // is still observed: its permit pool is sized to what is loaded.
     let follows = may_follow && global.model.is_none() && global.provider.is_none();
     let line = mecha_core::provider::router::CommandLine {
