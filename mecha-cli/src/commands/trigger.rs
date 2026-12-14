@@ -1057,6 +1057,15 @@ fn settle(
             // partial answer, and one whose send was refused did not reach
             // who it meant to; delivered bare, either reads as the answer.
             match ending_note(record) {
+                // A run that produced no answer left nothing to follow the
+                // notice, and the notice must not promise that something does.
+                Some(note) if text.trim().is_empty() => {
+                    record.summary = first_line(&note);
+                    Some(format!(
+                        "The `{}` run did not finish cleanly ({note}). It left nothing.",
+                        t.name
+                    ))
+                }
                 Some(note) => {
                     record.summary = first_line(&format!("{note}: {}", first_line(&text)));
                     Some(format!("{}\n\n{text}", ending_notice(t, &note)))
@@ -1096,6 +1105,14 @@ fn ending_note(record: &RunRecord) -> Option<String> {
             }
         )),
         Conclusion::Blocked => Some("blocked, every call it made was refused".to_string()),
+        // A run that failed and still came back `Ok` (`StopCause::NoOutput`:
+        // the loop returns an outcome with empty text). Its ledger status is
+        // `ok` and, delivered bare, it is an empty message. A failure whose
+        // status is `error` never reaches this: that is `settle`'s other arm.
+        Conclusion::Failed => Some(match record.stop_cause {
+            Some(cause) => format!("failed, it {}", cause.describe()),
+            None => "failed".to_string(),
+        }),
         _ => None,
     }
 }
@@ -1625,19 +1642,28 @@ async fn run_agent(
     record.cost_usd = outcome.cost_usd;
     record.blocked_sends = outcome.blocked_sends;
     record.staged = outcome.tool_calls.iter().filter(|c| c.staged).count() as u32;
-    record.tool_calls = outcome.tool_calls.len() as u32;
+    // A declared check the harness ran is not a call the model made
+    // (`step::CHECK_TRACE`), and `RunStats::of_run` leaves it out of the same
+    // three counts. They must agree: a conclusion compares refused calls
+    // with all calls, and a ledger row and a transcript that count
+    // differently would conclude the same run two ways.
+    let calls = || {
+        outcome
+            .tool_calls
+            .iter()
+            .filter(|c| c.name != mecha_core::step::CHECK_TRACE)
+    };
+    record.tool_calls = calls().count() as u32;
     // `unknown` counts: naming a tool that does not exist is the environment
     // refusing the call, and it costs the same turn. A denial does not — a
     // policy said no, which is the harness working — and that exclusion must
     // be written out, because a denied trace sets `is_error` as well. Without
     // it the shipped read-only `morning` trigger, which denies every call
     // outside its allowlist, raises a doctor finding for behaving correctly.
-    record.tool_errors = outcome
-        .tool_calls
-        .iter()
+    record.tool_errors = calls()
         .filter(|c| c.unknown || (c.is_error && !c.denied))
         .count() as u32;
-    record.tool_denied = Some(outcome.tool_calls.iter().filter(|c| c.denied).count() as u32);
+    record.tool_denied = Some(calls().filter(|c| c.denied).count() as u32);
     record.ended_on_failed_call = outcome.ended_on_failed_call;
     record.taint = outcome.taint;
     // Recorded only when it is news: `Completed` is the ordinary case, and a
@@ -2102,6 +2128,17 @@ mod tests {
             "{}",
             record.summary
         );
+
+        // A run that produced no answer comes back `Ok` with empty text. It
+        // is said, and not delivered as an empty message.
+        let mut record = RunRecord::started("morning", None, false);
+        record.stop_cause = Some(mecha_core::agent::StopCause::NoOutput);
+        let notice = settle(&t, &mut record, Ok(String::new()), |_| String::new())
+            .expect("a run with no answer is still said");
+        assert_eq!(record.status, RunStatus::Ok);
+        assert!(notice.contains("failed, it produced no answer"), "{notice}");
+        assert!(notice.ends_with("It left nothing."), "{notice}");
+        assert!(record.summary.starts_with("failed"), "{}", record.summary);
 
         // A refused send is said too; a finished run is delivered bare.
         let mut record = RunRecord::started("morning", None, false);
