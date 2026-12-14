@@ -155,6 +155,11 @@ approves, and a release approved there is held to them.
   draft, set its recipients, read them back, refuse through
   `recipients_refusal` when they differ, and only then send. Gmail's reply
   already carries the recipients mecha computed.
+- **A release that cannot read the thread sends nothing.** Applying the
+  rule at release needs its own read of the thread. When that read fails,
+  the pinned reply is refused and the refusal says so, on both providers.
+  Outlook's read-back would catch an unreadable draft; Gmail has no
+  read-back, so the rule is stated here and not left to that.
 - **The pin never chooses a recipient.** The reply tools have no recipient
   field today, so a model cannot name who a reply reaches, and that stays.
   Recipients always come from mecha's rule over the thread. The pin is only
@@ -252,13 +257,22 @@ picks.
 **No new state.** `status` is a bare string in an append-only store, so a
 fourth word would be read by code the compiler cannot find. The store
 already has what is needed: a draft that is `rejected` by someone other
-than the owner. Every reader handles it today. `drafting_verdict_signs`
+than the owner. Four readers already tell it from the owner's verdict. `drafting_verdict_signs`
 does not count it as the owner's verdict, nothing mines it as the owner's
 words (`OutboxItem::rejection_reason` gives the owner's only), the
 anticipation resolves as `Abandoned`, and `forecast::observe` records
 `Unknown`. So an older version is closed as `rejected`, stamped as the
 harness's act (a new `Actor` word, which an older binary reads as
 `unknown`, and `unknown` already signs nothing).
+
+**Two readers do not, and step 4 has to change them.** Neither is a build
+error. `workflow.rs`, `actions_resolved` reads the bare status and counts
+any `rejected` as the owner having disposed of the item, so a replaced
+draft would mark a workflow's actions resolved when the owner never looked.
+And `distill.rs` writes the episode for a rejection through a catch-all
+arm, so a replaced draft would enter the knowledge graph as "it was
+rejected". Both must tell the harness's close from a decision: the first
+by not counting it, the second by saying it was replaced.
 
 **Why it was closed is a typed word, not a reason.** A reason on a
 rejection that is not the owner's is never shown: `Rejection::word` is
@@ -321,6 +335,7 @@ own count, so a waiting draft is visible from the tab the owner is on.
    (§3.2), and the Mail tab's own replies staying there.
 3. **The Drafts list and the tab's count** (§3.2, §3.7).
 4. **Replacement** (§3.6): the rule in `approve`, the harness's stamp, the
-   paired listing, and the "an earlier version went" line.
+   paired listing, the "an earlier version went" line, and the two readers
+   that count any rejection as a decision.
 5. **The review card opened from the calendar's ghost** (§3.3), only if D7
    is ruled yes, with the calendar's own next step.
