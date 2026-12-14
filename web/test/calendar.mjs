@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {
   addDays, weekday, weekStart, weekDates, monthFor, addMonths, inZone, layerKey, layers, eventsOf,
-  placeWeek, pack, clock, weekLabel, dayLabel, whenLine, asOf, ageSeconds, troubles, layerHues, DAY_MINUTES,
+  placeWeek, pack, clock, weekLabel, dayLabel, whenLine, asOf, ageSeconds, troubles, layerHues, DAY_MINUTES, mayRefresh,
 } from '../src/lib/calendar.js';
 import { VIEW_FEATURE } from '../src/lib/features.js';
 
@@ -10,6 +10,11 @@ const NY = 'America/New_York';
 
 // The tab rides the mail switch: no feature of its own (CALENDAR-DESIGN §5).
 assert.equal(VIEW_FEATURE.calendar, 'mail');
+
+// A refresh is one per month, and another month's never holds it back.
+assert.equal(mayRefresh({}, '2026-12'), true);
+assert.equal(mayRefresh({ '2026-12': true }, '2026-12'), false);
+assert.equal(mayRefresh({ '2026-12': true }, '2027-01'), true);
 
 // Dates are strings, and the arithmetic does not care what zone node is in.
 assert.equal(addDays('2026-12-31', 1), '2027-01-01');

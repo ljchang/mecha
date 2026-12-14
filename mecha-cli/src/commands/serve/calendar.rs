@@ -43,6 +43,16 @@ const MONTHS_KEPT: usize = 12;
 /// the focus refresh landing on the timer's, cost one provider read.
 const FRESH_SECS: i64 = 5;
 
+/// Whether a request that waited behind another's read is answered by a
+/// cached month read `age_secs` ago. One that only wanted the month takes
+/// whatever is there now, however long the read it waited on took: on a cold
+/// start a second tab used to wait out a slow first read and then read every
+/// calendar again. A refresh asked for a live read, and takes only one made
+/// while it waited.
+fn answered_after_the_wait(refresh: bool, age_secs: i64) -> bool {
+    !refresh || age_secs < FRESH_SECS
+}
+
 struct Entry {
     read_at: DateTime<Utc>,
     /// The zone the window was cut in. A changed `[agent] timezone` makes the
@@ -94,7 +104,8 @@ impl Cache {
 
 static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Mutex::default);
 /// One live read at a time. The providers are asked for twenty calendars per
-/// read; a second reader waits and then usually finds the answer fresh.
+/// read; a second reader waits and then finds the answer there
+/// (`answered_after_the_wait`).
 static READING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn cache() -> std::sync::MutexGuard<'static, Cache> {
@@ -256,7 +267,9 @@ pub async fn events(State(_state): St, Query(q): Query<EventsQuery>) -> Response
     // Another request's read may have landed while this one waited.
     if let Some(hit) = cache()
         .get(&q.month, tz)
-        .filter(|e| (Utc::now() - e.read_at).num_seconds() < FRESH_SECS)
+        .filter(|e| {
+            answered_after_the_wait(q.refresh.is_some(), (Utc::now() - e.read_at).num_seconds())
+        })
         .map(|e| e.body(&q.month))
     {
         return Json(hit).into_response();
@@ -419,6 +432,16 @@ mod tests {
         assert_eq!(cache.months.len(), MONTHS_KEPT);
         assert!(cache.get("2026-01", New_York).is_none());
         assert!(cache.get("2026-13", New_York).is_some());
+    }
+
+    #[test]
+    fn a_request_that_waited_reads_again_only_for_a_refresh_grown_old() {
+        // A plain ask takes the month the read it waited on left, at any age.
+        assert!(answered_after_the_wait(false, 0));
+        assert!(answered_after_the_wait(false, FRESH_SECS + 30));
+        // A refresh takes a read made while it waited, and no older one.
+        assert!(answered_after_the_wait(true, FRESH_SECS - 1));
+        assert!(!answered_after_the_wait(true, FRESH_SECS));
     }
 
     #[test]

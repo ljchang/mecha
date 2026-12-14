@@ -1820,6 +1820,35 @@ fn window_calendar(cal: &Value, events: Result<Vec<Value>, String>) -> Value {
     out
 }
 
+/// Calendars of one account read at once by `calendar_window`. Graph's
+/// documented Outlook limit is four requests in flight per app per mailbox,
+/// and it answers past that with a 429; an account with twenty calendars
+/// asked all at once is sixteen over.
+/// Accounts are still read side by side: the limit is per mailbox.
+const WINDOW_READS_PER_ACCOUNT: usize = 4;
+
+/// `work` over every item, at most `limit` in flight, answers in the order
+/// the items came. Unordered underneath and sorted at the end: `buffered`
+/// counts an answer it has not yet handed over against its limit, so one
+/// slow item at the head would leave the slots behind it idle.
+async fn in_order_at_most<T, R, F, Fut>(limit: usize, items: Vec<T>, mut work: F) -> Vec<R>
+where
+    F: FnMut(T) -> Fut,
+    Fut: std::future::Future<Output = R>,
+{
+    use futures::StreamExt;
+    let numbered = items.into_iter().enumerate().map(|(i, item)| {
+        let answer = work(item);
+        async move { (i, answer.await) }
+    });
+    let mut done: Vec<(usize, R)> = futures::stream::iter(numbered)
+        .buffer_unordered(limit.max(1))
+        .collect()
+        .await;
+    done.sort_by_key(|(i, _)| *i);
+    done.into_iter().map(|(_, answer)| answer).collect()
+}
+
 /// `calendar_window`'s rows, in the order asked. Every account failing is a
 /// failure; one failing is a row with an `error`, as `calendar_rows` has it.
 fn window_rows(results: Vec<(String, Result<Vec<Value>, String>)>) -> Result<Vec<Value>, String> {
@@ -2040,11 +2069,11 @@ impl MailTools {
                 Ok(c) => c.as_array().cloned().unwrap_or_default(),
                 Err(e) => return (a.name.clone(), Err(e.to_string())),
             };
-            let cals = futures::future::join_all(cals.into_iter().map(|c| async move {
+            let cals = in_order_at_most(WINDOW_READS_PER_ACCOUNT, cals, |c| async move {
                 let id = c["id"].as_str().unwrap_or("primary").to_string();
                 let events = events_one(a, &id, time_min, time_max).await;
                 window_calendar(&c, events.map_err(|e| e.to_string()))
-            }))
+            })
             .await;
             (a.name.clone(), Ok(cals))
         }))
@@ -3565,6 +3594,51 @@ mod tests {
         assert_eq!(out["events"][0]["start_time"], "2026-08-10");
         assert_eq!(out["events"][0]["end_time"], "2026-08-11");
         assert_eq!(out["events"][1]["start_time"], "2026-08-11T13:00:00Z");
+    }
+
+    /// Twenty calendars are never twenty requests at once, and the answers
+    /// come back in the order the calendars were listed however they finish.
+    #[tokio::test]
+    async fn a_bounded_read_keeps_its_limit_and_its_order() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (now, peak) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let out = in_order_at_most(4, (0..20u64).collect(), |n| {
+            let (now, peak) = (&now, &peak);
+            async move {
+                peak.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                // Later items finish first, so order is not an accident.
+                tokio::time::sleep(std::time::Duration::from_millis(20 - n)).await;
+                now.fetch_sub(1, Ordering::SeqCst);
+                n
+            }
+        })
+        .await;
+        assert_eq!(out, (0..20).collect::<Vec<_>>());
+        assert_eq!(peak.load(Ordering::SeqCst), 4);
+    }
+
+    /// One slow calendar holds one slot, not all of them: the rest are read
+    /// while it is still out, and its answer still comes back first.
+    #[tokio::test]
+    async fn a_slow_read_at_the_head_does_not_idle_the_slots_behind_it() {
+        use std::time::{Duration, Instant};
+        let began = Instant::now();
+        let out = in_order_at_most(4, (0..8u64).collect(), |n| async move {
+            let started = began.elapsed();
+            let wait = if n == 0 { 600 } else { 10 };
+            tokio::time::sleep(Duration::from_millis(wait)).await;
+            (n, started)
+        })
+        .await;
+        assert_eq!(
+            out.iter().map(|(n, _)| *n).collect::<Vec<_>>(),
+            (0..8).collect::<Vec<_>>()
+        );
+        let last = out[7].1;
+        assert!(
+            last < Duration::from_millis(300),
+            "the last read began {last:?} in, behind the slow one"
+        );
     }
 
     #[test]
