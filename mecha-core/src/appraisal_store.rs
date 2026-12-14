@@ -578,9 +578,9 @@ pub struct Draft {
     /// The owner act expected next time, from R16's closed set — what 2b-2
     /// scores the prediction by.
     pub expected_act: Option<ExpectedAct>,
-    /// Written after the fact by `mecha distill --backfill-appraisals`, for
-    /// a session distilled before the appraisal leg existed (ruling 3D→D,
-    /// 2026-09-28). Set by the producer, never by a model; such a row
+    /// Written after the fact, for a session distilled before the appraisal
+    /// leg existed (ruling 3D→D, 2026-09-28; the pass that wrote these was
+    /// removed on 2026-12-14, and old rows carry the stamp). Set by the producer, never by a model; such a row
     /// carries no `expected_act`, because the outcome was already known when
     /// it was written — a prediction then is a postdiction. Nor any prose
     /// `prediction`, for the same reason: the store drops both.
@@ -1427,7 +1427,7 @@ impl CleanRead {
 
     /// [`Self::same_situation_and_goal`], only of sessions that had ended
     /// by `ended_by` — the earlier appraisals of a session appraised after
-    /// the fact (`--backfill-appraisals`). The cutoff is applied before the
+    /// the fact. The cutoff is applied before the
     /// newest `n` are taken, or the newest would crowd out every earlier
     /// one (review of #388). `None` — this session's end unknown — shows
     /// nothing.
@@ -1477,7 +1477,7 @@ fn newest_keyed<'a>(
         .filter(|c| region_key(c.situation.as_ref()).as_ref() == Some(&here))
         .collect();
     // Newest by the session's end, not the write: a row written after the
-    // fact (`--backfill-appraisals`) is an old session's, and must not rank
+    // fact is an old session's, and must not rank
     // ahead of recent ones in either door (review of #388). A row from
     // before the field falls back to its write.
     out.sort_by_key(|c| std::cmp::Reverse(c.session_ended_at.unwrap_or(c.at)));
@@ -1867,29 +1867,6 @@ impl AppraisalStore {
             .into_iter()
             .find(|r| r.session_id == session_id)
             .map(|r| r.id))
-    }
-
-    /// The clean door's read and the sessions with an appraisal on record,
-    /// clean or not, from **one** read of the ledger — ids only for the
-    /// second, so a reader that must count a withheld appraisal (row
-    /// 2e-1's "clean for one source only") never holds its text.
-    pub fn clean_with_sessions(&self) -> Result<(CleanRead, std::collections::BTreeSet<String>)> {
-        let (rows, skipped) = self.for_owner()?;
-        let mut read = CleanRead {
-            skipped,
-            ..CleanRead::default()
-        };
-        let mut sessions = std::collections::BTreeSet::new();
-        for row in rows {
-            if !row.session_id.trim().is_empty() {
-                sessions.insert(row.session_id.clone());
-            }
-            match Clean::admit(row) {
-                Some(clean) => read.appraisals.push(clean),
-                None => read.withheld += 1,
-            }
-        }
-        Ok((read, sessions))
     }
 
     /// Every record, oldest first, and how many lines were skipped — **for

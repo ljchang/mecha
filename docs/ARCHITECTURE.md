@@ -11164,7 +11164,7 @@ beside a comparison arm's, and a share summed over both describes neither.
 `Summary::of(rows, model)` counts the rows under the model the caller names
 — `sessions compare` names the one it drove — else under the model of the
 newest driven row (the free `sessions appraise` readout loads no config, so
-it names none — the rule `lesson_source::report` set). Rows under any other
+it names none). Rows under any other
 model are `other_models`, said beside the summary and never summed in. **An
 unposed point is no model's**: its arms are not driven, and this build
 stores it with an empty model, once whatever model is resident
@@ -11415,94 +11415,6 @@ distilled. Five decisions, each a bug if undone:
   today only the owner reads them (`sessions appraise <session>`, and
   `counterfactuals` per record in `--json`, each with `dereferences`). A
   later reader takes one only beside a `Clean` appraisal.
-
-### The reflector's lessons against the appraisal's
-
-`APPRAISAL-WIRING-DESIGN.md` L2, row 2e-1 — R25's gate for folding the
-reflector into the appraisal (2a-4): `mecha learn --compare-sources`
-(`lesson_pass.rs`, over `mecha_core::lesson_source`). **Shadow, measurement
-only**: a lesson from either source reaches one probe arm's system prompt and
-nothing else. The pass branches before `learn` opens or locks the learning
-store, reads it and never writes it — no rule, no proposal, and no
-validation-ledger row, since a ledger row charges rule ids and neither lesson
-is a rule; its one write is a comparison per intervention through the 1g
-door above (`Kind::LessonSource`). Letting either source's lessons *learn* is
-2e-2, a lever.
-
-- **The unit is an intervention the reflector reflected on**, and only a
-  steer or a denial: the two a structural validator grades (R27). A followup
-  is judge-graded, an edit or a rejection has no replayable point, a
-  mismatch is graded against the owner's artifact — each is excluded and
-  counted (`Exclusion::NotTraceGraded`), never judged.
-- **Three arms, one probe, one seed.** `probe::prepare_probe` over the
-  reflection, then `probe::drive_arm` — `validate`'s probe, branched at the
-  intervention, `Stop` mode, the recording's own turn ceiling — under one
-  provider config: the recorded prompt with its rules removed
-  (`Role::RulesFree`), and the same with only the reflector's lesson
-  (`ReflectorLesson`) or only the session appraisal's lessons
-  (`AppraisalLesson`) as its rules block, both rendered by
-  `lesson_source::lesson_block` in the learned-rules frame under the
-  reflection's domain, one collapsed line per lesson, so the arms differ in
-  the lessons and nothing else. Two arms under an identical prompt are driven
-  once and share the outcome (`arms_shared`): two samples of one prompt are
-  noise, not a difference in lessons.
-- **Clean on both sides, and the reflector's own words.** The reflection
-  passes `Reflexion::learnable` (the provenance half of `learn`'s gate,
-  unchanged). D3's attribution half (row 2e-3, above) is deliberately not
-  asked. The appraisal's lessons carry no attribution, so filtering one side
-  only would compare unlike sets, and every reflection mined before 2e-3 is
-  unattributed. The reflection is in a run domain
-  (a `triage` lesson must not ride in front of a tool-having probe, as
-  `RuleSurface::load` argues), and is neither dropped nor owner-edited: an
-  edited lesson is the owner's, and `provenance()` promotes it to clean,
-  which would credit the reflector with the owner's words. The appraisal's
-  lessons come only through `AppraisalStore::clean` (R19); whether a withheld
-  one exists is asked of `clean_with_sessions` (one read of the ledger), ids only, so its text is never
-  held. An intervention clean for one source and not the other is excluded
-  as `CleanForReflectorOnly` / `CleanForAppraisalOnly`, apart from
-  `CleanForNeither` and `NoAppraisal`. The store's own door is then asked
-  before any seat is taken, as `sessions compare` asks it.
-- **Seats and draws are `sessions compare`'s**: one background seat per
-  intervention for its three arms (`pointwise_pass::take_seat`), local model
-  only (R29, before anything is read), a uniform draw with a printed seed,
-  `--interventions` (8) counting driven interventions. An intervention whose
-  lessons *as they stand* are on record under this model
-  (`lesson_source::on_record`: the reflection, the kind, the model and the
-  three (role, policy hash) arms) is not driven again, so a rewritten lesson
-  is measured afresh.
-- **The report is re-read from the stores** (`lesson_source::report`), per
-  intervention region — `Situation::key` of the reflection's recorded
-  situation, the key a validation row's region folds on; `None` is unknown,
-  never standing. Each source's rate is passes over the **decided** set,
-  the interventions where every arm graded, so the two sources' rates are
-  over the same interventions; beneath it pass, fail, improved and regressed
-  against the rules-free arm, and the arm's inconclusive count. Beside them:
-  eligible, compared, inconclusive, unmeasured (eligible with nothing on
-  record), unavailable (a pass's own count — `None` in the free readout,
-  since nothing keeps it) and excluded by reason. A rate over nothing is
-  `None`. `sessions appraise` prints the same report every call
-  (`lesson_sources` in `--json`), for the model of the newest lesson
-  comparison, counting rows under other models apart; in text, regions with
-  nothing eligible fold into one line of exclusions (`--json` keeps each).
-- **The gate is decided on the paired verdicts and stated on every readout**
-  (R44, `Report::gate`). Of the decided interventions, only the discordant
-  pairs count, where exactly one lesson source passed
-  (`RegionReport::reflector_only` / `appraisal_only`, counted in `fold`).
-  - Fewer than `GATE_MIN_DECIDED` (10) decided is a **pilot**.
-  - From there it is **no worse** while the appraisal trails by at most
-    `GATE_MAX_TRAIL` (2) pairs, **worse** past that, and a lead is said as
-    a lead.
-  - While `Report::skipped_lines` is non-zero there is **no verdict**
-    (`Gate::Floors`): a torn line in any of the three stores makes every
-    count a floor, and one dropped pair could move the trail either way.
-
-  The line prints above the regions, and `--json` carries it as `gate`. The
-  rule was set before any decided case existed.
-- **Its limit, named:** the appraisal writes up to three lessons per session
-  and the reflector one per intervention, so the appraisal's arm carries the
-  session's whole set at each of that session's interventions. That is each
-  source as it would be learned from, which is what R25 asks about; it is not
-  a per-lesson attribution.
 
 ### What went right, derived where it is recorded
 
@@ -13573,23 +13485,11 @@ the owner's** (row 2b-2, R33, R37).
   scored. Unknown asks. A withheld row carries `expected_act_withheld`, set
   by the harness and never parsed from the reply, and the readout counts it
   as `not_asked`, apart from a prediction the appraiser left out.
-- **A session distilled before the appraisal leg can be appraised after
-  the fact** (`mecha distill --backfill-appraisals`, ruling 3D→D,
-  2026-09-28). The sessions are chosen by row 2e-1's own predicate
-  (`lesson_source::backfill_targets`): a reflection `Sources::pair` refuses
-  as exactly `NoAppraisal`, and that the provenance gate admits. Distill
-  never revisits a session it has marked, so every clean steer and denial
-  from before 2026-09-26 was waiting on this. The episode call still runs,
-  because the appraisal is a follow-up on it, but nothing is pushed and
-  nothing is re-marked.
-  - **The row predicts nothing:** `backfilled`, with no `expected_act`,
-    enforced at the store's door as well as by the producer, because the
-    outcome was already known when it was written. The readout counts these
-    rows apart as `backfilled`.
-  - **Only appraisals of sessions that had ended by this one's end are shown
-    as earlier ones.** An older session must not see what came after it as
-    its history.
-  - **Local model only (R29).**
+- **A row written after the fact predicts nothing.** `mecha distill
+  --backfill-appraisals` (ruling 3D→D, 2026-09-28) was removed on
+  2026-12-14 with the comparison it fed; the rows it wrote stay on record,
+  stamped `backfilled`, with no `expected_act` — enforced at the store's
+  door — and the readout counts them apart as `backfilled`.
 
 **The counts-only appraiser is retired into it** (row 2a-3, R25). Before,
 `appraise_with_model` ran a quarantined pass over `AppraiserEvidence` behind
@@ -14226,11 +14126,10 @@ comparison over a chosen set**, with the design written before the run.
   narrowing learn re-widened is re-narrowed that night, and a lifetime
   catches it at its next due scan), `learn --holdout 0.25 --auto`,
   `harness ruminate`, **the nightly's own order and argv**
-  (`scripts/ruminate.sh`, less its two shadow measurement passes —
-  `sessions compare`, before learn, and `learn --compare-sources`, last —
-  which change nothing the next run carries, so an arm would buy only wall
-  clock; the lesson-source comparison because it is never taught
-  (`kind_phrase` has no phrase for it), point-wise comparison only while
+  (`scripts/ruminate.sh`, less its shadow measurement pass —
+  `sessions compare`, before learn —
+  which changes nothing the next run carries, so an arm would buy only wall
+  clock, and only while
   nothing reads the counterfactuals `distill` writes into a prompt, so a
   reader added there must revisit this): validate is the held-out
   measurement and learn marks reflections processed, so learn first would

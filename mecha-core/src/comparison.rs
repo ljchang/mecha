@@ -80,10 +80,10 @@ pub enum Kind {
     /// P8): the recording already says what the call returns. An older build
     /// reads it as `Unknown`.
     PointRepeat,
-    /// `mecha learn --compare-sources` (row 2e-1, R25): at an intervention
-    /// the reflector reflected on, the recorded prompt with no rules against
-    /// the same with the reflector's lesson and with the session appraisal's
-    /// lessons — shadow, measurement only (`lesson_source`).
+    /// Row 2e-1, R25: at an intervention the reflector reflected on, the
+    /// recorded prompt with no rules against the same with the reflector's
+    /// lesson and with the session appraisal's lessons. The pass that wrote
+    /// it was removed on 2026-12-14; the variant stays so old rows load.
     LessonSource,
     /// A kind a newer build wrote (phases 3 and 5 add in-run and mid-run
     /// comparisons).
@@ -625,8 +625,7 @@ impl ComparisonStore {
 /// passes follow whichever model is resident, so the store holds rows from
 /// the production model and from comparison arms side by side, and a share
 /// summed over both describes neither. [`Summary::of`] counts the rows under
-/// [`Summary::model`] and counts every other row apart — never summed in —
-/// the precedent `lesson_source::report` set.
+/// [`Summary::model`] and counts every other row apart — never summed in.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Summary {
     /// The model whose comparisons are counted: the one the caller named,
