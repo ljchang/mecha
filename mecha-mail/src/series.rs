@@ -96,6 +96,48 @@ pub fn keeps_day(changes: &Changes, on: NaiveDate) -> Result<(), String> {
     }
 }
 
+const MOVED: &str = "this occurrence was moved to another day than its series gives it, so a                      change is made to this one only";
+
+/// Whether the occurrence is still on the day its series gives it. One
+/// moved to another day is refused a change from it on: the series is
+/// cut where the rule had it and the new one would begin where it was
+/// moved to, and the two days must be one. `Err` too when its start
+/// cannot be read.
+pub fn google_on_its_day(
+    occurrence: &Value,
+    original: &Original,
+    zone: chrono_tz::Tz,
+) -> Result<(), String> {
+    let start = &occurrence["start"];
+    let now = stamp(&start["dateTime"])
+        .map(Original::Timed)
+        .or_else(|| day(&start["date"]).map(Original::Day));
+    match now {
+        Some(now) if now.day(zone) == original.day(zone) => Ok(()),
+        _ => Err(MOVED.into()),
+    }
+}
+
+/// Graph's twin, against `graph_day`.
+pub fn graph_on_its_day(
+    master: &Value,
+    occurrence: &Value,
+    on: NaiveDate,
+    zone: chrono_tz::Tz,
+) -> Result<(), String> {
+    let start = &occurrence["start"];
+    let now = graph_stamp(start).filter(|_| start["timeZone"] == "UTC");
+    let now = match now {
+        Some(at) if master["isAllDay"].as_bool().unwrap_or(false) => Some(at.date()),
+        Some(at) => Some(at.and_utc().with_timezone(&zone).date_naive()),
+        None => None,
+    };
+    match now {
+        Some(now) if now == on => Ok(()),
+        _ => Err(MOVED.into()),
+    }
+}
+
 /// Whether a change leaves the event the kind it was, all-day or timed.
 /// Asked before the first occurrence is told from the rest, so the whole
 /// series is refused the flip as one of its later occurrences is.
@@ -813,6 +855,42 @@ mod tests {
             ),
             None
         );
+        // An occurrence moved to another day is changed alone.
+        let moved = |start: &str| json!({"start": {"dateTime": start, "timeZone": "UTC"}});
+        let tuesday = timed("2031-05-20T13:00:00Z");
+        let on_day = graph_day(&graph_master(), &tuesday, zone);
+        assert!(graph_on_its_day(
+            &graph_master(),
+            &moved("2031-05-20T18:00:00.0000000"),
+            on_day,
+            zone
+        )
+        .is_ok());
+        assert!(graph_on_its_day(
+            &graph_master(),
+            &moved("2031-05-22T13:00:00.0000000"),
+            on_day,
+            zone
+        )
+        .unwrap_err()
+        .contains("moved"));
+        assert!(graph_on_its_day(&graph_master(), &json!({}), on_day, zone).is_err());
+        let g = |start: Value| json!({"start": start});
+        assert!(google_on_its_day(
+            &g(json!({"dateTime": "2031-05-20T16:00:00-05:00"})),
+            &tuesday,
+            zone
+        )
+        .is_ok());
+        assert!(google_on_its_day(
+            &g(json!({"dateTime": "2031-05-22T09:00:00-05:00"})),
+            &tuesday,
+            zone
+        )
+        .is_err());
+        let all_day = Original::Day(d(5, 20));
+        assert!(google_on_its_day(&g(json!({"date": "2031-05-20"})), &all_day, zone).is_ok());
+        assert!(google_on_its_day(&g(json!({"date": "2031-05-21"})), &all_day, zone).is_err());
         // All-day or timed is what it was, for the whole series too.
         let flip = Changes {
             times: Some(("2031-05-20".into(), "2031-05-21".into(), true)),

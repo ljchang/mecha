@@ -2601,6 +2601,9 @@ impl MailTools {
                         let occurrence = p.event_raw(cal, id).await?;
                         let place = or_refuse!(series::google_place(&occurrence));
                         let master = p.event_raw(cal, &place.master_id).await?;
+                        if update {
+                            or_refuse!(series::google_on_its_day(&occurrence, &place.original, tz));
+                        }
                         or_refuse!(series::keeps_day(&changes, place.original.day(tz)));
                         or_refuse!(series::keeps_kind(
                             &changes,
@@ -2652,6 +2655,9 @@ impl MailTools {
                         let Some(new) = new else {
                             return Ok(Ok(Value::Null));
                         };
+                        // This error must not leave the closure with `?`:
+                        // `with_token` would run it all again over a
+                        // series already cut.
                         match p.insert_raw(cal, &new, edit.notify).await {
                             Ok(event) => Ok(Ok(shown(event))),
                             Err(why) => {
@@ -2670,6 +2676,9 @@ impl MailTools {
                         let place = or_refuse!(series::graph_place(&occurrence));
                         let master = p.event_raw(&place.master_id).await?;
                         let on = series::graph_day(&master, &place.original, tz);
+                        if update {
+                            or_refuse!(series::graph_on_its_day(&master, &occurrence, on, tz));
+                        }
                         or_refuse!(series::keeps_day(&changes, on));
                         or_refuse!(series::keeps_kind(
                             &changes,
