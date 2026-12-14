@@ -62,7 +62,9 @@ class Model:
     run_reads_first: bool = False
     # One change the code does not have, to ask whether it would close the
     # findings: cancel leaves a switch alone from its last check until its
-    # file is gone, and looks and removes in one step.
+    # file is gone, **and checks and removes in one step**. The one step is
+    # the whole result: split into a look and a removal, all three findings
+    # return. No such operation exists in the code today.
     #
     # **This is stronger than honouring the `.past` marker as `use_` writes
     # it today.** A plain `mecha model use` writes that marker only once
@@ -313,11 +315,19 @@ class Handshake(unittest.TestCase):
         self.breaks("two-switches-cancel", a_switch_removes_only_its_own_file,
                     "by now it is switch")
 
-    def test_a_cancel_that_leaves_a_committed_switch_alone_closes_all_three(self):
-        """One change, not two: with cancel held off from a switch's last
-        check until its file is gone, nothing else in these schedules can
-        remove a switch file from under its switcher, so the drop's
-        read-then-remove has no one to race (review of #1077)."""
+    def test_a_cancel_that_checks_and_removes_in_one_step_closes_all_three(self):
+        """**About a cancel that does not exist yet**, not about
+        `withdraw_all_switches`.
+
+        What holds is a cancel that leaves a switch alone from its last
+        check until its file is gone *and* whose check and removal are one
+        operation — a removal by the switch's identity, say, with the
+        identity in the file's name. Read a marker and then `remove_file`,
+        and the look and the removal straddle the last check: all three
+        findings come back one step longer (review of #1077, measured
+        there). So a fix has to be judged by modelling its own steps here,
+        not by this scenario being green.
+        """
         self.holds("cancel-guarded")
 
 

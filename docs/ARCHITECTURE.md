@@ -297,9 +297,10 @@ The parts that bite hardest:
     operations for a few runs and switches; a change to their order
     anywhere in `hold.rs`, or in `use_`, `wait_for_runs` and
     `cancel_switch` in `mecha-cli/src/commands/model.rs`, changes the model
-    with it (its docstring maps each step to its function). It pins three schedules, all through
-    `cancel-switch` after a switch's last check: in two a run starts while
-    a switch loads, and in one a second switch loads beside the first.
+    with it (its docstring maps each step to its function). It pins three
+    schedules, all through `cancel-switch` after a switch's last check: a
+    run starts while a switch loads, a second switch loads beside the
+    first, and a finishing switch removes the next one's file.
   - **Where holds are taken:** per turn in `Follower::enter` (serve, voice),
     per turn off the loop in Slack (a turn meeting a switch is *deferred* and
     re-fed through the loop, never waited for on it), per fire in the trigger
