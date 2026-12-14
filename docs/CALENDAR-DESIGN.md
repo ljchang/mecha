@@ -8,7 +8,8 @@ every account, with the dated things only mecha knows drawn beside them.*
 > create, change and delete of a one-off event by form, a repeating event
 > created by form, *only this one* and *this and all following* of a
 > series, guests from the form, drag to move or resize, and two of step
-> 3's layers (due tasks, scheduled jobs; pending is not built);
+> 3's layers (due tasks, scheduled jobs, staged events from the outbox;
+> triage's dated threads are not built);
 > `ARCHITECTURE.md` §The calendar page). §6 records the rulings. §2 describes the tree before step 1, read at `mecha` 59eb67c0b.
 
 ## 0. The one-sentence shape

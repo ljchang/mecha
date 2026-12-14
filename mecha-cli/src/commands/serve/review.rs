@@ -59,6 +59,9 @@ pub struct Row {
     /// An event's start, verbatim (RFC 3339 or a date) — the list shows when
     /// an event is without opening it. `None` for everything that is not one.
     start_time: Option<String>,
+    /// Its end, verbatim, for the calendar page's pending layer, which
+    /// draws a staged event where it would land.
+    end_time: Option<String>,
     /// The event's own zone and all-day flag, so the list renders its start
     /// the way the draft pane does rather than in the browser's zone.
     timezone: Option<String>,
@@ -174,6 +177,9 @@ fn row(item: &OutboxItem) -> Row {
         // Calendar calls only: another tool's `start_time` is not an event's.
         start_time: is_calendar
             .then(|| item.args["start_time"].as_str().map(str::to_string))
+            .flatten(),
+        end_time: is_calendar
+            .then(|| item.args["end_time"].as_str().map(str::to_string))
             .flatten(),
         timezone: is_calendar
             .then(|| item.args["timezone"].as_str().map(str::to_string))

@@ -473,4 +473,33 @@ assert.equal(layerHues(null).size, 0);
   assert.equal(week.unplaced.length, 0);
 }
 
+// The pending layer: a staged new event, drawn only when its times can be placed.
+{
+  const { pendingEvents, placeDays, PENDING_LAYER } = await import('../src/lib/calendar.js');
+  const d = (id, tool, start_time, end_time, more = {}) => ({ id, tool, headline: `Draft ${id}`, start_time, end_time, account: 'work', ...more });
+  const out = pendingEvents({ pending: [
+    d('a', 'mail__calendar_create_event', '2031-05-06T15:00:00+02:00', '2031-05-06T16:30:00+02:00'),
+    d('b', 'calendar_create_event', '2031-05-07', null),
+    d('c', 'mail__calendar_create_event', '2031-05-07', '2031-05-09'),
+    // No offset: the browser's zone would decide where it lands.
+    d('e', 'mail__calendar_create_event', '2031-05-06T15:00:00', '2031-05-06T16:00:00'),
+    // Ends before it starts, and no end at all.
+    d('f', 'mail__calendar_create_event', '2031-05-06T15:00:00Z', '2031-05-06T14:00:00Z'),
+    d('g', 'mail__calendar_create_event', '2031-05-06T15:00:00Z', null),
+    // Not a create: an update names no whole event.
+    d('h', 'mail__calendar_update_event', '2031-05-06T15:00:00Z', '2031-05-06T16:00:00Z'),
+    d('i', 'mail__mail_reply', null, null),
+  ] });
+  assert.deepEqual(out.events.map((e) => e.draft), ['a', 'b', 'c']);
+  assert.equal(out.unread, 3);
+  assert.deepEqual([out.events[1].start_time, out.events[1].end_time, out.events[1].is_all_day], ['2031-05-07', '2031-05-08', true]);
+  assert.equal(out.events[2].end_time, '2031-05-09');
+  assert.ok(out.events.every((e) => e.kind === 'pending' && e.layer === PENDING_LAYER));
+  assert.deepEqual(pendingEvents(null), { events: [], unread: 0 });
+  const week = placeDays(out.events, ['2031-05-06', '2031-05-07'], 'America/New_York');
+  assert.equal(week.days[0].timed[0].start, 9 * 60);
+  assert.equal(week.allDay.length, 2);
+  assert.equal(week.unplaced.length, 0);
+}
+
 console.log('ok   calendar');

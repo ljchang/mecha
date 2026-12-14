@@ -14,6 +14,7 @@
   } from './outbox-view.js';
   import { verbOf, isHeldRepeat, HOLD_MS } from './keymap.js';
   import { orphaned } from './outbox-orphan.svelte.js';
+  import { outboxWant } from './outbox-want.svelte.js';
 
   // The outbox: every draft waiting on the owner, and the one place any of
   // them goes out. The page renders the whole reviewable object — taint
@@ -174,8 +175,12 @@
       const ids = new Set(pending.map((p) => p.id));
       for (const id of Object.keys(cache)) if (!ids.has(id)) delete cache[id];
       prefetch(pending.map((p) => p.id).filter((id) => !cache[id]));
+      // A card another page asked for comes before the desk's first one.
+      const want = outboxWant.id;
+      outboxWant.id = null;
+      if (want && pending.some((p) => p.id === want)) open(want);
       // At a desk the pane is never empty while there is something to read.
-      if (wide && !selectedId && visible.length) open(visible[0].id);
+      else if (wide && !selectedId && visible.length) open(visible[0].id);
     } catch (e) {
       listError = String(e?.message ?? e);
     }

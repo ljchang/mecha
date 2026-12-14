@@ -556,8 +556,42 @@ export function layerHues(answer) {
 export const MECHA = '\u0000mecha';
 export const TASKS_LAYER = layerKey(MECHA, 'tasks');
 export const JOBS_LAYER = layerKey(MECHA, 'jobs');
+export const PENDING_LAYER = layerKey(MECHA, 'pending');
 /** Their colours, fixed, so they do not move as calendars come and go. */
-export const MECHA_HUES = { [TASKS_LAYER]: 42, [JOBS_LAYER]: 195 };
+export const MECHA_HUES = { [TASKS_LAYER]: 42, [JOBS_LAYER]: 195, [PENDING_LAYER]: 300 };
+
+// An instant that says its own offset. A staged event's stamp is the
+// model's text: one without an offset would be read in the browser's zone.
+const OFFSET_STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+
+/**
+ * Staged new events waiting in the outbox (`/api/outbox`), drawn where
+ * they would land. Only a create is one: an update or a delete names no
+ * whole event (`outbox-view.js` `editsAsEvent`). A draft whose times cannot
+ * be placed is counted in `unread`, never guessed at.
+ */
+export function pendingEvents(outbox) {
+  const events = [];
+  let unread = 0;
+  for (const d of outbox?.pending ?? []) {
+    if (String(d?.tool ?? '').split('__').pop() !== 'calendar_create_event') continue;
+    const s = d.start_time;
+    const f = d.end_time;
+    const allDay = isDate(s) && (f == null || isDate(f));
+    const timed = OFFSET_STAMP.test(s ?? '') && OFFSET_STAMP.test(f ?? '') && Date.parse(f) >= Date.parse(s);
+    if (!allDay && !timed) {
+      unread += 1;
+      continue;
+    }
+    events.push({
+      kind: 'pending', event_id: String(d.id), title: d.headline ?? '', draft: d.id, for_account: d.account ?? null,
+      start_time: s, end_time: allDay ? (isDate(f) && f > s ? f : addDays(s, 1)) : f, is_all_day: allDay, status: 'tentative', attendees: [],
+      account: MECHA, calendar_id: 'pending', calendar_name: 'Waiting in the outbox', layer: PENDING_LAYER,
+      key: `${PENDING_LAYER}\u0000${d.id}`,
+    });
+  }
+  return { events, unread };
+}
 
 /**
  * Open tasks with a due date (`/api/tasks`), as all-day rows. A closed task

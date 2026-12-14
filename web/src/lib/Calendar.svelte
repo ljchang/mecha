@@ -13,10 +13,11 @@
     dayLabel, whenLine, asOf, ageSeconds, troubles, layerHues, DAY_NAMES, MIN_DRAWN, VIEWS, viewOf, monthOf, pageBy, rangeLabel,
     draftAt, draftOf, editBody, deleteBody, guestLine, reached, HOLD_MS, REPEATS, shifted, DAY_MINUTES,
     STALE_AFTER, REFRESH_EVERY, SETTLE_MS, mayRefresh,
-    taskEvents, jobEvents, TASKS_LAYER, JOBS_LAYER, MECHA_HUES,
+    taskEvents, jobEvents, pendingEvents, TASKS_LAYER, JOBS_LAYER, PENDING_LAYER, MECHA_HUES,
   } from './calendar.js';
   import { features } from './features.svelte.js';
   import { isShown } from './features.js';
+  import { outboxWant } from './outbox-want.svelte.js';
 
   // Pixels an hour is tall in the grid.
   const HOUR = 48;
@@ -79,10 +80,29 @@
   const tasksOn = $derived(isShown(features.rows, 'tasks'));
   const tasks = $derived(taskEvents(tasksBoard));
   const jobs = $derived(jobEvents(jobsByMonth[month]));
+  // Staged new events waiting in the outbox, drawn where they would land.
+  let outbox = $state(null);
+  let pendingError = $state('');
+  const waiting = $derived(pendingEvents(outbox));
   const own = $derived([
     ...(tasksOn && !calendarView.off[TASKS_LAYER] ? tasks.events : []),
     ...(!calendarView.off[JOBS_LAYER] ? jobs.events : []),
+    ...(!calendarView.off[PENDING_LAYER] ? waiting.events : []),
   ]);
+  async function readOutbox() {
+    try {
+      const res = await fetch('/api/outbox');
+      if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
+      outbox = await res.json();
+      pendingError = '';
+    } catch (e) {
+      pendingError = String(e?.message ?? e);
+    }
+  }
+  function openDraft(id) {
+    outboxWant.id = id;
+    navigate('review/outbox');
+  }
   async function readTasks() {
     try {
       const res = await fetch('/api/tasks');
@@ -106,6 +126,9 @@
   }
   $effect(() => {
     if (tasksOn) untrack(readTasks);
+  });
+  $effect(() => {
+    untrack(readOutbox);
   });
   $effect(() => {
     const m = month;
@@ -659,6 +682,12 @@
               <span class="lname" class:hazardtext={jobsError || jobs.problems}>Scheduled jobs</span>
               <span class="count">{jobsError ? 'unread' : jobs.problems ? `${jobs.problems} unread` : jobs.dense.length ? `${jobs.dense.length} too often` : view === 'month' ? 'day and week' : ''}</span>
             </label>
+            <label class="layer" style={tint(PENDING_LAYER)} title={pendingError ? `Could not be read: ${pendingError}` : waiting.unread ? 'Some staged events have times that could not be placed; they are in the outbox' : 'New events waiting for you in the outbox'}>
+              <input type="checkbox" checked={!calendarView.off[PENDING_LAYER]} onchange={(e) => (calendarView.off[PENDING_LAYER] = !e.currentTarget.checked)} />
+              <span class="dot"></span>
+              <span class="lname" class:hazardtext={pendingError}>Waiting in the outbox</span>
+              <span class="count">{pendingError ? 'unread' : waiting.unread ? `${waiting.unread} not placed` : ''}</span>
+            </label>
           </div>
         {/if}
         {#if choosing}
@@ -736,6 +765,7 @@
                 {#each week.allDay as b (b.event.key)}
                   <button
                     class="bar"
+                    class:pend={b.event.kind === 'pending'}
                     class:faint={b.event.status === 'cancelled'}
                     class:stale={stale(b.event)}
                     class:before={b.before}
@@ -766,6 +796,7 @@
                   {#each day.timed as s (s.event.key + day.date)}
                     <button
                       class="ev"
+                      class:pend={s.event.kind === 'pending'}
                       class:faint={s.event.status === 'cancelled'}
                       class:stale={stale(s.event)}
                       class:short={s.end - s.start < 45}
@@ -832,6 +863,10 @@
         <div class="dline">Due {dayLabel(picked.start_time)}{picked.overdue ? ' · overdue' : ''}</div>
         <div class="dline muted">A task{picked.project ? ` in ${picked.project}` : ''}, not an event.</div>
         <div class="dacts"><button class="pg word" onclick={() => navigate('tasks')}>Open Tasks</button></div>
+      {:else if picked.kind === 'pending'}
+        <div class="dline">{whenLine(picked, zone)}</div>
+        <div class="dline muted">Not on a calendar yet: a draft waiting in the outbox{picked.for_account ? ` for ${picked.for_account}` : ''}.</div>
+        <div class="dacts"><button class="pg word" onclick={() => openDraft(picked.draft)}>Open in the outbox</button></div>
       {:else if picked.kind === 'job'}
         <div class="dline">Runs {whenLine(picked, zone).replace(/ – .*$/, '')}</div>
         <div class="dline muted">The scheduled job “{picked.job}”, not an event.</div>
@@ -1037,6 +1072,7 @@
   .grip { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; cursor: ns-resize; }
   .ev.lifted { opacity: 0.35; }
   .ev.ghost { pointer-events: none; z-index: 3; outline: 1px solid hsl(var(--h) 55% 70%); background: hsl(var(--h) 40% 36%); cursor: grabbing; }
+  .ev.pend, .bar.pend { background: hsl(var(--h) 30% 20% / 0.55); outline: 1px dashed hsl(var(--h) 50% 62%); outline-offset: -1px; }
   .ev.short { flex-direction: row; gap: 6px; align-items: baseline; padding-top: 1px; padding-bottom: 1px; }
   .ev:hover, .ev.on, .bar:hover { background: hsl(var(--h) 38% 34%); }
   .et { font-size: 11px; font-weight: 500; line-height: 1.25; overflow: hidden; overflow-wrap: anywhere; }
