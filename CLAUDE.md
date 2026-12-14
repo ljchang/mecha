@@ -22,8 +22,10 @@ Six crates:
 - `mecha-netguard/` — the one list of addresses a fetch must not reach.
   No dependency at all, so `http_fetch`, the mail renderer and the vault
   take the same list (`docs/VAULT-DESIGN.md` §3).
-- `mecha-vault/` — secrets written once and never read back; so far the
-  store, its service, the owner's command and the request a token goes on. No edge to `mecha-core` or `mecha-cli` in either
+- `mecha-vault/` — secrets written once and never read back: the store,
+  its service, the owner's command, a month's invoices fetched by a
+  definition root places, and `mecha-vault-relay`, the one program mecha
+  starts to reach it. No edge to `mecha-core` or `mecha-cli` in either
   direction, checked by its `tests/no_edge.rs`.
 
 Interfaces: `mecha run` (one-shot), `mecha chat` (readline REPL), `mecha tui`

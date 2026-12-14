@@ -4203,17 +4203,16 @@ sandbox, and `mecha tools --json` prints each tool's capabilities.
 
 ## The vault
 
-`docs/VAULT-DESIGN.md` is the design and its rulings (V1 to V17). **Built
-so far, in `mecha-vault`: the store at rest, the service that opens it,
-and the owner's command.** Nothing uses a secret yet, nothing installs
-the service, and mecha cannot reach it: there is no relay, no tool and
-no feature. What is built holds these, and later steps stand on them.
+`docs/VAULT-DESIGN.md` is the design and its rulings, and its status
+line says how far the build has come; this section does not repeat it.
+What follows is what each built part holds, in the order it was built,
+and later steps stand on it.
 
 **No verb returns a value.** A `Secret` goes in through `Store::add`.
 Nothing public gives one back; it does not print, serialize or clone.
 `Store::check` opens a value to say whether it opens, and drops it. The
-code that will use one (attach, then fill) is to live in this crate and
-nowhere else.
+code that uses one lives in this crate and nowhere else: the attach
+(`attach.rs`) now, the fill when the browser step is built.
 
 **No edge between this crate and the agent's, in either direction.**
 `mecha-vault` depends on none of `mecha-core`, `mecha-cli`, `mecha-mail`
