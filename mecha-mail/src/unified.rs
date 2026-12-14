@@ -2840,10 +2840,17 @@ impl MailTools {
                         // Graph is not also asked for everyone.
                         let reply_all = reply_all && only.is_none();
                         let said = match &only {
-                            Some(only) if own => format!(
-                                "replied in the original conversation, to {}",
-                                only.to.join(", ")
-                            ),
+                            Some(only) if own => {
+                                let cc = if only.cc.is_empty() {
+                                    String::new()
+                                } else {
+                                    format!(", cc {}", only.cc.join(", "))
+                                };
+                                format!(
+                                    "replied in the original conversation, to {}{cc}",
+                                    only.to.join(", ")
+                                )
+                            }
                             _ => "replied in the original conversation".to_string(),
                         };
                         with_token(&account.manager, |t| {
