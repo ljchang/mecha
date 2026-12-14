@@ -286,8 +286,11 @@ open has shipped and is in HISTORY (#902 to #914). Open work:
   - **The first real run**, and with it the first look at the mail
     reader's panel: `MailStatement.svelte` has been compiled and read and
     never opened in a browser. `statement::read` has only seen made-up
-    markup; which date form and table shape the owner's statement uses
-    was not looked up.
+    markup. Step 0's program did read the owner's real statement on
+    2026-12-13 (`VAULT-DESIGN.md` §9), but that was another program, and
+    the shipped reader has not been run on that mail. Cheaper than
+    waiting for the run: check the reader's month-first dates and its
+    table handling against what step 0 kept in its chat's folder.
   - **Whether a month needs a "this is all of it"** (`VAULT-DESIGN.md`
     §11, O12, with the choices). A month's list is every vendor its marked
     mails showed (`Marked::need`), and nothing says the last mail has been

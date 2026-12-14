@@ -1125,8 +1125,9 @@ One question is open, O12, raised while step 1 was built (2026-12-14).
 **O12. Does a month need the owner to say "that is all of it"?** As
 built, a month's list is every vendor its marked mails showed, and each
 mark sends the vault the list as it then stands. That was chosen on the
-guess that a statement can come as several mails; the owner's statement
-was not looked at to find out. Nothing says the last mail has been
+guess that a statement can come as several mails. Step 0 found the list
+of one cycle in one mail body (§9); whether a second mail ever comes for
+the same month is what is not known. Nothing says the last mail has been
 marked, so a fetch asked for after the first mark answers for a list
 that may be short, and reads as the month. The choices: (a) leave it,
 and a later mark lengthens the list; (b) a month is closed by the
