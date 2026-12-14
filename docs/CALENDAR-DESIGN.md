@@ -89,7 +89,7 @@ today, and ← and → page (↑ and ↓ stay the shared keymap's next and previ
 
 The default holds until the owner picks a view, which then lasts for the
 life of the page. As built, the event detail is the same panel in every
-view; "beside it" in the day view waits for step 2's detail work.
+view; "beside it" in the day view is not built (§8).
 
 The split between wide and narrow follows `MailDesk` and `Mail`: one route,
 two layouts.
@@ -338,6 +338,8 @@ it is not in the first build.
 ## 8. Open
 
 - Whether Home gets a "today" card from the same route.
+- The day view's event detail beside the column (§3.1): today it is the
+  same panel as the other views.
 - Whether the day starts at midnight or at an hour the owner sets, and which
   day starts the week.
 - Whether a declined or cancelled event is drawn faint or left out.

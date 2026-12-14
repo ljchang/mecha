@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   addDays, weekday, weekStart, weekDates, monthFor, addMonths, inZone, layerKey, layers, eventsOf,
   placeWeek, pack, clock, weekLabel, dayLabel, whenLine, asOf, ageSeconds, troubles, layerHues, DAY_MINUTES, mayRefresh, choicesFrom,
-  placeDays, placeMonth, monthGrid, monthOf, pageBy, rangeLabel, monthLabel, dayTitle,
+  placeDays, placeMonth, monthGrid, monthOf, viewOf, pageBy, rangeLabel, monthLabel, dayTitle,
 } from '../src/lib/calendar.js';
 import { VIEW_FEATURE } from '../src/lib/features.js';
 
@@ -299,3 +299,11 @@ assert.ok(sorted.every((h, i) => i === 0 || h - sorted[i - 1] >= 8), String(sort
 assert.equal(layerHues(null).size, 0);
 
 console.log('ok   calendar');
+
+// The view before the owner picks one, and after.
+{
+  assert.equal(viewOf(null, true), 'week');
+  assert.equal(viewOf(null, false), 'day');
+  assert.equal(viewOf('month', false), 'month');
+  assert.equal(viewOf('agenda', true), 'week');
+}

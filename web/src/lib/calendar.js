@@ -187,6 +187,7 @@ export function eventsOf(answer, hidden = new Set()) {
  * - An event whose stamps could not be read is in `unplaced`, to be counted
  *   on the page: a week that silently lacks one is the wrong week.
  */
+// The tests' spelling of one week; the page calls `placeDays` for every view.
 export function placeWeek(events, monday, zone) {
   return placeDays(events, weekDates(monday), zone);
 }
@@ -260,6 +261,13 @@ export function placeDays(events, dates, zone) {
 /** The views, in the order the header offers them. The page opens on `week`
  *  on a wide screen and `day` on a phone, until the owner picks one. */
 export const VIEWS = ['day', 'week', 'month'];
+
+/** The view to draw: the owner's pick, or the week where there is room for
+ *  it and the day where there is not. A pick this build does not know (a
+ *  later build's, a typo) is no pick. */
+export function viewOf(picked, wide) {
+  return VIEWS.includes(picked) ? picked : wide ? 'week' : 'day';
+}
 
 /** The month to ask the server for, to draw `view` around `day`. */
 export function monthOf(view, day) {

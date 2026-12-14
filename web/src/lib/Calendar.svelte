@@ -10,7 +10,7 @@
   import { calendarView } from './calendar-view.svelte.js';
   import {
     weekStart, weekDates, weekday, addMonths, nowIn, layers, eventsOf, placeDays, placeMonth, clock, choicesFrom,
-    dayLabel, whenLine, asOf, ageSeconds, troubles, layerHues, DAY_NAMES, MIN_DRAWN, VIEWS, monthOf, pageBy, rangeLabel,
+    dayLabel, whenLine, asOf, ageSeconds, troubles, layerHues, DAY_NAMES, MIN_DRAWN, VIEWS, viewOf, monthOf, pageBy, rangeLabel,
     STALE_AFTER, REFRESH_EVERY, SETTLE_MS, mayRefresh,
   } from './calendar.js';
 
@@ -38,6 +38,11 @@
   };
   if (!calendarView.day) calendarView.day = localToday();
   let settled = calendarView.day !== localToday();
+
+  const WIDE = '(min-width: 900px)';
+  let wide = $state(typeof matchMedia === 'function' && matchMedia(WIDE).matches);
+  // Above everything that reads it: the owner's pick, or the screen's default.
+  const view = $derived(viewOf(calendarView.view, wide));
 
   const day = $derived(calendarView.day);
   const monday = $derived(weekStart(day));
@@ -71,10 +76,6 @@
 
   // The week grid needs room for seven columns; under that, the same week
   // is a list. One route, two layouts, as Mail has.
-  const WIDE = '(min-width: 900px)';
-  let wide = $state(typeof matchMedia === 'function' && matchMedia(WIDE).matches);
-  // The owner's pick; before one, the week where there is room for it.
-  const view = $derived(VIEWS.includes(calendarView.view) ? calendarView.view : wide ? 'week' : 'day');
   $effect(() => {
     if (typeof matchMedia !== 'function') return;
     const mq = matchMedia(WIDE);
