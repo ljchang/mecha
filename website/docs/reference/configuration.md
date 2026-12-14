@@ -110,7 +110,7 @@ enforced by the merge, not asked for in a comment. See
 | `temperature` | float | unset | Sampling temperature, sent verbatim by backends that accept one. Rejected on `anthropic`. |
 | `seed` | integer | unset | Sampling seed for repeatable draws. Rejected on `anthropic`. |
 | `reasoning_effort` | string | unset | The thinking level a llama-server's chat template reads, sent as `chat_template_kwargs.reasoning_effort` on every request that does not turn thinking off. In the template's own words (see below). Only on a `local` provider with a `base_url` that names a `model`, and sent only on requests for that model. |
-| `spoken_reasoning_effort` | string | unset | The level sent in place of `reasoning_effort` on a persona's spoken turn (a voice call). Same vocabulary and the same limits. Unset, a spoken turn is sent as a typed one is. |
+| `spoken_reasoning_effort` | string | unset | The level sent in place of `reasoning_effort` on a persona's spoken turn (a voice call with a persona). Same vocabulary and the same limits. Unset, a spoken turn is sent as a typed one is. |
 | `context_window` | integer | unset | Context available to one request; for llama-server, the per-slot window. |
 | `vision` | bool | inferred from provider kind | Defaults to enabled for `anthropic`, disabled for `openai`, `local`, and `openai-compatible`. Enable only when the endpoint and model accept images. |
 | `max_retries` | integer | `3` | Retries per request on transient failures (429, 5xx, transport). `0` disables. |
@@ -183,7 +183,11 @@ where someone is waiting in silence for the first word. It follows every rule
 above: the template's own word, a `local` entry with a `base_url` that names
 its `model`, sent only to that model and never beside thinking turned off. On
 Qwen4, `low` roughly halved the wait for the first spoken word against the
-default `high` (a median 1.2 s against 2.3 s over 20 spoken turns):
+default `high` (a median 1.2 s against 2.3 s over 20 spoken turns). Only a
+persona's spoken turns carry it. Qwen4's template writes the level as the first
+line of the prompt, so the first spoken turn after a typed one, and the first
+typed turn after a call, each re-read the whole chat (about 5 s for a
+10,000-token chat on the reference machine); inside a call nothing is re-read:
 
 ```toml
 [providers.qwen4]

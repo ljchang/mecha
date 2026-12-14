@@ -1029,8 +1029,10 @@ fn repeat_provider(
         // pinning it here would send it to this one, which may reject it (a
         // word one template accepts another rejects: `none` on Qwen4). This
         // model's own preset governs, as it does for a live run (review of
-        // #941).
+        // #941). Its spoken level goes with it: no probe request is spoken,
+        // and the word was named for the same other template.
         p.reasoning_effort = None;
+        p.spoken_reasoning_effort = None;
     }
     p
 }

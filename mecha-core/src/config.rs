@@ -527,8 +527,10 @@ pub struct ProviderConfig {
     /// never beside a declined thinking). Unset, a spoken turn is sent as a
     /// typed one is. Measured on Qwen4 on 2026-12-14 over 20 spoken turns:
     /// first word at a median 2.3 s on the template's default `high`, 1.2 s
-    /// on `low`. The level is a term of the prompt, so the first spoken turn
-    /// after a typed one may re-read the chat's prefix once.
+    /// on `low`. A persona's spoken turns only. Where the template writes the
+    /// level at the head of the prompt (Qwen4's does), every switch between a
+    /// typed and a spoken turn re-reads the whole chat once
+    /// (`docs/LLAMA-SERVER.md`).
     pub spoken_reasoning_effort: Option<String>,
     /// How many tokens this model's context holds — for a local server, the
     /// `-c` it was started with.

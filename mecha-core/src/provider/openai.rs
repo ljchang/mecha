@@ -128,8 +128,17 @@ impl OpenAiCompatible {
                     cfg.model.is_some(),
                     "`{key}` cannot ride on an entry that names no `model`: the entry \
                      does not choose which model reads it (on a router, whichever is loaded), and \
-                     a word one template takes another raises on. Set it in that model's router \
-                     preset (`reasoning-effort = {effort}`), or name the model"
+                     a word one template takes another raises on. Name the model{}",
+                    if key == "reasoning_effort" {
+                        format!(
+                            ", or set it in that model's router preset \
+                             (`reasoning-effort = {effort}`)"
+                        )
+                    } else {
+                        // A preset's level rides every request for the model,
+                        // which is the thing the spoken key exists to differ from.
+                        String::new()
+                    }
                 );
                 Ok(Some(effort.to_string()))
             }
@@ -1418,6 +1427,10 @@ mod tests {
             ..entry(None, Some("low"))
         });
         assert!(err.contains("names no `model`"), "{err}");
+        assert!(
+            !err.contains("preset"),
+            "a preset's level would lower typed turns too: {err}"
+        );
         let err = crate::provider::anthropic::Anthropic::from_config(&ProviderConfig {
             kind: "anthropic".into(),
             spoken_reasoning_effort: Some("low".into()),

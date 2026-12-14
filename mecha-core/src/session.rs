@@ -740,7 +740,11 @@ pub struct RunConfig {
     /// mode's wall time and shortened persona replies about fourfold), so a
     /// replay restores it beside `temperature` and `seed` (review of #921).
     /// Unset is the template's default, or a router this process did not
-    /// read. Absent on the wire when unset, so a record written by this build
+    /// read. Not a spoken turn's word: where the entry names a
+    /// `spoken_reasoning_effort`, a persona's spoken turn was given that one,
+    /// and this still records the everyday level (a persona chat's replay
+    /// re-derives the turn's mark from the chat, never from this record).
+    /// Absent on the wire when unset, so a record written by this build
     /// is byte for byte an older one's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<String>,

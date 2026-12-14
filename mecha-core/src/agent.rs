@@ -11044,23 +11044,24 @@ mod tests {
         let outcome = agent.run_in(&cx, &mut convo, None).await.unwrap();
         assert_eq!(outcome.text, "here is what I have");
 
-        let seen = provider.seen.lock().unwrap();
-        assert_eq!(
-            seen.len(),
-            4,
-            "three looping turns and the forced final one"
-        );
-        assert!(
-            seen.last().unwrap().tools.is_empty(),
-            "the last is the final turn"
-        );
-        let budgets: Vec<Option<u32>> = seen.iter().map(|r| r.think_budget).collect();
-        assert_eq!(budgets, vec![Some(1024); 4]);
-        assert!(
-            seen.iter().all(|r| !r.spoken),
-            "a run nobody marked spoken sends no spoken request"
-        );
-        drop(seen);
+        {
+            let seen = provider.seen.lock().unwrap();
+            assert_eq!(
+                seen.len(),
+                4,
+                "three looping turns and the forced final one"
+            );
+            assert!(
+                seen.last().unwrap().tools.is_empty(),
+                "the last is the final turn"
+            );
+            let budgets: Vec<Option<u32>> = seen.iter().map(|r| r.think_budget).collect();
+            assert_eq!(budgets, vec![Some(1024); 4]);
+            assert!(
+                seen.iter().all(|r| !r.spoken),
+                "a run nobody marked spoken sends no spoken request"
+            );
+        }
 
         // A spoken turn's mark rides the same way: every request of the
         // run, the forced final one included, and none of another run's.

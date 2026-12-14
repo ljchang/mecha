@@ -567,11 +567,23 @@ machine from starting is one people turn off.
   and 5.5 s at the 90th percentile on the default `high`, 1.2 s and 3.2 s on
   `low`, under 0.1 s with thinking off. At `high` it thought on 79 of 80
   turns, a median 548 characters, so the cap did not bind; `low` halved
-  that. What `low` costs the reply was not judged. The level is rendered
-  into the prompt, so the first spoken turn after a typed one may re-read
-  the chat's prefix once (an earlier protocol that alternated levels per
-  request re-read it every time, 2026-12-06). No preset check covers this
-  word: a preset's level and a spoken level differ by design.
+  that. What `low` costs the reply was not judged. (Of the 80 samples a
+  level, a turn answered with a tool call has no first word: 2 at `high`,
+  4 at `low`.) Only a persona's spoken turn is marked; the assistant's own
+  voice turns are not. No preset check covers this word: a preset's level
+  and a spoken level differ by design.
+
+  **Every switch of level re-reads the whole chat.** Qwen4's template
+  writes the level as the prompt's first line (`Reasoning effort is set to
+  <level>.`, read from the served template on 2026-12-14), so a request at
+  another level shares no cached prefix with the one before it. With a
+  spoken level set, the first spoken turn after a typed one, and the first
+  typed turn after a call, each read the chat from its first token: about
+  5 s for a 10,000-token chat at the ~1,900 tokens/s this machine reads a
+  prompt, and in proportion for a longer one. Inside a call the level does
+  not change and the prefix holds. The timings above were taken after a
+  warm-up at the same level, so they do not include that first read; it
+  was not timed on a real switch.
   A wrong word is a template
   exception, which the server returns as a 500, which is retried as a server
   error before the turn fails; the server's journal names the value.
