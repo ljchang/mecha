@@ -1,8 +1,8 @@
 # Autopilot: one page for unattended work
 
-Design of 2026-12-14. Status: **step 1 is built** (`conclusion.rs`, the
-trigger ledger's refused count, an honest delivery for a run that did not
-finish cleanly); everything after it is designed and not built. Decisions
+Design of 2026-12-14. Status: **steps 1 and 2 are built** (the conclusion
+of a run, and in-app notifications for scheduled runs); everything after
+them is designed and not built. Decisions
 D1 and D4 are ruled; the rest of §9 is open and is the owner's.
 
 It follows a read of mecha's own unattended paths and web app at `main`
@@ -202,10 +202,12 @@ Each step is a small pull request and is useful without the next.
    scheduled run that did not finish cleanly says so in its delivery and
    its summary; `mecha trigger runs`, `/api/background` and a task card's
    run summary carry the outcome. No page reads it yet.
-2. **The notification layer**: durable notification records, one event
-   stream, and the toast, bell and tab-title count in the app shell.
-   Failures and blocks from step 1 are its first senders. A refused action
-   is recorded on the run.
+2. **Built.** The notification layer: durable records
+   (`notification.rs`, one append-only log, harness words only), the
+   endpoints and one event stream (`serve/notifications.rs`), and the
+   toast, bell and tab-title count in the app shell
+   (`Notifications.svelte`). Scheduled runs are its first and so far only
+   sender; task runs and follow-ups join with step 3's run feed.
 3. **One run feed on the server**, replacing the client-side merge of task
    runs into `/api/background`. `backlog.rs` learns follow-ups, proposed
    schedules and unseen results.

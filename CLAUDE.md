@@ -257,6 +257,8 @@ situation.rs where a record was made, from closed sets only: a reflection's
 counterfactual.rs  did the rules change the answer at the recorded moment?
 conclusion.rs how an unattended run ended, as the owner needs to know it: closed words
              derived from the record, never stored and never a model's report
+notification.rs what the owner should hear about without looking: records any surface
+             may read, harness words only, appended by whatever ends a run
 distill.rs   session → episode, staged to the knowledge graph over MCP
 gossip.rs    two readers over independent *sources*, asking each other questions:
              the contradiction a template and two filtered retrievals cannot find

@@ -63,6 +63,7 @@ mod mail_rules;
 #[cfg(feature = "memory-prototype")]
 mod memory_chat;
 mod model;
+mod notifications;
 mod persona_chat;
 mod present;
 mod preview;
@@ -454,6 +455,7 @@ pub async fn execute(args: Args, dynamic_goals: bool) -> Result<()> {
     );
 
     let stop = tokio_util::sync::CancellationToken::new();
+    notifications::end_streams_on(stop.clone());
     let server = axum::serve(listener, app)
         .with_graceful_shutdown(stop.clone().cancelled_owned())
         .into_future();
@@ -1300,6 +1302,19 @@ fn api() -> gate::Owned {
         // Tasks → Background: core, because triggers, follow-ups and the
         // machine's jobs are — the view opens with the board off.
         .at("/api/background", Owner::Core, get(background::list))
+        // The bell: core, and held by the app's shell, so it is there on
+        // every page whatever features are on.
+        .at("/api/notifications", Owner::Core, get(notifications::list))
+        .at(
+            "/api/notifications/read",
+            Owner::Core,
+            axum::routing::post(notifications::mark_read),
+        )
+        .at(
+            "/api/notifications/events",
+            Owner::Core,
+            get(notifications::events),
+        )
         // Review → Results: core, as Background is — they are
         // the same runs.
         .at("/api/results", Owner::Core, get(results::list))
@@ -2661,6 +2676,9 @@ mod tests {
             ("/api/chat/{key}/send", Owner::ChatKey),
             ("/api/questions", Owner::Core),
             ("/api/background", Owner::Core),
+            ("/api/notifications", Owner::Core),
+            ("/api/notifications/read", Owner::Core),
+            ("/api/notifications/events", Owner::Core),
             ("/api/results", Owner::Core),
             ("/api/results/verdict", Owner::Core),
             ("/api/jobs", Owner::Core),

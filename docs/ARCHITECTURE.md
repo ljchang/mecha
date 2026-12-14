@@ -9615,6 +9615,38 @@ Entries are counted, not files: a rendered bundle is a directory. The producer
 directory itself is never removed — an empty one is a directory, not an absence,
 and deleting it would just make tomorrow's run recreate it.
 
+## Notifications
+
+What an unattended run needs the owner to hear, without the owner going to
+look (`AUTOPILOT-DESIGN.md` §6). `notification.rs` is the record,
+`serve/notifications.rs` the web reader, `Notifications.svelte` the bell in
+the app's shell. Four rules, each a defect if undone:
+
+- **A record, not a delivery.** Whatever ends a run appends a
+  `Notification` to one log under the mecha home; the web app's bell is a
+  reader of it. A second surface reads the same log. Nothing that ends a
+  run knows how, or whether, it is shown.
+- **Harness words only.** A notification carries the run's name, its
+  `Conclusion` and pointers (a session, a question). The sentence on the
+  bell is built in `notifications.js` from closed words. A run's answer or
+  summary never rides in one: it is read at a glance, out of the context
+  that marks prose as a model's, and a run that read outside content would
+  otherwise choose the words.
+- **Only a conclusion that interrupts is posted** (`Conclusion::interrupts`:
+  needs you, blocked, failed, incomplete). `done` is not, and neither is
+  `unknown`, which is what every row from before the conclusion existed
+  reads as.
+- **The stream watches the file.** The writers are other processes (the
+  trigger daemon, a detached run), so there is no channel to subscribe to;
+  `GET /api/notifications/events` re-sends the folded listing when the
+  log's length changes. An unreadable log is an `error` on the page and
+  never an empty bell, and unreadable lines make the unread count a lower
+  bound that the badge marks.
+
+It stays inside the web app by the owner's ruling (2026-12-14): no service
+worker and no system notification, so with no tab open nothing interrupts
+and what arrived is in the bell on the next visit.
+
 ## Triggers
 
 `mecha trigger` runs a prompt on a cron schedule, unattended — the morning

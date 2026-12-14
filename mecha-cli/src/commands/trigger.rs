@@ -21,6 +21,7 @@ use mecha_core::agent::{CancelHandle, Conversation, RunContext};
 use mecha_core::conclusion::Conclusion;
 use mecha_core::config::PermissionMode;
 use mecha_core::message::Message;
+use mecha_core::notification::{Notification, NotificationStore};
 use mecha_core::questions::{ParkingAsker, QuestionStore, Resume};
 use mecha_core::session::{Record, RunConfig, Session, SessionMeta};
 use mecha_core::trigger::{CatchUp, Due, RunRecord, RunStatus, Trigger, TriggerStore};
@@ -1005,7 +1006,33 @@ async fn fire(
     record.finished_at = Some(Utc::now());
     store.clear_running(&t.name);
     store.append_run(&record)?;
+    post_notification(store, &record);
     Ok(())
+}
+
+/// Tell the owner about a run that concluded in a way that needs them
+/// (`AUTOPILOT-DESIGN.md` §6). After the ledger row, which is the record;
+/// this is the pointer to it, and failing to write it never fails the run.
+/// It is said on stderr, where the daemon's journal keeps it: a run that
+/// needed the owner and could not say so is the silence this exists to end.
+///
+/// The store sits beside the trigger store, under the same home, so a test
+/// with a store of its own writes nothing into the owner's.
+fn post_notification(store: &TriggerStore, record: &RunRecord) {
+    let Some(notification) = Notification::of_trigger_run(record) else {
+        return;
+    };
+    let Some(home) = store.root().parent() else {
+        return;
+    };
+    let posted = NotificationStore::open(NotificationStore::root_under(home))
+        .and_then(|notifications| notifications.post(&notification));
+    if let Err(e) = posted {
+        eprintln!(
+            "mecha: trigger `{}` concluded {} and the notification could not be written: {e:#}",
+            record.trigger, notification.conclusion
+        );
+    }
 }
 
 /// The question a parked run asked, from the store, for its notice.
