@@ -151,9 +151,10 @@ approves, and a release approved there is held to them.
   agree, the reply goes to exactly that list. Graph does not take a list
   with a reply: its `reply` takes a body and addresses it itself. So on
   Outlook the check is mecha's, on the draft path
-  (`microsoft/graph_mail.rs`, `reply_to_only`): create the reply as a draft, set its recipients, read
-  them back, refuse through `recipients_refusal` when they differ, and only
-  then send. Gmail's reply already carries the recipients mecha computed.
+  (`microsoft/graph_mail.rs`, `reply_to_only`): create the reply as a
+  draft, set its recipients, read them back, refuse through
+  `recipients_refusal` when they differ, and only then send. Gmail's reply
+  already carries the recipients mecha computed.
 - **The pin never chooses a recipient.** The reply tools have no recipient
   field today, so a model cannot name who a reply reaches, and that stays.
   Recipients always come from mecha's rule over the thread. The pin is only
