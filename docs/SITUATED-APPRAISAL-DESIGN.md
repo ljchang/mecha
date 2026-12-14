@@ -412,4 +412,8 @@ the model: the share of expectations that hold among those that could be
 checked (82% in §3), and whether the assumptions it names are ones a later
 result refutes. The first is read beside the share that could be checked
 at all (44 of 76 in §3), and the pair has to hold together: an appraiser
-that writes vaguer expectations raises the one by lowering the other.
+that writes vaguer expectations raises the one by lowering the other. As
+built (`expectation::Summary::checkable`), a record the harness could not
+place in its transcript is in neither side of that share, since it was
+never set against what followed; §3's round had none, so the two figures
+compare.

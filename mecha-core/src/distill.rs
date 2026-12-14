@@ -2902,19 +2902,26 @@ mod tests {
                "judgments": [{"bearing": "advances", "because": ["the read worked", 1, -1, "2"]},
                              {"bearing": "obstructs", "because": "the write failed"},
                              {"bearing": "none", "because": 0},
-                             {"bearing": "advances", "because": {"claim": 0}}],
+                             {"bearing": "advances", "because": {"claim": 0}},
+                             {"bearing": "advances", "because": [0, 3, "9"]}],
+               "claims": [{"statement": "a", "pointer": "turn:0", "quote": "the first quote"},
+                          {"statement": "b", "pointer": "turn:0", "quote": "the second quote"},
+                          {"statement": "c", "pointer": "turn:0", "quote": "the third quote"}],
                "goal_hypotheses": [{"goal": "task:t-1"}, "Wants it short."],
                "lessons": 7}"#,
         )
         .unwrap();
-        assert_eq!(loose.judgments.len(), 4);
+        assert_eq!(loose.judgments.len(), 5);
         assert_eq!(loose.judgments[0].because, vec![1, 2]);
         assert_eq!(loose.judgments[0].bearing, Bearing::Good);
         assert_eq!(loose.judgments[1].because, Vec::<usize>::new());
         assert_eq!(loose.judgments[1].bearing, Bearing::Bad);
         assert_eq!(loose.judgments[2].because, vec![0]);
         assert_eq!(loose.judgments[3].because, Vec::<usize>::new());
-        assert_eq!(loose.unreadable_support, 4);
+        // A number that names no claim offered is no index either: three
+        // claims, so 3 and "9" are dropped and counted.
+        assert_eq!(loose.judgments[4].because, vec![0]);
+        assert_eq!(loose.unreadable_support, 6);
         // And the model's own notes the same way, the count carried from
         // the parser onto the draft the store is given.
         assert_eq!(loose.goal_hypotheses, vec!["Wants it short.".to_string()]);

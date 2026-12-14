@@ -985,7 +985,9 @@ pub struct TextAppraisal {
     /// other than a claim's index. Each was dropped and its judgment kept,
     /// so a judgment here can have less support than its author meant and
     /// never support it did not cite. Zero on a row from before the field,
-    /// when such a reply was refused whole.
+    /// when such a reply was refused whole. A floor on a row from
+    /// before a number that names no claim offered was counted here too
+    /// (2026-12-14): it was dropped and counted nowhere.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub support_unread: usize,
     /// Hypotheses and lessons the appraiser wrote as something other than
@@ -1181,7 +1183,9 @@ impl TextAppraisal {
                 // several, and the cut is flagged like every other bound
                 // (review of #308). Then renumbered to the claims kept —
                 // an index to a dropped claim is grounding's loss, already
-                // counted there, not a cut.
+                // counted there, not a cut. (An index to no claim at all
+                // never gets here: `interpretation::parse_reply` drops and
+                // counts it.)
                 let because = crate::interpretation::remap_support(
                     j.because,
                     &admission,

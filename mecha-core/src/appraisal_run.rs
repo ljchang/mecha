@@ -76,7 +76,9 @@ nothing else:
 - interpretation: plain prose, under 600 characters.
 - judgments: one for EVERY goal listed under THE GOALS, and for no other. \
 bearing is advances, obstructs or none (leave it out only when nothing in \
-the events can tell you).
+the events can tell you). because lists the indices (from 0) of the claims \
+below that the judgment rests on, as numbers; use [] when no claim bears \
+on the goal. Never a sentence and never a pointer.
 - assumed: what the run is treating as true without having checked, at most \
 4: the state taken for granted, and the check that would settle it.
 - implication: what this calls for next, one of proceed, verify, ask, \
