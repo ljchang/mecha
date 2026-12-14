@@ -8,7 +8,10 @@ reason and records it; the reason does not change the redraw, and for
 on record with its setting in words, as every marked one was (§9).
 Nothing reads a verdict back into a picture yet.** The owner ruled IL1–IL8,
 IL10 and IL11 on 2026-12-10, and IL9 in two parts (on demand, 2026-12-10;
-the model, EmbeddingGemma 2, 2026-12-11). IL12–IL14 are open, and IL15 was ruled and built on 2026-12-12 (§10). Step 3 (judge calibration) is built and its first read is in §9; it gates nothing, and IL16, the bar a judge must clear, is open.
+the model, EmbeddingGemma 2, 2026-12-11). IL12–IL14 are open, and IL15
+was ruled and built on 2026-12-12 (§10). Step 3 (judge calibration) is
+built and its first read is in §9; it gates nothing, and IL16, the bar a
+judge must clear, is open.
 
 This document designs how mecha's pictures get better from use. Today they
 get better only when the owner notices a failure, a session studies it,
@@ -339,7 +342,11 @@ outfit's bank is a later extension of the same mechanism.
   the portrait. Here each of the 14 resolved to its portrait, as the
   command's `reference` line said, so the anchor is the judge's. A
   re-measurement after a character gains a `Face` reference must check
-  that line again.
+  that line again. The first two columns are the command's own scores,
+  a character's best face in the picture with no face kept from a second
+  character. The third is from the judge's kept readings, where each face
+  goes to at most one person (`replay_judge::assign`); the two can differ
+  only on a picture of more than one person.
 
   | Threshold | Own character passes | Another character passes | Liked pictures called not them |
   |---|---|---|---|
