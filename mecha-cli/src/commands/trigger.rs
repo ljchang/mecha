@@ -1061,14 +1061,14 @@ fn settle(
                 // notice, and the notice must not promise that something does.
                 Some(note) if text.trim().is_empty() => {
                     record.summary = first_line(&note);
-                    Some(format!(
-                        "The `{}` run did not finish cleanly ({note}). It left nothing.",
-                        t.name
-                    ))
+                    Some(ending_notice(t, &note, "It left nothing."))
                 }
                 Some(note) => {
                     record.summary = first_line(&format!("{note}: {}", first_line(&text)));
-                    Some(format!("{}\n\n{text}", ending_notice(t, &note)))
+                    Some(format!(
+                        "{}\n\n{text}",
+                        ending_notice(t, &note, "What follows is what it left.")
+                    ))
                 }
                 None => {
                     record.summary = first_line(&text);
@@ -1118,9 +1118,9 @@ fn ending_note(record: &RunRecord) -> Option<String> {
 }
 
 /// The first line of a delivery whose run did not simply finish.
-fn ending_notice(t: &Trigger, note: &str) -> String {
+fn ending_notice(t: &Trigger, note: &str, tail: &str) -> String {
     format!(
-        "The `{}` run did not finish cleanly ({note}). What follows is what it left.",
+        "The `{}` run did not finish cleanly ({note}). {tail}",
         t.name
     )
 }

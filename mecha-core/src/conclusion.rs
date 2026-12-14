@@ -200,6 +200,11 @@ impl RunRecord {
 /// run, a woken follow-up). The record cannot say two things, so the caller
 /// does: `errored`, because a run that failed may have written no outcome at
 /// all, and `asked`, which the question store knows.
+///
+/// One place this is weaker than a ledger row: `RunStats::tool_denied` is a
+/// plain count that defaults to zero, so a transcript from before it was
+/// kept reads "refused nothing" where the truth is unknown. Such a run can
+/// conclude `Done` where it was `Blocked`, never the reverse.
 pub fn of_stats(stats: &RunStats, errored: bool, asked: bool) -> Conclusion {
     Facts {
         errored,
