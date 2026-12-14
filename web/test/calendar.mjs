@@ -307,4 +307,55 @@ assert.equal(layerHues(null).size, 0);
   assert.equal(viewOf('agenda', true), 'week');
 }
 
+// The owner's edits: forms in wall clock, and only what changed is sent.
+{
+  const { draftAt, draftOf, editBody, deleteBody, guestLine } = await import('../src/lib/calendar.js');
+  const cal = { account: 'work', id: 'c' };
+  const fresh = draftAt('2026-12-15', 9 * 60 + 40, cal);
+  assert.deepEqual([fresh.date, fresh.start, fresh.end_date, fresh.end], ['2026-12-15', '09:30', '2026-12-15', '10:30']);
+  // The last half hour of a day ends on the next one.
+  const late = draftAt('2026-12-31', 1439, cal);
+  assert.deepEqual([late.start, late.end_date, late.end], ['23:30', '2027-01-01', '00:30']);
+
+  assert.equal(editBody(fresh).error, 'Give it a title.');
+  assert.deepEqual(editBody({ ...fresh, title: ' Lunch ', location: ' ' }).body, {
+    op: 'create', account: 'work', calendar_id: 'c', title: 'Lunch',
+    all_day: false, start_time: '2026-12-15T09:30:00', end_time: '2026-12-15T10:30:00',
+  });
+  assert.ok(editBody({ ...fresh, title: 'x', end: '09:30' }).error);
+  assert.ok(editBody({ ...fresh, title: 'x', date: '2026-02-30' }).error);
+  assert.ok(editBody({ ...fresh, title: 'x', start: '25:00' }).error);
+  // All day: the last day is inclusive in the form and exclusive on the wire.
+  const days = editBody({ ...fresh, title: 'Trip', all_day: true, end_date: '2026-12-17' }).body;
+  assert.deepEqual([days.all_day, days.start_time, days.end_time], [true, '2026-12-15', '2026-12-18']);
+  assert.ok(editBody({ ...fresh, title: 'Trip', all_day: true, end_date: '2026-12-14' }).error);
+
+  // A change: the form opens in the owner's zone, and sends only the delta.
+  const ev = {
+    account: 'work', calendar_id: 'c', event_id: 'e1', title: 'Review', description: 'a preview of a longer bo',
+    start_time: '2026-12-15T19:00:00Z', end_time: '2026-12-15T20:00:00Z', is_all_day: false,
+  };
+  const was = draftOf(ev, 'America/New_York');
+  assert.deepEqual([was.date, was.start, was.end], ['2026-12-15', '14:00', '15:00']);
+  assert.deepEqual(editBody({ ...was }, was), { same: true });
+  assert.deepEqual(editBody({ ...was, title: 'Review 2' }, was).body, { op: 'update', account: 'work', calendar_id: 'c', event_id: 'e1', title: 'Review 2' });
+  // Notes that are a preview of a longer body are never sent back.
+  assert.deepEqual(editBody({ ...was, description: 'a preview, edited', notes_locked: true }, was), { same: true });
+  assert.equal(editBody({ ...was, description: 'new notes' }, was).body.description, 'new notes');
+  const moved = editBody({ ...was, start: '15:00', end: '16:00' }, was).body;
+  assert.deepEqual([moved.start_time, moved.end_time, moved.all_day, 'title' in moved, 'description' in moved], ['2026-12-15T15:00:00', '2026-12-15T16:00:00', false, false, false]);
+  // An all-day event opens on its inclusive last day.
+  const trip = draftOf({ ...ev, is_all_day: true, start_time: '2026-12-15', end_time: '2026-12-18' }, 'America/New_York');
+  assert.deepEqual([trip.all_day, trip.date, trip.end_date], [true, '2026-12-15', '2026-12-17']);
+  assert.deepEqual(editBody({ ...trip }, trip), { same: true });
+  assert.equal(draftOf({ ...ev, start_time: 'soon' }, 'America/New_York'), null);
+
+  assert.deepEqual(deleteBody(ev), { op: 'delete', account: 'work', calendar_id: 'c', event_id: 'e1' });
+  assert.equal(guestLine(0, true, true), '');
+  assert.equal(guestLine(1, true, true), '1 person will be told.');
+  assert.equal(guestLine(3, true, false), '3 people will not be told.');
+  // A calendar that cannot stay silent says so whatever was asked.
+  assert.equal(guestLine(3, false, false), '3 people will be told.');
+}
+
 console.log('ok   calendar');

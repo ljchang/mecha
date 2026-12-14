@@ -5993,6 +5993,27 @@ and the day, week and month views) are what is built.
   then reads once more without the flag and says so in a `skip_error`
   (`skew_hint`), never caching that month: a refusal of every month would
   leave the page no calendar list to take the exclusion back from.
+- **The owner's edits go to the provider from the page, and from nowhere
+  else** (`CALENDAR-DESIGN.md` §3.4). `POST /api/calendar/event` hands one
+  `mecha_mail::unified::OwnerEdit` to `mecha-mail event` on its stdin, so a
+  title is never an argument; no tool wraps the route or the verb, and a
+  model's calendar write still stages through the outbox. The verb refuses
+  guests (an invitation is an outbox card), and refuses a malformed request
+  before a token is spent. `serve` sets the zone from `[agent] timezone`,
+  whatever the page sent. The page holds a save or a delete for `HOLD_MS`,
+  where Undo or `z` takes it back; leaving the tab or closing the page
+  sends it. It sends only
+  the fields that changed, and never the notes of an event whose calendar
+  gives a preview of them (`whole_notes` false: Graph's `description` is
+  `bodyPreview`, and a preview sent back, edited or not, would be written
+  over the body). A `mecha-mail` without the verb is named with its fix. A write the provider
+  accepted drops every cached month and is recorded in
+  `calendar-edits.jsonl` (0600: when, the act, the ids, whether guests were
+  told; never a title), and is never reported as failed because the record
+  could not be kept (`record_error`). Guests are told or not as the owner
+  chose on Google; Graph tells them whatever is asked, so the page offers
+  the choice only where `quiet_edits` is true. An occurrence of a series
+  (`series_id`) is read-only on the page until the recurring step.
 - **The tab rides the `mail` feature** (`VIEW_FEATURE.calendar`), with the
   route under `Owner::Of(Feature::Mail)`.
 

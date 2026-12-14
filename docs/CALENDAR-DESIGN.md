@@ -3,8 +3,9 @@
 *2026-12-11. A calendar view for the web app: the owner's real events from
 every account, with the dated things only mecha knows drawn beside them.*
 
-> **Status: ruled 2026-12-11; steps 1 and 2 built** (§7: the read, the
-> cache, and the day, week and month views; `ARCHITECTURE.md` §The calendar
+> **Status: ruled 2026-12-11; steps 1 and 2 built, and step 4's first part**
+> (§7: the read, the cache, the day, week and month views, and the owner's
+> create, change and delete of a one-off event by form; `ARCHITECTURE.md` §The calendar
 > page). §6 records the rulings. §2 describes the tree before step 1, read at `mecha` 59eb67c0b.
 
 ## 0. The one-sentence shape
@@ -174,7 +175,10 @@ The owner's own edits go directly to the provider, held for `HOLD_MS` first.
 | Delete | the provider | the undo window |
 
 Where a change will notify people, the held action says how many
-("3 people will be told") for the length of the window. After the window the
+("3 people will be told") for the length of the window. Ruled 2026-12-14:
+the held action also offers not to tell them, where the provider can stay
+silent. Google can; Microsoft Graph documents no way to change or delete a
+meeting without telling its attendees, so there the line is only said. After the window the
 change is made and the notices are sent. For a move or a retitle, undo is
 then a second edit, not a recall. **For a delete there is no undo once the
 window closes**: the event cannot be made again under its id, and guests
@@ -343,9 +347,9 @@ it is not in the first build.
 - Whether the day starts at midnight or at an hour the owner sets, and which
   day starts the week.
 - Whether a declined or cancelled event is drawn faint or left out.
-- Whether an edit the owner makes from the page leaves a record. An outbox
-  release has a card and a reconcile behind it; a move made here, once the
-  undo window closes, has neither.
+- ~~Whether an edit the owner makes from the page leaves a record.~~ Ruled
+  2026-12-14: it does, as ids and times and never a title
+  (`calendar-edits.jsonl`). Nothing reads it yet.
 - What the shared keymap's other keys do on a selected event (`↵`, `a`,
   `⌫`, `e`), and what becomes of `d` and `t`, which §3.1 gives to day and
   today and the mail desk gives to dismiss and task. The page takes ↑, ↓ and `z` from `keymap.js`, whose contract

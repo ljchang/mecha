@@ -569,6 +569,125 @@ pub async fn set_choice(State(_state): St, Json(body): Json<ChoiceBody>) -> Resp
     }
 }
 
+/// The owner's edits as made from the page, one line each
+/// (`calendar-edits.jsonl` in the mecha home, 0600): when, which act, which
+/// event on which calendar, and whether guests were told. Never a title or
+/// a time of the event's: it answers "what changed this event", not what
+/// the event is.
+const EDITS_FILE: &str = "calendar-edits.jsonl";
+
+/// The longest request the page may send: a title, a description and a
+/// location, with room to spare. A child's stdin is not a place to pour.
+const EDIT_MAX: usize = 64 * 1024;
+
+/// One line of `EDITS_FILE` for a write the provider accepted.
+fn edit_record(at: DateTime<Utc>, request: &Value, answer: &Value) -> Value {
+    json!({
+        "at": stamp(at),
+        "op": request["op"],
+        "account": request["account"],
+        "calendar_id": request["calendar_id"],
+        // A create's id is the provider's, from the answer.
+        "event_id": match request["event_id"].as_str() {
+            Some(id) => json!(id),
+            None => answer["event"]["event_id"].clone(),
+        },
+        "notify": request["notify"].as_bool().unwrap_or(true),
+    })
+}
+
+fn append_edit(path: &std::path::Path, record: &Value) -> std::io::Result<()> {
+    let mut open = std::fs::OpenOptions::new();
+    open.append(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    std::io::Write::write_all(&mut open.open(path)?, format!("{record}\n").as_bytes())
+}
+
+/// The request as `mecha-mail event` is given it: the page's fields, with
+/// the zone its wall-clock times are in set here from `[agent] timezone`.
+/// The page does not get to say what zone the owner is in.
+fn edit_request(mut body: Value, zone: Tz) -> Result<Value, String> {
+    let Some(fields) = body.as_object_mut() else {
+        return Err("the request is one event's fields".into());
+    };
+    fields.insert("timezone".into(), json!(zone.name()));
+    Ok(body)
+}
+
+/// `POST /api/calendar/event`: the owner's own create, change or delete of
+/// one event (`CALENDAR-DESIGN.md` §3.4). Body: `mecha_mail`'s `OwnerEdit`
+/// as JSON, without `timezone`.
+///
+/// **The owner's door, and no tool's**: nothing wraps this route, as
+/// nothing wraps the outbox's approve. The write goes to the provider
+/// through `mecha-mail event`, which refuses guests; an event with guests
+/// is drafted through the outbox.
+///
+/// Every cached month is dropped after a write the provider accepted, since
+/// an event may have moved between months, and the answer says whether the
+/// edit was recorded. A write the provider accepted is never reported as
+/// failed because the record could not be kept.
+pub async fn write_event(State(_state): St, Json(body): Json<Value>) -> Response {
+    let zone = match tokio::task::spawn_blocking(config_tz).await {
+        Ok(zone) => zone,
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("{e}\n")).into_response(),
+    };
+    let request = match edit_request(body, zone) {
+        Ok(r) => r,
+        Err(e) => return (StatusCode::BAD_REQUEST, format!("{e}\n")).into_response(),
+    };
+    let bytes = request.to_string().into_bytes();
+    if bytes.len() > EDIT_MAX {
+        return (StatusCode::PAYLOAD_TOO_LARGE, "the event is too long\n").into_response();
+    }
+    // Not killed if the request goes away: a write half made is worse than
+    // one finished that nobody is waiting for.
+    let done = super::factory::run(
+        "mecha-mail",
+        &["event".as_ref()],
+        Some(bytes),
+        super::factory::Child::Publish,
+    )
+    .await;
+    let text = match done {
+        Ok(text) => text,
+        Err(e) => {
+            // A `mecha-mail` from before this verb refuses it as clap does.
+            let said = format!("{e:#}");
+            let said = if said.contains("unrecognized subcommand") {
+                format!(
+                    "the installed mecha-mail has no `event` command, which changing a calendar \
+                     needs: install mecha-mail from the same build as mecha ({said})"
+                )
+            } else {
+                said
+            };
+            return (StatusCode::BAD_GATEWAY, format!("{said}\n")).into_response();
+        }
+    };
+    // From here the provider has the change, whatever else goes wrong.
+    READ_SET.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    cache().months.clear();
+    let mut answer = serde_json::from_str::<Value>(&text).unwrap_or_else(|_| json!({}));
+    let record = edit_record(Utc::now(), &request, &answer);
+    let kept = tokio::task::spawn_blocking(move || {
+        let path = mecha_core::work::mecha_home()
+            .map_err(|e| format!("{e:#}"))?
+            .join(EDITS_FILE);
+        append_edit(&path, &record).map_err(|e| format!("{EDITS_FILE}: {e}"))
+    })
+    .await
+    .unwrap_or_else(|e| Err(e.to_string()));
+    if let Err(e) = kept {
+        answer["record_error"] = json!(e);
+    }
+    Json(answer).into_response()
+}
+
 #[cfg(test)]
 pub(super) fn forget_all() {
     cache().months.clear();
@@ -736,6 +855,47 @@ mod tests {
             with_choice(full, "a", "3", SHOWN).unwrap().len(),
             CHOICES_MAX - 1
         );
+    }
+
+    #[test]
+    fn an_edit_is_recorded_without_a_title_and_the_zone_is_the_servers() {
+        let asked = json!({"op": "create", "account": "work", "calendar_id": "c",
+            "title": "Lunch", "timezone": "Pacific/Auckland", "notify": true});
+        let request = edit_request(asked, New_York).unwrap();
+        assert_eq!(request["timezone"], "America/New_York");
+        assert!(edit_request(json!(["not", "fields"]), New_York).is_err());
+
+        let at = DateTime::parse_from_rfc3339("2031-05-06T12:00:00Z")
+            .unwrap()
+            .to_utc();
+        let answer = json!({"op": "create", "event": {"event_id": "new1", "title": "Lunch"}});
+        let record = edit_record(at, &request, &answer);
+        assert_eq!(
+            record,
+            json!({"at": "2031-05-06T12:00:00Z", "op": "create", "account": "work",
+                "calendar_id": "c", "event_id": "new1", "notify": true})
+        );
+        assert!(!record.to_string().contains("Lunch"));
+        // A change or a delete is recorded under the id it named.
+        let gone = json!({"op": "delete", "account": "work", "calendar_id": "c", "event_id": "e9"});
+        assert_eq!(
+            edit_record(at, &gone, &json!({"op": "delete"}))["event_id"],
+            "e9"
+        );
+
+        let dir = std::env::temp_dir().join(format!("mecha-cal-edits-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(EDITS_FILE);
+        append_edit(&path, &record).unwrap();
+        append_edit(&path, &record).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap().lines().count(), 2);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
