@@ -255,6 +255,8 @@ learning.rs  the reflection/rule store behind reflect, learn, validate
 situation.rs where a record was made, from closed sets only: a reflection's
              situation, a rule's scope, and the run a scope is matched against
 counterfactual.rs  did the rules change the answer at the recorded moment?
+conclusion.rs how an unattended run ended, as the owner needs to know it: closed words
+             derived from the record, never stored and never a model's report
 distill.rs   session → episode, staged to the knowledge graph over MCP
 gossip.rs    two readers over independent *sources*, asking each other questions:
              the contradiction a template and two filtered retrievals cannot find

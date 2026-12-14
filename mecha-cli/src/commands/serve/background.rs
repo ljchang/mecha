@@ -142,6 +142,11 @@ pub(super) struct RunRow {
     pub detail: Option<String>,
     /// A follow-up's workflow, for the workflow card.
     pub workflow: Option<String>,
+    /// How the run ended, from its record (`mecha_core::conclusion`). It is
+    /// what `state` cannot say: a `done` row whose run was cut off or
+    /// refused. `None` while it runs, and for a follow-up, whose workflow
+    /// events do not carry the counts it is derived from.
+    pub conclusion: Option<mecha_core::conclusion::Conclusion>,
 }
 
 impl RunRow {
@@ -158,6 +163,7 @@ impl RunRow {
             summary: None,
             detail: None,
             workflow: None,
+            conclusion: None,
         }
     }
 }
@@ -361,6 +367,7 @@ pub(super) fn trigger_row(
     row.taint = trigger_taint(r, sessions);
     row.summary = first_line(&r.summary);
     row.detail = detail;
+    row.conclusion = Some(r.conclusion());
     row
 }
 

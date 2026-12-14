@@ -9632,6 +9632,16 @@ remembers. That is what makes `tick --dry-run` an honest preview instead of a
 second implementation of the schedule, and what lets the daemon be a dumb
 once-a-minute loop (`scripts/mecha-triggers.service`).
 
+**A row's `status` accounts for the slot; `conclusion()` says how the run
+ended.** The two are kept apart on purpose. A run its wall clock ended is
+`ok` in the ledger, because the slot was used and the schedule and the carry
+both read that word, and `incomplete` to every reader that shows a person
+how it went (`conclusion.rs`, `AUTOPILOT-DESIGN.md` §4). A timed-out
+briefing used to record `ok` and go out as the answer; `settle` now puts
+the ending ahead of what the run left, in the delivery and in the summary.
+The rule for a new reader: show `conclusion()`, never `status`, as the
+outcome.
+
 Five decisions, each of which is a bug if undone:
 
 - **Due-ness is computed backwards.** `prev_at_or_before(now)` names the most
