@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { autoFrom } from '../src/lib/chat-auto.js';
+import { placeDrafts, supersededBy, unfilled } from '../src/lib/chat-drafts.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const src = fs.readFileSync(path.join(here, '..', 'src', 'lib', 'Chat.svelte'), 'utf8');
@@ -30,15 +31,25 @@ const lifted = `${readOut('  const pageOnly = ', ';\n')}
   ${readOut('  async function load(')}
   ${readOut('  async function refreshTodo() {')}`;
 
+// The draft card's own reads and its send, lifted the same way. Only a page
+// made with `{ drafts: true }` runs them: every other case counts the reads
+// on the wire, and these add to it.
+const liftedDrafts = `${readOut('  const fillingDrafts = ', ';\n')}
+  ${readOut('  function fillDrafts() {')}
+  ${readOut('  async function releaseDraft(entry) {')}`;
+
 // One page: the component's state as plain variables, and the reads it
 // makes held until the test answers them.
-function page() {
+function page({ drafts = false } = {}) {
   const wire = [];
   const fetch = (url, opts) =>
     new Promise((resolve, reject) => wire.push({ url, opts, resolve, reject }));
   const p = new Function(
     'fetch',
     'autoFrom',
+    'placeDrafts',
+    'supersededBy',
+    'unfilled',
     `let entries = [], running = false, partialRun = false, liveFrom = 0, doneSeq = 0;
      let task, incognito, todo, taint, model, mode, auto, usage, error = null;
      let gone = false, key = 'k', viewSignal = null, loadGen = 0, todoGen = 0;
@@ -47,9 +58,11 @@ function page() {
      const memorySessions = new Map();
      function closeIncognito(why) { gone = why; entries = []; }
      function scrollDown() {}
+     ${drafts ? liftedDrafts : 'function fillDrafts() {}\n async function releaseDraft() {}'}
      ${lifted}
      return {
        load, catchUp, refreshTodo,
+       release(id) { return releaseDraft(entries.find((e) => e.kind === 'draft' && e.id === id)); },
        get entries() { return entries; },
        get todo() { return todo; },
        push(e) { entries.push(e); },
@@ -57,7 +70,7 @@ function page() {
        get gone() { return gone; },
        done() { doneSeq += 1; },
      };`
-  )(fetch, autoFrom);
+  )(fetch, autoFrom, placeDrafts, supersededBy, unfilled);
   p.wire = wire;
   return p;
 }
@@ -141,6 +154,140 @@ function is(actual, expected, what) {
   p.wire.shift().resolve(reply(200, transcript(['earlier', 'make it blue', 'image: images/a.png'])));
   await third;
   is(texts(p).filter((t) => t === 'draft').length, 1, 'carried cards stay page-only for the next re-read, once');
+}
+
+// ---- a draft the store accounts for is drawn from the store, once ----
+{
+  const p = page();
+  const first = p.load('k');
+  p.wire.shift().resolve(reply(200, transcript(['earlier'], true)));
+  await first;
+  // The live offer's card, then the re-read at done, whose list has it.
+  p.push({ kind: 'draft', id: 'd1', draft: { headline: 'Re: Plans' }, showSource: true });
+  p.push({ kind: 'draft', id: 'd-elsewhere' });
+  const again = p.catchUp('k');
+  p.wire.shift().resolve(
+    reply(200, {
+      entries: [
+        { kind: 'user', text: 'earlier' },
+        { kind: 'tool', id: 'call-1', name: 'mail__mail_reply' },
+        { kind: 'assistant', text: 'staged' },
+      ],
+      drafts: [{ id: 'd1', call_id: 'call-1', status: 'pending', label: 'Reply', headline: 'Re: Plans' }],
+      running: false,
+      held_by_run: false,
+    })
+  );
+  await again;
+  is(
+    p.entries.map((e) => `${e.kind}:${e.id ?? e.text}`),
+    ['user:earlier', 'tool:call-1', 'draft:d1', 'assistant:staged', 'draft:d-elsewhere'],
+    'the card sits under the call that staged it, and is not also carried'
+  );
+  const card = p.entries.find((e) => e.id === 'd1');
+  is([card.draft.headline, card.showSource], ['Re: Plans', true], 'and it keeps what the page had fetched and opened');
+
+  // Released from anywhere: the next read says so in the same place.
+  const later = p.catchUp('k');
+  p.wire.shift().resolve(
+    reply(200, {
+      entries: [
+        { kind: 'user', text: 'earlier' },
+        { kind: 'tool', id: 'call-1', name: 'mail__mail_reply' },
+        { kind: 'assistant', text: 'staged' },
+      ],
+      drafts: [
+        { id: 'd1', call_id: 'call-1', status: 'sent', resolved_at: '2026-01-02T00:01:00Z', label: 'Reply', headline: 'Re: Plans' },
+      ],
+    })
+  );
+  await later;
+  is(
+    p.entries.map((e) => `${e.kind}:${e.state ?? e.id ?? e.text}`),
+    ['user:earlier', 'tool:call-1', 'drafted:sent', 'assistant:staged', 'draft:d-elsewhere'],
+    'a released draft reads as sent where its card was'
+  );
+}
+
+// ---- the card's own reads and its send, across a re-read that replaces the card ----
+{
+  const tick = () => new Promise((r) => setTimeout(r));
+  // The next request on the wire to `what`, taken off it.
+  const take = (p, what) => {
+    const at = p.wire.findIndex((w) => w.url.includes(what));
+    if (at < 0) throw new Error(`nothing on the wire for ${what}: ${p.wire.map((w) => w.url).join(', ')}`);
+    return p.wire.splice(at, 1)[0];
+  };
+  const waiting = (p, what) => p.wire.filter((w) => w.url.includes(what)).length;
+  const withDraft = {
+    entries: [
+      { kind: 'user', text: 'earlier' },
+      { kind: 'tool', id: 'call-1', name: 'mail__mail_reply' },
+    ],
+    drafts: [{ id: 'd1', call_id: 'call-1', status: 'pending', label: 'Reply', headline: 'Re: Plans' }],
+  };
+  const object = { id: 'd1', label: 'Reply', headline: 'Re: Plans', headers: [], other: [] };
+  const card = (p) => p.entries.find((e) => e.id === 'd1');
+  const opened = async () => {
+    const p = page({ drafts: true });
+    const first = p.load('k');
+    take(p, '/api/chat/').resolve(reply(200, withDraft));
+    await first;
+    return p;
+  };
+  const reread = async (p) => {
+    const again = p.catchUp('k');
+    take(p, '/api/chat/').resolve(reply(200, withDraft));
+    await again;
+  };
+
+  // A card placed from the list is read once, and the answer lands on the
+  // card that is on the page when it arrives.
+  {
+    const p = await opened();
+    is(waiting(p, '/api/outbox/d1'), 1, 'a card placed from the list is read from the outbox');
+    const before = card(p);
+    await reread(p);
+    is(card(p) === before, false, 'a re-read replaces the card');
+    is(waiting(p, '/api/outbox/d1'), 1, 'and does not read it a second time while the first is on the wire');
+    take(p, '/api/outbox/d1').resolve(reply(200, object));
+    await tick();
+    is(card(p).draft?.headline, 'Re: Plans', 'the answer lands on the card that is there now');
+  }
+
+  // A send that fails after a re-read replaced the card: the card on the
+  // page says so and can be sent again. It used to sit at "sending…".
+  {
+    const p = await opened();
+    take(p, '/api/outbox/d1').resolve(reply(200, object));
+    await tick();
+    const sending = p.release('d1');
+    is(card(p).busy, true, 'Send now marks the card busy');
+    await reread(p);
+    is(card(p).busy, true, 'which a re-read carries onto the new card');
+    take(p, '/api/outbox/d1/approve').resolve(reply(500));
+    await tick();
+    take(p, '/api/outbox/d1').resolve(reply(200, { ...object, error: 'the mailbox refused it' }));
+    await sending;
+    is([card(p).busy, card(p).error], [false, 'nope'], 'a failed send frees the card on the page and says why');
+    is(card(p).draft.error, 'the mailbox refused it', 'and the card is read again, for what the store now says');
+  }
+
+  // The same race, and the send works: the card on the page becomes the line.
+  {
+    const p = await opened();
+    take(p, '/api/outbox/d1').resolve(reply(200, object));
+    await tick();
+    const sending = p.release('d1');
+    await reread(p);
+    take(p, '/api/outbox/d1/approve').resolve(reply(200));
+    await sending;
+    is(
+      p.entries.map((e) => `${e.kind}:${e.state ?? e.id ?? e.text}`),
+      ['user:earlier', 'tool:call-1', 'drafted:sent'],
+      'a send that lands after a re-read still turns the card into "sent"'
+    );
+  }
 }
 
 // ---- a re-read that fails or finds the chat gone carries nothing ----

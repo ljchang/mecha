@@ -3602,7 +3602,8 @@ pub async fn transcript(
             .clone(),
         (None, None) => grants_wire(standing, &[], incognito),
     };
-    Json(serde_json::json!({
+    let session = ws.session.id().to_string();
+    let mut body = serde_json::json!({
         "grants": grants,
         "session": ws.session.id(),
         "incognito": ws.session.room().is_some(),
@@ -3649,8 +3650,21 @@ pub async fn transcript(
                 + u.cache_creation_input_tokens,
             "context_window": bound.context_window,
         })),
-    }))
-    .into_response()
+    });
+    // This chat's own drafts as the outbox holds them now, each to be shown
+    // under the call that staged it: waiting, sent or refused. `null` when
+    // the store could not be read, which the page must not take for a chat
+    // with none. The one filesystem read in this handler, and it walks the
+    // whole store, so it runs after the sessions lock is released and off
+    // the executor: every other chat request waits on that lock.
+    drop(sessions);
+    let root = chat.outbox_root.clone();
+    let drafts = tokio::task::spawn_blocking(move || super::review::chat_drafts(&root, &session))
+        .await
+        .ok()
+        .flatten();
+    body["drafts"] = serde_json::json!(drafts);
+    Json(body).into_response()
 }
 
 /// GET /api/chat/{key}/todo — the plan, and nothing else.

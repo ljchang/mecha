@@ -98,6 +98,7 @@ const connection = source.slice(connectionStart, source.indexOf('\n  });', conne
 const harness = `
 import { untrack } from 'svelte';
 import { autoFrom } from '${new URL('../src/lib/chat-auto.js', import.meta.url)}';
+import { placeDrafts, supersededBy } from '${new URL('../src/lib/chat-drafts.js', import.meta.url)}';
 export function racePage(fetch, EventSource, connectInitially) {
   let key = $state('memory-test'), mode = 'read_only', auto = false;
   let running = $state(false), gone = $state(null), draft = 'preserved draft';
@@ -114,6 +115,7 @@ export function racePage(fetch, EventSource, connectInitially) {
   const setTimeout = fn => (timers.push(fn), timers.length);
   const clearTimeout = () => {};
   const pageOnly = () => false, scrollDown = () => {}, loadRail = () => {}, refreshLists = () => {};
+  const fillDrafts = () => {};
   const pushEntry = e => entries.push(e), closeIncognito = why => { gone = why; };
   ${read('  function catchUp(sessionKey) {')}
   ${read('  async function load(')}

@@ -8946,6 +8946,21 @@ each from `/api/outbox/{id}` and offers it: Send now, or Later. Ids on the
 wire, bytes from the store, because a reviewer reading one thing while
 approving another is what this whole surface exists to prevent.
 
+**And a chat's read says what became of its drafts.** The event is sent
+once, to a page that is listening, so a reload lost the card and the "sent"
+line that replaced it, and the transcript kept only the model's sentence
+that a draft was waiting: the owner could not tell from a chat whether its
+mail had gone (2026-12-14). `GET /api/chat/{key}` now carries `drafts`
+(`review::chat_drafts`): the drafts this chat's session staged, the model's
+own, each with the `call_id` that staged it and the state the store has
+now. The page places each under the tool row with that id
+(`chat-drafts.js`, `placeDrafts`): a card while it waits, a line saying
+sent or refused and when after. A state the page does not know is a line
+that names it and never a card with a Send button, and a store that could
+not be read is `null`, said in words, never shown as a chat with no drafts.
+The live event still draws the card first; the read that follows replaces
+it by id.
+
 In a call the same offer has to be spoken and answered aloud, which is a
 different problem, because the answer arrives as *text in the model's own
 medium*. Four decisions carry it (`voice/confirm.rs`,

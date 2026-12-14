@@ -31,6 +31,7 @@
   import { carriesFiles, droppedFiles, withAttachments } from './attach.js';
   import { parseGrantCommand, revocable } from './grants.js';
   import { rowSummary, ROUTING_KEYS } from './outbox-view.js';
+  import { placeDrafts, supersededBy, unfilled, unconfirmed, draftedLine, draftClock } from './chat-drafts.js';
   import { features } from './features.svelte.js';
   import { isShown } from './features.js';
   import { autoChip, autoCoversJobs, autoFrom, autoOffered } from './chat-auto.js';
@@ -418,6 +419,7 @@
   // delivered message is in the transcript; carrying it would draw it twice.
   const pageOnly = (e) =>
     e.kind === 'draft' ||
+    e.kind === 'drafted' ||
     e.kind === 'notice' ||
     (e.kind === 'user' && !!e.queued && e.delivery !== 'delivered');
 
@@ -472,13 +474,22 @@
       // one it no longer holds — its turn started and the page missed the
       // event — goes, and its receipt is forgotten so a late event draws it.
       const held = new Set((data.waiting ?? []).map((w) => w.request_id));
+      // A draft the store now accounts for is drawn from the store, under
+      // the call that staged it: the page's own card for it is not carried
+      // as well, or it would be drawn twice.
+      const placed = supersededBy(data.drafts);
       const carried = (carry ? entries.slice(liveFrom).filter(pageOnly) : []).filter((e) => {
         const gone = e.kind === 'user' && e.queued && e.delivery !== 'discarded' && !held.has(e.request_id);
         if (gone) receivedInputs.delete(e.request_id);
-        return !gone;
+        return !gone && !placed(e);
       });
-      entries = data.entries.map((e) =>
-        e.kind === 'tool' ? { ...e, pending: false } : e
+      // This chat's drafts as the outbox holds them now (chat-drafts.js):
+      // waiting, sent or refused, whatever this page saw or missed. The
+      // cards already on the page keep what they fetched.
+      entries = placeDrafts(
+        data.entries.map((e) => (e.kind === 'tool' ? { ...e, pending: false } : e)),
+        data.drafts,
+        entries
       );
       running = data.running;
       if (queueSeq === qSeq) queue = data.queue ?? [];
@@ -486,6 +497,7 @@
       // Before the carried cards, so they stay page-only for the next re-read.
       liveFrom = entries.length;
       entries.push(...carried);
+      fillDrafts();
       // The messages still waiting for a turn of their own, as the server
       // holds them: a page that reloaded while they wait has none of its own.
       for (const w of data.waiting ?? []) {
@@ -778,43 +790,97 @@
   // thing while approving another is the failure the outbox exists to
   // prevent. Ids on the wire, bytes from the store.
   async function offerDraft(id) {
+    // A read that landed first already drew it, from the store.
+    const drawn = () => entries.some((e) => (e.kind === 'draft' || e.kind === 'drafted') && e.id === id);
+    if (drawn()) return;
     try {
       const res = await fetch(`/api/outbox/${id}`);
       if (!res.ok) throw new Error((await res.text()).trim());
-      pushEntry({ kind: 'draft', id, draft: await res.json(), busy: false, showSource: false });
+      const draft = await res.json();
+      // And one that landed while this was on the wire.
+      if (drawn()) return;
+      pushEntry({ kind: 'draft', id, draft, busy: false, showSource: false });
     } catch (e) {
+      if (drawn()) return;
       // "Could not read it back" and "nothing was staged" are opposite
       // findings, so the failure says a draft exists and where it is rather
-      // than quietly rendering nothing.
+      // than quietly rendering nothing. A card with no object, so the next
+      // read replaces it by its id like any other.
       pushEntry({
-        kind: 'notice',
-        text: `a draft was staged but could not be read back (${e?.message ?? e}) — it is waiting in your outbox`,
+        kind: 'draft',
+        id,
+        draft: null,
+        error: `it could not be read back (${e?.message ?? e}) — it is waiting in your outbox`,
       });
     }
   }
 
   async function releaseDraft(entry) {
+    const { id } = entry;
+    const { label, headline } = entry.draft;
+    // The card is looked up by id after every wait, as `fillDrafts` does: a
+    // re-read rebuilds each listed card, so the object this started from
+    // may no longer be the one on the page. Written to a card that had been
+    // replaced, `busy = false` never landed, and the card sat at "sending…".
+    const card = () => entries.find((e) => e.kind === 'draft' && e.id === id);
     entry.busy = true;
     try {
-      const res = await fetch(`/api/outbox/${entry.id}/approve`, { method: 'POST' });
+      const res = await fetch(`/api/outbox/${id}/approve`, { method: 'POST' });
       if (!res.ok) throw new Error((await res.text()).trim());
       // The card is replaced rather than ticked: it was a question, and a
       // question that has been answered is a fact about what happened.
-      entries = entries.map((e) =>
-        e === entry ? { kind: 'notice', text: `sent — ${entry.draft.headline || entry.draft.label}` } : e
-      );
+      const sent = { kind: 'drafted', id, state: 'sent', status: 'sent', when: new Date().toISOString(), label, headline };
+      entries = entries.map((e) => (e.kind === 'draft' && e.id === id ? sent : e));
     } catch (e) {
-      entry.busy = false;
-      entry.error = String(e?.message ?? e);
+      const failed = card();
+      if (failed) {
+        failed.busy = false;
+        failed.error = String(e?.message ?? e);
+      }
+      // A release that failed may have left the store unsure whether it
+      // went. Read the draft again, so the card stops offering Send if so.
+      try {
+        const res = await fetch(`/api/outbox/${id}`);
+        const draft = res.ok ? await res.json() : null;
+        const now = card();
+        if (draft && now) now.draft = draft;
+      } catch {
+        // The error above already says the send did not go through.
+      }
     }
   }
 
+  // Later folds the card to a line. It is still waiting, so it still says
+  // so, and one tap opens it again: a draft left for later used to become a
+  // sentence with no way back to it from here.
   function keepDraft(entry) {
-    entries = entries.map((e) =>
-      e === entry
-        ? { kind: 'notice', text: `left in your outbox — ${entry.draft.headline || entry.draft.label}` }
-        : e
-    );
+    entry.later = true;
+  }
+
+  // The reviewable object for each waiting card that has none yet: the
+  // cards a read placed from the store's list (`placeDrafts`). From
+  // `/api/outbox/{id}`, as the live offer's is, so every card is read from
+  // the same bytes a release sends.
+  const fillingDrafts = new Set();
+  function fillDrafts() {
+    for (const { id } of unfilled(entries, fillingDrafts)) {
+      fillingDrafts.add(id);
+      // The card is looked up again when the answer lands: a re-read may
+      // have replaced the entry this started from.
+      const card = () => entries.find((e) => e.kind === 'draft' && e.id === id);
+      fetch(`/api/outbox/${id}`)
+        .then(async (res) => {
+          if (!res.ok) throw new Error((await res.text()).trim());
+          const draft = await res.json();
+          const entry = card();
+          if (entry) entry.draft = draft;
+        })
+        .catch((e) => {
+          const entry = card();
+          if (entry) entry.error = `it could not be read back (${e?.message ?? e}) — it is waiting in your outbox`;
+        })
+        .finally(() => fillingDrafts.delete(id));
+    }
   }
 
   async function loadRail() {
@@ -2794,6 +2860,26 @@
         {/if}
       {:else if entry.kind === 'notice'}
         <div class="notice">{entry.text}</div>
+      {:else if entry.kind === 'drafted'}
+        <div class="notice">{draftedLine(entry, draftClock)}</div>
+      {:else if entry.kind === 'draft' && !entry.draft}
+        <div class="notice">
+          {entry.error
+            ? `a draft was staged — ${entry.error}`
+            : `a draft is waiting — ${entry.headline || entry.label || 'reading it'}…`}
+        </div>
+      {:else if entry.kind === 'draft' && unconfirmed(entry)}
+        <!-- Sending again before anyone checks is how a mail goes out twice
+             (Outbox.svelte): no Send here, and the outbox is where the owner
+             says what the destination shows. -->
+        <div class="notice">
+          {draftedLine({ state: 'uncertain', headline: entry.draft.headline, label: entry.draft.label })}
+        </div>
+      {:else if entry.kind === 'draft' && entry.later}
+        <div class="notice">
+          waiting in your outbox — {entry.draft.headline || entry.draft.label}
+          <button class="dtoggle" onclick={() => (entry.later = false)}>review it</button>
+        </div>
       {:else if entry.kind === 'draft'}
         {@const d = entry.draft}
         {@const sum = rowSummary(d)}
@@ -2851,7 +2937,11 @@
               {/each}
             {/if}
           {/if}
-          {#if entry.error}<div class="dwarn">{entry.error}</div>{/if}
+          {#if entry.error}
+            <div class="dwarn">{entry.error}</div>
+          {:else if entry.failed || d.error}
+            <div class="dwarn">The last attempt did not send: {entry.failed || d.error}</div>
+          {/if}
           <div class="qrow">
             <button class="qbtn" disabled={entry.busy} onclick={() => keepDraft(entry)}>
               Later

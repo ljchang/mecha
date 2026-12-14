@@ -182,6 +182,113 @@ fn row(item: &OutboxItem) -> Row {
     }
 }
 
+/// One of a chat's own drafts as the outbox holds it now, for the chat page
+/// to show under the call that staged it.
+///
+/// The page used to learn of a draft from one live event at the end of the
+/// run and nowhere else, so a reload lost the card and the "sent" line that
+/// replaced it, and the only thing left in the transcript was the model's
+/// sentence saying the draft was waiting. The owner could not tell from a
+/// chat whether its mail had gone (2026-12-14). The store is what knows, so
+/// the store is what the page is told: ids and states here, and the
+/// reviewable object still from `/api/outbox/{id}`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ChatDraft {
+    id: String,
+    /// The `tool_use` id of the call that staged it, which the transcript's
+    /// tool row carries too: where the page puts it.
+    call_id: Option<String>,
+    /// `pending` | `sent` | `rejected`, as the store has it.
+    status: String,
+    resolved_at: Option<String>,
+    label: String,
+    headline: String,
+    /// The last release has no known outcome: it may have gone. The page
+    /// must not offer Send on it, as the outbox pane does not.
+    delivery_uncertain: bool,
+    /// What the store recorded of a release that failed, which leaves the
+    /// draft waiting.
+    error: Option<String>,
+}
+
+/// The drafts `session` staged, oldest first: the model's own, never one the
+/// harness staged into the same store (`review_policy::staged_since` draws
+/// the same line). `None` when the store cannot be read, which is not the
+/// same finding as a chat with no drafts.
+///
+/// A file the store could not parse is skipped by its read, into a log line
+/// nobody reads, and a short list would then say this chat staged nothing.
+/// So the skipped files are looked at again, loosely: one that names this
+/// session, or cannot be read at all, makes the answer `None` too.
+pub(super) fn chat_drafts(outbox_root: &std::path::Path, session: &str) -> Option<Vec<ChatDraft>> {
+    // A read must not create the store (`OutboxStore::open` does): no
+    // directory yet is a chat with no drafts.
+    if !outbox_root.exists() {
+        return Some(Vec::new());
+    }
+    if !outbox_root.is_dir() {
+        return None;
+    }
+    let (items, skipped) = OutboxStore::open(outbox_root).ok()?.items_counting().ok()?;
+    if skipped > 0 && a_skipped_file_may_be(outbox_root, &items, session) {
+        return None;
+    }
+    Some(drafts_of(items, session))
+}
+
+/// Whether a `.json` in the store that is not one of `items` could be a
+/// draft of `session`: it names the session, or it cannot be read as JSON
+/// at all, and unknown is never "not ours".
+fn a_skipped_file_may_be(root: &std::path::Path, items: &[OutboxItem], session: &str) -> bool {
+    let known: std::collections::HashSet<&str> = items.iter().map(|i| i.id.as_str()).collect();
+    let Ok(dir) = std::fs::read_dir(root) else {
+        return true;
+    };
+    dir.flatten().any(|entry| {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            return false;
+        }
+        if path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .is_some_and(|stem| known.contains(stem))
+        {
+            return false;
+        }
+        match std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        {
+            Some(value) => value.get("session_id").and_then(|s| s.as_str()) == Some(session),
+            None => true,
+        }
+    })
+}
+
+fn drafts_of(mut items: Vec<OutboxItem>, session: &str) -> Vec<ChatDraft> {
+    items.retain(|i| {
+        i.session_id.as_deref() == Some(session) && i.author() == mecha_core::outbox::Author::Model
+    });
+    items.sort_by(|a, b| a.created_at.cmp(&b.created_at).then(a.id.cmp(&b.id)));
+    items
+        .iter()
+        .map(|item| {
+            let row = row(item);
+            ChatDraft {
+                id: row.id,
+                call_id: item.call_id.clone(),
+                status: row.status,
+                resolved_at: item.resolved_at.clone(),
+                label: row.label,
+                headline: row.headline,
+                delivery_uncertain: item.delivery_uncertain(),
+                error: item.error.clone(),
+            }
+        })
+        .collect()
+}
+
 /// Pending first, newest within each group — the modal's ordering.
 fn rows(mut items: Vec<OutboxItem>) -> (Vec<Row>, usize) {
     items.sort_by(|a, b| {
@@ -1651,6 +1758,123 @@ mod tests {
             resolved_by: None,
             error: None,
         }
+    }
+
+    /// What a chat is told about its drafts: its own session's, the model's
+    /// and never one the harness staged into the same store, oldest first,
+    /// each with the call that staged it and the state the store has now.
+    /// A sent draft is still listed, which is the point: the chat can say
+    /// it went.
+    #[test]
+    fn a_chat_is_told_its_own_drafts_and_what_became_of_each() {
+        let of = |id: &str, status: &str, created: &str, session: &str, call: &str| {
+            let mut i = item(id, status, created);
+            i.session_id = Some(session.into());
+            i.call_id = Some(call.into());
+            i
+        };
+        let mut sent = of("d-2", "sent", "2026-01-02T00:00:00Z", "s-1", "call-b");
+        sent.resolved_at = Some("2026-01-02T00:01:00Z".into());
+        let mut harness = of("d-4", "pending", "2026-01-04T00:00:00Z", "s-1", "call-d");
+        harness.author = "harness".into();
+        // Released once with no known outcome: still `pending` in the store,
+        // and possibly in somebody's inbox.
+        let mut unsure = of("d-3", "pending", "2026-01-03T00:00:00Z", "s-1", "call-c");
+        unsure.error = Some("the send timed out".into());
+        unsure.delivery_attempts = vec![mecha_core::outbox::DeliveryAttempt {
+            prediction_id: None,
+            id: "a-1".into(),
+            started_at: "2026-01-03T00:05:00Z".into(),
+            outcome: mecha_core::outbox::DeliveryOutcome::Unknown,
+            resolved_at: None,
+            evidence: None,
+        }];
+        let drafts = drafts_of(
+            vec![
+                unsure,
+                sent,
+                of("d-1", "rejected", "2026-01-01T00:00:00Z", "s-1", "call-a"),
+                of("d-9", "pending", "2026-01-01T12:00:00Z", "s-2", "call-z"),
+                harness,
+                item("d-0", "pending", "2026-01-01T00:00:00Z"),
+            ],
+            "s-1",
+        );
+        let seen: Vec<(&str, Option<&str>, &str)> = drafts
+            .iter()
+            .map(|d| (d.id.as_str(), d.call_id.as_deref(), d.status.as_str()))
+            .collect();
+        assert_eq!(
+            seen,
+            vec![
+                ("d-1", Some("call-a"), "rejected"),
+                ("d-2", Some("call-b"), "sent"),
+                ("d-3", Some("call-c"), "pending"),
+            ]
+        );
+        assert_eq!(
+            drafts[1].resolved_at.as_deref(),
+            Some("2026-01-02T00:01:00Z")
+        );
+        assert_eq!(drafts[1].label, "Reply");
+        let unsure: Vec<(bool, Option<&str>)> = drafts
+            .iter()
+            .map(|d| (d.delivery_uncertain, d.error.as_deref()))
+            .collect();
+        assert_eq!(
+            unsure,
+            vec![
+                (false, None),
+                (false, None),
+                (true, Some("the send timed out"))
+            ],
+            "a release nobody could confirm is told apart from a draft that waits"
+        );
+
+        // A store that cannot be read is not a chat with no drafts.
+        let file = std::env::temp_dir().join(format!("mecha-not-a-store-{}", uuid::Uuid::new_v4()));
+        std::fs::write(&file, "x").unwrap();
+        assert_eq!(chat_drafts(&file, "s-1"), None);
+        let _ = std::fs::remove_file(&file);
+    }
+
+    /// The store's read skips a file it cannot parse and returns a short
+    /// list. For this reader that would be "this chat staged nothing", said
+    /// about a draft that is waiting.
+    #[test]
+    fn a_draft_the_store_cannot_parse_is_not_a_chat_with_no_drafts() {
+        let dir = std::env::temp_dir().join(format!("mecha-chat-drafts-{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let root = dir.join("outbox");
+
+        // No store yet: no drafts, and the read does not create one.
+        assert_eq!(chat_drafts(&root, "s-1"), Some(Vec::new()));
+        assert!(!root.exists(), "a read created the store");
+
+        std::fs::create_dir(&root).unwrap();
+        let mut mine = item("d-1", "pending", "2026-01-01T00:00:00Z");
+        mine.session_id = Some("s-1".into());
+        std::fs::write(root.join("d-1.json"), serde_json::to_vec(&mine).unwrap()).unwrap();
+        assert_eq!(chat_drafts(&root, "s-1").map(|d| d.len()), Some(1));
+
+        // Another chat's draft from a build this one cannot read: not this
+        // chat's finding, and it must not make every chat say so.
+        std::fs::write(
+            root.join("d-2.json"),
+            r#"{"id":"d-2","session_id":"s-2","status":{"new":"shape"}}"#,
+        )
+        .unwrap();
+        assert_eq!(chat_drafts(&root, "s-1").map(|d| d.len()), Some(1));
+        assert_eq!(chat_drafts(&root, "s-3"), Some(Vec::new()));
+
+        // This chat's own: the list would be one short, so it is not given.
+        assert_eq!(chat_drafts(&root, "s-2"), None);
+
+        // A file that is not JSON at all could be anyone's.
+        std::fs::write(root.join("d-3.json"), "{ torn").unwrap();
+        assert_eq!(chat_drafts(&root, "s-1"), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The bug this endpoint was carrying: `mecha-graph accept <id>` reports
