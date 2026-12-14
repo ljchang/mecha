@@ -816,33 +816,34 @@
   }
 
   async function releaseDraft(entry) {
+    const { id } = entry;
+    const { label, headline } = entry.draft;
+    // The card is looked up by id after every wait, as `fillDrafts` does: a
+    // re-read rebuilds each listed card, so the object this started from
+    // may no longer be the one on the page. Written to a card that had been
+    // replaced, `busy = false` never landed, and the card sat at "sending…".
+    const card = () => entries.find((e) => e.kind === 'draft' && e.id === id);
     entry.busy = true;
     try {
-      const res = await fetch(`/api/outbox/${entry.id}/approve`, { method: 'POST' });
+      const res = await fetch(`/api/outbox/${id}/approve`, { method: 'POST' });
       if (!res.ok) throw new Error((await res.text()).trim());
       // The card is replaced rather than ticked: it was a question, and a
       // question that has been answered is a fact about what happened.
-      entries = entries.map((e) =>
-        e === entry
-          ? {
-              kind: 'drafted',
-              id: entry.id,
-              state: 'sent',
-              status: 'sent',
-              when: new Date().toISOString(),
-              label: entry.draft.label,
-              headline: entry.draft.headline,
-            }
-          : e
-      );
+      const sent = { kind: 'drafted', id, state: 'sent', status: 'sent', when: new Date().toISOString(), label, headline };
+      entries = entries.map((e) => (e.kind === 'draft' && e.id === id ? sent : e));
     } catch (e) {
-      entry.busy = false;
-      entry.error = String(e?.message ?? e);
+      const failed = card();
+      if (failed) {
+        failed.busy = false;
+        failed.error = String(e?.message ?? e);
+      }
       // A release that failed may have left the store unsure whether it
       // went. Read the draft again, so the card stops offering Send if so.
       try {
-        const res = await fetch(`/api/outbox/${entry.id}`);
-        if (res.ok) entry.draft = await res.json();
+        const res = await fetch(`/api/outbox/${id}`);
+        const draft = res.ok ? await res.json() : null;
+        const now = card();
+        if (draft && now) now.draft = draft;
       } catch {
         // The error above already says the send did not go through.
       }

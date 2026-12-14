@@ -215,9 +215,55 @@ pub struct ChatDraft {
 /// harness staged into the same store (`review_policy::staged_since` draws
 /// the same line). `None` when the store cannot be read, which is not the
 /// same finding as a chat with no drafts.
+///
+/// A file the store could not parse is skipped by its read, into a log line
+/// nobody reads, and a short list would then say this chat staged nothing.
+/// So the skipped files are looked at again, loosely: one that names this
+/// session, or cannot be read at all, makes the answer `None` too.
 pub(super) fn chat_drafts(outbox_root: &std::path::Path, session: &str) -> Option<Vec<ChatDraft>> {
-    let items = OutboxStore::open(outbox_root).ok()?.items().ok()?;
+    // A read must not create the store (`OutboxStore::open` does): no
+    // directory yet is a chat with no drafts.
+    if !outbox_root.exists() {
+        return Some(Vec::new());
+    }
+    if !outbox_root.is_dir() {
+        return None;
+    }
+    let (items, skipped) = OutboxStore::open(outbox_root).ok()?.items_counting().ok()?;
+    if skipped > 0 && a_skipped_file_may_be(outbox_root, &items, session) {
+        return None;
+    }
     Some(drafts_of(items, session))
+}
+
+/// Whether a `.json` in the store that is not one of `items` could be a
+/// draft of `session`: it names the session, or it cannot be read as JSON
+/// at all, and unknown is never "not ours".
+fn a_skipped_file_may_be(root: &std::path::Path, items: &[OutboxItem], session: &str) -> bool {
+    let known: std::collections::HashSet<&str> = items.iter().map(|i| i.id.as_str()).collect();
+    let Ok(dir) = std::fs::read_dir(root) else {
+        return true;
+    };
+    dir.flatten().any(|entry| {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            return false;
+        }
+        if path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .is_some_and(|stem| known.contains(stem))
+        {
+            return false;
+        }
+        match std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        {
+            Some(value) => value.get("session_id").and_then(|s| s.as_str()) == Some(session),
+            None => true,
+        }
+    })
 }
 
 fn drafts_of(mut items: Vec<OutboxItem>, session: &str) -> Vec<ChatDraft> {
@@ -1790,6 +1836,45 @@ mod tests {
         std::fs::write(&file, "x").unwrap();
         assert_eq!(chat_drafts(&file, "s-1"), None);
         let _ = std::fs::remove_file(&file);
+    }
+
+    /// The store's read skips a file it cannot parse and returns a short
+    /// list. For this reader that would be "this chat staged nothing", said
+    /// about a draft that is waiting.
+    #[test]
+    fn a_draft_the_store_cannot_parse_is_not_a_chat_with_no_drafts() {
+        let dir = std::env::temp_dir().join(format!("mecha-chat-drafts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let root = dir.join("outbox");
+
+        // No store yet: no drafts, and the read does not create one.
+        assert_eq!(chat_drafts(&root, "s-1"), Some(Vec::new()));
+        assert!(!root.exists(), "a read created the store");
+
+        std::fs::create_dir(&root).unwrap();
+        let mut mine = item("d-1", "pending", "2026-01-01T00:00:00Z");
+        mine.session_id = Some("s-1".into());
+        std::fs::write(root.join("d-1.json"), serde_json::to_vec(&mine).unwrap()).unwrap();
+        assert_eq!(chat_drafts(&root, "s-1").map(|d| d.len()), Some(1));
+
+        // Another chat's draft from a build this one cannot read: not this
+        // chat's finding, and it must not make every chat say so.
+        std::fs::write(
+            root.join("d-2.json"),
+            r#"{"id":"d-2","session_id":"s-2","status":{"new":"shape"}}"#,
+        )
+        .unwrap();
+        assert_eq!(chat_drafts(&root, "s-1").map(|d| d.len()), Some(1));
+        assert_eq!(chat_drafts(&root, "s-3"), Some(Vec::new()));
+
+        // This chat's own: the list would be one short, so it is not given.
+        assert_eq!(chat_drafts(&root, "s-2"), None);
+
+        // A file that is not JSON at all could be anyone's.
+        std::fs::write(root.join("d-3.json"), "{ torn").unwrap();
+        assert_eq!(chat_drafts(&root, "s-1"), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The bug this endpoint was carrying: `mecha-graph accept <id>` reports
