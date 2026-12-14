@@ -138,6 +138,12 @@ changes in that pull request.
 D4 reverses the ruling of 2026-12-01: the page leaves Tasks, which is to
 be reworked, and becomes the Mail tab's Drafts list (§3.2). It is the same
 page with the same filter by kind, and it still lists the whole store.
+That ruling is written in `ARCHITECTURE.md` §The task board ("one tab: To
+do · Review · Outbox"), with the sentence that keeps the Outbox reachable
+when the board's feature is off. Until step 4 that section states the
+older ruling; step 4's pull request rewrites both sentences there, and
+says what the board-off case is once the page is no longer in
+`Work.svelte`.
 
 Most of what waits is mail, which is why Mail is its home. What is not
 mail (a publish, a sheet write, a document edit, a factory push, a poll)
@@ -367,11 +373,15 @@ older one waiting, marked as an earlier version, and the owner picks.
 **No new state.** `status` is a bare string in an append-only store, so a
 fourth word would be read by code the compiler cannot find. The store
 already has what is needed: a draft that is `rejected` by someone other
-than the owner. Four readers already tell it from the owner's verdict.
+than the owner. Three readers already tell it from the owner's verdict.
 `drafting_verdict_signs` does not count it, nothing mines it as the owner's
-words (`OutboxItem::rejection_reason` gives the owner's only), the
-anticipation resolves as `Abandoned`, and `forecast::observe` records
-`Unknown`. So an older version is closed as `rejected`, stamped as the
+words (`OutboxItem::rejection_reason` gives the owner's only), and
+`forecast::observe` records `Unknown`. A fourth is safe for another
+reason: the anticipation (`prediction_resolution`) resolves any `rejected`
+as `Abandoned` without asking who closed it, and an abandoned action is
+not a calibration point either way, so replacements land in that unscored
+count and move no score. So an older version is closed as `rejected`,
+stamped as the
 harness's act (a new `Actor` word, which an older binary reads as
 `unknown`, and `unknown` already signs nothing).
 
@@ -480,7 +490,8 @@ words, and each is cheap to change before its step is built:
 3. **One card, and drafts on the thread in the Mail tab** (§3.2), with the
    outbox's verbs.
 4. **The outbox page moves into Mail** as its Drafts list, with the tab's
-   count, Home's link and the old address (§3.2, §3.4, §3.7).
+   count, Home's link, the old address, and `ARCHITECTURE.md` §The task
+   board's text (§3.2, §3.4, §3.7).
 5. **Send on the compose form sends** (§3.2), through the hold.
 6. **Replacement** (§3.6): the rule in `approve`, the harness's stamp, the
    paired listing, the "an earlier version went" line, and the four
