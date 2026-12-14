@@ -77,10 +77,17 @@ export function placeDrafts(entries, drafts, held = []) {
   if (drafts === null) return [...entries, { kind: 'drafted', id: null, state: 'unread' }];
   if (!drafts?.length) return entries;
   const cards = new Map(held.filter((e) => e.kind === 'draft' && e.id).map((e) => [e.id, e]));
+  // What this page saw settle: a release it made itself. A read whose walk
+  // of the store ran just before that release wrote still calls the draft
+  // pending, and would redraw a Send button on mail that has gone. The
+  // page's line stands until a read agrees with it.
+  const settled = new Map(
+    held.filter((e) => e.kind === 'drafted' && e.id && SETTLED.has(e.state)).map((e) => [e.id, e])
+  );
   const under = new Map();
   const loose = [];
   for (const d of drafts) {
-    const entry = draftEntry(d, cards.get(d.id));
+    const entry = d.status === 'pending' && settled.has(d.id) ? settled.get(d.id) : draftEntry(d, cards.get(d.id));
     const at = d.call_id ? entries.findIndex((e) => e.kind === 'tool' && e.id === d.call_id) : -1;
     if (at < 0) loose.push(entry);
     else under.set(at, [...(under.get(at) ?? []), entry]);

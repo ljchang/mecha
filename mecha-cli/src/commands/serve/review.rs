@@ -1832,7 +1832,7 @@ mod tests {
         );
 
         // A store that cannot be read is not a chat with no drafts.
-        let file = std::env::temp_dir().join(format!("mecha-not-a-store-{}", std::process::id()));
+        let file = std::env::temp_dir().join(format!("mecha-not-a-store-{}", uuid::Uuid::new_v4()));
         std::fs::write(&file, "x").unwrap();
         assert_eq!(chat_drafts(&file, "s-1"), None);
         let _ = std::fs::remove_file(&file);
@@ -1843,7 +1843,7 @@ mod tests {
     /// about a draft that is waiting.
     #[test]
     fn a_draft_the_store_cannot_parse_is_not_a_chat_with_no_drafts() {
-        let dir = std::env::temp_dir().join(format!("mecha-chat-drafts-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("mecha-chat-drafts-{}", uuid::Uuid::new_v4()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let root = dir.join("outbox");

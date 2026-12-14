@@ -105,6 +105,19 @@ const shape = (entries) => entries.map((e) => (e.kind === 'draft' || e.kind === 
   is([failed.kind, failed.failed], ['draft', 'the mailbox refused it'], 'a release that failed outright is still a card, and says why');
 }
 
+// ---- a read that is older than the page's own send ----
+{
+  const mine = { kind: 'drafted', id: 'd2', state: 'sent', status: 'sent', when: '2026-01-02T00:05:00Z', headline: 'Re: Plans' };
+  const stale = placeDrafts(transcript, drafts, [mine]);
+  is(
+    shape(stale).filter((s) => s.includes('d2')),
+    ['drafted:d2:sent'],
+    'a list read just before the send wrote does not put Send back on mail that has gone'
+  );
+  const agreed = placeDrafts(transcript, [drafts[0], { ...drafts[1], status: 'sent', resolved_at: '2026-01-02T00:05:01Z' }], [mine]);
+  is(agreed.find((e) => e.id === 'd2').when, '2026-01-02T00:05:01Z', "and once the store agrees, the line is the store's");
+}
+
 // ---- states and placements that are not the usual ----
 {
   const odd = [
