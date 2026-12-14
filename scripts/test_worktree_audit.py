@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""scripts/worktree-audit.sh against a throwaway repository and a stub `gh`.
+
+`python3 scripts/test_worktree_audit.py`. Standard library only.
+
+**Why this exists.** The script's output is read as "these are safe to
+remove", so the cases that matter are the ones where a wrong bucket loses
+work: uncommitted edits on a branch whose pull request merged, a merge in
+flight, and a `gh` that could not answer — which must not make every branch
+look abandoned or finished.
+"""
+import os
+import stat
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).with_name("worktree-audit.sh")
+
+GIT_ENV = {
+    "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+    "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid",
+    "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull,
+}
+
+
+def git(cwd, *args):
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True,
+                   env={**os.environ, **GIT_ENV})
+
+
+class Audit(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.repo = root / "repo"
+        self.repo.mkdir()
+        git(self.repo, "init", "-q", "-b", "main")
+        (self.repo / "a").write_text("a\n")
+        git(self.repo, "add", "a")
+        git(self.repo, "commit", "-qm", "first")
+        # The script's default base is origin/main; a ref of that name is
+        # all it needs, so no remote is made.
+        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        self.bin = root / "bin"
+        self.bin.mkdir()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def worktree(self, name, branch=None, commit=False):
+        path = Path(self.tmp.name) / name
+        args = ["worktree", "add", "-q", str(path)]
+        args += ["-b", branch] if branch else ["--detach"]
+        git(self.repo, *args, "main")
+        if commit:
+            (path / name).write_text("x\n")
+            git(path, "add", name)
+            git(path, "commit", "-qm", name)
+        return path
+
+    def gh(self, body, code=0):
+        """A `gh` that prints `body` (the rows `--jq` would have made)."""
+        stub = self.bin / "gh"
+        stub.write_text(f"#!/bin/sh\ncat <<'EOF'\n{body}EOF\nexit {code}\n")
+        stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
+
+    def run_audit(self, *args):
+        env = {**os.environ, **GIT_ENV,
+               "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}"}
+        out = subprocess.run(
+            ["bash", str(SCRIPT), "--no-size", *args, str(self.repo)],
+            capture_output=True, text=True, env=env)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        lines = out.stdout.splitlines()
+        self.assertTrue(lines[0].startswith("bucket\tsize\t"))
+        rows = {}
+        for line in lines[1:]:
+            cols = line.split("\t")
+            rows[Path(cols[8]).name] = cols
+        return rows, out.stderr
+
+    def test_buckets_without_github(self):
+        self.worktree("fresh", "fresh")
+        self.worktree("ahead", "ahead", commit=True)
+        dirty = self.worktree("dirty", "dirty", commit=True)
+        (dirty / "a").write_text("changed\n")
+        locked = self.worktree("locked", "locked", commit=True)
+        git(self.repo, "worktree", "lock", str(locked))
+        self.worktree("loose")  # detached, nothing of its own
+
+        rows, _ = self.run_audit("--no-pr")
+        self.assertEqual(rows["fresh"][0], "empty")
+        self.assertEqual(rows["loose"][0], "empty")
+        self.assertEqual(rows["loose"][7], "(detached)")
+        self.assertEqual(rows["ahead"][0], "stale")
+        self.assertEqual(rows["ahead"][2], "1")
+        self.assertEqual(rows["dirty"][0], "keep:uncommitted")
+        self.assertEqual(rows["locked"][0], "keep:locked")
+        # The main checkout is never a candidate.
+        self.assertNotIn("repo", rows)
+        # With GitHub not asked, the column says unknown rather than "none".
+        self.assertEqual(rows["ahead"][6], "?")
+
+    def test_pull_request_state_decides(self):
+        self.worktree("merged", "merged", commit=True)
+        self.worktree("open", "open", commit=True)
+        self.worktree("closed", "closed", commit=True)
+        self.worktree("landed", "landed")  # no commits left, and it had a PR
+        self.gh("merged\tMERGED\t7\nopen\tOPEN\t8\nclosed\tCLOSED\t9\n"
+                "landed\tCLOSED\t10\n")
+
+        rows, _ = self.run_audit()
+        self.assertEqual(rows["merged"][0], "remove")
+        self.assertEqual(rows["merged"][6], "MERGED#7")
+        self.assertEqual(rows["open"][0], "keep:open-pr")
+        self.assertEqual(rows["closed"][0], "stale")
+        self.assertEqual(rows["landed"][0], "remove")
+
+    def test_uncommitted_work_outranks_a_merged_pull_request(self):
+        path = self.worktree("merged", "merged", commit=True)
+        (path / "a").write_text("not yet committed\n")
+        self.gh("merged\tMERGED\t7\n")
+        rows, _ = self.run_audit()
+        self.assertEqual(rows["merged"][0], "keep:uncommitted")
+
+    def test_a_merge_in_flight_is_kept(self):
+        path = self.worktree("merging", "merging", commit=True)
+        gitdir = subprocess.run(
+            ["git", "rev-parse", "--absolute-git-dir"], cwd=path,
+            capture_output=True, text=True, check=True).stdout.strip()
+        Path(gitdir, "MERGE_HEAD").write_text("0" * 40 + "\n")
+        self.gh("merging\tMERGED\t7\n")
+        rows, _ = self.run_audit()
+        self.assertEqual(rows["merging"][0], "keep:mid-merge")
+
+    def test_a_gh_that_fails_is_said_and_nothing_is_called_removable(self):
+        self.worktree("ahead", "ahead", commit=True)
+        self.gh("ahead\tMERGED\t7\n", code=1)
+        rows, err = self.run_audit()
+        self.assertIn("gh pr list failed", err)
+        self.assertEqual(rows["ahead"][0], "stale")
+        self.assertEqual(rows["ahead"][6], "?")
+
+    def test_the_newest_pull_request_for_a_branch_wins(self):
+        self.worktree("reused", "reused", commit=True)
+        # gh lists newest first: the branch name was used again after #3.
+        self.gh("reused\tOPEN\t12\nreused\tMERGED\t3\n")
+        rows, _ = self.run_audit()
+        self.assertEqual(rows["reused"][0], "keep:open-pr")
+
+
+if __name__ == "__main__":
+    unittest.main()
