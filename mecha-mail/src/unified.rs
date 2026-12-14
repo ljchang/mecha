@@ -2602,6 +2602,10 @@ impl MailTools {
                         let place = or_refuse!(series::google_place(&occurrence));
                         let master = p.event_raw(cal, &place.master_id).await?;
                         or_refuse!(series::keeps_day(&changes, place.original.day(tz)));
+                        or_refuse!(series::keeps_kind(
+                            &changes,
+                            occurrence["start"]["date"].is_string()
+                        ));
                         if series::google_is_first(&master, &place.original) {
                             if !update {
                                 p.delete_event_notifying(cal, &place.master_id, edit.notify)
@@ -2667,7 +2671,21 @@ impl MailTools {
                         let master = p.event_raw(&place.master_id).await?;
                         let on = series::graph_day(&master, &place.original, tz);
                         or_refuse!(series::keeps_day(&changes, on));
-                        let cut_on = or_refuse!(series::graph_range_day(&master, &place.original));
+                        or_refuse!(series::keeps_kind(
+                            &changes,
+                            master["isAllDay"].as_bool().unwrap_or(false)
+                        ));
+                        // A zone only Outlook knows: Graph is asked what
+                        // the series' start is there.
+                        let there = match series::graph_foreign_zone(&master) {
+                            Some(name) => Some(p.event_raw_in(&place.master_id, &name).await?),
+                            None => None,
+                        };
+                        let cut_on = or_refuse!(series::graph_range_day(
+                            &master,
+                            there.as_ref(),
+                            &place.original
+                        ));
                         let Some(cut) = or_refuse!(series::graph_cut(&master, cut_on)) else {
                             if !update {
                                 p.delete_event(&place.master_id).await?;

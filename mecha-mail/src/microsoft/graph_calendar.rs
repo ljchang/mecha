@@ -109,6 +109,28 @@ impl OutlookCalendarProvider {
             .await
     }
 
+    /// `event_raw`, with its times in `zone` as Graph names zones
+    /// (`Prefer: outlook.timezone`). Graph answers in UTC for a name it
+    /// does not know, so the caller checks the zone on what comes back.
+    pub async fn event_raw_in(&self, event_id: &str, zone: &str) -> Result<Value, MailError> {
+        let url = format!("{GRAPH}/me/events/{}", urlencode(event_id));
+        let request = self
+            .client
+            .get(url)
+            .bearer_auth(&self.access_token)
+            .header("Prefer", format!("outlook.timezone=\"{zone}\""));
+        let resp = send_with_retry(request).await?;
+        if !resp.status().is_success() {
+            let status = resp.status().as_u16();
+            let body = resp.text().await.unwrap_or_default();
+            return Err(MailError::ApiError {
+                status,
+                message: super::auth::humanize_aadsts(&body),
+            });
+        }
+        resp.json::<Value>().await.map_err(MailError::from)
+    }
+
     /// A patch of exactly `body`.
     pub async fn patch_raw(&self, event_id: &str, body: &Value) -> Result<Value, MailError> {
         let url = format!("{GRAPH}/me/events/{}", urlencode(event_id));

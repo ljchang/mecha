@@ -5951,7 +5951,9 @@ and the day, week and month views) are what is built.
   answered as the change it is, with a `warning`, so it is recorded
   (`ended_only`) and the page reads again. A Graph series counts its days
   in its own `recurrenceTimeZone`, so the cut is made on the occurrence's
-  day there (`series::graph_range_day`), not the owner's. The first
+  day there (`series::graph_range_day`), not the owner's; for a zone only
+  Outlook can name, the master is read once more in it and the wall time
+  it keeps places the occurrence, in either season. The first
   occurrence is the whole series. The record gains `scope` for these.
 - **The tab rides the `mail` feature** (`VIEW_FEATURE.calendar`), with the
   route under `Owner::Of(Feature::Mail)`.

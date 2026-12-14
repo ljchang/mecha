@@ -96,6 +96,16 @@ pub fn keeps_day(changes: &Changes, on: NaiveDate) -> Result<(), String> {
     }
 }
 
+/// Whether a change leaves the event the kind it was, all-day or timed.
+/// Asked before the first occurrence is told from the rest, so the whole
+/// series is refused the flip as one of its later occurrences is.
+pub fn keeps_kind(changes: &Changes, was_all_day: bool) -> Result<(), String> {
+    match &changes.times {
+        Some((_, _, all_day)) if *all_day != was_all_day => Err(OTHER_KIND.into()),
+        _ => Ok(()),
+    }
+}
+
 /// What to say when the series was cut short and the new one was refused
 /// (`why`): whether the old rule could be put back decides which of two
 /// very different things happened.
@@ -318,17 +328,55 @@ pub fn graph_day(master: &Value, original: &Original, zone: chrono_tz::Tz) -> Na
     }
 }
 
+/// The name of the series' own zone when the occurrence's day there
+/// cannot be worked out here: a timed series whose `recurrenceTimeZone`
+/// (or, with none, the zone it was made in) is a name only Outlook knows.
+/// The caller reads the master again in that zone
+/// (`OutlookCalendarProvider::event_raw_in`) for `graph_range_day`.
+pub fn graph_foreign_zone(master: &Value) -> Option<String> {
+    if master["isAllDay"].as_bool().unwrap_or(false) {
+        return None;
+    }
+    let name = master["recurrence"]["range"]["recurrenceTimeZone"]
+        .as_str()
+        .filter(|z| !z.is_empty())
+        .or_else(|| master["originalStartTimeZone"].as_str())?;
+    if name.parse::<chrono_tz::Tz>().is_ok() {
+        return None;
+    }
+    // It rides in a header: nothing but a plain name is sent.
+    name.chars()
+        .all(|c| c.is_ascii_alphanumeric() || " ._-+()/:".contains(c))
+        .then(|| name.to_string())
+}
+
+fn graph_stamp(time: &Value) -> Option<chrono::NaiveDateTime> {
+    chrono::NaiveDateTime::parse_from_str(
+        time["dateTime"].as_str()?.get(..19)?,
+        "%Y-%m-%dT%H:%M:%S",
+    )
+    .ok()
+}
+
 /// The occurrence's day as the series' own range counts days, which is in
 /// the series' `recurrenceTimeZone` and not the owner's: across a midnight
 /// between the two, the owner's day would cut the series a day off.
 ///
-/// That zone is often a name only Outlook knows, so where it is not an
-/// IANA one the day is found without it: the series' first day in its own
-/// zone (`range.startDate`) against the UTC day of its first start says
-/// which way that zone's days lie from UTC's at this time of day, and the
-/// occurrence's UTC day is moved the same way. `Err` when neither can be
-/// read, rather than a guess at where to cut.
-pub fn graph_range_day(master: &Value, original: &Original) -> Result<NaiveDate, String> {
+/// An IANA zone is read directly. Any other is a name only Outlook knows,
+/// and then `local` is the master as Graph gives it in that zone
+/// (`graph_foreign_zone`): its start there is the wall-clock time every
+/// occurrence keeps, and against the master's UTC start it gives the
+/// zone's offset at the first occurrence. This occurrence is at that wall
+/// time on the day that puts it within two hours of the same offset,
+/// which is as far as a zone's clocks move between seasons. `Err` when
+/// that cannot be read, rather than a guess at where to cut.
+pub fn graph_range_day(
+    master: &Value,
+    local: Option<&Value>,
+    original: &Original,
+) -> Result<NaiveDate, String> {
+    const UNREAD: &str = "the series does not say which day this occurrence is in its own time \
+                          zone, so it is changed in the provider's own calendar";
     let at = match original {
         Original::Timed(at) => *at,
         Original::Day(day) => return Ok(*day),
@@ -336,28 +384,33 @@ pub fn graph_range_day(master: &Value, original: &Original) -> Result<NaiveDate,
     if master["isAllDay"].as_bool().unwrap_or(false) {
         return Ok(at.date_naive());
     }
-    let range = &master["recurrence"]["range"];
-    if let Some(zone) = range["recurrenceTimeZone"]
+    let named = master["recurrence"]["range"]["recurrenceTimeZone"]
         .as_str()
-        .and_then(|z| z.parse::<chrono_tz::Tz>().ok())
-    {
+        .filter(|z| !z.is_empty())
+        .or_else(|| master["originalStartTimeZone"].as_str());
+    if let Some(zone) = named.and_then(|z| z.parse::<chrono_tz::Tz>().ok()) {
         return Ok(at.with_timezone(&zone).date_naive());
     }
-    let first = day(&range["startDate"]);
-    let first_utc = (master["start"]["timeZone"] == "UTC")
-        .then(|| master["start"]["dateTime"].as_str())
-        .flatten()
-        .and_then(|s| NaiveDate::parse_from_str(s.get(..10)?, "%Y-%m-%d").ok());
-    match (first, first_utc) {
-        (Some(first), Some(first_utc)) if (first - first_utc).num_days().abs() <= 1 => {
-            Ok(at.date_naive() + (first - first_utc))
-        }
-        _ => Err(
-            "the series does not say which day this occurrence is in its own time zone, \
-                  so it is changed in the provider's own calendar"
-                .into(),
-        ),
+    let local = local.ok_or(UNREAD)?;
+    // Graph answers in UTC when it does not know the zone it was asked for.
+    if named.is_none() || local["start"]["timeZone"].as_str() != named {
+        return Err(UNREAD.into());
     }
+    let first_utc = (master["start"]["timeZone"] == "UTC")
+        .then(|| graph_stamp(&master["start"]))
+        .flatten()
+        .ok_or(UNREAD)?;
+    let first_there = graph_stamp(&local["start"]).ok_or(UNREAD)?;
+    let about = at.naive_utc() + (first_there - first_utc);
+    (-1..=1)
+        .map(|n| about.date() + chrono::Duration::days(n))
+        .find(|day| {
+            (day.and_time(first_there.time()) - about)
+                .num_minutes()
+                .abs()
+                <= 120
+        })
+        .ok_or_else(|| UNREAD.into())
 }
 
 /// One bound of an occurrence as the new series takes it. Graph answers a
@@ -699,54 +752,75 @@ mod tests {
             graph_day(&json!({"isAllDay": false}), &midnight, zone),
             NaiveDate::from_ymd_opt(2031, 5, 19).unwrap()
         );
-        // The series counts its own days. Its zone is a name only Outlook
-        // knows, so the day comes from how its first day lies from UTC's.
-        assert_eq!(graph_range_day(&graph_master(), &place.original), Ok(on));
-        let far = |zone: Value, first_utc: &str, first: &str| {
-            json!({
-                "isAllDay": false,
-                "start": {"dateTime": first_utc, "timeZone": "UTC"},
-                "recurrence": {"range": {"type": "noEnd", "startDate": first, "recurrenceTimeZone": zone}},
-            })
-        };
+        // The series counts its own days. An IANA zone is read directly.
         let late = Original::Timed("2031-05-19T23:00:00Z".parse().unwrap());
-        let d = |day| NaiveDate::from_ymd_opt(2031, 5, day).unwrap();
-        // 23:00 UTC is the next morning in Tokyo, by either reading.
-        assert_eq!(
-            graph_range_day(
-                &far(
-                    json!("Asia/Tokyo"),
-                    "2031-05-05T23:00:00.0000000",
-                    "2031-05-06"
-                ),
-                &late
-            ),
-            Ok(d(20))
-        );
-        assert_eq!(
-            graph_range_day(
-                &far(
-                    json!("Tokyo Standard Time"),
-                    "2031-05-05T23:00:00.0000000",
-                    "2031-05-06"
-                ),
-                &late
-            ),
-            Ok(d(20))
-        );
+        let d = |m, day| NaiveDate::from_ymd_opt(2031, m, day).unwrap();
+        let tokyo = json!({"isAllDay": false, "recurrence": {"range": {"recurrenceTimeZone": "Asia/Tokyo"}}});
+        assert_eq!(graph_foreign_zone(&tokyo), None);
+        assert_eq!(graph_range_day(&tokyo, None, &late), Ok(d(5, 20)));
         // The owner, an ocean away, would have called it the 19th.
+        assert_eq!(graph_day(&tokyo, &late, zone), d(5, 19));
+        // A name only Outlook knows: the master is read again in it, and
+        // the wall time it keeps places an occurrence in either season. A
+        // 19:30 series begun in winter (00:30Z the next day)...
+        let evening = json!({
+            "isAllDay": false,
+            "start": {"dateTime": "2031-01-08T00:30:00.0000000", "timeZone": "UTC"},
+            "recurrence": {"range": {"type": "noEnd", "startDate": "2031-01-07", "recurrenceTimeZone": "Eastern Standard Time"}},
+        });
         assert_eq!(
-            graph_day(&far(json!("Asia/Tokyo"), "", ""), &late, zone),
-            d(19)
+            graph_foreign_zone(&evening).as_deref(),
+            Some("Eastern Standard Time")
         );
-        // Neither reading to be had: said, not guessed.
-        assert!(
-            graph_range_day(&far(json!("Tokyo Standard Time"), "", "2031-05-06"), &late).is_err()
-        );
+        let there = json!({"start": {"dateTime": "2031-01-07T19:30:00.0000000", "timeZone": "Eastern Standard Time"}});
+        let timed = |s: &str| Original::Timed(s.parse().unwrap());
+        // ...has its July occurrence at 23:30Z the same day,
         assert_eq!(
-            graph_range_day(&json!({"isAllDay": true}), &midnight),
+            graph_range_day(&evening, Some(&there), &timed("2031-07-08T23:30:00Z")),
+            Ok(d(7, 8))
+        );
+        // and its February one at 00:30Z the day after.
+        assert_eq!(
+            graph_range_day(&evening, Some(&there), &timed("2031-02-05T00:30:00Z")),
+            Ok(d(2, 4))
+        );
+        // Begun in summer, read in winter: the other way round.
+        let summer = json!({
+            "isAllDay": false,
+            "start": {"dateTime": "2031-07-08T23:30:00.0000000", "timeZone": "UTC"},
+            "recurrence": {"range": {"recurrenceTimeZone": "Eastern Standard Time"}},
+        });
+        let there = json!({"start": {"dateTime": "2031-07-08T19:30:00.0000000", "timeZone": "Eastern Standard Time"}});
+        assert_eq!(
+            graph_range_day(&summer, Some(&there), &timed("2031-12-10T00:30:00Z")),
+            Ok(d(12, 9))
+        );
+        // Not read, or answered in another zone than asked: said, not guessed.
+        assert!(graph_range_day(&summer, None, &late).is_err());
+        let utc = json!({"start": {"dateTime": "2031-07-08T23:30:00.0000000", "timeZone": "UTC"}});
+        assert!(graph_range_day(&summer, Some(&utc), &late).is_err());
+        // A name that is more than a name is not sent in a header.
+        let odd = json!({"recurrence": {"range": {"recurrenceTimeZone": "x\"\r\ny"}}});
+        assert_eq!(graph_foreign_zone(&odd), None);
+        assert!(graph_range_day(&odd, None, &late).is_err());
+        assert_eq!(
+            graph_range_day(&json!({"isAllDay": true}), None, &midnight),
             Ok(on)
         );
+        assert_eq!(
+            graph_foreign_zone(
+                &json!({"isAllDay": true, "originalStartTimeZone": "Tokyo Standard Time"})
+            ),
+            None
+        );
+        // All-day or timed is what it was, for the whole series too.
+        let flip = Changes {
+            times: Some(("2031-05-20".into(), "2031-05-21".into(), true)),
+            ..Changes::default()
+        };
+        assert!(keeps_kind(&flip, false).is_err());
+        assert!(keeps_kind(&flip, true).is_ok());
+        assert!(keeps_kind(&Changes::default(), true).is_ok());
         let cut = graph_cut(&graph_master(), on).unwrap().unwrap();
         assert_eq!(cut["pattern"], graph_master()["recurrence"]["pattern"]);
         assert_eq!(
