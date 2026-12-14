@@ -11,7 +11,7 @@
   import {
     weekStart, weekDates, weekday, addMonths, nowIn, layers, eventsOf, placeDays, placeMonth, clock, choicesFrom, mayAdopt,
     dayLabel, whenLine, asOf, ageSeconds, troubles, layerHues, DAY_NAMES, MIN_DRAWN, VIEWS, viewOf, monthOf, pageBy, rangeLabel,
-    draftAt, draftOf, editBody, deleteBody, guestLine, HOLD_MS, REPEATS,
+    draftAt, draftOf, editBody, deleteBody, guestLine, reached, HOLD_MS, REPEATS,
     STALE_AFTER, REFRESH_EVERY, SETTLE_MS, mayRefresh,
   } from './calendar.js';
 
@@ -166,7 +166,7 @@
     if (out.error) return (formError = out.error);
     const { quiet = false, title, one_of_many } = form;
     // Everyone the act reaches: who was invited, or who now is.
-    const guests = Math.max(form.guests ?? 0, out.body?.attendees?.length ?? 0);
+    const guests = reached(formWas?.guests_text, out.body?.attendees);
     const quietNow = form.op === 'create' ? !!writable.find((c) => c.account === form.account && c.id === form.calendar_id)?.quiet : quiet;
     form = null;
     if (out.same) return;

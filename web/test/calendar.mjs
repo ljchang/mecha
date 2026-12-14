@@ -313,7 +313,7 @@ assert.equal(layerHues(null).size, 0);
 
 // The owner's edits: forms in wall clock, and only what changed is sent.
 {
-  const { draftAt, draftOf, editBody, deleteBody, guestLine, guestsOf } = await import('../src/lib/calendar.js');
+  const { draftAt, draftOf, editBody, deleteBody, guestLine, guestsOf, reached } = await import('../src/lib/calendar.js');
   const cal = { account: 'work', id: 'c' };
   const fresh = draftAt('2026-12-15', 9 * 60 + 40, cal);
   assert.deepEqual([fresh.date, fresh.start, fresh.end_date, fresh.end], ['2026-12-15', '09:30', '2026-12-15', '10:30']);
@@ -368,6 +368,17 @@ assert.equal(layerHues(null).size, 0);
   assert.deepEqual(editBody({ ...withGuests, guests_text: 'ito@example.org' }, withGuests).body.attendees, ['ito@example.org']);
   assert.deepEqual(editBody({ ...withGuests, guests_text: '' }, withGuests).body.attendees, []);
   assert.ok(editBody({ ...withGuests, guests_text: '', scope: 'following' }, withGuests).error);
+  // A guest the provider reported and the form would not take is left
+  // alone by a change that does not touch the field.
+  const room = { ...was, guests_text: 'room@localhost' };
+  assert.equal(editBody({ ...room, title: 'Review 2' }, room).body.title, 'Review 2');
+  assert.equal(editBody({ ...room, title: 'Review 2' }, room).body.attendees, undefined);
+  assert.ok(editBody({ ...room, guests_text: 'room@localhost, wen' }, room).error);
+  // Everyone a save reaches: who is dropped as well as who is added.
+  assert.equal(reached('a@x.org, b@x.org, c@x.org', ['d@x.org']), 4);
+  assert.equal(reached('a@x.org, b@x.org', undefined), 2);
+  assert.equal(reached('A@x.org', ['a@x.org']), 1);
+  assert.equal(reached('', []), 0);
   // One of a series, from this one on: said in the request, never for a
   // change that changes nothing, and not for one that moves the day.
   assert.equal(editBody({ ...was, title: 'Review 2', scope: 'following' }, was).body.scope, 'following');

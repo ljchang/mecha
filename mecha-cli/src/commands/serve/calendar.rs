@@ -898,6 +898,12 @@ mod tests {
                 "calendar_id": "c", "event_id": "new1", "notify": true})
         );
         assert!(!record.to_string().contains("Lunch"));
+        // Guests are a count on the line, never who.
+        let mut invited = request.clone();
+        invited["attendees"] = json!(["wen@lab.example.edu", "ito@example.org"]);
+        let line = edit_record(at, &invited, &answer);
+        assert_eq!(line["guests"], 2);
+        assert!(!line.to_string().contains("example"));
         // A change or a delete is recorded under the id it named.
         let gone = json!({"op": "delete", "account": "work", "calendar_id": "c", "event_id": "e9"});
         assert_eq!(

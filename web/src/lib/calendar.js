@@ -628,13 +628,18 @@ export function editBody(form, was = null) {
   for (const key of form.notes_locked ? ['location'] : ['location', 'description']) if ((form[key] ?? '') !== (was?.[key] ?? '')) body[key] = form[key] ?? '';
   const before = was ? stamps(was) : {};
   if (!was || !!was.all_day !== times.all_day || before.start_time !== times.start_time || before.end_time !== times.end_time) Object.assign(body, times);
-  // The whole list, and only when it is not the list the event had.
-  const invited = guestsOf(form.guests_text);
-  if (invited.error) return invited;
-  const had = guestsOf(was?.guests_text).list ?? [];
-  const lower = (list) => list.map((a) => a.toLowerCase()).sort().join('\n');
-  const guestsChanged = lower(invited.list) !== lower(had);
-  if (guestsChanged) body.attendees = invited.list;
+  // The whole list, and only when it is not the list the event had. An
+  // address the event already carried is the provider's, not something
+  // typed here: a change that never touched the field is not refused
+  // for it.
+  let guestsChanged = false;
+  if ((form.guests_text ?? '') !== (was?.guests_text ?? '')) {
+    const invited = guestsOf(form.guests_text);
+    if (invited.error) return invited;
+    const lower = (list) => list.map((a) => a.toLowerCase()).sort().join('\n');
+    guestsChanged = lower(invited.list) !== lower(guestWords(was?.guests_text));
+    if (guestsChanged) body.attendees = invited.list;
+  }
   if (Object.keys(body).length === 4) return { same: true };
   if (guestsChanged && form.scope === 'following') return { error: 'Guests are changed on this one only, or in the calendar itself.' };
   // How far a change to one of a series reaches. From this one on, the
@@ -649,6 +654,20 @@ export function editBody(form, was = null) {
   return { body };
 }
 
+/** A guests field's entries as typed, unjudged. */
+export const guestWords = (text) => String(text ?? '').split(/[\s,;]+/).filter(Boolean);
+
+/**
+ * How many people a save reaches: everyone the event had and everyone
+ * `now` names (an invitation or a cancellation each), or those it had
+ * when the list is not changed (`now` undefined).
+ */
+export function reached(hadText, now) {
+  const all = new Set(guestWords(hadText).map((a) => a.toLowerCase()));
+  for (const a of now ?? []) all.add(a.toLowerCase());
+  return all.size;
+}
+
 /** Most guests one event takes from the form, as the server bounds it. */
 export const GUESTS_MAX = 100;
 
@@ -659,7 +678,7 @@ export const GUESTS_MAX = 100;
  */
 export function guestsOf(text) {
   const list = [];
-  for (const word of String(text ?? '').split(/[\s,;]+/).filter(Boolean)) {
+  for (const word of guestWords(text)) {
     if (!/^[^\s@]+@[^\s@.][^\s@]*\.[^\s@]*[^\s@.]$/.test(word)) return { error: `“${word}” is not an address.` };
     if (!list.some((a) => a.toLowerCase() === word.toLowerCase())) list.push(word);
   }
