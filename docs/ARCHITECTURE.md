@@ -1688,9 +1688,13 @@ model's file name, so every picture reads as a switch
 (`ComfyUi::switching`), and a switch is charged cold; the picture's own
 draw writes its model over the mark, and an idle unload leaves the mark
 (`released`). A mark that cannot be written stops the count
-(`a_count_whose_mark_cannot_be_written_is_not_made`). A server that
-already reads as loaded has had the image model, and is left as its record
-says. Not on a Mac, whose gauge charges every picture cold already
+(`a_count_whose_mark_cannot_be_written_is_not_made`), and a draw that
+fails after writing its model over the mark puts the mark back, since it
+may have ended before the model loaded
+(`a_failed_first_picture_leaves_the_server_marked_as_holding_sam_alone`).
+A server that reads as loaded is left as its record says. The limits, each
+on the safe side or outside one install, are `SEGMENTATION-DESIGN.md`
+§3's. Not on a Mac, whose gauge charges every picture cold already
 (`marks_segmenter_alone`). The count asks the floor for SAM's own need, and
 a run of counts ends by giving SAM's memory back where SAM is all the
 server holds, marked or released before the counts, since the command's

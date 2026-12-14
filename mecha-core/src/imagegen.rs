@@ -1381,13 +1381,17 @@ impl ComfyUi {
     /// Note, before SAM loads outside a picture job, that it is all this
     /// server has loaded ([`SEGMENTER_ALONE`]). Unlike [`Self::drew_with`]
     /// it fails: this note is what keeps the next picture's memory ask
-    /// whole, so a record that cannot be written stops the count.
+    /// whole, so a record that cannot be written stops the count, and so
+    /// does a tool given no record: a note kept in this process alone is
+    /// one no process that draws would read.
     fn segmenter_alone(&self) -> Result<()> {
-        if let Some(path) = self.model_record.get() {
-            let mut held = read_held(path);
-            held.insert(self.wire.base().to_string(), SEGMENTER_ALONE.to_string());
-            write_held(path, &held).context("the held-model record could not be written")?;
-        }
+        let path = self
+            .model_record
+            .get()
+            .context("this tool has no held-model record to mark")?;
+        let mut held = read_held(path);
+        held.insert(self.wire.base().to_string(), SEGMENTER_ALONE.to_string());
+        write_held(path, &held).context("the held-model record could not be written")?;
         LAST_MODEL
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -1756,9 +1760,11 @@ impl ComfyUi {
         (got, left)
     }
 
-    /// How many people `picture` shows ([`people_graph`], [`people_in`]):
-    /// asked of a picture this job has just drawn, so SAM never loads
-    /// without the image model (`docs/SEGMENTATION-DESIGN.md` §3). Its temp
+    /// How many people `picture` shows ([`people_graph`], [`people_in`]).
+    /// Inside a job it is asked of a picture the job has just drawn, so SAM
+    /// never loads without the image model (`docs/SEGMENTATION-DESIGN.md`
+    /// §3); outside one the caller marks the record first
+    /// ([`ImageGenerate::count_people`]). Its temp
     /// copies are deleted as a render's are; what could not be is the
     /// second value, said.
     async fn people(
@@ -1863,14 +1869,6 @@ impl ComfyUi {
         trail: Option<&std::path::Path>,
         held: &mut Held,
     ) -> std::result::Result<Vec<u8>, Failure> {
-        // A trail that cannot be written stops the job before the server has
-        // anything of it: the trail is what cleans up after a process that
-        // dies, and a protection that cannot run must stop the run.
-        let record = |entry: TrailEntry| {
-            note(trail, &entry).map_err(|e| {
-                Failure::Other(e.context("the image job could not be recorded for cleanup"))
-            })
-        };
         self.wire.await_server(cancel, SERVER_WAIT).await?;
         let model = cfg.model_file(req.sampling.model);
         self.preflight(cfg, &req.sampling).await?;
@@ -1880,7 +1878,46 @@ impl ComfyUi {
         // #648, pass 3). Best effort: ComfyUI acts on /free only once its
         // queue is empty, so pictures already queued can still overlap.
         let switching = self.switching(model, &cfg.diffusion_model);
+        // A server holding SAM alone has never had the image model, and the
+        // record's mark is all that says so. The model's name goes over it
+        // now, for the picture starting meanwhile; a draw that then fails
+        // may have ended before the model loaded, so the mark goes back and
+        // the next picture is charged cold again. Fails where a stopped
+        // first picture left the record naming a model never loaded.
+        let alone = self.held().as_deref() == Some(SEGMENTER_ALONE);
         self.drew_with(model);
+        let drawn = self
+            .draw(cfg, req, cancel, timeout, trail, held, switching)
+            .await;
+        if alone && drawn.is_err() {
+            if let Err(e) = self.segmenter_alone() {
+                tracing::warn!("image_generate: {e:#}");
+            }
+        }
+        drawn
+    }
+
+    /// [`ComfyUi::run`] once the record names the model: the other model
+    /// out where this is a switch, the references up, the graph through.
+    #[allow(clippy::too_many_arguments)]
+    async fn draw(
+        &self,
+        cfg: &ImageConfig,
+        req: &Request,
+        cancel: Option<&CancellationToken>,
+        timeout: Duration,
+        trail: Option<&std::path::Path>,
+        held: &mut Held,
+        switching: bool,
+    ) -> std::result::Result<Vec<u8>, Failure> {
+        // A trail that cannot be written stops the job before the server has
+        // anything of it: the trail is what cleans up after a process that
+        // dies, and a protection that cannot run must stop the run.
+        let record = |entry: TrailEntry| {
+            note(trail, &entry).map_err(|e| {
+                Failure::Other(e.context("the image job could not be recorded for cleanup"))
+            })
+        };
         if switching {
             let _ = self.release().await;
             let settle = tokio::time::sleep(UNLOAD_SETTLE);
@@ -4303,9 +4340,12 @@ impl ImageGenerate {
     /// on a server that has loaded nothing since it started, or that
     /// cannot say, the record is first marked [`SEGMENTER_ALONE`], which
     /// charges the next picture the whole cold load, and a mark that
-    /// cannot be written stops the count. A server that has already
-    /// loaded is left as its record says: the image model has been there,
-    /// and the gauge's larger figure covers it whether it still is.
+    /// cannot be written stops the count. A server that reads as loaded
+    /// is left as its record says: outside this mark and a job stopped
+    /// mid-segmentation (`SEGMENTATION-DESIGN.md` §3), what loaded there
+    /// was the image model. Stats that cannot be read while the server
+    /// holds a model the owner drew with are marked too: the safe side,
+    /// at the cost of that model's unload when the counts end.
     ///
     /// Asked of the floor for SAM's own need, as a job that segments is.
     /// The `Err` is a sentence: why there is no count.
@@ -4325,7 +4365,10 @@ impl ImageGenerate {
         }
         // Last before SAM is asked to load, so a count the floor refused
         // leaves no mark behind.
-        if marks_segmenter_alone(std::env::consts::OS, self.backend.loaded().await) {
+        // A Mac is not asked what it has loaded: the answer changes nothing
+        // there, as in `memory_guard`.
+        let os = std::env::consts::OS;
+        if os != "macos" && marks_segmenter_alone(os, self.backend.loaded().await) {
             self.backend
                 .segmenter_alone()
                 .map_err(|e| format!("the count was not made: {e:#}"))?;
@@ -4356,7 +4399,8 @@ impl ImageGenerate {
     /// released before the counts, whose SAM nobody else would free. A
     /// server whose record names a model is left alone: the owner may be
     /// drawing with it, and the process that drew unloads both when it
-    /// idles. The mark stays either way.
+    /// idles, where it still runs; where it has gone, SAM waits beside the
+    /// model for the server's own idle reset. The mark stays either way.
     pub async fn release_segmenter(&self) {
         if matches!(
             self.backend.held().as_deref(),
@@ -17757,6 +17801,12 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.contains("held-model record"), "{err}");
+        // A tool with no record has nowhere another process would read.
+        let err = tool(&url)
+            .count_people(&picture(8, [240, 220, 40]))
+            .await
+            .unwrap_err();
+        assert!(err.contains("no held-model record"), "{err}");
         let seen = seen.lock().unwrap();
         assert!(
             !seen
@@ -17790,6 +17840,60 @@ mod tests {
             assert_eq!(freed(&seen), frees, "{held:?}");
             assert_eq!(t.backend.held().as_deref(), Some(held));
         }
+    }
+
+    /// A draw on a server marked as holding SAM alone writes its model
+    /// over the mark only for as long as it may yet load: one the server
+    /// refused puts the mark back, so the picture after it is charged cold
+    /// too, and one that drew leaves its model's name. Fails where the
+    /// record named a model that had never loaded.
+    #[tokio::test]
+    async fn a_failed_first_picture_leaves_the_server_marked_as_holding_sam_alone() {
+        let scene = json!({"scene": {"setting": "a fox"}});
+        let (url, _) = fake(vec![], "400 Bad Request").await;
+        let (dir, t) = (
+            tempdir(),
+            tool(&url).with_model_record(tempdir().join("held.json")),
+        );
+        t.backend.segmenter_alone().unwrap();
+        assert!(t.call(scene.clone(), &ctx(&dir)).await.unwrap().is_error);
+        assert_eq!(t.backend.held().as_deref(), Some(SEGMENTER_ALONE));
+
+        let (url, _) = fake(vec![done()], "200 OK").await;
+        let (dir, t) = (
+            tempdir(),
+            tool(&url).with_model_record(tempdir().join("held.json")),
+        );
+        t.backend.segmenter_alone().unwrap();
+        assert!(!t.call(scene, &ctx(&dir)).await.unwrap().is_error);
+        let held = t.backend.held().unwrap();
+        assert!(!held.is_empty() && held != SEGMENTER_ALONE, "{held}");
+    }
+
+    /// A count the memory floor refuses is not made and leaves no mark:
+    /// SAM did not load. Fails where the mark was written ahead of the ask.
+    #[tokio::test]
+    async fn a_count_the_floor_refuses_leaves_no_mark() {
+        let (url, seen) = fake_with(one_person_counted()).await;
+        let t = ImageGenerate::new(ImageConfig {
+            url,
+            min_available_mb: 1,
+            unload_after_secs: 0,
+            ..Default::default()
+        })
+        .unwrap()
+        .with_floor(crate::system::floor::SystemConfig {
+            memory_reserve_mb: u64::MAX / (4 * 1024 * 1024),
+            memory_pressure_ceiling: f64::INFINITY,
+        })
+        .with_model_record(tempdir().join("held-model.json"));
+        assert!(t.count_people(&picture(8, [240, 220, 40])).await.is_err());
+        assert_eq!(t.backend.held(), None);
+        assert!(!seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.starts_with("POST /upload/image")));
     }
 
     /// A server that cannot segment gives no count, and says which way.

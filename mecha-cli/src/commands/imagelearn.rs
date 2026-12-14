@@ -63,7 +63,8 @@ pub enum Cmd {
         /// readings came back incomplete.
         #[arg(long)]
         again: bool,
-        /// Judge at most this many pictures in this run.
+        /// Judge at most this many pictures in this run, and count at most
+        /// as many.
         #[arg(long, value_name = "N")]
         limit: Option<usize>,
         /// The table as JSON.
@@ -122,7 +123,12 @@ async fn calibrate(
         if !waiting.is_empty() {
             judge(global, &home, &store, &waiting, limit.unwrap_or(usize::MAX)).await?;
         }
-        count(&home, &store, &rated, again, limit.unwrap_or(usize::MAX)).await?;
+        // The count is a top-up beside the table, never a reason not to
+        // print it: what stopped it is said, and the table reads what
+        // there is.
+        if let Err(e) = count(&home, &store, &rated, again, limit.unwrap_or(usize::MAX)).await {
+            eprintln!("note: SAM's count was not finished: {e:#}");
+        }
     }
     let judged = store.judged()?;
     if judged.unreadable > 0 {
@@ -325,22 +331,46 @@ async fn count(
         .with_model_record(home.join("image").join("held-model.json"))
         .with_segment_record(mecha_core::imagegen::segment_record(home));
     let (mut made, mut no_people, mut crowd, mut failed) = (0usize, 0usize, 0usize, 0usize);
+    // A pin or a scene record that did not read is said, and is neither a
+    // picture with no people on record nor the image server's trouble.
+    let mut unread = 0usize;
+    // A reading that cannot be kept ends the counting, after SAM is given
+    // back below.
+    let mut unkept = None;
     for (rated, reading) in waiting {
         if made >= limit {
             break;
         }
-        let Ok(Some(bytes)) = store.pinned_bytes(&rated.sha) else {
-            continue;
+        let bytes = match store.pinned_bytes(&rated.sha) {
+            Ok(Some(bytes)) => bytes,
+            // No pin: not judged either, and said there.
+            Ok(None) => continue,
+            Err(e) => {
+                unread += 1;
+                eprintln!("  not counted: the picture's pin did not read ({e:#})");
+                continue;
+            }
         };
-        // A record that does not read is no scene to count against.
-        let scene = scene_of(home, rated, &bytes).ok().flatten();
+        let scene = match scene_of(home, rated, &bytes) {
+            Ok(scene) => scene,
+            Err(e) => {
+                unread += 1;
+                eprintln!("  not counted: the scene record did not read ({e:#})");
+                continue;
+            }
+        };
         match counted(&tool, &bytes, scene.as_ref()).await {
             Ok(Ok(n)) => {
                 failed = 0;
                 let mut reading = reading.clone();
                 reading.counted = Some(n);
-                if store.add_judged(&reading)? {
-                    made += 1;
+                match store.add_judged(&reading) {
+                    Ok(true) => made += 1,
+                    Ok(false) => {}
+                    Err(e) => {
+                        unkept = Some(e);
+                        break;
+                    }
                 }
             }
             Ok(Err(Skipped::NoPeopleOnRecord)) => no_people += 1,
@@ -359,9 +389,13 @@ async fn count(
         }
     }
     tool.release_segmenter().await;
+    if let Some(e) = unkept {
+        return Err(e.context("a count could not be kept"));
+    }
     eprintln!(
         "{made} picture(s) counted by SAM; not counted: {no_people} with no people on record, \
-         {crowd} whose scene names more people than its cast"
+         {crowd} whose scene names more people than its cast, {unread} whose pin or record \
+         did not read"
     );
     Ok(())
 }
