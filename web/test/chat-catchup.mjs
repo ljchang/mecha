@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { autoFrom } from '../src/lib/chat-auto.js';
+import { placeDrafts, supersededBy } from '../src/lib/chat-drafts.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const src = fs.readFileSync(path.join(here, '..', 'src', 'lib', 'Chat.svelte'), 'utf8');
@@ -39,6 +40,8 @@ function page() {
   const p = new Function(
     'fetch',
     'autoFrom',
+    'placeDrafts',
+    'supersededBy',
     `let entries = [], running = false, partialRun = false, liveFrom = 0, doneSeq = 0;
      let task, incognito, todo, taint, model, mode, auto, usage, error = null;
      let gone = false, key = 'k', viewSignal = null, loadGen = 0, todoGen = 0;
@@ -47,6 +50,7 @@ function page() {
      const memorySessions = new Map();
      function closeIncognito(why) { gone = why; entries = []; }
      function scrollDown() {}
+     function fillDrafts() {}
      ${lifted}
      return {
        load, catchUp, refreshTodo,
@@ -57,7 +61,7 @@ function page() {
        get gone() { return gone; },
        done() { doneSeq += 1; },
      };`
-  )(fetch, autoFrom);
+  )(fetch, autoFrom, placeDrafts, supersededBy);
   p.wire = wire;
   return p;
 }
@@ -141,6 +145,59 @@ function is(actual, expected, what) {
   p.wire.shift().resolve(reply(200, transcript(['earlier', 'make it blue', 'image: images/a.png'])));
   await third;
   is(texts(p).filter((t) => t === 'draft').length, 1, 'carried cards stay page-only for the next re-read, once');
+}
+
+// ---- a draft the store accounts for is drawn from the store, once ----
+{
+  const p = page();
+  const first = p.load('k');
+  p.wire.shift().resolve(reply(200, transcript(['earlier'], true)));
+  await first;
+  // The live offer's card, then the re-read at done, whose list has it.
+  p.push({ kind: 'draft', id: 'd1', draft: { headline: 'Re: Plans' }, showSource: true });
+  p.push({ kind: 'draft', id: 'd-elsewhere' });
+  const again = p.catchUp('k');
+  p.wire.shift().resolve(
+    reply(200, {
+      entries: [
+        { kind: 'user', text: 'earlier' },
+        { kind: 'tool', id: 'call-1', name: 'mail__mail_reply' },
+        { kind: 'assistant', text: 'staged' },
+      ],
+      drafts: [{ id: 'd1', call_id: 'call-1', status: 'pending', label: 'Reply', headline: 'Re: Plans' }],
+      running: false,
+      held_by_run: false,
+    })
+  );
+  await again;
+  is(
+    p.entries.map((e) => `${e.kind}:${e.id ?? e.text}`),
+    ['user:earlier', 'tool:call-1', 'draft:d1', 'assistant:staged', 'draft:d-elsewhere'],
+    'the card sits under the call that staged it, and is not also carried'
+  );
+  const card = p.entries.find((e) => e.id === 'd1');
+  is([card.draft.headline, card.showSource], ['Re: Plans', true], 'and it keeps what the page had fetched and opened');
+
+  // Released from anywhere: the next read says so in the same place.
+  const later = p.catchUp('k');
+  p.wire.shift().resolve(
+    reply(200, {
+      entries: [
+        { kind: 'user', text: 'earlier' },
+        { kind: 'tool', id: 'call-1', name: 'mail__mail_reply' },
+        { kind: 'assistant', text: 'staged' },
+      ],
+      drafts: [
+        { id: 'd1', call_id: 'call-1', status: 'sent', resolved_at: '2026-01-02T00:01:00Z', label: 'Reply', headline: 'Re: Plans' },
+      ],
+    })
+  );
+  await later;
+  is(
+    p.entries.map((e) => `${e.kind}:${e.state ?? e.id ?? e.text}`),
+    ['user:earlier', 'tool:call-1', 'drafted:sent', 'assistant:staged', 'draft:d-elsewhere'],
+    'a released draft reads as sent where its card was'
+  );
 }
 
 // ---- a re-read that fails or finds the chat gone carries nothing ----

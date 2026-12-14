@@ -182,6 +182,59 @@ fn row(item: &OutboxItem) -> Row {
     }
 }
 
+/// One of a chat's own drafts as the outbox holds it now, for the chat page
+/// to show under the call that staged it.
+///
+/// The page used to learn of a draft from one live event at the end of the
+/// run and nowhere else, so a reload lost the card and the "sent" line that
+/// replaced it, and the only thing left in the transcript was the model's
+/// sentence saying the draft was waiting. The owner could not tell from a
+/// chat whether its mail had gone (2026-12-14). The store is what knows, so
+/// the store is what the page is told: ids and states here, and the
+/// reviewable object still from `/api/outbox/{id}`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ChatDraft {
+    id: String,
+    /// The `tool_use` id of the call that staged it, which the transcript's
+    /// tool row carries too: where the page puts it.
+    call_id: Option<String>,
+    /// `pending` | `sent` | `rejected`, as the store has it.
+    status: String,
+    resolved_at: Option<String>,
+    label: String,
+    headline: String,
+}
+
+/// The drafts `session` staged, oldest first: the model's own, never one the
+/// harness staged into the same store (`review_policy::staged_since` draws
+/// the same line). `None` when the store cannot be read, which is not the
+/// same finding as a chat with no drafts.
+pub(super) fn chat_drafts(outbox_root: &std::path::Path, session: &str) -> Option<Vec<ChatDraft>> {
+    let items = OutboxStore::open(outbox_root).ok()?.items().ok()?;
+    Some(drafts_of(items, session))
+}
+
+fn drafts_of(mut items: Vec<OutboxItem>, session: &str) -> Vec<ChatDraft> {
+    items.retain(|i| {
+        i.session_id.as_deref() == Some(session) && i.author() == mecha_core::outbox::Author::Model
+    });
+    items.sort_by(|a, b| a.created_at.cmp(&b.created_at).then(a.id.cmp(&b.id)));
+    items
+        .iter()
+        .map(|item| {
+            let row = row(item);
+            ChatDraft {
+                id: row.id,
+                call_id: item.call_id.clone(),
+                status: row.status,
+                resolved_at: item.resolved_at.clone(),
+                label: row.label,
+                headline: row.headline,
+            }
+        })
+        .collect()
+}
+
 /// Pending first, newest within each group — the modal's ordering.
 fn rows(mut items: Vec<OutboxItem>) -> (Vec<Row>, usize) {
     items.sort_by(|a, b| {
@@ -1651,6 +1704,59 @@ mod tests {
             resolved_by: None,
             error: None,
         }
+    }
+
+    /// What a chat is told about its drafts: its own session's, the model's
+    /// and never one the harness staged into the same store, oldest first,
+    /// each with the call that staged it and the state the store has now.
+    /// A sent draft is still listed, which is the point: the chat can say
+    /// it went.
+    #[test]
+    fn a_chat_is_told_its_own_drafts_and_what_became_of_each() {
+        let of = |id: &str, status: &str, created: &str, session: &str, call: &str| {
+            let mut i = item(id, status, created);
+            i.session_id = Some(session.into());
+            i.call_id = Some(call.into());
+            i
+        };
+        let mut sent = of("d-2", "sent", "2026-01-02T00:00:00Z", "s-1", "call-b");
+        sent.resolved_at = Some("2026-01-02T00:01:00Z".into());
+        let mut harness = of("d-4", "pending", "2026-01-04T00:00:00Z", "s-1", "call-d");
+        harness.author = "harness".into();
+        let drafts = drafts_of(
+            vec![
+                of("d-3", "pending", "2026-01-03T00:00:00Z", "s-1", "call-c"),
+                sent,
+                of("d-1", "rejected", "2026-01-01T00:00:00Z", "s-1", "call-a"),
+                of("d-9", "pending", "2026-01-01T12:00:00Z", "s-2", "call-z"),
+                harness,
+                item("d-0", "pending", "2026-01-01T00:00:00Z"),
+            ],
+            "s-1",
+        );
+        let seen: Vec<(&str, Option<&str>, &str)> = drafts
+            .iter()
+            .map(|d| (d.id.as_str(), d.call_id.as_deref(), d.status.as_str()))
+            .collect();
+        assert_eq!(
+            seen,
+            vec![
+                ("d-1", Some("call-a"), "rejected"),
+                ("d-2", Some("call-b"), "sent"),
+                ("d-3", Some("call-c"), "pending"),
+            ]
+        );
+        assert_eq!(
+            drafts[1].resolved_at.as_deref(),
+            Some("2026-01-02T00:01:00Z")
+        );
+        assert_eq!(drafts[1].label, "Reply");
+
+        // A store that cannot be read is not a chat with no drafts.
+        let file = std::env::temp_dir().join(format!("mecha-not-a-store-{}", std::process::id()));
+        std::fs::write(&file, "x").unwrap();
+        assert_eq!(chat_drafts(&file, "s-1"), None);
+        let _ = std::fs::remove_file(&file);
     }
 
     /// The bug this endpoint was carrying: `mecha-graph accept <id>` reports

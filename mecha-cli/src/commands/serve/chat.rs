@@ -3641,6 +3641,11 @@ pub async fn transcript(
         // there as a tool call.
         "todo": plan(&bound, &key),
         "entries": entries,
+        // This chat's own drafts as the outbox holds them now, each to be
+        // shown under the call that staged it: waiting, sent or refused.
+        // `null` when the store could not be read, which the page must
+        // not take for a chat with none.
+        "drafts": super::review::chat_drafts(&chat.outbox_root, ws.session.id()),
         "taint": taint.map(|t| serde_json::json!({
             "private": t.private, "untrusted": t.untrusted,
         })),
