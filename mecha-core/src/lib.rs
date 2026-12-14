@@ -222,6 +222,7 @@ pub mod sidecar;
 pub mod situation;
 pub mod skill;
 pub mod speech_unit;
+pub mod statement;
 pub mod step;
 pub mod stt_unit;
 pub mod subagent;

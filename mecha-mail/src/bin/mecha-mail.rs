@@ -184,6 +184,18 @@ enum Command {
         #[arg(long)]
         account: Option<String>,
     },
+    /// One message's tables as JSON: each table's rows, each row's cells
+    /// as text, with who sent it, when, and the SHA-256 of its body. For
+    /// the web app's page that marks a mail as a month's card statement;
+    /// the message is read by code and by no model. `--message` picks
+    /// one of a longer thread, by the id a thread read shows.
+    Tables {
+        thread: String,
+        #[arg(long)]
+        account: Option<String>,
+        #[arg(long)]
+        message: Option<String>,
+    },
     /// One of a thread's files to standard output: a line of JSON (`name`,
     /// `mime_type`, `size`), then the bytes. `--number` for an attachment,
     /// or `--message` and `--picture` (both counted from 0, as `files`
@@ -335,6 +347,18 @@ async fn run(cli: Cli) -> Result<()> {
                 .await
                 .map_err(anyhow::Error::msg)?;
             println!("{listing}");
+            Ok(())
+        }
+        Some(Command::Tables {
+            thread,
+            account,
+            message,
+        }) => {
+            let tables = MailTools::load()?
+                .message_tables(account.as_deref(), &thread, message.as_deref())
+                .await
+                .map_err(anyhow::Error::msg)?;
+            println!("{tables}");
             Ok(())
         }
         Some(Command::File {

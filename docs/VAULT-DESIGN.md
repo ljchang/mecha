@@ -7,8 +7,11 @@ sign-in secret held where no model and no tool can read it. Three parts: a
 that drives a browser through a recipe the owner installed, and one typed
 tool, `invoice_fetch`, that a run calls.
 
-**Not built.** Nothing here exists yet; §9 is the order and §11 is what the
-owner still has to rule on. This is the design `GITHUB-DASHBOARD-DESIGN.md`
+**Step 1 is being built** (2026-12-13): the vault at rest, the fetch by
+API, the relay and mecha's `invoices` feature exist, and
+`ARCHITECTURE.md` §The vault says what each holds. Marking a statement
+is not built, and nothing of step 2 is. §9 is the order; §11 holds
+nothing open. This is the design `GITHUB-DASHBOARD-DESIGN.md`
 G9 and §8 were waiting for, and that file's collector becomes a later client
 (§10).
 

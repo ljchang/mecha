@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A card statement in a mail is read with no model** (`mecha-mail
+  tables <thread>`, `statement::read`). The mail program answers one
+  message's tables as rows of text, with a hash of the body; mecha's own
+  code matches the rows against the vendors you approved and a month,
+  and answers which of them have a charge in it. A charge it could not
+  date still puts its vendor on the list, and says so. Nothing marks a
+  statement from the web app yet: these are the two halves that page
+  will join.
 - **`invoices`: a run can fetch a month's vendor invoices** (`mecha
   features enable invoices`). The feature is one `[[mcp]]` entry running
   the vault's relay, which root's installer now places

@@ -2570,7 +2570,7 @@ for line in sys.stdin:
         reply["result"] = {"tools": [{"name": "invoice_fetch", "description": "a month's invoices",
             "inputSchema": {"type": "object", "properties": {"period": {"type": "string"}},
                             "required": ["period"], "additionalProperties": False},
-            "annotations": {"readOnlyHint": False, "openWorldHint": False}}]}
+            "annotations": {"readOnlyHint": False, "openWorldHint": "open" in sys.argv}}]}
     elif method == "tools/call":
         period = msg["params"]["arguments"]["period"]
         def part(vendor, ident, data):
@@ -2603,6 +2603,20 @@ for line in sys.stdin:
     /// feature writes into a global config (or, `theirs`, through the
     /// same entry read as a project's), and its one tool.
     async fn relay_tool(root: &Path, program: &str, theirs: bool, deaf: bool) -> Arc<dyn Tool> {
+        let args: &[&str] = if deaf { &["deaf"] } else { &[] };
+        relay_tool_with(root, program, theirs, args, "").await
+    }
+
+    /// The same, with arguments for the made-up relay (`deaf`, or `open`
+    /// to have it set `openWorldHint`) and a line a hand edit added to
+    /// the entry's forced capabilities.
+    async fn relay_tool_with(
+        root: &Path,
+        program: &str,
+        theirs: bool,
+        args: &[&str],
+        forced: &str,
+    ) -> Arc<dyn Tool> {
         use std::os::unix::fs::PermissionsExt;
         let bin = root.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
@@ -2618,6 +2632,13 @@ for line in sys.stdin:
                 .unwrap()
                 .wrote_entry
         );
+        if !forced.is_empty() {
+            // The entry's forced capabilities are the file's last table,
+            // so a line added at its end is one more of them.
+            let text = std::fs::read_to_string(&file).unwrap();
+            assert!(text.trim_end().ends_with("destructive = true"), "{text}");
+            std::fs::write(&file, format!("{}\n{forced}\n", text.trim_end())).unwrap();
+        }
         let cfg = if theirs {
             crate::config::Config::load_layers(None, Some(&file))
         } else {
@@ -2625,9 +2646,7 @@ for line in sys.stdin:
         }
         .unwrap();
         let mut entry = cfg.mcp[0].clone();
-        if deaf {
-            entry.args.push("deaf".into());
-        }
+        entry.args.extend(args.iter().map(|a| a.to_string()));
         let mut tries = 0;
         let client = loop {
             match McpClient::connect(&entry, &unconfined(), root).await {
@@ -2715,6 +2734,25 @@ for line in sys.stdin:
         let other = relay_tool(&root, "some-relay", false, false).await;
         assert_eq!(other.capabilities().egress, Egress::None);
         assert_eq!(other.effect(), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The two silent traps `VAULT-DESIGN.md` §7 names, each read off the
+    /// class: a hand edit that forces `external_send` on the entry, or a
+    /// relay that sets `openWorldHint`, makes the tool `Chosen`, which an
+    /// armed conversation refuses. Either fails toward refusal, and
+    /// neither is the class the feature writes.
+    #[tokio::test]
+    async fn forced_to_send_or_open_to_the_world_the_vaults_tool_is_chosen() {
+        let root = attachment_root("vault-chosen");
+        let relay = crate::tool::effect::VAULT_RELAY;
+        let forced = relay_tool_with(&root, relay, false, &[], "external_send = true").await;
+        assert_eq!(forced.capabilities().egress, Egress::Chosen);
+        let open = relay_tool_with(&root, relay, false, &["open"], "").await;
+        assert_eq!(open.capabilities().egress, Egress::Chosen);
+        // As the feature writes it, neither.
+        let written = relay_tool_with(&root, relay, false, &[], "").await;
+        assert_eq!(written.capabilities().egress, Egress::Blind);
         let _ = std::fs::remove_dir_all(&root);
     }
 
