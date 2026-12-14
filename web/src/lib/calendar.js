@@ -257,7 +257,8 @@ export function placeDays(events, dates, zone) {
   return { days, allDay, unplaced };
 }
 
-/** The views, and the one a page opens on. */
+/** The views, in the order the header offers them. The page opens on `week`
+ *  on a wide screen and `day` on a phone, until the owner picks one. */
 export const VIEWS = ['day', 'week', 'month'];
 
 /** The month to ask the server for, to draw `view` around `day`. */
@@ -292,9 +293,10 @@ export function monthGrid(month) {
 /**
  * A month's events by day. Returns
  * `{ weeks: [[{ date, inMonth, items: [...] }]], unplaced: [...] }`, where an
- * item is `{ event, allDay, start }`: an event is on every day it touches,
- * all-day ones first, then by the minute it starts on that day (0 on a day
- * it runs into). The rules for what can be placed are `placeDays`'.
+ * item is `{ event, allDay, start, continued }`: an event is on every day it
+ * touches, all-day ones first, then by the minute it starts on that day. On
+ * a day it runs into, `start` is 0 and `continued` says that is not a time
+ * it starts at. The rules for what can be placed are `placeDays`'.
  */
 export function placeMonth(events, month, zone) {
   const grid = monthGrid(month);
@@ -302,10 +304,10 @@ export function placeMonth(events, month, zone) {
   const placed = placeDays(events, dates, zone);
   const cells = dates.map((date) => ({ date, inMonth: date.slice(0, 7) === month, items: [] }));
   for (const bar of placed.allDay) {
-    for (let i = bar.from; i <= bar.to; i++) cells[i].items.push({ event: bar.event, allDay: true, start: 0 });
+    for (let i = bar.from; i <= bar.to; i++) cells[i].items.push({ event: bar.event, allDay: true, start: 0, continued: false });
   }
   placed.days.forEach((day, i) => {
-    for (const s of day.timed) cells[i].items.push({ event: s.event, allDay: false, start: s.start });
+    for (const s of day.timed) cells[i].items.push({ event: s.event, allDay: false, start: s.start, continued: s.continued });
   });
   for (const cell of cells) {
     cell.items.sort(

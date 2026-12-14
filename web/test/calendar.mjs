@@ -94,7 +94,9 @@ assert.equal(mayRefresh({ '2026-12': true }, '2027-01'), true);
   // All-day first, then by the minute it starts.
   assert.deepEqual(cell('2026-12-15').items.map((i) => i.event.event_id), ['trip', 'early', 'late', 'night']);
   // The trip's exclusive end leaves the 17th alone; the night runs into the 16th at 0.
-  assert.deepEqual(cell('2026-12-16').items.map((i) => [i.event.event_id, i.allDay, i.start]), [['trip', true, 0], ['night', false, 0]]);
+  assert.deepEqual(cell('2026-12-16').items.map((i) => [i.event.event_id, i.allDay, i.start, i.continued]), [['trip', true, 0, false], ['night', false, 0, true]]);
+  // On the day it starts it has a time, and is not marked as running in.
+  assert.equal(cell('2026-12-15').items.find((i) => i.event.event_id === 'night').continued, false);
   assert.deepEqual(cell('2026-12-17').items, []);
   assert.equal(cell('2026-11-30').inMonth, false);
   assert.equal(cell('2026-12-01').inMonth, true);

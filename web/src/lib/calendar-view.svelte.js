@@ -4,4 +4,6 @@
 // are the server's (`calendar-choices.json`) and are taken from the first
 // answer that carries them (`adopted`); after that the page's own taps lead
 // and each is sent back. Nothing is stored on the device (no-storage.mjs).
-export const calendarView = $state({ day: null, view: 'week', hidden: {}, excluded: {}, adopted: false });
+// `view` is null until the owner picks one: the page then opens on the week
+// on a wide screen and the day on a phone.
+export const calendarView = $state({ day: null, view: null, hidden: {}, excluded: {}, adopted: false });

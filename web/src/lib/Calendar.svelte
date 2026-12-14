@@ -40,7 +40,6 @@
   let settled = calendarView.day !== localToday();
 
   const day = $derived(calendarView.day);
-  const view = $derived(VIEWS.includes(calendarView.view) ? calendarView.view : 'week');
   const monday = $derived(weekStart(day));
   const month = $derived(monthOf(view, day));
   const answer = $derived(answers[month] ?? null);
@@ -74,6 +73,8 @@
   // is a list. One route, two layouts, as Mail has.
   const WIDE = '(min-width: 900px)';
   let wide = $state(typeof matchMedia === 'function' && matchMedia(WIDE).matches);
+  // The owner's pick; before one, the week where there is room for it.
+  const view = $derived(VIEWS.includes(calendarView.view) ? calendarView.view : wide ? 'week' : 'day');
   $effect(() => {
     if (typeof matchMedia !== 'function') return;
     const mq = matchMedia(WIDE);
@@ -259,6 +260,9 @@
     else if (e.key === 'ArrowLeft') page(-1);
     else if (e.key === 'ArrowRight') page(1);
     else if (e.key === 't') today();
+    else if (e.key === 'd') look('day');
+    else if (e.key === 'w') look('week');
+    else if (e.key === 'm') look('month');
     else return;
     e.preventDefault();
   }
@@ -288,7 +292,7 @@
     </div>
     <div class="views" role="group" aria-label="View">
       {#each VIEWS as v}
-        <button class="pg word" class:on={view === v} aria-pressed={view === v} onclick={() => look(v)}>{v[0].toUpperCase() + v.slice(1)}</button>
+        <button class="pg word" class:on={view === v} aria-pressed={view === v} onclick={() => look(v)} title="{v[0].toUpperCase() + v.slice(1)} ({v[0]})">{v[0].toUpperCase() + v.slice(1)}</button>
       {/each}
     </div>
     <span class="range">{rangeLabel(view, day)}</span>
@@ -387,12 +391,13 @@
                         class:faint={it.event.status === 'cancelled'}
                         class:stale={stale(it.event)}
                         style={tint(it.event.layer)}
+                        title={it.event.title || 'untitled'}
                         onclick={() => (picked = it.event)}
-                      >{#if !it.allDay}<span class="mdot"></span><span class="mw">{clock(it.start)}</span>{/if}<span class="mt">{it.event.title || 'untitled'}</span></button>
+                      >{#if !it.allDay}<span class="mdot"></span><span class="mw">{it.continued ? '…' : clock(it.start)}</span>{/if}<span class="mt">{it.event.title || 'untitled'}</span></button>
                     {/each}
                   {/if}
                   {#if more > 0}
-                    <button class="mmore" onclick={() => look('day', cell.date)}>{wide ? `+${more} more` : more}</button>
+                    <button class="mmore" onclick={() => look('day', cell.date)} aria-label="{more} {wide ? 'more ' : ''}{more === 1 ? 'event' : 'events'} on {dayLabel(cell.date)}" title="Open {dayLabel(cell.date)}">{wide ? `+${more} more` : more}</button>
                   {/if}
                 </div>
               {/each}
@@ -568,10 +573,10 @@
   .dh { flex: 1; min-width: 0; padding: 8px 6px; display: flex; align-items: baseline; gap: 6px; border: 0; border-left: 1px solid var(--accent-900); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
   .dh:disabled { cursor: default; }
   .dh:hover:not(:disabled) { background: color-mix(in srgb, var(--accent-900) 35%, transparent); }
-  .month { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--accent-900); border-radius: var(--radius); background: var(--bg); overflow: hidden; }
-  .mhead { display: flex; border-bottom: 1px solid var(--accent-900); }
+  .month { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--accent-900); border-radius: var(--radius); background: var(--bg); overflow-x: hidden; overflow-y: auto; }
+  .mhead { display: flex; flex-shrink: 0; position: sticky; top: 0; z-index: 1; background: var(--bg); border-bottom: 1px solid var(--accent-900); }
   .mh { flex: 1; min-width: 0; padding: 6px; font-family: var(--mono); font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-muted); }
-  .mweek { flex: 1; min-height: 84px; display: flex; border-bottom: 1px solid var(--accent-900); }
+  .mweek { flex: 1 0 auto; min-height: 84px; display: flex; border-bottom: 1px solid var(--accent-900); }
   .mweek:last-child { border-bottom: 0; }
   .mcell { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 3px; border-left: 1px solid var(--accent-900); overflow: hidden; }
   .mcell:first-child { border-left: 0; }
