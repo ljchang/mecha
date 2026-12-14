@@ -96,7 +96,7 @@
       calendarView.excluded = kept.excluded;
       calendarView.adopted = true;
     }
-    readChoiceError = answer.choices_error ? `Your calendar choices could not be read, so every calendar is shown: ${answer.choices_error}` : '';
+    readChoiceError = answer.choices_error ? `Your calendar choices could not be read, so every calendar is being read: ${answer.choices_error}` : '';
     return answer;
   }
 

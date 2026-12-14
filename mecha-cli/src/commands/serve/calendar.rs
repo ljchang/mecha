@@ -11,7 +11,8 @@
 //!
 //! **The owner's choices are the one thing kept on disk**
 //! (`calendar-choices.json` in the mecha home): account names, calendar ids
-//! and one of two words, never a title. The page stores nothing on the
+//! and one of two words, never a title; a shared calendar's id can be its
+//! owner's address, so the file is 0600. The page stores nothing on the
 //! device, so without the file a reload showed every calendar again. A
 //! calendar is *hidden* (read, and unticked in the list) or *excluded* (not
 //! read at all, and listed only where the owner chooses calendars). The
@@ -170,6 +171,15 @@ fn read_choices(path: &std::path::Path) -> Result<Vec<Choice>, String> {
                     list.len()
                 ));
             }
+            // As the route bounds a field on the way in: one edited past
+            // it fails the same way, an argument no read can be started with.
+            let fits = |f: &str| !f.is_empty() && f.len() <= CHOICE_FIELD_MAX && !f.contains('\0');
+            if let Some(n) = list.iter().position(|c| !fits(&c.account) || !fits(&c.id)) {
+                return Err(format!(
+                    "{CHOICES_FILE}: entry {} does not name a calendar",
+                    n + 1
+                ));
+            }
             Ok(list)
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
@@ -201,17 +211,30 @@ fn with_choice(
 
 /// Written beside itself and renamed, so a reader never sees half a list.
 fn write_choices(path: &std::path::Path, list: &[Choice]) -> std::io::Result<()> {
-    let tmp = path.with_extension("json.tmp");
+    // A fresh name, created and never opened: a fixed `.tmp` reopened with
+    // `create(true)` keeps a leftover's mode and writes through a symlink
+    // planted there, which the rename then installs as the file itself
+    // (`imagelib`'s `write_atomic_mode` names the reviews).
+    let text = serde_json::to_string_pretty(list).map_err(std::io::Error::other)?;
+    let tmp = path.with_extension(format!("json.{}.tmp", uuid::Uuid::new_v4().simple()));
     let mut open = std::fs::OpenOptions::new();
-    open.write(true).create(true).truncate(true);
+    open.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         open.mode(0o600);
     }
-    let text = serde_json::to_string_pretty(list).map_err(std::io::Error::other)?;
-    std::io::Write::write_all(&mut open.open(&tmp)?, text.as_bytes())?;
-    std::fs::rename(&tmp, path)
+    let written = open.open(&tmp).and_then(|mut f| {
+        std::io::Write::write_all(&mut f, text.as_bytes())?;
+        // On disk before it takes the name, or a crash leaves an empty
+        // file that reads as "choices unreadable" and excludes nothing.
+        f.sync_all()
+    });
+    let done = written.and_then(|()| std::fs::rename(&tmp, path));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    done
 }
 
 /// The `--skip` arguments for a read: each excluded calendar, as its account
@@ -339,11 +362,25 @@ async fn read_live(time_min: &str, time_max: &str, skip: &[String]) -> Result<Ve
     args.extend(skip.iter().map(|a| a.as_ref() as &std::ffi::OsStr));
     let text = super::factory::run("mecha-mail", &args, None, super::factory::Child::Read)
         .await
-        .map_err(|e| format!("{e:#}"))?;
+        .map_err(|e| skew_hint(format!("{e:#}"), skip))?;
     serde_json::from_str::<Value>(&text)
         .ok()
         .and_then(|v| v["accounts"].as_array().cloned())
         .ok_or_else(|| "`mecha-mail events` did not answer with accounts".to_string())
+}
+
+/// `mecha-mail` is installed apart from `mecha`, and one that predates
+/// `--skip` refuses the whole read once a calendar is excluded. Its refusal
+/// names the flag; the page is told what to do about it.
+fn skew_hint(error: String, skip: &[String]) -> String {
+    if !skip.is_empty() && error.contains("--skip") {
+        format!(
+            "the installed mecha-mail does not know `--skip`, which excluded calendars need: \
+             install mecha-mail from the same build as mecha ({error})"
+        )
+    } else {
+        error
+    }
 }
 
 fn config_tz() -> Tz {
@@ -698,7 +735,49 @@ mod tests {
             .collect();
         std::fs::write(&path, serde_json::to_string(&many).unwrap()).unwrap();
         assert!(read_choices(&path).unwrap_err().contains("more than"));
+        // So is one with a field no argument could carry.
+        for bad in [
+            choice("a", "", HIDDEN),
+            choice("a", &"x".repeat(CHOICE_FIELD_MAX + 1), HIDDEN),
+            choice("a\0b", "c", HIDDEN),
+        ] {
+            std::fs::write(&path, serde_json::to_string(&vec![bad]).unwrap()).unwrap();
+            assert!(read_choices(&path).unwrap_err().contains("entry 1"));
+        }
         write_choices(&path, &list).unwrap();
+        // A file left at the old fixed temp name, or a link planted there,
+        // is neither written through nor what the choices file becomes.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let decoy = dir.join("decoy");
+            std::fs::write(&decoy, "untouched").unwrap();
+            let old_tmp = path.with_extension("json.tmp");
+            std::os::unix::fs::symlink(&decoy, &old_tmp).unwrap();
+            write_choices(&path, &list).unwrap();
+            assert_eq!(std::fs::read_to_string(&decoy).unwrap(), "untouched");
+            let meta = std::fs::symlink_metadata(&path).unwrap();
+            assert!(meta.file_type().is_file());
+            assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+            // And a write leaves no temp file of its own behind.
+            let left: Vec<_> = std::fs::read_dir(&dir)
+                .unwrap()
+                .filter_map(|e| e.ok())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| n.ends_with(".tmp") && n != "calendar-choices.json.tmp")
+                .collect();
+            assert!(left.is_empty(), "{left:?}");
+        }
+        // An older mecha-mail's refusal of the flag is said as what it is,
+        // and only when the flag was sent.
+        let refusal = "error: unexpected argument '--skip' found".to_string();
+        let args = skip_args(&Ok(list.clone()));
+        assert!(skew_hint(refusal.clone(), &args).contains("same build"));
+        assert_eq!(skew_hint(refusal.clone(), &[]), refusal);
+        assert_eq!(
+            skew_hint("the provider is down".into(), &args),
+            "the provider is down"
+        );
         // Only an excluded calendar is left unread; a hidden one is read.
         assert_eq!(skip_args(&Ok(list)), ["--skip", "work", "c"]);
         std::fs::write(&path, "{ not a list").unwrap();

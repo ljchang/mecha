@@ -5897,6 +5897,10 @@ week) is what is built.
   every cached month, since a month read without a calendar has no rows for
   it. Choices that cannot be read skip nothing, are said on the page, and
   are never written over. A word a later build wrote reads as hidden.
+  A shared calendar's id can be its owner's address, so the file is 0600.
+  `mecha-mail` must be the same build as `mecha`: one that predates
+  `--skip` refuses the whole read once a calendar is excluded, and `serve`
+  says so (`skew_hint`).
 - **The tab rides the `mail` feature** (`VIEW_FEATURE.calendar`), with the
   route under `Owner::Of(Feature::Mail)`.
 
