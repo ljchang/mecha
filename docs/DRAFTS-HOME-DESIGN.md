@@ -165,9 +165,17 @@ approves, and a release approved there is held to them.
   and never addresses the owner, with one exception: a note to self, where
   the owner is the only recipient there is. The card says so when the list
   is the owner alone, since that is what §1's lost reply looked like.
-  The rule is `unified.rs`, `reply_recipients`. Gmail's reply always
-  used it. Graph addresses an Outlook reply itself, except in the
-  own-message case, where #1057 applies the rule.
+  The rule is `unified.rs`, `reply_recipients`, which takes no
+  `from_only`: Outlook's wrapper answers that case before the rule is
+  asked, and Gmail reaches it only after `from_only_refusal` has ruled
+  out reply-all and the own-message case. So the review and the release
+  need one entry for both providers that takes all four inputs, and
+  step 1 adds it (`held_recipients`, #1083): the card's read and the
+  release's comparison both go through it, or the comparison would check
+  one function against another. Gmail's reply always used the rule. Graph
+  addresses an Outlook reply itself, except in the own-message case, where
+  #1057 applies the rule, and when the reply is held, where the list
+  compared is the list sent.
 - **At review, on the web cards:** the reread that exists (§2) names one
   sender. This adds the whole list. The mail server finds the message the
   reply will answer (`reply_target`) and applies the rule to the
@@ -227,6 +235,16 @@ approves, and a release approved there is held to them.
   read it, so an address does not become a learned rule. A new mail and a
   forward already carry `to` and `cc` in their arguments, and the card's
   Edit changes those as it does today.
+- **A re-addressed draft was not sent unchanged.** With the list outside
+  `args`, a draft whose only correction was its recipients has
+  `args == args_before`, and today's readers would call its release the
+  owner sending the model's draft as written (`writing_outcome`,
+  `owners_unchanged_release`), which `drafting_verdict_signs` counts in
+  the model's favour. It was not: the owner had to fix who it went to.
+  The readers that ask "was this changed by the owner" read the
+  recipients mark as well as `edited`, so a re-addressed release signs
+  nothing for the drafting. Only the diff `mecha reflect` mines stays
+  `args` alone.
 - **The pin travels beside the arguments, not in them.** It is the
   release's own input (`mecha outbox approve --expect-recipients`), handed
   to the send and never stored in the draft. An owner's edited list (below)
@@ -318,9 +336,13 @@ else, which is how §1's wrong version went out.
 corrections are the difference between `args_before` and `args`
 (`OutboxItem::edited`), and that difference is also what `mecha reflect`
 mines. Closing it would lose the work and the evidence, which is §1's
-second failure arriving another way. Releasing the newer draft leaves an
-edited older one waiting, marked as an earlier version, and the owner
-picks.
+second failure arriving another way. A recipient list the owner set
+(§3.5) is a correction too, and it is outside `args`, so `edited` does
+not see it: the protection reads the recipients mark as well. It has to,
+because a draft with an owner's list no longer takes its recipients from
+the thread, and the match above no longer says the two drafts go to the
+same people. Releasing the newer draft leaves an edited or re-addressed
+older one waiting, marked as an earlier version, and the owner picks.
 
 **No new state.** `status` is a bare string in an append-only store, so a
 fourth word would be read by code the compiler cannot find. The store
@@ -430,7 +452,8 @@ words, and each is cheap to change before its step is built:
    cards as they are today. First, because it is the one that stops a
    wrong send.
 2. **Recipients the owner can edit** (§3.5): the field, its two refusals,
-   and the control on the card.
+   the control on the card, and the readers that must not call a
+   re-addressed release unchanged.
 3. **One card, and drafts on the thread in the Mail tab** (§3.2), with the
    outbox's verbs.
 4. **The outbox page moves into Mail** as its Drafts list, with the tab's
