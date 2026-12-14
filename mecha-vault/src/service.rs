@@ -50,6 +50,9 @@ pub struct Service {
     /// internal addresses, except in a test.
     net: Net,
     fetch_limits: FetchLimits,
+    /// The months' need lists, what was fetched for them, and the
+    /// fetches running.
+    pub(crate) months: crate::month::Months,
 }
 
 fn unix_now() -> u64 {
@@ -79,6 +82,7 @@ impl Service {
             );
         }
         Ok(Service {
+            months: crate::month::Months::under(store.dir()),
             store: Mutex::new(store),
             owner,
             now: unix_now,
@@ -101,6 +105,15 @@ impl Service {
     pub(crate) fn reaching(mut self, net: Net, limits: FetchLimits) -> Service {
         self.net = net;
         self.fetch_limits = limits;
+        self
+    }
+
+    /// A shorter wait for a month's fetches and a smaller answer, for a
+    /// test of either.
+    #[cfg(test)]
+    pub(crate) fn months(mut self, wait: Duration, handed: usize) -> Service {
+        self.months.wait = wait;
+        self.months.handed = handed;
         self
     }
 
@@ -140,7 +153,7 @@ impl Service {
         }
     }
 
-    fn may(&self, peer: u32, request: &Request) -> bool {
+    pub(crate) fn may(&self, peer: u32, request: &Request) -> bool {
         match request {
             Request::Approve { .. } | Request::Remove { .. } => peer == 0,
             Request::Add { .. }
@@ -148,7 +161,10 @@ impl Service {
             | Request::Get { .. }
             | Request::Check { .. }
             | Request::Definitions
-            | Request::Fetch { .. } => peer == 0 || peer == self.owner,
+            | Request::Fetch { .. }
+            | Request::Need { .. }
+            | Request::Month { .. }
+            | Request::Saved { .. } => peer == 0 || peer == self.owner,
         }
     }
 
@@ -164,6 +180,13 @@ impl Service {
             };
             return Response::refused(RefusalKind::NotAllowed, why);
         }
+        // A month's list and what is kept for it are not the store's,
+        // and neither waits on it.
+        let request = match request {
+            Request::Need { period, vendors } => return self.months.need(period, vendors),
+            Request::Saved { period, files } => return self.months.saved(period, &files),
+            request => request,
+        };
         // One request at a time: the store's writes are each whole, and
         // this is what keeps two of them from interleaving.
         let store = match self.store.lock() {
@@ -223,10 +246,13 @@ impl Service {
             },
             // A fetch waits on a vendor, and nothing here waits while it
             // holds the store. The connection answers it (`fetched`).
-            (Request::Fetch { .. }, _) => Response::refused(
+            (Request::Fetch { .. } | Request::Month { .. }, _) => Response::refused(
                 RefusalKind::Protocol,
                 "a fetch is answered on its connection",
             ),
+            (Request::Need { .. } | Request::Saved { .. }, _) => {
+                unreachable!("answered above, before the store is taken")
+            }
         }
     }
 
@@ -248,11 +274,21 @@ impl Service {
                 "the vault answers its owner, and this is another user",
             )));
         }
-        let fetch = self.fetch(&self.net, vendor, period, &self.fetch_limits);
+        self.fetch_bounded(vendor, crate::fetch::Which::Invoiced(period))
+            .await
+            .map_err(|why| Box::new(why.into()))
+    }
+
+    /// One whole fetch as the service makes it, bounded by [`BUDGET`].
+    pub(crate) async fn fetch_bounded(
+        &self,
+        vendor: &str,
+        which: crate::fetch::Which,
+    ) -> Result<Vec<crate::fetch::Invoice>, NotFetched> {
+        let fetch = self.fetch_as(&self.net, vendor, which, &self.fetch_limits);
         match tokio::time::timeout(BUDGET, fetch).await {
-            Ok(Ok(invoices)) => Ok(invoices),
-            Ok(Err(why)) => Err(Box::new(why.into())),
-            Err(_) => Err(Box::new(NotFetched::TookTooLong.into())),
+            Ok(done) => done,
+            Err(_) => Err(NotFetched::TookTooLong),
         }
     }
 }
@@ -542,6 +578,20 @@ async fn connection(service: Arc<Service>, mut stream: UnixStream) -> io::Result
                     // add: never inside the JSON.
                     for invoice in &invoices {
                         stream.write_all(&invoice.file).await?;
+                    }
+                    stream.flush().await?;
+                }
+            }
+            continue;
+        }
+        if let Request::Month { period } = &request {
+            match service.month(peer, *period).await {
+                Err(refused) => write_frame(&mut stream, &refused).await?,
+                Ok(rows) => {
+                    let vendors = rows.iter().map(|(row, _)| row.clone()).collect();
+                    write_frame(&mut stream, &Response::Month { vendors }).await?;
+                    for file in rows.iter().flat_map(|(_, files)| files) {
+                        stream.write_all(file).await?;
                     }
                     stream.flush().await?;
                 }

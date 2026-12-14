@@ -68,6 +68,14 @@ impl Period {
         Period::new(year, month)
     }
 
+    /// The month before this one, or `None` before the first there is.
+    pub fn before(self) -> Option<Period> {
+        match self.month {
+            1 => Period::new(self.year - 1, 12).ok(),
+            month => Period::new(self.year, month - 1).ok(),
+        }
+    }
+
     /// The month a vendor's text for an invoice states: it starts
     /// `YYYY-MM`, a real month, and what follows is not another digit.
     /// `None` for text that states no month this reads, which is not the
@@ -103,6 +111,16 @@ impl<'de> Deserialize<'de> for Period {
         let text = String::deserialize(d)?;
         Period::parse(&text).map_err(serde::de::Error::custom)
     }
+}
+
+/// Which invoices a fetch is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Which {
+    /// The invoices for this month.
+    Invoiced(Period),
+    /// The invoices a charge in this month pays for: this month's or the
+    /// one before's, as the vendor's definition says.
+    Charged(Period),
 }
 
 /// One invoice as fetched. Everything in it came from the vendor.
@@ -182,6 +200,9 @@ pub enum NotFetched {
     NotAPdf { id: String },
     /// The whole fetch did not finish inside [`BUDGET`].
     TookTooLong,
+    /// The charge is in the first month there is, and the vendor is
+    /// charged a month on.
+    NoMonthBefore(Period),
 }
 
 impl fmt::Display for NotFetched {
@@ -224,6 +245,10 @@ impl fmt::Display for NotFetched {
                 f,
                 "the fetch did not finish in {} seconds and was stopped",
                 BUDGET.as_secs()
+            ),
+            NotFetched::NoMonthBefore(month) => write!(
+                f,
+                "a charge in {month} is for the month before, and there is none this reads"
             ),
         }
     }
@@ -345,6 +370,20 @@ impl Service {
         period: Period,
         limits: &FetchLimits,
     ) -> Result<Vec<Invoice>, NotFetched> {
+        self.fetch_as(net, vendor, Which::Invoiced(period), limits)
+            .await
+    }
+
+    /// The same, for the month's invoices or for the invoices a charge
+    /// in the month pays for. Which month that is comes from the one
+    /// definition this reads, as everything else it asks does.
+    pub async fn fetch_as(
+        &self,
+        net: &Net,
+        vendor: &str,
+        which: Which,
+        limits: &FetchLimits,
+    ) -> Result<Vec<Invoice>, NotFetched> {
         let no_definition = || NotFetched::NoDefinition(vendor.to_string());
         // A name that is no vendor's has no definition.
         let handle = Handle::new(vendor, Kind::ApiToken).map_err(|_| no_definition())?;
@@ -358,6 +397,12 @@ impl Service {
             })?
             .ok_or_else(no_definition)?;
         let approved_for = definition.digest();
+        let period = match which {
+            Which::Invoiced(period) => period,
+            Which::Charged(month) => definition
+                .invoiced(month)
+                .ok_or(NotFetched::NoMonthBefore(month))?,
+        };
 
         let pages = definition.list.pages.as_ref().map_or(1, |pages| pages.max);
         let mut listed: Vec<Listed> = Vec::new();
@@ -443,7 +488,7 @@ impl Service {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::proto::{Request, Response};
     use crate::seal::{Key, Secret};
@@ -455,19 +500,19 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     const CANARY: &str = "canary-9d2e77c0ffee4b1a";
-    const OWNER: u32 = 4242;
+    pub(crate) const OWNER: u32 = 4242;
     const LOCAL: IpAddr = IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
 
     /// A made-up vendor on loopback. `reply` answers a request's target
     /// with a status and a body; every request is kept, with the
     /// `Authorization` header it came with.
-    struct Vendor {
-        port: u16,
+    pub(crate) struct Vendor {
+        pub(crate) port: u16,
         seen: Arc<Mutex<Vec<(String, String)>>>,
     }
 
     impl Vendor {
-        fn targets(&self) -> Vec<String> {
+        pub(crate) fn targets(&self) -> Vec<String> {
             self.seen
                 .lock()
                 .unwrap()
@@ -477,15 +522,28 @@ mod tests {
         }
     }
 
-    async fn vendor(reply: impl Fn(&str) -> (u16, Vec<u8>) + Send + Sync + 'static) -> Vendor {
+    pub(crate) async fn vendor(
+        reply: impl Fn(&str) -> (u16, Vec<u8>) + Send + Sync + 'static,
+    ) -> Vendor {
+        slow_vendor(|_| std::time::Duration::ZERO, reply).await
+    }
+
+    /// The same, slow about what `slow` says: asked as a request
+    /// arrives, and waited out without holding a thread, so the delay
+    /// is the same however few threads a test is given.
+    pub(crate) async fn slow_vendor(
+        slow: impl Fn(&str) -> std::time::Duration + Send + Sync + 'static,
+        reply: impl Fn(&str) -> (u16, Vec<u8>) + Send + Sync + 'static,
+    ) -> Vendor {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let log = seen.clone();
         let reply = Arc::new(reply);
+        let slow = Arc::new(slow);
         tokio::spawn(async move {
             while let Ok((mut socket, _)) = listener.accept().await {
-                let (log, reply) = (log.clone(), reply.clone());
+                let (log, reply, slow) = (log.clone(), reply.clone(), slow.clone());
                 tokio::spawn(async move {
                     let mut bytes = Vec::new();
                     let mut buf = [0u8; 4096];
@@ -507,6 +565,10 @@ mod tests {
                         .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
                         .map(|(_, value)| value.to_string())
                         .unwrap_or_default();
+                    let wait = slow(&target);
+                    if !wait.is_zero() {
+                        tokio::time::sleep(wait).await;
+                    }
                     let (status, body) = reply(&target);
                     log.lock().unwrap().push((target, key));
                     let head = format!(
@@ -594,6 +656,31 @@ mod tests {
         (s, definition, dir)
     }
 
+    /// A vault owned by `owner` that reaches the made-up vendor, its
+    /// entry for it approved. Opened again over the same directory, it
+    /// holds the entry and the approval it had.
+    pub(crate) fn ready(tmp: &Path, port: u16, owner: u32) -> Service {
+        let written = text(port, |_| {});
+        let dir = tmp.join("vendors");
+        place(&dir, &written);
+        let me = std::fs::metadata(&dir).unwrap().uid();
+        let store = Store::open(&tmp.join("vault"), Key::from_bytes(&[1; 32]).unwrap()).unwrap();
+        let s = Service::new(store, owner)
+            .unwrap()
+            .vendors(dir, me)
+            .reaching(net(), limits());
+        let definition = Definition::parse(&written).unwrap();
+        let request = Request::Add {
+            entry: definition.entry(None).unwrap(),
+            secret_len: CANARY.len(),
+        };
+        let secret = Secret::new(CANARY.as_bytes().to_vec()).unwrap();
+        if let Response::Added { entry } = s.answer(owner, request, Some(secret)) {
+            approve(&s, &entry, &definition);
+        }
+        s
+    }
+
     fn uses(s: &Service) -> u64 {
         match s.answer(OWNER, Request::Get { handle: handle() }, None) {
             Response::Entry { listed } => listed.counters.uses,
@@ -619,7 +706,7 @@ mod tests {
         Period::parse("2026-11").unwrap()
     }
 
-    fn json(value: serde_json::Value) -> (u16, Vec<u8>) {
+    pub(crate) fn json(value: serde_json::Value) -> (u16, Vec<u8>) {
         (200, value.to_string().into_bytes())
     }
 
@@ -1066,7 +1153,10 @@ mod tests {
 
     /// A service answering on a real socket in `tmp`, reaching the
     /// made-up vendor. Returns the socket and what stops it when dropped.
-    async fn served(s: Service, tmp: &Path) -> (PathBuf, tokio::sync::oneshot::Sender<()>) {
+    pub(crate) async fn served(
+        s: Service,
+        tmp: &Path,
+    ) -> (PathBuf, tokio::sync::oneshot::Sender<()>) {
         let socket = tmp.join("s.sock");
         let listener = tokio::net::UnixListener::bind(&socket).unwrap();
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
@@ -1079,7 +1169,7 @@ mod tests {
     /// The owner of a service a test's own client can call: this user,
     /// whom the kernel names as the peer. Root is nobody's owner, and
     /// is answered anyway.
-    fn mine(tmp: &Path) -> u32 {
+    pub(crate) fn mine(tmp: &Path) -> u32 {
         match std::fs::metadata(tmp).unwrap().uid() {
             0 => OWNER,
             me => me,
@@ -1270,6 +1360,7 @@ mod tests {
                 K::NotSent,
             ),
             (NotFetched::TookTooLong, K::TookTooLong),
+            (NotFetched::NoMonthBefore(november()), K::Invalid),
             (NotFetched::ListStatus(503), K::Vendor),
             (NotFetched::ListUnreadable("it is not JSON"), K::Vendor),
             (NotFetched::ListNotReadWhole { pages: 3 }, K::Vendor),

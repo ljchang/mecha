@@ -278,6 +278,15 @@ impl Definition {
         }
     }
 
+    /// The month of the invoice a charge in `charged` pays for. `None`
+    /// for the first month there is, charged a month on.
+    pub fn invoiced(&self, charged: crate::fetch::Period) -> Option<crate::fetch::Period> {
+        match self.charged {
+            Charged::SameMonth => Some(charged),
+            Charged::NextMonth => charged.before(),
+        }
+    }
+
     /// The file request for one invoice, or `None` for an id that is not
     /// a plain path segment. An id is a vendor's text and goes into a
     /// path, so one with a slash, a dot-dot or a `%` is not used.

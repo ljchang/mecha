@@ -4,6 +4,7 @@
 use crate::definition::{plain_segment, Definitions};
 use crate::entry::{Digest, Entry, Handle, NewEntry};
 use crate::fetch::{Invoice, Period, BUDGET, MAX_FILE, MAX_INVOICES};
+use crate::month::{Rows, SavedFile, MAX_HANDED, MAX_NEEDED};
 use crate::proto::{RefusalKind, Request, Response, MAX_ANSWER};
 use crate::seal::Secret;
 use crate::store::{Listed, Listing};
@@ -161,13 +162,23 @@ impl Client {
     /// A vendor's invoices for one month. The service bounds the whole
     /// fetch, and this waits that long and a little more.
     pub fn fetch(&mut self, vendor: &str, period: Period) -> Result<Vec<Invoice>, Refused> {
+        self.with_files(BUDGET, |client| client.fetch_files(vendor, period))
+    }
+
+    /// One request whose answer is a frame and then files, waited for
+    /// `wait` and a little more.
+    fn with_files<T>(
+        &mut self,
+        wait: Duration,
+        ask: impl FnOnce(&mut Client) -> Result<T, Refused>,
+    ) -> Result<T, Refused> {
         self.stream
-            .set_read_timeout(Some(BUDGET + Duration::from_secs(30)))
+            .set_read_timeout(Some(wait + Duration::from_secs(30)))
             .map_err(transport)?;
-        let fetched = self.fetch_files(vendor, period);
+        let answered = ask(self);
         // The wait is this request's and no later one's.
         let restored = self.stream.set_read_timeout(Some(WAIT));
-        if fetched
+        if answered
             .as_ref()
             .is_err_and(|refused| refused.kind == RefusalKind::Protocol)
             || restored.is_err()
@@ -178,7 +189,83 @@ impl Client {
             // closed, and a later request on it fails as what it is.
             let _ = self.stream.shutdown(std::net::Shutdown::Both);
         }
-        fetched
+        answered
+    }
+
+    /// Sets the vendors a month needs. The answer is the list as it was
+    /// stored.
+    pub fn need(&mut self, period: Period, vendors: &[String]) -> Result<Vec<String>, Refused> {
+        let request = Request::Need {
+            period,
+            vendors: vendors.to_vec(),
+        };
+        match self.ask(&request, None)? {
+            Response::Needed { vendors } => Ok(vendors),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    /// A month's rows, each with its files. The service waits for its
+    /// fetches up to its own limit, and this waits that and a little
+    /// more.
+    pub fn month(&mut self, period: Period) -> Result<Rows, Refused> {
+        self.with_files(crate::month::WAIT, |client| client.month_files(period))
+    }
+
+    fn month_files(&mut self, period: Period) -> Result<Rows, Refused> {
+        let rows = match self.ask(&Request::Month { period }, None)? {
+            Response::Month { vendors } => vendors,
+            other => return Err(unexpected(other)),
+        };
+        // What is set aside is bounded before a byte is read.
+        let within = rows.len() <= MAX_NEEDED
+            && rows.iter().all(|row| {
+                row.files.len() <= MAX_INVOICES && row.files.iter().all(|f| f.len <= MAX_FILE)
+            })
+            && rows
+                .iter()
+                .flat_map(|row| &row.files)
+                .map(|file| file.len)
+                .sum::<usize>()
+                <= MAX_HANDED;
+        if !within {
+            return Err(transport(io::Error::other(
+                "the answer names more than a month hands over",
+            )));
+        }
+        if !rows
+            .iter()
+            .flat_map(|row| &row.files)
+            .all(|file| plain_segment(&file.id))
+        {
+            return Err(transport(io::Error::other(
+                "the answer names an invoice by an id that is not a plain name",
+            )));
+        }
+        let mut month = Vec::with_capacity(rows.len());
+        for row in rows {
+            let mut files = Vec::with_capacity(row.files.len());
+            for named in &row.files {
+                let mut file = vec![0u8; named.len];
+                self.stream.read_exact(&mut file).map_err(transport)?;
+                files.push(file);
+            }
+            month.push((row, files));
+        }
+        Ok(month)
+    }
+
+    /// Says which of a month's files were written, so they are not
+    /// handed over again.
+    pub fn saved(&mut self, period: Period, files: &[SavedFile]) -> Result<(), Refused> {
+        let request = Request::Saved {
+            period,
+            files: files.to_vec(),
+        };
+        match self.ask(&request, None)? {
+            Response::Noted => Ok(()),
+            other => Err(unexpected(other)),
+        }
     }
 
     fn fetch_files(&mut self, vendor: &str, period: Period) -> Result<Vec<Invoice>, Refused> {

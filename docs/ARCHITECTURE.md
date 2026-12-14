@@ -4465,6 +4465,39 @@ name made of checked parts, as the owner's alone, and never over a file
 that is there. **Attach itself still has no socket request**: a caller
 cannot name a request, only a vendor and a month.
 
+**A month's invoices are kept until they are said to be saved, and which
+vendors a month means is not the caller's to say** (`month.rs`,
+`Request::Need` / `Month` / `Saved`). A call names a month, the one the
+charges are in, and has no place for a vendor: the vendors are the
+month's need list, which the owner's side sets from the owner's
+statement, and a month with no list is refused by name
+(`NoNeedList`), never read as a month that needs nothing. The invoice
+month for a charge is the definition's (`charged`: the same month or
+the one before), read with everything else the fetch asks. **One fetch
+for a vendor and a month, however many calls ask**: a call starts one
+for each needed vendor with nothing kept and none running, waits
+`month::WAIT`, which is under mecha's two minutes for a server's answer,
+and answers a row for each: `fetched`, `no_invoice`, `in_progress`, or
+`broken` with a closed word. A fetch a call stopped waiting for goes on
+and the next call joins it; one vendor is asked by one fetch at a time.
+**A vendor that failed is its own row and never the answer's refusal**,
+because mecha saves a tool result's files all or nothing and a refused
+answer would drop every other vendor's. **"Fetched" is fetched from the
+vendor, never delivered**: the files are written under the vault's own
+directory (`months/<YYYY-MM>/<vendor>/`, by their place in the list, so
+no name on disk is a vendor's text) with each file's digest, handed over
+on every call until the caller names them in `Saved`, and never after;
+the vault's copy goes when it is told. A kept file that no longer
+matches its digest, or a list that does not read, is a broken row and no
+fetch is started over it. The files in one answer are bounded together
+(`month::MAX_HANDED`, under what mecha saves from one result, which
+checks each file alone and keeps no sum); one that would pass the bound
+is counted in its row (`later`) and comes with a later call. "No
+invoice" and a failure are not kept, so the next call asks again.
+`mecha-vault need <YYYY-MM> <vendor>...` and `mecha-vault month
+<YYYY-MM> [--out DIR]` are the first callers, and the second says
+`Saved` for exactly the files it wrote.
+
 **Installed by root, run as a user of its own** (`scripts/vault/install.sh`,
 V13). The binary is root's in `/usr/local/bin`, since one the owner's
 processes could replace is how they would read every secret; the script
