@@ -161,12 +161,13 @@ export function choicesFrom(answer) {
 }
 
 /**
- * Whether an answer's choices may replace the page's. Not while a tap is
- * unanswered (`out`), and not when one was made since the read began
- * (`before` against `now`): that answer may have been cut before the tap.
+ * Whether an answer's choices may replace the page's. Not when a tap was
+ * unanswered as the read began (`outBefore`) or is now (`out`), and not
+ * when one was made in between (`before` against `now`): in each case the
+ * answer may have been cut before the tap was kept.
  */
-export function mayAdopt(out, before, now) {
-  return out === 0 && before === now;
+export function mayAdopt(outBefore, out, before, now) {
+  return outBefore === 0 && out === 0 && before === now;
 }
 
 /**

@@ -550,7 +550,7 @@ pub async fn set_choice(State(_state): St, Json(body): Json<ChoiceBody>) -> Resp
             .iter()
             .any(|c| c.account == body.account && c.id == body.id && c.excluded());
         let list = with_choice(before, &body.account, &body.id, &body.state)?;
-        write_choices(&path, &list).map_err(|e| format!("{CHOICES_FILE}: {e}"))?;
+        write_choices(&path, &list).map_err(|e| format!("{}: {e}", path.display()))?;
         if was_excluded != (body.state == EXCLUDED) {
             // Counted first: a read that lands after the clear sees the
             // count moved and does not put its month back.
@@ -967,7 +967,11 @@ mod tests {
         assert_eq!(skip_args(&Ok(list)), ["--skip", "work", "c"]);
         std::fs::write(&path, "{ not a list").unwrap();
         let unread = read_choices(&path);
-        assert!(unread.as_ref().unwrap_err().contains(CHOICES_FILE));
+        // Named by its whole path: the page is where this is read.
+        assert!(unread
+            .as_ref()
+            .unwrap_err()
+            .contains(&path.display().to_string()));
         assert!(skip_args(&unread).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }

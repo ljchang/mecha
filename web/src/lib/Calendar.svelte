@@ -96,19 +96,20 @@
   // month is read again on Done, once, not on every tick.
   let reread = false;
   // Taps not yet answered, and how many there have been. An answer sets
-  // the choices unless a tap is out or one was made while it was being
-  // read: the page's own taps lead, so a slow answer never undoes one, and
-  // a choice made in another tab is learned at the next read.
+  // the choices unless a tap was out when its read began or is now, or one
+  // was made in between: the page's own taps lead, so a slow answer never
+  // undoes one, and a choice made in another tab is learned at the next read.
   let tapsOut = 0;
   let taps = 0;
 
   async function read(m, refresh = false) {
     const tapsBefore = taps;
+    const outBefore = tapsOut;
     const res = await fetch(`/api/calendar/events?month=${m}${refresh ? '&refresh=1' : ''}`);
     if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
     const answer = await res.json();
     const kept = choicesFrom(answer);
-    if (kept && mayAdopt(tapsOut, tapsBefore, taps)) {
+    if (kept && mayAdopt(outBefore, tapsOut, tapsBefore, taps)) {
       calendarView.hidden = kept.hidden;
       calendarView.excluded = kept.excluded;
     }
@@ -226,7 +227,8 @@
     const was = { hidden: !!calendarView.hidden[c.key], excluded: !!calendarView.excluded[c.key] };
     calendarView.hidden[c.key] = state === 'hidden';
     calendarView.excluded[c.key] = state === 'excluded';
-    const rereadWas = reread;
+    // Only ever set here: a refused tap may cost Done one read it did not
+    // need, and a re-read wrongly skipped is another calendar's events.
     if (was.excluded !== (state === 'excluded')) reread = true;
     tapsOut += 1;
     taps += 1;
@@ -241,8 +243,6 @@
     } catch (e) {
       calendarView.hidden[c.key] = was.hidden;
       calendarView.excluded[c.key] = was.excluded;
-      // Nothing changed, so Done has nothing to read again for.
-      reread = rereadWas;
       tapError = `${c.name}: ${e.message}`;
     } finally {
       tapsOut -= 1;
