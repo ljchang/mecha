@@ -4498,6 +4498,39 @@ invoice" and a failure are not kept, so the next call asks again.
 <YYYY-MM> [--out DIR]` are the first callers, and the second says
 `Saved` for exactly the files it wrote.
 
+**mecha reaches the vault through a relay, and the relay offers a run
+one thing to say** (`relay.rs`, the `mecha-vault-relay` binary). mecha's
+client for a server starts a child and speaks to it on its standard
+streams, so the vault's crate ships a small one that forwards to the
+socket. It holds no credential and nothing between two messages: each
+opens its own connection, at one fixed path and never one read from the
+environment, which mecha clears for a server. **The one tool is
+`invoice_fetch { period }`**: its schema has that one field and refuses
+any other, and the relay itself refuses a call with any other argument
+before the vault is asked, so nothing a model writes names a vendor, an
+address or a file. It never claims to be read-only and never sets the
+open-world hint. A month's answer is a line for each vendor and each
+file as a part mecha's saving code takes (a `resource` with a `blob`
+and mecha's file-name key), under `<vendor>-<month>-<id>.pdf`, every
+part of it checked; a vendor that failed is a line, and only a refusal
+of the whole call (no need list, a vault that cannot be reached) is an
+error result, with the vault's closed word in it. **Three methods are
+mecha's own code's and are not tools** (`mecha/vault/need`, `saved`,
+`vendors`): a model reaches a server only through the tools it lists,
+and these are not listed. Each file part carries, beside its name, the
+object to hand back to `saved` once the file is written. `vendors`
+answers the vendors whose definition is the one their entry is approved
+for now, with the text a statement shows for each, and counts what
+could not be read. **An answer does not wait for the one before it**:
+mecha sends a turn's calls together and shares one relay between
+chats, a call for a month can wait on the vault for most of the time
+mecha allows a server, and a second call queued behind it could only
+run out of time, though it is the call the vault would have joined to
+the first's fetch. So each message is answered on its own and each
+answer carries the id it answers; what must happen in order is sent
+after the last answer came back. **Nothing in mecha starts the relay
+yet.**
+
 **Installed by root, run as a user of its own** (`scripts/vault/install.sh`,
 V13). The binary is root's in `/usr/local/bin`, since one the owner's
 processes could replace is how they would read every secret; the script

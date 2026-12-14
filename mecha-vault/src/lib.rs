@@ -32,6 +32,7 @@ mod entry;
 pub mod fetch;
 pub mod month;
 pub mod proto;
+pub mod relay;
 mod seal;
 pub mod service;
 mod store;
