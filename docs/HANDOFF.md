@@ -99,8 +99,9 @@ so). Open work:
   is the fallback if the wait is not worth it.
 - **Not built: the rest of step 2.** A Redraw's reason is recorded and
   does not change the draw. `extra_person` needs no action of its own
-  (the count is it); `body` has 7 marked pictures and the other four
-  reasons none, so none can be measured against a plain Regenerate yet.
+  (the count is it); `body` has 12 marked pictures and the other four
+  reasons 1 between them (`not_asked`), so none can be measured against
+  a plain Regenerate yet.
   IL11's deliberate variation is not built either.
 - **Counted, and nothing done with the count:** an edit of a picture (a
   retouch, a masked edit, a restage or a placement onto a room photo, a
