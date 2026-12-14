@@ -1906,14 +1906,14 @@ pub(crate) fn reply_recipients(
     self_address: Option<&str>,
     reply_all: bool,
 ) -> (Vec<String>, Vec<String>) {
-    // Trimmed, as `is_own_message` trims it: the two must agree on whose
-    // message this is, or an own message is answered to its own From.
+    // Trimmed, as `is_own_message` trims it, so the owner's address is
+    // taken off the lists in whatever form it was recorded.
     let is_self = |addr: &str| {
         self_address
             .map(str::trim)
             .is_some_and(|s| !s.is_empty() && s.eq_ignore_ascii_case(addr.trim()))
     };
-    let own_message = is_self(&target.from_address);
+    let own_message = is_own_message(target, self_address);
 
     let mut to: Vec<String> = Vec::new();
     let push = |list: &mut Vec<String>, addr: &str| {
