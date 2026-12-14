@@ -112,18 +112,31 @@ so). Open work:
   for after the manifests are read; an edit of a picture nobody has named
   the people of is still not counted.
 - **Step 3 built, and its first read is in** (`imagelearn::calibrate`,
-  `mecha imagelearn calibrate`; the design's §9 has the table). The replay
-  judges were asked about the 102 pictures rated in the first two days, and
-  none clears the proposed bar: the vision model's people count caught 21
-  of 21 `extra_person` pictures and flagged 9 of 68 liked ones; identity
-  by `face_id` called 8 of 51 liked pictures not them; a clause read as not
-  shown flags one liked picture in three. Only SAM's count gates anything,
-  as before. To do next with it: run `mecha imagelearn calibrate` again as
-  verdicts come in (it asks only about what is new), above all once there
-  are marks of `not_them`, `not_asked` or `clothes`, of which there is 1.
-  The readings on this machine were made from the branch's build before it
-  merged, in `~/.mecha/imagelearn/judged/`; the merged build reads them
-  and gives the same table (checked on the installed binary, 2026-12-14).
+  `mecha imagelearn calibrate`; the design's §9 has the table). The judges
+  (`picture_judges`, `Judge::ALL`) were read on the 102 pictures rated in
+  the first two days. SAM's count, a judge since #1056, is the one that
+  clears the proposed bar (IL16, which the owner has not ruled): it caught
+  19 of 21 `extra_person` pictures and flagged 6 of 68 liked ones. The
+  vision model's people count caught 21 of 21 and flagged 9 of 68;
+  identity by `face_id` called 8 of 51 liked pictures not them; a clause
+  read as not shown flags one liked picture in three. The table gates
+  nothing; the only gate is still SAM's count on a new picture. To do
+  next with it: run `mecha imagelearn calibrate` again as verdicts come in
+  (it asks and counts only what is new), above all once there are marks
+  of `not_them`, `not_asked` or `clothes`, of which there is 1. The
+  readings on this machine, the 102 counts included, were made from
+  branch builds before each merge, in `~/.mecha/imagelearn/judged/`.
+- **Merged, not deployed: the judges' move and SAM's count** (#1055,
+  #1056; main `7eccd66c6`, 2026-12-14). The installed build (main
+  `83288ac39`) reads the same readings file and passes over the count it
+  does not know. At the deploy, install and restart `mecha-serve` before
+  counting on an image server that has drawn nothing: an older serve's
+  idle unload writes over the mark that keeps the next picture's memory
+  charge whole (`SEGMENTATION-DESIGN.md` §3, "A count outside a picture
+  job"). That path was not run live, since the server here read as
+  loaded; unit tests cover it. Small and owed: no test drives the count
+  pass through the command itself, and a count has no cancel, as an
+  upscale has none.
 - **Measured, not ruled: the face-match threshold** (2026-12-14, the
   design's §6.2). At 0.35 (`picture_judges::threshold::IDENTITY_MATCH`) no
   picture passes as another library character (0 of 955 pairs), which is

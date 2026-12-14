@@ -188,6 +188,24 @@ own character and 955 with another. At 0.35 (`replay_judge::IDENTITY_MATCH`)
 955; lower gains nothing. The design's §6.2 has the table. Whether the
 judge and the bank take different thresholds is not ruled.
 
+The judges then left `persona` for one core module (#1055, merged
+`631753a2a`, 2026-12-14). `picture_judges` holds the questions, the code
+that asks them (it was in the CLI crate), the closed list calibration
+walks (`Judge::ALL`) and the three face-match thresholds
+(`picture_judges::threshold`, where `IDENTITY_MATCH` now is). The
+instruments stay where they were (`face`, `face_id`, `camera`,
+`imagegen`), and so do the layout thresholds a draw reads. No wire name
+changed, so a reading kept before the move is read as before.
+
+SAM's count went on that list the same day (#1056, merged `7eccd66c6`).
+`ImageGenerate::count_people` counts a picture already drawn, and `mecha
+imagelearn calibrate` makes the count for every rated picture that has
+none, without asking the vision model again (`picture_judges::count`).
+On the same 102 pictures, all counted, `people_counted` caught 19 of 21
+`extra_person` pictures and flagged 6 of 68 liked ones and 2 of the 13
+faulted for something else. It is the one judge that clears the proposed
+bar, which is still not ruled, and the table still gates nothing.
+
 Traps worth keeping:
 - **A stop rule keyed on one kind of silence misses the other.** The run
   stopped after three pictures in a row the judge could not be reached
@@ -236,6 +254,17 @@ Traps worth keeping:
   18 were one chat whose pictures hold more people than its scene lists,
   and 5 a cast member drawn twice. 26 pictures were 10 seeds and three
   chats, which is not a rate.
+- **A gauge that asks "has it loaded anything" breaks when a second
+  thing can load.** The image server's memory charge read ComfyUI's stats
+  as "the image model is loaded", which held while only a picture job
+  could load SAM. A count outside a job can leave SAM as all a server has
+  loaded, and the next picture would have been charged a reload where it
+  needed the whole cold load. The held-model record now carries a mark
+  for that (`imagegen::SEGMENTER_ALONE`; `SEGMENTATION-DESIGN.md` §3).
+  Review then found the mark was written over when a draw started, so a
+  first picture that failed left the server reading as loaded; a failed
+  draw puts it back (`ComfyUi::run`). Before a resource gets a second
+  user, find every reader that assumed one.
 - **Labelling a pull request `ready` straight after a push re-runs the
   old head's checks and cancels the new head's** (#1009). Re-run the
   head's own run by id.
