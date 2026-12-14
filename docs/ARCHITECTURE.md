@@ -4420,6 +4420,29 @@ would be sent, so a bad one is refused when read and not on the first
 fetch. An invoice's id is a vendor's text that goes into a path, and
 `file_target` takes only a plain segment.
 
+**A month's invoices are fetched by the definition, read once**
+(`fetch.rs`, `Service::fetch`). The caller names a vendor and a month and
+nothing else. The one thing a vendor's answer chooses is an invoice's
+id, which goes into one path as one plain segment and is checked where it
+is read. **One definition decides both what is asked and what the
+approval must be for**: `fetch` reads the directory once and passes that
+definition's digest to every request (`Service::attach_for`), so a file
+replaced part way cannot steer a fetch, which runs to its end by what the
+owner approved, and the next fetch reads the new file and is
+`ChangedSinceApproval`. **What cannot be known is never "no invoice".**
+`Ok` with nothing in it means the whole list was read and has no invoice
+for that month; a list that is not JSON, has no list where the definition
+says, holds an invoice with no month or one written another way, or
+still has invoices on the last page allowed, is a refusal (`NotFetched`),
+as are a list or a file that answers anything but 200, more than
+`MAX_INVOICES` for one month, and a file that does not start `%PDF-`
+(the bytes say what it is; a header only claims). **Part of a month is
+never handed over as the month**: a list with pages is whole only when a
+page comes back empty, whatever was found before it, and an invoice
+shown on two pages is one invoice. A total is hundredths or `None`,
+never zero for "not read". No refusal holds a vendor's words.
+**The socket has no request for a fetch yet.**
+
 **Installed by root, run as a user of its own** (`scripts/vault/install.sh`,
 V13). The binary is root's in `/usr/local/bin`, since one the owner's
 processes could replace is how they would read every secret; the script
