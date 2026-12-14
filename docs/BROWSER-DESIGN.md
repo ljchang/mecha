@@ -2,7 +2,8 @@
 
 **2026-12-14.** What is being designed: a model in mecha drives a web
 browser, on any site, signed out or signed in as the owner. Nothing here
-is built and nothing is ruled except BR0. §9 holds the decisions.
+is built. The owner ruled on all six decisions the day it was written
+(§0); §10 is the order.
 
 The owner's words (2026-12-14): "I want to allow general browsing I think.
 It will make the system more flexible and resilient to different ways to
@@ -14,6 +15,18 @@ uses routinely, so "this will be a heavily used feature eventually".
 | # | Ruling |
 |---|---|
 | BR0 | **mecha gets general, model-driven browsing.** Read as: the direction, with the shape still to be ruled (§9). It reopens `VAULT-DESIGN.md` V4, whose reading was "per-vendor recipes, not a free-driving browser agent", and that file's §10, which left this to "its own design". This is that design. |
+
+Taken the same day, to the six questions §9 held, each put with its
+options and a recommendation. The owner's words are quoted.
+
+| # | Ruling |
+|---|---|
+| BR1 | **The open browser is built first.** "yes". |
+| BR2 | **Signed-in work uses a separate profile per enrolled site, in the vault's service.** "go with recs. separate profile per enrolled site in the vaults service". Not the owner's own browser (§3). |
+| BR3 | **Every write on a signed-in site is held for the owner**, with "always allow this kind" per site (§6). "go with recs". No site is free to act on, and no model judges which acts are risky. |
+| BR4 | **A browse proposed from a chat that holds private data is staged**: the owner reads the whole task and releases it (§8). "staged". |
+| BR5 | **Unattended runs may browse**: the open browser for owner-written schedules, site sessions read-only, writes wait (§8). "go with recs". |
+| BR6 | **The open browser's live view needs no passkey**; a site session's keeps it (V16). "go with recs". |
 
 ## 1. What changes, and what must not
 
@@ -244,42 +257,22 @@ write waits in Needs you, and the run ends `needs-you`.
 - **Whether a local model can drive pages well enough is not known.** It
   is measured in step 1's gate before anything is built on it.
 
-## 9. Decisions for the owner
+## 9. Decisions
 
-**BR1. Build the open browser first?**
-- Yes: it needs nothing of the vault's unbuilt step 2, and it is where
-  the local model's ability to drive a page gets measured (recommended).
-- Start with site sessions, since signing in is the stated need. This
-  waits on the vault's browser service.
+All six are ruled, as recommended: §0, BR1 to BR6. What each was weighed
+against is kept here because the refused options are the ones a later
+change will propose again.
 
-**BR2. Whose browser for signed-in work?**
-- A separate profile per enrolled site, in the vault's service
-  (recommended; §3).
-- The owner's own browser and profile, through an extension. Easiest
-  sign-ins, and every session shares one profile.
-
-**BR3. What happens to a write on a signed-in site?**
-- Every one is held for the owner, with "always allow this kind" per
-  site (recommended; §6).
-- The owner marks some sites as free to act on. Faster, and an injected
-  page on such a site acts as the owner.
-- A model judges which acts are risky and asks only for those. This is
-  what hosted products do, and it is a prompt standing in for a guard.
-
-**BR4. A browse proposed from a chat that holds private data.**
-- Staged: the owner reads the task and releases it (recommended; §8).
-- Refused, with a line saying to start it by hand.
-- Allowed with a prompt at each navigation.
-
-**BR5. May unattended runs browse?**
-- Open browser for owner-written schedules; site sessions read-only,
-  writes wait (recommended; §8).
-- Not at first: browsing only from a chat the owner is in.
-
-**BR6. Does the live view of the open browser need the passkey?**
-- No: it shows public pages; the web app's own guard is enough
-  (recommended). Site sessions keep the passkey (V16).
-- Yes, one rule for both.
+- **BR1**: starting with site sessions instead, since signing in was the
+  stated need. Refused because it waits on the vault's browser service.
+- **BR2**: the owner's own browser and profile, through an extension.
+  Easiest sign-ins, and every session shares one profile.
+- **BR3**: sites marked free to act on (an injected page there acts as
+  the owner), or a model judging which acts are risky (a prompt standing
+  in for a guard).
+- **BR4**: refusing outright, or a prompt at each navigation.
+- **BR5**: browsing only from a chat the owner is in.
+- **BR6**: one passkey rule for both browsers.
 
 ## 10. Build steps, each with its gate
 
@@ -296,7 +289,7 @@ A new feature starts at `ARCHITECTURE.md` §Features, *Adding a feature*.
 ## 11. Not in this design
 
 - Solving or evading a bot check.
-- Driving the owner's own browser (BR2, unless ruled otherwise).
+- Driving the owner's own browser (BR2).
 - A browser for a persona.
 - Payments. A purchase is a held write like any other, and a site that
   holds a card is one the owner may choose never to enrol.
