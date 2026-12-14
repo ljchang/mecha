@@ -38,15 +38,27 @@
     }
   }
 
-  // One stream. `EventSource` reconnects by itself after a drop, and the
-  // server's first event on a new connection is the whole listing, so a
-  // reconnect needs no catch-up of its own.
+  // One read, then one stream. The read is the first paint, and all there
+  // is where no stream delivers (a browser without `EventSource`, the docs
+  // demo); a frame from the stream is newer and the read never replaces
+  // one. `EventSource` reconnects by itself after a drop, and the server's
+  // first event on a new connection is the whole listing, so a reconnect
+  // needs no catch-up of its own.
   $effect(() => {
+    let heard = false;
+    apiFetch('/api/notifications')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((first) => {
+        if (first && !heard) take(first);
+      })
+      .catch(() => {});
     if (typeof EventSource !== 'function') return;
     const source = new EventSource('/api/notifications/events');
     source.onmessage = (event) => {
       try {
-        take(JSON.parse(event.data));
+        const next = JSON.parse(event.data);
+        heard = true;
+        take(next);
       } catch {
         // A frame that is not JSON says nothing; the next one will.
       }
@@ -99,7 +111,7 @@
   class:active={open}
   class:unread={mark !== ''}
   title="notifications"
-  aria-label={mark ? `notifications, ${mark} unread` : 'notifications'}
+  aria-label={view.state === 'error' ? 'notifications, could not be read' : mark ? `notifications, ${mark} unread` : 'notifications'}
   aria-expanded={open}
   onclick={() => (open = !open)}
 >

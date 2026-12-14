@@ -1889,6 +1889,36 @@ mod tests {
     }
 
     use super::*;
+
+    /// The join between a run's ledger row and the bell: a run that failed
+    /// lands in the log the web app reads, under the mecha home, wherever
+    /// the trigger store itself was pointed. A done run and a run started
+    /// by hand land nothing.
+    #[test]
+    fn a_failed_scheduled_run_lands_in_the_log_the_bell_reads() {
+        let home = crate::testenv::HomeGuard::new("trigger-notifies");
+        let reader = || {
+            NotificationStore::at(NotificationStore::root_under(&home.dir))
+                .list(10)
+                .unwrap()
+        };
+
+        let mut done = RunRecord::started("morning", None, false);
+        done.status = RunStatus::Ok;
+        post_notification(&done);
+        let mut by_hand = RunRecord::started("morning", None, true);
+        by_hand.status = RunStatus::Error;
+        post_notification(&by_hand);
+        assert_eq!(reader().items.len(), 0);
+
+        let mut failed = RunRecord::started("morning", None, false);
+        failed.status = RunStatus::Error;
+        post_notification(&failed);
+        let listing = reader();
+        assert_eq!(listing.unread, 1);
+        assert_eq!(listing.items[0].notification.name, "morning");
+        assert_eq!(listing.items[0].notification.conclusion, Conclusion::Failed);
+    }
     use clap::CommandFactory;
 
     /// A trigger store and a sessions directory in one scratch place.

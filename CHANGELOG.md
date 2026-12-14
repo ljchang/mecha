@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A notification bell on every page of the web app.** A scheduled run
+  that failed, did not finish, was blocked, or is waiting on you now shows
+  as a toast when it happens, a count on the bell and in the tab's title,
+  and a line in the list behind the bell that opens the run. It says the
+  run's name and how it ended, never what the run wrote. It stays inside
+  the web app: with no tab open nothing interrupts, and what arrived is in
+  the bell on the next visit. A run started by hand with
+  `mecha trigger run` does not ring. On a phone, view headers leave room
+  for the bell beside the gear.
 - **A calendar tab in the web app.** The week across every mail account's
   calendars, read without a model: a toggle per calendar, an event's time,
   place, people and description on a click, and the same week as a list on

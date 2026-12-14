@@ -199,6 +199,10 @@ needs the parked question to hold more.
   notices as now. Outside them, items wait in Needs you.
 - **A notification carries a title and outcome, never content**, so nothing
   private lands on a lock screen.
+- **Nothing retires a line yet.** The log gains one line per notification
+  and one per read, and is read whole on each change. At a few lines a
+  week that is nothing; it wants a cut and a `doctor` reading before task
+  runs and follow-ups post too (step 3).
 
 ## 7. What it replaces, and what it does not
 
