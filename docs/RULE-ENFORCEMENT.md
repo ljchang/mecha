@@ -38,7 +38,9 @@ The idea of the table, and the ladder, are from the `correct` skill in pstack
 
 | Rule | Held by |
 |---|---|
-| A new `Config` field is reachable from a file | `config.rs`: `every_field_of_config_is_reachable_from_a_file` and its three companions. **Gap:** an `Option` field defaulting to `None` is covered only once it is added to that test's hand-kept `present` list |
+| Taint is the conversation's, and survives a turn boundary | The type: it lives on `agent::Conversation` beside the messages, so a run has none of its own. `agent.rs`: `taint_survives_a_turn_boundary`; `session.rs`: `taint_records_merge_so_a_later_clean_one_cannot_disarm_the_interlock` |
+| Provenance gates learning | `appraisal_store.rs`: `a_tainted_sessions_reflection_stays_tainted`; `Origin` classifies unknown as untrusted |
+| A staging failure refuses the call | `agent.rs`: `a_failed_staging_fails_closed`, beside `a_routed_call_is_staged_not_executed` |
 | `mecha-vault` has no edge to the agent's crates, either way | `mecha-vault/tests/no_edge.rs` |
 | The tool registry's order is stable | The type: `tool::Registry` keeps a private `BTreeMap` and iterates its values |
 | The refusal prefix comes from the variant | The type `tool::Decision` (an approver returns a variant, never text), and `agent.rs`: `the_gate_refuses_as_dispatch_does` |
@@ -56,13 +58,15 @@ The idea of the table, and the ladder, are from the `correct` skill in pstack
 
 | Rule | Held by | Not held |
 |---|---|---|
+| A new `Config` field is reachable from a file | `config.rs`: `every_field_of_config_is_reachable_from_a_file` and its three companions | A field on a nested layer (`HarnessLayer`, `SkillsLayer`, `WebLayer`) is not walked: it parses, is never applied, and every test stays green — the companion test says so in its own comment. And an `Option` field defaulting to `None` is covered only once added to the test's hand-kept `present` list |
+| The interlock refuses a `Chosen` send once private and untrusted are both present | `agent.rs`: `a_blind_send_survives_the_armed_interlock`, `an_unrouted_send_still_hits_the_interlock` | `Blind` is earned by a schema with no destination, and nothing checks that a tool declaring it has one; `search.rs`: `the_search_tool_declares_both_trifecta_legs_it_touches` covers `web_search` alone |
 | Every modal sizes its list through `tui::list_height` | A tiny-terminal draw test per existing modal | A new modal is covered only if its author writes one. A test over `tui/*.rs` refusing `.clamp(` near `saturating_sub(4)` would hold them all |
 | No persona text or data in the repository | `scripts/check-private.py` from `.githooks/` at commit, message and push | Only on a clone that enabled the hooks; CI cannot see the store. `mecha doctor` could say when `core.hooksPath` is unset |
-| `timezone` is an IANA name, never an offset | `Config::validate` refuses what `chrono_tz` cannot parse | `Etc/GMT+5` and the legacy fixed-offset names are IANA names and offsets both; whether they are refused was not checked |
+| `timezone` is an IANA name, never an offset | `Config::validate` refuses what `chrono_tz` cannot parse | `Etc/GMT+5` and the legacy fixed-offset names are IANA names and offsets both, and `validate` asks only whether the name parses, so they are accepted |
 | A refusal is read from the stop reason before the content | Decoding is tested in `provider/anthropic.rs` | Each caller checks `StopReason::Refusal` for itself; a new caller can skip it. An accessor that returns `Err` on a refusal would make skipping it impossible |
 | A sandbox that fails preflight stops the run | `tests/sandbox_backends.rs`: `a_backend_that_cannot_run_fails_preflight_rather_than_degrading_to_unconfined` | The line in `setup.rs` that turns the failed preflight into a refused start has no test of its own |
 | A new feature is registered everywhere | `feature.rs`: `every_variant_is_in_all`, the exhaustive matches, the web app's id test | `PANE_FEATURE`, and the owner-guard route list — `ARCHITECTURE.md` §Features says so itself |
-| Skips become failures in CI | `MECHA_TEST_REQUIRE_BACKENDS=1` on the `backends` and `seatbelt` jobs | Several test targets read the variable and never run under it in CI; nothing compares the list of readers with the jobs' arguments |
+| Skips become failures in CI | `MECHA_TEST_REQUIRE_BACKENDS=1` on the `voice`, `backends` and `seatbelt` jobs | Several test targets read the variable and never run under it in CI; nothing compares the list of readers with the jobs' arguments |
 
 ## Prose only
 
@@ -70,7 +74,7 @@ The idea of the table, and the ladder, are from the `correct` skill in pstack
 |---|---|
 | Every model-supplied path goes through `ToolCtx::resolve` | `resolve` returns a plain `PathBuf`, so nothing tells a jailed path from a raw one. A `Jailed` newtype only `resolve` can build, required by the file helpers. This is the path jail; it is the row most worth moving |
 | A tool that reaches the network calls `.from_outside()` | Tested for `web_search`, `http_fetch` and MCP, tool by tool. A new tool that forgets is silently clean, since taint keys off `external`. A table test over every tool whose `Capabilities` declare `untrusted_input` |
-| `agent.rs` never matches on a provider name | `Provider::id()` is reachable, so a match compiles. None exists today. A test over the source of `agent.rs` refusing the provider names |
+| `agent.rs` never matches on a provider name | `Provider::id()` is reachable, so a match compiles. None exists today. A test over the source of `agent.rs` refusing the provider names, comments stripped first: every mention there today is prose |
 | `mecha-slack` has no `mecha-core` dependency | Cargo would accept the edge. One more case in `no_edge.rs`, whose manifest parser already reads this crate |
 | `mecha-netguard` has no dependency at all | The same parser, asserting the table is empty |
 | An unknown variant read from an append-only store degrades | Done site by site, each with its own test; nothing finds a new enum field that has neither `#[serde(other)]` nor a lenient deserializer |
