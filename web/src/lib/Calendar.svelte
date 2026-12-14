@@ -200,30 +200,46 @@
     drag = { event: s.event, was, edge, x: e.clientX, y: e.clientY, moved: false, form: null };
     window.addEventListener('pointermove', dragMove);
     window.addEventListener('pointerup', dragEnd);
+    window.addEventListener('pointercancel', dragDrop);
   }
   function dragMove(e) {
     if (!drag) return;
+    // Let go where no `pointerup` was heard (a pen lifted out of range):
+    // the drag is dropped, never finished by a later click.
+    if (!(e.buttons & 1)) return dragStop(true);
     if (!drag.moved && Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) < 5) return;
     const over = document.elementsFromPoint(e.clientX, e.clientY).find((el) => el.classList?.contains('col'))?.dataset.date;
-    const days = over && drag.edge === 'move' ? dates.indexOf(over) - dates.indexOf(drag.was.date) : (drag.days ?? 0);
+    const from = dates.indexOf(drag.was.date);
+    const days = over && from >= 0 && drag.edge === 'move' ? dates.indexOf(over) - from : (drag.days ?? 0);
     drag.moved = true;
     drag.days = days;
     drag.form = shifted(drag.was, drag.edge, days, ((e.clientY - drag.y) / HOUR) * 60);
   }
-  function dragStop() {
+  const dragDrop = () => dragStop(true);
+  // `released`: the button is already up. Escape drops a drag with it
+  // still down, and the click comes when it is let go.
+  function dragStop(released = false) {
     window.removeEventListener('pointermove', dragMove);
     window.removeEventListener('pointerup', dragEnd);
+    window.removeEventListener('pointercancel', dragDrop);
     const d = drag;
     drag = null;
+    // The click that ends a drag, finished or dropped, is not a click on
+    // the event or on the day under it.
+    if (d?.moved) {
+      dragged = true;
+      const clear = () => setTimeout(() => (dragged = false), 0);
+      if (released) clear();
+      else window.addEventListener('pointerup', clear, { once: true });
+    }
     return d;
   }
   function dragEnd() {
-    const d = dragStop();
+    const d = dragStop(true);
     if (!d?.moved) return;
-    // The click that ends a drag is not a click on the event.
-    dragged = true;
-    setTimeout(() => (dragged = false), 0);
-    const out = editBody(d.form, d.was);
+    // A title is the form's to ask for: an untitled event still moves.
+    const out = editBody(d.form, d.was, true);
+    if (out.error) return (writeError = `“${d.event.title || 'untitled'}” was not moved: ${out.error}`);
     if (!out.body) return;
     const ev = d.event;
     const name = `“${ev.title || 'untitled'}”`;
@@ -432,8 +448,12 @@
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const el = e.target;
     if (el instanceof HTMLElement && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))) return;
-    if (e.key === 'Escape' && drag) dragStop();
-    else if (e.key === 'Escape' && form) form = null;
+    if (drag) {
+      // Nothing else is done from the keyboard with an event in hand.
+      if (e.key === 'Escape') dragStop();
+      return;
+    }
+    if (e.key === 'Escape' && form) form = null;
     else if (e.key === 'Escape' && picked) picked = null;
     else if (e.key === 'z' && held) undo();
     else if (e.key === 'ArrowLeft') page(-1);

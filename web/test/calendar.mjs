@@ -394,6 +394,14 @@ assert.equal(layerHues(null).size, 0);
   // Never shorter than a step, never past midnight.
   assert.deepEqual(at(shifted(base, 'end', 0, -600)), ['2031-05-06', '09:00', '2031-05-06', '09:15']);
   assert.deepEqual(at(shifted(base, 'end', 0, 6000)), ['2031-05-06', '09:00', '2031-05-07', '00:00']);
+  // It lands on the quarter hour, wherever it began.
+  const odd = { ...base, start: '09:07', end: '09:37' };
+  assert.deepEqual(at(shifted(odd, 'move', 0, 60)), ['2031-05-06', '10:00', '2031-05-06', '10:30']);
+  assert.deepEqual(at(shifted(odd, 'end', 0, 40)), ['2031-05-06', '09:07', '2031-05-06', '10:15']);
+  // An untitled event moves; the form still asks for a title.
+  const bare = { ...base, title: '' };
+  assert.ok(editBody(shifted(bare, 'move', 0, 60), bare).error);
+  assert.equal(editBody(shifted(bare, 'move', 0, 60), bare, true).body.start_time, '2031-05-06T10:00:00');
   const dragged = shifted(base, 'move', 0, 30);
   assert.equal(dragged.startMin, 570);
   assert.equal(dragged.endMin, 630);
