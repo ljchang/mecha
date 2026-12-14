@@ -8,7 +8,10 @@ reason and records it; the reason does not change the redraw, and for
 on record with its setting in words, as every marked one was (§9).
 Nothing reads a verdict back into a picture yet.** The owner ruled IL1–IL8,
 IL10 and IL11 on 2026-12-10, and IL9 in two parts (on demand, 2026-12-10;
-the model, EmbeddingGemma 2, 2026-12-11). IL12–IL14 are open, and IL15 was ruled and built on 2026-12-12 (§10).
+the model, EmbeddingGemma 2, 2026-12-11). IL12–IL14 are open, and IL15
+was ruled and built on 2026-12-12 (§10). Step 3 (judge calibration) is
+built and its first read is in §9; it gates nothing, and IL16, the bar a
+judge must clear, is open.
 
 This document designs how mecha's pictures get better from use. Today they
 get better only when the owner notices a failure, a session studies it,
@@ -326,6 +329,44 @@ outfit's bank is a later extension of the same mechanism.
   comes from the identity bands already measured (E1 in
   `IMAGE-COMPILER-RESEARCH.md`) and is re-measured on the bank's own
   candidates.
+
+  **Measured 2026-12-14, on the pictures the owner rated.** These are the
+  bank's likeliest first candidates. The 75 rated pictures that show a
+  face were each compared (`mecha imagelib face compare --character`)
+  with every library character whose portrait shows a face, 14 of 16.
+  One picture's reading gives its character no similarity, so which
+  character is its own could not be told and it is left out: 74 pictures,
+  81 pairs of a picture with its own character and 955 pairs with
+  another. The command compares with a character's `Face` reference when
+  it has one (`Library::face_picture`), where the judge of step 3 reads
+  the portrait. Here each of the 14 resolved to its portrait, as the
+  command's `reference` line said, so the anchor is the judge's. A
+  re-measurement after a character gains a `Face` reference must check
+  that line again. The first two columns are the command's own scores,
+  a character's best face in the picture with no face kept from a second
+  character. The third is from the judge's kept readings, where each face
+  goes to at most one person (`replay_judge::assign`); the two can differ
+  only on a picture of more than one person.
+
+  | Threshold | Own character passes | Another character passes | Liked pictures called not them |
+  |---|---|---|---|
+  | 0.35 (`IDENTITY_MATCH`) | 68 of 81 | 0 of 955 | 8 of 51 |
+  | 0.30 | 72 of 81 | 1 of 955 | 4 of 51 |
+  | 0.25 | 76 of 81 | 3 of 955 | 2 of 51 |
+  | 0.20 | 76 of 81 | 9 of 955 | 2 of 51 |
+
+  Another character scores 0.02 at the median, 0.18 at the 99th
+  percentile and 0.33 at most, which agrees with E1's band. What it
+  says for the bank: 0.35 admits no other character, and a liked picture
+  it turns away is one candidate fewer, so the bank can keep it. What it
+  says for the judge of step 3 is different, since there a strict
+  threshold flags pictures the owner liked: 0.25 would bring its false
+  alarms under IL16's proposed line. Two limits on the reading. Another
+  library character stands in for a wrong face, and a wrong face in
+  practice is more often one the image model made up; no picture is
+  marked `not_them` yet. And 16 of the 68 liked pictures show no face the
+  detector finds, so no threshold says anything about them. Whether the
+  judge and the bank take different thresholds is the owner's to rule.
 - **Origin follows the existing rule.** `Reference::origin` already records
   who attached a reference, and a clean conversation writes directly (the
   owner's ruling, 2026-10-14). A candidate from a non-clean conversation
