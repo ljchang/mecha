@@ -281,7 +281,15 @@ approves, and a release approved there is held to them.
   is "not the owner's own". The episode has to say what happened: the
   owner changed who it went to and sent it. So the outcome for a
   re-addressed release is a word of its own, not `SentEdited` reused.
-  Only the diff `mecha reflect` mines stays `args` alone.
+  Two more readers compare `args` to ask "is this still the draft that
+  was assessed": `ensure_prediction_ready`, on every release, and
+  `prediction_resolution`. A re-addressed draft is not the draft that was
+  assessed, since who receives it is part of what a forecast of the
+  owner's act was about. Both read the recipients mark as a change, so a
+  guided draft is assessed again before it goes and its earlier
+  prediction resolves as `Changed`, not as observed. The one reader that
+  stays `args` alone is the diff `mecha reflect` mines, so that an
+  address never becomes a learned rule.
 - **The pin travels beside the arguments, not in them.** It is the
   release's own input (`mecha outbox approve --expect-recipients`), handed
   to the send and never stored in the draft or anywhere on the item. It
@@ -385,7 +393,7 @@ the thread, and the match above no longer says the two drafts go to the
 same people. Releasing the newer draft leaves an edited or re-addressed
 older one waiting, marked as an earlier version, and the owner picks.
 
-**No new state.** `status` is a bare string in an append-only store, so a
+**No new status word.** `status` is a bare string in an append-only store, so a
 fourth word would be read by code the compiler cannot find. The store
 already has what is needed: a draft that is `rejected` by someone other
 than the owner. Three readers already tell it from the owner's verdict.
@@ -513,13 +521,17 @@ words, and each is cheap to change before its step is built:
    cards as they are today. First, because it is the one that stops a
    wrong send.
 2. **Recipients the owner can edit** (§3.5): the field, its two refusals,
-   the control on the card, and the six readers that must not call a
-   re-addressed release unchanged.
+   the control on the card, the six readers that must not call a
+   re-addressed release unchanged, and the two that ask whether it is
+   still the draft that was assessed.
 3. **One card, and drafts on the thread in the Mail tab** (§3.2), with the
    outbox's verbs.
 4. **The outbox page moves into Mail** as its Drafts list, with the tab's
    count, Home's link, the old address, and `ARCHITECTURE.md` §The task
-   board's text (§3.2, §3.4, §3.7).
+   board's text (§3.2, §3.4, §3.7). The page is a core store's and the
+   tab is an optional feature's, so this step walks `ARCHITECTURE.md`
+   §Features, *Adding a feature* for the moved view (#654 missed one
+   entry there, and a deep link with the feature off showed a raw error).
 5. **Send on the compose form sends** (§3.2), through the hold, staged as
    not a model's draft, with a test that the release is stamped the
    owner's, that it signs nothing for drafting, and that nothing a model
