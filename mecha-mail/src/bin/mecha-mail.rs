@@ -2048,6 +2048,36 @@ fn set_default(name: Option<String>, mail: bool, calendar: bool) -> Result<()> {
 mod tests {
     use super::*;
 
+    /// `serve` and this binary are installed apart, and `--skip` is the one
+    /// thing the calendar page's read passes between them: the pairs must
+    /// parse as pairs, flat and in order, whatever a calendar id looks like.
+    #[test]
+    fn events_takes_skip_as_pairs_and_an_id_may_look_like_a_flag() {
+        use clap::Parser;
+        let parse = |extra: &[&str]| {
+            let mut args = vec!["mecha-mail", "events", "--from", "a", "--to", "b"];
+            args.extend_from_slice(extra);
+            Cli::try_parse_from(args)
+        };
+        let skips = |extra: &[&str]| match parse(extra).unwrap().command {
+            Some(Command::Events { skip, .. }) => skip,
+            _ => panic!("not the events verb"),
+        };
+        assert!(skips(&[]).is_empty());
+        assert_eq!(
+            skips(&["--skip", "work", "c1", "--skip", "home", "c2"]),
+            ["work", "c1", "home", "c2"]
+        );
+        // A provider's id is third-party text: one that starts with a dash,
+        // or is another flag's name, is still this flag's value.
+        assert_eq!(
+            skips(&["--skip", "work", "--from", "--skip", "home", "-x"]),
+            ["work", "--from", "home", "-x"]
+        );
+        // Half a pair is refused, never read as a calendar with no account.
+        assert!(parse(&["--skip", "work"]).is_err());
+    }
+
     #[test]
     fn rules_apply_filter_requires_dry_run_at_argument_parsing() {
         use clap::Parser;

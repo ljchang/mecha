@@ -1823,6 +1823,13 @@ fn window_calendar(cal: &Value, events: Option<Result<Vec<Value>, String>>) -> V
     out
 }
 
+/// Whether `calendar_window` was asked to leave this calendar unread. A
+/// calendar is its account and its id together: ids repeat across accounts
+/// (`primary`, or one shared calendar seen from two logins).
+fn is_skipped(skip: &[(String, String)], account: &str, id: &str) -> bool {
+    skip.iter().any(|(a, c)| a == account && c == id)
+}
+
 /// Calendars of one account read at once by `calendar_window`. Graph's
 /// documented Outlook limit is four requests in flight per app per mailbox,
 /// and it answers past that with a 429; an account with twenty calendars
@@ -2079,7 +2086,7 @@ impl MailTools {
             };
             let cals = in_order_at_most(WINDOW_READS_PER_ACCOUNT, cals, |c| async move {
                 let id = c["id"].as_str().unwrap_or("primary").to_string();
-                if skip.iter().any(|(acct, cal)| *acct == a.name && *cal == id) {
+                if is_skipped(skip, &a.name, &id) {
                     return window_calendar(&c, None);
                 }
                 let events = events_one(a, &id, time_min, time_max).await;
@@ -3566,6 +3573,16 @@ mod tests {
         assert_eq!(window_stamp("2026-08-10", true), "2026-08-10");
         // Unparseable is handed over, not dropped and not guessed.
         assert_eq!(window_stamp("next tuesday", false), "next tuesday");
+    }
+
+    #[test]
+    fn a_skip_names_one_calendar_of_one_account() {
+        let skip = vec![("work".to_string(), "primary".to_string())];
+        assert!(is_skipped(&skip, "work", "primary"));
+        // The same id under another account is another calendar, still read.
+        assert!(!is_skipped(&skip, "home", "primary"));
+        assert!(!is_skipped(&skip, "work", "team"));
+        assert!(!is_skipped(&[], "work", "primary"));
     }
 
     #[test]
