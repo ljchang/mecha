@@ -1049,6 +1049,10 @@ impl Provider for Capture {
         self.inner.wire_body(&self.prepare(req), stream)
     }
 
+    fn prompt_terms(&self, req: &CompletionRequest) -> Option<String> {
+        self.inner.prompt_terms(&self.prepare(req))
+    }
+
     async fn complete(
         &self,
         req: &CompletionRequest,

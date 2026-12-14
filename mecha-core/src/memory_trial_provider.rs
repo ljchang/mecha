@@ -166,6 +166,9 @@ impl Provider for LocalTrialProvider {
     fn wire_body(&self, req: &CompletionRequest, stream: bool) -> Option<serde_json::Value> {
         self.inner.wire_body(req, stream)
     }
+    fn prompt_terms(&self, req: &CompletionRequest) -> Option<String> {
+        self.inner.prompt_terms(req)
+    }
     async fn complete(
         &self,
         req: &CompletionRequest,

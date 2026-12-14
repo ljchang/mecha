@@ -227,6 +227,53 @@ impl OpenAiCompatible {
         if let Some(s) = self.seed {
             obj.insert("seed".into(), json!(s));
         }
+        let kwargs = self.template_kwargs(req);
+        if !kwargs.is_empty() {
+            obj.insert("chat_template_kwargs".into(), Value::Object(kwargs));
+        }
+        // llama-server's per-request reasoning cap, read only for a template
+        // with thinking tags (`server-common.cpp`); measured honoured on
+        // 2026-10-03 (a 128-token cap cut a looping persona's reasoning to
+        // ~490 characters). Only when asked, so every other request's bytes
+        // are unchanged, and only to a llama-server (`self.llama_server`): unlike
+        // `enable_thinking` above, whose one caller (the director) degrades to
+        // an undirected sentence, this rides a persona's spoken reply, and a
+        // 400 from a strict endpoint is `Invalid`, never retried or failed
+        // over, so the caller would hear nothing (review of #541). Elsewhere
+        // the server keeps its own budget.
+        if let (Some(budget), true) = (req.think_budget, self.llama_server) {
+            obj.insert("reasoning_budget_tokens".into(), json!(budget));
+        }
+        if stream {
+            obj.insert("stream".into(), json!(true));
+            obj.insert("stream_options".into(), json!({"include_usage": true}));
+        }
+        if !req.tools.is_empty() {
+            let tools: Vec<Value> = req
+                .tools
+                .iter()
+                .map(|t| {
+                    json!({"type": "function", "function": {
+                        "name": t.name,
+                        "description": t.description,
+                        "parameters": t.input_schema,
+                    }})
+                })
+                .collect();
+            obj.insert("tools".into(), json!(tools));
+            if req.tool_choice == crate::message::ToolChoice::None {
+                obj.insert("tool_choice".into(), json!("none"));
+            }
+        }
+        body
+    }
+
+    /// The `chat_template_kwargs` a request carries: what this provider
+    /// tells the server's chat template beyond the messages. Shared by
+    /// [`body`](Self::body), which sends them, and
+    /// [`Provider::prompt_terms`], which tells the cache lens they are part
+    /// of the prompt.
+    fn template_kwargs(&self, req: &CompletionRequest) -> serde_json::Map<String, Value> {
         // Only an explicit "no": llama-server's Jinja chat templates (Qwen,
         // Gemma) read `enable_thinking` from here, and llama-server ignores
         // the key for a template that does not use it. OpenAI's own API
@@ -278,44 +325,7 @@ impl OpenAiCompatible {
         ) {
             kwargs.insert("reasoning_effort".into(), json!(effort));
         }
-        if !kwargs.is_empty() {
-            obj.insert("chat_template_kwargs".into(), Value::Object(kwargs));
-        }
-        // llama-server's per-request reasoning cap, read only for a template
-        // with thinking tags (`server-common.cpp`); measured honoured on
-        // 2026-10-03 (a 128-token cap cut a looping persona's reasoning to
-        // ~490 characters). Only when asked, so every other request's bytes
-        // are unchanged, and only to a llama-server (`self.llama_server`): unlike
-        // `enable_thinking` above, whose one caller (the director) degrades to
-        // an undirected sentence, this rides a persona's spoken reply, and a
-        // 400 from a strict endpoint is `Invalid`, never retried or failed
-        // over, so the caller would hear nothing (review of #541). Elsewhere
-        // the server keeps its own budget.
-        if let (Some(budget), true) = (req.think_budget, self.llama_server) {
-            obj.insert("reasoning_budget_tokens".into(), json!(budget));
-        }
-        if stream {
-            obj.insert("stream".into(), json!(true));
-            obj.insert("stream_options".into(), json!({"include_usage": true}));
-        }
-        if !req.tools.is_empty() {
-            let tools: Vec<Value> = req
-                .tools
-                .iter()
-                .map(|t| {
-                    json!({"type": "function", "function": {
-                        "name": t.name,
-                        "description": t.description,
-                        "parameters": t.input_schema,
-                    }})
-                })
-                .collect();
-            obj.insert("tools".into(), json!(tools));
-            if req.tool_choice == crate::message::ToolChoice::None {
-                obj.insert("tool_choice".into(), json!("none"));
-            }
-        }
-        body
+        kwargs
     }
 
     fn request(&self, body: &Value) -> reqwest::RequestBuilder {
@@ -355,6 +365,11 @@ impl Provider for OpenAiCompatible {
 
     fn vision(&self) -> bool {
         self.vision
+    }
+
+    fn prompt_terms(&self, req: &CompletionRequest) -> Option<String> {
+        let kwargs = self.template_kwargs(req);
+        (!kwargs.is_empty()).then(|| Value::Object(kwargs).to_string())
     }
 
     fn wire_body(&self, req: &CompletionRequest, stream: bool) -> Option<Value> {

@@ -133,6 +133,20 @@ pub trait Provider: Send + Sync {
         None
     }
 
+    /// What this provider adds to `req`'s *prompt* that the request itself
+    /// does not hold: the words a chat template renders from the provider's
+    /// own settings (a llama-server's `chat_template_kwargs`: the thinking
+    /// switch and level). `None` when it adds nothing. For
+    /// [`cache_lens`](crate::cache_lens), which must tell a prompt the
+    /// harness changed from a prefix the server dropped: Qwen4's template
+    /// writes the level as the prompt's first line, so a spoken turn sent at
+    /// its own level shares no prefix with the typed turn before it, and
+    /// nothing in the request says why. A wrapper answers for the provider
+    /// it sends through.
+    fn prompt_terms(&self, _req: &CompletionRequest) -> Option<String> {
+        None
+    }
+
     /// Run one turn. With `sink`, stream and emit deltas as they arrive; the
     /// accumulated response is still returned.
     async fn complete(
@@ -248,6 +262,9 @@ impl Provider for Halting {
     }
     fn wire_body(&self, req: &CompletionRequest, stream: bool) -> Option<serde_json::Value> {
         self.inner.wire_body(req, stream)
+    }
+    fn prompt_terms(&self, req: &CompletionRequest) -> Option<String> {
+        self.inner.prompt_terms(req)
     }
     async fn complete(
         &self,
@@ -639,6 +656,11 @@ impl Provider for Failover {
     /// not, and then under its own model name.
     fn wire_body(&self, req: &CompletionRequest, stream: bool) -> Option<serde_json::Value> {
         self.primary.wire_body(req, stream)
+    }
+
+    /// The primary's, for the same reason.
+    fn prompt_terms(&self, req: &CompletionRequest) -> Option<String> {
+        self.primary.prompt_terms(req)
     }
 
     async fn complete(

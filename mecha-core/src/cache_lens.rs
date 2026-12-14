@@ -168,6 +168,26 @@ impl CacheLens {
         self.observe_at(request, usage, sent, Instant::now())
     }
 
+    /// [`CacheLens::observe_sent`] with what the provider adds to the prompt
+    /// from its own settings ([`Provider::prompt_terms`]): the loop's entry.
+    /// The terms count as the system's, which is where a template writes
+    /// them, so a request sent at another thinking level is a surface the
+    /// harness changed (`system_changed`), never an unexplained drop.
+    ///
+    /// [`Provider::prompt_terms`]: crate::provider::Provider::prompt_terms
+    pub fn observe_sent_with(
+        &mut self,
+        request: &CompletionRequest,
+        terms: Option<&str>,
+        usage: &Usage,
+        sent: Instant,
+    ) -> Verdict {
+        self.terms = terms.map(str::to_owned);
+        let verdict = self.observe_at(request, usage, sent, Instant::now());
+        self.terms = None;
+        verdict
+    }
+
     /// The same with both instants passed in, so a test can put an idle gap
     /// between two runs without sleeping through it: `sent` ends the gap
     /// before this request, `done` starts the one after it.
@@ -184,7 +204,10 @@ impl CacheLens {
             + crate::pressure::message_bytes(&request.messages);
         let total_input = usage.total_input();
         let current = Prev {
-            system: hash_of(&request.system),
+            // The provider's own prompt terms ride with the system: a
+            // level a template writes at the head of the prompt moves the
+            // whole prefix when it changes (`observe_sent_with`).
+            system: hash_of(&(&request.system, &self.terms)),
             // The tool choice rides with the tools: a provider that keys its
             // message cache on it (Anthropic lists it as invalidating the
             // message blocks) re-reads the history on a closing request, and

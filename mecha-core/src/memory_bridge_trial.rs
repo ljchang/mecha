@@ -404,6 +404,9 @@ impl Provider for Recorder {
     fn wire_body(&self, req: &CompletionRequest, stream: bool) -> Option<serde_json::Value> {
         self.inner.wire_body(&Self::effective(req), stream)
     }
+    fn prompt_terms(&self, req: &CompletionRequest) -> Option<String> {
+        self.inner.prompt_terms(&Self::effective(req))
+    }
     async fn complete(
         &self,
         req: &CompletionRequest,
