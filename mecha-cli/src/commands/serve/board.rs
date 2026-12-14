@@ -251,7 +251,9 @@ fn run_summary(dir: &std::path::Path, session_id: &str) -> serde_json::Value {
         // a run a shutdown ended is `incomplete` here and not cut short
         // there, because this asks whether the owner got the whole answer.
         // A question it parked reads `needs-you` from its stop cause; the
-        // card joins whether that question is still open.
+        // card joins whether that question is still open. `errored` is
+        // false because this is only reached with an outcome record, and a
+        // run that errored wrote none.
         "conclusion": mecha_core::conclusion::of_stats(&stats, false, false),
         // The silent failure: the model stopped of its own accord with its
         // last call failed and answered as though it had not. An observation

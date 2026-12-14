@@ -70,8 +70,8 @@ you"), so the page rarely needs the category's name.
 | Outcome | Meaning | Reaches you? |
 |---|---|---|
 | `done` | Finished with something to show | In the list; push only if the schedule asks |
-| `nothing_to_report` (step 6, not built) | Finished, looked, found nothing | No card, a ledger line only |
-| `needs_you` | Parked a question or staged something for approval | Yes |
+| `nothing-to-report` (step 6, not built) | Finished, looked, found nothing | No card, a ledger line only |
+| `needs-you` | Parked a question or staged something for approval | Yes |
 | `blocked` | A send was refused, or every call it made was | Yes |
 | `failed` | Provider error, sandbox failure, crash | Yes |
 | `incomplete` | Timeout, shutdown, turn or budget cap, loop guard | Yes |
@@ -146,7 +146,7 @@ One page, named Autopilot, with three sections, newest first in each.
 
 ## 6. Delivery
 
-- **`needs_you`, `blocked`, `failed` and `incomplete` interrupt, inside the
+- **`needs-you`, `blocked`, `failed` and `incomplete` interrupt, inside the
   web app, on whatever page is open** (ruled, D4). One notification layer
   lives in the app shell, above every page: a toast when the event arrives,
   a bell with a count and a list of what is unread, and the count in the
@@ -165,7 +165,7 @@ One page, named Autopilot, with three sections, newest first in each.
   notifications as records any channel could read, and builds no Slack
   sender.
 - **`done` is quiet by default** and can be set per schedule to notify.
-- **`nothing_to_report` sends nothing.**
+- **`nothing-to-report` sends nothing.**
 - **Active hours apply to every interruption**, not only to workflow
   notices as now. Outside them, items wait in Needs you.
 - **A notification carries a title and outcome, never content**, so nothing
