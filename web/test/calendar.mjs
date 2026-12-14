@@ -298,7 +298,6 @@ const sorted = [...many.values()].sort((x, y) => x - y);
 assert.ok(sorted.every((h, i) => i === 0 || h - sorted[i - 1] >= 8), String(sorted));
 assert.equal(layerHues(null).size, 0);
 
-console.log('ok   calendar');
 
 // The view before the owner picks one, and after.
 {
@@ -307,3 +306,5 @@ console.log('ok   calendar');
   assert.equal(viewOf('month', false), 'month');
   assert.equal(viewOf('agenda', true), 'week');
 }
+
+console.log('ok   calendar');
