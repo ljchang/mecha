@@ -359,6 +359,8 @@ assert.equal(layerHues(null).size, 0);
   // when there are any, on a change only when the list is another list.
   assert.deepEqual(guestsOf(' wen@lab.example.edu, ito@example.org;WEN@lab.example.edu ').list, ['wen@lab.example.edu', 'ito@example.org']);
   assert.deepEqual(guestsOf('').list, []);
+  assert.ok(guestsOf(Array(101).fill('a@x.org').join(' ')).error);
+  assert.ok(guestsOf(`${'a'.repeat(250)}@x.org`).error);
   for (const bad of ['wen', 'wen@lab', '@example.org', 'a@b@example.org', 'wen@.org', 'wen@lab.']) assert.ok(guestsOf(bad).error, bad);
   assert.deepEqual(editBody({ ...fresh, title: 'x', guests_text: 'wen@lab.example.edu' }).body.attendees, ['wen@lab.example.edu']);
   assert.equal(editBody({ ...fresh, title: 'x' }).body.attendees, undefined);

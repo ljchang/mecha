@@ -673,16 +673,18 @@ export const GUESTS_MAX = 100;
 
 /**
  * The addresses typed into the form's guests field, split on commas,
- * semicolons and spaces, each once: `{ list }` or `{ error }`. The server
- * refuses the same things.
+ * semicolons and spaces, each once: `{ list }` or `{ error }`. The count
+ * is taken before repeats are folded and an address is bounded, as the
+ * server does both (`mecha_mail::guests::parse`).
  */
 export function guestsOf(text) {
   const list = [];
-  for (const word of guestWords(text)) {
-    if (!/^[^\s@]+@[^\s@.][^\s@]*\.[^\s@]*[^\s@.]$/.test(word)) return { error: `“${word}” is not an address.` };
+  const words = guestWords(text);
+  if (words.length > GUESTS_MAX) return { error: `An event takes at most ${GUESTS_MAX} guests from here.` };
+  for (const word of words) {
+    if (word.length > 254 || !/^[^\s@]+@[^\s@.][^\s@]*\.[^\s@]*[^\s@.]$/.test(word)) return { error: `“${word}” is not an address.` };
     if (!list.some((a) => a.toLowerCase() === word.toLowerCase())) list.push(word);
   }
-  if (list.length > GUESTS_MAX) return { error: `An event takes at most ${GUESTS_MAX} guests from here.` };
   return { list };
 }
 
