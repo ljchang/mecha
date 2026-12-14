@@ -2551,6 +2551,11 @@ impl MailTools {
         let tz: chrono_tz::Tz = zone
             .parse()
             .map_err(|_| "`timezone` must be an IANA name to change a series".to_string())?;
+        // The three say one thing; two of them would be a change of time
+        // quietly not made.
+        if edit.start_time.is_some() && edit.all_day.is_none() {
+            return Err("a change of time to a series says `all_day` too".into());
+        }
         let changes = series::Changes {
             title: edit.title.clone(),
             description: edit.description.clone(),
@@ -2713,6 +2718,9 @@ impl MailTools {
                             let event = p.update_event(&place.master_id, &request).await?;
                             return Ok(Ok(shown(event)));
                         };
+                        if update {
+                            or_refuse!(series::graph_one_day(on, cut_on));
+                        }
                         let new = match update {
                             true => Some(or_refuse!(series::graph_following(
                                 &master,

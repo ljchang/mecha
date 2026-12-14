@@ -96,7 +96,24 @@ pub fn keeps_day(changes: &Changes, on: NaiveDate) -> Result<(), String> {
     }
 }
 
-const MOVED: &str = "this occurrence was moved to another day than its series gives it, so a                      change is made to this one only";
+const MOVED: &str = "this occurrence was moved to another day than its series gives it, so a \
+                     change is made to this one only";
+
+const OTHER_ZONE: &str = "this series is kept in another time zone, where this occurrence is on \
+                          another day, so a change from it on is made in the provider's own calendar";
+
+/// Whether the occurrence is on one day for the owner (`on`) and for the
+/// series (`there`, `graph_range_day`). A new Graph series carries the old
+/// pattern, whose weekday or day of the month was counted in the old
+/// series' zone, into a range counted in the owner's: where the two days
+/// differ the new series would skip the occurrence it was made for.
+pub fn graph_one_day(on: NaiveDate, there: NaiveDate) -> Result<(), String> {
+    if on == there {
+        Ok(())
+    } else {
+        Err(OTHER_ZONE.into())
+    }
+}
 
 /// Whether the occurrence is still on the day its series gives it. One
 /// moved to another day is refused a change from it on: the series is
@@ -855,6 +872,12 @@ mod tests {
             ),
             None
         );
+        // The owner's day and the series' day must be one for a new series.
+        assert!(graph_one_day(d(5, 20), d(5, 20)).is_ok());
+        assert!(graph_one_day(d(5, 21), d(5, 20))
+            .unwrap_err()
+            .contains("another time zone"));
+        assert!(!MOVED.contains("  ") && !OTHER_ZONE.contains("  "));
         // An occurrence moved to another day is changed alone.
         let moved = |start: &str| json!({"start": {"dateTime": start, "timeZone": "UTC"}});
         let tuesday = timed("2031-05-20T13:00:00Z");
