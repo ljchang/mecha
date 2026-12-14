@@ -326,6 +326,18 @@ assert.equal(layerHues(null).size, 0);
     op: 'create', account: 'work', calendar_id: 'c', title: 'Lunch',
     all_day: false, start_time: '2026-12-15T09:30:00', end_time: '2026-12-15T10:30:00',
   });
+  // A rule rides a create: once sends none, and what the server would
+  // refuse is said while the form is open. 15 December 2026 is a Tuesday.
+  assert.equal(fresh.repeat, 'none');
+  assert.equal(editBody({ ...fresh, title: 'x' }).body.repeat, undefined);
+  assert.deepEqual(editBody({ ...fresh, title: 'x', repeat: 'weekly', until: '2027-01-31' }).body.repeat, { every: 'weekly', until: '2027-01-31' });
+  assert.deepEqual(editBody({ ...fresh, title: 'x', repeat: 'weekdays' }).body.repeat, { every: 'weekdays', until: null });
+  assert.ok(editBody({ ...fresh, title: 'x', repeat: 'daily', until: '2026-12-14' }).error);
+  assert.ok(editBody({ ...fresh, title: 'x', repeat: 'fortnightly' }).error);
+  assert.ok(editBody({ ...fresh, title: 'x', date: '2026-12-29', end_date: '2026-12-29', repeat: 'monthly' }).error);
+  assert.ok(editBody({ ...fresh, title: 'x', date: '2028-02-29', end_date: '2028-02-29', repeat: 'yearly' }).error);
+  assert.ok(editBody({ ...fresh, title: 'x', date: '2026-12-28', end_date: '2026-12-28', repeat: 'monthly' }).body);
+  assert.ok(editBody({ ...fresh, title: 'x', date: '2026-12-19', end_date: '2026-12-19', repeat: 'weekdays' }).error);
   assert.ok(editBody({ ...fresh, title: 'x', end: '09:30' }).error);
   assert.ok(editBody({ ...fresh, title: 'x', date: '2026-02-30' }).error);
   assert.ok(editBody({ ...fresh, title: 'x', start: '25:00' }).error);

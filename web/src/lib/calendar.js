@@ -560,6 +560,7 @@ export function draftAt(date, minutes, cal) {
   return {
     op: 'create', account: cal.account, calendar_id: cal.id, event_id: null,
     title: '', location: '', description: '', all_day: false,
+    repeat: 'none', until: '',
     date, start: hhmm(start),
     end_date: end >= 1440 ? addDays(date, 1) : date, end: hhmm(end % 1440),
   };
@@ -611,6 +612,9 @@ export function editBody(form, was = null) {
   if (form.op === 'create') {
     const body = { ...head, title, ...times };
     for (const key of ['location', 'description']) if ((form[key] ?? '').trim()) body[key] = form[key].trim();
+    const rule = repeatOf(form);
+    if (rule.error) return rule;
+    if (rule.repeat) body.repeat = rule.repeat;
     return { body };
   }
   const body = { ...head, event_id: form.event_id };
@@ -622,6 +626,33 @@ export function editBody(form, was = null) {
   if (!was || !!was.all_day !== times.all_day || before.start_time !== times.start_time || before.end_time !== times.end_time) Object.assign(body, times);
   if (Object.keys(body).length === 4) return { same: true };
   return { body };
+}
+
+/** How a new event may repeat, in the order the form lists them. */
+export const REPEATS = [
+  ['none', 'Does not repeat'],
+  ['daily', 'Every day'],
+  ['weekdays', 'Every weekday (Mon to Fri)'],
+  ['weekly', 'Every week'],
+  ['monthly', 'Every month'],
+  ['yearly', 'Every year'],
+];
+
+/** A form's rule as the server takes it: `{}` for once, `{ repeat }`, or
+ *  `{ error }`. The server refuses the same things; said here first so the
+ *  form is still open to mend. */
+function repeatOf(form) {
+  const every = form.repeat ?? 'none';
+  if (every === 'none') return {};
+  if (!REPEATS.some(([word]) => word === every)) return { error: 'Pick how it repeats.' };
+  if (every === 'weekdays' && weekday(form.date) > 4) return { error: 'An event that repeats on weekdays starts on one.' };
+  // A day some months or years lack: the calendars disagree about those.
+  const [, month, dayOfMonth] = String(form.date).split('-').map(Number);
+  if (every === 'monthly' && dayOfMonth > 28) return { error: 'An event that repeats monthly starts on the 1st to the 28th.' };
+  if (every === 'yearly' && month === 2 && dayOfMonth === 29) return { error: 'An event that repeats yearly cannot start on 29 February.' };
+  const until = form.until || null;
+  if (until && (!isDate(until) || until < form.date)) return { error: 'It cannot stop repeating before it starts.' };
+  return { repeat: { every, until } };
 }
 
 /** What deleting `event` sends. */
