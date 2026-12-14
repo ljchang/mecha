@@ -315,12 +315,10 @@ const DETAIL_PROMPT_AWAY: &str = "Recreate this exact photograph. The same perso
     tone, clothing, background, lighting and framing. Sharp focus, fine natural texture in \
     skin, hair and fabric. Change nothing else.";
 
-/// The least a second pass's face may be like the first pass's and be kept
-/// ([`detail_verdict`]; ArcFace cosine). The two passes are one frame, so a
-/// kept face scores high: 0.72 to 0.96 over 28 pairs that the eye called
-/// the same person (2026-11-13), where two different people score under
-/// 0.3 and one person at two angles about 0.5.
-const DETAIL_ALIKE: f32 = 0.6;
+// The least a second pass's face may be like the first pass's and be kept
+// (`detail_verdict`): with the picture judges' other thresholds, where what
+// it was measured on is said.
+use crate::picture_judges::threshold::DETAIL_ALIKE;
 
 /// Whether a re-shoot's second pass is kept, by the faces of the two passes
 /// side by side (`face::FaceAnchors::beside`), or why not. The second pass

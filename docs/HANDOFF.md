@@ -125,9 +125,10 @@ so). Open work:
   merged, in `~/.mecha/imagelearn/judged/`; the merged build reads them
   and gives the same table (checked on the installed binary, 2026-12-14).
 - **Measured, not ruled: the face-match threshold** (2026-12-14, the
-  design's §6.2). At 0.35 (`replay_judge::IDENTITY_MATCH`) no picture
-  passes as another library character (0 of 955 pairs), which is what the
-  bank's admission wants, and 8 of 51 liked pictures are called not them.
+  design's §6.2). At 0.35 (`picture_judges::threshold::IDENTITY_MATCH`) no
+  picture passes as another library character (0 of 955 pairs), which is
+  what the bank's admission wants, and 8 of 51 liked pictures are called
+  not them.
   At 0.25 that is 2 of 51, with 3 of 955 wrong pairs passing. So the
   judge and the bank may want two thresholds where there is one constant.
   The owner has not said. 16 of 68 liked pictures show no face the

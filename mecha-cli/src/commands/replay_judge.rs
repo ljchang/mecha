@@ -1,5 +1,5 @@
 //! `mecha replay --judge` — the judges over a persona replay's renders
-//! (`persona::replay_judge`): each picture's faces, people and clauses,
+//! (`picture_judges`): each picture's faces, people and clauses,
 //! read against its scene record, and a contact sheet with one row per arm.
 //!
 //! It reads what `mecha replay --persona` left: the samples file and each
@@ -18,8 +18,9 @@ use crate::follow::Follower;
 use crate::setup::PersonaUse;
 use crate::GlobalOpts;
 use anyhow::{bail, Context, Result};
-use mecha_core::persona::replay_judge::{self as rj, Judgement, Verdict};
-use mecha_core::quarantine::{QuarantinedPass, Shown};
+use mecha_core::picture_judges::ask;
+use mecha_core::picture_judges::battery::{self as rj, Judgement};
+use mecha_core::quarantine::QuarantinedPass;
 use serde_json::Value;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -371,72 +372,6 @@ pub(crate) async fn arcface_weights() -> Result<std::path::PathBuf> {
     .await
 }
 
-/// How a question that never reached the judge is said in a judgement's
-/// errors: the model server down or unreachable, as against a judge that
-/// answered and could not be read. A caller that keeps readings tells the
-/// two apart by it (`mecha imagelearn calibrate`).
-pub(super) const UNREACHED: &str = "the judge could not be reached";
-
-/// How an empty answer is said: an HTTP 200 with nothing in it, which is the
-/// model server's trouble and not the picture's.
-pub(super) const EMPTY: &str = "the judge's answer was empty";
-
-/// One question, answered or not: the answer's text, or why there is none.
-async fn ask(
-    provider: &dyn mecha_core::provider::Provider,
-    request: mecha_core::message::CompletionRequest,
-) -> std::result::Result<String, String> {
-    let response = provider
-        .complete(&request, None)
-        .await
-        .map_err(|e| format!("{UNREACHED} ({e:#})"))?;
-    if response.stop_reason == mecha_core::message::StopReason::Refusal {
-        return Err("the judge refused".into());
-    }
-    let text = response.message.text();
-    if text.trim().is_empty() {
-        return Err(format!(
-            "{EMPTY} (its thinking may have taken the allowance)"
-        ));
-    }
-    Ok(text)
-}
-
-/// One question about one picture, answered or not.
-async fn ask_of(
-    provider: &dyn mecha_core::provider::Provider,
-    pass: &QuarantinedPass,
-    picture: &Shown,
-    question: &str,
-) -> std::result::Result<String, String> {
-    ask(provider, pass.ask_about(picture, question)).await
-}
-
-/// An answer read by `read`, or why there is no verdict: an answer it
-/// could not read is said too, so "nothing answered" never reads as
-/// "nothing to count".
-fn verdict<T>(
-    answer: std::result::Result<String, String>,
-    read: fn(&str) -> Option<T>,
-    j: &mut Judgement,
-) -> Option<T> {
-    let v = match answer {
-        Ok(a) => {
-            let v = read(&a);
-            if v.is_none() {
-                j.errors.push("an answer could not be read".into());
-            }
-            v
-        }
-        Err(e) => {
-            j.errors.push(e);
-            None
-        }
-    };
-    j.unanswered += usize::from(v.is_none());
-    v
-}
-
 /// The picture an edit started from, from its manifest: only a plain path
 /// inside the sample's workspace, and one the workspace holds. Either
 /// refusal is said, so a lost base-picture control never reads as a new
@@ -537,13 +472,17 @@ async fn judge_one(
     Ok(j)
 }
 
-/// The judges over one picture: its people, faces and identities, and
-/// every clause its `scene` says it shows, asked of the picture, of the
-/// picture it started from (`base_bytes`) and of each identified person's
-/// crop. What they said goes into `j`; where the picture and its record
-/// came from is the caller's (a replay's sample here, a picture the owner
-/// rated in `mecha imagelearn calibrate`), and so is `what`, the name its
-/// hold on the model is listed under.
+/// The judges over one picture (`picture_judges::ask`): its people, faces
+/// and identities, and every clause its `scene` says it shows, asked of
+/// the picture, of the picture it started from (`base_bytes`) and of each
+/// identified person's crop. What they said goes into `j`; where the
+/// picture and its record came from is the caller's (a replay's sample
+/// here, a picture the owner rated in `mecha imagelearn calibrate`), and so
+/// is `what`, the name its hold on the model is listed under.
+///
+/// What is this command's and not a judge's: the model is asked only when
+/// the owner is not using it, under a hold per picture, on the persona's
+/// judge binding.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn battery(
     follower: &Follower,
@@ -556,61 +495,29 @@ pub(super) async fn battery(
     base_bytes: Option<Vec<u8>>,
     scene: Option<mecha_core::scene::Scene>,
 ) -> Result<()> {
-    if let Some(s) = &scene {
-        j.people_recorded = s.people_known.then_some(s.people.len());
-    }
-    let clauses = scene.as_ref().map(rj::clauses).unwrap_or_default();
     // The detector and the picture's rendering for the model are CPU work:
     // off the runtime, as `imagegen` keeps the detector, and each picture
     // rendered once for all its questions.
-    let (seen, shown, shown_base, layout) = {
-        let bytes = bytes.clone();
-        let base_bytes = base_bytes.clone();
+    // On a copy, put back when the work is done: a task that fails leaves
+    // the caller's judgement as it was.
+    let (prepared, judged) = {
         let faces = faces.cloned();
-        let scene = scene.clone();
+        let mut judged = j.clone();
         tokio::task::spawn_blocking(move || {
-            (
-                faces.map(|f| f.identify(&bytes, scene.as_ref())),
-                Shown::of(&bytes),
-                base_bytes.as_deref().map(Shown::of),
-                base_bytes
-                    .as_deref()
-                    .and_then(|b| mecha_core::imagegen::layout_similarity(b, &bytes)),
-            )
+            let prepared = ask::prepare(
+                faces.as_deref(),
+                &mut judged,
+                &bytes,
+                base_bytes.as_deref(),
+                scene,
+            );
+            (prepared, judged)
         })
         .await?
     };
-    j.layout_similarity = layout;
-    let crops = match seen {
-        Some(seen) => {
-            j.faces = seen.faces;
-            j.identities = seen.identities;
-            j.errors.extend(seen.errors);
-            seen.crops
-        }
-        None => {
-            j.errors
-                .push("the face detector is not installed, so faces were not judged".into());
-            Vec::new()
-        }
-    };
-    let shown = match shown {
-        Ok(s) => s,
-        Err(e) => {
-            j.errors
-                .push(format!("the picture could not be shown: {e:#}"));
-            return Ok(());
-        }
-    };
-    let shown_base = match shown_base {
-        Some(Ok(s)) => Some(s),
-        Some(Err(e)) => {
-            j.errors.push(format!(
-                "the picture it started from could not be shown: {e:#}"
-            ));
-            None
-        }
-        None => None,
+    *j = judged;
+    let Some(prepared) = prepared else {
+        return Ok(());
     };
 
     super::replay_persona::wait_for_owner(router).await?;
@@ -621,81 +528,7 @@ pub(super) async fn battery(
         })
         .await?;
     let provider = crate::setup::persona_provider(&bound, PersonaUse::Judge)?;
-    j.people_asked = verdict(
-        ask_of(provider.as_ref(), pass, &shown, rj::PEOPLE_QUESTION).await,
-        rj::count,
-        j,
-    );
-    for clause in clauses.iter().cloned() {
-        let question = clause.question();
-        let picture_says = verdict(
-            ask_of(provider.as_ref(), pass, &shown, &question).await,
-            rj::yes_no,
-            j,
-        );
-        let base_says = match &shown_base {
-            Some(b) => verdict(
-                ask_of(provider.as_ref(), pass, b, &question).await,
-                rj::yes_no,
-                j,
-            ),
-            None => None,
-        };
-        j.clauses.push(Verdict {
-            clause,
-            picture: picture_says,
-            base: base_says,
-        });
-    }
-    // Each person's own clauses on their own crop, when they were
-    // identified, and their doing and wearing on every other identified
-    // person's crop, whether or not they were: drawn on the wrong person.
-    // An unidentified subject has no crop of their own, and needs none for
-    // the others' (review of #655).
-    for clause in clauses.iter().cloned() {
-        let Some(person) = clause.person else {
-            continue;
-        };
-        let own_crop = crops.iter().find(|(p, _)| *p == person).map(|(_, c)| c);
-        let others: Vec<&(usize, Shown)> = if clause.bleeds() {
-            // Not of someone the record gives the same words: a yes there
-            // is the record's own, not a bleed (review of #655).
-            crops
-                .iter()
-                .filter(|(p, _)| {
-                    *p != person && !scene.as_ref().is_some_and(|s| rj::shared(s, &clause, *p))
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        if own_crop.is_none() && others.is_empty() {
-            continue;
-        }
-        let question = clause.crop_question();
-        let own = match own_crop {
-            Some(c) => verdict(
-                ask_of(provider.as_ref(), pass, c, &question).await,
-                rj::yes_no,
-                j,
-            ),
-            None => None,
-        };
-        let mut elsewhere = Vec::new();
-        for (p, other) in others {
-            let shows = verdict(
-                ask_of(provider.as_ref(), pass, other, &question).await,
-                rj::yes_no,
-                j,
-            );
-            elsewhere.push(rj::Elsewhere { person: *p, shows });
-        }
-        j.person_clauses.push(rj::PersonVerdict {
-            clause,
-            own,
-            elsewhere,
-        });
-    }
+    ask::questions(provider.as_ref(), pass, &prepared, j).await;
     drop(held);
     Ok(())
 }
@@ -795,18 +628,6 @@ mod tests {
             file_url("/r/run #2/a?.png"),
             "file:///r/run%20%232/a%3F.png"
         );
-    }
-
-    /// An empty or unreadable answer is said, never only counted as none.
-    #[test]
-    fn an_answer_with_no_verdict_is_said() {
-        let mut j = Judgement::default();
-        assert_eq!(verdict(Ok("Yes".into()), rj::yes_no, &mut j), Some(true));
-        assert!(j.errors.is_empty());
-        assert_eq!(verdict(Ok("maybe".into()), rj::yes_no, &mut j), None);
-        assert_eq!(verdict(Err("empty".into()), rj::count, &mut j), None);
-        assert_eq!(j.errors.len(), 2);
-        assert_eq!(j.unanswered, 2, "counted for the summary as well as said");
     }
 
     /// The base is read only from a plain path the workspace holds, and a

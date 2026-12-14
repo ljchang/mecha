@@ -1081,13 +1081,13 @@ pinned in `face.rs`), run by `face.rs`'s own small network on
 - **Install:** `mecha imagelib install-face-detector` fetches the weights.
 - **The owner can read faces too:** `mecha imagelib face detect | crop |
   compare`. `compare` reads through `face_id::Reader`, the same detector and
-  ArcFace `persona::replay_judge::IdentityJudge` reads through, so the same
+  ArcFace `picture_judges::battery::IdentityJudge` reads through, so the same
   two pictures get the same number. The references differ in one case:
   `compare --character` reads a character's `face` reference when it has one
   (the face the owner chose), while the judge reads the portrait, which a new
   picture is drawn from, so it grades the generator against what it saw.
   ArcFace is fetched on `compare`'s first run as on a judge's
-  (`replay_judge::arcface_weights`), under the owner's ruling of 2026-10-11.
+  (`commands::replay_judge::arcface_weights`), under the owner's ruling of 2026-10-11.
 
 **Every picture's scene is recorded, in every served chat** (`scene.rs`,
 `IMAGE-DESIGN.md` §6, one path: the owner's ruling, 2026-10-07). A render
@@ -1584,10 +1584,47 @@ chat with no tap and otherwise hashes each picture once per process
 are `Feature::ImageLearning`'s, so with the switch off they answer
 `feature_off` and nothing is written.
 
+**The picture judges are one module, `picture_judges`, and judges call
+instruments.** Every judge of a finished picture is there, which is to say
+whatever reads one against what was asked for and gives a verdict; the two
+checks that run inside a draw and decide what the job draws next (the count
+after a render, a re-shoot's second pass) stay `imagegen`'s. In the module:
+the battery's questions and the identity judge (`battery`), how a question
+reaches a model (`ask`), a judgement kept as counts with the closed list of
+judges read off it (`reading`, `Judge`), and every line that turns a face's
+similarity into a verdict (`threshold`). They were `persona::replay_judge`,
+with the asking in the CLI's `commands/replay_judge.rs`, until 2026-12-14;
+calibration had made them every rated picture's, and the reference bank and
+the nightly loop are to call them too. An instrument says what is in a
+picture and knows no threshold and no expectation: the face detector
+(`face`), ArcFace (`face_id`), the camera read (`camera`), layout similarity
+and SAM's masks (`imagegen`). Each is used to draw as well, so each stays
+where it is. Three rules hold a judge. **Could not say is never a pass:**
+`Judge::flags` is `None` with nothing to read against or no answer, and a
+machine without the detector's weights or a vision model is that, said. **No
+judge checks a feature switch:** a judge is a function of a picture and its
+record, and whether it may run is the caller's door, so one judge serves
+features switched on and off apart. **The list is closed and calibration
+walks it:** a judge is a variant of `Judge` or it has no row in the table,
+and nothing gates on a judge the table has not measured (IL16);
+`calibrate::stands_for` gives each its place among the owner's faults, so a
+new variant does not compile until it has one. `ask` is in two steps so the
+model is held only while it is asked: `prepare` is CPU work, and `questions`
+takes the caller's provider, which leaves the hold, the wait for the owner
+and the router's switch with the command (`commands/replay_judge.rs`'s
+`battery`). The three face thresholds differ because their questions do
+(`IDENTITY_MATCH` 0.35 across two pictures, `DETAIL_ALIKE` 0.6 across two
+passes of one frame, `SAME_FACE` 0.8 after a portrait is redrawn), and
+`the_thresholds_are_ordered_by_how_alike_the_pictures_are` holds their
+order; the layout lines a draw reads stay in `imagegen` beside the draw they
+steer (`NEAR_COPY_LAYOUT`, `PAINT_UNCHANGED`, `PAINT_BARELY`). The version
+strings in kept records keep their names (`replay-judges-2`,
+`picture-judges-1`).
+
 **The judges are read beside the owner's verdicts by `imagelearn::calibrate`,
 and a reading holds no words** (`IMAGE-LEARNING-DESIGN.md` §9 step 3).
-`mecha imagelearn calibrate` asks the replay judges' questions
-(`persona::replay_judge`, through the one `battery` the replay's own
+`mecha imagelearn calibrate` asks the picture judges' questions
+(`picture_judges`, through the one `battery` the replay's own
 `--judge` uses) of every picture the owner rated, from the pinned bytes
 (`Store::pinned_bytes`, checked against the hash they are named by) and
 the scene record in the picture's own chat's store. What they said is kept
@@ -1620,7 +1657,7 @@ outside the bar (`Misses`); the bar's numbers are a proposal (IL16), and
 nothing in mecha gates on a judge's row yet. A run keeps only what the
 judge said of a picture. Where a question did not reach it, or every
 question came back empty (the command's `heard`, off the two prefixes
-`commands::replay_judge` says those failures with), nothing is kept, the
+`picture_judges::ask` says those failures with), nothing is kept, the
 picture is asked about again next time, and three such pictures in a row
 stop the run: a model server that is down, or whose thinking eats every
 reply, cannot fill the file with readings that say nothing. A refusal and
@@ -10131,7 +10168,7 @@ that restores the baseline over a compaction candidate measures no intervention.
   `attempts_to_parsed` is the first request whose call parsed within
   `--parsed-limit` bytes.
 - **`mecha replay --judge <FILE>...` reads renders a replay already drew;
-  it never draws** (`persona::replay_judge`, `commands/replay_judge.rs`).
+  it never draws** (`picture_judges`, `commands/replay_judge.rs`).
   Per picture it records the detector's faces (`FaceAnchors::faces_in`),
   the vision model's count of people, and the record's own count (the
   record is found by the picture's hash in the sample's staged store). Each

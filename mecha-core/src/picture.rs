@@ -1578,7 +1578,7 @@ pub const RESHOT: &str = "reshot";
 
 /// What a person wears when nobody said and nothing is on record: drawn
 /// as the scene suits. A judge reads it as no claim about the picture
-/// (`persona::replay_judge::clauses`), since every outfit suits it.
+/// (`picture_judges::battery::clauses`), since every outfit suits it.
 pub const WEARING_UNSAID: &str = "clothes that suit the scene";
 
 /// A person as a sentence names them.

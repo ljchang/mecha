@@ -2,7 +2,7 @@
 //! owner's own verdicts, a thumb or a Redraw that named a fault
 //! (`docs/IMAGE-LEARNING-DESIGN.md` §6.1, §9 step 3).
 //!
-//! The judges are the replay battery's (`persona::replay_judge`), asked of
+//! The judges are the picture battery's (`picture_judges`), asked of
 //! every picture the owner rated. What they said is kept as a [`Reading`]
 //! per picture under `imagelearn/judged/`, and [`calibrate`] sets each
 //! judge's flags beside the owner's marks on its own axis. The rules:
@@ -29,18 +29,12 @@
 //!   and a verdict taken back.
 
 use super::{is_sha, shas_in, write_replacing, Event, Kind, Read, Reason, Store, Surface};
-use crate::persona::replay_judge::{Counted, Judgement, IDENTITY_MATCH};
+use crate::picture_judges::battery::Counted;
+pub use crate::picture_judges::{Answer, Judge, Reading, BATTERY};
 use anyhow::{bail, Context, Result};
-use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-
-/// The battery's version: which readings a judge's flag is computed from,
-/// and so the file they are kept in. Bump it when a reading's meaning
-/// changes; the questions' own version rides on each line
-/// ([`Reading::judges`]).
-pub const BATTERY: &str = "picture-judges-1";
 
 /// The readings' folder under the store.
 pub const JUDGED: &str = "judged";
@@ -145,206 +139,17 @@ impl Read {
     }
 }
 
-// ── a judged picture ────────────────────────────────────────────────────
+// ── the judges, on the owner's axes ─────────────────────────────────────
 
-/// One yes/no clause's answer: which field of the scene it was about, and
-/// whose, never the words.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Answer {
-    /// `setting`, `style`, `together`, `doing`, `wearing`, `expression` or
-    /// `text` (`replay_judge::clauses`).
-    pub field: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub person: Option<usize>,
-    /// `None` is no readable answer.
-    pub shown: Option<bool>,
-}
-
-/// What the judges said of one rated picture: counts and closed names.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Reading {
-    pub sha: String,
-    pub battery: String,
-    /// The questions' version (`replay_judge::JUDGES`).
-    pub judges: String,
-    /// The model that answered them.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    pub at: DateTime<Utc>,
-    /// The people the scene record lists, when it knows them. `None` with
-    /// no record too: every judge that reads against it then cannot say.
-    pub people: Option<usize>,
-    /// The vision model's count of people.
-    pub asked: Option<u32>,
-    /// The faces the detector found; `None` when it could not look.
-    pub faces: Option<usize>,
-    /// Each library character whose portrait could be compared: the
-    /// ArcFace similarity of the face matched to them, `None` when no face
-    /// was theirs.
-    #[serde(default)]
-    pub cast: Vec<Option<f32>>,
-    /// Each thing the record says the picture shows, asked of the picture.
-    #[serde(default)]
-    pub clauses: Vec<Answer>,
-    /// Each identified person's own clauses, asked of their own crop.
-    #[serde(default)]
-    pub own: Vec<Answer>,
-    /// A person's doing or wearing asked of another person's crop: a yes
-    /// is one drawn on the wrong person.
-    #[serde(default)]
-    pub bleeds: Vec<Option<bool>>,
-    /// Questions that got no verdict.
-    #[serde(default)]
-    pub unanswered: usize,
-    /// How many things a judge could not do. The sentences are the run's
-    /// to print; they name characters, so they are not kept.
-    #[serde(default)]
-    pub errors: usize,
-}
-
-impl Reading {
-    /// A battery's judgement of the picture `sha`, with its words left
-    /// behind.
-    pub fn of(sha: &str, j: &Judgement, model: Option<&str>, at: DateTime<Utc>) -> Reading {
-        Reading {
-            sha: sha.to_string(),
-            battery: BATTERY.to_string(),
-            judges: j.judges.clone(),
-            model: model.map(str::to_string),
-            at,
-            people: j.people_recorded,
-            asked: j.people_asked,
-            faces: j.faces,
-            cast: j.identities.iter().map(|i| i.similarity).collect(),
-            clauses: j
-                .clauses
-                .iter()
-                .map(|v| Answer {
-                    field: v.clause.field.clone(),
-                    person: v.clause.person,
-                    shown: v.picture,
-                })
-                .collect(),
-            own: j
-                .person_clauses
-                .iter()
-                .map(|v| Answer {
-                    field: v.clause.field.clone(),
-                    person: v.clause.person,
-                    shown: v.own,
-                })
-                .collect(),
-            bleeds: j
-                .person_clauses
-                .iter()
-                .flat_map(|v| v.elsewhere.iter().map(|e| e.shows))
-                .collect(),
-            unanswered: j.unanswered,
-            errors: j.errors.len(),
-        }
-    }
-}
-
-// ── the judges ──────────────────────────────────────────────────────────
-
-/// A judge that can fault a picture on one axis, read off a [`Reading`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Judge {
-    /// The vision model counts more people than the scene lists.
-    PeopleAsked,
-    /// The detector finds more faces than the scene lists people.
-    Faces,
-    /// The picture has a face for everyone its scene lists, and a library
-    /// character among them matches none.
-    Identity,
-    /// Something the scene says the picture shows, other than clothes, is
-    /// read as not shown: the setting, the style, what the people do alone
-    /// or together, an expression, or words written in it.
-    Clauses,
-    /// A clause about what someone is wearing is read as not shown.
-    Wearing,
-}
-
-impl Judge {
-    pub const ALL: [Judge; 5] = [
-        Judge::PeopleAsked,
-        Judge::Faces,
-        Judge::Identity,
-        Judge::Clauses,
-        Judge::Wearing,
-    ];
-
-    pub fn id(self) -> &'static str {
-        match self {
-            Judge::PeopleAsked => "people_asked",
-            Judge::Faces => "faces",
-            Judge::Identity => "identity",
-            Judge::Clauses => "clauses",
-            Judge::Wearing => "wearing",
-        }
-    }
-
-    /// The owner's fault this judge could stand in for.
-    pub fn stands_for(self) -> Reason {
-        match self {
-            Judge::PeopleAsked | Judge::Faces => Reason::ExtraPerson,
-            Judge::Identity => Reason::NotThem,
-            Judge::Clauses => Reason::NotAsked,
-            Judge::Wearing => Reason::Clothes,
-        }
-    }
-
-    /// Whether the judge faults the picture on its axis. `None` is could
-    /// not say: nothing to read against, or no answer. Never a pass.
-    pub fn flags(self, r: &Reading) -> Option<bool> {
-        // A clause read as not shown is the fault. With none, every clause
-        // must have been answered to say there is no fault: one yes beside
-        // four questions nobody answered is not a picture that passed.
-        let any_not_shown = |wearing: bool| {
-            let mut asked = r
-                .clauses
-                .iter()
-                .filter(|a| (a.field == "wearing") == wearing)
-                .map(|a| a.shown)
-                .peekable();
-            asked.peek()?;
-            let mut unanswered = false;
-            for shown in asked {
-                match shown {
-                    Some(false) => return Some(true),
-                    Some(true) => {}
-                    None => unanswered = true,
-                }
-            }
-            (!unanswered).then_some(false)
-        };
-        match self {
-            Judge::PeopleAsked => Some(r.asked? as usize > r.people?),
-            Judge::Faces => Some(r.faces? > r.people?),
-            Judge::Identity => {
-                let (faces, people) = (r.faces?, r.people?);
-                if r.cast.is_empty() {
-                    return None;
-                }
-                let theirs = |s: &Option<f32>| s.is_some_and(|s| s >= IDENTITY_MATCH);
-                if r.cast.iter().all(theirs) {
-                    Some(false)
-                } else if faces >= people {
-                    // A face for everyone the scene lists, and one of its
-                    // characters is none of them.
-                    Some(true)
-                } else {
-                    // Fewer faces than people: someone is turned away or
-                    // out of the frame, and a face matched to nobody may be
-                    // another person's. Nothing was compared, which is not
-                    // a fault found.
-                    None
-                }
-            }
-            Judge::Clauses => any_not_shown(false),
-            Judge::Wearing => any_not_shown(true),
-        }
+/// The owner's fault a judge could stand in for. Here and not on
+/// [`Judge`]: the judges know nothing of the owner's reasons, and a new
+/// judge does not compile until it is given one.
+pub fn stands_for(judge: Judge) -> Reason {
+    match judge {
+        Judge::PeopleAsked | Judge::Faces => Reason::ExtraPerson,
+        Judge::Identity => Reason::NotThem,
+        Judge::Clauses => Reason::NotAsked,
+        Judge::Wearing => Reason::Clothes,
     }
 }
 
@@ -455,7 +260,7 @@ pub fn calibrate(rated: &[Rated], readings: &BTreeMap<String, Reading>, bar: Bar
     let rows = Judge::ALL
         .into_iter()
         .map(|judge| {
-            let reason = judge.stands_for();
+            let reason = stands_for(judge);
             let (mut caught, mut alarms, mut other) = (Vec::new(), Vec::new(), Vec::new());
             let mut unscored = 0;
             for (r, reading) in &judged {
@@ -487,7 +292,7 @@ pub fn calibrate(rated: &[Rated], readings: &BTreeMap<String, Reading>, bar: Bar
         .collect::<Vec<_>>();
     let covered: BTreeSet<String> = Judge::ALL
         .iter()
-        .map(|j| reason_name(Some(j.stands_for())))
+        .map(|j| reason_name(Some(stands_for(*j))))
         .collect();
     let no_judge = faulted
         .iter()
@@ -741,7 +546,8 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::persona::replay_judge::{Clause, Identity, PersonVerdict, Verdict};
+    use crate::picture_judges::battery::{Clause, Identity, Judgement, PersonVerdict, Verdict};
+    use chrono::{DateTime, Utc};
 
     fn sha(n: u8) -> String {
         format!("{n:02x}").repeat(32)
@@ -910,7 +716,7 @@ mod tests {
             person_clauses: vec![PersonVerdict {
                 clause: clause("doing", Some(0)),
                 own: Some(true),
-                elsewhere: vec![crate::persona::replay_judge::Elsewhere {
+                elsewhere: vec![crate::picture_judges::battery::Elsewhere {
                     person: 1,
                     shows: Some(false),
                 }],

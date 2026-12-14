@@ -37,7 +37,7 @@ and the loop that reads them; the judges, stores and records are mostly here.
 | A manifest per render: route, seed, sampling, steps, LoRAs, `people_check`, `roles`, `reader` | `imagegen.rs`, beside each PNG | How the picture was made |
 | The compiled prompt per render, for the owner | `ToolCtx::prompt_log`, `<chat>.prompts.log` (the owner's ruling, 2026-10-08: "save them for now so we can learn to improve prompts") | Comparing liked and disliked compiled prompts (§6.3) |
 | Regenerate's versions on one card, ‹k/n› | the persona and chat pages | Within-scene comparisons with the content held constant (§4.2) |
-| Versioned judges over a render: people, one yes/no per scene clause, identity by `face_id`, attribute bleed | `persona::replay_judge` | Automatic scoring of a render; calibrated against the owner's verdicts first (§6.1) |
+| Versioned judges over a render: people, one yes/no per scene clause, identity by `face_id`, attribute bleed | `picture_judges` (was `persona::replay_judge`) | Automatic scoring of a render; calibrated against the owner's verdicts first (§6.1) |
 | A post-render count that redraws a picture with too many people | `imagegen.rs`, `PEOPLE_REDRAWS` (#874) | The precedent for a bounded automatic check that redraws before the owner sees anything |
 | Typed library references (kinds `Face`, `FullBody`, `Detail`, `View`), each recording who attached it | `imagelib::Reference`, `RefKind`, `Reference::origin` | The base of the reference bank (§6.2) |
 | Content-addressed picture blobs | `imagelib/blobs/` | Where a promoted bank candidate is copied, through the library's own path. Never where a verdicted picture is pinned: that is `imagelearn/blobs/` (§5) |
@@ -277,7 +277,7 @@ every comparison. It is a reward model without the RL.
   model, with a global term and per-character and per-surface offsets that
   shrink toward it.
 - **First, calibrate the judges that already exist.** Run the
-  `persona::replay_judge` battery over every verdicted picture and measure
+  `picture_judges` battery over every verdicted picture and measure
   each judge's agreement with the owner. A judge that agrees can stand in
   for the owner on its axis; one that does not is shown but never gates.
   Identity by `face_id` probably needs no owner taps at all. The taps are
@@ -345,12 +345,12 @@ outfit's bank is a later extension of the same mechanism.
   that line again. The first two columns are the command's own scores,
   a character's best face in the picture with no face kept from a second
   character. The third is from the judge's kept readings, where each face
-  goes to at most one person (`replay_judge::assign`); the two can differ
+  goes to at most one person (`picture_judges::battery::assign`); the two can differ
   only on a picture of more than one person.
 
   | Threshold | Own character passes | Another character passes | Liked pictures called not them |
   |---|---|---|---|
-  | 0.35 (`IDENTITY_MATCH`) | 68 of 81 | 0 of 955 | 8 of 51 |
+  | 0.35 (`threshold::IDENTITY_MATCH`) | 68 of 81 | 0 of 955 | 8 of 51 |
   | 0.30 | 72 of 81 | 1 of 955 | 4 of 51 |
   | 0.25 | 76 of 81 | 3 of 955 | 2 of 51 |
   | 0.20 | 76 of 81 | 9 of 955 | 2 of 51 |
@@ -747,7 +747,7 @@ Each step is useful on its own, and each has a gate before the next.
      pictures has a clause read as not shown. By field, on the liked
      pictures: style 8 of 19, doing 11 of 73, expression 6 of 49, setting 3
      of 61, clothes 3 of 72. A yes/no on style reads worst, as
-     `replay_judge::clauses` already says of light and camera.
+     `picture_judges::battery::clauses` already says of light and camera.
    - **Nothing stands for `body`,** the second most common fault (12 of
      34). That, and taste, is where the taps are worth most (step 4).
 
