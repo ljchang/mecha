@@ -1152,7 +1152,7 @@ Manage them with `mecha trigger add` / `edit` / `rm`, or edit the files directly
 | `MECHA_MESSAGES_DIR` | The inter-agent mailbox. Default `~/.mecha/messages`. |
 | `MECHA_DOCUMENTS_DIR` | The document extraction cache. Default `~/.mecha/documents`. |
 | `MECHA_LEARNING_DIR` | The learning store. Default `~/.mecha/learning`. |
-| `MECHA_COMPARISONS_DIR` | The comparison store (point-wise and counterfactual comparisons). Default `~/.mecha/comparisons`. |
+| `MECHA_COMPARISONS_DIR` | The comparison store (counterfactual comparisons). Default `~/.mecha/comparisons`. |
 | `MECHA_TRIGGERS_DIR` | Trigger definitions and their ledger. Default `~/.mecha/triggers`. |
 | `MECHA_QUESTIONS_DIR` | Questions a delegated run is waiting on you to answer. Default `~/.mecha/questions`. |
 | `MECHA_FOLLOWUPS_DIR` | Follow-ups a conversation proposed, waiting on you to accept or reject. Default `~/.mecha/followups`. |

@@ -3564,8 +3564,8 @@ impl Marks {
 
     /// `items` without those from a session a mark withdraws, and how many
     /// went — for a reader that takes a store keyed by session id rather
-    /// than a session listing (the reflections `sessions compare` and
-    /// `validate` probe with; review of #382).
+    /// than a session listing (the reflections `validate` probes with;
+    /// review of #382).
     pub fn keep_unmarked<T>(
         &self,
         items: Vec<T>,

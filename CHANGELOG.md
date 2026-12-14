@@ -28,6 +28,19 @@ Records these wrote still load.
 - `mecha learn --compare-sources` with `--interventions`, `--seed` and
   `--json`; `mecha distill --backfill-appraisals`; the `lesson_sources` key
   and lines of `sessions appraise`, and its `curation.harness` tally.
+- **`mecha sessions compare`**, the point-wise comparison of policies at
+  recorded decision points, and its stage in `scripts/ruminate.sh`
+  (`MECHA_COMPARE_TIMEOUT` and `MECHA_COMPARE_DAYS` are no longer read). Of
+  81 comparisons 80 tied, and nothing decided on them. The `point-*` rows in
+  `comparisons/comparisons.jsonl` still load and still count in `sessions
+  appraise`; `validate`, the learn gate and `appraise --probe` write to the
+  store as before.
+- The distill step that wrote a decided comparison's losing arm into its
+  session's appraisal as a counterfactual reflection, with the `losing
+  arms:` line of `mecha distill`, the reflections under `sessions appraise
+  <session>`, and the `counterfactuals` keys of its `--json`. Nothing reads
+  or writes `appraisals/counterfactuals.jsonl` now; the file is left on
+  disk, and `sessions delete` still scrubs it.
 
 ### Added
 

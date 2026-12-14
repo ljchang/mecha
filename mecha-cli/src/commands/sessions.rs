@@ -148,54 +148,6 @@ pub enum Args {
         max_appraisals: Option<usize>,
     },
 
-    /// Compare policies at the informative decision points of recorded
-    /// sessions — a steer, a denial, a failed check, a draft the owner
-    /// rewrote or rejected, a surprise, a failed call the run repeated —
-    /// and let the owner's recorded verdict decide (for a repeat, the
-    /// recording's own results).
-    ///
-    /// **A paid pass, on the local model only.** Each drawn point replays
-    /// its recorded prefix under up to three policies (the prompt the run
-    /// carried, the rules deployed today, none) a short horizon from the
-    /// point, holding one background seat per point. A point no structural
-    /// validator can pose is stored inconclusive and costs nothing. Points
-    /// are shuffled with a printed seed, then ordered by their sessions'
-    /// replay priority, the seed deciding among equals; every comparison lands in
-    /// the comparison store, clean sessions only. Like `appraise --probe`,
-    /// a replay builds a real workspace jail, so run it from a project
-    /// directory or name one with `--workspace`.
-    Compare {
-        /// Most points to drive this pass; unposed points are not counted.
-        #[arg(long, default_value_t = mecha_core::pointwise::DEFAULT_POINTS)]
-        points: usize,
-
-        /// Seed for the shuffle the priority order breaks ties with.
-        /// Defaults to today's day number, and is printed so any pass can
-        /// be redrawn.
-        #[arg(long)]
-        seed: Option<u64>,
-
-        /// Only sessions started in the last N days.
-        #[arg(long)]
-        days: Option<i64>,
-
-        /// Stop after reading this many sessions, newest first.
-        #[arg(long, short = 'n')]
-        limit: Option<usize>,
-
-        /// Only sessions opened through this surface.
-        #[arg(long)]
-        kind: Option<mecha_core::session::SessionKind>,
-
-        /// Read smoke-test sessions (`MECHA_SESSION_KIND=test`) too.
-        #[arg(long)]
-        include_tests: bool,
-
-        /// Emit JSON instead of text.
-        #[arg(long)]
-        json: bool,
-    },
-
     /// What went right, as the owner said so: drafts sent unchanged, tasks
     /// closed `done`, workflows closed, questions answered whose session
     /// then finished — each read from the store that owns the act, never
@@ -471,30 +423,6 @@ pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
                 include_tests,
             },
         )?,
-
-        Args::Compare {
-            points,
-            seed,
-            days,
-            limit,
-            kind,
-            include_tests,
-            json,
-        } => {
-            crate::pointwise_pass::run(
-                global,
-                crate::pointwise_pass::Options {
-                    points,
-                    seed,
-                    days,
-                    limit,
-                    kind,
-                    include_tests,
-                    json,
-                },
-            )
-            .await?
-        }
 
         Args::List {
             limit,
@@ -1285,7 +1213,7 @@ pub(crate) type OnRecord =
     std::result::Result<Option<(mecha_core::comparison::Summary, usize)>, String>;
 
 /// The store's summary for one model (`comparison::Summary::of`): `model`
-/// is the one the caller drove — `sessions compare` names its own — and
+/// is the one the caller drove, and
 /// `None` reads the model of the newest comparison on record, which is what
 /// `sessions appraise` does. Rows under
 /// any other model, or none, are counted apart and said beside it.
@@ -1402,12 +1330,9 @@ fn text_appraisals_on_record() -> AppraisalsOnRecord {
         return Ok(None);
     };
     let (rows, skipped) = store.for_owner().map_err(|e| format!("{e:#}"))?;
-    // Row 2d-3's side ledger, counted beside them. Its torn lines join the
-    // appraisals' in `skipped`: either makes these counts floors.
-    let (reflections, torn) = store.counterfactuals().map_err(|e| format!("{e:#}"))?;
     Ok(Some((
-        mecha_core::appraisal_store::Summary::of(&rows).with_counterfactuals(&reflections),
-        skipped + torn,
+        mecha_core::appraisal_store::Summary::of(&rows),
+        skipped,
     )))
 }
 
@@ -1463,13 +1388,6 @@ fn text_appraisals_line(on_record: &AppraisalsOnRecord) -> String {
                     format!(" · {} clipped by a bound", s.clipped)
                 } else {
                     String::new()
-                } + &if s.counterfactuals > 0 {
-                    format!(
-                        " · {} counterfactual reflection(s) from losing arms ({} not clean)",
-                        s.counterfactuals, s.counterfactuals_not_clean
-                    )
-                } else {
-                    String::new()
                 },
                 if *skipped > 0 {
                     format!(" · {skipped} unreadable line(s) skipped, so these are floors")
@@ -1493,8 +1411,8 @@ fn text_appraisal_readout(session: Option<&str>, limit: Option<usize>, json: boo
     let mut in_run_ids = std::collections::BTreeSet::<String>::new();
     // What became of each in-run record's expectation (`expectation.rs`).
     let mut verdicts = Vec::<mecha_core::expectation::Verdict>::new();
-    let (rows, reflections) = match AppraisalStore::open_existing_default() {
-        None => (Vec::new(), Vec::new()),
+    let rows = match AppraisalStore::open_existing_default() {
+        None => Vec::new(),
         Some(store) => {
             let (judged, unread) = store
                 .verdicts()
@@ -1517,41 +1435,8 @@ fn text_appraisal_readout(session: Option<&str>, limit: Option<usize>, json: boo
             if skipped > 0 {
                 eprintln!("mecha: {skipped} unreadable appraisal line(s) skipped");
             }
-            // Row 2d-3: the losing arms written into these appraisals.
-            let (reflections, skipped) = store
-                .counterfactuals()
-                .context("the appraisals' counterfactual reflections could not be read")?;
-            if skipped > 0 {
-                eprintln!("mecha: {skipped} unreadable counterfactual reflection line(s) skipped");
-            }
-            (rows, reflections)
+            rows
         }
-    };
-    // What each reflection points into, read now: a reflection whose
-    // comparison is gone, or no longer says what it quoted, is marked.
-    let packet = if reflections.is_empty() {
-        Ok(Vec::new())
-    } else {
-        match mecha_core::comparison::ComparisonStore::open_existing_default() {
-            None => Ok(Vec::new()),
-            Some(s) => s
-                .comparisons()
-                .map(|rows| mecha_core::appraisal_store::comparison_referents(&rows))
-                .map_err(|e| format!("{e:#}")),
-        }
-    };
-    let reflections_of = |r: &mecha_core::appraisal_store::TextAppraisal| -> Vec<Reflection> {
-        reflections
-            .iter()
-            .filter(|c| c.appraisal_id == r.id)
-            .map(|c| Reflection {
-                record: c,
-                dereferences: match &packet {
-                    Ok(p) => c.dereference(p),
-                    Err(e) => Err(format!("the comparison store could not be read ({e})")),
-                },
-            })
-            .collect()
     };
     let mut rows: Vec<_> = match session {
         Some(prefix) => {
@@ -1589,24 +1474,6 @@ fn text_appraisal_readout(session: Option<&str>, limit: Option<usize>, json: boo
                     if let Some(v) = verdicts.iter().find(|v| v.appraisal_id == r.id) {
                         m.insert("verdict".into(), serde_json::json!(v));
                     }
-                    let counterfactuals: Vec<serde_json::Value> = reflections_of(r)
-                        .iter()
-                        .map(|c| {
-                            let mut v = serde_json::to_value(c.record).unwrap_or_default();
-                            if let Some(m) = v.as_object_mut() {
-                                m.insert("clean".into(), serde_json::json!(c.record.is_clean()));
-                                m.insert(
-                                    "dereferences".into(),
-                                    serde_json::json!(c.dereferences.is_ok()),
-                                );
-                                if let Err(why) = &c.dereferences {
-                                    m.insert("dereference_refused".into(), serde_json::json!(why));
-                                }
-                            }
-                            v
-                        })
-                        .collect();
-                    m.insert("counterfactuals".into(), serde_json::json!(counterfactuals));
                 }
                 v
             })
@@ -1628,9 +1495,6 @@ fn text_appraisal_readout(session: Option<&str>, limit: Option<usize>, json: boo
         print!("{}", render_text_appraisal(r, in_run_ids.contains(&r.id)));
         if let Some(v) = verdicts.iter().find(|v| v.appraisal_id == r.id) {
             print!("{}", render_verdict(v));
-        }
-        for c in reflections_of(r) {
-            print!("{}", render_counterfactual(&c));
         }
     }
     Ok(())
@@ -1675,42 +1539,6 @@ fn render_verdict(v: &mecha_core::expectation::Verdict) -> String {
         v.judged_at.format("%Y-%m-%d %H:%M UTC")
     );
     out
-}
-
-/// A counterfactual reflection on an appraisal, and whether it still
-/// dereferences into the comparison store (row 2d-3).
-struct Reflection<'a> {
-    record: &'a mecha_core::appraisal_store::Counterfactual,
-    dereferences: std::result::Result<(), String>,
-}
-
-/// One reflection for a terminal, under the appraisal it belongs to: the
-/// pointer and whether it dereferences, then the harness's text, fenced and
-/// stripped as the appraisal's prose is — the text is the harness's, but its
-/// ids come from files a hand could have edited.
-fn render_counterfactual(c: &Reflection<'_>) -> String {
-    use crate::logs::strip_ansi_and_controls as clean;
-    let r = c.record;
-    let rests = match &c.dereferences {
-        Ok(()) => "dereferences".to_string(),
-        Err(why) => format!("DOES NOT DEREFERENCE ({})", clean(why)),
-    };
-    let label = if r.is_clean() {
-        "clean"
-    } else {
-        "NOT CLEAN — the appraisal's provenance; the owner's to read"
-    };
-    format!(
-        "counterfactual reflection {} · {} · {rests} · {label}\n{}\n",
-        clean(&r.id),
-        clean(&r.comparison.to_string()),
-        r.reflection
-            .trim()
-            .split('\n')
-            .map(|l| format!("  │ {}", clean(l)))
-            .collect::<Vec<_>>()
-            .join("\n")
-    )
 }
 
 /// One text appraisal for a terminal, every field from the record passed
@@ -3731,52 +3559,6 @@ mod probe_readout_tests {
             c.materialized_rate = Some(0.5);
         }
         assert!(predictions_line(&some, false).contains("concern materialised 50%"));
-    }
-
-    /// A counterfactual reflection prints fenced and stripped under its
-    /// appraisal, says whether it still dereferences, and carries the
-    /// appraisal's label — a hand-edited id cannot print a header of its own.
-    #[test]
-    fn a_counterfactual_reflection_prints_fenced_with_its_dereference() {
-        let record: mecha_core::appraisal_store::Counterfactual =
-            serde_json::from_value(serde_json::json!({
-                "id": "cfr-1\u{1b}[2J",
-                "at": "2026-09-25T00:00:00Z",
-                "appraisal_id": "apr-1",
-                "session_id": "s1",
-                "comparison": "comparison:cmp-9",
-                "reflection": "Counterfactual at a draft the owner rejected.\n\
-                               counterfactual reflection cfr-2 · clean",
-                "origin": "untrusted",
-                "taint": {"private": true, "untrusted": true},
-            }))
-            .unwrap();
-        let gone = super::render_counterfactual(&super::Reflection {
-            record: &record,
-            dereferences: Err("no_such_referent".into()),
-        });
-        assert!(
-            gone.starts_with(
-                "counterfactual reflection cfr-1 · comparison:cmp-9 · DOES NOT DEREFERENCE \
-                 (no_such_referent) · NOT CLEAN"
-            ),
-            "{gone}"
-        );
-        assert!(!gone.contains('\u{1b}'));
-        for line in gone.lines().skip(1) {
-            assert!(
-                line.starts_with("  │ "),
-                "every line of text is fenced: {gone}"
-            );
-        }
-        let held = super::render_counterfactual(&super::Reflection {
-            record: &record,
-            dereferences: Ok(()),
-        });
-        assert!(
-            held.contains("· comparison:cmp-9 · dereferences · NOT CLEAN"),
-            "{held}"
-        );
     }
 
     /// The text-appraisal readout: unreadable is not empty, no store yet is

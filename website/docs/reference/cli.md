@@ -550,7 +550,7 @@ See [The charter](/docs/features/appraisal/charter).
 Inspect saved transcripts. Requires a subcommand.
 
 ```
-mecha sessions <list|show|path|stats|health|appraise|compare> [OPTIONS]
+mecha sessions <list|show|path|stats|health|appraise> [OPTIONS]
 ```
 
 | Subcommand | Flag | Description |
@@ -574,9 +574,6 @@ mecha sessions <list|show|path|stats|health|appraise|compare> [OPTIONS]
 | `appraise` | `<session>` | Print that session's text appraisal with its taint label; `--text` prints every one on record, and `--json` gives the records. |
 | `appraise` | `--appraise` | **Retired.** A no-op that says so on stderr; the text appraisal `mecha distill` writes replaced the counts-only appraiser. Kept so scripts still run. |
 | `appraise` | `--max-appraisals <N>` | **Retired** with `--appraise`; accepted and ignored. |
-| `compare` | `--points <N>` | Most decision points to drive this pass. Default `8`. A point no structural validator can pose drives nothing and is not counted. **Paid** — up to three replays per point, on the local model only. |
-| `compare` | `--seed <N>` | Seed for the draw of points, which is shuffled and then ordered by replay priority, so the seed decides among equals. Defaults to today's day number, and is printed. |
-| `compare` | `--days <N>`, `-n`/`--limit <N>`, `--kind <KIND>`, `--include-tests`, `--json` | As for `appraise`. |
 
 `stats` totals token usage — and cost, where prices are configured — grouped by
 provider and model. Transcripts live in `~/.mecha/sessions` unless
@@ -609,16 +606,6 @@ project directory or name one with `--workspace`; from a home directory it
 refuses, because the jail would cover `~/.mecha`. See
 [the paid pass](/docs/features/appraisal/reference#the-paid-pass).
 
-`compare` asks a narrower question at the moments you already answered: at a
-steer, a denial, a failed check, a draft you rewrote or rejected, or a
-surprise, would the prompt the run carried, today's learned rules, or no
-rules have done what you decided? Each point's policies are replayed a few
-turns from it and graded by your recorded act, and one comparison per point
-lands in the comparison store — clean sessions only. A point nothing
-structural can grade is stored inconclusive and never judged by a model. It
-refuses a provider that is not on this machine, and, like `--probe`, needs a
-project directory. See [Point-wise comparison](/docs/features/learning#mecha-sessions-compare--policies-at-the-moments-you-decided).
-
 ```bash
 mecha sessions list -n 50
 mecha sessions show 20260805T091500 --json | jq -r 'select(.role == "user") | .content'
@@ -628,7 +615,6 @@ mecha sessions health --json | jq '.by_model'
 mecha sessions appraise --days 30
 mecha sessions appraise --days 7 --probe --max-probes 10
 mecha sessions appraise --json | jq '.labels'
-mecha sessions compare --points 4 --json | jq '.pass'
 cat "$(mecha sessions path 20260805T091500)"
 mecha sessions programs --replay
 ```
@@ -1815,9 +1801,7 @@ because a web page was open would gut the memory — and the taint snapshot is r
 on the episode's metadata instead. Idempotent at both ends.
 
 Every pass that writes, with or without sessions to distill, also scores the
-appraisals' predictions and adds each decided comparison's [losing
-arm](/docs/features/appraisal/reference#what-a-losing-arm-taught) to its
-session's appraisal. Neither makes a model call.
+appraisals' predictions. This makes no model call.
 
 Where appraisals were made while runs were going (`[agent]
 in_run_appraisal`), the pass also checks what each one expected against
