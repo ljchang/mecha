@@ -388,8 +388,6 @@ fn parse_google_freebusy(body: &Value) -> Result<Vec<(String, String)>, MailErro
         .unwrap_or_default())
 }
 
-/// The first 10 chars of an RFC 3339 stamp — its `YYYY-MM-DD`. Safe on short
-/// input, where a fixed `[..10]` slice would panic.
 /// The rule of a series as Google takes it: one `RRULE` line. Its weekday,
 /// day of the month and month are the start's, which is what a rule with
 /// none of them means. `UNTIL` is inclusive: a bare date for an all-day
@@ -410,12 +408,18 @@ pub(crate) fn rrule(repeat: &Repeat, all_day: bool, tz: &str) -> String {
             use chrono::TimeZone;
             let last = until.and_hms_opt(23, 59, 59).expect("a time of day");
             let zone: chrono_tz::Tz = tz.parse().unwrap_or(chrono_tz::UTC);
-            // A second a clock change skips or repeats: the later reading,
-            // or the wall clock as UTC where there is none.
-            let utc = match zone.from_local_datetime(&last).latest() {
-                Some(at) => at.naive_utc(),
-                None => last,
-            };
+            // A second a clock change repeats: the later reading. One it
+            // skips: a second before the next midnight, which always is.
+            let utc = zone
+                .from_local_datetime(&last)
+                .latest()
+                .map(|at| at.naive_utc())
+                .unwrap_or_else(|| {
+                    (until + chrono::Days::new(1))
+                        .and_hms_opt(0, 0, 0)
+                        .and_then(|m| zone.from_local_datetime(&m).latest())
+                        .map_or(last, |m| m.naive_utc() - chrono::Duration::seconds(1))
+                });
             rule.push_str(&utc.format(";UNTIL=%Y%m%dT%H%M%SZ").to_string());
         }
     }
@@ -434,6 +438,8 @@ fn patch_time(stamp: &str, all_day: bool, tz: &str) -> Value {
     }
 }
 
+/// The first 10 chars of an RFC 3339 stamp — its `YYYY-MM-DD`. Safe on short
+/// input, where a fixed `[..10]` slice would panic.
 fn date_part(stamp: &str) -> &str {
     &stamp[..stamp.len().min(10)]
 }

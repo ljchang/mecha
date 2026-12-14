@@ -5934,8 +5934,9 @@ and the day, week and month views) are what is built.
   rule (`types::Repeat`: a closed set, each anchored on the event's own
   start, until a last day or for good), which each provider spells its own
   way (`google::calendar::rrule`, `graph_calendar::recurrence`); the
-  parser refuses what would make the two differ, such as a weekday rule
-  that starts on a weekend. An occurrence of a series (`series_id`) is
+  parser refuses what would make the two differ: a weekday rule that
+  starts on a weekend, a monthly one on the 29th to the 31st, a yearly one
+  on 29 February. An occurrence of a series (`series_id`) is
   changed or deleted by its own id, which both providers keep as an
   exception and which leaves the rest of the series alone; the page says
   "this one only". Changing a series from an occurrence on is not built.

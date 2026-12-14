@@ -2005,6 +2005,21 @@ impl OwnerEdit {
             {
                 return Err("an event that repeats on weekdays starts on one".into());
             }
+            // A day not every month (or year) has: Google skips the months
+            // without it and Outlook moves to their last day.
+            let short = match repeat.every {
+                crate::types::Every::Monthly => start.day() > 28,
+                crate::types::Every::Yearly => start.month() == 2 && start.day() == 29,
+                _ => false,
+            };
+            if short {
+                return Err(
+                    "an event that repeats monthly starts on the 1st to the 28th, and one \
+                     that repeats yearly not on 29 February: the calendars disagree about \
+                     the months and years without the day"
+                        .into(),
+                );
+            }
         }
         Ok(edit)
     }
@@ -3942,6 +3957,23 @@ mod tests {
             let err = with(serde_json::json!({"repeat": rule})).unwrap_err();
             assert!(err.contains(why), "{rule}: {err}");
         }
+        for (start, every) in [
+            ("2031-05-29", "monthly"),
+            ("2031-01-31", "monthly"),
+            ("2032-02-29", "yearly"),
+        ] {
+            let err = with(serde_json::json!({
+                "start_time": format!("{start}T12:00:00"), "end_time": format!("{start}T13:00:00"),
+                "repeat": {"every": every},
+            }))
+            .unwrap_err();
+            assert!(err.contains("28th"), "{start} {every}: {err}");
+        }
+        assert!(with(serde_json::json!({
+            "start_time": "2031-05-28T12:00:00", "end_time": "2031-05-28T13:00:00",
+            "repeat": {"every": "monthly"},
+        }))
+        .is_ok());
         let saturday = with(serde_json::json!({
             "start_time": "2031-05-10T12:00:00", "end_time": "2031-05-10T13:00:00",
             "repeat": {"every": "weekdays"},

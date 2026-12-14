@@ -646,6 +646,10 @@ function repeatOf(form) {
   if (every === 'none') return {};
   if (!REPEATS.some(([word]) => word === every)) return { error: 'Pick how it repeats.' };
   if (every === 'weekdays' && weekday(form.date) > 4) return { error: 'An event that repeats on weekdays starts on one.' };
+  // A day some months or years lack: the calendars disagree about those.
+  const [, month, dayOfMonth] = String(form.date).split('-').map(Number);
+  if (every === 'monthly' && dayOfMonth > 28) return { error: 'An event that repeats monthly starts on the 1st to the 28th.' };
+  if (every === 'yearly' && month === 2 && dayOfMonth === 29) return { error: 'An event that repeats yearly cannot start on 29 February.' };
   const until = form.until || null;
   if (until && (!isDate(until) || until < form.date)) return { error: 'It cannot stop repeating before it starts.' };
   return { repeat: { every, until } };
