@@ -528,6 +528,12 @@ impl Distiller {
 /// What the follow-up asks. It rides in the user turn, never in the frame:
 /// `DISTILLER_SYSTEM` is pinned (R25), and nothing here reaches what the
 /// graph extracts from.
+///
+/// The example has the judgments before the claims they cite, the order
+/// that lost support in the in-run ask (`appraisal_run::ASK`, which now
+/// asks for the claims first). It is left as it is here on what the store
+/// showed: the three records of 2026-12-12 and 12-13 dropped none of 13
+/// support entries. Measure this longer ask before reordering it.
 const APPRAISAL_ASK: &str = "\
 Separately from the episode, and for the user alone: write an APPRAISAL of \
 this session — not what happened, but what it meant. What happened relative \

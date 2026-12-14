@@ -277,11 +277,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   harness could not find its place for as one that could not be checked.
   Such a record was never set against what followed, so it is now out of
   the share and the line says how many there were. The figure is higher
-  than 0.1.25 printed for the same store.
+  than what 0.1.25 printed for the same store.
 - **An appraisal's support that names no claim is counted.** A judgment
   that cited claim 7 of two had that entry dropped without a trace; it is
   now in `support_unread` with the sentences and pointers. A record made
   before this counts only the latter, so its figure is a floor.
+- **An appraisal made during a run keeps the evidence its judgments
+  cite.** The appraiser was asked for its judgments before the claims they
+  cite by number, and a local model then cited claims it went on not to
+  write, or wrote a sentence in their place: about half of all support
+  was dropped. It is asked for the claims first.
 
 ## [0.1.25] - 2026-12-11
 
