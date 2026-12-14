@@ -14,6 +14,7 @@ import {
   placeDrafts,
   supersededBy,
   unfilled,
+  unconfirmed,
   draftedLine,
   draftClock,
 } from '../src/lib/chat-drafts.js';
@@ -72,7 +73,36 @@ const shape = (entries) => entries.map((e) => (e.kind === 'draft' || e.kind === 
   );
   is([unread.draft, unread.error], [null, null], 'a card that could not be read is tried again, not left saying so');
   is(unfilled([unread, card]).map((e) => e.id), ['d2'], 'and it is the one the page fetches');
-  is(unfilled([{ ...unread, filling: true }]).length, 0, 'never twice at once');
+  is(unfilled([unread], new Set(['d2'])).length, 0, 'never twice at once, across a re-read that replaced the card');
+}
+
+// ---- a release nobody could confirm: the store says pending, the mail may have gone ----
+{
+  const unsure = { ...drafts[1], delivery_uncertain: true, error: 'the send timed out' };
+  const held = [{ kind: 'draft', id: 'd2', draft: { headline: 'Re: Plans' } }];
+  const placed = placeDrafts(transcript, [drafts[0], unsure], held);
+  is(
+    shape(placed).filter((s) => s.includes('d2')),
+    ['drafted:d2:uncertain'],
+    'it is a line, never a card with a Send button, whatever the page held'
+  );
+  is(
+    draftedLine(placed.find((e) => e.id === 'd2')),
+    'mecha could not confirm this was sent — Re: Plans. Check your sent mail, then settle it in the outbox',
+    'and the line says what to do'
+  );
+  is(unconfirmed({ kind: 'draft', id: 'd2', draft: { delivery_uncertain: true } }), true, 'a card whose fetched object says so is not sendable either');
+  is(unconfirmed({ kind: 'draft', id: 'd2', draft: { headline: 'x' } }), false, 'an ordinary waiting card is');
+  is(unconfirmed({ kind: 'draft', id: 'd2', draft: null }), false, 'and one not read yet is not called unconfirmed');
+
+  // Settled in the outbox as not sent: it waits again, and is read again.
+  const settled = placeDrafts(transcript, drafts, [{ kind: 'draft', id: 'd2', draft: { delivery_uncertain: true } }]).find(
+    (e) => e.id === 'd2'
+  );
+  is([settled.kind, settled.draft], ['draft', null], 'once the store stops saying so, the card comes back and is fetched fresh');
+
+  const failed = placeDrafts(transcript, [{ ...drafts[1], error: 'the mailbox refused it' }]).find((e) => e.id === 'd2');
+  is([failed.kind, failed.failed], ['draft', 'the mailbox refused it'], 'a release that failed outright is still a card, and says why');
 }
 
 // ---- states and placements that are not the usual ----
@@ -135,6 +165,11 @@ const shape = (entries) => entries.map((e) => (e.kind === 'draft' || e.kind === 
   is(draftClock(new Date(2026, 0, 2, 9, 5).toISOString(), now).startsWith('at '), true, 'today is a time');
   is(draftClock(new Date(2026, 0, 1, 9, 5).toISOString(), now).startsWith('at '), false, 'another day carries its date');
   is(draftClock('not a stamp', now), '', 'a stamp that is none adds nothing');
+  is(
+    draftedLine({ kind: 'drafted', state: 'sent', when: 'not a stamp', headline: 'Re: Plans' }, (iso) => draftClock(iso, now)),
+    'sent — Re: Plans',
+    'not even a second space'
+  );
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

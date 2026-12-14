@@ -31,7 +31,7 @@
   import { carriesFiles, droppedFiles, withAttachments } from './attach.js';
   import { parseGrantCommand, revocable } from './grants.js';
   import { rowSummary, ROUTING_KEYS } from './outbox-view.js';
-  import { placeDrafts, supersededBy, unfilled, draftedLine, draftClock } from './chat-drafts.js';
+  import { placeDrafts, supersededBy, unfilled, unconfirmed, draftedLine, draftClock } from './chat-drafts.js';
   import { features } from './features.svelte.js';
   import { isShown } from './features.js';
   import { autoChip, autoCoversJobs, autoFrom, autoOffered } from './chat-auto.js';
@@ -838,6 +838,14 @@
     } catch (e) {
       entry.busy = false;
       entry.error = String(e?.message ?? e);
+      // A release that failed may have left the store unsure whether it
+      // went. Read the draft again, so the card stops offering Send if so.
+      try {
+        const res = await fetch(`/api/outbox/${entry.id}`);
+        if (res.ok) entry.draft = await res.json();
+      } catch {
+        // The error above already says the send did not go through.
+      }
     }
   }
 
@@ -852,20 +860,25 @@
   // cards a read placed from the store's list (`placeDrafts`). From
   // `/api/outbox/{id}`, as the live offer's is, so every card is read from
   // the same bytes a release sends.
+  const fillingDrafts = new Set();
   function fillDrafts() {
-    for (const entry of unfilled(entries)) {
-      entry.filling = true;
-      fetch(`/api/outbox/${entry.id}`)
+    for (const { id } of unfilled(entries, fillingDrafts)) {
+      fillingDrafts.add(id);
+      // The card is looked up again when the answer lands: a re-read may
+      // have replaced the entry this started from.
+      const card = () => entries.find((e) => e.kind === 'draft' && e.id === id);
+      fetch(`/api/outbox/${id}`)
         .then(async (res) => {
           if (!res.ok) throw new Error((await res.text()).trim());
-          entry.draft = await res.json();
+          const draft = await res.json();
+          const entry = card();
+          if (entry) entry.draft = draft;
         })
         .catch((e) => {
-          entry.error = `it could not be read back (${e?.message ?? e}) — it is waiting in your outbox`;
+          const entry = card();
+          if (entry) entry.error = `it could not be read back (${e?.message ?? e}) — it is waiting in your outbox`;
         })
-        .finally(() => {
-          entry.filling = false;
-        });
+        .finally(() => fillingDrafts.delete(id));
     }
   }
 
@@ -2854,6 +2867,13 @@
             ? `a draft was staged — ${entry.error}`
             : `a draft is waiting — ${entry.headline || entry.label || 'reading it'}…`}
         </div>
+      {:else if entry.kind === 'draft' && unconfirmed(entry)}
+        <!-- Sending again before anyone checks is how a mail goes out twice
+             (Outbox.svelte): no Send here, and the outbox is where the owner
+             says what the destination shows. -->
+        <div class="notice">
+          {draftedLine({ state: 'uncertain', headline: entry.draft.headline, label: entry.draft.label })}
+        </div>
       {:else if entry.kind === 'draft' && entry.later}
         <div class="notice">
           waiting in your outbox — {entry.draft.headline || entry.draft.label}
@@ -2916,7 +2936,11 @@
               {/each}
             {/if}
           {/if}
-          {#if entry.error}<div class="dwarn">{entry.error}</div>{/if}
+          {#if entry.error}
+            <div class="dwarn">{entry.error}</div>
+          {:else if entry.failed || d.error}
+            <div class="dwarn">The last attempt did not send: {entry.failed || d.error}</div>
+          {/if}
           <div class="qrow">
             <button class="qbtn" disabled={entry.busy} onclick={() => keepDraft(entry)}>
               Later

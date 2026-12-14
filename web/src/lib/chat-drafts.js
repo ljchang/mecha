@@ -27,16 +27,29 @@ const SETTLED = new Set(['sent', 'rejected']);
  */
 export function draftEntry(d, held) {
   const said = { id: d.id, label: d.label ?? '', headline: d.headline ?? '' };
+  // Released once with no known outcome. The store still calls it pending,
+  // and it may be in somebody's inbox: a line that says so, never a card
+  // offering to send it again. The outbox is where it is settled.
+  if (d.delivery_uncertain && d.status !== 'rejected') {
+    return { kind: 'drafted', ...said, state: 'uncertain', status: d.status, when: null };
+  }
   if (d.status === 'pending') {
+    // The object the page fetched is kept, unless it says the send was
+    // unconfirmed and the store no longer does: the owner settled it, so
+    // it is read again.
+    const kept = held?.draft && !held.draft.delivery_uncertain ? held.draft : null;
     return {
       kind: 'draft',
       ...said,
-      draft: held?.draft ?? null,
+      draft: kept,
       busy: held?.busy ?? false,
       // A failed release stays on its card. A failed read does not: with
       // no object there is nothing to show it on, and the read is tried
       // again.
-      error: held?.draft ? (held.error ?? null) : null,
+      error: kept ? (held.error ?? null) : null,
+      // What the store recorded of a release that failed. It outlives the
+      // page, which `error` does not.
+      failed: d.error ?? null,
       later: held?.later ?? false,
       showSource: held?.showSource ?? false,
       showArgs: held?.showArgs ?? false,
@@ -90,9 +103,22 @@ export function supersededBy(drafts) {
   return (e) => (e.kind === 'draft' || e.kind === 'drafted') && known.has(e.id);
 }
 
-/** The waiting cards whose reviewable object the page has not fetched yet. */
-export function unfilled(entries) {
-  return entries.filter((e) => e.kind === 'draft' && e.id && !e.draft && !e.error && !e.filling);
+/**
+ * The waiting cards whose reviewable object the page has not fetched yet.
+ * `inFlight` holds the ids being fetched now. It is kept by id and not on
+ * the entry, because a re-read replaces the entry while its fetch is still
+ * on the wire.
+ */
+export function unfilled(entries, inFlight = new Set()) {
+  return entries.filter((e) => e.kind === 'draft' && e.id && !e.draft && !e.error && !inFlight.has(e.id));
+}
+
+/**
+ * May this card be sent from here? Not when the store, or the object the
+ * page fetched, says its last release has no known outcome.
+ */
+export function unconfirmed(entry) {
+  return entry.draft?.delivery_uncertain === true;
 }
 
 /**
@@ -101,7 +127,8 @@ export function unfilled(entries) {
  */
 export function draftedLine(entry, clock = (iso) => iso) {
   const what = entry.headline || entry.label || 'a draft';
-  const at = entry.when ? ` ${clock(entry.when)}` : '';
+  const stamp = entry.when ? clock(entry.when) : '';
+  const at = stamp ? ` ${stamp}` : '';
   switch (entry.state) {
     case 'unread':
       return "this chat's drafts could not be read from the outbox — look there before taking anything as sent";
@@ -109,6 +136,8 @@ export function draftedLine(entry, clock = (iso) => iso) {
       return `sent${at} — ${what}`;
     case 'rejected':
       return `not sent — rejected${at} — ${what}`;
+    case 'uncertain':
+      return `mecha could not confirm this was sent — ${what}. Check your sent mail, then settle it in the outbox`;
     default:
       return `${what} — the outbox says "${entry.status}"; open the outbox to see it`;
   }

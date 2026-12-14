@@ -203,6 +203,12 @@ pub struct ChatDraft {
     resolved_at: Option<String>,
     label: String,
     headline: String,
+    /// The last release has no known outcome: it may have gone. The page
+    /// must not offer Send on it, as the outbox pane does not.
+    delivery_uncertain: bool,
+    /// What the store recorded of a release that failed, which leaves the
+    /// draft waiting.
+    error: Option<String>,
 }
 
 /// The drafts `session` staged, oldest first: the model's own, never one the
@@ -230,6 +236,8 @@ fn drafts_of(mut items: Vec<OutboxItem>, session: &str) -> Vec<ChatDraft> {
                 resolved_at: item.resolved_at.clone(),
                 label: row.label,
                 headline: row.headline,
+                delivery_uncertain: item.delivery_uncertain(),
+                error: item.error.clone(),
             }
         })
         .collect()
@@ -1723,9 +1731,21 @@ mod tests {
         sent.resolved_at = Some("2026-01-02T00:01:00Z".into());
         let mut harness = of("d-4", "pending", "2026-01-04T00:00:00Z", "s-1", "call-d");
         harness.author = "harness".into();
+        // Released once with no known outcome: still `pending` in the store,
+        // and possibly in somebody's inbox.
+        let mut unsure = of("d-3", "pending", "2026-01-03T00:00:00Z", "s-1", "call-c");
+        unsure.error = Some("the send timed out".into());
+        unsure.delivery_attempts = vec![mecha_core::outbox::DeliveryAttempt {
+            prediction_id: None,
+            id: "a-1".into(),
+            started_at: "2026-01-03T00:05:00Z".into(),
+            outcome: mecha_core::outbox::DeliveryOutcome::Unknown,
+            resolved_at: None,
+            evidence: None,
+        }];
         let drafts = drafts_of(
             vec![
-                of("d-3", "pending", "2026-01-03T00:00:00Z", "s-1", "call-c"),
+                unsure,
                 sent,
                 of("d-1", "rejected", "2026-01-01T00:00:00Z", "s-1", "call-a"),
                 of("d-9", "pending", "2026-01-01T12:00:00Z", "s-2", "call-z"),
@@ -1751,6 +1771,19 @@ mod tests {
             Some("2026-01-02T00:01:00Z")
         );
         assert_eq!(drafts[1].label, "Reply");
+        let unsure: Vec<(bool, Option<&str>)> = drafts
+            .iter()
+            .map(|d| (d.delivery_uncertain, d.error.as_deref()))
+            .collect();
+        assert_eq!(
+            unsure,
+            vec![
+                (false, None),
+                (false, None),
+                (true, Some("the send timed out"))
+            ],
+            "a release nobody could confirm is told apart from a draft that waits"
+        );
 
         // A store that cannot be read is not a chat with no drafts.
         let file = std::env::temp_dir().join(format!("mecha-not-a-store-{}", std::process::id()));
