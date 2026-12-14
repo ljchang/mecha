@@ -4544,9 +4544,10 @@ tool refused in every armed chat with nothing to say why.
 `the_vaults_tool_is_a_blind_sender_through_the_entry_the_feature_writes`
 reads the class off the tool as connected through that entry. **It is
 never routed through the outbox**, and the start's warning about an
-unrouted sender leaves it out by its class (`Registry::senders`): the
-call holds a month and nothing a draft could show, and a staged call
-never runs, so its files would never be written. **The
+unrouted sender leaves it out by its class (`Registry::senders`): a
+draft of the call would show the owner a month and nothing else, and
+the run that asked would be told the call was staged and be handed no
+file, the invoices landing only when the draft was released. **The
 harness tells the vault which files it wrote** (`effect::told_what_was_saved`,
 `McpTool::say_saved`): each written file's own `mecha-factory.ai/saved`
 object, back to the server it came from, only for a file that is on

@@ -2525,7 +2525,8 @@ impl Registry {
     /// resolves `Irreversible` whatever it declares, so no send leaves this
     /// list by declaring `Workspace`. The vault's `invoice_fetch` was warned
     /// about on every start (2026-12-14), and the warning's advice, to route
-    /// it, would have staged a call whose file only the inline call saves.
+    /// it, would have put a draft holding only a month in front of the
+    /// owner and handed the run that asked no file until it was released.
     pub fn senders(&self) -> Vec<&str> {
         self.tools
             .values()
