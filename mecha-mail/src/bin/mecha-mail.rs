@@ -1064,10 +1064,6 @@ async fn remind_due(
     Ok(())
 }
 
-/// `mecha-mail events`: the window's rows on stdout. Both bounds must be
-/// instants: a bare date would get each provider's own reading of it, and
-/// the two differ. Which zone a day is drawn in is the caller's to say; the
-/// stamps here are UTC instants and bare dates (`window_stamp`).
 /// `mecha-mail event`: one `OwnerEdit` from stdin to the provider.
 async fn event() -> Result<()> {
     let mut raw = String::new();
@@ -1083,6 +1079,10 @@ async fn event() -> Result<()> {
     Ok(())
 }
 
+/// `mecha-mail events`: the window's rows on stdout. Both bounds must be
+/// instants: a bare date would get each provider's own reading of it, and
+/// the two differ. Which zone a day is drawn in is the caller's to say; the
+/// stamps here are UTC instants and bare dates (`window_stamp`).
 async fn events(from: &str, to: &str, skip: &[String]) -> Result<()> {
     for (name, stamp) in [("--from", from), ("--to", to)] {
         if chrono::DateTime::parse_from_rfc3339(stamp).is_err() {

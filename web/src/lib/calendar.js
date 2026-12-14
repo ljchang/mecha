@@ -131,6 +131,9 @@ export function layers(answer) {
       can_edit: !!c.can_edit,
       // Whether a change here can be made without mailing its guests.
       quiet: !!c.quiet_edits,
+      // Whether an event's description here is the whole of it. Where it
+      // is a preview, the page shows it and never sends it back.
+      notes: !!c.whole_notes,
       error: c.error ?? null,
       stale_since: c.stale_since ?? a.stale_since ?? null,
       count: Array.isArray(c.events) ? c.events.length : null,
@@ -602,7 +605,9 @@ export function editBody(form, was = null) {
   }
   const body = { ...head, event_id: form.event_id };
   if (title !== (was?.title ?? '').trim()) body.title = title;
-  for (const key of ['location', 'description']) if ((form[key] ?? '') !== (was?.[key] ?? '')) body[key] = form[key] ?? '';
+  // Notes that are only a preview are never sent: a change to one would
+  // write the preview, edited, over the whole of the original.
+  for (const key of form.notes_locked ? ['location'] : ['location', 'description']) if ((form[key] ?? '') !== (was?.[key] ?? '')) body[key] = form[key] ?? '';
   const before = was ? stamps(was) : {};
   if (!was || !!was.all_day !== times.all_day || before.start_time !== times.start_time || before.end_time !== times.end_time) Object.assign(body, times);
   if (Object.keys(body).length === 4) return { same: true };

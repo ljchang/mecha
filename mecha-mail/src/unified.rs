@@ -1850,8 +1850,9 @@ pub struct OwnerEdit {
     pub all_day: Option<bool>,
     /// IANA name the wall-clock times are in.
     pub timezone: Option<String>,
-    /// Whether guests are told of a change or a delete. Google honours
-    /// either answer; Graph has no way to stay silent, and tells them.
+    /// Whether guests are told of a change or a delete; told unless the
+    /// request says otherwise. Google honours either answer; Graph has no
+    /// way to stay silent, and tells them.
     pub notify: bool,
 }
 
@@ -1904,7 +1905,7 @@ impl OwnerEdit {
             end_time: text("end_time")?,
             all_day,
             timezone: text("timezone")?,
-            notify: v["notify"].as_bool().unwrap_or(false),
+            notify: v["notify"].as_bool().unwrap_or(true),
         };
         if v.get("attendees").is_some() {
             return Err("an event with guests is created through the outbox, not here".into());
@@ -2241,6 +2242,9 @@ impl MailTools {
                 };
                 let mut row = window_calendar(&c, events);
                 row["quiet_edits"] = json!(quiet);
+                // Graph's `description` here is its preview of the body, so
+                // the page must not send one back as the whole of it.
+                row["whole_notes"] = json!(matches!(a.provider, Provider::Google));
                 row
             })
             .await;
@@ -3832,7 +3836,9 @@ mod tests {
         };
         let ok = OwnerEdit::parse(&base).unwrap();
         assert_eq!(ok.op, OwnerOp::Create);
-        assert!(ok.event_id.is_none() && !ok.notify);
+        // Silence is asked for, never assumed.
+        assert!(ok.event_id.is_none() && ok.notify);
+        assert!(!with(serde_json::json!({"notify": false})).unwrap().notify);
 
         // Guests never ride this door, whatever else is right.
         assert!(with(serde_json::json!({"attendees": ["a@example.org"]}))

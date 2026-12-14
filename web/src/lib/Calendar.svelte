@@ -144,7 +144,7 @@
     if (!draft) return;
     formWas = { ...draft };
     formError = '';
-    form = { ...draft, guests: ev.attendees?.length ?? 0, quiet: !!calendarOf(ev)?.quiet };
+    form = { ...draft, guests: ev.attendees?.length ?? 0, quiet: !!calendarOf(ev)?.quiet, notes_locked: !calendarOf(ev)?.notes };
     picked = null;
   }
   // A click on an empty part of a day's column starts an event there.
@@ -676,7 +676,12 @@
         {#if !form.all_day}<input class="fin" type="time" step="300" bind:value={form.end} aria-label="End time" />{/if}
       </div>
       <input class="fin" bind:value={form.location} placeholder="Location" aria-label="Location" maxlength="500" />
-      <textarea class="fin" rows="3" bind:value={form.description} placeholder="Notes" aria-label="Notes"></textarea>
+      {#if form.notes_locked}
+        {#if form.description}<div class="ddesc">{form.description}</div>{/if}
+        <div class="dline muted">This calendar gives only the start of an event's notes, so they are changed in {form.account}'s own calendar.</div>
+      {:else}
+        <textarea class="fin" rows="3" bind:value={form.description} placeholder="Notes" aria-label="Notes"></textarea>
+      {/if}
       {#if form.op === 'create'}
         <div class="dline muted">To invite people, ask mecha to schedule it: an invitation is reviewed in the Outbox before it is sent.</div>
       {/if}

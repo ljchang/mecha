@@ -5920,8 +5920,10 @@ and the day, week and month views) are what is built.
   before a token is spent. `serve` sets the zone from `[agent] timezone`,
   whatever the page sent. The page holds a save or a delete for `HOLD_MS`,
   where Undo or `z` takes it back; leaving the tab sends it. It sends only
-  the fields that changed: Graph's `description` is a preview, and sending
-  it back would write the preview over the body. A write the provider
+  the fields that changed, and never the notes of an event whose calendar
+  gives a preview of them (`whole_notes` false: Graph's `description` is
+  `bodyPreview`, and a preview sent back, edited or not, would be written
+  over the body). A `mecha-mail` without the verb is named with its fix. A write the provider
   accepted drops every cached month and is recorded in
   `calendar-edits.jsonl` (0600: when, the act, the ids, whether guests were
   told; never a title), and is never reported as failed because the record

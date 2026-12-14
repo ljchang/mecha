@@ -4005,6 +4005,20 @@ mod tests {
             "{kept}"
         );
 
+        // A `mecha-mail` from before the verb says so as clap does; the
+        // page is told what it is and what to do.
+        std::fs::write(
+            &path,
+            "#!/bin/sh\ncat > /dev/null\necho \"error: unrecognized subcommand 'event'\" >&2\necho >&2\n\
+             echo 'Usage: mecha-mail [COMMAND]' >&2\necho >&2\n\
+             echo \"For more information, try '--help'.\" >&2\nexit 2\n",
+        )
+        .unwrap();
+        let (status, text) = edit("Lunch").await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY, "{text}");
+        assert!(text.contains("same build"), "{text}");
+        assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
+
         // Not the owner's door without the owner: no header, no write.
         let res = test_router()
             .oneshot(
@@ -4018,7 +4032,11 @@ mod tests {
             .await
             .unwrap();
         assert!(!res.status().is_success());
-        assert_eq!(count("event"), 2);
+        assert_eq!(
+            count("event"),
+            2,
+            "the stand-in that counts saw no third call"
+        );
     }
 
     /// The owner's choice about a calendar, end to end through the router

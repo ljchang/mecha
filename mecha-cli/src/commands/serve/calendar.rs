@@ -592,7 +592,7 @@ fn edit_record(at: DateTime<Utc>, request: &Value, answer: &Value) -> Value {
             Some(id) => json!(id),
             None => answer["event"]["event_id"].clone(),
         },
-        "notify": request["notify"].as_bool().unwrap_or(false),
+        "notify": request["notify"].as_bool().unwrap_or(true),
     })
 }
 
@@ -655,7 +655,19 @@ pub async fn write_event(State(_state): St, Json(body): Json<Value>) -> Response
     .await;
     let text = match done {
         Ok(text) => text,
-        Err(e) => return (StatusCode::BAD_GATEWAY, format!("{e:#}\n")).into_response(),
+        Err(e) => {
+            // A `mecha-mail` from before this verb refuses it as clap does.
+            let said = format!("{e:#}");
+            let said = if said.contains("unrecognized subcommand") {
+                format!(
+                    "the installed mecha-mail has no `event` command, which changing a calendar \
+                     needs: install mecha-mail from the same build as mecha ({said})"
+                )
+            } else {
+                said
+            };
+            return (StatusCode::BAD_GATEWAY, format!("{said}\n")).into_response();
+        }
     };
     // From here the provider has the change, whatever else goes wrong.
     READ_SET.fetch_add(1, std::sync::atomic::Ordering::SeqCst);

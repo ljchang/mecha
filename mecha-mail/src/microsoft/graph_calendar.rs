@@ -192,30 +192,7 @@ impl OutlookCalendarProvider {
         event_id: &str,
         event: &UpdateEventRequest,
     ) -> Result<CalendarEvent, MailError> {
-        let all_day = event.all_day.unwrap_or(false);
-        let tz = event.timezone.as_deref().unwrap_or("UTC");
-        let mut body = json!({});
-        if let Some(t) = &event.title {
-            body["subject"] = json!(t);
-        }
-        if let Some(d) = &event.description {
-            body["body"] = json!({"contentType": "text", "content": d});
-        }
-        if let Some(l) = &event.location {
-            body["location"] = json!({"displayName": l});
-        }
-        if let Some(s) = &event.start_time {
-            body["start"] = graph_time(s, all_day, tz);
-        }
-        if let Some(e) = &event.end_time {
-            body["end"] = graph_time(e, all_day, tz);
-        }
-        if let Some(a) = &event.attendees {
-            body["attendees"] = json!(a
-                .iter()
-                .map(|x| json!({"emailAddress": {"address": x}, "type": "required"}))
-                .collect::<Vec<_>>());
-        }
+        let body = update_body(event);
 
         let resp = send_with_retry(
             self.client
@@ -355,6 +332,45 @@ fn parse_schedule_items(body: &Value) -> Result<Vec<(String, String)>, MailError
 }
 
 /// Graph wants `{dateTime, timeZone}`; all-day events want midnight local.
+/// The JSON body of an event patch: only what the request names. Pure, so
+/// what a change sends is testable without a network.
+///
+/// `isAllDay` goes with the times. Graph holds it apart from them, and a
+/// patch of midnight-to-midnight times without it left a timed event a
+/// 24-hour block, while timed stamps on an event still marked all-day were
+/// refused. It is sent only with a time, because an all-day event's times
+/// must be midnight and a flag alone cannot make them so.
+pub(crate) fn update_body(event: &UpdateEventRequest) -> Value {
+    let all_day = event.all_day.unwrap_or(false);
+    let tz = event.timezone.as_deref().unwrap_or("UTC");
+    let mut body = json!({});
+    if let Some(t) = &event.title {
+        body["subject"] = json!(t);
+    }
+    if let Some(d) = &event.description {
+        body["body"] = json!({"contentType": "text", "content": d});
+    }
+    if let Some(l) = &event.location {
+        body["location"] = json!({"displayName": l});
+    }
+    if let Some(s) = &event.start_time {
+        body["start"] = graph_time(s, all_day, tz);
+    }
+    if let Some(e) = &event.end_time {
+        body["end"] = graph_time(e, all_day, tz);
+    }
+    if event.all_day.is_some() && (event.start_time.is_some() || event.end_time.is_some()) {
+        body["isAllDay"] = json!(all_day);
+    }
+    if let Some(a) = &event.attendees {
+        body["attendees"] = json!(a
+            .iter()
+            .map(|x| json!({"emailAddress": {"address": x}, "type": "required"}))
+            .collect::<Vec<_>>());
+    }
+    body
+}
+
 fn graph_time(stamp: &str, all_day: bool, tz: &str) -> Value {
     if all_day {
         let date = &stamp[..stamp.len().min(10)];
@@ -454,6 +470,39 @@ pub(crate) fn create_body(event: &CreateEventRequest) -> Value {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_patch_says_all_day_with_its_times_and_nothing_it_was_not_asked() {
+        let ask =
+            |all_day: Option<bool>, start: Option<&str>, end: Option<&str>| UpdateEventRequest {
+                title: None,
+                description: None,
+                start_time: start.map(String::from),
+                end_time: end.map(String::from),
+                location: None,
+                attendees: None,
+                all_day,
+                timezone: Some("America/New_York".into()),
+            };
+        // Timed to all day: the flag rides with midnight stamps.
+        let to_days = update_body(&ask(Some(true), Some("2031-05-06"), Some("2031-05-07")));
+        assert_eq!(to_days["isAllDay"], true);
+        assert_eq!(to_days["start"]["dateTime"], "2031-05-06T00:00:00");
+        // All day to timed: the flag is cleared with the new times.
+        let to_timed = update_body(&ask(
+            Some(false),
+            Some("2031-05-06T09:00:00"),
+            Some("2031-05-06T10:00:00"),
+        ));
+        assert_eq!(to_timed["isAllDay"], false);
+        // No time, no flag; and a retitle touches neither.
+        assert!(update_body(&ask(Some(true), None, None))
+            .get("isAllDay")
+            .is_none());
+        let mut retitle = ask(None, None, None);
+        retitle.title = Some("Later".into());
+        assert_eq!(update_body(&retitle), json!({"subject": "Later"}));
+    }
 
     /// What a hold sends: nobody invited, details private. The provider
     /// half of `docs/PROVENANCE-DESIGN.md` §2's guard.

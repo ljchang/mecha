@@ -339,6 +339,9 @@ assert.equal(layerHues(null).size, 0);
   assert.deepEqual([was.date, was.start, was.end], ['2026-12-15', '14:00', '15:00']);
   assert.deepEqual(editBody({ ...was }, was), { same: true });
   assert.deepEqual(editBody({ ...was, title: 'Review 2' }, was).body, { op: 'update', account: 'work', calendar_id: 'c', event_id: 'e1', title: 'Review 2' });
+  // Notes that are a preview of a longer body are never sent back.
+  assert.deepEqual(editBody({ ...was, description: 'a preview, edited', notes_locked: true }, was), { same: true });
+  assert.equal(editBody({ ...was, description: 'new notes' }, was).body.description, 'new notes');
   const moved = editBody({ ...was, start: '15:00', end: '16:00' }, was).body;
   assert.deepEqual([moved.start_time, moved.end_time, moved.all_day, 'title' in moved, 'description' in moved], ['2026-12-15T15:00:00', '2026-12-15T16:00:00', false, false, false]);
   // An all-day event opens on its inclusive last day.
