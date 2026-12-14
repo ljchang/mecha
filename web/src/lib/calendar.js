@@ -161,6 +161,16 @@ export function choicesFrom(answer) {
 }
 
 /**
+ * Whether an answer's choices may replace the page's. Not when a tap was
+ * unanswered as the read began (`outBefore`) or is now (`out`), and not
+ * when one was made in between (`before` against `now`): in each case the
+ * answer may have been cut before the tap was kept.
+ */
+export function mayAdopt(outBefore, out, before, now) {
+  return outBefore === 0 && out === 0 && before === now;
+}
+
+/**
  * Every event of every shown layer, each tagged with its layer. `hidden` is
  * a Set of layer keys. An event's identity on the page is its layer plus its
  * id: one meeting on two of the owner's calendars is two rows, as it is two

@@ -162,12 +162,13 @@ fn read_choices(path: &std::path::Path) -> Result<Vec<Choice>, String> {
     match std::fs::read_to_string(path) {
         Ok(raw) => {
             let list: Vec<Choice> =
-                serde_json::from_str(&raw).map_err(|e| format!("{CHOICES_FILE}: {e}"))?;
+                serde_json::from_str(&raw).map_err(|e| format!("{}: {e}", path.display()))?;
             // The route never writes more; a file edited past the bound
             // would become an argument list no read could be started with.
             if list.len() > CHOICES_MAX {
                 return Err(format!(
-                    "{CHOICES_FILE}: {} entries, more than the {CHOICES_MAX} it may hold",
+                    "{}: {} entries, more than the {CHOICES_MAX} it may hold",
+                    path.display(),
                     list.len()
                 ));
             }
@@ -176,14 +177,15 @@ fn read_choices(path: &std::path::Path) -> Result<Vec<Choice>, String> {
             let fits = |f: &str| !f.is_empty() && f.len() <= CHOICE_FIELD_MAX && !f.contains('\0');
             if let Some(n) = list.iter().position(|c| !fits(&c.account) || !fits(&c.id)) {
                 return Err(format!(
-                    "{CHOICES_FILE}: entry {} does not name a calendar",
+                    "{}: entry {} does not name a calendar",
+                    path.display(),
                     n + 1
                 ));
             }
             Ok(list)
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(e) => Err(format!("{CHOICES_FILE}: {e}")),
+        Err(e) => Err(format!("{}: {e}", path.display())),
     }
 }
 
@@ -548,7 +550,7 @@ pub async fn set_choice(State(_state): St, Json(body): Json<ChoiceBody>) -> Resp
             .iter()
             .any(|c| c.account == body.account && c.id == body.id && c.excluded());
         let list = with_choice(before, &body.account, &body.id, &body.state)?;
-        write_choices(&path, &list).map_err(|e| format!("{CHOICES_FILE}: {e}"))?;
+        write_choices(&path, &list).map_err(|e| format!("{}: {e}", path.display()))?;
         if was_excluded != (body.state == EXCLUDED) {
             // Counted first: a read that lands after the clear sees the
             // count moved and does not put its month back.
@@ -965,7 +967,11 @@ mod tests {
         assert_eq!(skip_args(&Ok(list)), ["--skip", "work", "c"]);
         std::fs::write(&path, "{ not a list").unwrap();
         let unread = read_choices(&path);
-        assert!(unread.as_ref().unwrap_err().contains(CHOICES_FILE));
+        // Named by its whole path: the page is where this is read.
+        assert!(unread
+            .as_ref()
+            .unwrap_err()
+            .contains(&path.display().to_string()));
         assert!(skip_args(&unread).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
