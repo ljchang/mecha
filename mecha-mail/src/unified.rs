@@ -1823,6 +1823,150 @@ fn window_calendar(cal: &Value, events: Option<Result<Vec<Value>, String>>) -> V
     out
 }
 
+/// What the owner asked of one event from the calendar page: a create, a
+/// change or a delete on a calendar they named. Read from JSON on the
+/// verb's stdin (`mecha-mail event`), so a title is never in a process's
+/// arguments.
+///
+/// **This is the owner's door and no tool's.** A model's calendar write
+/// stages through the outbox (`calendar_hold` apart); this one goes to the
+/// provider, because the owner's own click on the owner's own page is the
+/// approval a card would ask for (`CALENDAR-DESIGN.md` §3.4). It carries no
+/// guests: an event with invitees is created through the outbox.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OwnerEdit {
+    pub op: OwnerOp,
+    pub account: String,
+    pub calendar_id: String,
+    /// The event changed or deleted; none for a create.
+    pub event_id: Option<String>,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub location: Option<String>,
+    /// Wall-clock `YYYY-MM-DDTHH:MM:SS` in `timezone`, or a bare date when
+    /// `all_day`; an all-day `end_time` is the day after the last day.
+    pub start_time: Option<String>,
+    pub end_time: Option<String>,
+    pub all_day: Option<bool>,
+    /// IANA name the wall-clock times are in.
+    pub timezone: Option<String>,
+    /// Whether guests are told of a change or a delete. Google honours
+    /// either answer; Graph has no way to stay silent, and tells them.
+    pub notify: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnerOp {
+    Create,
+    Update,
+    Delete,
+}
+
+impl OwnerEdit {
+    /// The request, or why it is not one. Everything a provider call would
+    /// otherwise discover is refused here, before a token is spent.
+    pub fn parse(v: &Value) -> Result<Self, String> {
+        let text = |key: &str| -> Result<Option<String>, String> {
+            match &v[key] {
+                Value::Null => Ok(None),
+                Value::String(s) => Ok(Some(s.clone())),
+                _ => Err(format!("`{key}` must be text")),
+            }
+        };
+        let named = |key: &str| -> Result<String, String> {
+            text(key)?
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| format!("`{key}` is required"))
+        };
+        let op = match v["op"].as_str() {
+            Some("create") => OwnerOp::Create,
+            Some("update") => OwnerOp::Update,
+            Some("delete") => OwnerOp::Delete,
+            other => return Err(format!("`op` is create, update or delete, got {other:?}")),
+        };
+        let all_day = match &v["all_day"] {
+            Value::Null => None,
+            Value::Bool(b) => Some(*b),
+            _ => return Err("`all_day` must be true or false".into()),
+        };
+        let edit = Self {
+            op,
+            account: named("account")?,
+            calendar_id: named("calendar_id")?,
+            event_id: match op {
+                OwnerOp::Create => None,
+                _ => Some(named("event_id")?),
+            },
+            title: text("title")?,
+            description: text("description")?,
+            location: text("location")?,
+            start_time: text("start_time")?,
+            end_time: text("end_time")?,
+            all_day,
+            timezone: text("timezone")?,
+            notify: v["notify"].as_bool().unwrap_or(false),
+        };
+        if v.get("attendees").is_some() {
+            return Err("an event with guests is created through the outbox, not here".into());
+        }
+        match op {
+            OwnerOp::Create => {
+                if edit.title.as_deref().is_none_or(|t| t.trim().is_empty()) {
+                    return Err("`title` is required to create an event".into());
+                }
+                if edit.start_time.is_none() || edit.end_time.is_none() {
+                    return Err(
+                        "`start_time` and `end_time` are required to create an event".into(),
+                    );
+                }
+            }
+            OwnerOp::Update => {
+                if edit.start_time.is_some() != edit.end_time.is_some() {
+                    return Err("`start_time` and `end_time` change together".into());
+                }
+            }
+            OwnerOp::Delete => {}
+        }
+        if edit.start_time.is_some() {
+            let all_day = all_day.ok_or("`all_day` is required with a time")?;
+            for (key, stamp) in [
+                ("start_time", &edit.start_time),
+                ("end_time", &edit.end_time),
+            ] {
+                let stamp = stamp.as_deref().unwrap_or_default();
+                let ok = if all_day {
+                    chrono::NaiveDate::parse_from_str(stamp, "%Y-%m-%d").is_ok()
+                } else {
+                    chrono::NaiveDateTime::parse_from_str(stamp, "%Y-%m-%dT%H:%M:%S").is_ok()
+                };
+                if !ok {
+                    return Err(format!(
+                        "`{key}` must be {}, got `{stamp}`",
+                        if all_day {
+                            "YYYY-MM-DD"
+                        } else {
+                            "YYYY-MM-DDTHH:MM:SS"
+                        }
+                    ));
+                }
+            }
+            // Same shape on both sides, so text order is time order.
+            if edit.end_time < edit.start_time || (all_day && edit.end_time == edit.start_time) {
+                return Err("the event must end after it starts".into());
+            }
+            if !all_day
+                && edit
+                    .timezone
+                    .as_deref()
+                    .is_none_or(|z| z.parse::<chrono_tz::Tz>().is_err())
+            {
+                return Err("`timezone` must be an IANA name for a timed event".into());
+            }
+        }
+        Ok(edit)
+    }
+}
+
 /// Whether `calendar_window` was asked to leave this calendar unread. A
 /// calendar is its account and its id together: ids repeat across accounts
 /// (`primary`, or one shared calendar seen from two logins).
@@ -2086,11 +2230,18 @@ impl MailTools {
             };
             let cals = in_order_at_most(WINDOW_READS_PER_ACCOUNT, cals, |c| async move {
                 let id = c["id"].as_str().unwrap_or("primary").to_string();
-                if is_skipped(skip, &a.name, &id) {
-                    return window_calendar(&c, None);
-                }
-                let events = events_one(a, &id, time_min, time_max).await;
-                window_calendar(&c, Some(events.map_err(|e| e.to_string())))
+                // Google can change or delete an event without mailing its
+                // guests; Graph tells them whatever is asked.
+                let quiet = matches!(a.provider, Provider::Google);
+                let events = if is_skipped(skip, &a.name, &id) {
+                    None
+                } else {
+                    let events = events_one(a, &id, time_min, time_max).await;
+                    Some(events.map_err(|e| e.to_string()))
+                };
+                let mut row = window_calendar(&c, events);
+                row["quiet_edits"] = json!(quiet);
+                row
             })
             .await;
             (a.name.clone(), Ok(cals))
@@ -2204,6 +2355,96 @@ impl MailTools {
         result
             .map(|event_id| (account.name.clone(), event_id))
             .map_err(|e| format!("account `{}`: {e}", account.name))
+    }
+
+    /// The owner's own create, change or delete of one event, on the
+    /// calendar they named (`OwnerEdit`). Answers `{ "op", "event" }` with
+    /// the event as `calendar_window` would hand it over, or `{ "op" }`
+    /// alone for a delete.
+    pub async fn owner_event_write(&self, edit: &OwnerEdit) -> Result<Value, String> {
+        let account = self.pick(Some(&edit.account), Mode::Item)?[0];
+        let done = with_token(&account.manager, |t| {
+            let edit = edit.clone();
+            async move {
+                let cal = edit.calendar_id.as_str();
+                let id = edit.event_id.as_deref().unwrap_or_default();
+                let create = || gcal::CreateEventRequest {
+                    title: edit.title.clone().unwrap_or_default(),
+                    description: edit.description.clone(),
+                    start_time: edit.start_time.clone().unwrap_or_default(),
+                    end_time: edit.end_time.clone().unwrap_or_default(),
+                    location: edit.location.clone(),
+                    attendees: Vec::new(),
+                    all_day: edit.all_day.unwrap_or(false),
+                    timezone: edit.timezone.clone(),
+                    private: false,
+                };
+                let to_value = |e: Result<Value, serde_json::Error>| {
+                    e.map(window_event).unwrap_or(Value::Null)
+                };
+                match (edit.op, account.provider) {
+                    (OwnerOp::Create, Provider::Google) => gcal::CalendarProvider::new(t)
+                        .create_event(cal, &create())
+                        .await
+                        .map(|e| to_value(serde_json::to_value(e))),
+                    (OwnerOp::Create, Provider::Outlook) => mcal::OutlookCalendarProvider::new(t)
+                        .create_event(cal, &to_outlook(&create()))
+                        .await
+                        .map(|e| to_value(serde_json::to_value(e))),
+                    (OwnerOp::Update, Provider::Google) => {
+                        let request = gcal::UpdateEventRequest {
+                            title: edit.title.clone(),
+                            description: edit.description.clone(),
+                            start_time: edit.start_time.clone(),
+                            end_time: edit.end_time.clone(),
+                            location: edit.location.clone(),
+                            attendees: None,
+                            all_day: edit.all_day,
+                            timezone: edit.timezone.clone(),
+                        };
+                        gcal::CalendarProvider::new(t)
+                            .update_event_notifying(cal, id, &request, Some(edit.notify))
+                            .await
+                            .map(|e| to_value(serde_json::to_value(e)))
+                    }
+                    (OwnerOp::Update, Provider::Outlook) => {
+                        let request = mcal::UpdateEventRequest {
+                            title: edit.title.clone(),
+                            description: edit.description.clone(),
+                            start_time: edit.start_time.clone(),
+                            end_time: edit.end_time.clone(),
+                            location: edit.location.clone(),
+                            attendees: None,
+                            all_day: edit.all_day,
+                            timezone: edit.timezone.clone(),
+                        };
+                        mcal::OutlookCalendarProvider::new(t)
+                            .update_event(id, &request)
+                            .await
+                            .map(|e| to_value(serde_json::to_value(e)))
+                    }
+                    (OwnerOp::Delete, Provider::Google) => gcal::CalendarProvider::new(t)
+                        .delete_event_notifying(cal, id, edit.notify)
+                        .await
+                        .map(|()| Value::Null),
+                    (OwnerOp::Delete, Provider::Outlook) => mcal::OutlookCalendarProvider::new(t)
+                        .delete_event(id)
+                        .await
+                        .map(|()| Value::Null),
+                }
+            }
+        })
+        .await
+        .map_err(|e| format!("account `{}`: {e}", account.name))?;
+        let op = match edit.op {
+            OwnerOp::Create => "create",
+            OwnerOp::Update => "update",
+            OwnerOp::Delete => "delete",
+        };
+        Ok(match done {
+            Value::Null => json!({ "op": op }),
+            event => json!({ "op": op, "event": event }),
+        })
     }
 
     /// Delete one event — the cancellation half of the bookings handler.
@@ -3573,6 +3814,72 @@ mod tests {
         assert_eq!(window_stamp("2026-08-10", true), "2026-08-10");
         // Unparseable is handed over, not dropped and not guessed.
         assert_eq!(window_stamp("next tuesday", false), "next tuesday");
+    }
+
+    #[test]
+    fn an_owner_edit_is_refused_before_a_provider_is_asked() {
+        let base = serde_json::json!({
+            "op": "create", "account": "work", "calendar_id": "c",
+            "title": "Lunch", "all_day": false, "timezone": "America/New_York",
+            "start_time": "2031-05-06T12:00:00", "end_time": "2031-05-06T13:00:00",
+        });
+        let with = |patch: Value| {
+            let mut v = base.clone();
+            for (k, val) in patch.as_object().unwrap() {
+                v[k] = val.clone();
+            }
+            OwnerEdit::parse(&v)
+        };
+        let ok = OwnerEdit::parse(&base).unwrap();
+        assert_eq!(ok.op, OwnerOp::Create);
+        assert!(ok.event_id.is_none() && !ok.notify);
+
+        // Guests never ride this door, whatever else is right.
+        assert!(with(serde_json::json!({"attendees": ["a@example.org"]}))
+            .unwrap_err()
+            .contains("outbox"));
+        for (patch, why) in [
+            (serde_json::json!({"op": "move"}), "op"),
+            (serde_json::json!({"account": ""}), "account"),
+            (serde_json::json!({"title": "  "}), "title"),
+            (serde_json::json!({"end_time": null}), "end_time"),
+            (
+                serde_json::json!({"end_time": "2031-05-06T11:00:00"}),
+                "end after",
+            ),
+            (
+                serde_json::json!({"start_time": "next tuesday"}),
+                "start_time",
+            ),
+            (serde_json::json!({"timezone": "-05:00"}), "IANA"),
+            (serde_json::json!({"timezone": null}), "IANA"),
+            (serde_json::json!({"all_day": null}), "all_day"),
+            // An all-day event's stamps are dates, and its end is exclusive.
+            (serde_json::json!({"all_day": true}), "YYYY-MM-DD"),
+            (
+                serde_json::json!({"all_day": true, "start_time": "2031-05-06", "end_time": "2031-05-06"}),
+                "end after",
+            ),
+        ] {
+            let err = with(patch.clone()).unwrap_err();
+            assert!(err.contains(why), "{patch}: {err}");
+        }
+        assert!(with(serde_json::json!({"all_day": true, "start_time": "2031-05-06", "end_time": "2031-05-07", "timezone": null})).is_ok());
+
+        // A change names its event, moves both ends or neither, and may be
+        // a retitle with no time at all. A delete needs only the event.
+        let update = |patch: Value| {
+            let mut v = serde_json::json!({"op": "update", "account": "work", "calendar_id": "c", "event_id": "e"});
+            for (k, val) in patch.as_object().unwrap() {
+                v[k] = val.clone();
+            }
+            OwnerEdit::parse(&v)
+        };
+        assert!(update(serde_json::json!({"title": "Later"})).is_ok());
+        assert!(update(serde_json::json!({"event_id": null})).is_err());
+        assert!(update(serde_json::json!({"start_time": "2031-05-06T12:00:00", "all_day": false, "timezone": "UTC"})).is_err());
+        let gone = OwnerEdit::parse(&serde_json::json!({"op": "delete", "account": "work", "calendar_id": "c", "event_id": "e", "notify": true})).unwrap();
+        assert!(gone.notify && gone.op == OwnerOp::Delete);
     }
 
     #[test]

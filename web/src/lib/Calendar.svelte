@@ -11,6 +11,7 @@
   import {
     weekStart, weekDates, weekday, addMonths, nowIn, layers, eventsOf, placeDays, placeMonth, clock, choicesFrom,
     dayLabel, whenLine, asOf, ageSeconds, troubles, layerHues, DAY_NAMES, MIN_DRAWN, VIEWS, viewOf, monthOf, pageBy, rangeLabel,
+    draftAt, draftOf, editBody, deleteBody, guestLine, HOLD_MS,
     STALE_AFTER, REFRESH_EVERY, SETTLE_MS, mayRefresh,
   } from './calendar.js';
 
@@ -110,6 +111,104 @@
     readChoiceError = answer.choices_error ? `Your calendar choices could not be read, so every calendar is being read: ${answer.choices_error}` : '';
     return answer;
   }
+
+  // ------------------------------------------------------------- edits
+  // The owner's own create, change and delete (§3.4). A save or a delete
+  // is held for HOLD_MS, where Undo (or z) takes it back; then it is sent,
+  // and the month is read again from the provider.
+  let form = $state(null);
+  let formWas = null;
+  let formError = $state('');
+  let held = $state(null);
+  let writeError = $state('');
+  let titleField = $state(null);
+
+  // Calendars an event can be made on: writable, and not removed.
+  const writable = $derived(groups.flatMap((g) => g.calendars).filter((c) => c.can_edit && !calendarView.excluded[c.key]));
+  const calendarOf = (ev) => groups.flatMap((g) => g.calendars).find((c) => c.key === ev.layer);
+
+  function openNew(date, minutes) {
+    const cal = writable.find((c) => c.primary) ?? writable[0];
+    if (!cal) return;
+    picked = null;
+    formWas = null;
+    formError = '';
+    form = draftAt(date, minutes, cal);
+  }
+  function newNow() {
+    const at = now && dates.includes(now.date) ? now : { date: day, minutes: 9 * 60 };
+    openNew(at.date, at.minutes + 30);
+  }
+  function openEdit(ev) {
+    const draft = draftOf(ev, zone);
+    if (!draft) return;
+    formWas = { ...draft };
+    formError = '';
+    form = { ...draft, guests: ev.attendees?.length ?? 0, quiet: !!calendarOf(ev)?.quiet };
+    picked = null;
+  }
+  // A click on an empty part of a day's column starts an event there.
+  function slotClick(e, date) {
+    if (e.target !== e.currentTarget && !e.target.classList.contains('line')) return;
+    const top = e.clientY - e.currentTarget.getBoundingClientRect().top;
+    openNew(date, (top / HOUR) * 60 - 15);
+  }
+  function save() {
+    const out = editBody(form, formWas);
+    if (out.error) return (formError = out.error);
+    const { guests = 0, quiet = false, title } = form;
+    form = null;
+    if (out.same) return;
+    hold(out.body, `${out.body.op === 'create' ? 'Adding' : 'Changing'} “${title.trim()}”`, guests, quiet);
+  }
+  function remove(ev) {
+    picked = null;
+    hold(deleteBody(ev), `Deleting “${ev.title || 'untitled'}”. It cannot be brought back once this closes`, ev.attendees?.length ?? 0, !!calendarOf(ev)?.quiet);
+  }
+
+  function hold(body, label, guests, quiet) {
+    // One at a time: a second act sends the first rather than dropping it.
+    if (held) send();
+    writeError = '';
+    held = { body, label, guests, quiet, notify: guests > 0, timer: setTimeout(send, HOLD_MS) };
+  }
+  function undo() {
+    if (!held) return;
+    clearTimeout(held.timer);
+    held = null;
+  }
+  async function send(leaving = false) {
+    const h = held;
+    if (!h) return;
+    clearTimeout(h.timer);
+    held = null;
+    try {
+      const res = await fetch('/api/calendar/event', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...h.body, notify: h.notify }),
+        keepalive: leaving,
+      });
+      if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
+      const done = await res.json();
+      writeError = done.record_error ? `The change was made, but could not be recorded: ${done.record_error}` : '';
+    } catch (e) {
+      if (!leaving) writeError = `${h.label.split('.')[0]} did not go through: ${e.message}`;
+      return;
+    }
+    if (leaving) return;
+    // The server dropped every month with the write; so does the page.
+    const m = month;
+    answers = answers[m] ? { [m]: answers[m] } : {};
+    while (!mayRefresh(inFlight, m)) await new Promise((r) => setTimeout(r, 150));
+    if (answers[m]) await refresh(m);
+    else await show(m);
+  }
+  // Leaving the tab is not Undo: what was saved is sent.
+  $effect(() => () => untrack(() => send(true)));
+  $effect(() => {
+    if (form && titleField) untrack(() => titleField.focus());
+  });
 
   // One calendar's choice, drawn at once and sent to be kept. A choice that
   // could not be kept is put back and said.
@@ -257,7 +356,9 @@
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const el = e.target;
     if (el instanceof HTMLElement && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))) return;
-    if (e.key === 'Escape' && picked) picked = null;
+    if (e.key === 'Escape' && form) form = null;
+    else if (e.key === 'Escape' && picked) picked = null;
+    else if (e.key === 'z' && held) undo();
     else if (e.key === 'ArrowLeft') page(-1);
     else if (e.key === 'ArrowRight') page(1);
     else if (e.key === 't') today();
@@ -301,6 +402,9 @@
     <span class="asof" aria-live="polite">
       {#if loading}reading your calendars…{:else if refreshing}{asOf(answer)} · refreshing…{:else}{asOf(answer)}{/if}{#if zone} · {zone}{/if}
     </span>
+    {#if writable.length}
+      <button class="pg word" onclick={newNow} title="New event">+ New</button>
+    {/if}
     {#if answer}
       <button class="pg" onclick={() => refresh(month)} disabled={refreshing} aria-label="Read again" title="Read again">↻</button>
     {/if}
@@ -314,6 +418,9 @@
   {/if}
   {#if tapError}
     <div class="warnline">{tapError}</div>
+  {/if}
+  {#if writeError}
+    <div class="warnline">{writeError} <button class="inline" onclick={() => (writeError = '')}>Dismiss</button></div>
   {/if}
   {#if unplaced.length}
     <div class="warnline">
@@ -457,7 +564,8 @@
                 {/each}
               </div>
               {#each week.days as day (day.date)}
-                <div class="col" class:today={now?.date === day.date}>
+                <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+                <div class="col" class:today={now?.date === day.date} class:canadd={writable.length > 0} onclick={(e) => slotClick(e, day.date)}>
                   {#each HOURS as h}
                     <div class="line" style="top: {h * HOUR}px"></div>
                   {/each}
@@ -527,6 +635,71 @@
       <!-- Written by whoever sent the invitation: text, never markup. -->
       {#if picked.description}<div class="ddesc">{picked.description}</div>{/if}
       {#if link(picked)}<a class="dlink" href={link(picked)} target="_blank" rel="noopener noreferrer">Open in {picked.account}'s calendar</a>{/if}
+      {#if calendarOf(picked)?.can_edit}
+        {#if picked.series_id}
+          <div class="dline muted">This event repeats. Change or delete it in {picked.account}'s calendar for now.</div>
+        {:else if !draftOf(picked, zone)}
+          <div class="dline muted">Its times could not be read, so it cannot be changed here.</div>
+        {:else}
+          <div class="dacts">
+            <button class="pg word" onclick={() => openEdit(picked)}>Edit</button>
+            <button class="pg word danger" onclick={() => remove(picked)}>Delete</button>
+          </div>
+        {/if}
+      {/if}
+    </div>
+  {/if}
+
+  {#if form}
+    <form class="detail form" aria-label={form.op === 'create' ? 'New event' : 'Change event'} onsubmit={(e) => { e.preventDefault(); save(); }}>
+      <div class="dtop">
+        <span class="dtitle">{form.op === 'create' ? 'New event' : 'Change event'}</span>
+        <button type="button" class="pg" onclick={() => (form = null)} aria-label="Close">×</button>
+      </div>
+      <input class="fin" bind:this={titleField} bind:value={form.title} placeholder="Title" aria-label="Title" maxlength="300" />
+      {#if form.op === 'create'}
+        <label class="frow"><span>Calendar</span>
+          <select class="fin" value={`${form.account}\u0000${form.calendar_id}`} onchange={(e) => { const c = writable.find((w) => w.key === e.currentTarget.value); if (c) { form.account = c.account; form.calendar_id = c.id; } }}>
+            {#each writable as c (c.key)}
+              <option value={c.key}>{c.account} · {c.name}</option>
+            {/each}
+          </select>
+        </label>
+      {/if}
+      <label class="fcheck"><input type="checkbox" bind:checked={form.all_day} /> All day</label>
+      <div class="frow2">
+        <input class="fin" type="date" bind:value={form.date} aria-label="Start day" onchange={() => { if (form.end_date < form.date) form.end_date = form.date; }} />
+        {#if !form.all_day}<input class="fin" type="time" step="300" bind:value={form.start} aria-label="Start time" />{/if}
+      </div>
+      <div class="frow2">
+        <input class="fin" type="date" bind:value={form.end_date} aria-label={form.all_day ? 'Last day' : 'End day'} />
+        {#if !form.all_day}<input class="fin" type="time" step="300" bind:value={form.end} aria-label="End time" />{/if}
+      </div>
+      <input class="fin" bind:value={form.location} placeholder="Location" aria-label="Location" maxlength="500" />
+      <textarea class="fin" rows="3" bind:value={form.description} placeholder="Notes" aria-label="Notes"></textarea>
+      {#if form.op === 'create'}
+        <div class="dline muted">To invite people, ask mecha to schedule it: an invitation is reviewed in the Outbox before it is sent.</div>
+      {/if}
+      {#if formError}<div class="warnline">{formError}</div>{/if}
+      <div class="dacts">
+        <button type="submit" class="pg word on">Save</button>
+        <button type="button" class="pg word" onclick={() => (form = null)}>Cancel</button>
+      </div>
+    </form>
+  {/if}
+
+  {#if held}
+    <div class="held" role="status">
+      <div class="hbar" style="animation-duration: {HOLD_MS}ms"></div>
+      <span class="hl2">{held.label}.</span>
+      {#if held.guests}
+        <span class="muted">{guestLine(held.guests, held.quiet, held.notify)}</span>
+        {#if held.quiet}
+          <button class="pg word" onclick={() => (held.notify = !held.notify)}>{held.notify ? "Don't tell them" : 'Tell them'}</button>
+        {/if}
+      {/if}
+      <span class="grow"></span>
+      <button class="pg word" onclick={undo} title="Undo (z)">Undo</button>
     </div>
   {/if}
 </div>
@@ -645,4 +818,18 @@
   .muted { color: var(--text-muted); }
   .ddesc { font-size: 12px; line-height: 1.5; color: var(--text-muted); white-space: pre-wrap; overflow-wrap: anywhere; border-top: 1px solid var(--accent-900); padding-top: 6px; max-height: 180px; overflow-y: auto; }
   .dlink { font-size: 12px; color: var(--accent-400); }
+  .dacts { display: flex; gap: 8px; margin-top: 4px; }
+  .pg.danger { border-color: var(--hazard); color: var(--hazard); }
+  .col.canadd { cursor: cell; }
+  .form { gap: 8px; }
+  .fin { background: var(--bg); color: var(--text); border: 1px solid var(--accent-900); border-radius: var(--radius-chip); font: inherit; font-size: 13px; padding: 6px 8px; min-width: 0; width: 100%; box-sizing: border-box; color-scheme: dark light; }
+  .fin:focus { outline: 1px solid var(--accent-400); }
+  .frow { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--text-muted); }
+  .frow2 { display: flex; gap: 8px; }
+  .fcheck { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+  .inline { background: none; border: none; color: var(--accent-400); font: inherit; cursor: pointer; text-decoration: underline; padding: 0; }
+  .held { position: absolute; left: 50%; transform: translateX(-50%); bottom: 20px; width: min(560px, calc(100% - 40px)); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: var(--surface); border: 1px solid var(--accent-700); border-radius: var(--radius); padding: 10px 12px; font-size: 13px; z-index: 6; box-shadow: 0 8px 30px rgb(0 0 0 / 0.45); overflow: hidden; }
+  .hbar { position: absolute; left: 0; top: 0; height: 2px; width: 100%; background: var(--accent-400); transform-origin: left; animation: drain linear forwards; }
+  @keyframes drain { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+  @media (prefers-reduced-motion: reduce) { .hbar { animation: none; } }
 </style>

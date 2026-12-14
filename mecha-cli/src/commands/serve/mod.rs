@@ -1185,6 +1185,11 @@ fn api() -> gate::Owned {
             axum::routing::post(calendar::set_choice),
         )
         .at(
+            "/api/calendar/event",
+            Owner::Of(Feature::Mail),
+            axum::routing::post(calendar::write_event),
+        )
+        .at(
             "/api/mail/compose",
             Owner::Of(Feature::Mail),
             // Past axum's 2 MB default: the form may carry files.
@@ -2668,6 +2673,7 @@ mod tests {
             ("/api/features", Owner::Core),
             ("/api/calendar/events", Owner::Of(Feature::Mail)),
             ("/api/calendar/choice", Owner::Of(Feature::Mail)),
+            ("/api/calendar/event", Owner::Of(Feature::Mail)),
         ] {
             assert_eq!(owners.0.get(path), Some(&owner), "{path}");
         }
@@ -3884,6 +3890,135 @@ mod tests {
             good,
             "a refused save must leave the old charter byte-for-byte intact"
         );
+    }
+
+    /// The owner's edit from the calendar page, end to end through the
+    /// router with a stand-in `mecha-mail`: the request reaches the child on
+    /// its stdin with the server's zone, the cached month is dropped, the
+    /// edit is recorded without the title, and a refusal changes nothing.
+    #[tokio::test]
+    async fn an_owner_edit_reaches_the_child_drops_the_cache_and_is_recorded() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = crate::testenv::HomeGuard::new("serve-calendar-edit");
+        struct Unpin;
+        impl Drop for Unpin {
+            fn drop(&mut self) {
+                *super::factory::TEST_BIN_DIR.lock().unwrap() = None;
+                super::calendar::forget_all();
+            }
+        }
+        let _unpin = Unpin;
+        super::calendar::forget_all();
+
+        let bin = home.dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let calls = home.dir.join("calls");
+        let stdin = home.dir.join("stdin");
+        let path = bin.join("mecha-mail");
+        std::fs::write(
+            &path,
+            format!(
+                "#!/bin/sh\necho \"$1\" >> {calls}\n\
+                 if [ \"$1\" = event ]; then\n\
+                   cat > {stdin}\n\
+                   if grep -q refuse-me {stdin}; then echo 'Error: the provider said no' >&2; exit 1; fi\n\
+                   echo '{{\"op\":\"create\",\"event\":{{\"event_id\":\"n1\"}}}}'\n\
+                 else\n\
+                   echo '{{\"accounts\":[{{\"account\":\"work\",\"calendars\":[{{\"id\":\"c\",\"name\":\"Work\",\"events\":[]}}]}}]}}'\n\
+                 fi\n",
+                calls = calls.display(),
+                stdin = stdin.display(),
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        *super::factory::TEST_BIN_DIR.lock().unwrap() = Some(bin.clone());
+
+        let ask = |req: axum::http::request::Builder, body: Body| async move {
+            let res = test_router()
+                .oneshot(
+                    req.header("Tailscale-User-Login", "owner@example.com")
+                        .header("x-mecha-request", "1")
+                        .header("content-type", "application/json")
+                        .body(body)
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = res.status();
+            let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+                .await
+                .unwrap();
+            (status, String::from_utf8_lossy(&bytes).into_owned())
+        };
+        let month = || {
+            ask(
+                Request::builder().uri("/api/calendar/events?month=2031-05"),
+                Body::empty(),
+            )
+        };
+        let edit = |title: &'static str| {
+            ask(
+                Request::builder().method("POST").uri("/api/calendar/event"),
+                Body::from(format!(
+                    r#"{{"op":"create","account":"work","calendar_id":"c","title":"{title}","timezone":"Pacific/Auckland"}}"#
+                )),
+            )
+        };
+        let json = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+        let count = |verb: &str| {
+            std::fs::read_to_string(&calls)
+                .unwrap_or_default()
+                .lines()
+                .filter(|l| *l == verb)
+                .count()
+        };
+        let log = home.dir.join("calendar-edits.jsonl");
+
+        month().await;
+        month().await;
+        assert_eq!(count("events"), 1, "the second read is the cache's");
+
+        // A refusal is the child's own words, and nothing else happens.
+        let (status, text) = edit("refuse-me").await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY, "{text}");
+        assert!(text.contains("the provider said no"), "{text}");
+        assert!(!log.exists());
+        month().await;
+        assert_eq!(count("events"), 1, "a refused edit keeps the cache");
+
+        let (status, text) = edit("Lunch").await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        assert_eq!(json(&text)["event"]["event_id"], "n1");
+        assert!(json(&text).get("record_error").is_none(), "{text}");
+        // The child was told the server's zone, not the page's.
+        let sent = json(&std::fs::read_to_string(&stdin).unwrap());
+        assert_eq!(sent["timezone"], "UTC");
+        assert_eq!(sent["title"], "Lunch");
+        // The month is read again, and the edit is on record with no title.
+        month().await;
+        assert_eq!(count("events"), 2);
+        let kept = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(kept.lines().count(), 1);
+        assert!(
+            kept.contains("\"event_id\":\"n1\"") && !kept.contains("Lunch"),
+            "{kept}"
+        );
+
+        // Not the owner's door without the owner: no header, no write.
+        let res = test_router()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/calendar/event")
+                    .header("content-type", "application/json")
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert!(!res.status().is_success());
+        assert_eq!(count("event"), 2);
     }
 
     /// The owner's choice about a calendar, end to end through the router

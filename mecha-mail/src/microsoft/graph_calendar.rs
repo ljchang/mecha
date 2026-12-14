@@ -42,6 +42,10 @@ pub struct CalendarEvent {
     pub organizer: Option<String>,
     pub is_all_day: bool,
     pub html_link: Option<String>,
+    /// The series an occurrence or an exception belongs to
+    /// (`seriesMasterId`). See the Google twin.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub series_id: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -411,6 +415,10 @@ fn parse_event(item: &Value, calendar_id: &str) -> CalendarEvent {
             .map(String::from),
         is_all_day: item["isAllDay"].as_bool().unwrap_or(false),
         html_link: item["webLink"].as_str().map(String::from),
+        series_id: item["seriesMasterId"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(String::from),
     }
 }
 

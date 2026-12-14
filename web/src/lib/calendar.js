@@ -129,6 +129,8 @@ export function layers(answer) {
       name: c.name || c.id,
       primary: !!c.is_primary,
       can_edit: !!c.can_edit,
+      // Whether a change here can be made without mailing its guests.
+      quiet: !!c.quiet_edits,
       error: c.error ?? null,
       stale_since: c.stale_since ?? a.stale_since ?? null,
       count: Array.isArray(c.events) ? c.events.length : null,
@@ -168,7 +170,8 @@ export function eventsOf(answer, hidden = new Set()) {
       const layer = layerKey(a.account, c.id);
       if (hidden.has(layer) || !Array.isArray(c.events)) continue;
       for (const e of c.events) {
-        out.push({ ...e, account: a.account, layer, calendar_name: c.name || c.id, key: `${layer}\u0000${e.event_id}\u0000${e.start_time}` });
+        // The calendar it was read from is the one a change is sent to.
+        out.push({ ...e, account: a.account, calendar_id: c.id, layer, calendar_name: c.name || c.id, key: `${layer}\u0000${e.event_id}\u0000${e.start_time}` });
       }
     }
   }
@@ -523,4 +526,104 @@ export function layerHues(answer) {
     for (const c of a.calendars ?? []) hues.set(layerKey(a.account, c.id), Math.round((258 + i++ * 137.508) % 360));
   }
   return hues;
+}
+
+// ---------------------------------------------------------------- edits
+//
+// The owner's own create, change and delete (docs/CALENDAR-DESIGN.md §3.4).
+// A form is plain fields in the owner's wall clock; the server says what
+// zone that is. What is sent is only what changed: a provider's event has
+// fields this page never saw whole (Graph's description is a preview), and
+// sending one back unchanged would write the preview over the original.
+
+const hhmm = (minutes) => `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
+const isClock = (s) => /^([01]\d|2[0-3]):[0-5]\d$/.test(s ?? '');
+
+/** The form for a new event starting at `minutes` on `date`, an hour long,
+ *  on calendar `cal` (a `layers()` row). The start snaps to the half hour. */
+export function draftAt(date, minutes, cal) {
+  const start = Math.max(0, Math.min(23 * 60 + 30, Math.round(minutes / 30) * 30));
+  const end = start + 60;
+  return {
+    op: 'create', account: cal.account, calendar_id: cal.id, event_id: null,
+    title: '', location: '', description: '', all_day: false,
+    date, start: hhmm(start),
+    end_date: end >= 1440 ? addDays(date, 1) : date, end: hhmm(end % 1440),
+  };
+}
+
+/** The form for changing `event`, or null when its times cannot be read. */
+export function draftOf(event, zone) {
+  const base = {
+    op: 'update', account: event.account, calendar_id: event.calendar_id, event_id: event.event_id,
+    title: event.title ?? '', location: event.location ?? '', description: event.description ?? '',
+  };
+  if (event.is_all_day) {
+    if (!isDate(event.start_time)) return null;
+    return { ...base, all_day: true, date: event.start_time, start: '09:00', end_date: lastDay(event), end: '10:00' };
+  }
+  const s = inZone(event.start_time, zone);
+  const e = inZone(event.end_time, zone);
+  if (!s || !e) return null;
+  return { ...base, all_day: false, date: s.date, start: hhmm(s.minutes), end_date: e.date, end: hhmm(e.minutes) };
+}
+
+/** A form's two stamps as the server takes them, or `{ error }`. An all-day
+ *  event's end is sent exclusive: the day after its last day. */
+function stamps(form) {
+  if (!isDate(form.date) || !isDate(form.end_date)) return { error: 'Pick a day.' };
+  if (form.all_day) {
+    if (form.end_date < form.date) return { error: 'The last day is before the first.' };
+    return { start_time: form.date, end_time: addDays(form.end_date, 1) };
+  }
+  if (!isClock(form.start) || !isClock(form.end)) return { error: 'Pick a start and an end time.' };
+  const start_time = `${form.date}T${form.start}:00`;
+  const end_time = `${form.end_date}T${form.end}:00`;
+  if (end_time <= start_time) return { error: 'The event must end after it starts.' };
+  return { start_time, end_time };
+}
+
+/**
+ * What a saved form sends: `{ body }`, `{ error }` to show in the form, or
+ * `{ same: true }` when a change changes nothing. `was` is the form as it
+ * opened (`draftOf`), for a change; a field left as it was is not sent.
+ */
+export function editBody(form, was = null) {
+  const title = (form.title ?? '').trim();
+  if (!title) return { error: 'Give it a title.' };
+  const when = stamps(form);
+  if (when.error) return when;
+  const head = { op: form.op, account: form.account, calendar_id: form.calendar_id };
+  const times = { all_day: !!form.all_day, start_time: when.start_time, end_time: when.end_time };
+  if (form.op === 'create') {
+    const body = { ...head, title, ...times };
+    for (const key of ['location', 'description']) if ((form[key] ?? '').trim()) body[key] = form[key].trim();
+    return { body };
+  }
+  const body = { ...head, event_id: form.event_id };
+  if (title !== (was?.title ?? '').trim()) body.title = title;
+  for (const key of ['location', 'description']) if ((form[key] ?? '') !== (was?.[key] ?? '')) body[key] = form[key] ?? '';
+  const before = was ? stamps(was) : {};
+  if (!was || !!was.all_day !== times.all_day || before.start_time !== times.start_time || before.end_time !== times.end_time) Object.assign(body, times);
+  if (Object.keys(body).length === 4) return { same: true };
+  return { body };
+}
+
+/** What deleting `event` sends. */
+export const deleteBody = (event) => ({ op: 'delete', account: event.account, calendar_id: event.calendar_id, event_id: event.event_id });
+
+/** How long a save or a delete waits before it is sent, so it can be taken
+ *  back: the same delay the triage surfaces hold an action for. */
+export { HOLD_MS } from './keymap.js';
+
+/**
+ * What the held action says about the event's guests, or '' when it has
+ * none (a create never has: one with guests goes through the outbox).
+ * `quiet` is whether this calendar can stay silent at all.
+ */
+export function guestLine(count, quiet, notify) {
+  if (!count) return '';
+  const people = count === 1 ? '1 person' : `${count} people`;
+  if (!quiet) return `${people} will be told.`;
+  return notify ? `${people} will be told.` : `${people} will not be told.`;
 }

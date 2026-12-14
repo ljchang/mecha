@@ -114,6 +114,8 @@ export const ROUTES = [
   ['GET', /^\/api\/calendar\/events$/, (url) => fx.calendarMonth(url.searchParams.get('month') ?? '')],
   // A tick is drawn by the page at once; the demo has no home to keep it in.
   ['POST', /^\/api\/calendar\/choice$/, () => ({ choices: [] })],
+  // Accepted and not kept: the demo's month is the same on the next read.
+  ['POST', /^\/api\/calendar\/event$/, () => ({ op: 'update' })],
   // Recipient suggestions, matched as `mecha-graph contacts` matches: a prefix
   // of the address or of any word of the name, busiest correspondent first.
   [

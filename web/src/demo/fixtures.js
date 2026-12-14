@@ -367,6 +367,7 @@ export function calendarMonth(month, now = Date.now()) {
         name: c.name,
         is_primary: c.is_primary,
         can_edit: c.can_edit ?? ['owner', 'writer'].includes(c.access_role),
+        quiet_edits: a === mailCalendars[0],
         events: events[c.id] ?? [],
       })),
     })),

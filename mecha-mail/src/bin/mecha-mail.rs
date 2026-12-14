@@ -158,6 +158,11 @@ enum Command {
         #[arg(long, num_args = 2, allow_hyphen_values = true, value_names = ["ACCOUNT", "CALENDAR_ID"], action = clap::ArgAction::Append)]
         skip: Vec<String>,
     },
+    /// The owner's own create, change or delete of one calendar event: the
+    /// web app's calendar page calls it, and nothing else does. The request
+    /// is JSON on stdin (`unified::OwnerEdit`), so a title is never an
+    /// argument; the answer is JSON. Deterministic, no model, no guests.
+    Event,
     /// Turn drained booking records into calendar events. The inbound
     /// sibling of `freebusy`: deterministic, no model, run by the drain
     /// timer. Idempotent against `~/.mecha/mail/bookings.jsonl` — a record
@@ -350,6 +355,7 @@ async fn run(cli: Cli) -> Result<()> {
             json,
         }) => freebusy(days, from, to, account, json).await,
         Some(Command::Events { from, to, skip }) => events(&from, &to, &skip).await,
+        Some(Command::Event) => event().await,
         Some(Command::Bookings {
             requests,
             account,
@@ -1062,6 +1068,21 @@ async fn remind_due(
 /// instants: a bare date would get each provider's own reading of it, and
 /// the two differ. Which zone a day is drawn in is the caller's to say; the
 /// stamps here are UTC instants and bare dates (`window_stamp`).
+/// `mecha-mail event`: one `OwnerEdit` from stdin to the provider.
+async fn event() -> Result<()> {
+    let mut raw = String::new();
+    std::io::Read::read_to_string(&mut std::io::stdin().lock(), &mut raw)?;
+    let request: serde_json::Value =
+        serde_json::from_str(&raw).map_err(|e| anyhow::anyhow!("the request is not JSON: {e}"))?;
+    let edit = mecha_mail::unified::OwnerEdit::parse(&request).map_err(|e| anyhow::anyhow!(e))?;
+    let done = MailTools::load()?
+        .owner_event_write(&edit)
+        .await
+        .map_err(|e| anyhow::anyhow!(e))?;
+    println!("{done}");
+    Ok(())
+}
+
 async fn events(from: &str, to: &str, skip: &[String]) -> Result<()> {
     for (name, stamp) in [("--from", from), ("--to", to)] {
         if chrono::DateTime::parse_from_rfc3339(stamp).is_err() {

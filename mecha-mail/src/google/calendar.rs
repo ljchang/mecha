@@ -34,6 +34,10 @@ pub struct CalendarEvent {
     pub organizer: Option<String>,
     pub is_all_day: bool,
     pub html_link: Option<String>,
+    /// The series an occurrence belongs to (`recurringEventId`): what tells
+    /// a reader that a change to this event is a change to one of many.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub series_id: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -204,6 +208,20 @@ impl CalendarProvider {
         event_id: &str,
         event: &UpdateEventRequest,
     ) -> Result<CalendarEvent, MailError> {
+        self.update_event_notifying(calendar_id, event_id, event, None)
+            .await
+    }
+
+    /// `update_event` with the guests' notice chosen: `Some(true)` asks
+    /// Google to mail them the change (`sendUpdates=all`), `Some(false)`
+    /// asks it not to, and `None` leaves Google's default, which is not to.
+    pub async fn update_event_notifying(
+        &self,
+        calendar_id: &str,
+        event_id: &str,
+        event: &UpdateEventRequest,
+        notify: Option<bool>,
+    ) -> Result<CalendarEvent, MailError> {
         let mut body = json!({});
         if let Some(ref title) = event.title {
             body["summary"] = json!(title);
@@ -243,13 +261,11 @@ impl CalendarProvider {
             urlencode(calendar_id),
             urlencode(event_id)
         );
-        let resp = send_with_retry(
-            self.client
-                .patch(&url)
-                .bearer_auth(&self.access_token)
-                .json(&body),
-        )
-        .await?;
+        let mut request = self.client.patch(&url).bearer_auth(&self.access_token);
+        if let Some(notify) = notify {
+            request = request.query(&[("sendUpdates", send_updates_word(notify))]);
+        }
+        let resp = send_with_retry(request.json(&body)).await?;
         if !resp.status().is_success() {
             let status = resp.status().as_u16();
             let body = resp.text().await.unwrap_or_default();
@@ -297,6 +313,18 @@ impl CalendarProvider {
     }
 
     pub async fn delete_event(&self, calendar_id: &str, event_id: &str) -> Result<(), MailError> {
+        self.delete_event_notifying(calendar_id, event_id, true)
+            .await
+    }
+
+    /// `delete_event` with the guests' cancellation chosen. The tool's
+    /// delete always sends it; the owner's own delete may ask Google not to.
+    pub async fn delete_event_notifying(
+        &self,
+        calendar_id: &str,
+        event_id: &str,
+        notify: bool,
+    ) -> Result<(), MailError> {
         let url = format!(
             "https://www.googleapis.com/calendar/v3/calendars/{}/events/{}",
             urlencode(calendar_id),
@@ -308,7 +336,7 @@ impl CalendarProvider {
         let resp = send_with_retry(
             self.client
                 .delete(&url)
-                .query(&[("sendUpdates", "all")])
+                .query(&[("sendUpdates", send_updates_word(notify))])
                 .bearer_auth(&self.access_token),
         )
         .await?;
@@ -395,6 +423,16 @@ fn parse_event(item: &Value, calendar_id: &str) -> CalendarEvent {
         organizer: item["organizer"]["email"].as_str().map(|s| s.to_string()),
         is_all_day,
         html_link: item["htmlLink"].as_str().map(|s| s.to_string()),
+        series_id: item["recurringEventId"].as_str().map(|s| s.to_string()),
+    }
+}
+
+/// Google's `sendUpdates` value for a choice to tell the guests or not.
+pub(crate) fn send_updates_word(notify: bool) -> &'static str {
+    if notify {
+        "all"
+    } else {
+        "none"
     }
 }
 

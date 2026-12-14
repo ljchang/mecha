@@ -25,6 +25,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   remembered too, across reloads and restarts
   (`~/.mecha/calendar-choices.json`). `mecha-mail events` takes
   `--skip ACCOUNT CALENDAR_ID` for a calendar to list without reading.
+- **Events can be added, changed and deleted from the calendar tab.** Click
+  an empty time, or **+ New**, for a new event on a calendar you pick; open
+  an event for **Edit** and **Delete**. A save or a delete waits five
+  seconds, where **Undo** or `z` takes it back. For an event with guests
+  the wait says how many will be told, and on a Google calendar offers not
+  to tell them. Repeating events are read-only here for now, and an event
+  with guests is still created through the outbox. `mecha-mail` gains the
+  `event` verb the page writes through, so install it with `mecha`.
 - **The calendar tab has day and month views.** **Day**, **Week** and
   **Month** in the header, or `d`, `w` and `m`, switch between them; a
   phone opens on the day. ← → and Today move by the view's own step. A month's day lists its first three events and how
