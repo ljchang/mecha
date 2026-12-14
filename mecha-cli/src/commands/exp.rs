@@ -833,8 +833,8 @@ async fn run(name: &str, limit: Option<usize>, dry_run: bool, jobs: u32) -> Resu
         if manifest.kind == TrialKind::Lifetime {
             let s = &manifest.schedule;
             println!(
-                "schedule: reflect every {} · validate every {} · learn every {} · retire every {} · ruminate every {} (0 = never)",
-                s.reflect, s.validate, s.learn, s.retire, s.ruminate
+                "schedule: reflect every {} · validate every {} · learn every {} · retire every {} (0 = never)",
+                s.reflect, s.validate, s.learn, s.retire
             );
         }
         for t in &todo {
@@ -1189,7 +1189,7 @@ async fn run_lifetimes(
             );
         }
         // The arm's CLI-only levers ride as flags, and a stage that runs a
-        // model — validate's probes, ruminate's diagnostician — is a run
+        // model — validate's probes — is a run
         // against this home like any task's: the flags go with every stage,
         // or the stages run levers the row's hash says are off (found on
         // review).
@@ -1935,10 +1935,8 @@ async fn principal_call(
                     // continuing, and a compaction case whose continuation
                     // compacted at the arm's threshold graded the harness
                     // rather than the arm (found on review). Under the same
-                    // pins — the arm's overrides and the keys the home's
-                    // loop moved.
-                    let moved = mecha_core::experiment::home_moved_keys(home)?;
-                    let pinned = |key: &str| arm_moves(arm, key) || moved.iter().any(|k| k == key);
+                    // pins — the arm's overrides.
+                    let pinned = |key: &str| arm_moves(arm, key);
                     if let Some(n) = case.max_turns.filter(|_| !pinned("max_turns")) {
                         cmd.arg("--max-turns").arg(n.to_string());
                     }
@@ -2203,17 +2201,14 @@ async fn run_stage(
 }
 
 /// What rendering a trial home for one task leaves the caller: the arm's
-/// CLI-only levers as flags, the key variables the child needs, and the
-/// knobs the home's own loop moved.
+/// CLI-only levers as flags, and the key variables the child needs.
 struct Rendered {
     flags: Vec<String>,
     passthrough: Vec<String>,
-    moved: Vec<String>,
 }
 
 /// Render the home's `config.toml` for the task about to run: the arm
-/// (`child_invocation`), then what the home's own stages accepted
-/// (`fold_home_overrides`, a lifetime's only), then the manifest's fixtures
+/// (`child_invocation`), then the manifest's fixtures
 /// — the `[[mcp]]` list becomes exactly the fixture servers, each with its
 /// store under the home created and seeded once — and the fixture charter
 /// over the seeded one — every store fresh from its seed when `fresh`, a
@@ -2237,14 +2232,6 @@ fn render_home(
         flags,
         passthrough,
     } = mecha_core::experiment::child_invocation(&world.config, arm, seed)?;
-    // What the home's own stages accepted rides into the next task, under
-    // the arm's pins — or a lifetime's `ruminate` would measure as nothing.
-    // A single runs no stage and folds nothing.
-    let moved = if manifest.kind == TrialKind::Lifetime {
-        mecha_core::experiment::fold_home_overrides(&mut config, home, arm)?
-    } else {
-        Vec::new()
-    };
     // The manifest's paths are written against the checkout `exp run` is
     // started from; a server is spawned from the trial's workspace.
     let base = std::env::current_dir().context("cannot determine the working directory")?;
@@ -2263,11 +2250,7 @@ fn render_home(
     manifest.fixtures.apply_charter(home, &base)?;
     std::fs::write(home.join("config.toml"), toml::to_string_pretty(&config)?)
         .with_context(|| format!("writing {}", home.join("config.toml").display()))?;
-    Ok(Rendered {
-        flags,
-        passthrough,
-        moved,
-    })
+    Ok(Rendered { flags, passthrough })
 }
 
 fn experiment_judge(
@@ -2357,11 +2340,7 @@ async fn run_one(
         ),
     };
     let home = home.to_path_buf();
-    let Rendered {
-        flags,
-        passthrough,
-        moved,
-    } = render_home(
+    let Rendered { flags, passthrough } = render_home(
         store,
         manifest,
         world,
@@ -2374,10 +2353,10 @@ async fn run_one(
         manifest.kind == TrialKind::Single,
     )?;
     manifest.fixtures.apply_clock(&home, &case.id)?;
-    // A knob is pinned for this task if the arm moves it *or* the home's
-    // own loop did: the case's ceiling flag below must not override
-    // either, since a flag beats the rendered config.
-    let pinned = |key: &str| arm_moves(arm, key) || moved.iter().any(|k| k == key);
+    // A knob is pinned for this task if the arm moves it: the case's
+    // ceiling flag below must not override
+    // it, since a flag beats the rendered config.
+    let pinned = |key: &str| arm_moves(arm, key);
 
     let driven = manifest.tasks.driven;
     let workspace = store.trial_workspace(&manifest.tasks, &trial.id);

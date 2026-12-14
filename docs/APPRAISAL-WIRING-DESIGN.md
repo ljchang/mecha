@@ -358,7 +358,7 @@ with a `mecha exp` arm against EXPERIMENT-DESIGN §15's appraisal-off preset
 | **2d-1** | **Point-wise comparison at informative decision points.** At a steer, a denial, a failed check, an edited or rejected draft, a surprise: `probe::drive_arm` runs K policies a short horizon from the point, and the owner's recorded verdict decides (new: a branch's draft against the released text). Each writes a 1g `Comparison` of a new kind. Points drawn uniformly until 2e-6 ranks them — *ranked since 2e-6 for `sessions compare` only; a harness candidate's points stay uniform (R39)*. **Built as 2d-1** — `mecha sessions compare`; see O1 for what was built and what it left. | O1, R26, R27 | 1g | fixture points of each kind leave comparisons a second read returns; a point whose verdict no structural validator can pose is inconclusive, never judged |
 | **2d-2** | **The acceptance combination** (R26): a harness candidate is accepted when the point-wise comparison decides for it and the whole-session numeric comparison shows no regression, `WORK_FLOOR` intact. **Built as 2d-2**, with R36's completion: point-wise against rejects, and point-wise undecided leaves the numeric verdict unchanged. | O1, R26 | 2d-1 | a candidate that wins point-wise and regresses the floor is rejected; one that wins point-wise and holds is accepted |
 | **2d-3** | **The losing arm teaches.** A comparison's confirmed losing outcome is written into that session's appraisal as counterfactual reflection — a new pointer kind naming the comparison, which 2a-1's `Pointer::Unread` already round-trips. | O3 | 2a-2, 2d-1 | a decided comparison's loser appears on the session's appraisal, pointing at its comparison; an undecided one writes nothing — *built; see O3* |
-| **2e-1** | **The reflector's lessons against the appraisal's**, on the same interventions, by the validation probes already built — shadow, measurement only. R25's gate for 2a-4. **Built as 2e-1** — `mecha learn --compare-sources`; see L2 for what was built and what it left. | L2, R25 | 2a-2 | a report per intervention region: validation rate of each source's lessons, with the counts beneath it — *built; the measurement on real sessions is owed, and it is R25's gate: 2a-4 waits on the appraisal being no worse than the reflector's by R44's rule, on the paired verdicts, never by the rates* |
+| **2e-1** | **The reflector's lessons against the appraisal's**, on the same interventions, by the validation probes already built — shadow, measurement only. R25's gate for 2a-4. **Built as 2e-1** — `mecha learn --compare-sources`, removed on 2026-12-14 (rows on disk still load); see L2 for what was built and what it left. | L2, R25 | 2a-2 | a report per intervention region: validation rate of each source's lessons, with the counts beneath it — *built; the measurement on real sessions is owed, and it is R25's gate: 2a-4 waits on the appraisal being no worse than the reflector's by R44's rule, on the paired verdicts, never by the rates* |
 | **2e-2** | **`learn` fed clean appraisals** — lessons and interpretations as material, successes included, through `Clean` only; a stage lever with `stages_off` against reflector-only learning. | L2, R19 | 2e-1 | a tainted appraisal's lesson never reaches a batch (a test on the type); the lever's arm runs |
 | **2e-3** | **Attribute a correction by what the run was given** — mecha-graph's D3 contract ported: data error, behaviour error or gap from `grounding::calls`; a behaviour rule mined only from a behaviour error; a gap a retrieval target. | L7, here §5 | 1d | fixture corrections of each class are routed to their class; no behaviour rule is mined from a data error or a gap — *built; see L7* |
 | **2e-4** | **Learn from what went right**: owner-verified positives (sent unchanged, answered, `done` and not reopened) as writing exemplars, planning success examples and contrast evidence; a staged skill draft after k successes in one region, proposed only. *Split in three under R40 (the owner, 2026-09-26):* | L2 | 1d | a draft sent unchanged is mined as an exemplar; a success the owner later reopens is withdrawn; no skill is written without the owner |
@@ -1304,7 +1304,7 @@ written.
     2e, 2f);
   - the web session view shows no appraisal;
   - sessions distilled before this build are never appraised (no backfill;
-    since built as `mecha distill --backfill-appraisals`, #388, 2026-09-29);
+    since built as `mecha distill --backfill-appraisals`, #388, 2026-09-29; removed 2026-12-14);
   - an appraisal whose follow-up failed is not retried once the session is
     in the distill ledger. Since #388, the backfill retries one whose
     session 2e-1 still waits on. Any other failed follow-up is still never
@@ -1709,7 +1709,7 @@ correction* holds the invariants).
   situation names the drafting tool alone).
 
 *2e-1 built — the reflector's lessons against the appraisal's, in shadow*
-(`mecha learn --compare-sources`; ARCHITECTURE's *The reflector's lessons
+(`mecha learn --compare-sources`, removed 2026-12-14 with its ARCHITECTURE section; ARCHITECTURE's *The reflector's lessons
 against the appraisal's* holds the invariants). This is **R25's gate for
 2a-4**: the reflector folds into the appraisal only once this report shows
 the appraisal's lessons validating no worse than the reflector's over the
@@ -1751,7 +1751,7 @@ same decided interventions.
   sessions) all came from sessions distilled before the appraisal leg
   shipped on 2026-09-26, and distill never revisits a session. So every one
   was excluded as `NoAppraisal`: an ordering gap, not only the clean rate.
-  `mecha distill --backfill-appraisals` appraises exactly those sessions,
+  `mecha distill --backfill-appraisals` (removed 2026-12-14) appraised exactly those sessions,
   chosen by the pass's own predicate, and writes rows that predict nothing
   (ARCHITECTURE.md, the appraisal section). What "no worse" requires was
   ruled on 2026-09-29 (R44).

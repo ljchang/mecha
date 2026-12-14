@@ -42,7 +42,7 @@ preset = "full"
 levers_on = ["step_checks", "goal_guidance", "learned_rules"]
 levers_off = ["mcp", "skills", "hooks", "messages", "fallback", "step_escalation"]
 overrides = ["max_turns=16"]
-stages_off = ["reflect", "validate", "learn", "retire", "ruminate"]
+stages_off = ["reflect", "validate", "learn", "retire"]
 
 [arms.learning]
 provider = "local"

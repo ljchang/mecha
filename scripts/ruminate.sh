@@ -95,19 +95,6 @@ echo "── rumination start $(date -Is) ──"
 # check it is resolving, and it creates the directory on the way past. Done
 # here rather than with `WorkingDirectory=` in the unit so the script is
 # correct however it is launched — by hand, by cron, or by the timer.
-#
-# **Standing here is still right, and it is no longer the same thing as being
-# unable to read the source.** This comment used to end "a checkout would be
-# the wrong answer either way: it would put a project's `mecha.toml` in front
-# of an unattended run" — true of the *config* root and not of the *jail* root,
-# and conflating the two left the diagnostician jailed in an empty directory
-# while its prompt told it to read the documentation. Config is discovered from
-# the cwd and the jail is rooted at the workspace, so the fix was to keep
-# standing outside a checkout and point at one: set `[harness] source_dir` in
-# `~/.mecha/config.toml` and `mecha harness ruminate` reads the source
-# read-only with `global_config_only` pinned, so no project layer rides in.
-# Unset, it says it is blind rather than pretending otherwise. See
-# `docs/SELF-IMPROVEMENT-RESEARCH.md` §14.1.
 if ! cd "$("$MECHA" work path ruminate)"; then
     echo "cannot resolve the ruminate work directory; deferring the whole night"
     exit 0
@@ -171,7 +158,7 @@ echo "  brake on rules that now go live when they are derived)"
 # Turn-bounded is not wall-clock-bounded: eight points of up to three arms
 # each, with a seat wait per point, and this script is not `set -e`, so a
 # slow pass is not skipped, it delays everything after it — `learn`, the
-# harness, the morning's readouts. (The retirement brake no longer waits on
+# morning's readouts. (The retirement brake no longer waits on
 # it: it runs right after validate.) So `timeout` caps this pass's share
 # (MECHA_COMPARE_TIMEOUT, default 30m). A pass cut short writes what it
 # compared, and a seat it held is reclaimed by the next caller's liveness
@@ -212,16 +199,7 @@ echo "  is re-narrowed tonight, not tomorrow)"
 echo "· work clean (retention on generated output; a published bundle's source is never removed)"
 "$MECHA" work clean
 
-echo "· harness (diagnose one change from the run corpus, measure it by counterfactual"
-echo "  replay of recent sessions, and dispose through the candidate gate — a measured,"
-echo "  holdout-confirmed config win auto-applies to the override layer, reversibly;"
-echo "  prose, architecture and anything unmeasurable stages for review)"
-"$MECHA" harness ruminate ${PIN[@]+"${PIN[@]}"} --sessions 16
-
 echo "· proposals awaiting review"
 "$MECHA" proposals
-
-echo "· harness candidates awaiting review"
-"$MECHA" harness list
 
 echo "── rumination done $(date -Is) ──"

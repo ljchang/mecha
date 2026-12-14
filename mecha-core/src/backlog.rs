@@ -1,6 +1,6 @@
 //! What is waiting on the owner, across every store that accumulates.
 //!
-//! Six stores collect work for a person and each grew its own verb, which is
+//! Five stores collect work for a person and each grew its own verb, which is
 //! how the knowledge graph's merge queue reached 6,434 items without anybody
 //! deciding to let it. `mecha review` answers "what is waiting" for a human;
 //! `doctor` answers "what is silently wrong"; and the goal system needs a
@@ -36,7 +36,6 @@
 //! in the path of every run. `mecha review` adds them on top for its own view.
 
 use crate::frontdoor::{self, Frontdoor};
-use crate::harness::HarnessStore;
 use crate::learning::LearningStore;
 use crate::outbox::OutboxStore;
 use crate::questions::QuestionStore;
@@ -57,7 +56,7 @@ pub struct Depth {
     /// on both, so a delta over `waiting` alone read the owner throwing a
     /// commitment away as the run having shortened the queue, and signed
     /// the same act positive in one arm and negative in another (found on
-    /// review). Zero on the harness's own two queues, which nobody outside
+    /// review). Zero on the harness's own queues, which nobody outside
     /// is owed. Absent on a row written before the counter, which reads as
     /// zero — an old row can only over-credit, never sign a new positive.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -109,7 +108,6 @@ pub struct Backlog {
     pub questions: Option<Depth>,
     pub frontdoor: Option<Depth>,
     pub proposals: Option<Depth>,
-    pub candidates: Option<Depth>,
     #[serde(default)]
     pub mail_rules: Option<Depth>,
 }
@@ -162,7 +160,6 @@ pub struct Inventory {
     /// reads.
     pub requests_on_owner: Option<Vec<Waiter>>,
     pub proposals: Option<Vec<Waiter>>,
-    pub candidates: Option<Vec<Waiter>>,
     pub mail_rules: Option<Vec<Waiter>>,
 }
 
@@ -235,8 +232,6 @@ pub struct Flows {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proposals: Option<Flow>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub candidates: Option<Flow>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mail_rules: Option<Flow>,
 }
 
@@ -247,7 +242,6 @@ impl Flows {
             questions: Flow::plus(self.questions, other.questions),
             frontdoor: Flow::plus(self.frontdoor, other.frontdoor),
             proposals: Flow::plus(self.proposals, other.proposals),
-            candidates: Flow::plus(self.candidates, other.candidates),
             mail_rules: Flow::plus(self.mail_rules, other.mail_rules),
         }
     }
@@ -264,7 +258,6 @@ impl Inventory {
             questions: f(&before.questions, &after.questions),
             frontdoor: f(&before.frontdoor, &after.frontdoor),
             proposals: f(&before.proposals, &after.proposals),
-            candidates: f(&before.candidates, &after.candidates),
             mail_rules: f(&before.mail_rules, &after.mail_rules),
         }
     }
@@ -272,7 +265,7 @@ impl Inventory {
 
 impl Backlog {
     /// Read every mecha-owned store. Best-effort per store, like doctor: one
-    /// unreadable store never suppresses the other five.
+    /// unreadable store never suppresses the other four.
     pub fn read() -> Backlog {
         Self::read_with_owner_requests().0
     }
@@ -316,7 +309,6 @@ impl Backlog {
         let (outbox, outbox_items) = split(outbox_items.as_deref().map(Self::outbox_depth));
         let (questions, questions_items) = split(Self::read_questions());
         let (proposals, proposals_items) = split(Self::read_proposals());
-        let (candidates, candidates_items) = split(Self::read_candidates());
         let (mail_rules, mail_rules_items) = split(Self::read_mail_rules());
         Survey {
             backlog: Backlog {
@@ -324,7 +316,6 @@ impl Backlog {
                 questions,
                 frontdoor,
                 proposals,
-                candidates,
                 mail_rules,
             },
             requests_on_owner,
@@ -334,7 +325,6 @@ impl Backlog {
                 frontdoor: frontdoor_items,
                 requests_on_owner: on_owner_items,
                 proposals: proposals_items,
-                candidates: candidates_items,
                 mail_rules: mail_rules_items,
             },
         }
@@ -501,21 +491,6 @@ impl Backlog {
         ))
     }
 
-    fn read_candidates() -> Option<Counted> {
-        let Some(store) = HarnessStore::open_existing_default() else {
-            return Some(Counted::default());
-        };
-        let candidates = store.all().ok()?;
-        let staged: Vec<_> = candidates.iter().filter(|c| c.pending()).collect();
-        Some((
-            Depth::of(staged.len(), staged.iter().map(|c| c.created_at.as_str())),
-            staged
-                .iter()
-                .map(|c| Waiter::new(&c.id, &c.created_at))
-                .collect(),
-        ))
-    }
-
     pub fn mail_rules_depth() -> Option<Depth> {
         Self::read_mail_rules().map(|(depth, _)| depth)
     }
@@ -534,13 +509,12 @@ impl Backlog {
         Some((depth, items))
     }
 
-    fn depths(&self) -> [&Option<Depth>; 6] {
+    fn depths(&self) -> [&Option<Depth>; 5] {
         [
             &self.outbox,
             &self.questions,
             &self.frontdoor,
             &self.proposals,
-            &self.candidates,
             &self.mail_rules,
         ]
     }
@@ -599,7 +573,6 @@ impl Backlog {
             questions: d(&before.questions, &after.questions),
             frontdoor: d(&before.frontdoor, &after.frontdoor),
             proposals: d(&before.proposals, &after.proposals),
-            candidates: d(&before.candidates, &after.candidates),
             mail_rules: d(&before.mail_rules, &after.mail_rules),
             given_up: (!given_up.is_empty()).then(|| given_up.iter().sum()),
             // Two depths cannot say which ids moved; a caller holding both
@@ -626,8 +599,6 @@ pub struct BacklogDelta {
     pub frontdoor: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proposals: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub candidates: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mail_rules: Option<i64>,
     /// How many more rows the owner had given up on at the end than at the
@@ -662,7 +633,6 @@ impl BacklogDelta {
             questions: f(self.questions, other.questions),
             frontdoor: f(self.frontdoor, other.frontdoor),
             proposals: f(self.proposals, other.proposals),
-            candidates: f(self.candidates, other.candidates),
             mail_rules: f(self.mail_rules, other.mail_rules),
             given_up: f(self.given_up, other.given_up),
             flow: match (&self.flow, &other.flow) {
@@ -690,8 +660,8 @@ impl BacklogDelta {
     /// Net change across the three stores somebody *outside* is waiting on
     /// — the outbox, the questions, the front door — which are exactly the
     /// stores whose items are commitments (`guilt::read_commitments`).
-    /// `proposals` and `candidates`
-    /// are the harness's own review queue, owed to nobody outside it: a
+    /// `proposals`
+    /// is the harness's own review queue, owed to nobody outside it: a
     /// rumination run that accepted five candidates while five drafts sat
     /// unsent read as full relief through [`net`](Self::net), and the
     /// appraisal signed it as having shortened the owner's queue (found on
@@ -714,7 +684,6 @@ impl BacklogDelta {
             self.questions,
             self.frontdoor,
             self.proposals,
-            self.candidates,
             self.mail_rules,
         ]
         .into_iter()
@@ -746,14 +715,13 @@ mod tests {
             questions: None, // could not read
             frontdoor: depth(0, None),
             proposals: depth(1, Some("2026-08-25T09:00:00Z")),
-            candidates: None, // could not read
             mail_rules: depth(0, None),
         };
         assert_eq!(
             b.waiting(),
             Waiting {
                 total: 4,
-                unreadable: 2
+                unreadable: 1
             },
             "the total is what was readable, and says so"
         );
@@ -775,7 +743,6 @@ mod tests {
             questions: depth(1, Some("2026-08-17T09:00:00Z")),
             frontdoor: depth(0, None),
             proposals: None,
-            candidates: depth(1, Some("2026-08-26T09:00:00Z")),
             mail_rules: depth(0, None),
         };
         assert_eq!(b.oldest(), Some("2026-08-17T09:00:00Z"));
@@ -792,7 +759,6 @@ mod tests {
             questions: depth(1, None),
             frontdoor: depth(4, None),
             proposals: None,
-            candidates: depth(0, None),
             mail_rules: depth(0, None),
         };
         let after = Backlog {
@@ -800,7 +766,6 @@ mod tests {
             questions: depth(0, None), // and one got answered
             frontdoor: depth(4, None),
             proposals: depth(2, None), // unreadable before, so unknown
-            candidates: None,          // unreadable after, so unknown
             mail_rules: depth(0, None),
         };
         let d = Backlog::delta(&before, &after);
@@ -808,7 +773,6 @@ mod tests {
         assert_eq!(d.questions, Some(-1));
         assert_eq!(d.frontdoor, Some(0), "readable and genuinely unchanged");
         assert_eq!(d.proposals, None, "a delta against an unknown is not zero");
-        assert_eq!(d.candidates, None);
         assert_eq!(d.net(), Some(8));
     }
 
@@ -835,15 +799,14 @@ mod tests {
             questions: Some(0),
             frontdoor: None,
             proposals: Some(-3),
-            candidates: Some(-5),
             mail_rules: None,
             given_up: None,
             flow: None,
         };
-        assert_eq!(d.net(), Some(-9));
+        assert_eq!(d.net(), Some(-4));
         assert_eq!(d.owner_facing_net(), Some(-1));
         let only_harness = BacklogDelta {
-            candidates: Some(-5),
+            proposals: Some(-5),
             ..Default::default()
         };
         assert_eq!(
@@ -1141,12 +1104,10 @@ mod tests {
         assert_eq!(b.questions, Some(Depth::default()));
         assert_eq!(b.frontdoor, Some(Depth::default()));
         assert_eq!(b.proposals, Some(Depth::default()));
-        assert_eq!(b.candidates, Some(Depth::default()));
         assert_eq!(b.mail_rules, Some(Depth::default()));
-        // All six, not the three owner-facing ones: the first cut of this
-        // test asserted three while `LearningStore::open` and
-        // `HarnessStore::open` still created `learning/`
-        // and `learning/harness/candidates` twice per run (found on
+        // All five, not the three owner-facing ones: the first cut of this
+        // test asserted three while `LearningStore::open` still created
+        // `learning/` twice per run (found on
         // review). The empty-home assertion below is the strong form, and
         // it is what makes this test sensitive to any test in this binary
         // that writes under `MECHA_HOME` without holding `work::tests::ENV`

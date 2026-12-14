@@ -1316,7 +1316,6 @@ fn homeostat_lines(h: &crate::homeostat::Homeostat) -> Vec<String> {
                 ("questions", d.questions),
                 ("front door", d.frontdoor),
                 ("proposals", d.proposals),
-                ("graph candidates", d.candidates),
             ];
             let moved: Vec<String> = stores
                 .iter()

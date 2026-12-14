@@ -77,12 +77,6 @@ export const summary = {
       opens: 'mecha proposals',
     },
     {
-      queue: 'harness changes',
-      depth: 0,
-      detail: 'nothing accepted since Tuesday',
-      opens: 'mecha harness list',
-    },
-    {
       queue: 'image candidates',
       depth: 1,
       detail: '1 character(s), 0 style(s) proposed by a model',
@@ -1786,14 +1780,6 @@ export const timeline = {
 // `opens` line that names a command that does not exist teaches a docs
 // reader a verb that will fail.
 export const proposalStores = [
-  {
-    store: 'harness',
-    label: 'harness candidates',
-    depth: 0,
-    detail: 'nothing accepted since Tuesday',
-    oldest: null,
-    opens: 'mecha harness list',
-  },
   {
     store: 'rules',
     label: 'rule proposals',

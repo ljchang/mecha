@@ -93,8 +93,7 @@ pub struct Manifest {
     /// task `reflect`, after every fifth `validate` then `rules
     /// propose-retirements --apply` then `learn --auto` (validate measures
     /// before learn consumes; the brake reads validate's rows at once, ahead
-    /// of learn — the nightly's order), after every tenth
-    /// `harness ruminate`, by default. Sequence and
+    /// of learn — the nightly's order), by default. Sequence and
     /// schedule live here, on the design, so the stage order a lifetime ran
     /// under is on the record and never in a script. A `single` manifest
     /// carries none.
@@ -860,8 +859,8 @@ pub fn allowed_verb(verb: &[String]) -> bool {
 
 /// How often each loop stage runs between a lifetime's tasks: every N
 /// tasks, 0 for never. Stages due after one position run in the nightly's
-/// order (`scripts/ruminate.sh`) — reflect, **validate, then learn**,
-/// ruminate — because `learn` marks reflections processed and `validate
+/// order (`scripts/ruminate.sh`) — reflect, **validate, then learn**
+/// — because `learn` marks reflections processed and `validate
 /// --unprocessed-only` is the measurement that must see them first, or
 /// the rules are graded on their own training data. The first cut ran
 /// learn before validate and would have measured a loop that does not
@@ -886,6 +885,10 @@ pub struct Schedule {
     /// the direction that flatters the `learn` arm (found on review).
     #[serde(default = "five")]
     pub retire: u32,
+    /// No stage: `harness ruminate` was removed with the command. The key
+    /// is still read, and its value ignored, because the store's manifests
+    /// are written once and most of them carry it — this struct refuses an
+    /// unknown key, so dropping the field would make them unreadable.
     #[serde(default = "ten")]
     pub ruminate: u32,
 }
@@ -929,9 +932,6 @@ impl Schedule {
         if every(self.learn) {
             out.push(StageLever::Learn);
         }
-        if every(self.ruminate) {
-            out.push(StageLever::Ruminate);
-        }
         out
     }
 }
@@ -950,7 +950,6 @@ pub enum StageLever {
     Reflect,
     Learn,
     Validate,
-    Ruminate,
     /// `rules propose-retirements --apply`; see `Schedule::retire`.
     Retire,
     SensorsInBrief,
@@ -981,11 +980,10 @@ pub enum StageLever {
 }
 
 impl StageLever {
-    pub const ALL: [StageLever; 9] = [
+    pub const ALL: [StageLever; 8] = [
         StageLever::Reflect,
         StageLever::Learn,
         StageLever::Validate,
-        StageLever::Ruminate,
         StageLever::Retire,
         StageLever::SensorsInBrief,
         StageLever::AppraisalsInBrief,
@@ -998,7 +996,6 @@ impl StageLever {
             StageLever::Reflect => "reflect",
             StageLever::Learn => "learn",
             StageLever::Validate => "validate",
-            StageLever::Ruminate => "ruminate",
             StageLever::Retire => "retire",
             StageLever::Principal => "principal",
             StageLever::SensorsInBrief => "sensors_in_brief",
@@ -1032,7 +1029,6 @@ impl StageLever {
             StageLever::Reflect => Some(&["reflect"]),
             StageLever::Learn => Some(&["learn", "--holdout", "0.25", "--auto"]),
             StageLever::Validate => Some(&["validate", "--unprocessed-only"]),
-            StageLever::Ruminate => Some(&["harness", "ruminate"]),
             StageLever::Retire => Some(&["rules", "propose-retirements", "--apply"]),
             StageLever::SensorsInBrief
             | StageLever::AppraisalsInBrief
@@ -3767,8 +3763,9 @@ pub fn child_invocation(
         change.apply_to_agent(&mut config.agent)?;
     }
     // The stage levers that are config switches rather than verbs: they
-    // ride in the trial home's config, where `harness ruminate` (the two
-    // briefs) and `reflect` (contrast evidence) read them.
+    // ride in the trial home's config, where `reflect` (contrast evidence)
+    // reads its own; nothing a lifetime runs reads the three brief switches
+    // since `harness ruminate` was removed.
     let stages = arm.resolve_stages()?;
     if stages.contains(&StageLever::SensorsInBrief) {
         config.agent.sensors_in_brief = false;
@@ -3789,30 +3786,10 @@ pub fn child_invocation(
     })
 }
 
-/// A trial home's own accepted harness overrides, relative to the home.
-pub const HOME_OVERRIDES: &str = "learning/harness/overrides.toml";
-
 /// The principal's scripted refusals for the task about to run, in the
 /// trial home; the run child reads it through `tool::DENIALS_FILE_ENV`.
 pub fn denials_file(home: &Path) -> PathBuf {
     home.join("principal").join("denials.toml")
-}
-
-/// The keys the home's own loop has moved (`HOME_OVERRIDES`), for a caller
-/// that must treat them as the arm's pins without rendering a config —
-/// the driver's act children carry a case's ceilings under the same rule
-/// the run child does.
-pub fn home_moved_keys(home: &Path) -> Result<Vec<String>> {
-    let path = home.join(HOME_OVERRIDES);
-    if !path.exists() {
-        return Ok(Vec::new());
-    }
-    let root = path.parent().expect("under the home");
-    Ok(crate::harness::HarnessStore::open(root)?
-        .overrides()?
-        .into_iter()
-        .map(|o| o.key)
-        .collect())
 }
 
 /// Write the refusals the principal scripted, or remove the file when it
@@ -3831,51 +3808,6 @@ pub fn write_denials(home: &Path, rules: &[crate::tool::DenialRule]) -> Result<(
         rules: rules.to_vec(),
     };
     write_atomic(&path, toml::to_string_pretty(&file)?.as_bytes())
-}
-
-/// Fold the home's *own* accepted overrides — what its stages accepted,
-/// never the machine's, which `seed_home` drops — into the config the
-/// next task runs under. A `lifetime`'s driver only: a single runs no
-/// stage and has nothing to fold. The child's loader applies `overrides.toml` beneath every
-/// file layer, and the rendered `config.toml` names every `[agent]` key,
-/// so without this a change `harness ruminate` accepted inside the home
-/// never reached a task — the one stage with an effect today measured as
-/// nothing, with the ledger saying it ran (found on review). The arm's own
-/// `overrides` are re-applied last: they are the design, and a lifetime
-/// whose loop could move the treatment key would drift off its hash.
-pub fn fold_home_overrides(
-    config: &mut crate::config::Config,
-    home: &Path,
-    arm: &Arm,
-) -> Result<Vec<String>> {
-    // Strict, unlike the child's own loader: there a knob that fails to
-    // apply must not stop every run from starting, but here the fold *is*
-    // what makes a stage measurable, and a torn file applying nothing
-    // would read as "rumination had no effect" with the ledger saying it
-    // ran (found on review). The task's row carries the error instead.
-    // Returns the keys the home's file moved: a key the loop moved is the
-    // treatment for the next task exactly as an arm's pin is, and the
-    // driver must not let a case's own ceiling flag override it — a flag
-    // beats the rendered config, and 37 of the shipped cases carry one
-    // (found on review).
-    let mut moved = Vec::new();
-    let path = home.join(HOME_OVERRIDES);
-    if path.exists() {
-        let root = path.parent().expect("under the home");
-        let accepted = crate::harness::HarnessStore::open(root)?
-            .overrides()
-            .context("the trial home's accepted overrides could not be read, and the next task would have run without what a stage accepted")?;
-        for ov in accepted {
-            crate::harness::parse_change(&format!("{}={}", ov.key, ov.value))
-                .with_context(|| format!("accepted override `{}` in {}", ov.key, path.display()))?
-                .apply_to_agent(&mut config.agent)?;
-            moved.push(ov.key);
-        }
-    }
-    for spec in &arm.overrides {
-        crate::harness::parse_change(spec)?.apply_to_agent(&mut config.agent)?;
-    }
-    Ok(moved)
 }
 
 /// Which built environment a home's charter, skills and learning store were
@@ -3903,18 +3835,6 @@ pub fn seed_home(real: &Path, home: &Path) -> Result<()> {
         }
         copy_tree(&from, &to)
             .with_context(|| format!("seeding {} into {}", name, home.display()))?;
-    }
-    // The machine's own accepted overrides ride in `learning/`, and they
-    // are already in the rendered config at their real precedence —
-    // beneath the operator's file, where the loader puts them. A copy in
-    // the home would be folded *above* that file by `fold_home_overrides`,
-    // inverting the precedence for every arm under an unchanged hash
-    // (found on review). Dropped, so the home's file holds only what the
-    // home's own stages accept.
-    let seeded = home.join(HOME_OVERRIDES);
-    if seeded.exists() {
-        std::fs::remove_file(&seeded)
-            .with_context(|| format!("dropping the seeded {}", seeded.display()))?;
     }
     Ok(())
 }
@@ -4109,7 +4029,7 @@ pub fn judge(
         let broken = stages.broken() + control_stages.broken() + unreadable_stage_lines;
         // Both directions: a treatment not known to have occurred can no
         // more be refuted than confirmed, and a confident reject over two
-        // arms that both failed to ruminate would read as evidence against
+        // arms that both failed a stage would read as evidence against
         // it (found on review).
         if broken > 0
             && matches!(
@@ -5423,10 +5343,10 @@ ids = ["b", "a", "c"]
 [arms.full]
 preset = "full"
 [arms.deaf]
-stages_off = ["ruminate", "sensors_in_brief"]
+stages_off = ["retire", "sensors_in_brief"]
 [arms.deaf.prediction]
 metric = "failure"
-rationale = "no rumination should fail more over the sequence"
+rationale = "no retirement should fail more over the sequence"
 "#;
         let m = Manifest::parse(text).unwrap();
         assert_eq!(m.kind, TrialKind::Lifetime);
@@ -5455,7 +5375,7 @@ rationale = "no rumination should fail more over the sequence"
         assert_ne!(full.condition_hash, deaf[0].condition_hash);
         assert_eq!(
             m.arms["deaf"].resolve_stages().unwrap(),
-            vec![StageLever::Ruminate, StageLever::SensorsInBrief]
+            vec![StageLever::Retire, StageLever::SensorsInBrief]
         );
         assert_eq!(
             condition_hash(&[], &[], "p", "m", Some(1)),
@@ -5469,10 +5389,6 @@ rationale = "no rumination should fail more over the sequence"
             vec![StageLever::Reflect, StageLever::Validate, StageLever::Learn],
             "validate measures before learn consumes — the nightly's order"
         );
-        assert!(
-            !m.schedule.due_after(4).contains(&StageLever::Ruminate),
-            "0 is never"
-        );
         assert_eq!(
             Schedule::default().due_after(10),
             vec![
@@ -5480,9 +5396,9 @@ rationale = "no rumination should fail more over the sequence"
                 StageLever::Validate,
                 StageLever::Retire,
                 StageLever::Learn,
-                StageLever::Ruminate
             ],
-            "the design's default: every, fifth, fifth, fifth, tenth — the nightly's order"
+            "the design's default: every, fifth, fifth, fifth — the nightly's order; \
+             a stored manifest's `ruminate` key is read and runs nothing"
         );
     }
 
@@ -5523,6 +5439,17 @@ rationale = "no rumination should fail more over the sequence"
         );
         assert_eq!(sixth.argv(), None);
         assert!(!StageLever::ALL.contains(&StageLever::Unknown));
+        // The removed stage: a ledger line that names it still reads, as a
+        // stage this build cannot name, and a manifest cannot name it off.
+        assert_eq!(
+            serde_json::from_str::<StageLever>("\"ruminate\"").unwrap(),
+            StageLever::Unknown
+        );
+        let e = format!(
+            "{:#}",
+            Manifest::parse(&unknown.replace("followup_staging", "ruminate")).unwrap_err()
+        );
+        assert!(e.contains("not a stage lever"), "{e}");
         let e = format!("{:#}", Manifest::parse(&unknown).unwrap_err());
         assert!(
             e.contains("not a stage lever") && e.contains("sensors_in_brief"),
@@ -5607,7 +5534,7 @@ rationale = "no rumination should fail more over the sequence"
         assert_eq!(
             stages_due(&schedule, 2, &[StageLever::Validate], &ledger),
             vec![StageLever::Learn],
-            "reflect done, learn failed so due again, validate off, ruminate never"
+            "reflect done, learn failed so due again, validate off"
         );
         assert_eq!(
             stages_due(&schedule, 1, &[], &ledger),
@@ -5657,7 +5584,7 @@ rationale = "no rumination should fail more over the sequence"
         );
         // A running line no terminal line supersedes is an interrupted
         // stage; one a terminal line supersedes is that terminal line's.
-        let mut running = run(StageLever::Ruminate, 4, StageStatus::Running);
+        let mut running = run(StageLever::Retire, 4, StageStatus::Running);
         running.attempt = 3;
         store.record_stage(&running).unwrap();
         let (ledger, _) = store.stage_runs("full__r1").unwrap();
@@ -5665,14 +5592,14 @@ rationale = "no rumination should fail more over the sequence"
         assert_eq!(
             (h.done, h.failed, h.interrupted, h.unknown),
             (1, 1, 1, 1),
-            "reflect done, learn failed, the running ruminate interrupted, the paused line unknown: {h:?}"
+            "reflect done, learn failed, the running retire interrupted, the paused line unknown: {h:?}"
         );
         assert_eq!(
-            ExperimentStore::next_attempt(&ledger, 0, 4, StageLever::Ruminate),
+            ExperimentStore::next_attempt(&ledger, 0, 4, StageLever::Retire),
             2,
             "the running line burns its attempt"
         );
-        let mut settled = run(StageLever::Ruminate, 4, StageStatus::Done);
+        let mut settled = run(StageLever::Retire, 4, StageStatus::Done);
         settled.attempt = 3;
         store.record_stage(&settled).unwrap();
         let (ledger, _) = store.stage_runs("full__r1").unwrap();
@@ -5957,7 +5884,7 @@ rationale = "r"
         let failed = StageRun {
             lifetime: "bare__s1__r1".into(),
             arm: "bare".into(),
-            stage: StageLever::Ruminate,
+            stage: StageLever::Retire,
             after_position: 10,
             attempt: 1,
             started_at: "t0".into(),
@@ -6287,85 +6214,6 @@ rationale = "r"
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// What a stage accepted inside the home reaches the next task: the
-    /// home's `overrides.toml` folds into the rendered config over the
-    /// arm's rendering, and the arm's own pinned keys still win.
-    #[test]
-    fn the_homes_accepted_overrides_reach_the_next_task_and_the_arms_pins_win() {
-        let home = std::env::temp_dir().join(format!("mecha-exp-fold-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
-        let overrides = home.join(HOME_OVERRIDES);
-        std::fs::create_dir_all(overrides.parent().unwrap()).unwrap();
-        std::fs::write(
-            &overrides,
-            "[[override]]\nkey = \"max_turns\"\nvalue = \"30\"\ncandidate = \"c1\"\naccepted_at = \"2026-09-04T00:00:00Z\"\n\
-             [[override]]\nkey = \"compact_at_tokens\"\nvalue = \"24000\"\ncandidate = \"c2\"\naccepted_at = \"2026-09-04T00:00:00Z\"\n",
-        )
-        .unwrap();
-        let real = crate::config::Config::default();
-        let arm = Arm {
-            overrides: vec!["max_turns=20".into()],
-            ..Arm::default()
-        };
-        let mut config = child_invocation(&real, &arm, None).unwrap().config;
-        assert_eq!(config.agent.max_turns, 20, "the arm's rendering");
-        let moved = fold_home_overrides(&mut config, &home, &arm).unwrap();
-        assert_eq!(
-            moved,
-            vec!["max_turns".to_string(), "compact_at_tokens".to_string()],
-            "the keys the home's loop moved, for the driver to treat as pins"
-        );
-        assert_eq!(config.agent.max_turns, 20, "the arm pins the treatment key");
-        assert_eq!(
-            config.agent.compact_at_tokens,
-            Some(24000),
-            "what ruminate accepted in this home reaches the next task"
-        );
-        let mut plain = child_invocation(&real, &Arm::default(), None)
-            .unwrap()
-            .config;
-        fold_home_overrides(&mut plain, &home, &Arm::default()).unwrap();
-        assert_eq!(plain.agent.max_turns, 30, "an unpinned key moves");
-        // The machine's own overrides never ride in: seeding drops the copy,
-        // and a key the operator pinned in the file keeps the file's value.
-        let fake_real = std::env::temp_dir().join(format!("mecha-exp-real-{}", std::process::id()));
-        let fresh = std::env::temp_dir().join(format!("mecha-exp-fresh-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&fake_real);
-        let _ = std::fs::remove_dir_all(&fresh);
-        std::fs::create_dir_all(fake_real.join("learning/harness")).unwrap();
-        std::fs::copy(&overrides, fake_real.join(HOME_OVERRIDES)).unwrap();
-        std::fs::create_dir_all(&fresh).unwrap();
-        seed_home(&fake_real, &fresh).unwrap();
-        assert!(
-            fresh.join("learning/harness").is_dir(),
-            "the harness store is seeded"
-        );
-        assert!(
-            !fresh.join(HOME_OVERRIDES).exists(),
-            "but not the machine's overrides"
-        );
-        let mut pinned = crate::config::Config::default();
-        pinned.agent.max_turns = 40; // what the operator's config.toml said
-        let mut cfg = child_invocation(&pinned, &Arm::default(), None)
-            .unwrap()
-            .config;
-        fold_home_overrides(&mut cfg, &fresh, &Arm::default()).unwrap();
-        assert_eq!(
-            cfg.agent.max_turns, 40,
-            "the file's pin survives a fresh home"
-        );
-        let _ = std::fs::remove_dir_all(&fake_real);
-        let _ = std::fs::remove_dir_all(&fresh);
-        // A torn file is the task's error, never a silent nothing.
-        std::fs::write(&overrides, "[[override]]\nkey = \"max_turns\"\n").unwrap();
-        let e = format!(
-            "{:#}",
-            fold_home_overrides(&mut plain, &home, &Arm::default()).unwrap_err()
-        );
-        assert!(e.contains("could not be read"), "{e}");
-        let _ = std::fs::remove_dir_all(&home);
-    }
-
     /// The one stage lever that is a switch rides into the trial home's
     /// config, and only when the arm names it.
     #[test]
@@ -6385,8 +6233,8 @@ rationale = "r"
         assert!(child.flags.is_empty(), "a switch, not a flag");
     }
 
-    /// Row 2f's lever: the appraisal-off preset reaches `harness ruminate`
-    /// through the trial home's config, and it withholds only the
+    /// Row 2f's lever: the appraisal-off preset reaches
+    /// the trial home's config, and it withholds only the
     /// appraisals — the sensors stay.
     #[test]
     fn appraisals_in_brief_off_rides_in_the_childs_config() {

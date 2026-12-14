@@ -52,7 +52,7 @@ for c in CASES:
     lines.extend(f'{k} = {toml(v)}' for k,v in c.items() if k!='id')
 for arm in ['control','learning']:
     lines += [f'[arms.{arm}]','provider = "local"','model = "qwen3.6-35b-a3b"','preset = "full"','levers_on = ["step_checks", "learned_rules"]','levers_off = ["mcp", "skills", "hooks", "messages", "fallback", "step_escalation", "goal_guidance", "outbox"]','overrides = ["max_turns=16"]']
-    if arm=='control':lines += ['stages_off = ["reflect", "validate", "learn", "retire", "ruminate"]']
+    if arm=='control':lines += ['stages_off = ["reflect", "validate", "learn", "retire"]']
     else:lines += ['[arms.learning.prediction]','metric = "failure"','rationale = "Criterion-grounded lessons bind decisions to the relevant context and improve unseen task outcomes; exposure and forecast calibration are audited separately."']
 lines += ['[schedule]','reflect = 1','validate = 6','learn = 6','retire = 6','ruminate = 0']
 (ROOT/'eval/appraisal-attribution.toml').write_text('\n'.join(lines)+'\n')

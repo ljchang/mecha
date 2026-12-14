@@ -20,7 +20,6 @@ pub mod followups;
 pub mod frontdoor;
 pub mod github;
 pub mod gossip;
-pub mod harness;
 pub mod hud;
 pub mod imagelearn;
 pub mod imagelib;

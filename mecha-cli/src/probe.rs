@@ -884,23 +884,6 @@ pub async fn drive_arm_within(
     system: String,
     horizon: Option<u32>,
 ) -> Result<Result<ProbeVerdict, String>> {
-    drive_arm_under(prepared, provider_cfg, model, prep, system, horizon, None).await
-}
-
-/// [`drive_arm_within`] under a harness candidate's config change, applied
-/// over the recorded config the arm otherwise replays under — the candidate
-/// arm of R26's point-wise comparison (row 2d-2). The horizon still binds
-/// after the change: a `max_turns` candidate above it cannot lengthen a
-/// trace arm, so it ties at every point and the numbers decide (R36).
-pub async fn drive_arm_under(
-    prepared: &Prepared,
-    provider_cfg: &ProviderConfig,
-    model: &str,
-    prep: &ProbePrep,
-    system: String,
-    horizon: Option<u32>,
-    change: Option<&mecha_core::harness::ConfigChange>,
-) -> Result<Result<ProbeVerdict, String>> {
     let recorded = &prep.recorded;
     if let ProbeMethod::Artifact {
         case,
@@ -933,11 +916,6 @@ pub async fn drive_arm_under(
             .levers_off
             .as_ref()
             .is_some_and(|off| off.contains(&mecha_core::harness::Lever::StepChecks));
-        if let Some(change) = change {
-            if let Err(e) = change.apply_to_agent(&mut cfg) {
-                return Ok(Err(format!("the change does not apply: {e:#}")));
-            }
-        }
         let provider_cfg = repeat_provider(provider_cfg, recorded, model);
         let provider = match mecha_core::provider::build(&provider_cfg) {
             Ok(p) => p,
@@ -978,7 +956,7 @@ pub async fn drive_arm_under(
         ));
     };
     Ok(
-        continuation(prepared, provider_cfg, model, prep, system, horizon, change)
+        continuation(prepared, provider_cfg, model, prep, system, horizon)
             .await?
             .map(|report| {
                 let result = verdict(&report, point);
@@ -1044,7 +1022,7 @@ pub async fn drive_continuation(
     prep: &ProbePrep,
     system: String,
 ) -> Result<Result<mecha_core::replay_run::ReplayReport, String>> {
-    continuation(prepared, provider_cfg, model, prep, system, None, None).await
+    continuation(prepared, provider_cfg, model, prep, system, None).await
 }
 
 async fn continuation(
@@ -1054,7 +1032,6 @@ async fn continuation(
     prep: &ProbePrep,
     system: String,
     horizon: Option<u32>,
-    change: Option<&mecha_core::harness::ConfigChange>,
 ) -> Result<Result<mecha_core::replay_run::ReplayReport, String>> {
     let recorded = &prep.recorded;
     let (trajectory, branch) = match &prep.method {
@@ -1105,13 +1082,6 @@ async fn continuation(
     agent_cfg.max_output_tokens = recorded.max_output_tokens;
     agent_cfg.max_cost_usd = recorded.max_cost_usd;
     agent_cfg.compact_at_tokens = recorded.compact_at_tokens;
-    // A candidate's change lands over the recording, as the whole-session
-    // arm applies it; the horizon then binds whatever the change said.
-    if let Some(change) = change {
-        if let Err(e) = change.apply_to_agent(&mut agent_cfg) {
-            return Ok(Err(format!("the change does not apply: {e:#}")));
-        }
-    }
     agent_cfg.max_turns = within_horizon(agent_cfg.max_turns, horizon);
     agent_cfg.compact_keep_recent = recorded.compact_keep_recent;
 
@@ -1124,8 +1094,7 @@ async fn continuation(
         tool_ctx.workspace = std::env::temp_dir();
     }
 
-    // The threshold the arm's own config carries — the recording's, or a
-    // `compact_at_tokens` candidate's — as the whole-session arm reads it.
+    // The threshold the arm's own config carries: the recording's.
     let compact_at = agent_cfg.compact_at_tokens;
     let agent = Agent::new(
         mecha_core::provider::build(provider_cfg)?,
@@ -1331,8 +1300,7 @@ mod repeat_provider_tests {
 mod horizon_tests {
     use super::within_horizon;
 
-    /// The horizon caps the config's ceiling — the recording's, or a
-    /// candidate's `max_turns` applied over it — and a config that kept no
+    /// The horizon caps the config's ceiling — the recording's — and a config that kept no
     /// ceiling gets the horizon rather than zero turns (the one mapping no
     /// test exercised, found on review of #312).
     #[test]
@@ -1340,7 +1308,7 @@ mod horizon_tests {
         assert_eq!(
             within_horizon(40, Some(4)),
             4,
-            "a candidate's 40 cannot lengthen an arm"
+            "a recorded 40 cannot lengthen an arm"
         );
         assert_eq!(within_horizon(2, Some(4)), 2, "a lower ceiling still binds");
         assert_eq!(

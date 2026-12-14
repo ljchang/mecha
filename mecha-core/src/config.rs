@@ -100,7 +100,7 @@ pub struct Config {
     pub features: FeaturesConfig,
 }
 
-/// What `mecha harness ruminate`'s diagnostician is allowed to read.
+/// What `mecha diagnose`'s diagnostician is allowed to read.
 ///
 /// **Global-file only, for `[slack]`'s reason in its sharpest form.** The
 /// diagnostician reads whatever this names and treats it as the authority on
@@ -757,9 +757,10 @@ pub struct AgentConfig {
     /// candidate may be selected from (`diagnose::Evidence::with_appraisals`,
     /// row 2f of `APPRAISAL-WIRING-DESIGN.md`) — the pool minus the uniform
     /// holdout, never the holdout. On by default; off is a *stage* lever for
-    /// a lifetime experiment (`appraisals_in_brief`), the appraisal-off
-    /// preset's reach into `harness ruminate`. Off withholds the section by
-    /// omission: the brief reads less, never something else.
+    /// a lifetime experiment (`appraisals_in_brief`). Off withholds the section by
+    /// omission: the brief reads less, never something else. **No command
+    /// reads it now**: the nightly pass that drew the pool was removed with
+    /// `mecha harness`, and the key stays so a config naming it still loads.
     pub appraisals_in_brief: bool,
     /// Hand the diagnostician a closed-set digest of each episode its
     /// candidate may be selected from (`diagnose::Evidence::with_digests`,
@@ -770,7 +771,8 @@ pub struct AgentConfig {
     /// refused and its `web_search` runs blind backends at quick depth from
     /// the first turn; off restores both, and withholds the digests and the
     /// citation rule with them. Off is also a *stage* lever (`digests_in_brief`), so a
-    /// lifetime experiment can measure what the digests are worth.
+    /// lifetime experiment can measure what the digests are worth. **No
+    /// command reads it now**, as `appraisals_in_brief` above.
     pub digests_in_brief: bool,
     /// Deliver the situation brief a front-end assembled
     /// (`brief::SituationBrief`, recorded on every run that has one) into the
@@ -1491,17 +1493,13 @@ impl Config {
         )
     }
 
-    /// The one loader both public entry points are: defaults, the accepted
-    /// harness overrides, the global file if it exists, the project file if
+    /// The one loader both public entry points are: defaults,
+    /// the global file if it exists, the project file if
     /// given and it exists, the environment, then validation. Public so the
     /// guarantee "a bad file fails the *load*" can be tested at the level it
     /// ships rather than one call below it.
     pub fn load_layers(global: Option<&Path>, project: Option<&Path>) -> Result<Self> {
         let mut cfg = Config::default();
-        // Harness overrides sit between defaults and every file layer: an
-        // accepted, measured change applies everywhere, and anything the
-        // user writes in a config file overwrites it. See `harness.rs`.
-        crate::harness::apply_accepted_overrides(&mut cfg);
         if let Some(path) = global {
             if path.exists() {
                 cfg.merge_file(path, LayerTrust::Global)?;

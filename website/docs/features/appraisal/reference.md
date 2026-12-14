@@ -364,9 +364,9 @@ never silently becomes zero.
 ### Verdicts that are never a run's score
 
 Some of what you do is a verdict on what the learner produced, not on how a
-run went. Retiring or restoring a learned rule, dropping or editing a
-reflection, and accepting, rejecting or reverting a harness candidate are
-recorded against the rule, the reflection or the candidate — never as a signed
+run went. Retiring or restoring a learned rule and dropping or editing a
+reflection are
+recorded against the rule or the reflection — never as a signed
 error on any run. `mecha sessions appraise` counts them in their own section.
 Rejecting a draft **with a reason** adds nothing to the run beyond the
 rejection's own `−1.0`; the reason goes to `mecha reflect` as your correction,
@@ -459,7 +459,7 @@ mecha sessions appraise --days 30 --kind web --json
 | `owner_acts` | Your acts on runs, by act: `task_closed`, `task_dropped`, `task_reopened`, `workflow_closed`, `workflow_cancelled`, `workflow_reopened`, `workflow_verify_failed`. All are signed on the `commitment` channel. |
 | `reasoned_rejections` | Rejected drafts in this population whose reason reaches the reflector: yours, made at your own door. |
 | `unattributed_rejections` | Rejected drafts with a reason that is not recorded as yours — a run's `shell` made the reject, or it predates the record of who did. Never mined. |
-| `curation` | Your verdicts on rules (`retired`, `restored`), reflections (`dropped`, `edited`) and harness candidates (`accepted`, `rejected`, `reverted`); a group is `null` when its store could not be read. None of these is a run's score. |
+| `curation` | Your verdicts on rules (`retired`, `restored`) and reflections (`dropped`, `edited`); a group is `null` when its store could not be read. None of these is a run's score. |
 | `graph_fact_rejections` | Always `null` for now: not readable from mecha. |
 | `tests_hidden`, `experiments_hidden`, `driven_hidden` | Development and driven sessions excluded from the population. |
 | `probe` | Results of the optional paid pass; `null` when it did not run. |

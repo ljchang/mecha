@@ -269,7 +269,7 @@ after `reflect`, catching whatever a `session_end` hook missed:
 ```
 reflect → distill → validate --unprocessed-only --cover 1
   → learn --holdout 0.25 --auto → rules propose-retirements --apply
-  → work clean → harness ruminate
+  → work clean
 ```
 
 It can also be fired directly from a hook at session close. Either way it is
