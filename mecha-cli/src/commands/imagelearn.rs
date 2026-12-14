@@ -1,7 +1,7 @@
 //! `mecha imagelearn` — what learns from the owner's verdicts on pictures
 //! (`docs/IMAGE-LEARNING-DESIGN.md`).
 //!
-//! `calibrate` is step 3: the replay judges (`persona::replay_judge`) asked
+//! `calibrate` is step 3: the replay judges (`picture_judges`) asked
 //! of every picture the owner rated, and each judge's flags set beside the
 //! owner's thumbs (`imagelearn::calibrate`). It decides nothing by itself:
 //! the table is what the owner reads to say which judges may gate.
@@ -36,7 +36,8 @@ use anyhow::{bail, Context, Result};
 use mecha_core::feature::Feature;
 use mecha_core::imagelearn::calibrate::{self, Bar, Rated, Reading};
 use mecha_core::imagelearn::{Store, Surface};
-use mecha_core::persona::replay_judge::{self as rj, Judgement};
+use mecha_core::picture_judges::ask::{EMPTY, UNREACHED};
+use mecha_core::picture_judges::battery::{self as rj, Judgement};
 use mecha_core::quarantine::QuarantinedPass;
 use std::path::Path;
 
@@ -294,11 +295,11 @@ enum Heard {
 
 fn heard(j: &Judgement) -> Heard {
     let said = |prefix: &str| j.errors.iter().any(|why| why.starts_with(prefix));
-    if said(replay_judge::UNREACHED) {
+    if said(UNREACHED) {
         return Heard::Unreached;
     }
     let answered = j.people_asked.is_some() || j.clauses.iter().any(|c| c.picture.is_some());
-    if !answered && said(replay_judge::EMPTY) {
+    if !answered && said(EMPTY) {
         return Heard::Nothing;
     }
     Heard::Said
@@ -318,8 +319,8 @@ mod tests {
             errors: errors.iter().map(|e| e.to_string()).collect(),
             ..Judgement::default()
         };
-        let unreached = format!("{} (connection refused)", replay_judge::UNREACHED);
-        let empty = format!("{} (its thinking)", replay_judge::EMPTY);
+        let unreached = format!("{} (connection refused)", UNREACHED);
+        let empty = format!("{} (its thinking)", EMPTY);
 
         assert_eq!(heard(&with(Some(1), &[])), Heard::Said);
         // One question lost on the way spoils the reading, whatever else

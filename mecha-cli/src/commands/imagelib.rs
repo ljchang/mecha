@@ -549,11 +549,6 @@ pub async fn execute(_global: &GlobalOpts, args: Args) -> Result<()> {
     run(&dir, args.cmd)
 }
 
-/// A redraw closer to its portrait than this is the same face. Two redraws
-/// of one 401 px portrait scored 0.95 and 0.947 against it, and ArcFace puts
-/// two different people well under 0.5.
-const SAME_FACE: f32 = 0.8;
-
 /// `mecha imagelib upscale`: the portrait redrawn larger by the image
 /// server, compared with the portrait when ArcFace is here, then saved as a
 /// new version or written to `out`. ArcFace is never fetched for this: it is
@@ -564,6 +559,7 @@ async fn upscale(
     seed: Option<u64>,
     out: Option<PathBuf>,
 ) -> Result<()> {
+    use mecha_core::picture_judges::threshold::SAME_FACE;
     use mecha_core::{face, face_id};
     let (lib, _) = Library::load(dir);
     let key = name.trim().to_lowercase();

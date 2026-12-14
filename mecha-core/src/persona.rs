@@ -53,7 +53,6 @@ pub mod network;
 pub mod people_draft;
 pub mod recall;
 pub mod replay;
-pub mod replay_judge;
 pub mod routine;
 pub mod safety;
 pub mod sampler;

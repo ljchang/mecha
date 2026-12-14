@@ -1,7 +1,10 @@
-//! Judges over a persona replay's renders: what each picture shows, read
-//! against what its scene record says it should, so two arms can be
-//! compared on the pictures and not only on the calls (owner, 2026-10-09:
-//! "render so we can see if it improved").
+//! The battery: what a picture shows, read against what its scene record
+//! says it should. Written for a persona replay's renders, so two arms can
+//! be compared on the pictures and not only on the calls (owner,
+//! 2026-10-09: "render so we can see if it improved"), and asked since of
+//! every picture the owner rated (`imagelearn::calibrate`). It was
+//! `persona::replay_judge` until 2026-12-14; the version strings it writes
+//! keep that name, since they are in kept records.
 //!
 //! The judges are versioned ([`JUDGES`]): a judge that changes is its own
 //! arm, so a verdict names the judges that gave it, and old renders can be
@@ -31,20 +34,16 @@
 //! the cast apart by name. Who is who is the identity judge's answer.
 //!
 //! Everything here is a pure function of the answers; the questions are
-//! asked by the caller (`mecha replay --judge`), as quarantined one-shots
-//! with the picture beside them (`QuarantinedPass::ask_about`).
+//! asked by [`super::ask`], as quarantined one-shots with the picture
+//! beside them (`QuarantinedPass::ask_about`).
 
+use super::threshold::IDENTITY_MATCH;
 use crate::scene::{Scene, Setting};
 use serde::{Deserialize, Serialize};
 
 /// The judges' version. Bump it whenever a question, a parse or a count
 /// changes, so a verdict is never compared with one the old judges gave.
 pub const JUDGES: &str = "replay-judges-2";
-
-/// The ArcFace similarity at which a face is taken for a library
-/// character's (`face_id`): the line a3's judges drew, under which two
-/// different people's faces fall (0.35 at most on py-feat's own measure).
-pub const IDENTITY_MATCH: f32 = 0.35;
 
 /// How many people a picture shows, asked of the vision model.
 pub const PEOPLE_QUESTION: &str = "How many people are in this picture? Count every \

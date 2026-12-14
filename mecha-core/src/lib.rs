@@ -195,6 +195,7 @@ pub mod own_build;
 pub mod permit;
 pub mod persona;
 pub mod picture;
+pub mod picture_judges;
 pub mod policy;
 pub mod pressure;
 pub mod provider;

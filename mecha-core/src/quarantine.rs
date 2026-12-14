@@ -196,8 +196,8 @@ impl QuarantinedPass {
     }
 
     /// [`ask`](Self::ask) with a picture before the question, in the one
-    /// user turn: a judge reading what a picture shows (`persona::
-    /// replay_judge`). Still no tools and no history, and a [`Shown`] is
+    /// user turn: a judge reading what a picture shows
+    /// (`picture_judges::ask`). Still no tools and no history, and a [`Shown`] is
     /// the only thing that can go before the question (review of #644).
     pub fn ask_about(&self, picture: &Shown, user: impl Into<String>) -> CompletionRequest {
         let mut request = self.ask(user);

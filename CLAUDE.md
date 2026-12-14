@@ -167,6 +167,8 @@ imagelearn.rs the owner's verdicts on pictures and the pictures' pinned bytes: o
              kept chat writes (`Kept`), the pins bounded and never evicted, forgotten by chat
 imagelib.rs  the character and style library, and the compiler a scene runs
              through: names in, portraits and verbatim descriptions out
+picture_judges.rs every judge of a drawn picture: the battery's questions, how they are asked,
+             the closed list calibration walks, and each threshold; judges call instruments
 scene.rs     what a persona's picture shows now: the record a render lands, per chat and
              per persona, keyed by the picture's bytes; origin per field, unknown untrusted
 persona.rs   characters the owner writes and talks to, apart from the assistant:
