@@ -316,6 +316,7 @@ it is not in the first build.
 | C5 | How the owner's own edit to an event with guests is released | Directly, after the undo window, with the number of people who will be told |
 | C6 | Editing a recurring event | Offers *only this one* and *this and all following* |
 | C7 | The cache | As §4 proposes: in `serve`'s memory, shown stale, refreshed behind |
+| C8 | Where the tab sits in the nav (2026-12-14) | Before Mail |
 
 ## 7. Build order
 
@@ -333,8 +334,7 @@ it is not in the first build.
 
 - Whether hidden layers should be remembered across a reload, which needs
   a setting the server keeps.
-- Where the tab sits in the nav, and whether Home gets a "today" card from
-  the same route.
+- Whether Home gets a "today" card from the same route.
 - Whether the day starts at midnight or at an hour the owner sets, and which
   day starts the week.
 - Whether a declined or cancelled event is drawn faint or left out.
