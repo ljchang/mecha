@@ -13,7 +13,11 @@ are separate processes that share only files, so the promise rests on the
 all of them, for a small number of runs and switches, and prints the shortest
 schedule that breaks a rule.
 
-**What is modelled.** One step here is one filesystem operation there:
+**What is modelled.** One step here is one read or one write of the shared
+directory there. Two are several system calls taken as one — `Holds::live`
+and `withdraw_all_switches` each walk the directory — and that loses
+nothing: a hold written after `live`'s walk is still caught, because the
+switch file was linked before the walk and the run reads it after writing.
 
 | here | there |
 |---|---|
@@ -56,26 +60,18 @@ class Model:
     # A deliberately broken run, to show the first rule can fail: it reads
     # the switch file and only then writes its hold.
     run_reads_first: bool = False
-    # Two changes the code does not have, to ask whether each would close a
-    # finding: cancel leaves a switch alone once it is past its last check
-    # (and looks and removes in one step), and a finished switch removes its
-    # file only if it is still its own, in one step.
+    # One change the code does not have, to ask whether it would close the
+    # findings: cancel leaves a switch alone from its last check until its
+    # file is gone, and looks and removes in one step.
     #
-    # **The first is stronger than honouring the `.past` marker as `use_`
-    # writes it today.** A plain `mecha model use` writes that marker only
-    # once the router has accepted the load, so the window from the last
-    # check to that moment has no marker in it; a fix that reads `.past`
-    # without also writing it at the last check leaves the first finding
-    # open there. The other two switch-makers (`engine_gate::take_switch`,
-    # `setup_engine`) do write it straight after their wait — and
-    # `withdraw_all_switches` deletes it unread, so nothing honours it yet.
-    #
-    # **The second is not one system call**: no filesystem offers "remove
-    # if still mine". It stands for any change with that effect — the
-    # identity in the file's name, so a path is never reused, is one that
-    # can be built.
+    # **This is stronger than honouring the `.past` marker as `use_` writes
+    # it today.** A plain `mecha model use` writes that marker only once
+    # the router has accepted the load, so the window from the last check
+    # to that moment has no marker in it. The other two switch-makers
+    # (`engine_gate::take_switch`, `setup_engine`) do write it straight
+    # after their wait. `request_now` and the chip read it; the cancel
+    # path does not — `withdraw_all_switches` deletes it unread.
     cancel_honours_past: bool = False
-    drop_is_atomic: bool = False
 
 
 class State(NamedTuple):
@@ -84,6 +80,7 @@ class State(NamedTuple):
     run: tuple  # each run's place in its code
     sw: tuple  # each switch's place in its code
     cancel: str
+    clobbered: str = ""  # set once a switch has removed another's file
 
 
 def start(m: Model) -> State:
@@ -158,9 +155,6 @@ def steps(m: Model, s: State):
         elif at == "go":
             yield f"{who} starts replacing the model", \
                 s._replace(sw=put(s.sw, i, "loading"))
-        elif at == "loading" and m.drop_is_atomic:
-            yield f"{who} has loaded its model and removes its switch file if still its own", \
-                s._replace(switch=0 if mine else s.switch, sw=put(s.sw, i, "done"))
         elif at == "loading":
             yield f"{who} has loaded its model", \
                 s._replace(sw=put(s.sw, i, "dropping"))
@@ -172,10 +166,11 @@ def steps(m: Model, s: State):
                 s._replace(sw=put(s.sw, i, "done"))
         elif at == "removing":
             whose = "" if mine else f" (by now it is switch {chr(64 + s.switch)}'s)" if s.switch else " (already gone)"
+            took = "" if mine or not s.switch else f"{who} removed switch {chr(64 + s.switch)}'s file"
             yield f"{who} removes the switch file{whose}", \
-                s._replace(switch=0, sw=put(s.sw, i, "done"))
+                s._replace(switch=0, sw=put(s.sw, i, "done"), clobbered=s.clobbered or took)
 
-    committed = any(at in ("go", "loading") for at in s.sw)
+    committed = any(at in ("go", "loading", "dropping", "removing") for at in s.sw)
     if s.cancel == "idle" and s.switch and m.cancel_honours_past:
         # One step, or the look and the removal straddle the last check and
         # the change closes nothing.
@@ -206,7 +201,12 @@ def one_switch_at_a_time(s: State) -> Optional[str]:
     return None
 
 
-RULES = (one_model_per_run, one_switch_at_a_time)
+def a_switch_removes_only_its_own_file(s: State) -> Optional[str]:
+    """A finishing switch never removes another switch's file."""
+    return s.clobbered or None
+
+
+RULES = (one_model_per_run, one_switch_at_a_time, a_switch_removes_only_its_own_file)
 
 
 def check(m: Model, rules=RULES):
@@ -243,8 +243,7 @@ SCENARIOS = {
     "broken-run": (Model(runs=1, switches=1, run_reads_first=True), False),
     "cancel": (Model(runs=1, switches=1, cancel=True), False),
     "two-switches-cancel": (Model(runs=1, switches=2, cancel=True), False),
-    "cancel-then-switch": (Model(runs=1, switches=2, cancel=True, cancel_honours_past=True), False),
-    "both-closed": (Model(runs=2, switches=2, cancel=True, cancel_honours_past=True, drop_is_atomic=True), True),
+    "cancel-guarded": (Model(runs=2, switches=2, cancel=True, cancel_honours_past=True), True),
 }
 
 
@@ -305,16 +304,21 @@ class Handshake(unittest.TestCase):
         self.assertLessEqual(len(trace), 12)
 
     def test_finding_a_finished_switch_can_remove_the_next_ones_file(self):
-        """**A second finding**, independent of the first.
+        """**A second finding.**
 
         `Drop for Switching` reads "still mine?" and then removes by path.
         A cancel and a new switch between the two leave the new switch's
         file deleted by the old one. The window is two system calls wide.
         """
-        self.breaks("cancel-then-switch", one_model_per_run, "by now it is switch")
+        self.breaks("two-switches-cancel", a_switch_removes_only_its_own_file,
+                    "by now it is switch")
 
-    def test_both_closed_every_rule_holds(self):
-        self.holds("both-closed")
+    def test_a_cancel_that_leaves_a_committed_switch_alone_closes_all_three(self):
+        """One change, not two: with cancel held off from a switch's last
+        check until its file is gone, nothing else in these schedules can
+        remove a switch file from under its switcher, so the drop's
+        read-then-remove has no one to race (review of #1077)."""
+        self.holds("cancel-guarded")
 
 
 def replay(m: Model, trace) -> State:
