@@ -965,6 +965,13 @@ pub enum StageLever {
     /// arm measures it on through its own environment's `config.toml`, and
     /// `stages_off` names it to force it off whatever that says.
     ContrastEvidence,
+    /// `harness ruminate`, removed with the command on 2026-12-14. It runs
+    /// nothing and switches nothing. It is still a name, and still in
+    /// `ALL`, because stored manifests carry it in `stages_off` and are
+    /// parsed again on every read: refused, an experiment made before the
+    /// removal could not be reported, judged or resumed, and dropped from
+    /// the resolved set, its arms would stop hashing as they did.
+    Ruminate,
     /// Not a lever: the principal's call at a position, on the same ledger
     /// so `stage_health` and the judge's hold read it like a stage — a
     /// principal that failed to act is a treatment not known to have
@@ -980,7 +987,7 @@ pub enum StageLever {
 }
 
 impl StageLever {
-    pub const ALL: [StageLever; 8] = [
+    pub const ALL: [StageLever; 9] = [
         StageLever::Reflect,
         StageLever::Learn,
         StageLever::Validate,
@@ -989,6 +996,7 @@ impl StageLever {
         StageLever::AppraisalsInBrief,
         StageLever::DigestsInBrief,
         StageLever::ContrastEvidence,
+        StageLever::Ruminate,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -1002,6 +1010,7 @@ impl StageLever {
             StageLever::AppraisalsInBrief => "appraisals_in_brief",
             StageLever::DigestsInBrief => "digests_in_brief",
             StageLever::ContrastEvidence => "contrast_evidence",
+            StageLever::Ruminate => "ruminate",
             StageLever::Unknown => "unknown",
         }
     }
@@ -1034,6 +1043,7 @@ impl StageLever {
             | StageLever::AppraisalsInBrief
             | StageLever::DigestsInBrief
             | StageLever::ContrastEvidence
+            | StageLever::Ruminate
             | StageLever::Principal
             | StageLever::Unknown => None,
         }
@@ -5439,17 +5449,23 @@ rationale = "no retirement should fail more over the sequence"
         );
         assert_eq!(sixth.argv(), None);
         assert!(!StageLever::ALL.contains(&StageLever::Unknown));
-        // The removed stage: a ledger line that names it still reads, as a
-        // stage this build cannot name, and a manifest cannot name it off.
+        // The removed stage keeps its name: a stored manifest that names it
+        // off still loads, its arm keeps the stage in its resolved set (so
+        // the condition hashes as it did), and it runs nothing.
         assert_eq!(
             serde_json::from_str::<StageLever>("\"ruminate\"").unwrap(),
-            StageLever::Unknown
+            StageLever::Ruminate
         );
-        let e = format!(
-            "{:#}",
-            Manifest::parse(&unknown.replace("followup_staging", "ruminate")).unwrap_err()
-        );
-        assert!(e.contains("not a stage lever"), "{e}");
+        let stored = Manifest::parse(&unknown.replace("followup_staging", "ruminate"))
+            .expect("a manifest written before the removal still loads");
+        assert!(stored
+            .arms
+            .values()
+            .any(|a| a.resolve_stages().unwrap().contains(&StageLever::Ruminate)));
+        assert_eq!(StageLever::Ruminate.argv(), None);
+        assert!(!Schedule::default()
+            .due_after(10)
+            .contains(&StageLever::Ruminate));
         let e = format!("{:#}", Manifest::parse(&unknown).unwrap_err());
         assert!(
             e.contains("not a stage lever") && e.contains("sensors_in_brief"),

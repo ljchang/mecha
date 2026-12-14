@@ -629,8 +629,8 @@ stages:
   no lifetime stage reads either; the names are still accepted.
 
 A manifest written before the `ruminate` stage was removed still loads: a
-`ruminate = N` line under `[schedule]` is read and ignored. `"ruminate"` in
-`stages_off` is refused as an unknown stage lever.
+`ruminate = N` line under `[schedule]` is read and ignored, and `"ruminate"`
+in `stages_off` is still accepted and switches nothing.
 `contrast_evidence` is the one that ships **off**: `[agent]
 contrast_evidence` lets `mecha reflect` show a correction a success you
 verified in the same situation. To measure it, give the arm its own

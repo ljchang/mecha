@@ -260,8 +260,7 @@ Seven decisions carry it:
   sessions that have room to improve on the predicted metric, and orders them
   by [replay priority](/docs/features/appraisal#6-picking-which-past-run-to-replay-tonight).
   That priority is your verdicts on the run, weighted by your charter, times
-  how often its situation recurs, fading with age. Sessions that have been
-  replayed three nights with nothing won go to the back. The priority chooses
+  how often its situation recurs, fading with age. The priority chooses
   what is examined. It never touches the slice that confirms.
 - **The work guardrail outranks the score.** A change that improves its metric
   while tool calls fall below 75% of the baseline is rejected, not ranked.

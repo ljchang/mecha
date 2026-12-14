@@ -108,7 +108,7 @@ preset = "full"
 levers_on = ["step_checks", "learned_rules"]
 levers_off = ["mcp", "skills", "hooks", "messages", "fallback", "step_escalation", "goal_guidance", "outbox"]
 overrides = ["max_turns=16"]
-stages_off = ["reflect", "validate", "learn", "retire"]
+stages_off = ["reflect", "validate", "learn", "retire", "ruminate"]
 [arms.learning]
 provider = "local"
 model = "qwen3.6-35b-a3b"

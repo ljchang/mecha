@@ -415,8 +415,7 @@ limited budget, and all three spend it in one order, the **replay priority**:
   outranks a one-off with the same verdict.
 - **How recent it is.** Priority halves every two weeks.
 
-Some sessions have been replayed on three nights with nothing learned from
-them. They go to the back. A factor mecha cannot read, such as a score file
+A factor mecha cannot read, such as a score file
 with a torn line, is reported. That session ranks below every session whose
 priority is fully known, and above every session with nothing to learn from.
 

@@ -21,8 +21,8 @@ Records these wrote still load.
 - The web app's Harness pane under Proposals, the "harness changes" queue,
   the doctor's stale-candidate check, and the candidate count in the backlog.
 - The `ruminate` stage of a lifetime experiment. `stages_off = ["ruminate"]`
-  is refused; `[schedule] ruminate` is still read, and ignored, so stored
-  manifests load.
+  and `[schedule] ruminate` are still read, and run nothing, so stored
+  manifests load and their arms hash as they did.
 - Replay priority's "hopeless" tier, which only candidate measurements fed.
 - `mecha diagnose` no longer lists past candidates.
 - `mecha learn --compare-sources` with `--interventions`, `--seed` and

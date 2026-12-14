@@ -13848,9 +13848,10 @@ comparison over a chosen set**, with the design written before the run.
   line.
 - **Stage levers are a second closed set** (`experiment::StageLever`:
   `reflect`, `learn`, `validate`, `retire`,
-  `sensors_in_brief`; `ruminate` went with `mecha harness`, and a
-  manifest's `[schedule] ruminate` key is still read and ignored, because
-  stored manifests carry it and the table refuses an unknown key), named
+  `sensors_in_brief`; `ruminate` went with `mecha harness`, and both its
+  name in `stages_off` and a manifest's `[schedule] ruminate` key are still
+  read and run nothing, because stored manifests carry them and are parsed
+  again on every read), named
   off per arm in `stages_off`, refused on a `single` manifest where no
   stage runs and a lever that changed nothing would still move the hash,
   and part of the row's condition (`condition_hash_with_stages`, whose

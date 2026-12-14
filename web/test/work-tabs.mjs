@@ -26,7 +26,7 @@ t('#review/outbox is Outbox', workTab('review', 'outbox') === 'outbox');
 t('a bare #review is Outbox, its old default', workTab('review', null) === 'outbox');
 t('an unknown review pane is the Outbox it renders', workTab('review', 'xyz') === 'outbox');
 t('every other review pane is Review', ['graph', 'frontdoor', 'rules', 'entities', 'followups', 'proposedjobs'].every((s) => workTab('review', s) === 'review'));
-t('a proposal store lights Proposals', reviewChip('review', 'entities') === 'review/rules' && reviewChip('review', 'followups') === 'review/rules' && reviewChip('review', 'proposedjobs') === 'review/rules');
+t('a proposal store lights Proposals', reviewChip('review', 'rules') === 'review/rules' && reviewChip('review', 'entities') === 'review/rules' && reviewChip('review', 'followups') === 'review/rules' && reviewChip('review', 'proposedjobs') === 'review/rules');
 t('each Jobs chip lights itself', JOBS_CHIPS.every(([, route]) => jobsChip(...route.split('/')) === route));
 t('every Jobs chip route lands on Jobs', JOBS_CHIPS.every(([, route]) => workTab(...route.split('/')) === 'jobs'));
 t('#jobs/new lights Scheduled', jobsChip('jobs', 'new') === 'jobs');
