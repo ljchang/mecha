@@ -111,7 +111,7 @@
   class:active={open}
   class:unread={mark !== ''}
   title="notifications"
-  aria-label={view.state === 'error' ? 'notifications, could not be read' : mark ? `notifications, ${mark} unread` : 'notifications'}
+  aria-label={view.state === 'error' ? 'notifications, could not be read' : mark === '?' ? 'notifications, some could not be read' : mark ? `notifications, ${mark} unread` : 'notifications'}
   aria-expanded={open}
   onclick={() => (open = !open)}
 >
@@ -134,6 +134,8 @@
       <p class="empty">Listening…</p>
     {:else if view.state === 'error'}
       <p class="empty warn">The notification log could not be read: {view.error}</p>
+    {:else if view.atLeast && view.items.length === 0}
+      <p class="empty warn">Some lines of the log could not be read, so whether anything needs you is not known.</p>
     {:else if view.items.length === 0}
       <p class="empty">Nothing needs you.</p>
     {:else}

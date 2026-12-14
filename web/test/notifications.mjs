@@ -55,6 +55,9 @@ assert.equal(badge(shown({ items: [], unread: 12, unreadable: 0 })), '9+');
 // Unreadable lines make the count a lower bound.
 assert.equal(badge(shown({ items: [], unread: 2, unreadable: 1 })), '2+');
 assert.equal(badge(shown({ items: [], unread: 12, unreadable: 1 })), '9+');
+// Unreadable lines and nothing unread is unknown, never an empty bell.
+assert.equal(badge(shown({ items: [], unread: 0, unreadable: 1 })), '?');
+assert.equal(titleWith('mecha', shown({ items: [], unread: 0, unreadable: 1 })), '(?) mecha');
 // A count the server did not send is no count.
 assert.equal(badge(shown({ items: [] })), '');
 // An item without an id is not an item.

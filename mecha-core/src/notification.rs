@@ -203,8 +203,14 @@ impl NotificationStore {
 
     /// Clear the bell for the first `posted` notifications in the log
     /// ([`Listing::posted`], as the page that asks was shown it).
+    ///
+    /// Never more than the log holds. A larger count would read every
+    /// notification still to come, and nothing on a page could undo it.
     pub fn mark_all_read(&self, posted: usize) -> Result<()> {
-        self.append(&Entry::ReadThrough { posted })
+        let held = self.list(0)?.posted;
+        self.append(&Entry::ReadThrough {
+            posted: posted.min(held),
+        })
     }
 
     /// The log folded: newest first, each with whether it was read. A
@@ -360,6 +366,18 @@ mod tests {
             .map(|i| i.notification.id.as_str())
             .collect();
         assert_eq!(unread, ["d"]);
+    }
+
+    /// A clear that names more than the log holds clears what it holds, and
+    /// the next arrival still rings.
+    #[test]
+    fn a_clear_never_reaches_past_what_the_log_holds() {
+        let (_dir, store) = store();
+        store.post(&note("a", 1)).unwrap();
+        store.mark_all_read(usize::MAX).unwrap();
+        assert_eq!(store.list(10).unwrap().unread, 0);
+        store.post(&note("b", 2)).unwrap();
+        assert_eq!(store.list(10).unwrap().unread, 1);
     }
 
     /// The log is a wire format: a torn line and a newer build's record are

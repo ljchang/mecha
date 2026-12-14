@@ -127,11 +127,9 @@ pub async fn mark_read(Json(body): Json<ReadBody>) -> Response {
         match &id {
             Some(id) => store.mark_read(id, now),
             None => {
-                let posted = match body.posted {
-                    Some(n) => n,
-                    None => store.list(0).map_err(|e| format!("{e:#}"))?.posted,
-                };
-                store.mark_all_read(posted)
+                // With no count from the page, everything the log holds
+                // now; the store never clears past that.
+                store.mark_all_read(body.posted.unwrap_or(usize::MAX))
             }
         }
         .map_err(|e| format!("{e:#}"))?;

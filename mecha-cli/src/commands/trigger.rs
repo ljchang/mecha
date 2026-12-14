@@ -1892,9 +1892,8 @@ mod tests {
     use clap::CommandFactory;
 
     /// The join between a run's ledger row and the bell: a run that failed
-    /// lands in the log the web app reads, under the mecha home, wherever
-    /// the trigger store itself was pointed. A done run and a run started
-    /// by hand land nothing.
+    /// lands in the log the web app reads, under the mecha home. A done run
+    /// and a run started by hand land nothing.
     #[test]
     fn a_failed_scheduled_run_lands_in_the_log_the_bell_reads() {
         let home = crate::testenv::HomeGuard::new("trigger-notifies");

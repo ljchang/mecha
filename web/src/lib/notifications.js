@@ -61,7 +61,9 @@ export function shown(listing) {
 // The badge: nothing for zero or unknown, "9+" past nine.
 export function badge(view) {
   if (view.state === 'error') return '!';
-  if (!view.unread) return '';
+  // Lines that could not be read and nothing unread is not "nothing": it
+  // is not known, and the badge says so.
+  if (!view.unread) return view.atLeast ? '?' : '';
   const n = view.unread > 9 ? '9+' : String(view.unread);
   return view.atLeast ? `${n}+`.replace('++', '+') : n;
 }
