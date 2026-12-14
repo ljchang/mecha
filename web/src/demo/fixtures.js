@@ -318,6 +318,61 @@ export const mailCalendars = [
   ] },
 ];
 
+// `/api/calendar/events`: the month as `mecha-mail events` gives it, with the
+// zone and read time `serve` adds. The week is the reader's own — the Monday
+// of whichever week `now` falls in — so the page opens on events rather than
+// on a week that passed when this was written. Stamps are UTC instants; in
+// New York the working ones land between 9am and 5pm.
+export function calendarMonth(month, now = Date.now()) {
+  const today = new Date(now);
+  const monday = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - ((today.getUTCDay() + 6) % 7)));
+  const day = (i) => new Date(monday.getTime() + i * 86400000).toISOString().slice(0, 10);
+  const at = (i, hhmm) => `${day(i)}T${hhmm}:00Z`;
+  const ev = (event_id, title, start_time, end_time, more = {}) => ({
+    event_id, title, start_time, end_time, is_all_day: false, status: 'confirmed',
+    description: null, location: null, attendees: [], organizer: null, html_link: null, ...more,
+  });
+  const allDay = (event_id, title, from, to, more = {}) => ev(event_id, title, day(from), day(to), { is_all_day: true, ...more });
+  const events = {
+    'owner@work.example.edu': [
+      ev('w1', 'Lab meeting', at(0, '15:00'), at(0, '16:00'), { location: 'Room 214', attendees: ['amara.osei@lab.example.edu', 'wen.li@lab.example.edu'], organizer: 'owner@work.example.edu' }),
+      ev('w2', 'Wen: thesis outline', at(1, '14:30'), at(1, '15:15'), { attendees: ['wen.li@lab.example.edu'] }),
+      ev('w3', 'Faculty meeting', at(2, '17:00'), at(2, '18:30'), { location: 'Barnett Hall', organizer: 'hbarnett@fairhaven.example.edu', description: 'Agenda: hiring plan, then the spring teaching schedule.' }),
+      ev('w4', 'Reviewer call', at(2, '18:00'), at(2, '18:45'), { attendees: ['editor@jac.example.org'], organizer: 'editor@jac.example.org' }),
+      ev('w5', 'Writing block', at(3, '14:00'), at(3, '17:00')),
+      ev('w6', 'Seminar: visiting speaker', at(4, '20:00'), at(4, '21:15'), { location: 'Auditorium B' }),
+    ],
+    'lab-shared': [
+      ev('l1', 'Scanner booked', at(1, '18:00'), at(1, '21:00')),
+      ev('l2', 'Scanner booked', at(3, '18:00'), at(3, '20:00')),
+      allDay('l3', 'Amara away', 3, 5),
+    ],
+    holidays: [],
+    'owner@personal.example.org': [
+      ev('p1', 'Dentist', at(1, '13:00'), at(1, '13:45')),
+      ev('p2', 'Dinner', at(4, '23:30'), `${day(5)}T01:30:00Z`, { location: 'The corner place' }),
+    ],
+    family: [allDay('f1', 'School concert', 2, 3), ev('f2', 'Hike', at(5, '15:00'), at(5, '19:00'))],
+  };
+  return {
+    month,
+    zone: 'America/New_York',
+    time_min: `${month}-01T05:00:00Z`,
+    time_max: `${month}-28T05:00:00Z`,
+    read_at: new Date(now - 40000).toISOString(),
+    accounts: mailCalendars.map((a) => ({
+      account: a.account,
+      calendars: a.calendars.map((c) => ({
+        id: c.id,
+        name: c.name,
+        is_primary: c.is_primary,
+        can_edit: c.can_edit ?? ['owner', 'writer'].includes(c.access_role),
+        events: events[c.id] ?? [],
+      })),
+    })),
+  };
+}
+
 export const mailRead = {
   // The demo reply's thread as it is *now*: the two messages the draft was
   // written from, and one that arrived while it waited in the outbox — so

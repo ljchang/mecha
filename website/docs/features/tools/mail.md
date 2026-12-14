@@ -254,6 +254,7 @@ refresh token does not cost you the other mailbox.
 mecha-mail freebusy --days 60 --json     # merged busy intervals across every account
 mecha-mail bookings --dry-run            # what drained bookings would become events
 mecha-mail polls --dry-run               # what meeting polls are owed
+mecha-mail events --from … --to …        # every calendar's events in a window, as JSON
 ```
 
 **`freebusy` deliberately inverts the rule above: it fails when *any* account
@@ -277,6 +278,14 @@ parked loudly for a human rather than double-booked. `--account` names the
 calendar that receives the events, defaulting to the default account; an absent
 request store is "nothing drained yet" rather than an error, because this runs
 on a timer that must not cry wolf.
+
+**`events` is what the web app's calendar reads.** One row per account, one
+entry per calendar, each event with a UTC instant for its start and end (or a
+bare date when it is all-day). Unlike `freebusy`, a partial answer is an
+answer: an account or a calendar that could not be read is in the output with
+its `error`, because a page can show "could not read" where a booking page
+could only publish wrong free time. It fails only when every account does.
+`--from` and `--to` are RFC 3339 instants.
 
 **`polls` does the mail-and-calendar half of a meeting poll**: it mails each
 person their own link, sends the one nudge the sweep queued, and creates the

@@ -252,12 +252,12 @@ pub(super) static TEST_BIN_DIR: std::sync::Mutex<Option<PathBuf>> = std::sync::M
 /// the same rule, because a write killed mid-flight leaves the owner told it
 /// failed while it may have half-happened.
 #[derive(Clone, Copy, PartialEq)]
-enum Child {
+pub(super) enum Child {
     Read,
     Publish,
 }
 
-async fn run(
+pub(super) async fn run(
     name: &str,
     args: &[&std::ffi::OsStr],
     stdin: Option<Vec<u8>>,

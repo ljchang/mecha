@@ -18,9 +18,12 @@
  * chat, review and settings are there whatever is switched on. `factory`
  * rides `frontdoor`: a factory is what the front door is the door of, so one
  * switch hides both and the two cannot disagree about whether one is here.
+ * `calendar` rides `mail` the same way: the calendars are the mail
+ * accounts' (CALENDAR-DESIGN.md §5).
  */
 export const VIEW_FEATURE = {
   mail: 'mail',
+  calendar: 'mail',
   graph: 'graph',
   tasks: 'tasks',
   personas: 'personas',
