@@ -257,8 +257,8 @@ picks.
 **No new state.** `status` is a bare string in an append-only store, so a
 fourth word would be read by code the compiler cannot find. The store
 already has what is needed: a draft that is `rejected` by someone other
-than the owner. Four readers already tell it from the owner's verdict. `drafting_verdict_signs`
-does not count it as the owner's verdict, nothing mines it as the owner's
+than the owner. Four readers already tell it from the owner's verdict.
+`drafting_verdict_signs` does not count it, nothing mines it as the owner's
 words (`OutboxItem::rejection_reason` gives the owner's only), the
 anticipation resolves as `Abandoned`, and `forecast::observe` records
 `Unknown`. So an older version is closed as `rejected`, stamped as the
