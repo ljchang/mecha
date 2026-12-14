@@ -139,7 +139,8 @@ class Audit(unittest.TestCase):
     def test_an_ignored_file_that_is_not_build_output_outranks_a_merged_pull_request(self):
         # Review of #1075: `git status` does not list ignored files, and a
         # local config or a results directory is in no commit either.
-        (self.repo / ".gitignore").write_text("/mecha.toml\ntarget/\n__pycache__/\nresults/\n")
+        (self.repo / ".gitignore").write_text(
+            "/mecha.toml\ntarget/\ntarget-musl/\n.cargo-musl/\n.venv/\n__pycache__/\nresults/\n")
         git(self.repo, "add", ".gitignore")
         git(self.repo, "commit", "-qm", "ignore")
         git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
@@ -148,6 +149,9 @@ class Audit(unittest.TestCase):
         built = self.worktree("built", "built", commit=True)
         (built / "target").mkdir()
         (built / "target" / "big").write_text("rebuilt by cargo\n")
+        for name in ("target-musl", ".cargo-musl", ".venv"):
+            (built / name).mkdir()
+            (built / name / "big").write_text("rebuilt\n")
         (built / "scripts").mkdir()
         (built / "scripts" / "__pycache__").mkdir()
         (built / "scripts" / "__pycache__" / "x.pyc").write_text("x")

@@ -6,7 +6,8 @@
 # finished", from git and GitHub rather than from memory.
 #
 # Usage: scripts/worktree-audit.sh [--base <ref>] [--no-size] [--no-pr] [repo]
-#   --base     the ref "merged" is judged against (default origin/main)
+#   --base     the ref "merged" is judged against (default origin/main;
+#              `git fetch` first, or merged work reads as still ahead)
 #   --no-size  skip `du`, which is the slow part on a full disk
 #   --no-pr    skip the one `gh pr list` call (offline, or no gh login)
 #
@@ -74,7 +75,7 @@ if [ "$pr" = 1 ]; then
 fi
 
 # Ignored paths a build puts back. Anything else ignored is somebody's.
-REBUILT='(^|/)(target|node_modules|__pycache__)/?$|^web/dist(-demo)?/$|^website/(build|\.docusaurus)/$'
+REBUILT='(^|/)(target|target-musl|\.cargo-musl|\.venv|node_modules|__pycache__)/?$|^web/dist(-demo)?/$|^website/(build|\.docusaurus)/$'
 
 now=$(date +%s)
 main_wt=$(git worktree list --porcelain | awk '/^worktree /{print substr($0, 10); exit}')
