@@ -4441,7 +4441,29 @@ never handed over as the month**: a list with pages is whole only when a
 page comes back empty, whatever was found before it, and an invoice
 shown on two pages is one invoice. A total is hundredths or `None`,
 never zero for "not read". No refusal holds a vendor's words.
-**The socket has no request for a fetch yet.**
+
+**A fetch is the one request that waits on a vendor, and it does not
+hold the store** (`Request::Fetch`, `Service::fetched`). Every other
+request goes through `Service::answer`, one at a time under the store's
+lock; a fetch is answered on its own connection, takes the lock only
+while a value is taken out, and is bounded as a whole (`fetch::BUDGET`),
+which the client outwaits. The caller says a vendor and a month and
+nothing else. The files follow the frame as raw bytes, each its stated
+length, as a value follows an add: a file is never inside the JSON, and
+the client bounds what it sets aside (`MAX_INVOICES`, `MAX_FILE`) before
+it reads a byte. Who may ask is the kernel's word on the caller, the
+owner or root, as for a listing: what comes back is the owner's own
+invoice, and what it costs is a use of a token the owner approved for
+exactly these requests. A refusal crosses as a closed word beside words
+for a person (`NoDefinition`, `NotSent`, `Vendor`, `TookTooLong`, or the entry's own),
+with nothing of the vendor's in either but an invoice's id, a plain
+segment checked where it was read: a request that was not sent is said
+in fixed words (`NotFetched::crossing`), because the host of a redirect
+and a transport error's wording are text the vendor chose. `mecha-vault fetch <vendor>
+<YYYY-MM> --out DIR` is the first caller: it writes each file under a
+name made of checked parts, as the owner's alone, and never over a file
+that is there. **Attach itself still has no socket request**: a caller
+cannot name a request, only a vendor and a month.
 
 **Installed by root, run as a user of its own** (`scripts/vault/install.sh`,
 V13). The binary is root's in `/usr/local/bin`, since one the owner's

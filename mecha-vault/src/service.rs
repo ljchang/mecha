@@ -19,7 +19,8 @@
 use crate::attach::{self, Answer, Limits, Net};
 use crate::definition::Definitions;
 use crate::entry::{Digest, Entry, EntryId, Handle, Method, NewEntry};
-use crate::proto::{RefusalKind, Request, Response, MAX_FRAME};
+use crate::fetch::{FetchLimits, NotFetched, BUDGET};
+use crate::proto::{Fetched, RefusalKind, Request, Response, MAX_FRAME};
 use crate::seal::{Secret, MAX_SECRET};
 use crate::store::{Refusal, Store};
 use std::fmt;
@@ -45,6 +46,10 @@ pub struct Service {
     /// Where the vendors' definitions are, and whose the directory and
     /// its files must be. `None` is a vault with no vendors.
     vendors: Option<(PathBuf, u32)>,
+    /// How a vendor is reached: the system's resolver and the list of
+    /// internal addresses, except in a test.
+    net: Net,
+    fetch_limits: FetchLimits,
 }
 
 fn unix_now() -> u64 {
@@ -79,12 +84,23 @@ impl Service {
             now: unix_now,
             idle: IDLE,
             vendors: None,
+            net: Net::system(),
+            fetch_limits: FetchLimits::default(),
         })
     }
 
     #[cfg(test)]
     fn at(mut self, now: fn() -> u64) -> Service {
         self.now = now;
+        self
+    }
+
+    /// A made-up network and small limits, for a test that listens on
+    /// loopback.
+    #[cfg(test)]
+    pub(crate) fn reaching(mut self, net: Net, limits: FetchLimits) -> Service {
+        self.net = net;
+        self.fetch_limits = limits;
         self
     }
 
@@ -131,7 +147,8 @@ impl Service {
             | Request::List
             | Request::Get { .. }
             | Request::Check { .. }
-            | Request::Definitions => peer == 0 || peer == self.owner,
+            | Request::Definitions
+            | Request::Fetch { .. } => peer == 0 || peer == self.owner,
         }
     }
 
@@ -204,6 +221,38 @@ impl Service {
             (Request::Definitions, _) => Response::Definitions {
                 definitions: self.definitions(),
             },
+            // A fetch waits on a vendor, and nothing here waits while it
+            // holds the store. The connection answers it (`fetched`).
+            (Request::Fetch { .. }, _) => Response::refused(
+                RefusalKind::Protocol,
+                "a fetch is answered on its connection",
+            ),
+        }
+    }
+
+    /// Answers a fetch from the user `peer`: the invoices, or why not.
+    /// The whole of it is bounded by [`BUDGET`].
+    pub async fn fetched(
+        &self,
+        peer: u32,
+        vendor: &str,
+        period: crate::fetch::Period,
+    ) -> Result<Vec<crate::fetch::Invoice>, Box<Response>> {
+        let request = Request::Fetch {
+            vendor: vendor.to_string(),
+            period,
+        };
+        if !self.may(peer, &request) {
+            return Err(Box::new(Response::refused(
+                RefusalKind::NotAllowed,
+                "the vault answers its owner, and this is another user",
+            )));
+        }
+        let fetch = self.fetch(&self.net, vendor, period, &self.fetch_limits);
+        match tokio::time::timeout(BUDGET, fetch).await {
+            Ok(Ok(invoices)) => Ok(invoices),
+            Ok(Err(why)) => Err(Box::new(why.into())),
+            Err(_) => Err(Box::new(NotFetched::TookTooLong.into())),
         }
     }
 }
@@ -234,8 +283,10 @@ impl Service {
     /// **The socket has no request for it yet.** The design's forwarding
     /// door (docs/VAULT-DESIGN.md §3, V7) is this function behind a socket
     /// request with a streamed answer, and it is added with the first
-    /// client that needs it, not before: until then nothing outside this
-    /// process can ask for a token to be put on a request.
+    /// client that needs it, not before. What the socket does take is a
+    /// fetch (`Request::Fetch`), which reaches this for the two requests
+    /// a vendor's definition names and no other: a caller says a vendor
+    /// and a month, never a request.
     ///
     /// The store is held only while the value is taken out, never across
     /// the request, so a slow vendor does not stop an add or a listing.
@@ -473,6 +524,30 @@ async fn connection(service: Arc<Service>, mut stream: UnixStream) -> io::Result
             }
             _ => None,
         };
+        if let Request::Fetch { vendor, period } = &request {
+            match service.fetched(peer, vendor, *period).await {
+                Err(refused) => write_frame(&mut stream, &refused).await?,
+                Ok(invoices) => {
+                    let rows = invoices
+                        .iter()
+                        .map(|invoice| Fetched {
+                            id: invoice.id.clone(),
+                            period: invoice.period,
+                            amount_cents: invoice.amount_cents,
+                            len: invoice.file.len(),
+                        })
+                        .collect();
+                    write_frame(&mut stream, &Response::Fetched { invoices: rows }).await?;
+                    // The files follow the frame, as a value follows an
+                    // add: never inside the JSON.
+                    for invoice in &invoices {
+                        stream.write_all(&invoice.file).await?;
+                    }
+                    stream.flush().await?;
+                }
+            }
+            continue;
+        }
         // The store's work is short and on disk; it runs where it will
         // not hold up another connection's reads.
         let answering = service.clone();

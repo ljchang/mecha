@@ -173,6 +173,38 @@ impl fmt::Display for Refused {
 
 impl std::error::Error for Refused {}
 
+impl Refused {
+    /// The same refusal in words that hold nothing a server chose: no
+    /// host, since the host of a redirect is the server's text, no
+    /// target, and none of a transport error's own words. What crosses
+    /// the socket is this, never `Display`.
+    pub fn in_fixed_words(&self) -> String {
+        match self {
+            Refused::NotAttached(_)
+            | Refused::Unsendable
+            | Refused::BadHop
+            | Refused::HopKeepsMethod
+            | Refused::TooManyHops
+            | Refused::TooLarge { .. } => self.to_string(),
+            Refused::NotListed { method, .. } => {
+                format!("the entry does not list a {method} request that was to be made")
+            }
+            Refused::Unresolved { .. } => "a host a request was for did not resolve".into(),
+            Refused::Internal { .. } => {
+                "a host a request was for resolves to an address on this machine or its networks"
+                    .into()
+            }
+            Refused::HopNotListed { .. } => {
+                "the vendor sent the request on to a host the entry does not list".into()
+            }
+            Refused::SecondHop { .. } => {
+                "the host the vendor sent the request on to answered with another redirect".into()
+            }
+            Refused::Transport { .. } => "a request failed before its answer was read".into(),
+        }
+    }
+}
+
 /// One request to one URL, vetted and pinned. `carries` is the header the
 /// token rides in, when this hop has one.
 async fn hop(

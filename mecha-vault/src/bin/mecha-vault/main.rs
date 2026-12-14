@@ -8,7 +8,8 @@ mod tty;
 
 use clap::{Parser, Subcommand};
 use mecha_vault::client::Client;
-use mecha_vault::definition::{Charged, Definition};
+use mecha_vault::definition::{plain_segment, Charged, Definition};
+use mecha_vault::fetch::{Invoice, Period};
 use mecha_vault::proto::RefusalKind;
 use mecha_vault::service::{serve, Service};
 use mecha_vault::{
@@ -102,6 +103,17 @@ enum Command {
     List,
     /// Whether an entry's value opens under this machine's key.
     Check { handle: Handle },
+    /// Fetch a vendor's invoices for one month into a directory, by the
+    /// vendor's definition and its approved token.
+    Fetch {
+        /// The vendor, as its handle names it.
+        vendor: String,
+        /// The month the invoices are for: YYYY-MM.
+        period: Period,
+        /// Where the files go. Nothing there is replaced.
+        #[arg(long)]
+        out: PathBuf,
+    },
     /// The vendors the vault has a definition for, and what each says.
     Vendors {
         /// Read this file instead, and say whether it is a definition the
@@ -202,6 +214,31 @@ fn run(cli: Cli) -> Result<(), String> {
                 .check(&handle)
                 .map_err(|e| e.to_string())?;
             println!("The value of {handle} opens with this machine's key.");
+            Ok(())
+        }
+        Command::Fetch {
+            vendor,
+            period,
+            out,
+        } => {
+            let invoices = connect(&socket)?
+                .fetch(&vendor, period)
+                .map_err(|e| e.to_string())?;
+            if invoices.is_empty() {
+                println!("{vendor} lists no invoice for {period}.");
+            }
+            for invoice in &invoices {
+                let path = save(&out, &vendor, invoice)?;
+                println!(
+                    "saved {} ({}, {})",
+                    path.display(),
+                    match invoice.amount_cents {
+                        Some(cents) => format!("total {}", money(cents)),
+                        None => "total not read".into(),
+                    },
+                    size(invoice.file.len()),
+                );
+            }
             Ok(())
         }
         Command::Vendors { check: Some(file) } => {
@@ -417,6 +454,50 @@ fn describe(listed: &Listed) -> String {
         },
     );
     out
+}
+
+/// Writes one invoice as `<vendor>-<month>-<id>.pdf`, the owner's alone,
+/// and never over a file that is there.
+fn save(dir: &Path, vendor: &str, invoice: &Invoice) -> Result<PathBuf, String> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    // Both name a file here, so both are looked at here, whatever the
+    // service already checked.
+    if !plain_segment(vendor) || !plain_segment(&invoice.id) {
+        return Err("the vendor or the invoice's id is not a name a file can have".into());
+    }
+    let path = dir.join(format!("{vendor}-{}-{}.pdf", invoice.period, invoice.id));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::AlreadyExists => format!(
+                "{} is already there, and it was not replaced",
+                path.display()
+            ),
+            _ => format!("cannot write {}: {e}", path.display()),
+        })?;
+    file.write_all(&invoice.file)
+        .and_then(|()| file.sync_all())
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    Ok(path)
+}
+
+/// Hundredths as `41.07`.
+fn money(cents: i64) -> String {
+    let sign = if cents < 0 { "-" } else { "" };
+    let cents = cents.unsigned_abs();
+    format!("{sign}{}.{:02}", cents / 100, cents % 100)
+}
+
+fn size(bytes: usize) -> String {
+    match bytes {
+        b if b < 1024 => format!("{b} bytes"),
+        b if b < 1 << 20 => format!("{} KB", b.div_ceil(1024)),
+        b => format!("{:.1} MB", b as f64 / f64::from(1 << 20)),
+    }
 }
 
 /// A vendor's definition as the owner reads it: what is fetched, how an
@@ -913,6 +994,34 @@ mod tests {
         // definition's to say, and the vault holds that.
         assert!(Cli::try_parse_from(["mecha-vault", "add", "acme-cloud/api_token"]).is_ok());
         assert!(matches!(
+            Cli::try_parse_from([
+                "mecha-vault",
+                "fetch",
+                "acme-cloud",
+                "2026-11",
+                "--out",
+                "."
+            ])
+            .unwrap()
+            .command,
+            Command::Fetch { .. }
+        ));
+        // A month is YYYY-MM, and where the files go is said.
+        for bad in [
+            vec!["mecha-vault", "fetch", "acme-cloud", "2026-11"],
+            vec![
+                "mecha-vault",
+                "fetch",
+                "acme-cloud",
+                "November",
+                "--out",
+                ".",
+            ],
+            vec!["mecha-vault", "fetch", "acme-cloud", "--out", "."],
+        ] {
+            assert!(Cli::try_parse_from(&bad).is_err(), "{bad:?}");
+        }
+        assert!(matches!(
             Cli::try_parse_from(["mecha-vault", "vendors"])
                 .unwrap()
                 .command,
@@ -1101,5 +1210,50 @@ mod tests {
         definition.name = "Acme\n  standing    approved".into();
         let shown = describe_definition(&definition);
         assert_eq!(shown.lines().count(), 6, "{shown}");
+    }
+
+    /// An invoice is written under a name made of checked parts, as the
+    /// owner's alone, and never over a file that is already there.
+    #[test]
+    fn an_invoice_is_saved_under_a_checked_name_and_replaces_nothing() {
+        use std::os::unix::fs::MetadataExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let invoice = |id: &str| Invoice {
+            id: id.into(),
+            period: "2026-11".parse().unwrap(),
+            amount_cents: Some(4107),
+            file: b"%PDF-1.7 made up".to_vec(),
+        };
+        let path = save(tmp.path(), "acme-cloud", &invoice("inv-11a")).unwrap();
+        assert_eq!(path, tmp.path().join("acme-cloud-2026-11-inv-11a.pdf"));
+        assert_eq!(std::fs::read(&path).unwrap(), b"%PDF-1.7 made up");
+        assert_eq!(std::fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+
+        let again = save(tmp.path(), "acme-cloud", &invoice("inv-11a")).unwrap_err();
+        assert!(again.contains("already there"), "{again}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"%PDF-1.7 made up");
+
+        for (vendor, id) in [
+            ("acme-cloud", "../x"),
+            ("acme-cloud", ".."),
+            ("acme-cloud", "."),
+            ("acme-cloud", "a/b"),
+            ("acme-cloud", ""),
+            ("../acme", "inv-1"),
+            ("acme cloud", "inv-1"),
+        ] {
+            assert!(
+                save(tmp.path(), vendor, &invoice(id)).is_err(),
+                "{vendor:?} {id:?}"
+            );
+        }
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
+
+        assert_eq!(money(4107), "41.07");
+        assert_eq!(money(900), "9.00");
+        assert_eq!(money(5), "0.05");
+        assert_eq!(money(-320), "-3.20");
+        assert_eq!(size(17), "17 bytes");
+        assert_eq!(size(2048), "2 KB");
     }
 }

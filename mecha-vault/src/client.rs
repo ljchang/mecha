@@ -1,8 +1,9 @@
 //! The other end of the socket, for the owner's command and, later, the
 //! relay. It blocks, holds one connection and keeps nothing.
 
-use crate::definition::Definitions;
+use crate::definition::{plain_segment, Definitions};
 use crate::entry::{Digest, Entry, Handle, NewEntry};
+use crate::fetch::{Invoice, Period, BUDGET, MAX_FILE, MAX_INVOICES};
 use crate::proto::{RefusalKind, Request, Response, MAX_ANSWER};
 use crate::seal::Secret;
 use crate::store::{Listed, Listing};
@@ -44,6 +45,9 @@ fn unexpected(response: Response) -> Refused {
     }
 }
 
+/// How long any request but a fetch waits for its answer.
+const WAIT: Duration = Duration::from_secs(30);
+
 pub struct Client {
     stream: UnixStream,
 }
@@ -54,9 +58,8 @@ impl Client {
             kind: RefusalKind::Protocol,
             message: format!("cannot reach the vault at {}: {e}", socket.display()),
         })?;
-        let wait = Some(Duration::from_secs(30));
-        stream.set_read_timeout(wait).map_err(transport)?;
-        stream.set_write_timeout(wait).map_err(transport)?;
+        stream.set_read_timeout(Some(WAIT)).map_err(transport)?;
+        stream.set_write_timeout(Some(WAIT)).map_err(transport)?;
         Ok(Client { stream })
     }
 
@@ -153,6 +156,71 @@ impl Client {
             Response::Opens => Ok(()),
             other => Err(unexpected(other)),
         }
+    }
+
+    /// A vendor's invoices for one month. The service bounds the whole
+    /// fetch, and this waits that long and a little more.
+    pub fn fetch(&mut self, vendor: &str, period: Period) -> Result<Vec<Invoice>, Refused> {
+        self.stream
+            .set_read_timeout(Some(BUDGET + Duration::from_secs(30)))
+            .map_err(transport)?;
+        let fetched = self.fetch_files(vendor, period);
+        // The wait is this request's and no later one's.
+        let restored = self.stream.set_read_timeout(Some(WAIT));
+        if fetched
+            .as_ref()
+            .is_err_and(|refused| refused.kind == RefusalKind::Protocol)
+            || restored.is_err()
+        {
+            // The files follow the frame whether or not this end took
+            // them. A connection left part way through them would read
+            // a file's bytes as the next frame's length, so it is
+            // closed, and a later request on it fails as what it is.
+            let _ = self.stream.shutdown(std::net::Shutdown::Both);
+        }
+        fetched
+    }
+
+    fn fetch_files(&mut self, vendor: &str, period: Period) -> Result<Vec<Invoice>, Refused> {
+        let request = Request::Fetch {
+            vendor: vendor.to_string(),
+            period,
+        };
+        let rows = match self.ask(&request, None)? {
+            Response::Fetched { invoices } => invoices,
+            other => return Err(unexpected(other)),
+        };
+        // What is set aside is bounded before a byte is read.
+        if rows.len() > MAX_INVOICES || rows.iter().any(|row| row.len > MAX_FILE) {
+            return Err(transport(io::Error::other(
+                "the answer names more than a fetch hands over",
+            )));
+        }
+        // An invoice's id is a plain segment wherever one is held, and
+        // the service's word for it is not taken either.
+        if !rows.iter().all(|row| plain_segment(&row.id)) {
+            return Err(transport(io::Error::other(
+                "the answer names an invoice by an id that is not a plain name",
+            )));
+        }
+        let mut invoices = Vec::with_capacity(rows.len());
+        for row in rows {
+            let mut file = vec![0u8; row.len];
+            self.stream.read_exact(&mut file).map_err(transport)?;
+            invoices.push(Invoice {
+                id: row.id,
+                period: row.period,
+                amount_cents: row.amount_cents,
+                file,
+            });
+        }
+        Ok(invoices)
+    }
+
+    /// How long the next request would wait for its answer.
+    #[cfg(test)]
+    pub(crate) fn waits(&self) -> Option<Duration> {
+        self.stream.read_timeout().ok().flatten()
     }
 
     pub fn definitions(&mut self) -> Result<Definitions, Refused> {

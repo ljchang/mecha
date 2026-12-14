@@ -31,6 +31,14 @@ use std::fmt;
 /// lists more is not one this reads right, and the owner is told.
 pub const MAX_INVOICES: usize = 4;
 
+/// The largest invoice file. Under what mecha saves from one tool result
+/// (25 MB), and with [`MAX_INVOICES`] it bounds what one answer carries.
+pub const MAX_FILE: usize = 8 << 20;
+
+/// How long one whole fetch may take, every page and every file. A
+/// caller waits this long and no longer.
+pub const BUDGET: std::time::Duration = std::time::Duration::from_secs(240);
+
 /// A calendar month.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Period {
@@ -137,15 +145,19 @@ impl Default for FetchLimits {
                 hop,
             },
             file: Limits {
-                max_bytes: 8 << 20,
+                max_bytes: MAX_FILE,
                 hop,
             },
         }
     }
 }
 
-/// Why nothing was fetched. No variant holds a value, a server's prose,
-/// or more of an answer than a status and a count.
+/// Why nothing was fetched. No variant holds a value or more of an
+/// answer than a status and a count. One holds text a vendor chose: a
+/// request that was not sent names its host, which for a redirect is
+/// the vendor's. So what crosses the socket is [`NotFetched::crossing`],
+/// which holds nothing of a vendor's but an invoice's id, a plain
+/// segment checked where it was read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotFetched {
     /// The vendor has no definition, so there is nothing to fetch by.
@@ -168,6 +180,8 @@ pub enum NotFetched {
     FileStatus { id: String, status: u16 },
     /// What came back for an invoice is not a PDF.
     NotAPdf { id: String },
+    /// The whole fetch did not finish inside [`BUDGET`].
+    TookTooLong,
 }
 
 impl fmt::Display for NotFetched {
@@ -206,11 +220,28 @@ impl fmt::Display for NotFetched {
             NotFetched::NotAPdf { id } => {
                 write!(f, "what the vendor sent for invoice {id} is not a PDF")
             }
+            NotFetched::TookTooLong => write!(
+                f,
+                "the fetch did not finish in {} seconds and was stopped",
+                BUDGET.as_secs()
+            ),
         }
     }
 }
 
 impl std::error::Error for NotFetched {}
+
+impl NotFetched {
+    /// The words for a person that cross the socket: `Display`, except
+    /// that a request that was not sent is said in fixed words
+    /// ([`crate::attach::Refused::in_fixed_words`]).
+    pub fn crossing(&self) -> String {
+        match self {
+            NotFetched::NotSent(NotSent::Request(refused)) => refused.in_fixed_words(),
+            other => other.to_string(),
+        }
+    }
+}
 
 /// An invoice in the list, before its file is fetched.
 struct Listed {
@@ -305,7 +336,8 @@ impl Service {
     /// lists, is counted as a use, and goes where [`Service::attach`]
     /// would send it.
     ///
-    /// The socket has no request for this yet.
+    /// The socket's `Request::Fetch` is this, behind who may ask and a
+    /// bound on the whole of it ([`Service::fetched`]).
     pub async fn fetch(
         &self,
         net: &Net,
@@ -1030,5 +1062,309 @@ mod tests {
         ] {
             assert_eq!(cents(&unread), None, "{unread}");
         }
+    }
+
+    /// A service answering on a real socket in `tmp`, reaching the
+    /// made-up vendor. Returns the socket and what stops it when dropped.
+    async fn served(s: Service, tmp: &Path) -> (PathBuf, tokio::sync::oneshot::Sender<()>) {
+        let socket = tmp.join("s.sock");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        tokio::spawn(crate::service::serve(listener, Arc::new(s), async {
+            let _ = stopped.await;
+        }));
+        (socket, stop)
+    }
+
+    /// The owner of a service a test's own client can call: this user,
+    /// whom the kernel names as the peer. Root is nobody's owner, and
+    /// is answered anyway.
+    fn mine(tmp: &Path) -> u32 {
+        match std::fs::metadata(tmp).unwrap().uid() {
+            0 => OWNER,
+            me => me,
+        }
+    }
+
+    /// Over the socket the files travel after the frame, never inside
+    /// the JSON, and a refusal is a word the caller can act on beside
+    /// words for a person, with nothing of the vendor's in either.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_socket_hands_over_the_files_or_a_refusal_with_a_word() {
+        let v = vendor(two_in_november).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("vendors");
+        place(&dir, &text(v.port, |_| {}));
+        let me = std::fs::metadata(&dir).unwrap().uid();
+        let store = Store::open(
+            &tmp.path().join("vault"),
+            Key::from_bytes(&[1; 32]).unwrap(),
+        )
+        .unwrap();
+        let s = Service::new(store, mine(tmp.path()))
+            .unwrap()
+            .vendors(dir.clone(), me)
+            .reaching(net(), limits());
+        let definition = Definition::parse(&text(v.port, |_| {})).unwrap();
+        let request = Request::Add {
+            entry: definition.entry(None).unwrap(),
+            secret_len: CANARY.len(),
+        };
+        let secret = Secret::new(CANARY.as_bytes().to_vec()).unwrap();
+        let Response::Added { entry } = s.answer(mine(tmp.path()), request, Some(secret)) else {
+            panic!("not added");
+        };
+        approve(&s, &entry, &definition);
+        let (socket, _stop) = served(s, tmp.path()).await;
+
+        let ask = |vendor: &'static str, month: &'static str| {
+            let socket = socket.clone();
+            tokio::task::spawn_blocking(move || {
+                crate::client::Client::connect(&socket)
+                    .unwrap()
+                    .fetch(vendor, Period::parse(month).unwrap())
+            })
+        };
+        let fetched = ask("acme-cloud", "2026-11").await.unwrap().unwrap();
+        assert_eq!(fetched.len(), 2);
+        assert_eq!(fetched[0].id, "inv-11a");
+        assert_eq!(fetched[0].amount_cents, Some(4107));
+        assert_eq!(fetched[0].file, b"%PDF-1.7 the first");
+        assert_eq!(fetched[1].file, b"%PDF-1.7 the second");
+        assert!(!format!("{fetched:?}").contains(CANARY));
+
+        // A month with none is an answer with none.
+        let none = ask("acme-cloud", "2026-09").await.unwrap();
+        assert_eq!(none, Ok(vec![]));
+
+        // One connection carries a fetch, another fetch and then a
+        // listing. The files follow each frame as raw bytes, so a byte
+        // over or under on either side would make the next frame's
+        // length garbage, and the listing is what would show it.
+        let reused = socket.clone();
+        let (first, second, entries, wait) = tokio::task::spawn_blocking(move || {
+            let mut client = crate::client::Client::connect(&reused).unwrap();
+            let first = client.fetch("acme-cloud", Period::parse("2026-11").unwrap());
+            let second = client.fetch("acme-cloud", Period::parse("2026-11").unwrap());
+            let entries = client.list().map(|listing| listing.entries.len());
+            (first, second, entries, client.waits())
+        })
+        .await
+        .unwrap();
+        assert_eq!(first.unwrap(), fetched);
+        assert_eq!(second.unwrap(), fetched);
+        assert_eq!(entries, Ok(1));
+        // And the long wait was the fetch's alone.
+        assert_eq!(wait, Some(std::time::Duration::from_secs(30)));
+
+        let refused = ask("other-co", "2026-11").await.unwrap().unwrap_err();
+        assert_eq!(refused.kind, crate::proto::RefusalKind::NoDefinition);
+
+        // The definition replaced after the approval: the entry's own
+        // refusal keeps its own word across the socket.
+        place(
+            &dir,
+            &text(v.port, |d| d["list"]["path"] = "/v2/refuses".into()),
+        );
+        let changed = ask("acme-cloud", "2026-11").await.unwrap().unwrap_err();
+        assert_eq!(
+            changed.kind,
+            crate::proto::RefusalKind::ChangedSinceApproval
+        );
+    }
+
+    /// The client sets nothing aside on a service's say-so: an answer
+    /// that names more files than a fetch hands over, or a larger one,
+    /// is refused before a byte of a file is read, and the connection
+    /// it left part way is closed.
+    #[test]
+    fn the_client_bounds_what_a_fetch_may_name_before_it_reads_a_file() {
+        use std::io::{Read, Write};
+        let row = |len: usize| crate::proto::Fetched {
+            id: "inv-1".into(),
+            period: november(),
+            amount_cents: None,
+            len,
+        };
+        let within = vec![row(4); MAX_INVOICES];
+        let too_many = vec![row(4); MAX_INVOICES + 1];
+        let too_large = vec![row(MAX_FILE + 1)];
+        let mut no_name = vec![row(4)];
+        no_name[0].id = "../inv-1".into();
+        for (named, taken) in [
+            (within, true),
+            (too_many, false),
+            (too_large, false),
+            (no_name, false),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let socket = tmp.path().join("s.sock");
+            let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+            let answer = Response::Fetched {
+                invoices: named.clone(),
+            };
+            // A service that says whatever it likes. It sends only the
+            // files an honest answer would carry.
+            let service = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut len = [0u8; 4];
+                stream.read_exact(&mut len).unwrap();
+                let mut request = vec![0u8; u32::from_be_bytes(len) as usize];
+                stream.read_exact(&mut request).unwrap();
+                let text = serde_json::to_vec(&answer).unwrap();
+                stream
+                    .write_all(&(text.len() as u32).to_be_bytes())
+                    .unwrap();
+                stream.write_all(&text).unwrap();
+                if taken {
+                    for file in &named {
+                        stream.write_all(&vec![b'%'; file.len]).unwrap();
+                    }
+                }
+                // Held open until the client is done with it.
+                let _ = stream.read(&mut [0u8; 1]);
+            });
+            let mut client = crate::client::Client::connect(&socket).unwrap();
+            let fetched = client.fetch("acme-cloud", november());
+            if taken {
+                assert_eq!(fetched.unwrap().len(), MAX_INVOICES);
+            } else {
+                let refused = fetched.unwrap_err();
+                assert_eq!(refused.kind, crate::proto::RefusalKind::Protocol);
+                assert!(
+                    refused.message.contains("more than a fetch hands over")
+                        || refused.message.contains("not a plain name"),
+                    "{}",
+                    refused.message
+                );
+                // And nothing more is read from it as a frame.
+                assert!(client.list().is_err());
+            }
+            drop(client);
+            service.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn every_reason_nothing_was_fetched_has_a_word_and_no_words_of_the_vendors() {
+        use crate::attach::Refused;
+        use crate::proto::RefusalKind as K;
+        let id = || "inv-1".to_string();
+        let cases = [
+            (
+                NotFetched::NoDefinition("acme-cloud".into()),
+                K::NoDefinition,
+            ),
+            (
+                NotFetched::NotSent(NotSent::Entry(Refusal::NotApproved(handle()))),
+                K::NotApproved,
+            ),
+            (
+                NotFetched::NotSent(NotSent::Entry(Refusal::ChangedSinceApproval(handle()))),
+                K::ChangedSinceApproval,
+            ),
+            (
+                NotFetched::NotSent(NotSent::Request(Refused::Unresolved {
+                    host: "api.example.com".into(),
+                })),
+                K::NotSent,
+            ),
+            (NotFetched::TookTooLong, K::TookTooLong),
+            (NotFetched::ListStatus(503), K::Vendor),
+            (NotFetched::ListUnreadable("it is not JSON"), K::Vendor),
+            (NotFetched::ListNotReadWhole { pages: 3 }, K::Vendor),
+            (NotFetched::TooMany { found: 5 }, K::Vendor),
+            (
+                NotFetched::FileStatus {
+                    id: id(),
+                    status: 404,
+                },
+                K::Vendor,
+            ),
+            (NotFetched::NotAPdf { id: id() }, K::Vendor),
+        ];
+        for (why, word) in cases {
+            let said = why.to_string();
+            match Response::from(why) {
+                Response::Refused { kind, message } => {
+                    assert_eq!(kind, word, "{said}");
+                    assert!(!message.is_empty());
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+
+        // Every place a refusal can hold text a vendor chose, with a
+        // marked text in it: the host of a redirect, a host under a
+        // listed pattern, a target, a transport error's words. None of
+        // it crosses.
+        let chosen = "vendor-chosen-7c1e.example";
+        let host = || chosen.to_string();
+        let carrying = [
+            Refused::HopNotListed { host: host() },
+            Refused::SecondHop { host: host() },
+            Refused::Unresolved { host: host() },
+            Refused::Internal { host: host() },
+            Refused::Transport {
+                host: host(),
+                why: format!("error sending request: {chosen}"),
+            },
+            Refused::NotListed {
+                method: Method::Get,
+                target: format!("/v2/{chosen}"),
+            },
+        ];
+        for refused in carrying {
+            let why = NotFetched::NotSent(NotSent::Request(refused));
+            assert!(why.to_string().contains(chosen), "the case holds it");
+            let crossed = Response::from(why);
+            let Response::Refused { kind, message } = &crossed else {
+                panic!("{crossed:?}");
+            };
+            assert_eq!(*kind, K::NotSent);
+            assert!(!message.is_empty());
+            assert!(!message.contains(chosen), "{message}");
+            assert!(!format!("{crossed:?}").contains(chosen));
+        }
+    }
+
+    /// Who may ask is the kernel's word on the caller, as for a listing.
+    #[tokio::test]
+    async fn a_fetch_is_for_the_owner_or_root_and_nobody_else() {
+        let v = vendor(two_in_november).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let (s, _, _) = approved(tmp.path(), v.port, |_| {});
+        let s = s.reaching(net(), limits());
+        let stranger = s.fetched(OWNER + 1, "acme-cloud", november()).await;
+        assert!(matches!(
+            stranger.map_err(|r| *r),
+            Err(Response::Refused {
+                kind: crate::proto::RefusalKind::NotAllowed,
+                ..
+            })
+        ));
+        assert!(v.targets().is_empty());
+        for peer in [OWNER, 0] {
+            assert_eq!(
+                s.fetched(peer, "acme-cloud", november())
+                    .await
+                    .unwrap()
+                    .len(),
+                2
+            );
+        }
+        // Not through the one-at-a-time door, which would hold the store
+        // for as long as a vendor took.
+        let request = Request::Fetch {
+            vendor: "acme-cloud".into(),
+            period: november(),
+        };
+        assert!(matches!(
+            s.answer(OWNER, request, None),
+            Response::Refused {
+                kind: crate::proto::RefusalKind::Protocol,
+                ..
+            }
+        ));
     }
 }

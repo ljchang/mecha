@@ -13,8 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Service::fetch`), by the vendor's definition: it lists the vendor's
   invoices with the approved token, takes the ones for that month and
   fetches each one's PDF. A list it cannot read, or cannot read to its
-  end, is a refusal and never "no invoice". Nothing calls it yet outside
-  tests, and the socket has no request for it.
+  end, is a refusal and never "no invoice". `mecha-vault fetch <vendor>
+  <YYYY-MM> --out DIR` asks the service for it and writes each invoice
+  as a new file; it replaces nothing. The assistant has no tool for it
+  yet.
 - **What the vault fetches for a vendor is a file root places**
   (`mecha-vault vendors`). A vendor's definition says its host, the two
   requests that fetch an invoice, where an invoice's id, month and amount
