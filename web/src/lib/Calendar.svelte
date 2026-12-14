@@ -205,7 +205,8 @@
       });
       if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
       const done = await res.json();
-      writeError = done.record_error ? `The change was made, but could not be recorded: ${done.record_error}` : '';
+      // A change that went half way is said first: it is the bigger news.
+      writeError = done.warning ? `${h.label.split('.')[0]}: ${done.warning}.` : done.record_error ? `The change was made, but could not be recorded: ${done.record_error}` : '';
     } catch (e) {
       if (!leaving) writeError = `${h.label.split('.')[0]} did not go through: ${e.message}`;
       return;
@@ -660,7 +661,7 @@
       {#if link(picked)}<a class="dlink" href={link(picked)} target="_blank" rel="noopener noreferrer">Open in {picked.account}'s calendar</a>{/if}
       {#if calendarOf(picked)?.can_edit}
         {#if picked.series_id}
-          <div class="dline muted">This event repeats. A change or a delete asks whether it is for this one or for this and all following.</div>
+          <div class="dline muted">This event repeats. A change or a delete is for this one, or for this and all following.</div>
         {/if}
         {#if !draftOf(picked, zone)}
           <div class="dline muted">Its times could not be read, so it cannot be changed here.</div>

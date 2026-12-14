@@ -600,6 +600,11 @@ fn edit_record(at: DateTime<Utc>, request: &Value, answer: &Value) -> Value {
     if request["scope"] == "following" {
         record["scope"] = json!("following");
     }
+    // The series was ended and the new one was not made
+    // (`mecha_mail::series::half_done`): the one write most worth finding.
+    if answer["warning"].is_string() {
+        record["ended_only"] = json!(true);
+    }
     record
 }
 
@@ -889,6 +894,17 @@ mod tests {
             edit_record(at, &gone, &json!({"op": "delete"}))["event_id"],
             "e9"
         );
+        // How far it reached, and whether a series was ended with nothing
+        // made in its place, are on the line; a one-event edit has neither.
+        assert!(edit_record(at, &gone, &json!({})).get("scope").is_none());
+        let mut onward = gone.clone();
+        onward["scope"] = json!("following");
+        let half = edit_record(at, &onward, &json!({"op": "update", "warning": "gone"}));
+        assert_eq!(half["scope"], "following");
+        assert_eq!(half["ended_only"], true);
+        assert!(edit_record(at, &onward, &json!({}))
+            .get("ended_only")
+            .is_none());
 
         let dir = std::env::temp_dir().join(format!("mecha-cal-edits-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();

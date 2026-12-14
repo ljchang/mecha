@@ -5947,8 +5947,12 @@ and the day, week and month views) are what is built.
   series is cut short before the occurrence and, for a change, a new one
   is made from it on with the master's own fields and guests; if that is
   refused the old rule is put back, and the answer says which happened
-  (`series::half_done`). The first occurrence is the whole series. The
-  record gains `scope` for these.
+  (`series::half_done`): put back is a refusal, and not put back is
+  answered as the change it is, with a `warning`, so it is recorded
+  (`ended_only`) and the page reads again. A Graph series counts its days
+  in its own `recurrenceTimeZone`, so the cut is made on the occurrence's
+  day there (`series::graph_range_day`), not the owner's. The first
+  occurrence is the whole series. The record gains `scope` for these.
 - **The tab rides the `mail` feature** (`VIEW_FEATURE.calendar`), with the
   route under `Owner::Of(Feature::Mail)`.
 

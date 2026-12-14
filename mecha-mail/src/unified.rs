@@ -2567,6 +2567,18 @@ impl MailTools {
                 .map(window_event)
                 .unwrap_or(Value::Null)
         }
+        // The new series was refused after the old one was cut. Put back,
+        // nothing changed and it is a refusal; not put back, the provider
+        // holds a change, and that is answered as one, with a `warning`,
+        // so it is recorded and the page reads the months again.
+        fn half_way(why: &str, put_back: bool) -> Result<Value, String> {
+            let said = series::half_done(why, put_back);
+            if put_back {
+                Err(said)
+            } else {
+                Ok(json!({ "warning": said }))
+            }
+        }
         // The inner error is this code's own refusal, in words; the outer
         // one is the provider's.
         let done: Result<Result<Value, String>, MailError> = with_token(&account.manager, |t| {
@@ -2644,7 +2656,7 @@ impl MailTools {
                                     .patch_raw(cal, &place.master_id, &back, false)
                                     .await
                                     .is_ok();
-                                Ok(Err(series::half_done(&why.to_string(), put_back)))
+                                Ok(half_way(&why.to_string(), put_back))
                             }
                         }
                     }
@@ -2655,7 +2667,8 @@ impl MailTools {
                         let master = p.event_raw(&place.master_id).await?;
                         let on = series::graph_day(&master, &place.original, tz);
                         or_refuse!(series::keeps_day(&changes, on));
-                        let Some(cut) = or_refuse!(series::graph_cut(&master, on)) else {
+                        let cut_on = or_refuse!(series::graph_range_day(&master, &place.original));
+                        let Some(cut) = or_refuse!(series::graph_cut(&master, cut_on)) else {
                             if !update {
                                 p.delete_event(&place.master_id).await?;
                                 return Ok(Ok(Value::Null));
@@ -2693,7 +2706,7 @@ impl MailTools {
                             Err(why) => {
                                 let back = json!({ "recurrence": master["recurrence"] });
                                 let put_back = p.patch_raw(&place.master_id, &back).await.is_ok();
-                                Ok(Err(series::half_done(&why.to_string(), put_back)))
+                                Ok(half_way(&why.to_string(), put_back))
                             }
                         }
                     }
@@ -2708,6 +2721,9 @@ impl MailTools {
         };
         Ok(match done {
             Value::Null => json!({ "op": op, "scope": "following" }),
+            half if half["warning"].is_string() => {
+                json!({ "op": op, "scope": "following", "warning": half["warning"] })
+            }
             event => json!({ "op": op, "scope": "following", "event": event }),
         })
     }
