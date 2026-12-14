@@ -5919,7 +5919,8 @@ and the day, week and month views) are what is built.
   guests (an invitation is an outbox card), and refuses a malformed request
   before a token is spent. `serve` sets the zone from `[agent] timezone`,
   whatever the page sent. The page holds a save or a delete for `HOLD_MS`,
-  where Undo or `z` takes it back; leaving the tab sends it. It sends only
+  where Undo or `z` takes it back; leaving the tab or closing the page
+  sends it. It sends only
   the fields that changed, and never the notes of an event whose calendar
   gives a preview of them (`whole_notes` false: Graph's `description` is
   `bodyPreview`, and a preview sent back, edited or not, would be written

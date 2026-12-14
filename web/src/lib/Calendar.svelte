@@ -204,7 +204,8 @@
     if (answers[m]) await refresh(m);
     else await show(m);
   }
-  // Leaving the tab is not Undo: what was saved is sent.
+  // Leaving is not Undo: what was saved is sent, whether the tab is left
+  // for another or the page is closed or reloaded under it.
   $effect(() => () => untrack(() => send(true)));
   $effect(() => {
     if (form && titleField) untrack(() => titleField.focus());
@@ -382,7 +383,7 @@
   const link = (e) => (typeof e.html_link === 'string' && e.html_link.startsWith('https://') ? e.html_link : null);
 </script>
 
-<svelte:window onkeydown={onkey} />
+<svelte:window onkeydown={onkey} onpagehide={() => send(true)} />
 
 <div class="page">
   <div class="head">
