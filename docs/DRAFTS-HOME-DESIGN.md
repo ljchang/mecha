@@ -62,8 +62,9 @@ what a release will do than the thread itself would.
   A reply staged by a mail rule also pins `expect_from`: the release is
   refused when the message it answers is from anyone else
   (`unified.rs`, `expect_from_refusal`). That pins who is answered, which
-  bounds who receives the reply only when it goes to the sender alone. A
-  reply a model stages pins nothing.
+  bounds who receives the reply only when it goes to the sender alone. The
+  field is on `mail_reply`'s own schema, so a model may set it too; a
+  model's reply pins nothing unless it chooses to.
 
 ## 3. The design
 
@@ -111,9 +112,13 @@ if §5 D4 says so.
 The web review of a reply names its real recipients before the owner
 approves, and a release approved there is held to them.
 
-- **The rule for who a reply reaches is mecha's own.** It answers the
-  sender, or the target's recipients when the target is the owner's own
-  message, keeps everyone on for reply-all, and never addresses the owner.
+- **The rule for who a reply reaches is mecha's own.** Its inputs are the
+  thread, the message answered, `reply_all` and `from_only`, all read from
+  the item's arguments at review and again at release, so the two
+  evaluations can differ only when the thread has. It answers the sender
+  (and with `from_only`, the sender alone), or the target's recipients when
+  the target is the owner's own message, keeps everyone on for reply-all,
+  and never addresses the owner.
   On `main` that rule is inside `unified.rs`, `gmail_reply_fields`; #1057
   names it `reply_recipients` and uses it for Outlook's own-message case.
 - **At review, on the web card:** mecha reads the thread as it is now,
@@ -124,12 +129,12 @@ approves, and a release approved there is held to them.
 - **At release:** mecha applies the same rule again to the thread as it is
   then, and compares the result with the list the card showed (the pin).
   If they differ, nothing is sent and the refusal names both lists. If they
-  agree, the reply goes to exactly that list. No provider refuses a reply
-  by its recipients: Graph's `reply` takes a body and addresses it itself.
-  The mechanism is the draft path (`graph_mail.rs`, `reply_to_only`):
-  create the reply as a draft, set its recipients, read them back, refuse
-  through `recipients_refusal` when they differ, and only then send.
-  Gmail's reply already carries the recipients mecha computed.
+  agree, the reply goes to exactly that list. Graph does not take a list
+  with a reply: its `reply` takes a body and addresses it itself. So on
+  Outlook the check is mecha's, on the draft path (`graph_mail.rs`,
+  `reply_to_only`): create the reply as a draft, set its recipients, read
+  them back, refuse through `recipients_refusal` when they differ, and only
+  then send. Gmail's reply already carries the recipients mecha computed.
 - **The pin never chooses a recipient.** The reply tools have no recipient
   field today, so a model cannot name who a reply reaches, and that stays.
   Recipients always come from mecha's rule over the thread. The pin is only
@@ -144,6 +149,10 @@ approves, and a release approved there is held to them.
 - **Both pins are kept.** `expect_from` pins who the answered message is
   from, and is what stops a reply being redirected to another message. The
   new pin is over who receives it. They are different fields.
+- **The list is shown as addresses, as text.** It comes from a read made
+  now, so the item's taint snapshot does not cover it, and a display name
+  or a lookalike address is text a sender chose. The card shows each
+  address in full, never a display name alone and never as markup.
 - **A read that fails stops the web release.** Offline, an expired token or
   a rate limit: the card says the recipients could not be read, and Send is
   not offered there. A card that showed no recipients and still sent would
@@ -187,7 +196,12 @@ agent loop never waits on a review session (`outbox.rs`), and that stays.
 The match is computed by `mecha outbox approve`, under the store's lock:
 
 - Releasing the **newer** draft closes its older waiting versions in the
-  same write.
+  same write, **when the release is the owner's own act** (`Actor::Owner`).
+  `mecha outbox approve` is also a command a run's shell can reach, where
+  the release is stamped `owner-approved`. A run that staged a second copy
+  and released it would otherwise remove a draft the owner had not seen
+  yet, which is a lane promoting itself. Such a release leaves the older
+  versions waiting.
 - Releasing an **older** version while a newer one waits is refused, with
   the newer one named. The owner can still send the older one by saying so
   explicitly.
@@ -209,9 +223,9 @@ picks.
 fourth word would be read by code the compiler cannot find. The store
 already has what is needed: a draft that is `rejected` by someone other
 than the owner. Every reader handles it today. `drafting_verdict_signs`
-does not count it as the owner's verdict, `OutboxItem::rejection` gives
-`Rejection::NotOwners` so its reason is never mined as the owner's words,
-the anticipation resolves as `Abandoned`, and `forecast::observe` records
+does not count it as the owner's verdict, nothing mines it as the owner's
+words (`OutboxItem::rejection_reason` gives the owner's only), the
+anticipation resolves as `Abandoned`, and `forecast::observe` records
 `Unknown`. So an older version is closed as `rejected`, stamped as the
 harness's act (a new `Actor` word, which an older binary reads as
 `unknown`, and `unknown` already signs nothing).
@@ -220,9 +234,14 @@ harness's act (a new `Actor` word, which an older binary reads as
 rejection that is not the owner's is never shown: `Rejection::word` is
 fixed harness text with no byte of the reason, so a reason string saying
 "replaced" would reach the owner as "not recorded as the owner's own
-words". The item records the id of the draft that replaced it in its own
-field, and `Rejection` gains a case for it whose word is "replaced by a
-newer draft". That is what every surface shows.
+words". And `OutboxItem::rejection` returns nothing at all for an item
+with no reason, before it looks at who closed it. So the item records the
+id of the draft that replaced it in its own field, no reason is written,
+and `rejection` reads that field first: a replaced item yields a new
+`Rejection` case whose word is "replaced by a newer draft". That is what
+every surface shows. The new `Actor` word also has to be placed in
+`Actor::least` (`closure.rs`), which spells out every pair so that a new
+one is a build error and not a silent default.
 
 **What it costs.** Each replaced draft is a forecast point that ends as
 unknown, so the forecast has fewer settled points as replacement becomes
@@ -250,7 +269,7 @@ own count, so a waiting draft is visible from the tab the owner is on.
 |---|---|---|
 | D1 | Do mail drafts appear in the Mail tab as a Drafts list, on their thread, or both? | Both. The thread is where a reply is judged; the list is where a forgotten one is found. |
 | D2 | Does a reply written in the Mail tab still need a second tap to send? | Yes, one tap on the thread. It is still a draft the owner reads once as it will go. |
-| D3 | When the owner sends a revised draft, are its older waiting versions closed, and is sending an older version refused unless asked for by name (§3.6)? | Yes, within one chat and one thread, and never closing one the owner has edited. Across chats, never. |
+| D3 | When the owner sends a revised draft, are its older waiting versions closed, and is sending an older version refused unless asked for by name (§3.6)? | Yes, within one chat and one thread, only on the owner's own release, and never closing one the owner has edited. Across chats, never. |
 | D4 | Does the outbox page stay under Tasks, as ruled on 2026-12-01? | Yes for now. Once mail and calendar drafts have homes, see what is left on it before moving it. |
 | D5 | May the web review card read the thread live from the mail provider to show a reply's real recipients, and not offer Send when that read fails (§3.5)? The terminal, Slack and the call keep releasing as today. | Yes. A review that cannot say who the mail goes to is the gap that sent a reply to the wrong person. |
 | D6 | What happens to the drafts waiting today, some of them weeks old? | The owner clears them once by hand. Nothing expires a draft by age. |
