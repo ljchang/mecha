@@ -25,7 +25,8 @@ schedule that breaks a rule.
 | a finished switch reads "still mine?", then removes | `Drop for Switching` |
 | cancel sees a switch file, then removes it | `Holds::withdraw_switch` (`mecha model cancel-switch`) |
 
-**What is not.** A process that dies (the pid sweep in `live` and `pending`),
+**What is not.** A process that dies (the pid sweep in `live` and `pending`, and
+so a switch file left behind by nobody),
 `--now` and "switch now" (which cut runs off by the owner's ruling, so they
 break the first rule on purpose), unreadable files, and more than one router.
 A pass covers the model at these sizes; it is not a proof about the code.
@@ -185,17 +186,10 @@ def one_switch_at_a_time(s: State) -> Optional[str]:
     return None
 
 
-def no_orphaned_switch(s: State) -> Optional[str]:
-    """A switch file always belongs to a switch still at work, so no run waits for nobody."""
-    if s.switch and s.sw[s.switch - 1] in ("idle", "done"):
-        return f"switch {chr(64 + s.switch)}'s file is left behind with nobody making that switch"
-    return None
+RULES = (one_model_per_run, one_switch_at_a_time)
 
 
-RULES = (one_model_per_run, one_switch_at_a_time, no_orphaned_switch)
-
-
-def check(m: Model):
+def check(m: Model, rules=RULES):
     """Walk every reachable state, shortest schedules first.
 
     Returns `(states seen, None)` when every rule holds everywhere, or
@@ -207,7 +201,7 @@ def check(m: Model):
     queue = deque([first])
     while queue:
         s = queue.popleft()
-        for rule in RULES:
+        for rule in rules:
             broke = rule(s)
             if broke:
                 trace = []
@@ -228,6 +222,7 @@ SCENARIOS = {
     "two-switches": (Model(runs=2, switches=2), True),
     "broken-run": (Model(runs=1, switches=1, run_reads_first=True), False),
     "cancel": (Model(runs=1, switches=1, cancel=True), False),
+    "two-switches-cancel": (Model(runs=1, switches=2, cancel=True), False),
     "cancel-then-switch": (Model(runs=1, switches=2, cancel=True, cancel_honours_past=True), False),
     "both-closed": (Model(runs=2, switches=2, cancel=True, cancel_honours_past=True, drop_is_atomic=True), True),
 }
@@ -239,7 +234,9 @@ class Handshake(unittest.TestCase):
         self.assertIsNone(broke, broke and "\n".join([broke[0], *broke[1]]))
 
     def breaks(self, name, rule, *must_include):
-        _, broke = check(SCENARIOS[name][0])
+        # The named rule alone: with every rule walked, the first to break
+        # ends the walk and a later one is never reached.
+        _, broke = check(SCENARIOS[name][0], (rule,))
         self.assertIsNotNone(broke, f"{name}: every rule held, and one was expected to break")
         what, trace = broke
         self.assertIsNotNone(rule(replay(SCENARIOS[name][0], trace)), what)
@@ -271,6 +268,20 @@ class Handshake(unittest.TestCase):
             next(i for i, t in enumerate(trace) if "last check" in t),
             next(i for i, t in enumerate(trace) if "cancel-switch removes" in t))
 
+    def test_finding_a_cancel_after_the_last_check_lets_a_second_switch_load_beside_it(self):
+        """**A third finding**, from the review of #1077, and the worst.
+
+        With the first switch past its last check and loading,
+        `cancel-switch` removes its file; a second `mecha model use` then
+        links its own, waits on an empty holds directory, and loads beside
+        the first: two loads on one router at once. `Switching`'s doc
+        comment describes this as the failure its identity check ended.
+        """
+        trace = self.breaks("two-switches-cancel", one_switch_at_a_time,
+                            "cancel-switch removes the switch file",
+                            "switch B starts replacing the model")
+        self.assertEqual(len(trace), 12)
+
     def test_finding_a_finished_switch_can_remove_the_next_ones_file(self):
         """**A second finding**, independent of the first.
 
@@ -297,15 +308,25 @@ def main(argv):
             print(f"{name}\t{'expected to hold' if ok else 'expected to break'}\t{m}")
         return 0
     if "--trace" in argv:
-        name = argv[argv.index("--trace") + 1]
-        seen, broke = check(SCENARIOS[name][0])
-        if broke is None:
-            print(f"{name}: every rule holds in all {seen} reachable states")
-            return 0
-        print(f"{name}: {broke[0]} ({seen} states seen)")
-        for n, step in enumerate(broke[1], 1):
-            print(f"{n:3}. {step}")
-        return 1
+        name = argv[argv.index("--trace") + 1:][:1]
+        if not name or name[0] not in SCENARIOS:
+            print(f"no such scenario; one of: {', '.join(SCENARIOS)}", file=sys.stderr)
+            return 2
+        model, expected_to_hold = SCENARIOS[name[0]]
+        # Each rule on its own, so one breaking early does not hide another.
+        held = True
+        for rule in RULES:
+            seen, broke = check(model, (rule,))
+            if broke is None:
+                print(f"{name[0]}: \"{rule.__doc__}\" holds in all {seen} reachable states")
+                continue
+            held = False
+            print(f"{name[0]}: {broke[0]} ({seen} states seen)")
+            for n, step in enumerate(broke[1], 1):
+                print(f"{n:3}. {step}")
+        # Non-zero only for a surprise: a pinned finding printing its
+        # schedule is the answer asked for, not a failure.
+        return 0 if held == expected_to_hold else 1
     unittest.main()
 
 

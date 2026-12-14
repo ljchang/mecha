@@ -296,8 +296,9 @@ The parts that bite hardest:
     `scripts/test_hold_model.py` walks every interleaving of these file
     operations for a few runs and switches; a change to their order in
     `try_hold`, `begin_switch`, `wait_for_runs` or `Drop for Switching`
-    changes the model with it. It pins two schedules, both through
-    `cancel-switch`, in which a run does start while a switch loads.
+    changes the model with it. It pins three schedules, all through
+    `cancel-switch` after a switch's last check: in two a run starts while
+    a switch loads, and in one a second switch loads beside the first.
   - **Where holds are taken:** per turn in `Follower::enter` (serve, voice),
     per turn off the loop in Slack (a turn meeting a switch is *deferred* and
     re-fed through the loop, never waited for on it), per fire in the trigger
