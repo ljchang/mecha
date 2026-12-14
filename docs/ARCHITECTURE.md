@@ -5408,12 +5408,21 @@ follow `calendar_rows`, not `with_notes`.
 
 Two unification wrinkles worth remembering: `mail_reply` takes a
 `thread_id` and replies to the newest message (or `message_id`), which Graph
-does natively but Gmail cannot — `gmail_reply_fields` synthesizes the
+does natively but Gmail cannot — `reply_recipients` synthesizes the
 addressing (answer the sender, or the recipients when replying to your own
 message; keep everyone on reply-all; never the user's own address, known
-from the credential store). And merged calendars sort on the **raw**
-provider stamps before zone rendering, because rendered strings only sort
-within one zone.
+from the credential store). **Graph's reply is not left to address a reply
+to the owner's own message** (`outlook_reply_recipients`): it answers a
+message's sender, so a reply to a thread whose newest message the owner
+wrote went to the owner alone and read as sent (2026-12-13, an approved
+draft). Such a reply is a `createReply` draft given the message's
+recipients by the same rule as Gmail's, read back before it is sent
+(`Exactly`), and its result names who it went to. It is refused when that
+message's recipients did not come back known whole (`recipients_complete`):
+the list decides the send, and the read-back compares with the same list,
+so it could not notice one left off. And merged calendars sort on the
+**raw** provider stamps before zone rendering, because rendered strings
+only sort within one zone.
 
 **Microsoft signs in with device code, not loopback.** It needs no redirect
 URI, so it reuses an org-approved app registration untouched, and no
