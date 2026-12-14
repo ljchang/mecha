@@ -204,7 +204,8 @@ none, without asking the vision model again (`picture_judges::count`).
 On the same 102 pictures, all counted, `people_counted` caught 19 of 21
 `extra_person` pictures and flagged 6 of 68 liked ones and 2 of the 13
 faulted for something else. It is the one judge that clears the proposed
-bar, which is still not ruled, and the table still gates nothing.
+bar, which is still not ruled, and the table still gates nothing. Both
+were deployed 2026-12-14 with main `06e9952c1`.
 
 Traps worth keeping:
 - **A stop rule keyed on one kind of silence misses the other.** The run
