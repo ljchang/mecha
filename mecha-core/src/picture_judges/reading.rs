@@ -57,6 +57,12 @@ pub struct Reading {
     pub asked: Option<u32>,
     /// The faces the detector found; `None` when it could not look.
     pub faces: Option<usize>,
+    /// SAM's count of people ([`super::count`]). `None` is not counted:
+    /// no scene to read it against, a scene whose words name more people
+    /// than its cast, or an image server that could not count. Absent from
+    /// a reading made before the count could be asked of an old picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counted: Option<u32>,
     /// Each library character whose portrait could be compared: the
     /// ArcFace similarity of the face matched to them, `None` when no face
     /// was theirs.
@@ -94,6 +100,7 @@ impl Reading {
             people: j.people_recorded,
             asked: j.people_asked,
             faces: j.faces,
+            counted: None,
             cast: j.identities.iter().map(|i| i.similarity).collect(),
             clauses: j
                 .clauses
@@ -130,6 +137,12 @@ impl Reading {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Judge {
+    /// SAM counts more people than the scene lists: the count a new
+    /// picture is drawn again on (`ARCHITECTURE.md` §Image generation,
+    /// "counted after it is drawn"), asked here of a picture already drawn.
+    /// The table reads a plain over. A draw acts on less: it leaves a first
+    /// count two or more over alone, as a crowd the words did not name.
+    PeopleCounted,
     /// The vision model counts more people than the scene lists.
     PeopleAsked,
     /// The detector finds more faces than the scene lists people.
@@ -146,7 +159,8 @@ pub enum Judge {
 }
 
 impl Judge {
-    pub const ALL: [Judge; 5] = [
+    pub const ALL: [Judge; 6] = [
+        Judge::PeopleCounted,
         Judge::PeopleAsked,
         Judge::Faces,
         Judge::Identity,
@@ -156,6 +170,7 @@ impl Judge {
 
     pub fn id(self) -> &'static str {
         match self {
+            Judge::PeopleCounted => "people_counted",
             Judge::PeopleAsked => "people_asked",
             Judge::Faces => "faces",
             Judge::Identity => "identity",
@@ -189,6 +204,7 @@ impl Judge {
             (!unanswered).then_some(false)
         };
         match self {
+            Judge::PeopleCounted => Some(r.counted? as usize > r.people?),
             Judge::PeopleAsked => Some(r.asked? as usize > r.people?),
             Judge::Faces => Some(r.faces? > r.people?),
             Judge::Identity => {

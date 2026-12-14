@@ -17,6 +17,9 @@
 //!   holds. A picture with no pin is not judged; one with no record is
 //!   judged as far as it can be, and a judge that had nothing to read
 //!   against cannot say.
+//! - **SAM's count is asked too**, of the image server, for every rated
+//!   picture whose reading has none (`picture_judges::count`): a top-up
+//!   that does not ask the vision model again.
 //! - **A model that cannot be reached leaves nothing behind.** A picture
 //!   none of whose questions reached the judge is not kept, and three of
 //!   those in a row stop the run. One the judge answered unreadably, or
@@ -119,6 +122,7 @@ async fn calibrate(
         if !waiting.is_empty() {
             judge(global, &home, &store, &waiting, limit.unwrap_or(usize::MAX)).await?;
         }
+        count(&home, &store, &rated, again, limit.unwrap_or(usize::MAX)).await?;
     }
     let judged = store.judged()?;
     if judged.unreadable > 0 {
@@ -277,6 +281,88 @@ async fn judge(
             j.unanswered
         );
     }
+    Ok(())
+}
+
+/// SAM's count, of every rated picture that has a reading and no count yet
+/// (`picture_judges::count`): the one judge that already gates a new
+/// picture, asked here of pictures already drawn. A reading made before
+/// the count could be asked this way has none, and is topped up here
+/// without asking the vision model again; `again` counts them all afresh.
+///
+/// It is the image server's, and what it cannot do is said and never kept:
+/// a server that cannot count three pictures in a row ends the counting,
+/// and the table is printed from what there is. A picture with nothing to
+/// read a count against is not counted, and the two reasons are tallied.
+async fn count(
+    home: &Path,
+    store: &Store,
+    rated: &[Rated],
+    again: bool,
+    limit: usize,
+) -> Result<()> {
+    use mecha_core::picture_judges::count::{counted, Skipped};
+    let judged = store.judged()?;
+    let waiting: Vec<(&Rated, &Reading)> = rated
+        .iter()
+        .filter_map(|r| Some((r, judged.readings.get(&r.sha)?)))
+        .filter(|(_, reading)| again || reading.counted.is_none())
+        .collect();
+    if waiting.is_empty() {
+        return Ok(());
+    }
+    let cfg = mecha_core::config::Config::load_global()?;
+    let Some(image) = cfg.image.clone() else {
+        eprintln!("note: no [image] server is configured, so SAM's count is not read");
+        return Ok(());
+    };
+    // The records every process that draws shares: which model the server
+    // holds, which is what keeps the next picture's memory ask whole after
+    // a count (`ImageGenerate::count_people`), and what it last said of
+    // segmenting, for `mecha doctor`.
+    let tool = mecha_core::imagegen::ImageGenerate::new(image)?
+        .with_floor(cfg.system.clone())
+        .with_model_record(home.join("image").join("held-model.json"))
+        .with_segment_record(mecha_core::imagegen::segment_record(home));
+    let (mut made, mut no_people, mut crowd, mut failed) = (0usize, 0usize, 0usize, 0usize);
+    for (rated, reading) in waiting {
+        if made >= limit {
+            break;
+        }
+        let Ok(Some(bytes)) = store.pinned_bytes(&rated.sha) else {
+            continue;
+        };
+        // A record that does not read is no scene to count against.
+        let scene = scene_of(home, rated, &bytes).ok().flatten();
+        match counted(&tool, &bytes, scene.as_ref()).await {
+            Ok(Ok(n)) => {
+                failed = 0;
+                let mut reading = reading.clone();
+                reading.counted = Some(n);
+                if store.add_judged(&reading)? {
+                    made += 1;
+                }
+            }
+            Ok(Err(Skipped::NoPeopleOnRecord)) => no_people += 1,
+            Ok(Err(Skipped::MoreThanItsCast)) => crowd += 1,
+            Err(why) => {
+                failed += 1;
+                if failed >= SILENT_IN_A_ROW {
+                    eprintln!(
+                        "note: SAM's count stopped after {SILENT_IN_A_ROW} pictures in a row it \
+                         could not make ({why}); the rest are counted next time"
+                    );
+                    break;
+                }
+                eprintln!("  not counted: {why}");
+            }
+        }
+    }
+    tool.release_segmenter().await;
+    eprintln!(
+        "{made} picture(s) counted by SAM; not counted: {no_people} with no people on record, \
+         {crowd} whose scene names more people than its cast"
+    );
     Ok(())
 }
 

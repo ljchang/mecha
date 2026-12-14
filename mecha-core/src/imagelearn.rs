@@ -1546,6 +1546,7 @@ mod tests {
             people: Some(1),
             asked: Some(1),
             faces: None,
+            counted: None,
             cast: Vec::new(),
             clauses: Vec::new(),
             own: Vec::new(),

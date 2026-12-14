@@ -705,7 +705,11 @@ mecha imagelearn calibrate [--report | --again] [--limit <N>] [--json]
 
 `calibrate` shows each picture you rated to the judges (the loaded vision
 model and the face reader), once, and prints how often each judge agrees
-with you. A picture counts as rated when a thumb stands on it, or when you
+with you. It also has the image server count the people in each one
+(`people_counted`), the same count a new picture gets after it is drawn.
+A picture whose scene has no list of people, or names a crowd, is not
+counted. If the image server is not running or cannot segment, the count
+is skipped with a note and the rest of the table is still printed. A picture counts as rated when a thumb stands on it, or when you
 pressed Redraw on it and did not say "nothing wrong, another". **caught** is
 the share it flagged of the pictures you faulted for the fault it looks for;
 **false alarms** is the share it flagged of the pictures you liked. A judge

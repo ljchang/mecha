@@ -698,11 +698,28 @@ Each step is useful on its own, and each has a gate before the next.
    counts and closed names with none of the scene's words, and goes when
    the picture's pin does. It gates nothing: the table is for IL16.
 
-   **Not in it: the count SAM makes of a new picture.** It runs only inside
-   a picture job that has just drawn, so that SAM never loads without the
-   image model (`SEGMENTATION-DESIGN.md` §3), and a picture drawn before
-   2026-12-12 was never counted. Its figures here are the ones measured by
-   hand that day (step 2 above); in use it is read from the manifests.
+   **The count SAM makes was not in the first read, and is since
+   2026-12-14** (`Judge::PeopleCounted`). It ran only inside a picture job
+   that had just drawn, so that SAM never loads without the image model
+   (`SEGMENTATION-DESIGN.md` §3), and its figures below are the ones
+   measured by hand on 2026-12-12 (step 2 above). `mecha imagelearn
+   calibrate` now counts each rated picture too, with a mark in the
+   held-model record that keeps the next picture's memory ask whole, so
+   the count has its own row. The first read's table predates it.
+
+   **Measured 2026-12-14, by the command, on the same 102 pictures: SAM's
+   count clears the proposed bar, the only judge that does.** All 102 were
+   counted, none left out for its scene. It was over on 19 of the 21
+   marked `extra_person`, on 6 of the 68 liked, and on 2 of the 13 faulted
+   for something else. The 19 of 21 is the figure measured by hand on
+   2026-12-12, and 6 of 68 sits beside that day's 4 of 58. The bar is
+   still proposed and IL16 is still the owner's, so this row changes
+   nothing that gates. The table reads a plain over, where a draw leaves
+   a first count two or more over alone; and a picture drawn since the
+   count began gating had already passed it once, so on those the rates
+   are of what the gate let through. How many of the 102 that is was not
+   measured. Counting them took about six minutes and asked the vision
+   model nothing.
 
    **Measured 2026-12-13, on the first two days' verdicts: no judge in the
    battery clears the proposed bar, and only the people counts are close.**
