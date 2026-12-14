@@ -936,7 +936,6 @@ fn build(
             // wrote — never the conversation's anchor, which does not exist
             // yet and may later name a goal this block was not matched on.
             .toward(opts.goal.clone().map(Into::into));
-            ctx.goal_lessons = mecha_core::learning::goal_lessons(&store, &situation)?;
             if let Ok(dir) = mecha_core::session::Session::default_dir() {
                 ctx.goal_examples =
                     mecha_core::planning::examples(&dir, &situation).unwrap_or_default();
@@ -966,59 +965,6 @@ fn build(
             }
         }
     }
-    // Past clean appraisals for `goal_context` to serve on demand (I2,
-    // 2c-2), behind `Lever::PastAppraisals` — never the prefix. Keyed as the
-    // run record will key this run (`RunConfig::of` reads the same
-    // `RulesCarried`): with the learned-rules lever off nothing was matched,
-    // so the key names the tools alone, as the record will. The loop
-    // re-selects against the registry the run starts with, since a
-    // front-end may withhold a tool after this point.
-    if agent_cfg.past_appraisals {
-        use mecha_core::appraisal_store::{AppraisalStore, CleanRead, PastAppraisals};
-        let run = mecha_core::situation::Situation::of_run(
-            &registry
-                .iter()
-                .map(|t| t.name().to_string())
-                .collect::<Vec<_>>(),
-            rules.workspace.as_deref(),
-        )
-        .on(rules.surface)
-        .toward(rules.goal.clone());
-        ctx.goal_appraisals = Some(match AppraisalStore::open_existing_default() {
-            None => PastAppraisals::select(CleanRead::default(), &run),
-            Some(store) => match store.clean() {
-                Ok(read) => PastAppraisals::select(read, &run),
-                Err(e) => PastAppraisals::unread(format!("{e:#}"), &run),
-            },
-        });
-    }
-    // Planning success examples for `goal_context` to serve on demand
-    // (L2, 2e-4b-1, R40), behind `Lever::SuccessExamples` — never the
-    // prefix. Keyed as past appraisals are, on what the run record will
-    // keep: the whole pool rides, and the loop re-keys it on the registry
-    // the run starts with (`ServedSuccesses::for_registry`), since a
-    // front-end may withhold or insert a tool after this point (found on
-    // review of #342). Served ahead of the declared-check examples: an
-    // owner's act is the stronger evidence. Private by the tool that serves
-    // them (`goal_context` is `private`), which is R35's arming.
-    if agent_cfg.success_examples {
-        let run = mecha_core::situation::Situation::of_run(
-            &registry
-                .iter()
-                .map(|t| t.name().to_string())
-                .collect::<Vec<_>>(),
-            rules.workspace.as_deref(),
-        )
-        .on(rules.surface)
-        .toward(rules.goal.clone());
-        if let Ok(dir) = mecha_core::session::Session::default_dir() {
-            ctx.success_examples = Some(mecha_core::planning::ServedSuccesses::select(
-                mecha_core::planning::success_examples_at(&dir),
-                &run,
-            ));
-        }
-    }
-
     let mut agent = Agent::new(
         provider,
         registry,
@@ -1296,8 +1242,9 @@ pub fn levers_off(opts: &GlobalOpts, cfg: &Config) -> Vec<Lever> {
             Lever::PredictiveCompaction => !agent.predictive_compaction,
             Lever::CarriedState => !agent.carried_state,
             Lever::SituationBrief => !agent.situation_brief,
-            Lever::PastAppraisals => !agent.past_appraisals,
-            Lever::SuccessExamples => !agent.success_examples,
+            // Removed levers: off in every record, as a default run
+            // always recorded them, so old and new rows compare.
+            Lever::PastAppraisals | Lever::SuccessExamples => true,
             // The appraiser lives in the memory build; a record must not
             // say it was on in a build that cannot make one.
             Lever::InRunAppraisal => !agent.in_run_appraisal || !cfg!(feature = "memory-prototype"),
@@ -1357,8 +1304,8 @@ pub fn switch_off(opts: &mut GlobalOpts, lever: Lever) {
         Lever::PredictiveCompaction => opts.no_predictive_compaction = true,
         Lever::CarriedState => opts.no_carried_state = true,
         Lever::SituationBrief => opts.no_situation_brief = true,
-        Lever::PastAppraisals => opts.no_past_appraisals = true,
-        Lever::SuccessExamples => opts.no_success_examples = true,
+        // Removed levers have no switch left to throw: always off.
+        Lever::PastAppraisals | Lever::SuccessExamples => {}
         Lever::InRunAppraisal => opts.no_in_run_appraisal = true,
     }
 }
@@ -1546,8 +1493,6 @@ pub(crate) fn fold_agent_switches(agent: &mut mecha_core::config::AgentConfig, o
     agent.predictive_compaction = agent.predictive_compaction && !opts.no_predictive_compaction;
     agent.carried_state = agent.carried_state && !opts.no_carried_state;
     agent.situation_brief = agent.situation_brief && !opts.no_situation_brief;
-    agent.past_appraisals = agent.past_appraisals && !opts.no_past_appraisals;
-    agent.success_examples = agent.success_examples && !opts.no_success_examples;
     agent.in_run_appraisal = agent.in_run_appraisal && !opts.no_in_run_appraisal;
 }
 

@@ -6,9 +6,9 @@
 //! question stores and the session headers, derives the set
 //! (`mecha_core::success::derive`), and writes nothing. It is the only
 //! reader exemplars have — nothing serves one to a run. With `--examples`
-//! it also lists the planning success examples the set lends (row 2e-4b-1),
-//! which `goal_context` serves only with `[agent] success_examples` on: the
-//! shadow half of that lever, readable before it is measured.
+//! it also lists the planning success examples the set lends (row 2e-4b-1):
+//! a readout only, since the lever that served them through `goal_context`
+//! was removed on 2026-12-14.
 
 use crate::logs::strip_ansi_and_controls as clean;
 use anyhow::Result;
@@ -183,8 +183,8 @@ pub struct Show {
 
 /// The planning examples a set lends, as JSON: each one's goal, session,
 /// tool sequence, owner's act and the region keys of the runs it is served
-/// in, then what lent nothing and why. `served` says the lever's default:
-/// nothing here reaches a run unless `[agent] success_examples` is on.
+/// in, then what lent nothing and why. `served_by_default` is kept for a
+/// script that reads it, and is always `false`: nothing here reaches a run.
 pub fn examples_json(lent: &SuccessExamples) -> serde_json::Value {
     serde_json::json!({
         "served_by_default": false,
@@ -208,8 +208,8 @@ pub fn examples_json(lent: &SuccessExamples) -> serde_json::Value {
 
 fn print_examples(lent: &SuccessExamples) {
     println!(
-        "\nplanning success examples — what `goal_context` would serve toward each goal, \
-         only with [agent] success_examples on and only to a run in the session's situation:"
+        "\nplanning success examples — the tool sequence of each clean session the owner \
+         verified, toward its goal; shown here only, served to no run:"
     );
     if lent.examples.is_empty() {
         println!("  (none)");
@@ -399,8 +399,8 @@ mod tests {
         assert_eq!(summary_json(&set)["partial"], true);
     }
 
-    /// The examples readout says what the lever's default serves (nothing)
-    /// and why a success lends none, by name.
+    /// The examples readout says they are served to no run, and why a
+    /// success lends none, by name.
     #[test]
     fn the_examples_readout_says_they_are_not_served_by_default_and_why_none() {
         let lent = SuccessExamples {
