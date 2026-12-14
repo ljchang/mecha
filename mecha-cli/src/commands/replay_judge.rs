@@ -498,9 +498,11 @@ pub(super) async fn battery(
     // The detector and the picture's rendering for the model are CPU work:
     // off the runtime, as `imagegen` keeps the detector, and each picture
     // rendered once for all its questions.
+    // On a copy, put back when the work is done: a task that fails leaves
+    // the caller's judgement as it was.
     let (prepared, judged) = {
         let faces = faces.cloned();
-        let mut judged = std::mem::take(j);
+        let mut judged = j.clone();
         tokio::task::spawn_blocking(move || {
             let prepared = ask::prepare(
                 faces.as_deref(),

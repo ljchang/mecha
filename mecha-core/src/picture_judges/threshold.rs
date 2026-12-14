@@ -1,12 +1,13 @@
-//! Where a similarity becomes a verdict: every threshold a picture judge
-//! holds, each named for the question it answers.
+//! Where a face's similarity becomes a verdict: every face-match
+//! threshold, each named for the question it answers.
 //!
 //! All three are ArcFace cosine similarities (`face_id::similarity`), and
 //! they differ because the questions do. The same face scores lower the
 //! more the two pictures differ, so "is this the same person" has one
 //! answer across two pictures of a scene and another across two passes of
-//! one frame. A new threshold goes here with what it was measured on, and
-//! never beside the code that reads it.
+//! one frame. A new face-match threshold goes here with what it was
+//! measured on, and never beside the code that reads it. The layout lines
+//! a draw reads are not faces' and stay in `imagegen`.
 
 /// **The same person as a library portrait, in a different picture.** The
 /// similarity at which a face in a drawn picture is taken for a library

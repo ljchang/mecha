@@ -5,10 +5,10 @@
 //!   text, no character's name, no error's sentence. A clause is its field
 //!   and its answer. It is what is kept of a [`Judgement`] once the
 //!   picture's own words are left behind.
-//! - **The list is closed** ([`Judge::ALL`]). A judge is a variant here or
-//!   it is not a judge: the calibration table walks the list
+//! - **The list is closed** ([`Judge::ALL`]). A judge of a finished
+//!   picture is a variant here: the calibration table walks the list
 //!   (`imagelearn::calibrate`), so one written somewhere else has no row,
-//!   and a judge with no row gates nothing.
+//!   and a judge with no row is to gate nothing.
 //! - **A judge that could not say is not a pass** ([`Judge::flags`] is
 //!   `None`): nothing to read against, a face the detector did not find, a
 //!   question nobody answered.

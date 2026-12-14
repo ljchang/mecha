@@ -22,7 +22,8 @@
 //!   The caller brings the provider, and with it the hold on the model.
 //! - [`reading`]: a judgement kept as counts and closed names, and the
 //!   closed list of judges read off it ([`Judge`]).
-//! - [`threshold`]: every line that turns a similarity into a verdict.
+//! - [`threshold`]: every line that turns a face's similarity into a
+//!   verdict.
 //!
 //! The rules a judge keeps:
 //!
@@ -39,11 +40,13 @@
 //!   picture on a judge the calibration table has not measured
 //!   (`docs/IMAGE-LEARNING-DESIGN.md` IL16).
 //!
-//! Two judges run inside a draw and are implemented in `imagegen`, since
-//! each decides what the job draws next: the count of people after a
-//! render (`ARCHITECTURE.md` §Image generation, "counted after it is
-//! drawn") and a re-shoot's second pass kept or not. Their thresholds are
-//! here all the same.
+//! Not here: two checks that run inside a draw and decide what the job
+//! draws next, and so are `imagegen`'s. The count of people after a render
+//! (`ARCHITECTURE.md` §Image generation, "counted after it is drawn") is
+//! not on the list, and calibration cannot run it. A re-shoot's second
+//! pass is kept or not by its face, and that threshold is here with the
+//! others; the layout lines a draw reads (`imagegen::NEAR_COPY_LAYOUT`,
+//! `PAINT_UNCHANGED`, `PAINT_BARELY`) stay beside the draw they steer.
 
 pub mod ask;
 pub mod battery;
