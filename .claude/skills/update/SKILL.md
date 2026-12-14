@@ -777,6 +777,26 @@ docker run --rm mecha-sandbox bash -lc 'cargo --version'   # compare to host
 `kernel.apparmor_restrict_unprivileged_userns=1`. The config comment above
 `[sandbox]` records the targeted fix if that's ever wanted.)
 
+### 8. The vault's binary (only where it is installed)
+
+`/usr/local/bin/mecha-vault` is root's on purpose: a binary the owner's
+processes could replace is how one of them would read every secret
+(`docs/VAULT-DESIGN.md` §3). So `cargo install` does not touch it, **and
+a session cannot update it**: it takes the owner's password, at the
+owner's terminal. Where the file exists and `mecha-vault/` changed in
+the range being deployed, build it and hand the owner the command:
+
+```bash
+cargo build --release -p mecha-vault
+# for the owner to run:
+sudo scripts/vault/install.sh --binary target/release/mecha-vault
+```
+
+The script keeps the vault's key, replaces the binary, restarts the
+service and says whether it answers. Say plainly in the summary that the
+vault is still the old build until the owner has run it. Where the file
+does not exist there is no vault here and nothing to do.
+
 ## What no amount of this reaches
 
 `~/.mecha/` **is not a git repository.** `config.toml` and `triggers/*.toml`

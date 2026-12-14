@@ -11,6 +11,7 @@
   import { replyContext } from './speech.js';
   import EditModal from './EditModal.svelte';
   import PictureVerdict from './PictureVerdict.svelte';
+  import PictureRedraw from './PictureRedraw.svelte';
   import { PictureVerdicts } from './verdicts.svelte.js';
   import { verdictUrl } from './verdict.js';
   import {
@@ -22,6 +23,8 @@
     uploadRegionReferences,
   } from './image-edit.js';
   import { attachmentOf, attachmentName } from './attachment.js';
+  import FileViewer from './FileViewer.svelte';
+  import { viewKind } from './file-view.js';
   import { pictureOf, redrawable, clipOf, stillOut, waitingPictures, repeatedPictures, downloadPicture, pictureVersions, shownVersion, makingText, repeatedClips, jobStarts } from './picture.js';
   import { clockOf } from './persona.js';
   import ClipPlayer from './ClipPlayer.svelte';
@@ -1713,11 +1716,16 @@
   // model replies. Not while a reply runs: a message into a running turn
   // steers it as text alone, so the server refuses it. The card goes back to
   // the newest once the turn has started, so the new version is what lands.
-  async function regenerate(root, picture) {
+  // `redraw` is set when the press was a Redraw (image learning on): its
+  // reason, or null for none. Reported once the server took the turn, and
+  // to the chat it was pressed in, as a save is.
+  async function regenerate(root, picture, redraw = undefined) {
     if (!key || running) return;
+    const k = key;
     if (await send({ text: composeRegenerateMessage(picture), regenerate: picture })) {
       chosenVersion.delete(root);
       chosenVersion = new Map(chosenVersion);
+      if (redraw !== undefined && k === key) verdicts.redrew(picture, redraw);
     }
   }
   // Phase 4's upload half: the file lands in the session jail's inbox/, its
@@ -1795,6 +1803,8 @@
   };
 
   const workspaceFile = (path) => `/api/chat/${key}/file?path=${encodeURIComponent(path)}`;
+  // The saved file open in the page's viewer, `{url, name}`.
+  let viewing = $state(null);
 
   // Download a generated picture: read and saved from a blob, so even an
   // incognito chat's picture leaves no address in the browser's history
@@ -2657,7 +2667,12 @@
         {#if clip && !clipRepeats.has(i)}<ClipPlayer src={workspaceFile(clip)} />{:else if clip}<span class="tool-state">the same clip as above</span>{/if}
         <!-- A file a mail tool saved into this chat's folder, offered where
              its call is (attachment.js). -->
-        {#if saved}<a class="savedfile" href={workspaceFile(saved)} download={attachmentName(saved)}>Download {attachmentName(saved)}</a>{/if}
+        {#if saved}
+          <span class="savedrow">
+            {#if viewKind(saved)}<button class="savedfile" type="button" onclick={() => (viewing = { url: workspaceFile(saved), name: attachmentName(saved) })}>View {attachmentName(saved)}</button>{/if}
+            <a class="savedfile" href={workspaceFile(saved)} download={attachmentName(saved)}>{viewKind(saved) ? 'Download' : `Download ${attachmentName(saved)}`}</a>
+          </span>
+        {/if}
         {#if entry.open}
           <div class="toolpanel">
             {#if entry.draft}
@@ -2746,7 +2761,10 @@
           {/if}
           <button class="genedit" onclick={() => editImage(shown)}>Edit</button>
           {#if !memoryIntent}<button class="genedit" class:on={continuingHere === shown} disabled={running} title={running ? 'A reply is running' : 'Build the next picture on this one'} onclick={() => (continuing = { key, path: shown })}>Continue</button>{/if}
-          {#if redrawable(entry)}<button class="genedit" disabled={running} title={running ? 'A reply is running' : 'Draw this picture again at a new seed'} onclick={() => regenerate(picture, shown)}>Regenerate</button>{/if}
+          <!-- Redraw is Regenerate with its reason asked (IL10), while image
+               learning is on; off, Regenerate is as it was. -->
+          {#if redrawable(entry) && learning}<PictureRedraw of={shown} disabled={running} title={running ? 'A reply is running' : 'Draw this picture again, and say why if you like'} onredraw={(reason) => regenerate(picture, shown, reason)} />
+          {:else if redrawable(entry)}<button class="genedit" disabled={running} title={running ? 'A reply is running' : 'Draw this picture again at a new seed'} onclick={() => regenerate(picture, shown)}>Regenerate</button>{/if}
           <button class="genedit" onclick={() => savePicture(shown)}>Download</button>
           {#if pictureNote?.path === shown}<span class="genfail">not downloaded: {pictureNote.why}</span>{/if}
           <!-- In an incognito chat too, where the save is always locked
@@ -3169,6 +3187,13 @@
     </div>
   {/if}
 </div>
+
+{#if viewing}
+  <!-- Keyed: another file is another viewer, never this one re-labelled. -->
+  {#key viewing.url}
+    <FileViewer url={viewing.url} name={viewing.name} onclose={() => (viewing = null)} />
+  {/key}
+{/if}
 
 {#if editing}
   <EditModal
@@ -4117,6 +4142,16 @@
     line-height: 1.5;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+  .savedrow {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-self: flex-start;
+  }
+  button.savedfile {
+    background: none;
+    cursor: pointer;
   }
   .savedfile {
     align-self: flex-start;

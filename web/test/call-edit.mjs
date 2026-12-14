@@ -222,7 +222,7 @@ function rig({ live = true, refuse = null } = {}) {
 // while a run is live, where a message would steer it as bare text.
 {
   const sendSrc = readOut('  async function send({ edit = null, text: fixed = null } = {}) {');
-  const regenSrc = readOut('  async function regenerate(root, picture) {');
+  const regenSrc = readOut('  async function regenerate(root, picture, redraw = undefined) {');
   const make = (running) =>
     new Function(
       'running',
@@ -273,13 +273,17 @@ function rig({ live = true, refuse = null } = {}) {
 // into the call, never the chat's send; a call with no live line says so.
 {
   const src2 = readOut('  async function regenerateInCall(path) {');
-  const make = (live, switchTo = null) =>
+  const make = (live, switchTo = null, learning = false) =>
     new Function(
       'live',
       'switchTo',
+      'learning',
       `'use strict';
        const log = [];
        let key = 'k1', token = null;
+       // The call's redraw is a verdict while image learning is on
+       // (IMAGE-LEARNING-DESIGN.md IL10), with no reason to ask.
+       const verdicts = { redrew: (path, reason) => log.push('redrew:' + path + ' ' + reason) };
        const caller = { say: (text) => (log.push('say:' + text), live) };
        const chatUrl = (k, p) => '/api/persona-chat/' + k + p;
        const notice = (text) => log.push('notice:' + text);
@@ -291,7 +295,7 @@ function rig({ live = true, refuse = null } = {}) {
        };
        ${src2}
        return async () => { await regenerateInCall('images/b.png'); await null; return { log }; };`,
-    )(live, switchTo);
+    )(live, switchTo, learning);
   const out = await make(true)();
   is(
     out.log,
@@ -308,6 +312,10 @@ function rig({ live = true, refuse = null } = {}) {
     ],
     'a call with no live line takes the registration back and says so (review of #634)',
   );
+  const learnt = await make(true, null, true)();
+  is(learnt.log.slice(1), ['say:Regenerate images/b.png', 'redrew:images/b.png null'], 'with image learning on, the redraw said into the call is reported, with no reason');
+  is((await make(false, null, true)()).log.some((l) => l.startsWith('redrew:')), false, 'a redraw never said is no verdict');
+  is((await make(true, 'k2', true)()).log.some((l) => l.startsWith('redrew:')), false, 'nor one whose chat was left');
   const moved = await make(true, 'k2')();
   is(
     moved.log.slice(1),

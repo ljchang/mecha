@@ -10,7 +10,7 @@ decision here is downstream of that last clause — a personal assistant has
 private data, third-party content and a way to send *by definition*, so the
 lethal trifecta is the permanent condition rather than an edge case.
 
-Four crates:
+Six crates:
 
 - `mecha-core/` — the library. Knows nothing about any CLI or application.
 - `mecha-cli/` — the `mecha` binary. Thin; all logic belongs in core.
@@ -19,6 +19,14 @@ Four crates:
   on the same library, sharing its OAuth and token lifecycle.
 - `mecha-slack/` — the Slack transport. No `mecha-core` dependency, ever;
   that is the whole reason it is a crate, and it is checkable in `Cargo.toml`.
+- `mecha-netguard/` — the one list of addresses a fetch must not reach.
+  No dependency at all, so `http_fetch`, the mail renderer and the vault
+  take the same list (`docs/VAULT-DESIGN.md` §3).
+- `mecha-vault/` — secrets written once and never read back: the store,
+  its service, the owner's command, a month's invoices fetched by a
+  definition root places, and `mecha-vault-relay`, the one program mecha
+  starts to reach it. No edge to `mecha-core` or `mecha-cli` in either
+  direction, checked by its `tests/no_edge.rs`.
 
 Interfaces: `mecha run` (one-shot), `mecha chat` (readline REPL), `mecha tui`
 (full-screen; the input line stays live so you can steer a run in flight), and
@@ -195,6 +203,8 @@ grant.rs     the jail's owner-made exceptions: config, /grant, or a request_acce
              person answered through escalate — never the mecha home, never a key dir
 compact.rs   the cut, the rebuild, and the state carried across one
 pressure.rs  how big the *next* request will be, from what the last one cost
+statement.rs a card statement's rows against the vendors the owner approved: the
+             month's need list, counts kept and never a row, no model; the owner's marks
 step.rs      what a finished plan step actually did, from the run's own trace
 planning.rs  verified step feedback, bounded advice, and goal-specific context
 mismatch.rs  isolated artifact-task grading and owner-bound criterion evidence
@@ -210,6 +220,8 @@ appraisal_run.rs the appraiser a run's starter may give it: told each decision
              point, never waited on; a quarantined pass, the live taint, its own ledger
 expectation.rs an in-run appraisal's expectation against what the run received
              next: the harness finds the evidence, a verdict is closed words and a pointer
+reappraisal.rs a kept appraisal read again under a charter line the owner added or
+             reworded: changed lines only, closed words back, the expectation left alone
 clock.rs     what time it is, asked per turn: a trait object, so nothing can
              freeze a reading into a process that outlives the day
 cron.rs      five-field cron, resolved in an IANA zone (both DST directions)
@@ -549,7 +561,7 @@ it has one — and where a section above condensed something (provider notes,
 the model server, the security model), the full text with its measurements is
 there: interruption and steering · provider notes · the local model server ·
 the chat model catalog · images ·
-the security model in full · code mode's interpreter · the front door ·
+the security model in full · the vault · code mode's interpreter · the front door ·
 web search · mecha-mail ·
 documents · the task board · the unified queue (`/queues`) · skills ·
 mecha-slack · the remote control · hooks · the outbox · the work directory ·

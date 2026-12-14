@@ -535,8 +535,17 @@ impl OutboxItem {
     ///   ruling D3 carried to edits). A diff a run's `shell` wrote, or one
     ///   the owner's release carried from a model's edit, is not the
     ///   owner's correction however it reads.
+    ///
+    /// - **Reworded.** Files the owner added or took off are an edit — the
+    ///   draft was not sent as written, and every reader of the outcome
+    ///   still says so — but a diff of pins is bookkeeping, and holds the
+    ///   owner's local paths. Only a change to the words is mined (review
+    ///   of #1000).
     pub fn mineable_as_writing(&self) -> bool {
-        self.writing_outcome() == Some(WritingOutcome::SentEdited) && self.owners_edit()
+        self.writing_outcome() == Some(WritingOutcome::SentEdited)
+            && self.owners_edit()
+            && crate::carried::without_files(&self.args)
+                != crate::carried::without_files(&self.args_before)
     }
 
     /// Who edited this item — `None` when nobody did (no edit was recorded
@@ -1392,7 +1401,10 @@ impl OutboxStore {
         // A settled draft needs its kept files no longer: sent, they left;
         // rejected, they never will. Best effort, after the record is
         // written: a copy left behind is clutter, never a wrong record.
-        let _ = crate::carried::settled(self.root(), &crate::carried::pins_of(&item.args));
+        let _ = crate::carried::settled(
+            self.root(),
+            &crate::carried::pins_of_item(&serde_json::to_value(&item).unwrap_or_default()),
+        );
         Ok(item)
     }
 
@@ -1512,7 +1524,10 @@ impl OutboxStore {
         // sent draft's do (review of #993; this resolve does not pass
         // through `resolve_with_output`).
         if outcome == DeliveryOutcome::Delivered {
-            let _ = crate::carried::settled(self.root(), &crate::carried::pins_of(&item.args));
+            let _ = crate::carried::settled(
+                self.root(),
+                &crate::carried::pins_of_item(&serde_json::to_value(&item).unwrap_or_default()),
+            );
         }
         Ok(item)
     }
@@ -2742,6 +2757,31 @@ mod tests {
         edited.resolved_by = Some(Actor::Owner);
         assert_eq!(edited.writing_outcome(), Some(WritingOutcome::SentEdited));
         assert!(edited.mineable_as_writing());
+
+        // A file the owner attached is an edit, and not a rewording: the
+        // send still counts as edited (the draft went out fixed, which is
+        // not the model drafting well) and is never mined.
+        let mut carried = stage(OutboxKind::Message);
+        carried.status = "sent".into();
+        carried.args["attachments"] = json!([{"name": "receipt.pdf", "path": "/home/ines/receipt.pdf", "size": 4, "sha256": "ab".repeat(32)}]);
+        carried.edited_by = Some(Actor::Owner);
+        carried.resolved_by = Some(Actor::Owner);
+        assert!(carried.edited());
+        assert_eq!(carried.writing_outcome(), Some(WritingOutcome::SentEdited));
+        assert!(!carried.owners_unchanged_release());
+        assert!(!carried.mineable_as_writing());
+
+        // A forward's `attachments` names which of the message's files
+        // go: no pins, and the owner cutting that set is mined as before.
+        let mut forward = stage(OutboxKind::Message);
+        forward.status = "sent".into();
+        forward.args_before["attachments"] =
+            json!([{"number": 1, "name": "a.pdf"}, {"number": 2, "name": "b.pdf"}]);
+        forward.args = forward.args_before.clone();
+        forward.args["attachments"] = json!([{"number": 1, "name": "a.pdf"}]);
+        forward.edited_by = Some(Actor::Owner);
+        forward.resolved_by = Some(Actor::Owner);
+        assert!(forward.mineable_as_writing());
 
         // Says nothing about drafting: undecided, never went out, or not prose.
         let pending = stage(OutboxKind::Message);

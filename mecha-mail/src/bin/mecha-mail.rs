@@ -6,7 +6,7 @@ use anyhow::{bail, Context, Result};
 use clap::Parser;
 use mecha_mail::accounts::{self, AccountEntry, Provider};
 use mecha_mail::freebusy::{classify_partial, PartialCoverage};
-use mecha_mail::unified::MailTools;
+use mecha_mail::unified::{FileRef, MailTools};
 use mecha_mail::{google, mcp, microsoft, token, types};
 
 /// The exit code for a **permanent** credential failure — a refresh token the
@@ -189,6 +189,42 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    /// What a thread's messages carry, as JSON: per message, oldest first,
+    /// its attachments by the number a thread read shows and the pictures
+    /// its body shows from inside it. For the web app's mail reader, which
+    /// is the owner looking at their own mail; no model is in it.
+    Files {
+        thread: String,
+        #[arg(long)]
+        account: Option<String>,
+    },
+    /// One message's tables as JSON: each table's rows, each row's cells
+    /// as text, with who sent it, when, and the SHA-256 of its body. For
+    /// the web app's page that marks a mail as a month's card statement;
+    /// the message is read by code and by no model. `--message` picks
+    /// one of a longer thread, by the id a thread read shows.
+    Tables {
+        thread: String,
+        #[arg(long)]
+        account: Option<String>,
+        #[arg(long)]
+        message: Option<String>,
+    },
+    /// One of a thread's files to standard output: a line of JSON (`name`,
+    /// `mime_type`, `size`), then the bytes. `--number` for an attachment,
+    /// or `--message` and `--picture` (both counted from 0, as `files`
+    /// lists them) for a picture inside a message.
+    File {
+        thread: String,
+        #[arg(long)]
+        account: Option<String>,
+        #[arg(long, conflicts_with_all = ["message", "picture"])]
+        number: Option<usize>,
+        #[arg(long, requires = "picture")]
+        message: Option<usize>,
+        #[arg(long, requires = "message")]
+        picture: Option<usize>,
+    },
     /// Serve MCP over stdio (the default when no subcommand is given).
     Serve,
 }
@@ -320,6 +356,57 @@ async fn run(cli: Cli) -> Result<()> {
             account,
             dry_run,
         }) => polls(records, account, dry_run).await,
+        Some(Command::Files { thread, account }) => {
+            let listing = MailTools::load()?
+                .thread_files(account.as_deref(), &thread)
+                .await
+                .map_err(anyhow::Error::msg)?;
+            println!("{listing}");
+            Ok(())
+        }
+        Some(Command::Tables {
+            thread,
+            account,
+            message,
+        }) => {
+            let tables = MailTools::load()?
+                .message_tables(account.as_deref(), &thread, message.as_deref())
+                .await
+                .map_err(anyhow::Error::msg)?;
+            println!("{tables}");
+            Ok(())
+        }
+        Some(Command::File {
+            thread,
+            account,
+            number,
+            message,
+            picture,
+        }) => {
+            use std::io::Write as _;
+            let which = match (number, message, picture) {
+                (Some(number), _, _) => FileRef::Attachment(number),
+                (None, Some(message), Some(picture)) => FileRef::Picture { message, picture },
+                _ => bail!("pass --number, or --message and --picture"),
+            };
+            let file = MailTools::load()?
+                .thread_file(account.as_deref(), &thread, which)
+                .await
+                .map_err(anyhow::Error::msg)?;
+            let mut out = std::io::stdout().lock();
+            writeln!(
+                out,
+                "{}",
+                serde_json::json!({
+                    "name": file.name,
+                    "mime_type": file.mime_type,
+                    "size": file.bytes.len(),
+                })
+            )?;
+            out.write_all(&file.bytes)?;
+            out.flush()?;
+            Ok(())
+        }
         Some(Command::Serve) | None => mcp::serve(MailTools::load()?).await,
     }
 }

@@ -1694,7 +1694,7 @@ fn render_verdict(v: &mecha_core::expectation::Verdict) -> String {
     if v.ungrounded > 0 {
         let _ = write!(
             out,
-            " · {} word(s) cited nothing and were not kept",
+            " · {} answer(s) rested on nothing shown and were not kept",
             v.ungrounded
         );
     }
@@ -1895,7 +1895,7 @@ fn render_text_appraisal(r: &mecha_core::appraisal_store::TextAppraisal, in_run:
         .collect();
     let _ = writeln!(
         out,
-        "grounding: {} claim(s) offered, {} dropped{}{}{}{}",
+        "grounding: {} claim(s) offered, {} dropped{}{}{}{}{}",
         g.offered,
         g.dropped,
         if reasons.is_empty() {
@@ -1912,6 +1912,14 @@ fn render_text_appraisal(r: &mecha_core::appraisal_store::TextAppraisal, in_run:
             format!(
                 " · {} support entry(ies) named no claim and were dropped",
                 r.support_unread
+            )
+        } else {
+            String::new()
+        },
+        if r.notes_unread > 0 {
+            format!(
+                " · {} hypothesis or lesson entry(ies) were no sentence and were passed over",
+                r.notes_unread
             )
         } else {
             String::new()
@@ -3633,6 +3641,38 @@ mod probe_readout_tests {
         let mut plain = r.clone();
         plain.backfilled = false;
         assert!(!super::render_text_appraisal(&plain, false).contains("after the fact"));
+    }
+
+    /// What the parser passed over is said on the record's own readout:
+    /// support that named no claim, and a hypothesis or lesson that was no
+    /// sentence. A record with neither says neither.
+    #[test]
+    fn what_the_parser_passed_over_is_said_on_the_grounding_line() {
+        let row = serde_json::json!({
+            "id": "apr-thin", "at": "2026-12-13T01:00:00Z", "session_id": "s-thin",
+            "origin": "clean", "taint": {"private": false, "untrusted": false},
+            "interpretation": "The run staged a draft.",
+            "grounding": {"offered": 2, "dropped": 0},
+            "support_unread": 3, "notes_unread": 2,
+        });
+        let r: mecha_core::appraisal_store::TextAppraisal = serde_json::from_value(row).unwrap();
+        let out = super::render_text_appraisal(&r, false);
+        assert!(
+            out.contains("3 support entry(ies) named no claim and were dropped"),
+            "{out}"
+        );
+        assert!(
+            out.contains("2 hypothesis or lesson entry(ies) were no sentence and were passed over"),
+            "{out}"
+        );
+        let mut whole = r.clone();
+        whole.support_unread = 0;
+        whole.notes_unread = 0;
+        let out = super::render_text_appraisal(&whole, false);
+        assert!(
+            !out.contains("passed over") && !out.contains("named no claim"),
+            "{out}"
+        );
     }
 
     #[test]

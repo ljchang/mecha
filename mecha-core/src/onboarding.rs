@@ -1053,6 +1053,9 @@ pub fn blurb(f: crate::feature::Feature) -> &'static str {
         Feature::Docs => {
             "Google Docs, Sheets and Slides — only files it made or you hand it in Google's picker."
         }
+        Feature::Invoices => {
+            "A month's vendor invoices for a card statement, fetched by the vault with tokens you approved."
+        }
         Feature::Graph => "Memory: who people are and what happened when, read as untrusted.",
         Feature::Search => "Searching and opening the web, through the backends you list.",
         Feature::Documents => "Reading PDFs, with optional OCR and page layout.",
@@ -2289,6 +2292,7 @@ mod tests {
                 "mail",
                 "mail_rules",
                 "docs",
+                "invoices",
                 "graph",
                 "search",
                 "documents",

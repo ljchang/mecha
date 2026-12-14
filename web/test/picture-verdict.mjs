@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
   FAULTS, VERDICT_ENDPOINTS, verdictUrl, faultLabel, pressed, allPictures, noteSeen, besideOf,
-  recordAct, standingTaps, withTap, noteFor,
+  recordAct, standingTaps, withTap, noteFor, MAX_BESIDE, MAX_ASKED, REDRAW_REASONS,
 } from '../src/lib/verdict.js';
 
 let passed = 0;
@@ -24,6 +24,11 @@ await ok('the chips are the six faults, and never `another`, which is Redraw\'s'
   assert.equal(faultLabel('clothes'), 'wrong clothes');
   assert.equal(faultLabel('another'), null);
   assert.equal(faultLabel(undefined), null);
+});
+
+await ok('a Redraw offers the faults and then `another`, the one reason that is no verdict', () => {
+  assert.deepEqual(REDRAW_REASONS.map(([id]) => id), [...FAULTS.map(([id]) => id), 'another']);
+  assert.equal(FAULTS.some(([id]) => id === 'another'), false, 'a 👎 never offers it');
 });
 
 await ok('the same thumb again takes the tap back; the other replaces it', () => {
@@ -92,6 +97,14 @@ await ok('a tap that is recorded but not kept says so, and one that is says noth
   assert.equal(full.ok && !full.kept, true);
   assert.match(noteFor(full), /not kept: the pin budget is full/);
   assert.equal(noteFor({ ok: true, kept: true }), '');
+  // A development run's verdict pins nothing, and the card says that, not
+  // that the budget is full.
+  const dev = await recordAct(async () => json(200, { recorded: true, kept: false, unkept: 'not_owner_use', tap: { tap: 'up' } }), '/u', { path: 'p', kind: 'up' });
+  assert.equal(dev.unkept, 'not_owner_use');
+  assert.match(noteFor(dev), /development run/);
+  assert.equal(full.unkept, undefined);
+  // A reason from a newer server is not worded as the budget's.
+  assert.equal(noteFor({ ok: true, kept: false, unkept: 'something_new' }), 'recorded, but the picture was not kept');
   // An act that is no tap leaves `tap` undefined; a take-back answers null.
   const other = await recordAct(async () => json(200, { recorded: true, kept: true }), '/u', { path: 'p', kind: 'download' });
   assert.equal(other.tap, undefined);
@@ -112,6 +125,36 @@ await ok('the standing taps come back by path, and "could not ask" is not "none"
   const failed = await standingTaps(async () => json(500, 'the verdicts could not be read'), '/u', ['p']);
   assert.equal(failed.ok, false);
   assert.equal(failed.taps, undefined);
+});
+
+await ok('a pick names at most the server\'s cap beside it, the latest versions', () => {
+  const list = Array.from({ length: MAX_BESIDE + 5 }, (_, i) => `images/v${i}.png`);
+  const groups = new Map([['images/v0.png', list]]);
+  const seen = new Map([['images/v0.png', new Set(list)]]);
+  const beside = besideOf(groups, seen, list.at(-1));
+  assert.equal(beside.length, MAX_BESIDE);
+  assert.equal(beside.at(-1), list.at(-2), 'the latest are the ones kept');
+  assert.equal(beside.includes(list[0]), false);
+});
+
+await ok('a chat with more pictures than one question may name asks in parts, and one failed part fails the whole', async () => {
+  const paths = Array.from({ length: MAX_ASKED * 2 + 3 }, (_, i) => `images/p${i}.png`);
+  const sizes = [];
+  const post = async (_url, opts) => {
+    const asked = JSON.parse(opts.body).paths;
+    sizes.push(asked.length);
+    // The last picture of each part has a tap standing.
+    return json(200, { taps: { [asked.at(-1)]: { tap: 'up' } } });
+  };
+  const said = await standingTaps(post, '/u', paths);
+  assert.deepEqual(sizes, [MAX_ASKED, MAX_ASKED, 3]);
+  assert.equal(said.ok, true);
+  assert.deepEqual([...said.taps.keys()], [paths[MAX_ASKED - 1], paths[2 * MAX_ASKED - 1], paths.at(-1)]);
+  let n = 0;
+  const flaky = async (_url, opts) => (++n === 2 ? json(500, 'the verdicts could not be read') : post(_url, opts));
+  const half = await standingTaps(flaky, '/u', paths);
+  assert.equal(half.ok, false);
+  assert.equal(half.taps, undefined, 'a half-answer is never handed back as the taps');
 });
 
 // --- the page's state -----------------------------------------------------
@@ -407,6 +450,73 @@ await ok('a save to the library is the verdict of the chat it was asked in', asy
   left.release();
   await b;
   assert.deepEqual(left.did, [], 'nothing is reported into the chat arrived at');
+});
+
+await ok('a redraw is reported with its reason or with none, and is never a tap', async () => {
+  const srv = server();
+  const { v } = page(srv);
+  await v.press('images/a.png', 'up');
+  await v.redrew('images/a.png', 'not_them');
+  await v.redrew('images/a.png', 'another');
+  await v.redrew('images/a.png');
+  assert.deepEqual(srv.acts.slice(1), [
+    ['redraw', 'images/a.png', 'not_them'],
+    ['redraw', 'images/a.png', 'another'],
+    ['redraw', 'images/a.png', null],
+  ]);
+  assert.deepEqual(v.taps.get('images/a.png'), { tap: 'up' }, 'the thumb that stood still stands');
+  assert.equal(v.notes.size, 0);
+  // One the server refused is said on the card, as a tap's is.
+  srv.failing([500, 'the verdict was not recorded: disk full']);
+  await v.redrew('images/a.png', 'look');
+  assert.match(v.notes.get('images/a.png'), /^not recorded: /);
+});
+
+await ok('a Redraw is reported once the chat took its turn, to the chat it was pressed in; a Regenerate reports nothing', async () => {
+  // Driven over the shipped `regenerate` of both pages: the report must
+  // follow the send, never lead it (a redraw the server refused is no
+  // verdict), and must not land in a chat arrived at meanwhile.
+  for (const [file, running] of [['Chat.svelte', 'running'], ['Personas.svelte', 'run.running']]) {
+    const src = fs.readFileSync(new URL(`../src/lib/${file}`, import.meta.url), 'utf8');
+    const marker = '  async function regenerate(root, picture, redraw = undefined) {';
+    const start = src.indexOf(marker);
+    assert.ok(start >= 0, `${file}: ${marker}`);
+    const fn = src.slice(start, src.indexOf('\n  }\n', start) + 4);
+    assert.ok(fn.includes(`${running}) return;`), `${file}: held back while a reply runs`);
+    const rig = (taken) => {
+      let release;
+      const slow = new Promise((r) => (release = r));
+      const redrew = [];
+      const p = new Function(
+        'slow', 'redrew', 'taken',
+        `'use strict';
+         let key = 'main';
+         let running = false;
+         const run = { running: false };
+         let chosenVersion = new Map([['images/a.png', 'images/a.png']]);
+         const composeRegenerateMessage = (p) => 'again: ' + p;
+         const verdicts = { redrew: (path, reason) => redrew.push([key, path, reason]) };
+         const send = async () => { await slow; return taken; };
+         ${fn}
+         return { regenerate, switchTo: (k) => { key = k; }, chosen: () => chosenVersion };`,
+      )(slow, redrew, taken);
+      return { p, redrew, release };
+    };
+    const go = async (taken, redraw, leave = false) => {
+      const r = rig(taken);
+      const done = redraw === 'plain' ? r.p.regenerate('images/a.png', 'images/a2.png') : r.p.regenerate('images/a.png', 'images/a2.png', redraw);
+      if (leave) r.p.switchTo('other');
+      r.release();
+      await done;
+      return r;
+    };
+    assert.deepEqual((await go(true, 'body')).redrew, [['main', 'images/a2.png', 'body']], file);
+    assert.deepEqual((await go(true, null)).redrew, [['main', 'images/a2.png', null]], `${file}: no reason is still a redraw`);
+    assert.deepEqual((await go(true, 'plain')).redrew, [], `${file}: a Regenerate, image learning off, reports nothing`);
+    assert.deepEqual((await go(false, 'body')).redrew, [], `${file}: a redraw the server did not take is no verdict`);
+    assert.deepEqual((await go(true, 'body', true)).redrew, [], `${file}: nothing is reported into the chat arrived at`);
+    assert.equal((await go(true, 'body')).p.chosen().size, 0, `${file}: the card goes back to the newest`);
+  }
 });
 
 client.flush?.();

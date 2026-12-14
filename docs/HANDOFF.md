@@ -22,6 +22,138 @@ maps which document holds what.
 
 ## Where the work is
 
+**Situated appraisal (2026-12-13).** All five steps of
+`SITUATED-APPRAISAL-DESIGN.md` §9 are merged, deployed and switched on on
+this machine (`[agent] in_run_appraisal = true`,
+builds with `memory-prototype`); HISTORY has the entry. A run started by
+`mecha run` or a typed web-chat turn is appraised at its decision points
+by a quarantined pass (`appraisal_run::InRunAppraiser`), each record's
+expectation is judged against what the run received next
+(`expectation::Judge`, nightly), and a kept record is read again when a
+charter line changes (`reappraisal::reappraise_due`, nightly). Nothing
+reads an in-run or a reappraised record back into a run; a clean nightly
+one still reaches a later run where `Lever::PastAppraisals` is on, as it
+did before this work. Open work:
+- **To read, after a week or two of ordinary use:** the measures of §10
+  that decide whether delivery (§6 step 3) is built. On 2026-12-13 the
+  store held too little: 8 in-run records from 4 sessions since placement
+  shipped (#990), two of the sessions real. `mecha distill` prints the
+  line (`in-run expectations: …`), and `verdicts.jsonl` holds each verdict
+  with its `why`.
+- **The unplaced are out of the rate.** 42 of the first 44 undetermined
+  verdicts are `unplaced`, 39 of them one web session's records from
+  before `Placed` existed. `expectation::Summary` leaves an unplaced
+  verdict out of `checkable` and its line says how many.
+- **Lost support had a cause, and the ask is reordered for it.** The
+  in-run ask wanted the judgments before the claims they cite by index,
+  and a local model cited claims it then did not write, or wrote a
+  sentence. On the eleven end-of-run prompts of 2026-12-12 and 12-13
+  replayed against Qwen4, four replies each: 159 of 269 support entries
+  named no claim as the ask was, 53 of 380 once it said what `because`
+  is (#1045), 0 of 358 with the claims asked for first. Qwen3.6, which
+  kept none of its support in the store, was not replayed (it was not the
+  model loaded). The nightly's ask has the old order and is left alone:
+  its three records since 2026-12-12 dropped none of 13. **To read:**
+  `TextAppraisal::support_unread` on in-run records made after this is
+  installed; a figure from before #1045 is a floor.
+- **To read, the same week:** `notes_unread` on the nightly records. A
+  nightly appraisal was refused whole for a hypothesis written as
+  something other than a sentence (two of two on 2026-12-13, #1034); such
+  an entry is now passed over and counted. If most records carry a count,
+  the model writes them in one odd shape, and the sentence should be read
+  out of it.
+- **Reappraisal has not yet read a record.** The charter's baseline was
+  written on 2026-12-13 (`charter-seen.jsonl`); the first record is read
+  again on the night after a charter line is added or reworded.
+- **Not built:** delivery of an appraisal to the main model (waits on the
+  measures above) and gating a run on one (waits on the owner's ruling).
+- **Owed:** an `unplaced` verdict caused only by a transcript that may
+  have been cut short is never tried again (`expectation::judge_due`
+  passes over a record that has a verdict).
+- Review minors, the owner's to weigh:
+  - `KeptAppraisals` holds its records and their kinds as two vectors in
+    step, checked where they are read and not made one.
+  - `memory-session appraisals-backfill`'s skip of a reappraised copy is
+    not driven through the binary.
+  - `reappraisal::read_under` takes the charter ledger to be in time
+    order, which a clock stepped backwards would break until the next
+    charter edit.
+  - The store's copy of a reappraised record keeps the first writing's
+    `goals_unjudged`; nothing reads it from the store.
+
+**Image learning (2026-12-14).** Steps 1, 2a and 3 of
+`IMAGE-LEARNING-DESIGN.md` §9 are merged and deployed, and the feature is
+switched on on this machine (`mecha features enable image_learning`);
+HISTORY has the entry.
+The owner's taps are recorded (`imagelearn`,
+`mecha-cli/src/commands/serve/verdicts.rs`), the
+picture card's Regenerate is Redraw and asks why, and a new picture's
+people are counted on a server that can segment, which this machine's
+could not until 2026-12-12 (`doctor::check_image_segmentation` now says
+so). Open work:
+- **To read, from 2026-12-20:** the manifests' `people_check` on pictures
+  drawn in real use, with the owner's LoRA. A restage that counts a person
+  too many is drawn again at fresh seeds (IL15, `imagegen::Again::IfRight`),
+  and on a replay with no LoRA that fixed 4 of 9. `seen` and `kept` give
+  the fix rate, and `layout` how far the room moved. One redraw, not two,
+  is the fallback if the wait is not worth it.
+- **Not built: the rest of step 2.** A Redraw's reason is recorded and
+  does not change the draw. `extra_person` needs no action of its own
+  (the count is it); `body` has 12 marked pictures and the other four
+  reasons 1 between them (`not_asked`), so none can be measured against
+  a plain Regenerate yet.
+  IL11's deliberate variation is not built either.
+- **Counted, and nothing done with the count:** an edit of a picture (a
+  retouch, a masked edit, a restage or a placement onto a room photo, a
+  re-shoot) and a layered build are counted for the record alone
+  (`imagegen::Again::RecordOnly`, the row's `record_only`). Run afterwards
+  over the pictures on record, 12 of 112 such one-person pictures counted
+  over. Whether one counted over is said, or drawn again, is a decision
+  for after the manifests are read; an edit of a picture nobody has named
+  the people of is still not counted.
+- **Step 3 built, and its first read is in** (`imagelearn::calibrate`,
+  `mecha imagelearn calibrate`; the design's §9 has the table). The replay
+  judges were asked about the 102 pictures rated in the first two days, and
+  none clears the proposed bar: the vision model's people count caught 21
+  of 21 `extra_person` pictures and flagged 9 of 68 liked ones; identity
+  by `face_id` called 8 of 51 liked pictures not them; a clause read as not
+  shown flags one liked picture in three. Only SAM's count gates anything,
+  as before. To do next with it: run `mecha imagelearn calibrate` again as
+  verdicts come in (it asks only about what is new), above all once there
+  are marks of `not_them`, `not_asked` or `clothes`, of which there is 1.
+  The readings on this machine were made from the branch's build before it
+  merged, in `~/.mecha/imagelearn/judged/`; the merged build reads them
+  and gives the same table (checked on the installed binary, 2026-12-14).
+- **Measured, not ruled: the face-match threshold** (2026-12-14, the
+  design's §6.2). At 0.35 (`replay_judge::IDENTITY_MATCH`) no picture
+  passes as another library character (0 of 955 pairs), which is what the
+  bank's admission wants, and 8 of 51 liked pictures are called not them.
+  At 0.25 that is 2 of 51, with 3 of 955 wrong pairs passing. So the
+  judge and the bank may want two thresholds where there is one constant.
+  The owner has not said. 16 of 68 liked pictures show no face the
+  detector finds, and two library portraits show none either, so identity
+  says nothing about those at any threshold.
+- **Not started:** steps 4 to 7 (the taste model and reference bank, the
+  nightly loop and contact sheet, scene-writing, LoRA compiling). Nothing
+  in mecha embeds a picture yet, though the embeddings server loads its
+  picture half while image learning is on
+  (`embedder::follow_image_learning`). Nothing stands for the `body`
+  fault (12 of 34 faulted pictures), which is the taste model's to learn.
+- **Open decisions:** IL12 (the GPU quiet window), IL13 (the pin budget,
+  2,048 MB as built), IL14 (several first renders with the best shown) and
+  IL16 (the bar a judge must clear before it gates; proposed in
+  `calibrate::Bar`, not ruled).
+- Review minors, the owner's to weigh:
+  - A segmentation record that does not parse is written over by the next
+    answer (`ComfyUi::segment_said`), which drops another server's entry
+    until that server is asked again.
+  - A "cannot" on file stays while nothing asks: with
+    `[image] people_check = false` and no mask asked for by words, the
+    doctor keeps saying it after the server is mended.
+  - `Again::keeps`' two rules give the same answer in every state the loop
+    can reach today, since a first count two or more over stops it
+    (`FAR_OVER`). They are kept apart on purpose.
+
 **Qwen4 on two slots (2026-12-10).** Merged and deployed (#970, #972);
 HISTORY has the entry, and the machine's state is under "Environment as
 left". Two things are open:
@@ -144,8 +276,56 @@ open has shipped and is in HISTORY (#902 to #914). Open work:
   measure`, 2026-12-06), so the acted-on measure has nothing to count.
 - **GitHub board:** conda and container counts
   (`GITHUB-DASHBOARD-DESIGN.md` §7, step 5).
-- **The vault** waits until this autonomous-work shape is built (owner's
-  ruling), so its use cases are known.
+- **The vault: step 1's code is merged and its gate is not passed**
+  (`VAULT-DESIGN.md` §9, rulings V1 to V20; HISTORY has what shipped).
+  The gate is a real invoice landing in a chat, and nothing here has run
+  against a real vault, a real vendor or a real statement mail. **The
+  vault is not installed and the feature is off** (seen 2026-12-14: no
+  `/usr/local/bin/mecha-vault`, no `mecha-vault` user; the installed
+  `mecha` and `mecha-mail` hold the stack, and `mecha features` reads
+  `invoices` as off). What is open, in the order it has to happen:
+  - **The owner's acts, which no session can do.** Root's installer
+    (`scripts/vault/install.sh`, with `--binary` and `--relay`, then
+    `--vendor` for a definition file); `mecha-vault add` for the vendor's
+    token, typed by the owner; `sudo mecha-vault approve`; `mecha features
+    enable invoices`. A session never holds the token and never runs the
+    installer.
+  - **A vendor definition for the first vendor.** One is drafted outside
+    the repository, where V18 says such files live, with three things the
+    owner has not confirmed: the text the statement shows for the vendor,
+    whether a month's use is charged the month after, and the token's
+    scope.
+  - **The first real run**, and with it the first look at the mail
+    reader's panel: `MailStatement.svelte` has been compiled and read and
+    never opened in a browser. `statement::read` has only seen made-up
+    markup. Step 0's program did read the owner's real statement on
+    2026-12-13 (`VAULT-DESIGN.md` §9), but that was another program, and
+    the shipped reader has not been run on that mail. Cheaper than
+    waiting for the run: check the reader's month-first dates and its
+    table handling against what step 0 kept in its chat's folder.
+  - **Whether a month needs a "this is all of it"** (`VAULT-DESIGN.md`
+    §11, O12, with the choices). A month's list is every vendor its marked
+    mails showed (`Marked::need`), and nothing says the last mail has been
+    marked, so after the first mark the vault's list may be short for the
+    month. The owner's call, best made once the first real statement shows
+    whether it comes as one mail or several.
+  - **V20 needs no code here.** A charge newer than the list is gathered
+    with the mail tools mecha has, and using them for that unasked is the
+    reconciliation skill's, which is step 4.
+  - **No user page** in `website/docs/` for marking a statement and
+    fetching a month. Owed after the first real run, so that it describes
+    what happened.
+  - Minor, from review, unfixed: taking a mark back names no list, as
+    marking does (it can only shorten one); two `mecha serve` processes on
+    one home are not held apart (`TELLING` is one process's lock); a
+    descriptor matches as part of a longer word, which errs toward
+    "needed"; dates are read month first, so a statement that writes the
+    day first would be misread; Escape does nothing inside the panel; the
+    panel's `<form class="row">` shares a class name with `MailDesk`'s
+    Enter guard, harmless while `isTyping` runs first; the relay ignores a
+    cancel; kept invoices are not encrypted at rest.
+  - Steps 2 to 4 (the browser service, the emailed link, recipe repair)
+    are not started.
 
 **Recall (on in the owner's web chat since 2026-11-17).** `[features] recall`
 hands a web chat clean passages from earlier chats and runs.
@@ -4953,6 +5133,18 @@ not link `mecha-core`.
 `~/.mecha/test-residue-backup-20261001`: 251 `provider: test` sessions and
 the `work/web/{srctest,libtest}*` uploads (under `work-web/`). A persona of the
 owner's that a lane had used as a test name was not touched.
+
+**mecha holds the vault's side and the vault is not on the box
+(2026-12-14, 02:31 UTC).** Another lane deployed main `c05c2b1f4` at
+02:30 UTC on the owner's word, and these were then read here:
+`mecha --version` says `0.1.25 (git c05c2b1f4)`; `mecha features` lists
+`invoices` as off, "not enabled in [features]"; `mecha-mail --help`
+lists `tables`, the command the statement routes run;
+`ls /usr/local/bin/mecha-vault*` finds nothing; `id mecha-vault` finds
+no such user; and there is no `~/.mecha/statements`. So no chat has the
+`invoice_fetch` tool and the mail reader shows no statement panel.
+Installing the vault is the owner's, with root, and enabling the feature
+comes after it. Not checked: the panel in a browser, in either state.
 
 ## What the measurements say
 

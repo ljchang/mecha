@@ -18,10 +18,300 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   events on the page, marked as old. Read-only in this release. Behind it,
   `mecha-mail events --from … --to …` prints every calendar's events in a
   window as JSON. The tab is shown while mail is on.
+- **A mail can be marked as a month's card statement from the mail
+  reader.** With `invoices` on, each message has a "Card statement…"
+  button. Pick the month and read: the page shows which of your approved
+  vendors the mail has a charge from, what was left out and why, and the
+  vault's list as it would stand. Only then can you mark it. A marked
+  mail says so and can be taken back.
+- **`mecha doctor` names a month of marked card statements that cannot
+  be read.** No mail can be marked for such a month until its file under
+  `~/.mecha/statements/` is fixed or removed, and nothing else said why.
+- **The web server can mark a mail as a month's card statement**
+  (`POST /api/invoices/statement/read`, then `…/mark`; `GET
+  /api/invoices/statement?month=`). The read shows which of your approved
+  vendors the mail has a charge from in the month, and the list as it
+  would be sent; the mark sends it to the vault, and is refused if the
+  message is no longer the one that was shown. A month's list is every
+  vendor its marked mails showed, since a statement comes a week to a
+  mail, and `…/unmark` takes a mark back.
+- **A card statement in a mail is read with no model** (`mecha-mail
+  tables <thread>`, `statement::read`). The mail program answers one
+  message's tables as rows of text, with a hash of the body; mecha's own
+  code matches the rows against the vendors you approved and a month,
+  and answers which of them have a charge in it. A charge it could not
+  date still puts its vendor on the list, and says so. Nothing marks a
+  statement from the web app yet: these are the two halves that page
+  will join.
+- **`invoices`: a run can fetch a month's vendor invoices** (`mecha
+  features enable invoices`). The feature is one `[[mcp]]` entry running
+  the vault's relay, which root's installer now places
+  (`scripts/vault/install.sh --relay`). Its one tool, `invoice_fetch`,
+  takes a month and nothing else, so it stays usable after a
+  conversation has read mail; every call asks first, since it may use a
+  token you approved. Each PDF lands in the chat's `attachments/` with a
+  download row, and mecha tells the vault which files it wrote, so a
+  file is not handed over twice. A month's list of vendors is still set
+  with `mecha-vault need`; marking a statement from mail is not built.
+- **`mecha-vault-relay`: what mecha will start to reach the vault.** It
+  speaks MCP on its standard streams and forwards to the vault's socket,
+  holding nothing itself. It offers one tool, `invoice_fetch`, whose
+  only argument is a month; a call that names anything else is refused
+  before the vault is asked. A month's invoices come back as a line for
+  each vendor and each PDF as a file mecha saves. Setting a month's
+  need list, saying which files were written, and reading the approved
+  vendors are methods for mecha's own code, not tools.
+- **The vault fetches what a month needs and keeps it until it is
+  saved** (`mecha-vault need`, `mecha-vault month`). A month's need list
+  names the vendors with a charge in it; a call for the month names no
+  vendor, and a month with no list is refused, never read as needing
+  nothing. Each vendor is its own row (fetched, no invoice, still
+  fetching, or not fetched and why), so one vendor failing does not cost
+  the others their files. What was fetched is kept under the vault's own
+  directory and handed over on every call until the caller says which
+  files it wrote; a file said to be saved is not handed over twice. One
+  fetch runs for a vendor and a month however many calls ask, and a call
+  that stops waiting does not stop it. `mecha-vault month <YYYY-MM>
+  --out DIR` writes the files and says so. Nothing in mecha calls this
+  yet.
+- **The vault can fetch a vendor's invoices for a month** (`mecha-vault`,
+  `Service::fetch`), by the vendor's definition: it lists the vendor's
+  invoices with the approved token, takes the ones for that month and
+  fetches each one's PDF. A list it cannot read, or cannot read to its
+  end, is a refusal and never "no invoice". `mecha-vault fetch <vendor>
+  <YYYY-MM> --out DIR` asks the service for it and writes each invoice
+  as a new file; it replaces nothing. The assistant has no tool for it
+  yet.
+- **What the vault fetches for a vendor is a file root places**
+  (`mecha-vault vendors`). A vendor's definition says its host, the two
+  requests that fetch an invoice, where an invoice's id, month and amount
+  are in the answer, and the names its charges appear under on a card
+  statement. It is data, never code in this repository, and the vault
+  reads it only from `/etc/mecha-vault-vendors`, which the installer
+  makes and `sudo scripts/vault/install.sh --vendor FILE` writes to. A
+  vendor with a definition is added by its name alone (`mecha-vault add
+  <vendor>/api_token`), `sudo mecha-vault approve` shows the definition
+  beside the entry, and the approval is for that definition: one edited
+  afterwards has to be approved again. `mecha-vault vendors --check FILE`
+  says whether a file is one the vault would read. Nothing fetches with
+  a definition yet.
+- **The vault can be installed** (`scripts/vault/install.sh`, Linux with
+  systemd). Run with `sudo`, it makes a system user, puts the binary in
+  `/usr/local/bin` as root's, makes the vault's key encrypted to the
+  machine, installs a socket unit and a service unit, and writes a `sudo`
+  rule so that `sudo mecha-vault approve` asks for the password every
+  time. It then checks that the vault answers and measures whether
+  `sudo` really asks. `--render DIR` shows the files it would write and
+  changes nothing. Run again after a rebuild, it replaces the binary and
+  keeps the key. Nothing uses the vault yet.
+- **The vault can put a token on a request** (`mecha-vault`, `attach`).
+  An entry for a token now says how it is sent (`mecha-vault add … --as
+  bearer`, or `--as header:<name>`), and the vault's own code can make a
+  request that entry lists: to the entry's one host, resolved and vetted
+  by the vault and pinned to the addresses it vetted, with no proxy. A
+  redirect back to that host is checked like a first request; a redirect
+  or link to another host is followed only if the entry lists the host,
+  once, as a `GET`, with nothing attached. Nothing calls it yet outside
+  tests, and the socket has no request for it. The stored form of an
+  entry changed with this; no vault is installed anywhere yet.
+- **The vault's store, the first part of it to exist** (`mecha-vault`,
+  `docs/VAULT-DESIGN.md` §3). An entry holds a secret that is written once
+  and never read back, sealed at rest, with the origins it may be used at
+  and, for a token, the requests it may go on. Editing those on disk does
+  not move a secret to another site; it makes the secret unopenable. An
+  entry made or changed after the owner's approval is not the approved
+  one. A service opens the store and answers on a socket by who is
+  asking, as the kernel reports it: the owner's processes may add and
+  list, and only `sudo mecha-vault approve` (or `remove`) changes what is
+  approved. `mecha-vault add` reads the value at the terminal with echo
+  off, and has no connection open while it waits for it. A vault holds at
+  most 128 entries. Nothing uses this yet and nothing installs it: there
+  is no unit, no tool, and no feature to turn on.
+- **Settings → Skills can create a skill and edit a draft.** **New skill**
+  asks for a name and opens the editor on a starter `SKILL.md`; the save is
+  checked by the loader, refused when the name is already installed, and
+  refused while the description is still the placeholder, since the
+  description is all a run sees before it loads a skill
+  (`POST /api/settings/skills/create`). An opened draft has **Edit**, which
+  saves its `SKILL.md` against the digest the page read and installs
+  nothing (`POST /api/settings/skills/drafts/save`). Both are routes behind
+  the owner guard; no tool or model reaches them. The pane now lists
+  Installed above Drafts waiting, and a store the page makes is created
+  private (0700).
+- **Settings → Skills in the web app.** The pane lists each installed
+  skill with its description, keywords, whether a run carries it, its
+  `tools:` narrowing, what it asks for under `needs:` and the files beside
+  it, and lists a skill that did not load with the reason. A skill's
+  `SKILL.md` can be read and edited there; a save is checked by the loader
+  first and a refused one writes nothing. A draft is a directory in
+  `~/.mecha/skill-drafts/<name>/`: nothing loads from it, the pane shows its
+  text, and **Install** copies it into the store (regular files only, at
+  most 64 files and 4 MB, never over an installed skill, and only if it has
+  not changed since the page read it) or **Discard** deletes it. These are
+  routes behind the owner guard (`/api/settings/skills…`); no tool or model
+  can install, edit or discard a skill. A change takes effect at the next
+  start of a terminal run, and for web chats after `mecha serve` restarts.
+- **The Mail tab shows a message's pictures and opens its attachments.**
+  Under each message of a thread, the pictures its body shows inline and
+  any attached pictures appear as thumbnails, read from your own mailbox
+  (the sender learns nothing; a picture on the web is still not fetched),
+  and each attachment opens in the page's viewer or downloads. New
+  `mecha-mail files` and `mecha-mail file` commands and
+  `GET /api/mail/files` / `GET /api/mail/file` routes behind them; no model
+  or tool is involved. Thumbnails load two at a time, and a `mecha-mail`
+  that is missing or older than the server is named on the page with the
+  command that installs it.
+- **A file can be looked at in the page.** A file a chat saved (**View** on
+  its row) and a file a draft in the Outbox will send (its name) open in a
+  viewer: pictures, text and CSV, and PDFs as their pages. The app paints a
+  PDF itself with a bundled PDF.js; the server still serves only pictures
+  with a type a browser renders, so nothing a stranger sent is opened as a
+  document. A draft's file comes from the new
+  `GET /api/outbox/{id}/file?name=`, which serves the kept copy after the
+  check a release makes of it.
+- **`mecha doctor` says when the image server cannot segment.** A server
+  without the SAM 3.1 checkpoint draws every picture and counts none: an
+  extra person is never drawn again, and a mask asked for by words is not
+  made. The picture tool now keeps the server's answer in
+  `~/.mecha/image/segmentation.json`, and the doctor reports a "cannot"
+  with the server's reason, how long ago it was first given, and what
+  mends that reason (the checkpoint in a folder the server reads, or a
+  ComfyUI new enough to have the SAM 3 node). A mask asked for by words
+  records its answer as a counted picture's ask does. It clears on the
+  next such picture after the server can.
+- **An email can be saved as a PDF.** The new `mail_message_pdf` tool prints
+  one message (its From, To, Date and Subject, then its body) into the
+  chat's folder, so a receipt that arrived as an email with no file can be
+  attached to a reply. It needs Google Chrome or Chromium on the machine and
+  refuses with a sentence when there is none. The message's markup is cut to
+  a list of harmless tags first. mecha fetches the message's pictures
+  itself, over https from public hosts with every redirect checked, and
+  the browser that prints the page has no network. The sender can tell the
+  message was opened, so the tool counts as a sender for
+  `block_sends_after_private`. A picture
+  attached inside the message is read from the mailbox and shown too.
+- **A kept appraisal is read again when the charter changes.** When a
+  charter line is added or reworded, the nightly `mecha distill` asks a
+  local model how each stored appraisal bears on that line, from the
+  record's own claims and with no transcript, and keeps the answer as a
+  new revision of the record in the memory store. Only the changed lines
+  are asked, the answer is closed words, and the record's expectation and
+  its first writing in the appraisal file are left as they were. Builds
+  with `memory-prototype` only; up to 40 records a night, newest first.
+
+### Changed
+
+- **`http_fetch` and `web_open` refuse two more kinds of address.** With
+  `block_private_ips` on it now refuses a multicast address in either
+  family, and an internal IPv4 address spelled behind a NAT64 prefix
+  (`64:ff9b::/96`, and `64:ff9b:1::/96` for a network's own translator),
+  the first of which the mail renderer's picture fetch already did. The
+  two kept separate copies of the list and the copies had come apart; the
+  list is now one, in a new crate with no dependencies, `mecha-netguard`,
+  which both take and which the vault will take (`docs/VAULT-DESIGN.md`
+  §3). A public address behind that prefix is still fetched. A URL that
+  names an IPv6 address in brackets is now judged like any other: it used
+  to fail to resolve before the check, so a public one could not be
+  fetched at all with the guard on. And with the guard on, `http_fetch`
+  and `web_open`, which makes each hop the same way, no longer use a proxy named in the environment (`HTTPS_PROXY` and its
+  kin): a proxy resolves the name itself, so the connection was not the
+  one that had been checked. A network that can only reach the web
+  through a proxy sets `block_private_ips = false`, which is what a proxy
+  already made of the guard. **The first
+  release that carries this needs `mecha-netguard` published by hand
+  once**, before the tag, as the first release of any crate does.
+- **An edited picture's people are counted too, for the record.** The
+  count after a picture is drawn used to skip every edit: a retouch, a
+  masked edit, a re-shoot, people placed or restaged onto a room photo, and
+  a layered build. Each is now counted once, as it is saved, where its
+  scene lists its people, and the picture's manifest keeps the row with
+  `record_only: true`. Such a picture is never drawn again for its count
+  and the result says nothing of it: what a count over means on an edit is
+  what the record is for. A new picture drawn in one pass is counted and
+  drawn again as before.
+- **A background task run can write in its own work folder.** A task handed
+  to a background run (`mecha tasks work --unattended`, the board's *run in
+  background*) used to have every write refused, so it could read and draft
+  and nothing else. In the task's own work directory, `fs_write`, `fs_edit`
+  and a sandboxed `shell` now run without asking. Everything else is as it
+  was: sends are staged, a tool an approval rule allows runs, and any other
+  call that needs approval is refused. A folder you granted is read-only to
+  such a run even where the grant says `write`, and a directory you name
+  with `-w` stays behind approval. `permission_mode = "read-only"` still
+  refuses every write.
+- **A picture that continues an earlier one is drawn again when it shows a
+  person too many.** Such a picture is drawn at the earlier one's seed,
+  which keeps its room, and until now it was counted but never drawn again:
+  the result only said how many people it seemed to show. The extra person
+  rides that seed (of one-person pictures of this kind on record, 15 of the
+  25 that followed one counted over were over themselves, against 16 of the
+  126 that followed one counted right). It is now drawn again at up to two
+  other seeds; the first render is kept unless a later one no longer
+  shows too many, so the room changes only for a picture that fixes that, and
+  the result says when it did. The manifest's `people_check` gains `layout`:
+  how like the earlier picture each render's layout is.
+
+- **A loaded skill belongs to the conversation that loaded it.** The `skill`
+  tool kept one list of loaded skills per agent, so where one agent serves
+  several conversations a skill's `tools:` list would have narrowed all of
+  them and its procedure would have been carried into each one's compaction.
+  It is now kept per conversation, and the tool surface is worked out for
+  the run that asks. `mecha chat`, `mecha tui` and `mecha batch` behave as
+  before.
+- **Web chats carry your skills.** The web app's assistant now lists your
+  enabled skills and can load one, in an ordinary chat, a task's
+  conversation, a call, and an incognito chat (loading one reads a file you
+  wrote and writes nothing, and a closed incognito chat's loads go with its
+  room). A skill you add or edit reaches web chats after `mecha serve`
+  restarts. Slack still loads none.
+- **A resumed conversation gets its loaded skills back.** `mecha chat
+  --resume`, `mecha tui`, `mecha run` and a resumed question now read which
+  skills the conversation had loaded from its transcript, so a skill's
+  `tools:` list applies again and its procedure is carried across the next
+  compaction. Before, a resumed conversation kept the procedure's text and
+  lost the restriction. A skill since disabled or removed is not restored.
+
+### Fixed
+
+- **A nightly appraisal is no longer thrown away for an oddly written
+  hypothesis or lesson.** When the model wrote one of its own notes as
+  something other than a sentence, `mecha distill` refused the whole
+  appraisal and stored nothing (`malformed … shape:goal_hypotheses`). The
+  note is now passed over and counted on the record (`notes_unread`), and
+  the rest of the appraisal is kept. `mecha sessions appraise` prints the
+  count.
+- **The share of in-run expectations that could be checked leaves out the
+  ones never looked at.** `checkable` on the `in-run expectations` line
+  (`mecha distill`, `mecha sessions appraise`) counted a record the
+  harness could not find its place for as one that could not be checked.
+  Such a record was never set against what followed, so it is now out of
+  the share and the line says how many there were. The figure is higher
+  than what 0.1.25 printed for the same store.
+- **An appraisal's support that names no claim is counted.** A judgment
+  that cited claim 7 of two had that entry dropped without a trace; it is
+  now in `support_unread` with the sentences and pointers. A record made
+  before this counts only the latter, so its figure is a floor.
+- **An appraisal made during a run keeps the evidence its judgments
+  cite.** The appraiser was asked for its judgments before the claims they
+  cite by number, and a local model then cited claims it went on not to
+  write, or wrote a sentence in their place: about half of all support
+  was dropped. It is asked for the claims first.
 
 ## [0.1.25] - 2026-12-11
 
 ### Changed
+
+- **A web chat you start begins in `ask`, and its approval cards wait for
+  you.** A new chat used to start read-only, and could do nothing until its
+  chip was changed. It now starts in `ask`, or in the mode chosen under the
+  new **Settings → Chats** (read-only, ask or allow; kept on the server in
+  `~/.mecha/sessions/new-chat.mode`, written only by that page). Existing
+  chats keep their mode, and a task's conversation or a chat a voice call
+  makes still starts read-only. A chat that wakes with nobody there is
+  unchanged: it acts on a wider mode only if you set that mode yourself
+  with the chip, and otherwise runs read-only. An approval card no longer expires after two minutes: it waits
+  until you answer it or stop the run. A voice call's cards keep the
+  two-minute limit.
 
 - **The embeddings server's model is a choice from a catalog, and a new
   install serves EmbeddingGemma 2.** `mecha embedder list` shows the three

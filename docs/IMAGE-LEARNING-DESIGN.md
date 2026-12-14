@@ -2,10 +2,16 @@
 
 **Status: proposal, 2026-12-10; rulings through 2026-12-11. Step 1
 (signals) is built, behind `[features] image_learning`, off by default:
-the store, and the web cards that write it. Nothing reads a verdict back
-into a picture yet.** The owner ruled IL1–IL8,
+the store, and the web cards that write it. Of step 2, Redraw asks its
+reason and records it; the reason does not change the redraw, and for
+`extra_person` the 12-12 measurement found it need not where the scene is
+on record with its setting in words, as every marked one was (§9).
+Nothing reads a verdict back into a picture yet.** The owner ruled IL1–IL8,
 IL10 and IL11 on 2026-12-10, and IL9 in two parts (on demand, 2026-12-10;
-the model, EmbeddingGemma 2, 2026-12-11). IL12–IL14 are open (§10).
+the model, EmbeddingGemma 2, 2026-12-11). IL12–IL14 are open, and IL15
+was ruled and built on 2026-12-12 (§10). Step 3 (judge calibration) is
+built and its first read is in §9; it gates nothing, and IL16, the bar a
+judge must clear, is open.
 
 This document designs how mecha's pictures get better from use. Today they
 get better only when the owner notices a failure, a session studies it,
@@ -149,7 +155,7 @@ have to be learned again in every chat the character appears in.
 
 | Act | Reads as | Notes |
 |---|---|---|
-| Redraw (replaces Regenerate, IL10) | The version showing lost to the next, unless the reason was `another` | Only against the versions the owner was shown, never a render the harness redrew before the owner saw it (`PEOPLE_REDRAWS`). Until step 2 replaces it, a Regenerate records nothing: with no chips, a redraw cannot be told from "show me another" |
+| Redraw (replaces Regenerate, IL10) | The version showing lost to the next, unless the reason was `another` | Only against the versions the owner was shown, never a render the harness redrew before the owner saw it (`PEOPLE_REDRAWS`). With image learning off the button is still Regenerate and records nothing: with no chips, a redraw cannot be told from "show me another". The card reports a Redraw only once the chat has taken the redraw's turn |
 | Continue or Edit built on a version | That version was good enough to build on | Edit also says something in it was wrong, and its words say what |
 | Download | Strong positive | |
 | Save to library | Strong positive, and a bank candidate (§6.2) | |
@@ -295,8 +301,10 @@ every comparison. It is a reward model without the RL.
   and agreement on the hardest cases the model could find is a different
   number every night. Each contact sheet carries a share of uniformly drawn
   pairs beside the least-sure ones. IL7's bar and step 3's judge
-  calibration are read off the uniform share only. **The uniform share is
-  never fitted.** Its picks are kept out of the taste model's training, or
+  calibration are read off the uniform share only. (Step 3's first read,
+  §9, is off the owner's own taps: no uniform share exists until the
+  contact sheet draws one, and its table says which it was read from.)
+  **The uniform share is never fitted.** Its picks are kept out of the taste model's training, or
   the bar would be measured in-sample on a model that then gates bank
   candidates and nightly arms.
 
@@ -321,6 +329,44 @@ outfit's bank is a later extension of the same mechanism.
   comes from the identity bands already measured (E1 in
   `IMAGE-COMPILER-RESEARCH.md`) and is re-measured on the bank's own
   candidates.
+
+  **Measured 2026-12-14, on the pictures the owner rated.** These are the
+  bank's likeliest first candidates. The 75 rated pictures that show a
+  face were each compared (`mecha imagelib face compare --character`)
+  with every library character whose portrait shows a face, 14 of 16.
+  One picture's reading gives its character no similarity, so which
+  character is its own could not be told and it is left out: 74 pictures,
+  81 pairs of a picture with its own character and 955 pairs with
+  another. The command compares with a character's `Face` reference when
+  it has one (`Library::face_picture`), where the judge of step 3 reads
+  the portrait. Here each of the 14 resolved to its portrait, as the
+  command's `reference` line said, so the anchor is the judge's. A
+  re-measurement after a character gains a `Face` reference must check
+  that line again. The first two columns are the command's own scores,
+  a character's best face in the picture with no face kept from a second
+  character. The third is from the judge's kept readings, where each face
+  goes to at most one person (`replay_judge::assign`); the two can differ
+  only on a picture of more than one person.
+
+  | Threshold | Own character passes | Another character passes | Liked pictures called not them |
+  |---|---|---|---|
+  | 0.35 (`IDENTITY_MATCH`) | 68 of 81 | 0 of 955 | 8 of 51 |
+  | 0.30 | 72 of 81 | 1 of 955 | 4 of 51 |
+  | 0.25 | 76 of 81 | 3 of 955 | 2 of 51 |
+  | 0.20 | 76 of 81 | 9 of 955 | 2 of 51 |
+
+  Another character scores 0.02 at the median, 0.18 at the 99th
+  percentile and 0.33 at most, which agrees with E1's band. What it
+  says for the bank: 0.35 admits no other character, and a liked picture
+  it turns away is one candidate fewer, so the bank can keep it. What it
+  says for the judge of step 3 is different, since there a strict
+  threshold flags pictures the owner liked: 0.25 would bring its false
+  alarms under IL16's proposed line. Two limits on the reading. Another
+  library character stands in for a wrong face, and a wrong face in
+  practice is more often one the image model made up; no picture is
+  marked `not_them` yet. And 16 of the 68 liked pictures show no face the
+  detector finds, so no threshold says anything about them. Whether the
+  judge and the bank take different thresholds is the owner's to rule.
 - **Origin follows the existing rule.** `Reference::origin` already records
   who attached a reference, and a clean conversation writes directly (the
   owner's ruling, 2026-10-14). A candidate from a non-clean conversation
@@ -552,9 +598,181 @@ Each step is useful on its own, and each has a gate before the next.
    so it ships as soon as step 1 has collected marked pictures to measure on.
    **This is the one exception to step order:** it may ship before step 1's
    three-week gate, because its own measurement is its gate.
+
+   **Built so far: the asking and the record, not the acting.** With image
+   learning on, the card's Regenerate is Redraw: one press offers the six
+   faults, `another` and "no reason", the second tap draws exactly what
+   Regenerate drew, and the act is recorded with its reason once the chat
+   has taken the turn (`serve/verdicts.rs`, `PictureRedraw.svelte`). The
+   call screen's button records the same act with no reason. This half
+   needs no measurement, and it is what collects the marked pictures the
+   other half is measured on: a 👎 never redraws, so before it a reason and
+   a redraw of the same picture were never on one line. **Not built:** the
+   per-reason actions, each still owed its replay against a plain
+   Regenerate (all but `extra_person`'s, which the measurement below
+   retires), and IL11's variation. Until they are, a Redraw with any
+   reason draws as `another` does, and the page does not say otherwise. The
+   two measures of §7 count from the first `redraw` line in the store.
+
+   **Measured 2026-12-12, on the first day's marks: `extra_person` needs no
+   action of its own.** The store held 86 taps: 58 👍 and 28 👎, every 👎
+   with a reason, 21 `extra_person` and 7 `body`. No other reason has a
+   marked picture yet, so none of them can be measured.
+   - **The 21 are one-person scenes**, each a second figure beside the one
+     the scene lists, not the cast-of-two doubling of the 10-17 study
+     (`IMAGE-COMPILER-RESEARCH.md` E14). By
+     route: 10 restaged, 5 redrawn, 4 new, 2 retouched.
+   - **The count that already exists sees them.** `imagegen::PeopleCheck`
+     (`ARCHITECTURE.md`, "counted after it is drawn") was run over the
+     marked pictures afterwards, with the harness's own graph and a port of
+     `people_in`: over the scene in 19 of the 21, in 3 of the 53 liked
+     one-person pictures, and in 1 of the 7 marked `body`. The chat model,
+     asked to count, agreed on 18 of the 19.
+   - **It had never run.** The image server on this machine listed no SAM
+     checkpoint, so no picture was counted before it was shown; that was
+     repaired the same day, and #1015 has `mecha doctor` say it. Run over every
+     recorded picture with a scene record, whatever its render (so also on
+     edits, which production does not count), it is over in 64 of 428
+     one-person scenes: 15 of 144 new, 33 of 179 restaged, 5 of 20 redrawn,
+     6 of 16 placed, 4 of 30 retouched, 1 of 25 edited, 0 of 14 reshot. It
+     is over in 15 of 83 two-person scenes and in 23 of 26 three-person
+     ones.
+   - **The three-person count is right, and 18 of the 23 are one chat**
+     (looked at 2026-12-13, every picture by eye against its count). The
+     26 were drawn at 10 seeds, 7 of them with a picture over, and the
+     count matched what each picture shows. In 5 pictures at 2 seeds, the
+     cast three library characters, the extra figure is a second copy of
+     one of them: the doubling of `IMAGE-COMPILER-RESEARCH.md` E14. In 18
+     at 5 seeds, one chat over three days, the picture holds one or two
+     people more than the three its scene lists, guests of the gathering
+     it is set at: 2 of those scenes name others in their words
+     (`more_than_listed` leaves them uncounted) and 16 do not. 13 of the
+     18 are restages, which kept the guests with the seed. Of the 23, 12
+     are two or more over, which the count records and neither draws
+     again nor says (`FAR_OVER`). Nothing here is a counter fault, and
+     three chats are not a rate: three-person scenes are read again from
+     the manifests of pictures counted as they are drawn.
+   - **So a Redraw of these is already the counted draw.** All 21 are
+     scenes on record with their setting in words, and a Redraw of such a
+     picture is drawn new at a fresh seed (`Render::New`), which the count
+     covers: counted, and drawn again while it is over. For that shape, the
+     action this step named for `extra_person` is what a plain Regenerate
+     does on a server that can segment, and there is no second arm to
+     measure it against. It is not every Redraw. On a room photo a
+     Redraw is drawn onto the photo again, and with no scene record it is an
+     edit of the picture shown: both are edits, and neither is drawn again (the first is counted for the record alone since 2026-12-13; the second has no cast to count against); nor is a first-person view, a picture with someone named out
+     of frame, or a scene whose words name a crowd. Whether any of the 21
+     was one of those last three is not in the records this was read from.
+     What the reason is still good for is the readout: a counted
+     picture's manifest holds its counts (`people_check`), and on this
+     machine pictures are counted from 2026-12-12, so the share of
+     `extra_person` marks on pictures the count passed is the count's miss
+     rate in use. A row that says why it was not counted (a crowd in the
+     words, far over the cast) is not a pass.
+   - **What the count does not reach** is where most of the marks are. A
+     restage with its setting in words keeps the scene's seed unless it
+     names a size, so it was counted and said, never drawn again: 10 of the
+     21, and of the 152 such one-person restages on record, 32 count over.
+     (Since IL15 it is drawn again at other seeds, §10.)
+     A restage onto a room photo is an edit and was not counted at all (run
+     here anyway, 1 of 27 is over), like a picture placed in a room, a
+     retouch and an edit. IL15 is the first of these. Since 2026-12-13
+     the rest are counted as they are drawn, for the record alone
+     (`imagegen::Again::RecordOnly`): never drawn again and never said,
+     until the manifests say what a count over means on an edit.
+
 3. **Judge calibration.** The replay judges run over verdicted pictures, and
    their agreement with the owner is measured. This decides which judges can
    gate.
+
+   **Built** (`imagelearn::calibrate`, `mecha imagelearn calibrate`;
+   `ARCHITECTURE.md` §Image generation, "The judges are read beside the
+   owner's verdicts"). The replay battery's questions are asked once of
+   every picture the owner rated, from its pinned bytes and its own chat's
+   scene record, and each judge's flags are set beside the owner's on its
+   own axis: of the pictures faulted for the reason the judge stands for,
+   how many it flagged (*caught*), and of the pictures liked, how many it
+   flagged anyway (*false alarms*). A picture counts as rated by a standing
+   thumb, or by a Redraw that named a fault or no reason. A picture faulted
+   for another reason is in neither rate. What a judge said is kept as
+   counts and closed names with none of the scene's words, and goes when
+   the picture's pin does. It gates nothing: the table is for IL16.
+
+   **Not in it: the count SAM makes of a new picture.** It runs only inside
+   a picture job that has just drawn, so that SAM never loads without the
+   image model (`SEGMENTATION-DESIGN.md` §3), and a picture drawn before
+   2026-12-12 was never counted. Its figures here are the ones measured by
+   hand that day (step 2 above); in use it is read from the manifests.
+
+   **Measured 2026-12-13, on the first two days' verdicts: no judge in the
+   battery clears the proposed bar, and only the people counts are close.**
+   102 rated pictures, every one judged, every question answered, by one
+   local vision model (`qwen4-35b-a3b-uncensored`): 68 liked, 34 faulted
+   (21 `extra_person`, 12 `body`, 1 `not_asked`). All but 7 are one-person
+   scenes. The sample is what the owner chose to rate over two days in 15
+   chats, not a uniform draw, so these are rates on those pictures.
+
+   | Judge | Stands for | Caught | False alarms | Against the bar |
+   |---|---|---|---|---|
+   | the vision model's count over the scene's people | `extra_person` | 21 of 21 | 9 of 68 | misses (false alarms) |
+   | more faces found than people | `extra_person` | 3 of 21 | 0 of 68 | misses (catches) |
+   | a library character matches no face | `not_them` | no marks | 8 of 51 | misses (false alarms) |
+   | a clause other than clothes read as not shown | `not_asked` | 0 of 1 | 23 of 68 | misses (false alarms) |
+   | a clothes clause read as not shown | `clothes` | no marks | 3 of 68 | unmeasured |
+
+   - **The vision model's count caught all 21 pictures marked for an extra
+     person and flagged one liked picture in eight.** Every flag is one
+     over. Beside SAM's count on
+     the 86 of these pictures counted on 2026-12-12: SAM was over on 19 of
+     the 21 marked and on 4 of 58 liked; the vision model on 21 of 21 and 7
+     of the same 58. Both were over on 4 liked pictures, so some of what the
+     table calls a false alarm is a second figure the owner did not mind,
+     which no count can tell from one they would. SAM's count stays the
+     gate: fewer liked pictures flagged, and it costs a second where a
+     question costs several.
+   - **The face count is blind to it.** An extra figure seldom shows a face
+     the detector finds: 3 of 21.
+   - **Identity by `face_id` flags too many liked pictures to gate as it
+     stands, and whether it catches a wrong face is not measured.** Nobody
+     has faulted a picture `not_them` yet. On the liked pictures it could
+     score, it calls 8 of 51 not them, at the one threshold
+     (`IDENTITY_MATCH`) and against the one portrait a character has. It
+     could not say for 17 more, which have fewer faces than their scene has
+     people: 16 show no face the detector finds. §6.1's guess that this
+     judge "probably needs no owner taps at all" needs the marks before it
+     can be kept or dropped; what the liked pictures say is that the
+     threshold would have to move, or the comparison widen past one pose
+     (the reference bank of §6.2), first.
+   - **The clause questions are too noisy to gate.** One in three liked
+     pictures has a clause read as not shown. By field, on the liked
+     pictures: style 8 of 19, doing 11 of 73, expression 6 of 49, setting 3
+     of 61, clothes 3 of 72. A yes/no on style reads worst, as
+     `replay_judge::clauses` already says of light and camera.
+   - **Nothing stands for `body`,** the second most common fault (12 of
+     34). That, and taste, is where the taps are worth most (step 4).
+
+   - **What was fixed before the run, and what was not.** The bar (IL16)
+     and the judges' reasons were written before any picture was judged.
+     Three rules changed while the run was under way, with about a tenth of
+     the pictures read, and each flag is worked out again from the kept
+     reading whenever the table is printed, so all 102 are read by the
+     final rules. Identity says nothing where the picture has fewer faces
+     than its scene has people (it first read that as not them), and the
+     17 unscored are that rule's. A clause judge says nothing where a
+     clause went unanswered and none was read as missing (it first read
+     that as a pass); no question went unanswered, so it moved nothing. And
+     a Redraw that names a fault counts as the owner's verdict where no
+     thumb stands, which added one `body` picture. A thumb and a Redraw on
+     one picture in one chat read as the thumb: one picture here has both,
+     a thumbs down for `not_asked` and a Redraw for `extra_person`, and it
+     is the table's one `not_asked` mark.
+
+   So of §6.1's uses, only the people count may stand in for the owner
+   today, and it already does (step 2). Bank candidates and nightly renders
+   cannot be gated on identity or clauses as they stand. What would change
+   that: marks of `not_them`, `not_asked` and `clothes`, of which there is
+   1 between them; an identity judge that compares with more than the
+   portrait (the reference bank of §6.2); and the taste model.
 4. **Taste model and reference bank,** with bank candidates waiting for the
    owner at first. Bank entries gain their source-chat field and
    `forget::forget` its `imagelib/` arm (§5). If candidates are ranked in the
@@ -624,6 +842,13 @@ Each step is useful on its own, and each has a gate before the next.
   one space. WeMM-Embedding-Omni-5B and harrier stay documented as the
   other two options. The figures are the user docs' (Models and context →
   Embedding models) and live only there, so this section keeps none.
+  **Ruled 2026-12-11: the picture half (the projector) is loaded only while
+  image learning is switched on,** since it costs about 1 GiB loaded. The
+  launcher cannot read the switch, so `mecha features enable` and `disable`
+  rewrite the embedder's record and stop the server
+  (`embedder::follow_image_learning`), and `mecha embedder use` reads the
+  same switch. Step 1 shipped without that: the switch went on and the
+  server stayed text only until the owner asked why (2026-12-12).
   - **How it was chosen:** a bake-off rather than spec sheets, each
     candidate against harrier on the graph's own text retrieval (250
     questions over 5,000 episodes, a paired bootstrap, the rule written
@@ -638,7 +863,11 @@ Each step is useful on its own, and each has a gate before the next.
     document pages, not photographs. The reference-fidelity gate is the
     one this section asked for, because Jina had reported llama.cpp's
     vision encoder drifting from the reference on a related model.
-  - **Not done yet:** the switch is its own PR. It owes:
+  - **What the switch owed,** kept as the list of what a change of
+    embedder touches. It was built as the embedder catalog (#987, merged
+    2026-12-11), which settled some of these another way: the launcher
+    reads a record (`embedder.rs`) and carries no model's lines, and the
+    pin, alias and width are the catalog entry's. As written before it:
     - the query wording in `embed.rs`;
     - the GGUF pin (`recommend::EMBED_SOURCES`; `fetch.rs` only resolves
       it), and the embeddings slot's row in `recommend.rs` (its model line and its measured peak, which is a
@@ -662,13 +891,14 @@ Each step is useful on its own, and each has a gate before the next.
       9–10 minutes at 0.6B (`LLAMA-SERVER.md` §Embeddings).
 
     Text alone gives identical vectors without the vision and audio
-    projector, in less memory. But `--mmproj` is a launch flag on a port
-    that holds one model per process, so "only for pictures" means a
-    second unit holding the text weights twice, or a restart at the first
-    picture; the projector's memory is a property of how the unit is
-    launched, not of which features are on. Step 4 needs it loaded, and
-    loaded always means an install with image learning off pays for it
-    too.
+    projector, in less memory, which is why loading or dropping it
+    re-embeds nothing. `--mmproj` is a launch flag on a port that holds one
+    model per process, so "only for pictures" could mean a second unit
+    holding the text weights twice, a projector loaded always (an install
+    with image learning off pays for it too), or a restart. The ruling
+    above chose the restart, made when the switch is written and not at
+    the first picture: the record is rewritten and the on-demand server
+    stopped, so its next request starts as the switch says.
   - **The taste model's holdout agreement** is the check still owed: it
     needs verdicts, so it comes with step 4, and SigLIP 2 in a hash-locked
     sidecar remains the fallback if pictures prove too coarse in this space.
@@ -693,6 +923,45 @@ Each step is useful on its own, and each has a gate before the next.
   several renders with the best shown, how many, and when. *Proposed:* off
   by default; when on, only where a judge flagged the first render, with
   the count set by the owner.
+- **IL15. A restage at its scene's seed that counts over (added
+  2026-12-12; ruled the same day: "let's try that with a fresh seed").**
+  A restage with its setting in words is drawn at the scene's seed, which
+  keeps the room, unless it names a size. Until the ruling such a picture
+  was kept when it counted over, and the result said how many people it
+  seemed to show (§9 step 2, the 12-12 measurement: 32 of 152 one-person
+  restages with a words setting count over). *Built* (`imagegen::Again`;
+  `ARCHITECTURE.md` §Image generation, "A new picture is counted after it
+  is drawn"): it is drawn again at up to two fresh seeds as a new picture
+  is, and the first render is kept unless a later one is not over, so the
+  room is given up only for a picture without the extra person.
+  - **Why: the extra person is inherited through the kept seed.** Of the
+    one-person restages on record that share a seed with an earlier
+    picture (151 of the 179, on either kind of setting), 15 of the 25 that
+    followed one counting over at that seed count over themselves, against
+    16 of the 126 that followed one counting right.
+  - **What the replay found: it fixes fewer than half, and the room
+    moves.** The 33 that had counted over, drawn again from their recorded
+    calls on the built rule (no LoRA, as a replay draws): 9 counted one
+    over at the scene's seed and were drawn again, 4 were fixed and 5 were
+    not; 4 of 16 fresh-seed renders counted right; `layout_similarity` to
+    the picture restaged from was 0.66 at the median at the scene's seed
+    and 0.35 at fresh seeds. The owner shipped it on those numbers; the
+    manifest's `people_check.layout` is what real use is read by.
+  - A restage onto a room photo is an edit, is counted for the record
+    alone (since 2026-12-13), and is not part of this.
+- **IL16. A judge's bar (added 2026-12-13, open).** What a judge must
+  reach on the owner's rated pictures before it may stand in for the owner
+  on its axis: gate a bank candidate, pick among nightly renders, or call
+  for a redraw. *Proposed, and written into `imagelearn::calibrate::Bar`
+  before the first run so the numbers could not choose it:* at least 20
+  pictures the owner faulted for its reason and 50 the owner liked, each
+  scored by the judge; at least 0.70 of the faulted flagged, IL7's figure;
+  at most 0.10 of the liked flagged. A judge short of either count is
+  unmeasured and gates nothing, unless a rate it does have enough pictures
+  for is already outside the bar. Whether the bar is these numbers, whether
+  it is an owner setting beside IL7's, and whether it is read on the
+  owner's taps or waits for the uniform share, are the owner's to rule.
+  Nothing gates on a judge's row until then.
 
 ## 11. Out of scope
 

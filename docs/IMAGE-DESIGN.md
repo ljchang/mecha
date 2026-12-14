@@ -173,7 +173,7 @@ The planner reads the call against the picture's record and picks one render. No
 - **A scene keeps up to 10 people** (`MAX_PEOPLE`, twice `MAX_CAST`); people without library entries count here, not against the face budget.
 
 A change that does not fit falls back before it refuses (review S4):
-- **On a words setting,** a restage is drawn as a new picture from the words at the base seed, with up to `MAX_CAST` portraits. Under C5 an edit and a new picture both hold five faces, so there is no case where a words restage fits one and not the other; the fallback that mattered at the old budget of 3 (a restage needing more faces than an edit held) cannot arise, and more than five faces are refused on either setting.
+- **On a words setting,** a restage is drawn as a new picture from the words at the base seed, with up to `MAX_CAST` portraits. (Since 2026-12-12 one whose count of people is over is drawn again at fresh seeds, and the base-seed render is kept unless a later one counts right: `ARCHITECTURE.md` §Image generation, "A new picture is counted after it is drawn".) Under C5 an edit and a new picture both hold five faces, so there is no case where a words restage fits one and not the other; the fallback that mattered at the old budget of 3 (a restage needing more faces than an edit held) cannot arise, and more than five faces are refused on either setting.
 - **On a photo setting,** up to five people with faces are drawn in one pass (C5). More than five are refused in the scene's own terms, naming them.
 - **A person without a library entry** costs no budget; they are drawn from words.
 

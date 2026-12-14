@@ -596,6 +596,9 @@ pub struct Draft {
     /// Entries of a judgment's `because` the producer could not read as an
     /// index: dropped there, counted on the record.
     pub unreadable_support: usize,
+    /// Hypotheses and lessons the appraiser wrote as something other than
+    /// a sentence, passed over by the parser.
+    pub unreadable_notes: usize,
     /// What the owner's reactions suggest they want (I4) — hypotheses, never
     /// a goal the run serves.
     pub goal_hypotheses: Vec<String>,
@@ -982,9 +985,18 @@ pub struct TextAppraisal {
     /// other than a claim's index. Each was dropped and its judgment kept,
     /// so a judgment here can have less support than its author meant and
     /// never support it did not cite. Zero on a row from before the field,
-    /// when such a reply was refused whole.
+    /// when such a reply was refused whole. A floor on a row from
+    /// before a number that names no claim offered was counted here too
+    /// (2026-12-13): it was dropped and counted nowhere.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub support_unread: usize,
+    /// Hypotheses and lessons the appraiser wrote as something other than
+    /// a sentence. Each was passed over and the record kept, so the two
+    /// lists here can be shorter than their author meant. A floor: a
+    /// value that was no list counts once whatever it held. Zero on a row
+    /// from before the field, when such a reply was refused whole.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub notes_unread: usize,
     /// A bound cut something: the interpretation, the prediction, a
     /// hypothesis or lesson, the number of either, an assumption (either
     /// half, their number, or a blank one), or a judgment's support list (a
@@ -998,6 +1010,53 @@ pub struct TextAppraisal {
     /// which is later, so the window can only close later, never early.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_ended_at: Option<DateTime<Utc>>,
+    /// Set on the memory store's copy when its bearings on the charter
+    /// were made again under a changed line (`reappraisal.rs`). Never on
+    /// a row of the appraisal file, which keeps the record as first
+    /// written. One this build cannot read is absent, and the record is
+    /// then read again, which costs a call and invents nothing.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "de_reappraised"
+    )]
+    pub reappraised: Option<Reappraised>,
+}
+
+/// The mark a reappraisal leaves on the record it re-made.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reappraised {
+    /// When. No default: an object without it is no stamp.
+    pub at: DateTime<Utc>,
+    /// The model asked. Empty where none was: a record with no claim and
+    /// no assumption is stamped without a call.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub model: String,
+    /// The charter the record now stands read under: each line's id and a
+    /// digest of its words (`reappraisal::digest`). Never the words.
+    #[serde(default)]
+    pub under: std::collections::BTreeMap<String, String>,
+    /// How many changed lines were asked about this time.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub asked: usize,
+    /// Of those, the ones the record holds no bearing for afterwards.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unjudged: usize,
+    /// Support entries that named no claim of the record, dropped.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub support_unread: usize,
+    /// Answers dropped: about a goal that was not asked, with no bearing
+    /// this build reads, or a second one for a goal already answered.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub strays: usize,
+    /// How many times the record has been read again.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub times: usize,
+}
+
+fn de_reappraised<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Reappraised>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(v).ok())
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -1124,7 +1183,9 @@ impl TextAppraisal {
                 // several, and the cut is flagged like every other bound
                 // (review of #308). Then renumbered to the claims kept —
                 // an index to a dropped claim is grounding's loss, already
-                // counted there, not a cut.
+                // counted there, not a cut. (An index to no claim at all
+                // never gets here: `interpretation::parse_reply` drops and
+                // counts it.)
                 let because = crate::interpretation::remap_support(
                     j.because,
                     &admission,
@@ -1230,8 +1291,10 @@ impl TextAppraisal {
             placed: None,
             goals_unresolved,
             support_unread: draft.unreadable_support,
+            notes_unread: draft.unreadable_notes,
             clipped,
             session_ended_at: evidence.ended_at,
+            reappraised: None,
         })
     }
 }
@@ -3388,6 +3451,7 @@ mod tests {
             expected_act: Some(ExpectedAct::ReleasedUnchanged),
             unreadable_goals: 0,
             unreadable_support: 0,
+            unreadable_notes: 0,
             goal_hypotheses: vec!["The owner wants colleagues kept informed.".into()],
             lessons: vec!["Quote the date from the mail when passing it on.".into()],
             assumed: Vec::new(),
@@ -4124,9 +4188,11 @@ mod tests {
         });
         d.unreadable_goals = 1;
         d.unreadable_support = 2;
+        d.unreadable_notes = 1;
         store.record(&evidence, d, "m", &known()).unwrap();
         let got = &store.for_owner().unwrap().0[0];
         assert_eq!(got.support_unread, 2, "counted on the record");
+        assert_eq!(got.notes_unread, 1, "counted on the record");
         assert_eq!(
             got.judgments[0].goal,
             Some(GoalRef::Task("t-budget".into()))

@@ -972,7 +972,7 @@ fn split_json_note(content: &str) -> (Option<String>, Option<String>) {
 /// Whether `path` really is under the temp directory, where the web form's
 /// uploads are written: asked of the resolved path, and a path that does
 /// not resolve is not under it.
-fn under_scratch(path: &std::path::Path) -> bool {
+pub(crate) fn under_scratch(path: &std::path::Path) -> bool {
     let scratch = std::env::temp_dir();
     let scratch = scratch.canonicalize().unwrap_or(scratch);
     path.canonicalize()

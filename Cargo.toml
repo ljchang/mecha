@@ -1,5 +1,5 @@
 [workspace]
-members = ["mecha-core", "mecha-cli", "mecha-mail", "mecha-slack"]
+members = ["mecha-core", "mecha-cli", "mecha-mail", "mecha-netguard", "mecha-slack", "mecha-vault"]
 resolver = "2"
 
 [workspace.package]

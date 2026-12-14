@@ -528,6 +528,12 @@ impl Distiller {
 /// What the follow-up asks. It rides in the user turn, never in the frame:
 /// `DISTILLER_SYSTEM` is pinned (R25), and nothing here reaches what the
 /// graph extracts from.
+///
+/// The example has the judgments before the claims they cite, the order
+/// that lost support in the in-run ask (`appraisal_run::ASK`, which now
+/// asks for the claims first). It is left as it is here on what the store
+/// showed: the three records of 2026-12-12 and 12-13 dropped none of 13
+/// support entries. Measure this longer ask before reordering it.
 const APPRAISAL_ASK: &str = "\
 Separately from the episode, and for the user alone: write an APPRAISAL of \
 this session — not what happened, but what it meant. What happened relative \
@@ -672,6 +678,7 @@ pub(crate) fn legacy_appraisal_draft(
         expected_act_withheld: false,
         unreadable_goals: reply.unreadable_goals,
         unreadable_support: reply.unreadable_support,
+        unreadable_notes: reply.unreadable_notes,
         goal_hypotheses: reply.goal_hypotheses,
         lessons: reply.lessons,
         assumed: reply.assumed,
@@ -946,8 +953,23 @@ pub fn render_appraisal_inputs(i: &AppraisalInputs<'_>) -> String {
                 Some(crate::outbox::WritingOutcome::SentUnchanged) => {
                     let _ = writeln!(out, "{what}: it was released unchanged.");
                 }
+                // The words only: a pin holds the owner's local path and a
+                // hash, and neither belongs in an episode.
+                Some(crate::outbox::WritingOutcome::SentEdited)
+                    if d.owners_edit()
+                        && crate::carried::without_files(&d.args_before)
+                            == crate::carried::without_files(&d.args) =>
+                {
+                    let _ = writeln!(
+                        out,
+                        "{what}: the owner changed the files it carries, then released it."
+                    );
+                }
                 Some(crate::outbox::WritingOutcome::SentEdited) if d.owners_edit() => {
-                    let diff = crate::outbox::diff_args(&d.args_before, &d.args);
+                    let diff = crate::outbox::diff_args(
+                        &crate::carried::without_files(&d.args_before),
+                        &crate::carried::without_files(&d.args),
+                    );
                     let _ = writeln!(
                         out,
                         "{what}: the owner edited it, then released it. The edit:\n{}",
@@ -2811,8 +2833,11 @@ mod tests {
     }
 
     /// A reply that cannot be read stores nothing: no JSON, the wrong
-    /// shape anywhere, no interpretation — each refused whole, never the
-    /// parts that parsed stored as if they were all of it.
+    /// shape in what the record is judged by, no interpretation — each
+    /// refused whole, never the parts that parsed stored as if they were
+    /// all of it. A judgment's support and the model's own notes are the
+    /// two exceptions, each counted on the record
+    /// (`interpretation::parse_reply`).
     #[test]
     fn a_malformed_appraisal_reply_is_refused_whole() {
         use crate::appraisal_store::{Bearing, ExpectedAct, Pointer};
@@ -2836,10 +2861,6 @@ mod tests {
             (
                 r#"{"interpretation": "i", "claims": [{"statement": "s", "pointer": 4}]}"#,
                 Malformed::Shape("claims"),
-            ),
-            (
-                r#"{"interpretation": "i", "lessons": ["one", 2]}"#,
-                Malformed::Shape("lessons"),
             ),
             (
                 r#"{"interpretation": "i", "prediction": {"next": "x"}}"#,
@@ -2887,17 +2908,30 @@ mod tests {
                "judgments": [{"bearing": "advances", "because": ["the read worked", 1, -1, "2"]},
                              {"bearing": "obstructs", "because": "the write failed"},
                              {"bearing": "none", "because": 0},
-                             {"bearing": "advances", "because": {"claim": 0}}]}"#,
+                             {"bearing": "advances", "because": {"claim": 0}},
+                             {"bearing": "advances", "because": [0, 3, "9"]}],
+               "claims": [{"statement": "a", "pointer": "turn:0", "quote": "the first quote"},
+                          {"statement": "b", "pointer": "turn:0", "quote": "the second quote"},
+                          {"statement": "c", "pointer": "turn:0", "quote": "the third quote"}],
+               "goal_hypotheses": [{"goal": "task:t-1"}, "Wants it short."],
+               "lessons": 7}"#,
         )
         .unwrap();
-        assert_eq!(loose.judgments.len(), 4);
+        assert_eq!(loose.judgments.len(), 5);
         assert_eq!(loose.judgments[0].because, vec![1, 2]);
         assert_eq!(loose.judgments[0].bearing, Bearing::Good);
         assert_eq!(loose.judgments[1].because, Vec::<usize>::new());
         assert_eq!(loose.judgments[1].bearing, Bearing::Bad);
         assert_eq!(loose.judgments[2].because, vec![0]);
         assert_eq!(loose.judgments[3].because, Vec::<usize>::new());
-        assert_eq!(loose.unreadable_support, 4);
+        // A number that names no claim offered is no index either: three
+        // claims, so 3 and "9" are dropped and counted.
+        assert_eq!(loose.judgments[4].because, vec![0]);
+        assert_eq!(loose.unreadable_support, 6);
+        // And the model's own notes the same way, the count carried from
+        // the parser onto the draft the store is given.
+        assert_eq!(loose.goal_hypotheses, vec!["Wants it short.".to_string()]);
+        assert_eq!(loose.unreadable_notes, 2);
     }
 
     /// Cut off at the budget and refused are their own diagnoses, and each
@@ -3129,8 +3163,22 @@ mod tests {
         legacy.edited_by = None;
         legacy.resolved_by = None;
         let unchanged_by_run = sent("", None, Actor::OwnerApproved);
+        // The owner attached a file and changed no word.
+        let mut filed = sent("", None, Actor::Owner);
+        filed.args["attachments"] = json!([{
+            "name": "totals.pdf", "path": "/home/sam/private/totals.pdf", "size": 4,
+            "sha256": "ab".repeat(32),
+        }]);
+        filed.edited_by = Some(Actor::Owner);
         let _ = std::fs::remove_dir_all(&root);
-        let drafts = [&owner, &run_edit, &run_release, &legacy, &unchanged_by_run];
+        let drafts = [
+            &owner,
+            &run_edit,
+            &run_release,
+            &legacy,
+            &unchanged_by_run,
+            &filed,
+        ];
         let evidence = inputs_evidence(crate::agent::Taint::default());
         let known = KnownPointers::from_board(&json!({"items": []}));
         let text = render_appraisal_inputs(&AppraisalInputs {
@@ -3167,6 +3215,13 @@ mod tests {
         );
         assert!(text.contains("it was released unchanged."), "{text}");
         assert!(!text.contains("the owner released it unchanged"), "{text}");
+        assert!(
+            text.contains("the owner changed the files it carries, then released it."),
+            "{text}"
+        );
+        for leaked in ["/home/sam/private", &"ab".repeat(32)] {
+            assert!(!text.contains(leaked), "{leaked}: {text}");
+        }
     }
 
     /// Ruling 4 of SITUATED-APPRAISAL-DESIGN §8: the appraiser is asked a

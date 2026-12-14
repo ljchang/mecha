@@ -687,13 +687,48 @@ mecha replay 20260805T091500 --on-divergence error --json > replay.json   # CI g
 mecha replay ~/.mecha/sessions/20260805T091500-3f2a1b7c.jsonl -m qwen3-14b -p local
 ```
 
+## `imagelearn`
+
+What learns from your thumbs on pictures. Needs `image` and
+`image_learning` on.
+
+```
+mecha imagelearn calibrate [--report | --again] [--limit <N>] [--json]
+```
+
+| Flag | Description |
+|---|---|
+| `--report` | Ask nothing: print the table over the pictures already judged. |
+| `--again` | Ask about every rated picture again, also those already judged. |
+| `--limit <N>` | Judge at most N pictures in this run. |
+| `--json` | Print the table as JSON. |
+
+`calibrate` shows each picture you rated to the judges (the loaded vision
+model and the face reader), once, and prints how often each judge agrees
+with you. A picture counts as rated when a thumb stands on it, or when you
+pressed Redraw on it and did not say "nothing wrong, another". **caught** is
+the share it flagged of the pictures you faulted for the fault it looks for;
+**false alarms** is the share it flagged of the pictures you liked. A judge
+with too few rated pictures on a side reads `unmeasured`, unless a rate it
+does have enough pictures for already rules it out (`misses`). A run that
+was cut short picks up where it stopped. Use `--again` after installing the
+face detector, or to ask a different model. The run waits while a call is live or another run holds the
+model, and never loads a model the router does not hold; name another with
+`-p`. Your pictures are the ones you chose to rate, so the rates describe
+those, not every picture drawn.
+
+```bash
+mecha imagelearn calibrate              # judge what is new, then the table
+mecha imagelearn calibrate --report     # the table only
+```
+
 ## `outbox`
 
 Review, edit, release, or reject staged outbound actions. `list` is the default
 subcommand.
 
 ```
-mecha outbox [list|show|edit|review|approve|reconcile|reject|anticipate|outcome] [ARGS]
+mecha outbox [list|show|edit|attach|review|approve|reconcile|reject|anticipate|outcome] [ARGS]
 ```
 
 | Subcommand | Flag | Description |
@@ -706,6 +741,8 @@ mecha outbox [list|show|edit|review|approve|reconcile|reject|anticipate|outcome]
 | `edit` | `--json` | Edit all arguments, including recipients, as JSON. |
 | `edit` | `--body-file <FILE>` | Replace prose from a file; conflicts with `--json`. |
 | `edit` | `--args-file <FILE>` | Replace all arguments with a file's JSON object — `--json` without the editor; the web outbox's event editor writes through it. |
+| `attach` | `<ID> --attach <PATH>` | Add a file to a pending email draft (a new email or a reply); repeat for more. The file is copied into the outbox now. |
+| `attach` | `--remove <NAME>` | Take the file with that name off the draft. |
 | `review` | `[IDS]...` | Walk items one at a time, deciding each. Ids, or unique prefixes; several is fine. |
 | `review` | `--all` | Every pending item, subject to the filters. |
 | `review` | `--kind <KIND>` | Only `message` or only `publish`. |
@@ -2199,6 +2236,7 @@ mecha features disable <id>...
 | Feature | Requirement and next step |
 |---|---|
 | `mail_rules` | Requires `mail`; `mecha features enable mail mail_rules`. Install the sibling mail binary and [five-minute timer](#mail-rule). Defaults off. |
+| `invoices` | Needs the vault and its relay, which root installs: `sudo scripts/vault/install.sh --binary target/release/mecha-vault --relay target/release/mecha-vault-relay`, then `mecha features enable invoices` writes the `[[mcp]]` entry. mecha builds and fetches nothing for it. Defaults off. |
 | `github` | Needs the GitHub CLI on `PATH`, logged in (`gh auth login`), and `~/.mecha/github/repos.toml`; install `scripts/mecha-github-collect.{service,timer}` to [collect](#github) on a schedule. Defaults off. |
 
 Every optional feature has a switch in the global `config.toml`'s `[features]`
@@ -2305,7 +2343,7 @@ embeddings and OCR servers, started on their first request — each logging to
 model is chosen, so switching on the web app does not stand behind a chat
 model's download. A file mecha did not write is never replaced.
 
-`enable mail`, `docs` and `graph` also write the feature's `[[mcp]]` entry
+`enable mail`, `docs`, `invoices` and `graph` also write the feature's `[[mcp]]` entry
 where none runs its program or carries its name — the program by its
 absolute path, from `PATH` or `~/.cargo/bin`, results untrusted — and, where
 the config has no `[outbox]`, one staging mail's sends and documents' writes.

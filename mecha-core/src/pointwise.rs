@@ -391,6 +391,14 @@ pub fn draft_kind(item: &OutboxItem) -> Option<PointKind> {
         // shell that edits and releases its own draft does not get to set
         // the gold a candidate is judged against.
         "sent" if item.owners_edit() => {
+            // A draft whose files the owner changed is no point at all.
+            // The gold would hold pins, which no arm's call can produce;
+            // and with the pins left out of the gold, the one arm that
+            // could match is the one that sends the words without the
+            // file, graded as the owner's outcome (review of #1000).
+            if crate::carried::pins_of(&item.args) != crate::carried::pins_of(&item.args_before) {
+                return None;
+            }
             let form = |v: &Value| crate::counterfactual::draft_form(&Value::Null, v);
             (form(&item.args) != form(&item.args_before)).then_some(PointKind::EditedDraft)
         }
@@ -838,7 +846,20 @@ mod tests {
         let mut cosmetic = draft("sent", false);
         cosmetic.args = json!({"to": "dirk@example.invalid", "body": " Totals\n attached. "});
         assert!(cosmetic.edited());
-        for item in [&publish, &card, &cosmetic] {
+        // The owner attached a file and changed no word: the gold would be
+        // the pins, which no arm can produce.
+        let mut filed = draft("sent", false);
+        filed.args["attachments"] = json!([{
+            "name": "totals.pdf", "path": "/home/dirk/totals.pdf", "size": 4,
+            "sha256": "ab".repeat(32),
+        }]);
+        filed.edited_by = Some(crate::closure::Actor::Owner);
+        assert!(filed.owners_edit(), "or the case below proves nothing");
+        // Reworded and given a file: still no point.
+        let mut both = draft("sent", true);
+        both.args["attachments"] = filed.args["attachments"].clone();
+        assert!(both.owners_edit());
+        for item in [&publish, &card, &cosmetic, &filed, &both] {
             assert_eq!(draft_kind(item), None, "{}", item.id);
         }
         let mut anchorless = draft("rejected", false);

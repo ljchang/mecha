@@ -100,7 +100,10 @@ pub struct Forced {
     /// Whether any `[[rule]]` named `shell`. With none, the
     /// `strict_inline_eval` floor is unreachable and an approval-floor count
     /// of zero means "could not happen", not "did not happen" — a dash is
-    /// never a zero.
+    /// never a zero. A driven run keeps the floor behind its sandbox
+    /// (`ExecPolicy::keeping_the_floor`, R11), where every other run has
+    /// it lifted for a confined shell since #1001, so this field alone
+    /// still says whether the floor could fire.
     pub shell_rule_loaded: bool,
     /// Every `mecha.toml` found in the workspace (and the working directory's
     /// own), none of them merged: a driven run reads no project layer.

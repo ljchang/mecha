@@ -604,7 +604,7 @@ pub struct Counted {
 }
 
 impl Counted {
-    fn of(pairs: impl Iterator<Item = bool>) -> Self {
+    pub(crate) fn of(pairs: impl Iterator<Item = bool>) -> Self {
         let (mut hits, mut of) = (0, 0);
         for hit in pairs {
             of += 1;

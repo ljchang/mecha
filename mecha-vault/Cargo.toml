@@ -1,0 +1,46 @@
+[package]
+name = "mecha-vault"
+description = "A write-only store for the secrets an assistant uses and never reads: entries bound to the hosts and requests they are for, sealed at rest."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+# Not on crates.io until step 1's gate has passed (docs/VAULT-DESIGN.md §9):
+# a published version is forever, and this one is a store with no service
+# in front of it yet.
+publish = false
+
+# The dependency list is the invariant, and it is meant to be read: there is
+# no `mecha-core`, `mecha-cli`, `mecha-mail` or `mecha-slack` here and there
+# never should be, and neither `mecha-core` nor `mecha-cli` depends on this
+# crate (docs/VAULT-DESIGN.md §3). The second half is what keeps the code
+# that opens a secret out of the agent's address space. `tests/no_edge.rs`
+# reads the manifests and fails when either half stops being true.
+[dependencies]
+# The cipher, the key derivation, the digest and the random source. Already
+# in the tree under rustls, so the vault adds no cryptography of its own
+# and no new crate to audit.
+ring = "0.17"
+serde.workspace = true
+serde_json.workspace = true
+# A file crosses to mecha as base64 inside a tool's result, which is the
+# only form mecha's client saves one from. The workspace's own.
+base64.workspace = true
+# Wipes a key or a secret when it is dropped. Already in the tree.
+zeroize = "1"
+# The service's socket. The workspace's own, with nothing added.
+tokio.workspace = true
+# The owner's command. The same parser `mecha` uses, already in the tree.
+clap = { version = "4", features = ["derive"] }
+# Turning a terminal's echo off while a secret is typed.
+libc.workspace = true
+# The one list of addresses a request must not reach, shared with
+# `http_fetch` and the mail renderer. It depends on nothing.
+mecha-netguard = { path = "../mecha-netguard", version = "0.1.25" }
+# The request a token goes on. The workspace's own client and TLS, so the
+# vault speaks to a vendor with the stack the rest of mecha is run on.
+reqwest.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

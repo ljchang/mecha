@@ -75,7 +75,7 @@ sign it is load-bearing.)
 ## You write them. Nothing else can.
 
 **There is no `mecha skill install`, no registry client, no remote body, and no
-way for a model to author one.** Nothing here is derived from a session or
+way for a model to put one in the store.** Nothing here is derived from a session or
 proposed by `reflect`. That absence is the entire safety argument, and it is
 worth stating why it is an absence rather than a validated install path.
 
@@ -96,6 +96,66 @@ refuses it here the same way: **the store is global only, and there is nowhere
 in a project's `mecha.toml` to put a skill.** A project may narrow the set by
 name — useful, and always safe — and structurally cannot widen it (see
 [Configuring](#configuring) below).
+
+## The Settings pane, and drafts
+
+**Settings → Skills** in the [web app](/docs/features/interfaces/web) shows the
+store from a browser or a phone. Each installed skill is listed with its
+description, keywords, whether a run carries it or `[skills]` withholds it,
+any `tools:` narrowing, anything it asks for under `needs:`, and the names of
+the files beside its `SKILL.md`. A skill that did not load is listed too,
+with the loader's reason, so it can be fixed there.
+
+You can read a skill's `SKILL.md` and edit it in the page. **A save is checked
+before anything is written**: it has to parse with the reader every run loads
+through, and its `name` still has to match its directory. A save that fails
+either check is refused with the parser's own sentence and the file on disk
+is left as it was.
+
+**New skill** at the top of the list writes one in the page. You give it a
+name (lowercase letters, digits and hyphens; it is also the folder name) and
+the editor opens on a starter `SKILL.md` with that name, a placeholder
+description and a short body. Saving it is checked the same way as an edit,
+and two more things are refused: a name that is already installed, and a
+description that is still the placeholder. The name and the description are
+all a run sees before it loads a skill, so a run decides from that line
+alone and a placeholder would tell it nothing. A refused create leaves no
+folder behind. A skill made this way is text you typed in your own page,
+which is why it is trusted like one you wrote in an editor.
+
+A **draft** is a directory in `~/.mecha/skill-drafts/<name>/` holding a
+`SKILL.md` and, optionally, other files, with at most one level of folder.
+**Nothing loads from that directory.** A draft is text waiting for you to
+read it. The pane shows each draft's `SKILL.md` and the text of its other
+files, and offers three things:
+
+- **Install** copies the draft into the store and removes the draft. It is
+  refused if the `SKILL.md` would not load, if a skill of that name is
+  already installed, if anything in the draft is a symlink or otherwise not a
+  regular file, or if the draft holds more than 64 files or 4 MB. It is also
+  refused if the draft changed after the page read it, so what you install is
+  what you read.
+- **Edit** opens the draft's `SKILL.md` in the editor, so you can change it
+  before you install it. A save has to parse and keep the draft's name, as
+  an install would require, and it is refused if the draft changed after the
+  page read it. It writes the draft and installs nothing; the page then
+  reads the draft again, so Install is a yes to the edited text. The other
+  files in a draft are shown and are not edited here.
+- **Discard** deletes the draft.
+
+**Only your tap installs a draft.** There is no tool for it and no command a
+model can run, because an installed skill is treated as your own words (the
+next section), and that is true only if you are the one who put it there.
+Read a draft before installing it, wherever it came from. A file too long to
+show whole, or one that is not text, is marked on the page as installing
+unread.
+
+A new skill, an install or a saved edit takes effect at the next start: a terminal run
+reads the store when it starts, and web chats carry the change after
+`mecha serve` next restarts. The page says so each time.
+
+The pane does not delete an installed skill, add files beside a `SKILL.md`,
+or change `[skills] enabled` and `disabled`. Those stay at a terminal.
 
 ### Which is why a skill arms no taint
 
@@ -222,6 +282,15 @@ The [front door's](/docs/features/public-surface/frontdoor) extractor gets none 
 — it is issued a request with an empty tool list and no system prompt, so there
 is nothing to reach and no block to read.
 
+**A web chat carries your skills**, the set `mecha chat` carries outside a
+project (a project's `mecha.toml` can narrow it there and is not read here), and
+so does an [incognito chat](/docs/features/interfaces/incognito): loading one
+reads a file you wrote and writes nothing. What a chat has loaded is that
+chat's alone, and a `tools:` list narrows only the chat that loaded it. The
+server reads the store when it builds its agent, so a skill you add or edit
+reaches web chats after `mecha serve` restarts, or sooner if you switch models. A persona chat carries none, since a
+persona's prompt replaces the assistant's. Slack carries none yet.
+
 ## When a skill will not load
 
 Reported at startup by name and reason, and `mecha skills` exits non-zero:
@@ -259,7 +328,9 @@ and only one of them is a configuration mistake.
 
 ## What is deliberately not here
 
-- **An install command, a marketplace, or a registry client.**
+- **An install command, a marketplace, or a registry client.** The one
+  install there is copies a [draft](#the-settings-pane-and-drafts) from your
+  own machine, on your tap in the Settings page.
 - **Project-layer skills** — only project-layer *narrowing*.
 - **Model-authored skills**, including promoting a reflection into one.
 - **Remote bodies or runtime-fetched instructions.** A `SKILL.md` naming a URL

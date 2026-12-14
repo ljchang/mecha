@@ -147,10 +147,21 @@ It also picks a size: `square` (1024×1024), `landscape` (1344×768) or
   people in it, and when there are more than the scene has it draws the
   picture again at another seed, up to twice more, and keeps the best. A
   redraw adds a render's time; the count itself takes a second or two. A
-  picture that continues an earlier one keeps that one's seed so its room
-  stays the same, so it is counted but not drawn again: the result says
-  how many people it seems to show. `[image] people_check = false` turns
-  the count off.
+  picture that continues an earlier one is first drawn at that one's seed,
+  which keeps its room the same. When that render shows a person too many
+  it is drawn again at other seeds as well, and the first is kept unless a
+  later one no longer shows too many: the room can look different in a
+  picture fixed this way, and the result says so.
+  A picture that changes an earlier one (an edit, a retouch, people placed
+  in a room photo) is counted too, but only for the record: it is not
+  drawn again and nothing is said.
+  `[image] people_check = false` turns the count off. The count needs SAM
+  3.1 on the image server, which installs with the image feature. On a
+  server without it every picture is still drawn, none is counted, and
+  `mecha doctor` says so, with the server's reason and what mends it: on a
+  ComfyUI you set up yourself, either the checkpoint has to be in a folder
+  the server reads its checkpoints from, or the ComfyUI is older than its
+  SAM 3 node and needs updating.
 
 `mecha run`, `mecha batch` and evals can also pass a `seed` to reproduce a
 new picture. A chat's schema has no seed, since models mostly copied an
@@ -168,7 +179,8 @@ Under each picture:
   step between versions, and Edit, Regenerate and Download act on the
   version showing. It is off while a reply is running. On a persona call,
   Regenerate is in the picture viewer; talking over the redraw does not
-  stop it.
+  stop it. With image learning on it is called **Redraw**
+  (see thumbs, below).
 - **Download** saves the picture to your device. It is there in every chat,
   incognito and a locked persona's included; the file is fetched and saved
   by the page, so no picture address lands in your browser's history.
@@ -182,6 +194,25 @@ Under each picture:
   pictures can learn from them
   ([what is kept](#what-a-picture-leaves-behind)). An incognito chat has no
   thumbs and records nothing.
+- **Checking the automatic judges against your thumbs.** `mecha imagelearn
+  calibrate` shows every picture you rated to the local model and the face
+  reader, asks what each sees (how many people, whether the faces are the
+  characters', whether the picture shows what its scene says), and prints
+  how often each judge's complaint matches yours: of the pictures you
+  faulted for its reason (a thumbs down, or a Redraw with that reason), how
+  many it flagged, and of the pictures you liked, how many it flagged
+  anyway. It decides nothing; it is how you see
+  which judges are worth trusting. Each picture is asked about once, and
+  `--report` prints the table again without asking.
+- **Redraw**, also with image learning on, is what Regenerate becomes. Press
+  it and it asks why: one of the same six reasons, "nothing wrong, another",
+  or "no reason"; the ✕ closes the row without drawing. It then draws the
+  picture again exactly as Regenerate does. The reason is recorded and does
+  not change what is drawn yet. A reason, or none, counts against the
+  version you were looking at; "nothing wrong, another" counts against
+  nothing. On a call the button redraws at once with no reason asked, which
+  counts against the picture as "no reason" does. An incognito chat keeps
+  Regenerate.
 
 **One picture draws at a time, and up to three more wait their turn.** A
 picture asked for while another is drawing joins the line instead of
@@ -391,15 +422,24 @@ stay in its cache until you clear the site's data.
   chat, or forgetting a persona chat's memories, removes the records it
   wrote.
 - **Your verdicts, when image learning is on.** Each thumbs up or down, and each
-  Continue, Edit, download or save to the library, adds one line to
+  Redraw, Continue, Edit, download or save to the library, adds one line to
   `~/.mecha/imagelearn/events.jsonl`: the picture's fingerprint, which chat
   it was in, and what you did. It holds no prompt and none of the chat's
-  words. The picture itself is copied into `~/.mecha/imagelearn/blobs/`, up
+  words. The picture itself is copied into `~/.mecha/imagelearn/blobs/`
+  (not for a Redraw you marked "nothing wrong, another"), up
   to [`pin_budget_mb`](../../reference/configuration.md#image_learning);
   past that the verdict is still recorded and the card says the picture was
   not kept. Deleting an assistant chat removes its lines and pictures, and
   so does `mecha persona memory forget <name> --chat <id>` for a persona
-  chat. Nothing is recorded from an incognito chat.
+  chat. Nothing is recorded from an incognito chat. Taking a thumb back needs
+  the picture still among the chat's files: once the file is gone the page
+  cannot say which picture the thumb was on. What `mecha imagelearn
+  calibrate` learned of a rated picture is kept in
+  `~/.mecha/imagelearn/judged/` as numbers and yes/no answers, with none of
+  the scene's words, and goes when the chat's lines do. Switching image learning
+  on also has the [embeddings server](../models/embeddings.md#switching) load
+  its picture half, about 1 GiB more while that server is loaded. Recording
+  verdicts does not use it; the learning that comes after will.
 - **Each picture's prompt, for you, for now.** Beside every kept chat's
   transcript, `<chat>.prompts.log` holds one line per picture: what was
   drawn, how, and the prompt the image model was given, so prompts can be

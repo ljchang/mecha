@@ -135,7 +135,7 @@ mod tests {
         let first = capability_prompt(&assistant, &[]);
         ToolProfile::Assistant.narrow(&mut assistant, &[]);
         assert_eq!(capability_prompt(&assistant, &[]), first);
-        let names = assistant.available_names();
+        let names = assistant.available_names(&crate::tool::ToolCtx::default());
         let mut sorted = names.clone();
         sorted.sort();
         assert_eq!(names, sorted);

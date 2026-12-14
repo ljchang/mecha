@@ -207,6 +207,80 @@ pub fn check_image_learning(home: &Path) -> Vec<Finding> {
     out
 }
 
+/// The embedder's record (`embedder.choice`): whether this build can use
+/// it, and whether image learning is switched on over a server that could
+/// load its model's picture half and does not (`embedder::pictures_wanted`,
+/// handed in by the caller, who has the config; `None` where the config did
+/// not load, which is not "off": the record is still read, and nothing is
+/// said about a switch nobody could read).
+///
+/// `mecha features enable` keeps the switch and the record in step
+/// (`embedder::follow_image_learning`), and three ways lead here all the
+/// same: the projector was not downloaded when the switch went on (declined,
+/// or no terminal to ask at), the record is not as this mecha writes it and
+/// was left alone, or the switch was edited into `config.toml`, which goes
+/// through no command. One command repairs all three, and the owner who
+/// declined the download is told so until they take it or switch image
+/// learning off: the ruling is that the two agree.
+///
+/// A machine with no record, or one serving a model with no picture half,
+/// is not a finding yet: nothing embeds a picture until the learning step
+/// that does, and the way out is a change of model, which re-embeds every
+/// store and is a decision, not a repair. That step makes both a finding.
+pub fn check_embedder(home: &Path, pictures_wanted: Option<bool>) -> Vec<Finding> {
+    let choice = match crate::embedder::read_choice(home) {
+        Ok(Some(c)) => c,
+        Ok(None) => return Vec::new(),
+        // Whatever the switch says: the launcher refuses this record too,
+        // so nothing on the machine is embedding. No remedy, since which
+        // model to serve is the owner's to choose; the error names the
+        // command.
+        Err(e) => {
+            return vec![Finding {
+                component: "embeddings".to_string(),
+                severity: Severity::Broken,
+                summary: "the embedder's record cannot be used".to_string(),
+                detail: format!("{e:#}"),
+                remedy: None,
+            }]
+        }
+    };
+    if pictures_wanted != Some(true) || choice.pictures {
+        return Vec::new();
+    }
+    let Some(e) = crate::embedder::entry(&choice.id).filter(|e| e.projector.is_some()) else {
+        return Vec::new();
+    };
+    vec![Finding {
+        component: "embeddings".to_string(),
+        severity: Severity::Attention,
+        summary: "image learning is on, and the embeddings server loads no picture half"
+            .to_string(),
+        detail: format!(
+            "{} records {} without its projector, so the server refuses a picture. Either the \
+             projector was not downloaded when image learning was switched on, or the record \
+             is not as this mecha writes it and was left alone, or the switch was edited into \
+             config.toml by hand. Switching image learning off clears this too.",
+            crate::embedder::record_path(home).display(),
+            e.id
+        ),
+        remedy: Some(Remedy {
+            description: format!(
+                "record {}'s picture half and restart the embeddings server (fetches the \
+                 projector first if it is not downloaded)",
+                e.id
+            ),
+            argv: vec![
+                "mecha".to_string(),
+                "embedder".to_string(),
+                "use".to_string(),
+                e.id.to_string(),
+            ],
+            needs_terminal: false,
+        }),
+    }]
+}
+
 /// A pending draft older than this with no error has most likely been
 /// forgotten rather than deliberately parked — unless the owner's charter
 /// says otherwise; see [`Patience`].
@@ -310,6 +384,67 @@ fn owner_setpoint(
         sensor.setpoint_text.clone(),
         line.id.clone(),
     ))
+}
+
+/// An image server that said it cannot segment
+/// (`imagegen::Segmenting`): the picture tool asks before a picture it
+/// would count or mask and, told no, draws without, so every picture comes
+/// out and none says what it went without. Read from the record the tool
+/// keeps, never from the server: the answer is as old as the last picture
+/// that asked, and its age is said. A server other than `server`, the one
+/// `[image]` names now, is not reported; one that has never answered is not
+/// a finding, since nothing has asked it.
+///
+/// What mends it is said by which answer it gave: a ComfyUI with no SAM 3
+/// node is too old a ComfyUI, and one with the node and no checkpoint is a
+/// file or a folder. No remedy either way: a server's version and where it
+/// reads its checkpoints from are its own, and no mecha command writes
+/// them for a server mecha did not install.
+pub fn check_image_segmentation(home: &Path, server: &str, now: DateTime<Utc>) -> Vec<Finding> {
+    let all = match crate::imagegen::read_segmenting(&crate::imagegen::segment_record(home)) {
+        Ok(all) => all,
+        Err(e) => {
+            return vec![Finding::unreadable(
+                "image",
+                "the image server's segmentation record",
+                e,
+            )]
+        }
+    };
+    let Some(said) = all.get(server).filter(|s| !s.can) else {
+        return Vec::new();
+    };
+    // By the answer: the checkpoint's folder is no help to a ComfyUI that
+    // has no node to load it with. A reason this build does not know (the
+    // record is a file, and another build may have written it) gets no
+    // advice: none is better than the wrong one said plainly.
+    let mend = if said.why == crate::imagegen::SEGMENT_NO_NODE {
+        " The server's ComfyUI must have the `SAM3_Detect` node, which ships with ComfyUI \
+         itself in the releases that have SAM 3: this one predates it and needs updating."
+            .to_string()
+    } else if said.why == crate::imagegen::SEGMENT_NO_MODEL {
+        format!(
+            " The server must list `{}` among its checkpoints, from a folder it reads.",
+            crate::imagegen::SEGMENT_MODEL
+        )
+    } else {
+        String::new()
+    };
+    vec![Finding {
+        component: "image".to_string(),
+        severity: Severity::Attention,
+        summary: "the image server cannot segment, so no picture is counted for extra people"
+            .to_string(),
+        detail: format!(
+            "{server} first said so {}: {}. Until it can, a picture's people are not counted \
+             or drawn again when there are too many, and a mask asked for by words is not \
+             made.{mend} A picture that would be counted, or a mask asked for by words, \
+             asks again, and this clears when the answer changes.",
+            render_age(now, &said.since),
+            said.why,
+        ),
+        remedy: None,
+    }]
 }
 
 /// The owner's LoRA registry (`loras`, `docs/LORA-DESIGN.md` §3): every
@@ -661,6 +796,7 @@ pub fn examine_with(home: &Path, mail: &MailStores, now: DateTime<Utc>) -> Vec<F
     findings.extend(check_questions(&home.join("questions"), now, charter));
     findings.extend(check_followups(&home.join("followups"), now));
     findings.extend(check_job_proposals(&home.join("job-proposals")));
+    findings.extend(check_statements(home));
     findings.extend(check_frontdoor(&home.join("requests"), now, charter));
     findings.extend(check_triggers(&home.join("triggers"), now, charter));
     findings.extend(check_hud(&home.join("hud"), now));
@@ -1517,6 +1653,38 @@ fn check_job_proposals(root: &Path) -> Vec<Finding> {
         )),
     }
     out
+}
+
+/// The owner's marks of card statements (`statement::Marks`): only whether
+/// each month's file reads. One that does not is a month no mail can be
+/// marked for, since the month's list is added up from that file. Whether
+/// the vault holds the same list is not asked: that is a socket, and this
+/// reads files.
+fn check_statements(home: &Path) -> Vec<Finding> {
+    let months = match crate::statement::Marks::under(home).months() {
+        Ok(months) => months,
+        Err(why) => {
+            return vec![Finding::unreadable(
+                "invoices",
+                "the marked card statements",
+                why,
+            )]
+        }
+    };
+    months
+        .into_iter()
+        .filter_map(|(month, marked)| {
+            let why = marked.err()?;
+            Some(Finding::unreadable(
+                "invoices",
+                &format!(
+                    "the card statements marked for {month} — no mail can be marked for that \
+                     month until the file is fixed or removed"
+                ),
+                why,
+            ))
+        })
+        .collect()
 }
 
 // --- frontdoor --------------------------------------------------------------
@@ -3566,6 +3734,51 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// No marks is no finding, and neither is a month that reads; a month
+    /// whose file does not read is named, and the others are still read.
+    #[test]
+    fn a_month_of_marked_statements_that_does_not_read_is_named() {
+        let home = std::env::temp_dir().join(format!("mecha-doctor-stmt-{}", uuid::Uuid::new_v4()));
+        assert!(check_statements(&home).is_empty());
+        let marks = crate::statement::Marks::under(&home);
+        let month = |text: &str| crate::statement::Month::parse(text).unwrap();
+        let mark = crate::statement::Mark {
+            account: "work".into(),
+            thread: "t-1".into(),
+            message: "<m1@example.org>".into(),
+            sha256: "a".repeat(64),
+            marked_at: "2026-12-13T12:00:00Z".into(),
+            vendors: vec!["acme-cloud".into()],
+        };
+        marks.add(month("2026-11"), mark.clone()).unwrap();
+        marks.add(month("2026-12"), mark).unwrap();
+        assert!(check_statements(&home).is_empty());
+
+        let dir = home.join("statements");
+        std::fs::write(dir.join("2026-12.json"), "{").unwrap();
+        // Neither a month's file: a half-written one and a stranger's.
+        std::fs::write(dir.join(".2026-10.json.new"), "{").unwrap();
+        std::fs::write(dir.join("notes.json"), "{").unwrap();
+        let found = check_statements(&home);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].component, "invoices");
+        assert!(found[0].summary.contains("marked for 2026-12"), "{found:?}");
+        assert!(found[0].detail.contains("2026-12.json"), "{found:?}");
+        // The month that reads is still listed, oldest first.
+        let months = marks.months().unwrap();
+        assert_eq!(months.len(), 2);
+        assert_eq!(months[0].0, month("2026-11"));
+        assert!(months[0].1.is_ok() && months[1].1.is_err());
+
+        // A directory that cannot be listed is one finding, not none.
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::write(&dir, "a file where the directory goes").unwrap();
+        let found = check_statements(&home);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].summary.contains("the marked card statements"));
+        let _ = std::fs::remove_dir_all(home);
+    }
+
     /// No store is no finding; an unreadable record is one, because it stops
     /// every new proposal; and a proposal undecided past its own time is
     /// named, while one still ahead of its time is not.
@@ -3638,6 +3851,140 @@ mod tests {
             found[0].summary
         );
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    /// Image learning on over a record that could name its model's picture
+    /// half and does not is said, with the command that repairs it; a state
+    /// no command repairs, and image learning off, is silent. A record this
+    /// build cannot use is said whatever the switch.
+    #[test]
+    fn the_embedder_s_record_is_said_where_it_cannot_serve_what_is_switched_on() {
+        use crate::embedder::{write_choice, EMBEDDINGGEMMA_2, HARRIER};
+        let home = std::env::temp_dir().join(format!("mecha-doctor-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&home).unwrap();
+        assert!(check_embedder(&home, Some(true)).is_empty(), "no record");
+        write_choice(&home, &EMBEDDINGGEMMA_2, false).unwrap();
+        assert!(check_embedder(&home, Some(false)).is_empty(), "off");
+        assert!(
+            check_embedder(&home, None).is_empty(),
+            "a switch nobody read"
+        );
+        let found = check_embedder(&home, Some(true));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].component, "embeddings");
+        assert_eq!(found[0].severity, Severity::Attention);
+        assert_eq!(
+            found[0].remedy.as_ref().unwrap().argv,
+            ["mecha", "embedder", "use", "embeddinggemma-2"]
+        );
+        write_choice(&home, &EMBEDDINGGEMMA_2, true).unwrap();
+        assert!(check_embedder(&home, Some(true)).is_empty(), "loaded");
+        write_choice(&home, &HARRIER, false).unwrap();
+        assert!(
+            check_embedder(&home, Some(true)).is_empty(),
+            "no picture half"
+        );
+        // A record naming no model this build knows: said with image
+        // learning on, off, or unread behind a config that did not load,
+        // since the launcher refuses it either way.
+        std::fs::write(crate::embedder::record_path(&home), "EMBED_ID=retired\n").unwrap();
+        for wanted in [Some(true), Some(false), None] {
+            let found = check_embedder(&home, wanted);
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert_eq!(found[0].severity, Severity::Broken);
+            assert!(found[0].detail.contains("mecha embedder use"), "{found:?}");
+        }
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    /// A server that said it cannot segment is a finding with why and since
+    /// when; one that can, one never asked, and another server's answer are
+    /// silent; a record that does not read is said, never taken for "can".
+    #[test]
+    fn an_image_server_that_cannot_segment_is_said() {
+        use crate::imagegen::{
+            segment_record, Segmenting, SEGMENT_MODEL, SEGMENT_NO_MODEL, SEGMENT_NO_NODE,
+        };
+        let home = std::env::temp_dir().join(format!("mecha-doctor-{}", uuid::Uuid::new_v4()));
+        let record = segment_record(&home);
+        std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+        let here = "http://127.0.0.1:8188/";
+        let now = DateTime::parse_from_rfc3339("2026-12-15T15:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        assert!(
+            check_image_segmentation(&home, here, now).is_empty(),
+            "no record"
+        );
+        let why = std::cell::Cell::new(SEGMENT_NO_MODEL);
+        let write = |entries: &[(&str, bool)]| {
+            let all: std::collections::BTreeMap<String, Segmenting> = entries
+                .iter()
+                .map(|(server, can)| {
+                    (
+                        server.to_string(),
+                        Segmenting {
+                            can: *can,
+                            why: if *can { "" } else { why.get() }.to_string(),
+                            since: "2026-12-12T14:00:00Z".to_string(),
+                        },
+                    )
+                })
+                .collect();
+            std::fs::write(&record, serde_json::to_vec(&all).unwrap()).unwrap();
+        };
+        write(&[(here, true)]);
+        assert!(
+            check_image_segmentation(&home, here, now).is_empty(),
+            "it can"
+        );
+        write(&[("http://127.0.0.1:9999/", false)]);
+        assert!(
+            check_image_segmentation(&home, here, now).is_empty(),
+            "another server"
+        );
+        write(&[(here, false), ("http://127.0.0.1:9999/", true)]);
+        let found = check_image_segmentation(&home, here, now);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].component, "image");
+        assert_eq!(found[0].severity, Severity::Attention);
+        assert!(found[0].remedy.is_none());
+        // The age, never the raw stamp; and the checkpoint is what mends it.
+        for part in [
+            here,
+            "first said so 3d ago",
+            SEGMENT_NO_MODEL,
+            SEGMENT_MODEL,
+        ] {
+            assert!(
+                found[0].detail.contains(part),
+                "{part}: {}",
+                found[0].detail
+            );
+        }
+        assert!(!found[0].detail.contains("2026-12-12T"), "{found:?}");
+        // No node to load a checkpoint with: the checkpoint's folder is not
+        // the advice.
+        why.set(SEGMENT_NO_NODE);
+        write(&[(here, false)]);
+        let found = check_image_segmentation(&home, here, now);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].detail.contains("needs updating"), "{found:?}");
+        assert!(!found[0].detail.contains(SEGMENT_MODEL), "{found:?}");
+        // A reason this build does not know is said as written, with no
+        // advice: neither mend is claimed for it.
+        why.set("a reason from another build");
+        write(&[(here, false)]);
+        let found = check_image_segmentation(&home, here, now);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].detail.contains("a reason from another build"));
+        assert!(!found[0].detail.contains("needs updating"), "{found:?}");
+        assert!(!found[0].detail.contains(SEGMENT_MODEL), "{found:?}");
+        std::fs::write(&record, "not json").unwrap();
+        let found = check_image_segmentation(&home, here, now);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].summary.starts_with("store unreadable"));
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// No image-learning store is no verdicts and no finding; a line that

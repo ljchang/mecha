@@ -877,6 +877,24 @@ impl McpClient {
         stopped
     }
 
+    /// A method only mecha's own code calls, sent to a first-party
+    /// server: the one public way past the tool list
+    /// (`VAULT-DESIGN.md` §7). Which server and which method are mecha's
+    /// own table's (`effect::harness_methods`), so this reaches nothing
+    /// an operator's entry or a server's own word could add, and it is
+    /// refused here, before anything is written to the server.
+    pub async fn harness_request(&self, method: &str, params: Value) -> Result<Value> {
+        let allowed = self
+            .first_party
+            .is_some_and(|s| crate::tool::effect::harness_methods(s).contains(&method));
+        anyhow::ensure!(
+            allowed,
+            "`{method}` is not a method mecha's own code sends the server `{}`",
+            self.name
+        );
+        self.request(method, params).await
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -1165,6 +1183,9 @@ impl McpClient {
                     asks_background && effect != Some(crate::tool::effect::Effect::Workspace);
 
                 Some(McpTool {
+                    says_saved: self
+                        .first_party
+                        .and_then(|s| crate::tool::effect::told_what_was_saved(s, &remote_name)),
                     carries_files: self
                         .first_party
                         .is_some_and(|s| crate::tool::effect::carries_files(s, &remote_name)),
@@ -1193,6 +1214,14 @@ impl McpClient {
                         // a tool this repo can read — see `Egress::Blind`.
                         egress: if hint("openWorldHint") {
                             Egress::Chosen
+                        } else if self
+                            .first_party
+                            .is_some_and(|s| crate::tool::effect::fetches_fixed(s, &remote_name))
+                        {
+                            // mecha's own table, never the server's word:
+                            // a first-party tool this repo can read, which
+                            // fetches from addresses no model writes.
+                            Egress::Blind
                         } else {
                             Egress::None
                         },
@@ -1298,6 +1327,17 @@ impl McpClient {
 /// server, so it is tamed before it names anything here.
 pub const FILENAME_META: &str = "mecha-factory.ai/filename";
 
+/// The `_meta` key on a `resource` part's contents holding what to say
+/// back to the server once that file is written, for a tool the table
+/// says is told (`effect::told_what_was_saved`). The server's own
+/// object, handed back to the same server untouched and shown to no
+/// model.
+pub const SAVED_META: &str = "mecha-factory.ai/saved";
+
+/// The most of those one result may carry back. A server's objects, so
+/// they are counted before they are sent anywhere.
+const MAX_SAID_SAVED: usize = 256;
+
 /// The workspace folder a server's saved files land in.
 pub const SAVED_FILES_DIR: &std::ffi::CStr = c"attachments";
 
@@ -1320,27 +1360,40 @@ pub const SAVED_PREFIX: &str = "saved: ";
 /// will not decode, is over [`MAX_SAVED_FILE`], or cannot be written makes
 /// the whole result an error that names what was and was not saved — never
 /// a success that quietly lacks the file.
-fn saved_files(mut result: Value, workspace: &Path) -> Value {
+#[cfg(test)]
+fn saved_files(result: Value, workspace: &Path) -> Value {
+    saved_files_noting(result, workspace).0
+}
+
+/// [`saved_files`], and beside the result each written file's
+/// [`SAVED_META`] object, in the order the files were written. Only a
+/// file that is on disk is in the list: one that failed is not, and one
+/// written before another failed is.
+fn saved_files_noting(mut result: Value, workspace: &Path) -> (Value, Vec<Value>) {
     use base64::Engine as _;
     if result.get("isError").and_then(Value::as_bool) == Some(true) {
-        return result;
+        return (result, Vec::new());
     }
     let Some(parts) = result.get_mut("content").and_then(Value::as_array_mut) else {
-        return result;
+        return (result, Vec::new());
     };
     let blobs = |p: &Value| p["type"] == "resource" && p["resource"]["blob"].is_string();
     if !parts.iter().any(blobs) {
-        return result;
+        return (result, Vec::new());
     }
     let files = match crate::workspace_files::WorkspaceFiles::open(workspace) {
         Ok(files) => files,
         Err(e) => {
-            return refused(format!(
-                "Not saved: this chat's folder could not be opened ({e}), so the file has \
-                 nowhere to go."
-            ))
+            return (
+                refused(format!(
+                    "Not saved: this chat's folder could not be opened ({e}), so the file has \
+                     nowhere to go."
+                )),
+                Vec::new(),
+            )
         }
     };
+    let mut written = Vec::new();
     let mut lines = Vec::new();
     let mut rest = Vec::new();
     let mut failures = Vec::new();
@@ -1374,6 +1427,9 @@ fn saved_files(mut result: Value, workspace: &Path) -> Value {
         };
         match files.save_new(SAVED_FILES_DIR, &name, &bytes) {
             Ok(path) => {
+                if let Some(note) = resource["_meta"].get(SAVED_META) {
+                    written.push(note.clone());
+                }
                 let kind = resource["mimeType"]
                     .as_str()
                     .map(tame_mime)
@@ -1399,11 +1455,14 @@ fn saved_files(mut result: Value, workspace: &Path) -> Value {
         } else {
             format!(" Saved anyway: {}.", saved.join(", "))
         };
-        return refused(format!("Not saved: {}.{saved}", failures.join("; ")));
+        return (
+            refused(format!("Not saved: {}.{saved}", failures.join("; "))),
+            written,
+        );
     }
     lines.extend(rest);
     *parts = lines;
-    result
+    (result, written)
 }
 
 /// A `tools/call` result that is an error in the harness's words.
@@ -1478,6 +1537,10 @@ fn chat_folder(workspace: &Path) -> Option<String> {
 
 #[derive(Clone)]
 struct McpTool {
+    /// The method this tool's server is told on which of its files the
+    /// harness wrote (`effect::told_what_was_saved`); `None` for every
+    /// tool but the table's.
+    says_saved: Option<&'static str>,
     /// mecha's own table says this tool sends workspace files
     /// (`effect::carries_files`): pinned at staging, attached at release.
     carries_files: bool,
@@ -1638,10 +1701,46 @@ impl McpTool {
             Err(e) => return failed_output("MCP call failed: ", e),
         };
         let workspace = ctx.workspace.clone();
-        let saved = tokio::task::spawn_blocking(move || saved_files(result, &workspace)).await;
-        match saved {
-            Ok(result) => self.client.output_of(&result),
-            Err(e) => ToolOutput::err(format!("Not saved: the save stopped ({e}).")),
+        let saved =
+            tokio::task::spawn_blocking(move || saved_files_noting(result, &workspace)).await;
+        let (mut result, written) = match saved {
+            Ok(saved) => saved,
+            Err(e) => return ToolOutput::err(format!("Not saved: the save stopped ({e}).")),
+        };
+        if let Some(untold) = self.say_saved(written).await {
+            // Never a success that quietly leaves the server believing
+            // otherwise: the files are here, and the run is told the
+            // server will hand them over again.
+            if let Some(parts) = result.get_mut("content").and_then(Value::as_array_mut) {
+                parts.push(json!({"type": "text", "text": untold}));
+            }
+        }
+        self.client.output_of(&result)
+    }
+
+    /// Tells the server which files were written, where mecha's table
+    /// says this tool's server is told (`effect::told_what_was_saved`).
+    /// `None` when there was nothing to say or it was said; otherwise
+    /// the harness's line for the run, in fixed words: what a server
+    /// answers to this is not shown.
+    async fn say_saved(&self, written: Vec<Value>) -> Option<String> {
+        let method = self.says_saved?;
+        if written.is_empty() {
+            return None;
+        }
+        let count = written.len();
+        if count > MAX_SAID_SAVED {
+            return Some(format!(
+                "Note: the server was not told these {count} files were saved (more than one \
+                 answer may carry), so it may hand them over again."
+            ));
+        }
+        match self.client.request(method, json!({"files": written})).await {
+            Ok(_) => None,
+            Err(_) => Some(format!(
+                "Note: the files above are saved here, but the server could not be told so, \
+                 so it will hand the same {count} over again on the next call."
+            )),
         }
     }
 
@@ -2308,7 +2407,7 @@ for line in sys.stdin:
                   "serverInfo": {"name": "mail", "version": "0"}}
     elif method == "tools/list":
         result = {"tools": [
-            dict({"name": "mail_attachment_get", "description": "fetch", "inputSchema": {"type": "object"},
+            dict({"name": "mail_message_pdf" if "pdf" in sys.argv else "mail_attachment_get", "description": "fetch", "inputSchema": {"type": "object"},
                   "annotations": {"readOnlyHint": True, "openWorldHint": False}},
                  **({"_meta": {"mecha-factory.ai/background": True}} if "bg" in sys.argv else {}))]}
     elif method == "tools/call":
@@ -2359,9 +2458,64 @@ for line in sys.stdin:
             from_operator,
             ..Default::default()
         };
-        let client = McpClient::connect(&cfg, &unconfined(), root).await.unwrap();
+        // This fixture is the one here that executes the file it just wrote
+        // (the others hand a script to `python3`). Another test thread's fork
+        // can hold the write descriptor for the instant before its exec, and
+        // the spawn then answers `ExecutableFileBusy`; it clears on its own,
+        // so it is retried briefly.
+        let mut tries = 0;
+        let client = loop {
+            match McpClient::connect(&cfg, &unconfined(), root).await {
+                Err(e)
+                    if tries < 20
+                        && e.chain().any(|c| {
+                            c.downcast_ref::<std::io::Error>().is_some_and(|io| {
+                                io.kind() == std::io::ErrorKind::ExecutableFileBusy
+                            })
+                        }) =>
+                {
+                    tries += 1;
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+                other => break other.unwrap(),
+            }
+        };
         let tools = client.list_tools().await.unwrap();
         Arc::clone(&tools[0])
+    }
+
+    /// The fixture outlasts a write descriptor still open on its program:
+    /// what another test thread's fork holds for an instant on a busy
+    /// runner, held here for longer so the spawn must meet it. Linux
+    /// only: macOS runs a file that is open for writing, so there the
+    /// start never meets the hold and the test would say nothing.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn the_attachment_fixture_outlasts_a_program_still_open_for_writing() {
+        let root = attachment_root("busy");
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        let held = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(root.join("bin/mecha-mail"))
+            .unwrap();
+        let hold = std::time::Duration::from_millis(200);
+        let began = std::time::Instant::now();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(hold);
+            drop(held);
+        });
+        let tool = attachment_tool(&root, "mecha-mail", true).await;
+        assert_eq!(tool.name(), "mail_attachment_get");
+        // A start that returned before the descriptor closed never met it,
+        // and would say nothing about the retry.
+        assert!(
+            began.elapsed() >= hold,
+            "the fixture started inside the hold"
+        );
+        release.join().unwrap();
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn attachment_root(name: &str) -> PathBuf {
@@ -2377,6 +2531,373 @@ for line in sys.stdin:
             workspace: root.join("chat"),
             ..Default::default()
         }
+    }
+
+    /// A message printed to a PDF fetches the pictures the message names,
+    /// so mecha's own table makes it a blind sender: outside the interlock
+    /// (no model writes an address), inside the leak guard. The class is
+    /// the table's and never the server's: the same tool name from a
+    /// server the operator did not name is no sender and saves no file.
+    #[tokio::test]
+    async fn a_first_party_message_pdf_is_a_blind_sender_and_saves_its_file() {
+        let root = attachment_root("pdf");
+        let tool = attachment_tool_with(&root, "mecha-mail", true, &["pdf"]).await;
+        assert_eq!(tool.name(), "mail_message_pdf");
+        assert_eq!(tool.effect(), Some(crate::tool::effect::Effect::Workspace));
+        assert_eq!(tool.capabilities().egress, Egress::Blind);
+        assert!(tool.capabilities().can_send());
+        assert!(tool.read_only());
+        let out = tool
+            .call(json!({"mode": "ok"}), &in_chat(&root))
+            .await
+            .unwrap();
+        assert!(
+            out.content.starts_with("saved: attachments/"),
+            "{}",
+            out.content
+        );
+
+        // The attachment tool beside it fetches nothing.
+        let plain = attachment_tool(&root, "mecha-mail", true).await;
+        assert_eq!(plain.capabilities().egress, Egress::None);
+
+        // A project's server of the same name is not mecha's.
+        let theirs = attachment_tool_with(&root, "mecha-mail", false, &["pdf"]).await;
+        assert_eq!(theirs.capabilities().egress, Egress::None);
+        assert_eq!(theirs.effect(), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A made-up vault relay: the one tool, a month's answer as two
+    /// files each carrying what to say back, and a record beside itself
+    /// of what it was told was saved. `deaf` in its arguments has it
+    /// refuse to be told.
+    const RELAY_SERVER: &str = r#"#!/usr/bin/env python3
+import base64, json, os, sys
+told = os.path.join(os.path.dirname(os.path.abspath(__file__)), "told.jsonl")
+for line in sys.stdin:
+    msg = json.loads(line)
+    if "id" not in msg:
+        continue
+    method = msg.get("method")
+    reply = {"jsonrpc": "2.0", "id": msg["id"]}
+    if method == "initialize":
+        reply["result"] = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
+                           "serverInfo": {"name": "mecha-vault-relay", "version": "0"}}
+    elif method == "tools/list":
+        reply["result"] = {"tools": [{"name": "invoice_fetch", "description": "a month's invoices",
+            "inputSchema": {"type": "object", "properties": {"period": {"type": "string"}},
+                            "required": ["period"], "additionalProperties": False},
+            "annotations": {"readOnlyHint": False, "openWorldHint": "open" in sys.argv}}]}
+    elif method == "tools/call":
+        period = msg["params"]["arguments"]["period"]
+        def part(vendor, ident, data):
+            name = vendor + "-" + period + "-" + ident + ".pdf"
+            return {"type": "resource", "resource": {
+                "uri": "attachment:///" + name, "mimeType": "application/pdf",
+                "blob": base64.b64encode(data).decode(),
+                "_meta": {"mecha-factory.ai/filename": name,
+                          "mecha-factory.ai/saved": {"period": period, "vendor": vendor, "id": ident}}}}
+        second = part("acme-cloud", "inv-12", b"%PDF-1.7 two")
+        if period == "2026-10":
+            second["resource"]["blob"] = "not base64 !"
+        reply["result"] = {"isError": False, "content": [
+            {"type": "text", "text": "acme-cloud: fetched"},
+            part("acme-cloud", "inv-11", b"%PDF-1.7 one"), second]}
+    elif method in ("mecha/vault/vendors", "mecha/vault/need", "mecha/vault/approve"):
+        with open(os.path.join(os.path.dirname(told), "asked.jsonl"), "a") as f:
+            f.write(method + "\n")
+        reply["result"] = {"vendors": [{"vendor": "acme-cloud", "name": "Acme Cloud",
+                                        "descriptors": ["ACME*CLOUD"]}]}
+    elif method == "mecha/vault/saved":
+        if "deaf" in sys.argv:
+            reply["error"] = {"code": -32000, "message": "the vendor's own words"}
+        else:
+            with open(told, "a") as f:
+                f.write(json.dumps(msg["params"]) + "\n")
+            reply["result"] = {"saved": len(msg["params"]["files"])}
+    else:
+        reply["result"] = {}
+    sys.stdout.write(json.dumps(reply) + "\n")
+    sys.stdout.flush()
+"#;
+
+    /// The relay above under `program`, connected through the entry the
+    /// feature writes into a global config (or, `theirs`, through the
+    /// same entry read as a project's), and its one tool.
+    async fn relay_tool(root: &Path, program: &str, theirs: bool, deaf: bool) -> Arc<dyn Tool> {
+        let args: &[&str] = if deaf { &["deaf"] } else { &[] };
+        relay_tool_with(root, program, theirs, args, "").await
+    }
+
+    /// The same, with arguments for the made-up relay (`deaf`, or `open`
+    /// to have it set `openWorldHint`) and a line a hand edit added to
+    /// the entry's forced capabilities.
+    async fn relay_tool_with(
+        root: &Path,
+        program: &str,
+        theirs: bool,
+        args: &[&str],
+        forced: &str,
+    ) -> Arc<dyn Tool> {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = root.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let script = bin.join(program);
+        std::fs::write(&script, RELAY_SERVER).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let wiring = crate::feature::mcp_wiring(crate::feature::Feature::Invoices).unwrap();
+        let file = root.join("config.toml");
+        let _ = std::fs::remove_file(&file);
+        std::fs::write(&file, "").unwrap();
+        assert!(
+            crate::feature::write_mcp_entry(&file, &wiring, &script)
+                .unwrap()
+                .wrote_entry
+        );
+        if !forced.is_empty() {
+            // The entry's forced capabilities are the file's last table,
+            // so a line added at its end is one more of them.
+            let text = std::fs::read_to_string(&file).unwrap();
+            assert!(text.trim_end().ends_with("destructive = true"), "{text}");
+            std::fs::write(&file, format!("{}\n{forced}\n", text.trim_end())).unwrap();
+        }
+        let cfg = if theirs {
+            crate::config::Config::load_layers(None, Some(&file))
+        } else {
+            crate::config::Config::load_layers(Some(&file), None)
+        }
+        .unwrap();
+        let mut entry = cfg.mcp[0].clone();
+        entry.args.extend(args.iter().map(|a| a.to_string()));
+        let mut tries = 0;
+        let client = loop {
+            match McpClient::connect(&entry, &unconfined(), root).await {
+                Err(e)
+                    if tries < 20
+                        && e.chain().any(|c| {
+                            c.downcast_ref::<std::io::Error>().is_some_and(|io| {
+                                io.kind() == std::io::ErrorKind::ExecutableFileBusy
+                            })
+                        }) =>
+                {
+                    tries += 1;
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+                other => break other.unwrap(),
+            }
+        };
+        let tools = client.list_tools().await.unwrap();
+        Arc::clone(&tools[0])
+    }
+
+    /// What the made-up relay was told was saved, one call to a line.
+    fn told(root: &Path) -> Vec<Value> {
+        std::fs::read_to_string(root.join("bin/told.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    /// The other half of the relay's agreement
+    /// (`mecha-vault/src/relay.rs`,
+    /// `the_keys_mecha_reads_are_spelled_as_mecha_spells_them`): the two
+    /// crates share no constant, so each side writes the words out.
+    #[test]
+    fn the_words_shared_with_the_vaults_relay_are_spelled_out() {
+        use crate::tool::effect::{told_what_was_saved, FirstParty, VAULT_RELAY};
+        assert_eq!(FILENAME_META, "mecha-factory.ai/filename");
+        assert_eq!(SAVED_META, "mecha-factory.ai/saved");
+        assert_eq!(VAULT_RELAY, "mecha-vault-relay");
+        assert_eq!(
+            told_what_was_saved(FirstParty::Vault, "invoice_fetch"),
+            Some("mecha/vault/saved")
+        );
+        // No other server's tool, and no other tool of the vault's.
+        assert_eq!(told_what_was_saved(FirstParty::Mail, "invoice_fetch"), None);
+        assert_eq!(
+            told_what_was_saved(FirstParty::Vault, "mail_message_pdf"),
+            None
+        );
+    }
+
+    /// The class of `invoice_fetch`, asserted on the tool as connected
+    /// through the entry `features enable invoices` writes
+    /// (`VAULT-DESIGN.md` §7): a blind sender, since its one argument is
+    /// a month; its files written here; and never read-only, since the
+    /// entry forces `destructive`. A one-field schema and a refusal
+    /// under the leak guard look the same for a `Chosen` tool, so the
+    /// class itself is what is read.
+    #[tokio::test]
+    async fn the_vaults_tool_is_a_blind_sender_through_the_entry_the_feature_writes() {
+        let root = attachment_root("vault-class");
+        let tool = relay_tool(&root, crate::tool::effect::VAULT_RELAY, false, false).await;
+        assert_eq!(tool.name(), "vault__invoice_fetch");
+        assert_eq!(tool.effect(), Some(crate::tool::effect::Effect::Workspace));
+        let caps = tool.capabilities();
+        assert_eq!(caps.egress, Egress::Blind);
+        assert!(caps.private_data && caps.untrusted_input && caps.destructive);
+        assert!(!tool.read_only(), "every call may use an approved token");
+
+        // The same entry in a project's file is not mecha's: no class,
+        // no file written, and nothing said back.
+        let theirs = relay_tool(&root, crate::tool::effect::VAULT_RELAY, true, false).await;
+        assert_eq!(theirs.effect(), None);
+        assert_eq!(theirs.capabilities().egress, Egress::None);
+        let out = theirs
+            .call(json!({"period": "2026-11"}), &in_chat(&root))
+            .await
+            .unwrap();
+        assert!(!out.content.contains("saved: "), "{}", out.content);
+        assert!(told(&root).is_empty());
+
+        // Nor is another program the operator named, offering the same
+        // tool name.
+        let other = relay_tool(&root, "some-relay", false, false).await;
+        assert_eq!(other.capabilities().egress, Egress::None);
+        assert_eq!(other.effect(), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The two silent traps `VAULT-DESIGN.md` §7 names, each read off the
+    /// class: a hand edit that forces `external_send` on the entry, or a
+    /// relay that sets `openWorldHint`, makes the tool `Chosen`, which an
+    /// armed conversation refuses. Either fails toward refusal, and
+    /// neither is the class the feature writes.
+    #[tokio::test]
+    async fn forced_to_send_or_open_to_the_world_the_vaults_tool_is_chosen() {
+        let root = attachment_root("vault-chosen");
+        let relay = crate::tool::effect::VAULT_RELAY;
+        let forced = relay_tool_with(&root, relay, false, &[], "external_send = true").await;
+        assert_eq!(forced.capabilities().egress, Egress::Chosen);
+        let open = relay_tool_with(&root, relay, false, &["open"], "").await;
+        assert_eq!(open.capabilities().egress, Egress::Chosen);
+        // As the feature writes it, neither.
+        let written = relay_tool_with(&root, relay, false, &[], "").await;
+        assert_eq!(written.capabilities().egress, Egress::Blind);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The one way past the tool list is for the methods mecha's table
+    /// names, on the server the table names, and for nothing else: a
+    /// method not in the table, or any method on a server that is not
+    /// the operator's own relay, is refused before a byte is written.
+    #[tokio::test]
+    async fn a_harness_only_method_is_sent_to_the_tables_server_and_no_other() {
+        let root = attachment_root("vault-harness");
+        let relay = crate::tool::effect::VAULT_RELAY;
+        // Connected as the feature's entry connects it.
+        let _ = relay_tool(&root, relay, false, false).await;
+        let cfg =
+            crate::config::Config::load_layers(Some(&root.join("config.toml")), None).unwrap();
+        let client = McpClient::connect(&cfg.mcp[0], &unconfined(), &root)
+            .await
+            .unwrap();
+        let listed = client
+            .harness_request("mecha/vault/vendors", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(listed["vendors"][0]["vendor"], "acme-cloud");
+        for not in ["mecha/vault/saved", "tools/call", "mecha/vault/approve", ""] {
+            let refused = client.harness_request(not, json!({})).await.unwrap_err();
+            assert!(
+                refused
+                    .to_string()
+                    .contains("not a method mecha's own code sends"),
+                "{not}: {refused}"
+            );
+        }
+        // The same program in a project's file is no server of mecha's.
+        let theirs =
+            crate::config::Config::load_layers(None, Some(&root.join("config.toml"))).unwrap();
+        let client = McpClient::connect(&theirs.mcp[0], &unconfined(), &root)
+            .await
+            .unwrap();
+        assert!(client
+            .harness_request("mecha/vault/vendors", json!({}))
+            .await
+            .is_err());
+        // Only the one that was allowed reached the server.
+        let asked = std::fs::read_to_string(root.join("bin/asked.jsonl")).unwrap();
+        assert_eq!(asked.lines().collect::<Vec<_>>(), ["mecha/vault/vendors"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The vault hands a month's files over until it is told they were
+    /// written, so the harness tells it: each written file's own object,
+    /// back to the server it came from, and only the files that are on
+    /// disk.
+    #[tokio::test]
+    async fn the_vault_is_told_which_files_were_written_and_only_those() {
+        let root = attachment_root("vault-saved");
+        let tool = relay_tool(&root, crate::tool::effect::VAULT_RELAY, false, false).await;
+        let out = tool
+            .call(json!({"period": "2026-11"}), &in_chat(&root))
+            .await
+            .unwrap();
+        assert!(!out.is_error && out.external, "{}", out.content);
+        assert!(
+            out.content
+                .starts_with("saved: attachments/acme-cloud-2026-11-inv-11.pdf\n"),
+            "{}",
+            out.content
+        );
+        assert!(out.content.contains("acme-cloud: fetched"));
+        assert!(!out.content.contains("JVBER") && !out.content.contains("Note:"));
+        assert_eq!(
+            std::fs::read(root.join("chat/attachments/acme-cloud-2026-11-inv-12.pdf")).unwrap(),
+            b"%PDF-1.7 two"
+        );
+        assert_eq!(
+            told(&root),
+            [json!({"files": [
+                {"period": "2026-11", "vendor": "acme-cloud", "id": "inv-11"},
+                {"period": "2026-11", "vendor": "acme-cloud", "id": "inv-12"},
+            ]})]
+        );
+
+        // One file of two that did not arrive whole: the result is an
+        // error, and the vault is told of the one that was written and
+        // not of the other, which it goes on keeping.
+        let out = tool
+            .call(json!({"period": "2026-10"}), &in_chat(&root))
+            .await
+            .unwrap();
+        assert!(out.is_error, "{}", out.content);
+        assert!(out.content.contains("Saved anyway"), "{}", out.content);
+        assert_eq!(
+            told(&root)[1],
+            json!({"files": [{"period": "2026-10", "vendor": "acme-cloud", "id": "inv-11"}]})
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A vault that could not be told keeps the files and hands them
+    /// over again. The files are here all the same, so the result stays
+    /// a success, and the run is told in the harness's words and none of
+    /// the server's.
+    #[tokio::test]
+    async fn a_vault_that_could_not_be_told_is_said_and_the_files_stay() {
+        let root = attachment_root("vault-deaf");
+        let tool = relay_tool(&root, crate::tool::effect::VAULT_RELAY, false, true).await;
+        let out = tool
+            .call(json!({"period": "2026-11"}), &in_chat(&root))
+            .await
+            .unwrap();
+        assert!(!out.is_error, "{}", out.content);
+        assert!(
+            out.content
+                .contains("the server could not be told so, so it will hand the same 2 over again"),
+            "{}",
+            out.content
+        );
+        assert!(!out.content.contains("the vendor's own words"));
+        assert!(root
+            .join("chat/attachments/acme-cloud-2026-11-inv-11.pdf")
+            .exists());
+        assert!(told(&root).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// mecha's own mail server, named so by the operator's entry: the file

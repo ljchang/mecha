@@ -521,6 +521,19 @@ pub trait Tool: Send + Sync {
         None
     }
 
+    /// Whether the commands this tool runs are confined: inside a working
+    /// sandbox, with no network and no write outside the workspace. The approval rules' inline-eval floor is
+    /// for a command nothing else bounds, and is not applied to one this
+    /// says is bounded ([`crate::policy::ExecPolicy::decide_for`]). `false`
+    /// unless the tool can vouch for it: a wrapper that does not pass this
+    /// through keeps the floor, which is the safe side. Asked with the
+    /// run's context, because what a call may reach is decided per call:
+    /// the owner's grants are mounted then, and a write grant is a place
+    /// outside the workspace the command can change.
+    fn confines_commands(&self, _ctx: &ToolCtx) -> bool {
+        false
+    }
+
     /// The argument that names workspace files this tool sends with its
     /// call, when it has one ([`crate::carried`]). The loop pins those files
     /// when the call is staged, and learns only that the tool carries some,
@@ -534,7 +547,11 @@ pub trait Tool: Send + Sync {
     /// about a tool (`tool::episodes`: a server's first working call is
     /// worth keeping; the harness's own tools are described by the harness).
     /// Never asked by the loop, which does not learn where a tool came
-    /// from.
+    /// from. One approver asks it, and depends on the answer:
+    /// [`WorkFolderApprover::passes`] refuses every server's tool, which is
+    /// what keeps a first-party mail tool of class `Workspace` behind
+    /// approval in a run nobody is at. A wrapper that hides a server's tool
+    /// behind `false` would let it through there.
     fn provided_by_a_server(&self) -> bool {
         false
     }
@@ -568,7 +585,15 @@ pub trait Tool: Send + Sync {
     /// tool honestly has. Note that it is *not* the same as an empty list:
     /// nothing may restrict the surface to nothing, and the parser refuses an
     /// empty list upstream rather than leaving a run with no way to act.
-    fn narrows_surface_to(&self) -> Option<Vec<String>> {
+    ///
+    /// **Asked for one run.** The context is the asking run's, as it is for
+    /// [`carried_state`](Tool::carried_state): one agent serves many
+    /// conversations, so a restriction a tool keeps per conversation
+    /// ([`ConversationKey::of`]) must be answered for the conversation that
+    /// is asking, or one chat's loaded skill narrows every other chat on the
+    /// same agent.
+    fn narrows_surface_to(&self, ctx: &ToolCtx) -> Option<Vec<String>> {
+        let _ = ctx;
         None
     }
 
@@ -696,7 +721,25 @@ pub trait Tool: Send + Sync {
     ///
     /// Note what this is *not*: an unload verb. Nothing calls it mid-run, and
     /// a procedure that has been read cannot be un-read.
+    ///
+    /// **Every conversation at once**, because the method says nothing about
+    /// which one ended: it is for a front end whose agent serves one (`chat`,
+    /// the TUI, a batch item). A front end whose agent serves many names the
+    /// one that ended with [`forget_conversation`](Tool::forget_conversation).
     fn forget_conversation_state(&self) {}
+
+    /// Forget what this tool keeps for one conversation, because that
+    /// conversation was closed or deleted while the agent lives on.
+    ///
+    /// The per-conversation half of
+    /// [`forget_conversation_state`](Tool::forget_conversation_state), for a
+    /// process where one agent serves many conversations: clearing everything
+    /// there would unload a skill in every open chat, and clearing nothing
+    /// would keep one entry per chat for the life of the process. The key is
+    /// the one the tool wrote under ([`ConversationKey::of`]).
+    fn forget_conversation(&self, key: &ConversationKey) {
+        let _ = key;
+    }
 
     /// Does this handle refuse task closures (`status: done|dropped`) on the
     /// model's behalf?
@@ -774,6 +817,48 @@ pub struct PersonaSelf {
 pub struct PersonAsk {
     pub why: String,
     pub grant: Option<crate::grant::Grant>,
+}
+
+/// Which conversation a tool's per-conversation state belongs to.
+///
+/// **The conversation the turn was stamped with, where a front end stamps
+/// one; the workspace only where none does.** A workspace is not a
+/// conversation: a resumed conversation keeps its recorded workspace under a
+/// new key, so two live web chats — a reopened `main` transcript and the new
+/// `main` — shared `~/.mecha/work/web/main` and one plan, and the reopened
+/// chat's plan showed in main (2026-10-19). The same keying, for the same
+/// reason, as `ask_user`'s routing (2026-10-18).
+///
+/// The workspace stays the key for a front end that serves one conversation
+/// (the TUI, `run`, `chat`) and for a delegated task run, which gets a
+/// workspace of its own (`work::ensure(task_id)`, D14).
+///
+/// Readers derive the key from the same place the writer does: from the
+/// run's [`ToolCtx`] ([`ConversationKey::of`]), or, in `serve`, from the
+/// session key it stamps into that context. Reading by the workspace a
+/// stamped run wrote under its conversation finds nothing — and the reverse
+/// is the bug above.
+///
+/// One type for every tool that keeps such state — the `todo` plan (as
+/// [`todo::PlanKey`]) and the loaded skills — so two tools cannot disagree
+/// about which conversation a run is.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum ConversationKey {
+    /// The front end's own name for the conversation
+    /// ([`ToolCtx::conversation`]): the web chat's session key.
+    Conversation(String),
+    /// The run's workspace, where nothing stamped a conversation.
+    Workspace(PathBuf),
+}
+
+impl ConversationKey {
+    /// The key a run in `ctx` writes its state under.
+    pub fn of(ctx: &ToolCtx) -> Self {
+        match &ctx.conversation {
+            Some(key) => Self::Conversation(key.clone()),
+            None => Self::Workspace(ctx.workspace.clone()),
+        }
+    }
 }
 
 /// What a tool is allowed to touch.
@@ -2189,6 +2274,88 @@ impl Approver for FileDenyApprover {
     }
 }
 
+/// The approver of a background run working in a folder of its own, with
+/// nobody to ask: a call whose whole effect is inside that folder goes
+/// ahead, an approval rule's `allow` goes ahead as it does under
+/// [`ModeApprover`], and every other call that would have asked is refused.
+///
+/// The owner's ruling (2026-12-12), for `mecha tasks work --unattended`: a
+/// task run is handed work to do, and under `ModeApprover { Ask }` its first
+/// `fs_write` was refused, so it could read and draft and nothing else.
+///
+/// **What "inside that folder" means is [`effect::class_of`]'s
+/// `Workspace`, and nothing looser.** That class is earned in code (a
+/// built-in's own declaration, or mecha's first-party table), an `[[mcp]]
+/// effects` line cannot claim it, and a tool whose recipient the model
+/// names resolves `Irreversible` ahead of it, which is where an unconfined
+/// `shell` lands. A routed name is `Staged`. So what this lets through is
+/// `fs_write`, `fs_edit` and a sandboxed `shell`, and a new tool joins them
+/// only by declaring the class. The jail still bounds each call: a path
+/// outside it is the tool's own question for a person, which reaches
+/// `escalate_access` and is refused here by the default.
+///
+/// **Two things the class does not say, checked beside it** (review of
+/// #1021). `shell`'s class keys on the network alone, so a sandbox with a
+/// `writable` mount still resolves `Workspace` while its commands can delete
+/// outside the folder: `shell` passes only where `commands_confined` says
+/// the run's sandbox keeps writes in the workspace, which is
+/// [`Tool::confines_commands`]'s test. And mecha's first-party table gives
+/// the class to two mail tools whose file the harness saves; they skip
+/// approval as reads, and an operator who makes the mail server ask
+/// (`[mcp.capabilities] destructive`) has said these calls need a person, so
+/// no server's tool passes here.
+///
+/// Build it only for a run whose workspace is a folder the harness made for
+/// it. Rooted at a directory a person named, the same class would be
+/// writes to their files with nobody asked.
+pub struct WorkFolderApprover {
+    /// The operator's outbox routing (`[outbox] tools`): a routed call is
+    /// staged, never this approver's to pass.
+    pub routed: Vec<String>,
+    /// Whether the run's sandbox keeps a command's writes in the workspace
+    /// and off the network (`Sandbox::writes_stay_in_workspace`, no
+    /// network), read once from the run's own sandbox. The grants of such a
+    /// run read only, so no call's mounts can widen it afterwards.
+    pub commands_confined: bool,
+}
+
+impl WorkFolderApprover {
+    /// Whether a call to `tool` goes ahead without asking. One test, so the
+    /// run can be told what it may do by the same answer that decides it.
+    pub fn passes(&self, tool: &dyn Tool) -> bool {
+        let routed = self.routed.iter().any(|r| r == tool.name());
+        effect::class_of(tool, routed) == effect::EffectClass::Workspace
+            && !tool.provided_by_a_server()
+            // By name, because the trait cannot say "runs commands" apart
+            // from "confines them": `confines_commands` is `false` for a
+            // file tool too. A server's tool under this name was refused
+            // on the line above.
+            && (tool.name() != "shell" || self.commands_confined)
+    }
+}
+
+#[async_trait]
+impl Approver for WorkFolderApprover {
+    /// As [`ModeApprover`] in `ask`: the rule is the yes nobody is here to
+    /// give.
+    async fn permit(&self, _tool: &dyn Tool, _input: &Value) -> Decision {
+        Decision::Allow
+    }
+
+    async fn approve(&self, tool: &dyn Tool, _input: &Value) -> Decision {
+        if self.passes(tool) {
+            return Decision::Allow;
+        }
+        // `Blocked`, not `Deny`: nobody was asked.
+        Decision::Blocked(format!(
+            "`{}` needs approval and nobody is at this run. A background run works in its \
+             own folder and runs what an approval rule allows; anything else waits for a \
+             person",
+            tool.name()
+        ))
+    }
+}
+
 #[async_trait]
 impl Approver for ModeApprover {
     /// A rule's `allow` is the yes a headless run has no person to give —
@@ -2265,17 +2432,20 @@ impl Registry {
     /// narrowing enforced only in the list is one the model routes around by
     /// remembering — the same reason the phase filter makes tools genuinely
     /// absent rather than merely refused.
-    pub fn available(&self, name: &str) -> Option<&Arc<dyn Tool>> {
+    ///
+    /// For the run in `ctx`: a restriction belongs to the conversation that
+    /// set it ([`Tool::narrows_surface_to`]).
+    pub fn available(&self, name: &str, ctx: &ToolCtx) -> Option<&Arc<dyn Tool>> {
         let tool = self.tools.get(name)?;
-        match self.surface_restriction() {
+        match self.surface_restriction(ctx) {
             Some(allowed) if !allowed.contains(name) => None,
             _ => Some(tool),
         }
     }
 
     /// Names a call may reach right now, for the message that says so.
-    pub fn available_names(&self) -> Vec<&str> {
-        let restriction = self.surface_restriction();
+    pub fn available_names(&self, ctx: &ToolCtx) -> Vec<&str> {
+        let restriction = self.surface_restriction(ctx);
         self.tools
             .values()
             .map(|t| t.name())
@@ -2317,8 +2487,8 @@ impl Registry {
     /// the caller filters on that too, exactly as `Agent::escapes` does with
     /// `available_names`, which keeps the two spellings of reachable in
     /// agreement.
-    pub fn blind_senders(&self) -> Vec<&str> {
-        let restriction = self.surface_restriction();
+    pub fn blind_senders(&self, ctx: &ToolCtx) -> Vec<&str> {
+        let restriction = self.surface_restriction(ctx);
         self.tools
             .values()
             .filter(|t| t.capabilities().egress == Egress::Blind)
@@ -2386,8 +2556,11 @@ impl Registry {
     /// list, so switching phase changes the front of the prefix and the next
     /// turn re-pays for it. That is the price of the tools being genuinely
     /// absent rather than merely refused, and it is the right trade.
-    pub fn specs_for(&self, phase: crate::agent::Phase) -> Vec<ToolSpec> {
-        let restriction = self.surface_restriction();
+    ///
+    /// And the specs the run in `ctx` may see: a restriction one conversation
+    /// set narrows that conversation's list and no other's.
+    pub fn specs_for(&self, phase: crate::agent::Phase, ctx: &ToolCtx) -> Vec<ToolSpec> {
+        let restriction = self.surface_restriction(ctx);
         self.tools
             .values()
             .filter(|t| phase.allows(t.read_only()))
@@ -2398,6 +2571,22 @@ impl Registry {
             })
             .map(|t| t.spec())
             .collect()
+    }
+
+    /// Tell every tool the conversation ended. See
+    /// [`Tool::forget_conversation_state`].
+    pub fn forget_conversation_state(&self) {
+        for tool in self.tools.values() {
+            tool.forget_conversation_state();
+        }
+    }
+
+    /// Tell every tool one conversation ended, by the key it wrote under.
+    /// See [`Tool::forget_conversation`].
+    pub fn forget_conversation(&self, key: &ConversationKey) {
+        for tool in self.tools.values() {
+            tool.forget_conversation(key);
+        }
     }
 
     /// The names the surface is currently narrowed to, if anything is
@@ -2416,18 +2605,13 @@ impl Registry {
     /// procedure that says "then load the follow-up skill" would name a tool
     /// that had just been taken away — a restriction that eats its own
     /// mechanism is a trap rather than a policy.
-    /// Tell every tool the conversation ended. See
-    /// [`Tool::forget_conversation_state`].
-    pub fn forget_conversation_state(&self) {
-        for tool in self.tools.values() {
-            tool.forget_conversation_state();
-        }
-    }
-
-    pub fn surface_restriction(&self) -> Option<BTreeSet<String>> {
+    ///
+    /// Computed for the run in `ctx`, never for the registry: the registry
+    /// belongs to the agent, and one agent serves many conversations.
+    pub fn surface_restriction(&self, ctx: &ToolCtx) -> Option<BTreeSet<String>> {
         let mut allowed: Option<BTreeSet<String>> = None;
         for tool in self.tools.values() {
-            let Some(names) = tool.narrows_surface_to() else {
+            let Some(names) = tool.narrows_surface_to(ctx) else {
                 continue;
             };
             let set = allowed.get_or_insert_with(BTreeSet::new);
@@ -2971,7 +3155,7 @@ mod cap_tests {
         fn read_only(&self) -> bool {
             true
         }
-        fn narrows_surface_to(&self) -> Option<Vec<String>> {
+        fn narrows_surface_to(&self, _ctx: &ToolCtx) -> Option<Vec<String>> {
             self.1.clone()
         }
         async fn call(&self, _i: Value, _c: &ToolCtx) -> Result<ToolOutput> {
@@ -2993,8 +3177,12 @@ mod cap_tests {
             Arc::new(Narrowing("a", None)),
             Arc::new(Narrowing("b", None)),
         ]);
-        assert!(r.surface_restriction().is_none());
-        assert_eq!(r.specs_for(crate::agent::Phase::Execute).len(), 2);
+        assert!(r.surface_restriction(&ToolCtx::default()).is_none());
+        assert_eq!(
+            r.specs_for(crate::agent::Phase::Execute, &ToolCtx::default())
+                .len(),
+            2
+        );
     }
 
     #[test]
@@ -3011,7 +3199,7 @@ mod cap_tests {
             )),
         ]);
         let names: Vec<String> = r
-            .specs_for(crate::agent::Phase::Execute)
+            .specs_for(crate::agent::Phase::Execute, &ToolCtx::default())
             .into_iter()
             .map(|s| s.name)
             .collect();
@@ -3036,13 +3224,16 @@ mod cap_tests {
             Arc::new(Narrowing("b", None)),
             Arc::new(Narrowing("gate", Some(vec!["a".into()]))),
         ]);
-        assert!(r.available("a").is_some());
-        assert!(r.available("b").is_none(), "narrowed away, so unreachable");
+        assert!(r.available("a", &ToolCtx::default()).is_some());
+        assert!(
+            r.available("b", &ToolCtx::default()).is_none(),
+            "narrowed away, so unreachable"
+        );
         assert!(
             r.get("b").is_some(),
             "still registered — `get` is a lookup, `available` is the gate"
         );
-        assert!(!r.available_names().contains(&"b"));
+        assert!(!r.available_names(&ToolCtx::default()).contains(&"b"));
     }
     /// The direction that keeps `CapabilityOverride` honest. A config
     /// override may widen and never narrow, and with a three-value axis
@@ -3094,7 +3285,7 @@ mod cap_tests {
             Arc::new(Narrowing("g1", Some(vec!["a".into()]))),
             Arc::new(Narrowing("g2", Some(vec!["b".into()]))),
         ]);
-        let allowed = r.surface_restriction().unwrap();
+        let allowed = r.surface_restriction(&ToolCtx::default()).unwrap();
         assert!(allowed.contains("a") && allowed.contains("b"));
         assert!(!allowed.contains("c"), "still a subset: {allowed:?}");
     }

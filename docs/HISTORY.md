@@ -14,6 +14,232 @@ still worth knowing about, because the next person will otherwise re-derive it.
 
 ## What shipped, and when
 
+### The vault, step 1: a token the model never holds, a month's invoices fetched by it, and a statement marked from mail (2026-12-13 to 12-14)
+
+The owner's aim was the monthly card reconciliation without signing in
+to vendor sites by hand. `VAULT-DESIGN.md` is the plan (rulings V1 to
+V20), and step 1's code is all of it that is built: the vault and one
+vendor reached by API. **None of it is installed and none of it has run
+on real data**; step 1's gate, a real invoice landing in a chat, is
+still ahead, and HANDOFF holds what that needs.
+
+The vault at rest came first, on 2026-12-13. #1030 (merged `c95dd879f`)
+made one list of addresses a fetch must not reach, shared by `http_fetch`
+and the mail renderer. #1032 (merged `02f09a4b6`) is the store: entries
+sealed under a key the owner's processes cannot read, and an approval
+that names what it approved. #1033 (merged `3dfaa7ff2`) is the service
+and the owner's command (`mecha-vault add`, `approve`, `list`), where no
+verb returns a secret. #1035 (merged `cf2abc0ef`) puts a token on a
+request to its entry's one host and nowhere else. #1036 (merged
+`5dc416539`) is root's installer (`scripts/vault/install.sh`) and a
+socket handed over by systemd, where the kernel's word for who is asking
+decides who may ask.
+
+The fetch followed, merged 2026-12-14. #1038 (merged `bf1c27bc3`): what
+a token fetches is a definition file root places, and the approval names
+that file's digest (V18), so a changed file is an unapproved one. #1039
+(merged `0ccc7054c`) fetches one vendor's invoices for one month by its
+definition. #1040 (merged `a609fb163`) has the socket answer a fetch.
+#1041 (merged `0e6792f4c`) is the month: a need list of vendors, each
+fetched once and kept until the harness says the files were saved, with
+three answers kept apart (an invoice, no invoice, not known) and part of
+a month never handed over as the month. #1042 (merged `69e297de8`) is
+`mecha-vault-relay`, which speaks MCP on its standard streams and
+forwards to the socket, and its one tool, `invoice_fetch`, whose only
+argument is a month.
+
+mecha's side is the `invoices` feature (#1044, merged `c4152b697`,
+`Feature::Invoices`). The tool is a blind sender by mecha's own table
+(`effect::fetches_fixed`), since its schema names no destination, and
+`TRIFECTA.md` and `EGRESS-DESIGN.md` carry the row. Each PDF lands in the
+chat's `attachments/`, and the harness tells the vault which files it
+wrote (`effect::told_what_was_saved`), so a file is not handed over
+twice.
+
+A month's need list comes from the owner marking the statement mail
+(V19), with no model anywhere on the path. #1046 (merged `7fb78e9ff`):
+`mecha-mail tables` answers one message's tables as rows of text with a
+hash of the body, the markup cut by the sanitizer first, and
+`statement::read` matches rows to the approved vendors and a month,
+keeping counts and never a row. A charge it could not date still puts
+its vendor on the list. #1047 (merged `dab6e8200`) is the web server's
+part (`serve/invoices.rs`): a read that shows the list as it would
+stand, a mark that names the message, its hash and that list and is
+refused when any has changed, and an unmark. mecha keeps the marks
+(`statement::Marks`), and reaches the relay through
+`McpClient::harness_request`, which sends only the methods on
+`effect::harness_methods`. #1048 (merged `b226a6d46`) is the panel under
+a message in the mail reader (`MailStatement.svelte`, `statement.js`).
+#1049 (merged `74fefe55d`) has `mecha doctor` name a month whose marks
+do not read (`check_statements`).
+
+Review earned its place twice in ways worth keeping. A message with no
+HTML body was first answered as "no tables" with the hash of nothing,
+which one step on read as a statement with no charges. And the mark at
+first pinned the message but not the list the owner had looked at, which
+also comes of the vault's approved vendors and the month's other marks.
+Both are the same shape: the thing confirmed was not the thing reviewed.
+
+### Situated appraisal: a run appraised as it goes, its expectations judged, and a record read again when the charter changes (2026-12-10 to 12-13)
+
+The owner's aim was appraisal in words: what an event means against the
+run's goals, kept as a record that can be read again when the goals
+change. `SITUATED-APPRAISAL-DESIGN.md` (#975) is the plan, and its five
+steps shipped in order. #977 (merged `8896d76b7`) makes one record of the
+nightly appraiser's: a closed goal list, bearings in three words, what was
+assumed, and an implication from a closed set. #981 (merged `38c3f0376`)
+keeps a copy in the memory store as its own hidden kind
+(`memory_session/appraisal.rs`). #982 (merged `690479550`), #983 (merged
+`058841bc6`) and #986 (merged `59eb67c0b`) are the appraiser a run's
+starter may give it: a quarantined pass at each decision point, behind
+`[agent] in_run_appraisal`, armed only where the served model has a spare
+slot, its records in `in-run.jsonl` and the store. #990 (merged
+`4dc84bb66`) and its minors #1003 (merged `5880910e7`) judge each record's
+expectation against what the run received next. #1008 (merged
+`ffce8a74e`) and its minors #1024 (merged `4f9538c9e`) read a kept record
+again under a charter line that changed. Deployed as each merged, the last
+with main `0609897a2` on 2026-12-12 and #1024 with main `31b5c8b32` on
+2026-12-13.
+`ARCHITECTURE.md` §the goal system has the rules, and the design's §8 the
+owner's five rulings.
+
+What the first nights said: on 2026-12-13 the nightly had 8 in-run
+expectations due and judged 6 (3 held, none failed, 3 undetermined; 2
+wait for something to follow), and wrote the charter's baseline. 39
+records of one web session, made
+before a record said where in the transcript it was made, were judged
+undetermined once it did (`why: unplaced`).
+
+Traps worth keeping:
+
+- **A record made after the fact predicts nothing, and that reaches every
+  later writer.** The store's write door strips a backfilled record's
+  prediction, expected act and implication. The reappraisal wrote past
+  that door and gave one an implication until review caught it (#1008);
+  `reappraisal::apply` now leaves it empty.
+- **Fail closed on where a record was made.** An expectation is judged
+  against the events after its record, so a record the harness cannot
+  place is `undetermined` with `why: unplaced` and never guessed at
+  (`appraisal_store::Placed`). The cost is that every record from before
+  the field existed stays undetermined.
+- **A ledger read whole needs a whole write.** `charter-seen.jsonl`
+  refuses to load with one unreadable line, since "nothing changed" would
+  be the wrong reading of a ledger half read. Its append was at first
+  two writes and no sync, so one short write would have stopped
+  reappraisal for good (#1008's second review).
+- **Ask the store what it keys on.** A test of the backfill's skip
+  compared `KeptAppraisals::key` with itself. The one that measures
+  retains a second row and counts what the store holds (#1024).
+- **A review that posts nothing is not a pass.** #1024's first review job
+  ended in success with no comment; it was run again before anything was
+  read into it.
+- **Merging main into a branch re-runs the suite on main's tests.** A test
+  from another pull request that ran `/bin/true` failed #1008's macOS job;
+  the fix was the other lane's (#1012).
+
+### Image learning: the owner's verdicts, Redraw with a reason, the people count made to run, and the judges read beside the verdicts (2026-12-10 to 12-14)
+
+The owner wanted pictures to get better from use without retraining a
+model by hand. `IMAGE-LEARNING-DESIGN.md` (#974) is the plan, and its
+first two steps shipped. Step 1 is the record: #979 (merged `debb52453`)
+adds the `imagelearn` store, the pinned bytes of a judged picture and
+`forget`'s reach into both, and #988 (merged `b167f183d`, deployed
+2026-12-11) adds the routes and the 👍 / 👎 row on a picture card. Step 2a,
+#1009 (merged `ff97928a2`, deployed 2026-12-12), makes the card's
+Regenerate a Redraw that asks why and records the answer. The picture half
+of the embeddings server follows the switch (#1004). The first day of
+marks then led somewhere the plan had not: #1016 has the measurement,
+#1015 (merged `df5039eee`) the doctor finding, and #1020 (merged
+`f7f411395`) the one rule built from it; all three deployed 2026-12-13
+with main `e5e6f9a34`. `ARCHITECTURE.md` §Image generation ("counted
+after it is drawn") has the rules. Step 3, #1043 (merged `0e44978f0`,
+deployed 2026-12-13), is the judge calibration: `mecha imagelearn
+calibrate` asks the replay battery's questions once of every picture the
+owner rated and sets each judge's flags beside the owner's verdicts
+(`imagelearn::calibrate`). A reading is counts and closed names, kept in
+`imagelearn/judged/`, and it goes when its picture's pin goes
+(`Store::add_judged`, `Store::forget_judged`). It gates nothing; the same
+section of `ARCHITECTURE.md` has its rules ("The judges are read beside
+the owner's verdicts").
+
+What the marks said: 21 of the first 28 👎 were `extra_person`, all on
+one-person scenes. The count that exists for exactly that
+(`imagegen::PeopleCheck`, since 2026-11-12) saw 19 of the 21 when run
+afterwards, and had never run on this machine: 0 of 579 manifests held a
+`people_check`.
+
+What the judges said, on the 102 pictures rated in the first two days (68
+liked, 34 faulted: 21 `extra_person`, 12 `body`, 1 `not_asked`), all read
+by one vision model on 2026-12-13: none clears the bar the design
+proposes (IL16, not ruled). The vision model's people count caught 21 of
+21 `extra_person` pictures and flagged 9 of 68 liked ones. The face count
+caught 3 of 21 and flagged no liked picture. Identity by `face_id` had no
+marked picture to catch and called 8 of 51 liked pictures not them, with
+17 it could not score. A clause read as not shown flagged 23 of 68 liked
+pictures. Nothing stands for `body`. The design's §9 has the table.
+
+The face-match threshold was then measured on its own (2026-12-14), since
+the reference bank is to admit candidates by it. The 75 rated pictures
+that show a face were each compared with every library character whose
+portrait shows one (14 of 16). One picture's own character could not be
+told from its reading, which leaves 74: 81 pairs of a picture with its
+own character and 955 with another. At 0.35 (`replay_judge::IDENTITY_MATCH`)
+68 of 81 own pairs pass and 0 of 955 others; at 0.25, 76 of 81 and 3 of
+955; lower gains nothing. The design's §6.2 has the table. Whether the
+judge and the bank take different thresholds is not ruled.
+
+Traps worth keeping:
+- **A stop rule keyed on one kind of silence misses the other.** The run
+  stopped after three pictures in a row the judge could not be reached
+  for. A server that answers every question with an empty reply was not
+  that, so the run would have gone on through every picture and kept a
+  reading of nothing for each, and a picture with a reading is not asked
+  again. Review found it; an empty answer now counts toward the same stop
+  and is not kept (`heard` in `mecha-cli/src/commands/imagelearn.rs`). It
+  is the envelope rule again: an HTTP 200 with nothing in it is a
+  refusal.
+- **A throwaway home isolates only what lives under it.** The test of
+  forgetting ran `mecha sessions delete` in a scratch `MECHA_HOME`, and
+  the delete also tells the knowledge graph to forget the chat. The graph
+  is not under the home, so two tombstones for made-up chat ids went into
+  the real graph, and were lifted by hand. Set `MECHA_GRAPH_DB` beside
+  `MECHA_HOME`, and before a destructive command meets a scratch store,
+  list every store the command writes.
+- **A guard that degrades by design still needs somewhere to say so.** The
+  count keeps the picture when the server cannot segment, which is right
+  for the picture and silent for the owner: a ComfyUI upgrade's model
+  paths listed no checkpoints folder, and for four weeks nothing was
+  counted and nothing said it. The answer is now kept per server and read
+  by `mecha doctor` (`imagegen::Segmenting`,
+  `doctor::check_image_segmentation`). Ask of any check that fails open:
+  who is told, and where.
+- **A reason with marked pictures is measured before it is given an
+  action.** Step 2 planned an action per Redraw reason. Measured first,
+  `extra_person` needed none: a Redraw is already a counted draw at a
+  fresh seed, and the fault was the count not running.
+- **What keeps a restage's room keeps its extra person.** A restage is
+  drawn at its scene's seed. Of the one-person restages that followed a
+  picture counted over at the same seed, 15 of 25 were over themselves,
+  against 16 of 126 after one counted right. So one counted over is drawn
+  again at fresh seeds (the owner's ruling, IL15; `imagegen::Again`), and
+  the first render is kept unless a later one is not over.
+- **A replay without the LoRA does not reproduce a fault the LoRA helps
+  draw.** The 33 restages on record that had counted over were replayed
+  on the rule's build: 18 of the 27 that could be read counted right at
+  the first render, at the scene's own seed, because a replay draws with
+  no LoRA. Of the 9 still over, fresh seeds fixed 4, and moved the room
+  (layout similarity 0.66 at the scene's seed, 0.35 at fresh ones, at the
+  median). The number that matters is the one read from real use, which
+  the manifest's `people_check` now holds.
+- **A count that looks wrong may be right.** Three-person scenes counted
+  over in 23 of 26. Looked at by eye, every count matched its picture:
+  18 were one chat whose pictures hold more people than its scene lists,
+  and 5 a cast member drawn twice. 26 pictures were 10 seeds and three
+  chats, which is not a rate.
+- **Labelling a pull request `ready` straight after a push re-runs the
+  old head's checks and cancels the new head's** (#1009). Re-run the
+  head's own run by id.
+
 ### Mail forwarding, with the attachments chosen (2026-12-10)
 
 Once a chat could fetch an attachment, the owner's next need was to send one

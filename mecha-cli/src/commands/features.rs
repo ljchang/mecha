@@ -125,7 +125,8 @@ pub async fn execute(args: Args) -> Result<()> {
             reinstall,
         }) => return enable(&ids, no_install, turbo, reinstall, false).await,
         Some(Cmd::Disable { ids }) => {
-            set(&ids, false)?;
+            let was = set(&ids, false)?;
+            follow_pictures(was, false).await;
             println!("{RESTART_NOTE}");
             return Ok(());
         }
@@ -672,7 +673,8 @@ pub(super) async fn enable_unwired(
     if reinstall && !can_install {
         println!("Nothing to reinstall here for {}.", ids.join(" "));
     }
-    set(ids, true)?;
+    let was = set(ids, true)?;
+    follow_pictures(was, !no_install).await;
     if features.contains(&Feature::Image) {
         image_table()?;
     }
@@ -692,6 +694,127 @@ pub(super) async fn enable_unwired(
         voices_dir()?;
     }
     Ok(features)
+}
+
+/// The embeddings server's picture half, made to agree with image learning
+/// after the switches were written (`embedder::follow_image_learning`): `was`
+/// is what [`set`] read before the write. Every `enable` and
+/// `disable` asks, not only one that names `image_learning`, because
+/// `disable image` turns image learning off with it and an `enable` that
+/// installs the embeddings server writes the record this follows.
+///
+/// Said, never fatal: the switch is written, and a record that could not be
+/// followed must not fail the command or stop the steps after it. `fetch`
+/// offers the projector's download where it is not in the cache (never under
+/// `--no-install`), and it is always asked, at a terminal: the yes the guided
+/// setup carries was given to a list this download was not on.
+async fn follow_pictures(was: WantedBefore, fetch: bool) {
+    if let Err(e) = follow_pictures_inner(was, fetch).await {
+        println!(
+            "The embeddings server's picture half was not changed: {e:#}. `mecha embedder use \
+             <id>` sets it from the image learning switch."
+        );
+    }
+}
+
+async fn follow_pictures_inner(was: WantedBefore, fetch: bool) -> Result<()> {
+    use mecha_core::embedder::{self, Followed};
+    use std::io::IsTerminal;
+
+    let WantedBefore(was) = was;
+
+    let now = embedder::pictures_wanted(&Config::load_global()?);
+    // Before the home and the cache are found: most commands end here.
+    if !was && !now {
+        return Ok(());
+    }
+    let home = mecha_core::work::mecha_home()?;
+    let hub = mecha_core::fetch::hub_dir()?;
+    let mut followed = embedder::follow_image_learning(&home, &hub, was, now)?;
+    if let Followed::Missing { id, file } = followed {
+        let e = embedder::entry(id).context("the record's model is not in the catalog")?;
+        let size = bytes_text(file.bytes);
+        let later = format!(
+            "The embeddings server's picture half is not downloaded ({size}), so it stays text \
+             only: `mecha embedder use {id}` fetches and loads it."
+        );
+        if !fetch || !std::io::stdin().is_terminal() {
+            println!("{later}");
+            return Ok(());
+        }
+        print!(
+            "Image learning is on, and the embeddings server's picture half ({}/{}, {size}) is \
+             not downloaded. Fetch it now? [y/N] ",
+            e.repo, file.path
+        );
+        use std::io::Write;
+        std::io::stdout().flush()?;
+        let mut answer = String::new();
+        std::io::stdin().read_line(&mut answer)?;
+        if !matches!(answer.trim(), "y" | "Y" | "yes") {
+            println!("{later}");
+            return Ok(());
+        }
+        println!("Fetching {}/{} ({size})…", e.repo, file.path);
+        mecha_core::fetch::fetch_hub_file(&hub, e.repo, e.revision, &file, &mut |_| {}).await?;
+        followed = embedder::follow_image_learning(&home, &hub, was, now)?;
+    }
+    match followed {
+        Followed::Unchanged => {}
+        // Said by the write that switched image learning on, not by every
+        // one after it: nothing here is waiting on a step that write could
+        // take, and a line repeated on each `enable` stops being read.
+        Followed::NoRecord | Followed::TextOnly { .. } if was => {}
+        Followed::NoRecord => println!(
+            "Image learning is on, and no embedding model is recorded on this machine ({}), so \
+             no picture half is loaded. `mecha embedder list` shows the models that have one.",
+            embedder::record_path(&home).display()
+        ),
+        Followed::TextOnly { id } => println!(
+            "Image learning is on, and {id}, the embedding model this machine serves, has no \
+             picture half: the embeddings server stays text only. `mecha embedder list` shows \
+             the models that have one."
+        ),
+        Followed::Loaded { id } => {
+            embedder::stop_server(&mut |s| println!("  {s}"));
+            let cost = embedder::entry(id)
+                .and_then(|e| e.gpu_mib_pictures.map(|p| (e.gpu_mib, p)))
+                // Equal figures mean the text-only load was never measured
+                // apart (wemm-omni-5b): no comparison is claimed (review of
+                // #1004).
+                .filter(|(text, pictures)| pictures > text)
+                .map(|(text, pictures)| {
+                    format!(
+                        " ({:.1} GiB loaded, {:.1} without)",
+                        f64::from(pictures) / 1024.0,
+                        f64::from(text) / 1024.0
+                    )
+                })
+                .unwrap_or_default();
+            println!(
+                "Image learning is on, so the embeddings server loads {id}'s picture half from \
+                 its next request{cost}."
+            );
+        }
+        Followed::Dropped { id } => {
+            embedder::stop_server(&mut |s| println!("  {s}"));
+            println!(
+                "Image learning is no longer on, so the embeddings server stops loading {id}'s \
+                 picture half."
+            );
+        }
+        Followed::Foreign { id } => println!(
+            "{} is not as this mecha writes it, so its picture half was left as it is: `mecha \
+             embedder use {id}` rewrites it and follows the image learning switch.",
+            embedder::record_path(&home).display()
+        ),
+        // Fetched a moment ago and still not found: said, and left.
+        Followed::Missing { id, .. } => println!(
+            "The embeddings server's picture half is still not in the cache: `mecha embedder use \
+             {id}` fetches and loads it."
+        ),
+    }
+    Ok(())
 }
 
 /// `[voice] voices_dir` for a speech server already installed: the installer
@@ -1310,7 +1433,16 @@ fn image_table() -> Result<()> {
     Ok(())
 }
 
-fn set(ids: &[String], on: bool) -> Result<()> {
+/// Whether the embeddings server's picture half was wanted before a write to
+/// the switches (`embedder::pictures_wanted`). Only [`set`] makes one, from
+/// the config it read before writing, so [`follow_pictures`] cannot be handed
+/// a reading taken after: that would make `disable image_learning` leave the
+/// projector loaded with every test green (review of #1004).
+struct WantedBefore(bool);
+
+/// Write the switches, and hand back what [`follow_pictures`] needs to follow
+/// them.
+fn set(ids: &[String], on: bool) -> Result<WantedBefore> {
     let cfg = Config::load_global()?;
     let path = Config::global_path().context("no mecha home to find config.toml in")?;
     let features: Vec<Feature> = if on {
@@ -1353,7 +1485,7 @@ fn set(ids: &[String], on: bool) -> Result<()> {
             println!("  `{}` needs it, and now reads blocked", dependent.id());
         }
     }
-    Ok(())
+    Ok(WantedBefore(mecha_core::embedder::pictures_wanted(&cfg)))
 }
 
 /// Said once per command, after every switch it wrote: the guided setup

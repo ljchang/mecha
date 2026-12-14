@@ -3,7 +3,7 @@
 
 use anyhow::{ensure, Result};
 use mecha_core::memory_session::{
-    learning::LEARNING_PROTOCOL, SessionMemory, SESSION_MEMORY_PROTOCOL,
+    learning::LEARNING_PROTOCOL, KeptAppraisals, SessionMemory, SESSION_MEMORY_PROTOCOL,
 };
 use std::path::PathBuf;
 
@@ -56,7 +56,8 @@ pub enum Cmd {
     LibraryRevert,
     /// Write every session appraisal in the appraisal file into the store,
     /// as this build reads it. Safe to run again: a record already there
-    /// is left as it is. A row that names no session is counted and
+    /// is left as it is, and so is one that was read again under a
+    /// changed charter line. A row that names no session is counted and
     /// passed over, and so is a row of a session that was forgotten, which
     /// is never kept again. A row the store refuses for another reason is
     /// listed and the exit is non-zero.
@@ -219,7 +220,14 @@ pub async fn execute(args: Args) -> Result<()> {
                 skipped += unread;
             }
             let (in_file, in_run_in_file) = (rows.len(), in_run.len());
-            let before = memory.appraisals_kept()?.appraisals.len();
+            let kept_before = memory.appraisals_kept()?;
+            let before = kept_before.appraisals.len();
+            // A kept record that was read again under a changed charter
+            // line is not written over with the file's row: the file keeps
+            // the record as first made, and the store's copy is the one
+            // that moved on (`reappraisal.rs`).
+            let reappraised = kept_before.reappraised();
+            let mut read_again = 0usize;
             let mut refused = Vec::new();
             // A row that names no session cannot be kept (its source id is
             // what a forget selects on) and never will be: counted, and not
@@ -262,6 +270,10 @@ pub async fn execute(args: Args) -> Result<()> {
                     forgotten += 1;
                     continue;
                 }
+                if reappraised.contains(&KeptAppraisals::key(during, session, &row.id)) {
+                    read_again += 1;
+                    continue;
+                }
                 let kept = if during {
                     memory.retain_in_run_appraisal(row)
                 } else {
@@ -284,6 +296,7 @@ pub async fn execute(args: Args) -> Result<()> {
                 "no_session": no_session,
                 "in_run_no_id": no_id,
                 "forgotten": forgotten,
+                "reappraised_left_as_kept": read_again,
                 "kept_before": before,
                 "kept": kept.appraisals.len(),
                 "kept_in_run": kept.in_run,

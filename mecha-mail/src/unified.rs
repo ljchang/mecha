@@ -29,7 +29,7 @@ use crate::google::gmail::GmailProvider;
 use crate::google::server::markdown_to_html;
 use crate::mcp::{Reply, ReplyFile};
 use crate::microsoft::graph_calendar as mcal;
-use crate::microsoft::graph_mail::{MutationOutcome, OutlookProvider, RestoreOutcome};
+use crate::microsoft::graph_mail::{FilesOf, MutationOutcome, OutlookProvider, RestoreOutcome};
 use crate::text::clean_body;
 use crate::token::{self, TokenManager};
 use crate::types::{Attachment, AttachmentKind, Email, MailError};
@@ -344,6 +344,29 @@ pub fn tool_definitions(names: &[String], file: &crate::accounts::AccountsFile) 
             // generated picture (the owner's ruling, 2026-09-25): it changes
             // nothing in the mailbox, and the file is a *new* one in the
             // chat's own folder, written by mecha rather than this server.
+            "annotations": {"readOnlyHint": true, "openWorldHint": false}
+        },
+        {
+            "name": "mail_message_pdf",
+            "description": "Save one email message as a PDF in this chat's folder, the way printing it would: its From, To, Date and Subject, then its body as laid out. For a receipt, invoice or confirmation that arrived as the email itself with no file attached, so it can be attached to a reply (mail_send and mail_reply take the saved path) or kept. Its web pictures are fetched from the sender to put in the PDF, which tells the sender the message was opened; a picture attached inside the message is read from the mailbox and shown too. With more than one message in the thread, pass `message_id` as mail_get_thread shows it. thread_ids are account-scoped: pass the `account` from the row the id came from.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "thread_id": {"type": "string"},
+                    "message_id": {"type": "string", "description": "Which message, by the id mail_get_thread shows beside it. Omit it for a thread of one message."},
+                    "account": item_account("The account the thread_id came from. Omit it and the account holding this thread_id is looked up.")
+                },
+                "required": ["thread_id"]
+            },
+            // Nothing in the mailbox changes and the file is a new one in the
+            // chat's own folder, written by mecha. This server does fetch
+            // the message's pictures, and `openWorldHint` stays false on
+            // purpose: mecha reads that hint as a destination the model
+            // names (`Egress::Chosen`), and here every address is the
+            // sender's, fixed before any model read the message. What the
+            // model chooses is which message is opened, which is what the
+            // sender learns; mecha's own table says so, as a blind sender
+            // (`effect::fetches_fixed`; the owner, 2026-12-12).
             "annotations": {"readOnlyHint": true, "openWorldHint": false}
         },
         {
@@ -1210,6 +1233,22 @@ fn thread_footer(n: usize) -> String {
     )
 }
 
+/// A sender-supplied value as one line of a message's header block.
+///
+/// **A header line holds no line break.** A display name and a subject
+/// arrive decoded, so either can carry a newline, and a blank line inside
+/// one ended the header block early: the reader's page lost the message or
+/// drew its body under the sender before it, and to the model reading
+/// `mail_get_thread` a name could forge a message boundary (review of
+/// #1018). Every control character becomes a space; nothing else changes,
+/// and an empty value stays empty.
+fn header_field(value: &str) -> String {
+    value
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
 fn render_thread(provider: Provider, account: &str, emails: &[Email]) -> String {
     // Numbered across the whole thread, in the order `numbered` gives, so
     // the number shown is the one `mail_attachment_get` takes.
@@ -1220,12 +1259,12 @@ fn render_thread(provider: Provider, account: &str, emails: &[Email]) -> String 
             let message = format!(
                 "--- [{}] From: {} <{}> · {}\nCalendar date: {}\nSubject: {}\nMessage id (for mail_reply): {}\n\n{}",
                 account,
-                e.from_name,
-                e.from_address,
-                e.date_received,
+                header_field(&e.from_name),
+                header_field(&e.from_address),
+                header_field(&e.date_received),
                 crate::time::calendar_date(&e.date_received, crate::time::configured_zone()).unwrap_or_else(|| "unknown".into()),
-                e.subject,
-                reply_id(provider, e),
+                header_field(&e.subject),
+                header_field(&reply_id(provider, e)),
                 clean_body(e)
             );
             if e.attachments.is_empty() {
@@ -1252,6 +1291,322 @@ fn render_thread(provider: Provider, account: &str, emails: &[Email]) -> String 
 /// The largest attachment fetched: Gmail's own limit on what a message can
 /// carry, and mecha's on the file it saves (`mcp::MAX_SAVED_FILE`).
 const MAX_ATTACHMENT: usize = 25 * 1024 * 1024;
+
+/// How long reading a message's inside pictures from the mailbox may take
+/// before the PDF is made with what was read.
+const INSIDE_PICTURES_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// [`MailTools::message_tables`]'s answer for one message.
+///
+/// A message with no HTML body is refused by name. The mailbox gives
+/// none for a mail written as plain text, and "no tables" said of it
+/// would read, one step on, as a statement with no charges; its hash
+/// would be the hash of nothing, the same for every such mail.
+fn tables_of(
+    provider: Provider,
+    account: &str,
+    thread_id: &str,
+    email: &Email,
+) -> Result<Value, String> {
+    use sha2::Digest as _;
+    if email.body_html.trim().is_empty() {
+        return Err(
+            "the message has no HTML body, so it has no table to read; a statement \
+             written as plain text or sent as a picture is not one this reads"
+                .into(),
+        );
+    }
+    let tables = crate::table::tables(&email.body_html).map_err(|e| e.to_string())?;
+    let sha256: String = sha2::Sha256::digest(email.body_html.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    Ok(json!({
+        "account": account,
+        "thread": thread_id,
+        "message": reply_id(provider, email),
+        "from": email.from_address,
+        "subject": email.subject,
+        "received": email.date_received,
+        "sha256": sha256,
+        "tables": tables,
+    }))
+}
+
+/// The message `mail_message_pdf` was asked for: the one whose id matches,
+/// or the only one. More than one and none named is a refusal that lists
+/// them, since which receipt is meant is not this server's to guess.
+fn pick_message<'a>(
+    provider: Provider,
+    emails: &'a [Email],
+    wanted: Option<&str>,
+) -> Result<&'a Email, String> {
+    let listed = || {
+        emails
+            .iter()
+            .map(|e| {
+                format!(
+                    "  {} · {} <{}> · {} · {}",
+                    reply_id(provider, e),
+                    e.from_name,
+                    e.from_address,
+                    e.date_received,
+                    e.subject
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    match (wanted, emails) {
+        (_, []) => Err("it has no messages".into()),
+        (None, [only]) => Ok(only),
+        (None, _) => Err(format!(
+            "it has {} messages; pass `message_id` for the one to save:\n{}",
+            emails.len(),
+            listed()
+        )),
+        (Some(id), _) => emails
+            .iter()
+            .find(|e| reply_id(provider, e) == id)
+            .ok_or_else(|| format!("no message has the id `{id}`; it holds:\n{}", listed())),
+    }
+}
+
+/// One listed file's bytes, by the handle the read that listed it gave.
+async fn file_bytes(
+    account: &Account,
+    email: &Email,
+    file: &Attachment,
+) -> Result<Vec<u8>, MailError> {
+    let id = email.provider_id.clone();
+    match account.provider {
+        Provider::Google => {
+            let handle = file.handle.clone();
+            with_token(&account.manager, |t| {
+                let (id, handle) = (id.clone(), handle.clone());
+                async move { GmailProvider::new(t).attachment_bytes(&id, &handle).await }
+            })
+            .await
+        }
+        Provider::Outlook => {
+            let wanted = file.clone();
+            with_token(&account.manager, |t| {
+                let (id, wanted) = (id.clone(), wanted.clone());
+                async move { OutlookProvider::new(t).attachment_bytes(&id, &wanted).await }
+            })
+            .await
+        }
+    }
+}
+
+/// Which of a thread's files the owner's reader asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileRef {
+    /// An attachment, by the number `mail_get_thread` shows.
+    Attachment(usize),
+    /// A picture a message's body shows from inside it: the message by its
+    /// place in the thread, oldest first from 0, and the picture by its
+    /// place in that message's list.
+    Picture { message: usize, picture: usize },
+}
+
+/// A picture's file name when the sender gave it none.
+fn picture_name(picture: &Attachment, place: usize) -> String {
+    if !picture.name.trim().is_empty() {
+        return picture.name.clone();
+    }
+    let ext = match picture.mime_type.as_str() {
+        "image/png" => "png",
+        "image/jpeg" | "image/jpg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        _ => "bin",
+    };
+    format!("picture-{}.{ext}", place + 1)
+}
+
+/// What a thread's messages carry, as the owner's reader lists it: per
+/// message, oldest first, its attachments under the numbers
+/// `mail_get_thread` gives them and its inside pictures by place.
+///
+/// Each entry carries the message's `id`, the one [`render_thread`] writes
+/// on its `Message id (for mail_reply)` line. The reader joins a message it
+/// drew to its files by that id and never by place: the page's count of a
+/// thread's messages comes from prose, where a body line can pass for a
+/// header, and a place that drifted by one drew a message's files under
+/// another's name.
+fn files_listing(provider: Provider, account: &str, emails: &[Email]) -> Value {
+    let mut number = 0usize;
+    let messages: Vec<Value> = emails
+        .iter()
+        .map(|e| {
+            let attachments: Vec<Value> = e
+                .attachments
+                .iter()
+                .map(|a| {
+                    number += 1;
+                    json!({
+                        "number": number,
+                        "name": display_name(&attachment_file_name(a)),
+                        "mime_type": a.mime_type,
+                        "size": a.size,
+                        "kind": match a.kind {
+                            AttachmentKind::File => "file",
+                            AttachmentKind::Message => "message",
+                            AttachmentKind::Link => "link",
+                            AttachmentKind::Unknown => "unknown",
+                        },
+                    })
+                })
+                .collect();
+            let pictures: Vec<Value> = e
+                .pictures
+                .iter()
+                .enumerate()
+                .map(|(place, p)| {
+                    json!({
+                        "picture": place,
+                        "name": display_name(&picture_name(p, place)),
+                        "mime_type": p.mime_type,
+                        "size": p.size,
+                    })
+                })
+                .collect();
+            json!({
+                "id": reply_id(provider, e),
+                "attachments": attachments,
+                "pictures": pictures,
+            })
+        })
+        .collect();
+    json!({"account": account, "messages": messages})
+}
+
+impl MailTools {
+    /// A thread read with the files and pictures of the messages `wanted`
+    /// names listed. Gmail's arrive with the thread read; Outlook lists a
+    /// message's in a call of its own, so only the ones asked about are.
+    async fn thread_with_files(
+        &self,
+        account: Option<&str>,
+        thread_id: &str,
+        wanted: FilesOf,
+    ) -> Result<(&Account, Vec<Email>), String> {
+        let (account, mut emails) = self.locate_thread(account, thread_id).await?;
+        if account.provider == Provider::Outlook {
+            let listed = with_token(&account.manager, |t| {
+                let mut copy = emails.clone();
+                async move {
+                    OutlookProvider::new(t)
+                        .list_files(&mut copy, wanted)
+                        .await
+                        .map(|()| copy)
+                }
+            })
+            .await
+            .map_err(|e| format!("{e}"))?;
+            emails = listed;
+        }
+        Ok((account, emails))
+    }
+
+    /// What a thread's messages carry, for the owner's reader
+    /// (`mecha-mail files`). Not a tool: no model is shown it.
+    pub async fn thread_files(
+        &self,
+        account: Option<&str>,
+        thread_id: &str,
+    ) -> Result<Value, String> {
+        let (account, emails) = self
+            .thread_with_files(account, thread_id, FilesOf::Thread)
+            .await?;
+        Ok(files_listing(account.provider, &account.name, &emails))
+    }
+
+    /// One message's tables as rows of text, for the owner's page that
+    /// marks a mail as a month's statement (`mecha-mail tables`). Not a
+    /// tool: no model is shown it, and none reads the message on the
+    /// way ([`crate::table`]). With no `message_id`, a thread of one
+    /// message is that message, and a longer one is refused with its
+    /// messages listed, as a save to PDF is.
+    ///
+    /// `sha256` is of the body as the mailbox gave it, so what was read
+    /// can be told from what is there on a later day.
+    pub async fn message_tables(
+        &self,
+        account: Option<&str>,
+        thread_id: &str,
+        message_id: Option<&str>,
+    ) -> Result<Value, String> {
+        let (account, emails) = self.locate_thread(account, thread_id).await?;
+        // `pick_message` words its refusal for the tool that saves a
+        // PDF; from here the flag is `--message` and nothing is saved.
+        let email = pick_message(account.provider, &emails, message_id).map_err(|why| {
+            why.replace(
+                "pass `message_id` for the one to save",
+                "pass `--message` with the id of the one meant",
+            )
+        })?;
+        tables_of(account.provider, &account.name, thread_id, email)
+    }
+
+    /// One of a thread's files, for the owner's reader (`mecha-mail file`):
+    /// read again from the mailbox, since a handle is good for one read.
+    pub async fn thread_file(
+        &self,
+        account: Option<&str>,
+        thread_id: &str,
+        which: FileRef,
+    ) -> Result<ReplyFile, String> {
+        // One file is asked for, so only the messages that settle which
+        // one are listed: a picture's own message, or for a number the
+        // messages up to the one that holds it.
+        let wanted = match which {
+            FileRef::Attachment(number) => FilesOf::Attachment(number),
+            FileRef::Picture { message, .. } => FilesOf::Message(message),
+        };
+        let (account, emails) = self.thread_with_files(account, thread_id, wanted).await?;
+        let (email, file, name) = match which {
+            FileRef::Attachment(number) => {
+                let all = numbered(&emails);
+                let Some((email, a)) = number.checked_sub(1).and_then(|i| all.get(i)) else {
+                    return Err(format!("the thread has no attachment {number}"));
+                };
+                if matches!(a.kind, AttachmentKind::Link | AttachmentKind::Unknown) {
+                    return Err(format!("attachment {number} is not a file in the message"));
+                }
+                (*email, *a, attachment_file_name(a))
+            }
+            FileRef::Picture { message, picture } => {
+                let Some(email) = emails.get(message) else {
+                    return Err(format!("the thread has no message {message}"));
+                };
+                let Some(p) = email.pictures.get(picture) else {
+                    return Err(format!("message {message} has no picture {picture}"));
+                };
+                (email, p, picture_name(p, picture))
+            }
+        };
+        if file.size.is_some_and(|n| n > MAX_ATTACHMENT as u64) {
+            return Err("the file is too large to fetch here".into());
+        }
+        let bytes = file_bytes(account, email, file)
+            .await
+            .map_err(|e| format!("{e}"))?;
+        if bytes.len() > MAX_ATTACHMENT {
+            return Err("the file is too large to fetch here".into());
+        }
+        Ok(ReplyFile {
+            name: display_name(&name),
+            mime_type: if file.kind == AttachmentKind::Message {
+                "message/rfc822".to_string()
+            } else {
+                file.mime_type.clone()
+            },
+            bytes,
+        })
+    }
+}
 
 /// Every attachment in the thread, in the order its number counts:
 /// messages oldest first, each message's in its provider's listing order.
@@ -2079,24 +2434,7 @@ impl MailTools {
                 if attachment.size.is_some_and(|n| n > MAX_ATTACHMENT as u64) {
                     return refuse(too_large(number, attachment));
                 }
-                let bytes = match account.provider {
-                    Provider::Google => {
-                        let (id, handle) = (email.provider_id.clone(), attachment.handle.clone());
-                        with_token(&account.manager, |t| {
-                            let (id, handle) = (id.clone(), handle.clone());
-                            async move { GmailProvider::new(t).attachment_bytes(&id, &handle).await }
-                        })
-                        .await
-                    }
-                    Provider::Outlook => {
-                        let (id, wanted) = (email.provider_id.clone(), (*attachment).clone());
-                        with_token(&account.manager, |t| {
-                            let (id, wanted) = (id.clone(), wanted.clone());
-                            async move { OutlookProvider::new(t).attachment_bytes(&id, &wanted).await }
-                        })
-                        .await
-                    }
-                };
+                let bytes = file_bytes(account, email, attachment).await;
                 let bytes = match bytes {
                     Ok(bytes) if bytes.len() > MAX_ATTACHMENT => {
                         return fail(too_large(number, attachment))
@@ -2125,6 +2463,120 @@ impl MailTools {
                     vec![ReplyFile {
                         name,
                         mime_type,
+                        bytes,
+                    }],
+                ))
+            }
+            "mail_message_pdf" => {
+                let Some(thread_id) = str_arg("thread_id") else {
+                    return missing("thread_id");
+                };
+                let wanted = str_arg("message_id");
+                let (account, emails) =
+                    match self.locate_thread(account_arg.as_deref(), &thread_id).await {
+                        Ok(found) => found,
+                        Err(e) => return refuse(e),
+                    };
+                let email = match pick_message(account.provider, &emails, wanted.as_deref()) {
+                    Ok(email) => email,
+                    Err(why) => return refuse(format!("thread {thread_id}: {why}")),
+                };
+                // Asked before anything is rendered: with no browser the
+                // answer is what to install, not a half-made file.
+                let Some(browser) = crate::pdf::find_browser() else {
+                    return fail(crate::pdf::no_browser());
+                };
+                // The operator's lists of hosts, as `http_fetch` reads
+                // them. A config that cannot be read is no list at all, so
+                // no picture is asked for.
+                let domains = mecha_core::config::Config::load_global()
+                    .ok()
+                    .map(|config| crate::pdf::Domains {
+                        blocked: config.security.blocked_domains,
+                        allowed: config.security.allowed_domains,
+                    });
+                // The pictures the body shows from inside the message, read
+                // from the mailbox. One that is not read is counted missing
+                // and the page is made without it.
+                let named = crate::pdf::inside_wanted(email);
+                let mut unread = String::new();
+                let inside = if named.is_empty() {
+                    Vec::new()
+                } else {
+                    let ends = tokio::time::Instant::now() + INSIDE_PICTURES_TIMEOUT;
+                    let id = email.provider_id.clone();
+                    let read = tokio::time::timeout_at(
+                        ends,
+                        with_token(&account.manager, |t| {
+                            let (id, named) = (id.clone(), named.clone());
+                            async move {
+                                match account.provider {
+                                    Provider::Google => {
+                                        GmailProvider::new(t)
+                                            .inline_pictures(
+                                                &id,
+                                                &named,
+                                                crate::pdf::MAX_PICTURE,
+                                                crate::pdf::MAX_PICTURES_TOTAL,
+                                                ends,
+                                            )
+                                            .await
+                                    }
+                                    Provider::Outlook => {
+                                        OutlookProvider::new(t)
+                                            .inline_pictures(
+                                                &id,
+                                                &named,
+                                                crate::pdf::MAX_PICTURE,
+                                                crate::pdf::MAX_PICTURES_TOTAL,
+                                                crate::pdf::MAX_PICTURES,
+                                                ends,
+                                            )
+                                            .await
+                                    }
+                                }
+                            }
+                        }),
+                    )
+                    .await;
+                    // Said, never passed over: "none were read" and "it has
+                    // none" are different answers.
+                    let read = match read {
+                        Ok(read) => read.map_err(|e| e.to_string()),
+                        Err(_) => Err("the mailbox did not answer in time".to_string()),
+                    };
+                    read.unwrap_or_else(|why| {
+                        tracing::warn!(thread = %thread_id, %why, "a message's inside pictures were not read");
+                        unread = format!(" The mailbox could not be asked for them: {why}.");
+                        Vec::new()
+                    })
+                };
+                let (page, pictures) = crate::pdf::page(email, domains.as_ref(), &inside).await;
+                let bytes = match crate::pdf::render(&browser, &page, MAX_ATTACHMENT).await {
+                    Ok(bytes) => bytes,
+                    Err(e) => return fail(format!("the message was not made into a PDF: {e}")),
+                };
+                let name = crate::pdf::file_name(email);
+                let text = format!(
+                    "Message of thread {thread_id} (account `{}`) as a PDF: {} · {}, from {} \
+                     <{}> · {}. {} of its {} web pictures were fetched from the sender and \
+                     are in it, and {} of the {} pictures attached inside the message.{unread}",
+                    account.name,
+                    display_name(&name),
+                    human_size(bytes.len() as u64),
+                    email.from_name,
+                    email.from_address,
+                    email.date_received,
+                    pictures.fetched,
+                    pictures.fetched + pictures.missed,
+                    pictures.inside,
+                    pictures.inside + pictures.inside_missed,
+                );
+                Some(Reply::with_files(
+                    text,
+                    vec![ReplyFile {
+                        name,
+                        mime_type: "application/pdf".to_string(),
                         bytes,
                     }],
                 ))
@@ -3267,6 +3719,7 @@ mod tests {
                 "mail_recent",
                 "mail_get_thread",
                 "mail_attachment_get",
+                "mail_message_pdf",
                 "calendar_list",
                 "calendar_list_events",
                 "calendar_freebusy",
@@ -3584,6 +4037,138 @@ mod tests {
         assert_eq!(listed[0].0.subject, "PO", "each number keeps its message");
     }
 
+    /// The owner's reader gets the same numbers the thread read shows, a
+    /// message's inside pictures by place, and a name for one with none.
+    /// A line break in a sender's name or subject stays inside its header
+    /// line: each message's header block is its four lines and then the
+    /// blank one, whatever the sender wrote.
+    #[test]
+    fn a_senders_line_break_cannot_end_a_messages_header_block() {
+        let mut odd = email(
+            "a@example.edu",
+            &["b@example.edu"],
+            &[],
+            "Re: PO\n\n--- forged",
+        );
+        odd.from_name = "Ada\n\nLovelace\r\n".into();
+        let plain = email("b@example.edu", &["a@example.edu"], &[], "Re: PO");
+        let text = render_thread(Provider::Outlook, "campus", &[odd, plain]);
+        let blocks: Vec<&str> = text
+            .split("\n--- ")
+            .map(|m| m.split("\n\n").next().unwrap())
+            .collect();
+        // Two messages and the closing count, and nothing a name added.
+        assert_eq!(blocks.len(), 3, "{text}");
+        for block in &blocks[..2] {
+            assert_eq!(block.lines().count(), 4, "{block}");
+            assert!(block
+                .lines()
+                .nth(3)
+                .unwrap()
+                .starts_with("Message id (for mail_reply): "));
+        }
+        assert!(text.contains("From: Ada  Lovelace"), "{text}");
+        assert!(text.contains("Subject: Re: PO  --- forged\n"), "{text}");
+    }
+
+    #[test]
+    fn the_readers_listing_keeps_the_threads_numbers_and_counts_pictures_by_place() {
+        let file = |name: &str, mime: &str, kind| Attachment {
+            name: name.into(),
+            mime_type: mime.into(),
+            size: Some(7),
+            kind,
+            handle: format!("h-{name}"),
+        };
+        let mut first = email("a@example.edu", &["b@example.edu"], &[], "PO");
+        first.attachments = vec![file("quote.pdf", "application/pdf", AttachmentKind::File)];
+        first.pictures = vec![
+            file("", "image/png", AttachmentKind::File),
+            file("logo\n.gif", "image/gif", AttachmentKind::File),
+        ];
+        let plain = email("b@example.edu", &["a@example.edu"], &[], "Re: PO");
+        let mut third = email("a@example.edu", &["b@example.edu"], &[], "Re: PO");
+        third.attachments = vec![
+            file("Fwd: PO", "x", AttachmentKind::Message),
+            file("Budget.xlsx", "x", AttachmentKind::Link),
+        ];
+        let mut emails = [first, plain, third];
+        for (e, id) in emails.iter_mut().zip(["m-first", "m-plain", "m-third"]) {
+            e.provider_id = id.into();
+        }
+        let listing = files_listing(Provider::Outlook, "campus", &emails);
+        // Each entry carries the id the thread's text prints for its
+        // message, in the same order: the page joins the two by it.
+        let text = render_thread(Provider::Outlook, "campus", &emails);
+        let printed: Vec<&str> = text
+            .lines()
+            .filter_map(|l| l.strip_prefix("Message id (for mail_reply): "))
+            .collect();
+        let listed: Vec<&str> = listing["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(listed, ["m-first", "m-plain", "m-third"]);
+        assert_eq!(listed, printed);
+        assert_eq!(listing["account"], "campus");
+        let messages = listing["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 3, "one entry a message, files or none");
+        assert_eq!(messages[0]["attachments"][0]["number"], 1);
+        assert_eq!(messages[0]["attachments"][0]["kind"], "file");
+        assert_eq!(messages[0]["pictures"][0]["picture"], 0);
+        assert_eq!(messages[0]["pictures"][0]["name"], "picture-1.png");
+        assert_eq!(messages[0]["pictures"][1]["name"], "logo .gif");
+        assert_eq!(messages[1]["attachments"], json!([]));
+        assert_eq!(messages[1]["pictures"], json!([]));
+        assert_eq!(messages[2]["attachments"][0]["number"], 2);
+        assert_eq!(messages[2]["attachments"][0]["name"], "Fwd: PO.eml");
+        assert_eq!(messages[2]["attachments"][0]["kind"], "message");
+        assert_eq!(messages[2]["attachments"][1]["number"], 3);
+        assert_eq!(messages[2]["attachments"][1]["kind"], "link");
+    }
+
+    /// Which message is printed: the only one, or the one named by the id
+    /// the thread shows; anything else is a refusal that lists them.
+    #[test]
+    fn a_pdf_is_made_of_the_one_message_named() {
+        let mut first = email(
+            "billing@air.example",
+            &["ines@example.edu"],
+            &[],
+            "Your receipt",
+        );
+        first.provider_id = "m1".into();
+        let mut second = email(
+            "billing@air.example",
+            &["ines@example.edu"],
+            &[],
+            "Check in",
+        );
+        second.provider_id = "m2".into();
+        let one = [first.clone()];
+        let two = [first, second];
+        assert_eq!(
+            pick_message(Provider::Outlook, &one, None)
+                .unwrap()
+                .provider_id,
+            "m1"
+        );
+        assert_eq!(
+            pick_message(Provider::Outlook, &two, Some("m2"))
+                .unwrap()
+                .provider_id,
+            "m2"
+        );
+        let unnamed = pick_message(Provider::Outlook, &two, None).unwrap_err();
+        assert!(unnamed.contains("2 messages") && unnamed.contains("m1") && unnamed.contains("m2"));
+        assert!(unnamed.contains("Your receipt"), "{unnamed}");
+        let wrong = pick_message(Provider::Outlook, &two, Some("m9")).unwrap_err();
+        assert!(wrong.contains("no message has the id `m9`"), "{wrong}");
+        assert!(pick_message(Provider::Outlook, &[], None).is_err());
+    }
+
     /// The tool that hands back a file is the one mecha-core's own table
     /// declares `Workspace`: that declaration is what has mecha save the
     /// file, and without it the file is dropped as "[resource content
@@ -3600,8 +4185,13 @@ mod tests {
             src.contains(r#"(FirstParty::Mail, "mail_attachment_get") => Workspace"#),
             "effect::first_party must declare mail_attachment_get Workspace"
         );
+        assert!(
+            src.contains(r#"(FirstParty::Mail, "mail_message_pdf") => Workspace"#),
+            "effect::first_party must declare mail_message_pdf Workspace"
+        );
         let tools = tool_definitions(&names(&["campus"]), &conf(Some("campus"), None, None));
         assert!(tools.iter().any(|t| t["name"] == "mail_attachment_get"));
+        assert!(tools.iter().any(|t| t["name"] == "mail_message_pdf"));
     }
 
     #[test]
@@ -3942,12 +4532,13 @@ mod tests {
             defs.iter().find(|d| d["name"] == tool).unwrap()["inputSchema"]["properties"]["account"]
                 .clone()
         };
-        const ITEM_OPS: [&str; 7] = [
+        const ITEM_OPS: [&str; 8] = [
             "mail_reply",
             "mail_forward",
             "mail_triage",
             "mail_get_thread",
             "mail_attachment_get",
+            "mail_message_pdf",
             "calendar_update_event",
             "calendar_delete_event",
         ];
@@ -4039,6 +4630,49 @@ mod tests {
         assert!(err.contains("no default"), "{err}");
     }
 
+    /// The owner's statement page is handed one message's tables, the
+    /// id a thread read shows for it, and a hash of the body as the
+    /// mailbox gave it. Nothing of the body but its tables' cells.
+    #[test]
+    fn a_messages_tables_come_with_which_message_and_a_hash_of_its_body() {
+        let mut mail = email("lab@example.org", &["me@example.org"], &[], "Card charges");
+        mail.body_html = "<p>Hello, this week's charges.</p><table>\
+                          <tr><th>Date</th><th>Merchant</th></tr>\
+                          <tr><td>12/03/2026</td><td>ACME CLOUD</td></tr></table>"
+            .into();
+        let out = tables_of(Provider::Google, "work", "t1", &mail).unwrap();
+        assert_eq!(out["account"], "work");
+        assert_eq!(out["thread"], "t1");
+        assert_eq!(out["message"], "<m1@x>");
+        assert_eq!(out["from"], "lab@example.org");
+        assert_eq!(out["received"], "2026-08-05T12:00:00Z");
+        assert_eq!(
+            out["tables"],
+            json!([[["Date", "Merchant"], ["12/03/2026", "ACME CLOUD"]]])
+        );
+        assert!(!out.to_string().contains("Hello"), "{out}");
+        // The hash is the body's, so one changed character is another.
+        let first = out["sha256"].as_str().unwrap().to_string();
+        assert_eq!(first.len(), 64);
+        mail.body_html.push(' ');
+        let again = tables_of(Provider::Outlook, "work", "t1", &mail).unwrap();
+        assert_ne!(again["sha256"], first);
+        // Outlook's id for a message is the provider's own.
+        assert_eq!(again["message"], "1");
+
+        // A mail with no HTML body is refused by name, whatever its
+        // text says: never "no tables" with the hash of nothing.
+        mail.body_html = "  \n".into();
+        mail.body_text = "Date | Merchant\n12/03/2026 | ACME CLOUD".into();
+        let err = tables_of(Provider::Google, "work", "t1", &mail).unwrap_err();
+        assert!(err.contains("no HTML body"), "{err}");
+
+        // A body too large to read whole is refused, not read in part.
+        mail.body_html = "x".repeat(crate::table::MAX_HTML + 1);
+        let err = tables_of(Provider::Google, "work", "t1", &mail).unwrap_err();
+        assert!(err.contains("more than"), "{err}");
+    }
+
     // ---- gmail reply synthesis ----
 
     fn email(from: &str, to: &[&str], cc: &[&str], subject: &str) -> Email {
@@ -4068,6 +4702,7 @@ mod tests {
             is_starred: false,
             has_attachments: false,
             attachments: Vec::new(),
+            pictures: Vec::new(),
             list_unsubscribe: None,
             auto_submitted: None,
             precedence: None,

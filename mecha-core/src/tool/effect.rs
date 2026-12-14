@@ -7,8 +7,12 @@
 //! may do, and is not built yet; and boredom keys only a declared read by its
 //! target (`Boredom::reads`), every other call whole, so the one reading it
 //! fails toward *not* interrupting a run. Nothing may read it to loosen a
-//! guard: the interlock, the jail, approval and taint all decide exactly as
-//! they did before it existed.
+//! guard: the interlock, the jail and taint all decide exactly as they did
+//! before it existed. Approval reads it in one place, by the owner's ruling
+//! (2026-12-12): a background task run in a folder of its own passes a call
+//! that resolves [`EffectClass::Workspace`] without asking
+//! ([`WorkFolderApprover`](super::WorkFolderApprover)), and that is the only
+//! class it reads and the only run that reads it.
 //!
 //! **`read_only()` cannot stand in for it.** `read_only()` means "skips the
 //! approval gate", not "has no effect": `message_send`, `image_generate`,
@@ -238,7 +242,13 @@ pub enum FirstParty {
     Docs,
     /// `mecha-graph-mcp`, at the revision `graph_mcp::REV` pins.
     Graph,
+    /// `mecha-vault-relay`: the vault's one tool, `invoice_fetch`.
+    Vault,
 }
+
+/// The vault relay's file name, which is what makes an operator's entry
+/// that runs it first-party (`feature::server_feature`).
+pub const VAULT_RELAY: &str = "mecha-vault-relay";
 
 impl FirstParty {
     /// Which first-party server an `[[mcp]]` entry runs, by the file name of
@@ -258,8 +268,35 @@ impl FirstParty {
             Feature::Mail => Some(FirstParty::Mail),
             Feature::Docs => Some(FirstParty::Docs),
             Feature::Graph => Some(FirstParty::Graph),
+            Feature::Invoices => Some(FirstParty::Vault),
             _ => None,
         }
+    }
+}
+
+/// The method a first-party server is told on, once the harness has
+/// written a tool's files, which of them were written: the table's own
+/// word, so no other server is ever sent one. The vault keeps a month's
+/// invoices until it is told this, and hands them over again until then
+/// (`mecha-vault/src/relay.rs`, `SAVED`).
+pub fn told_what_was_saved(server: FirstParty, tool: &str) -> Option<&'static str> {
+    match (server, tool) {
+        (FirstParty::Vault, "invoice_fetch") => Some("mecha/vault/saved"),
+        _ => None,
+    }
+}
+
+/// The methods mecha's own code may send a first-party server beside
+/// its tools (`McpClient::harness_request`): the table's own list, so
+/// the entry point reaches no other server and no other method. The
+/// vault's two set a month's need list and read the approved vendors a
+/// statement is matched against (`mecha-vault/src/relay.rs`, `NEED` and
+/// `VENDORS`). No model's registry holds either: a model reaches a
+/// server through the tools it lists.
+pub fn harness_methods(server: FirstParty) -> &'static [&'static str] {
+    match server {
+        FirstParty::Vault => &["mecha/vault/need", "mecha/vault/vendors"],
+        FirstParty::Mail | FirstParty::Docs | FirstParty::Graph => &[],
     }
 }
 
@@ -270,6 +307,27 @@ pub fn carries_files(server: FirstParty, tool: &str) -> bool {
     matches!(
         (server, tool),
         (FirstParty::Mail, "mail_send" | "mail_reply")
+    )
+}
+
+/// Whether a first-party tool asks the web for something at addresses the
+/// model does not write: [`Egress::Blind`], earned here because this repo
+/// can read the tool. `mail_message_pdf` fetches the pictures a message
+/// names, so what a model chooses is which message is opened and nothing
+/// about where the request goes. It is the footing `web_open` has, and it
+/// keeps the tool inside `block_sends_after_private`.
+///
+/// [`Egress::Blind`]: crate::tool::Egress::Blind
+///
+/// `invoice_fetch` is the same class by a shorter argument: its one
+/// argument is a month (`mecha-vault/src/relay.rs`, whose test fails on a
+/// second field), and the vendors asked are the ones the owner's statement
+/// for that month names, each at the host the owner approved. What a model
+/// chooses is the month.
+pub fn fetches_fixed(server: FirstParty, tool: &str) -> bool {
+    matches!(
+        (server, tool),
+        (FirstParty::Mail, "mail_message_pdf") | (FirstParty::Vault, "invoice_fetch")
     )
 }
 
@@ -299,6 +357,12 @@ pub fn first_party(server: FirstParty, tool: &str) -> Option<Effect> {
         // whose file is written here rather than where the server runs, and
         // the declaration is what turns that on.
         (FirstParty::Mail, "mail_attachment_get") => Workspace,
+        // The same road for a message printed to a PDF: the server hands
+        // back the bytes, the harness writes the file.
+        (FirstParty::Mail, "mail_message_pdf") => Workspace,
+        // mecha-vault-relay (`mecha-vault/src/relay.rs`, `tools`): the
+        // invoices come back as files the harness writes.
+        (FirstParty::Vault, "invoice_fetch") => Workspace,
         (
             FirstParty::Mail,
             "mail_send"
@@ -608,6 +672,11 @@ mod tests {
         // The harness saves its file into the run's workspace; nothing else
         // a mail server offers is declared that.
         assert_eq!(mail("mail_attachment_get"), Some(Effect::Workspace));
+        assert_eq!(mail("mail_message_pdf"), Some(Effect::Workspace));
+        // The one first-party tool that fetches, and only it.
+        assert!(fetches_fixed(FirstParty::Mail, "mail_message_pdf"));
+        assert!(!fetches_fixed(FirstParty::Mail, "mail_attachment_get"));
+        assert!(!fetches_fixed(FirstParty::Mail, "mail_get_thread"));
         assert_eq!(
             first_party(FirstParty::Docs, "docs_read"),
             Some(Effect::Read)

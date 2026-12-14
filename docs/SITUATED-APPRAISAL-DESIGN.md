@@ -1,7 +1,13 @@
 # Situated appraisal — design
 
-**Status: designed, and §8 ruled, 2026-12-10.** One
-measurement round has run (§3); the pull requests it becomes are in §9.
+**Status: the five pull requests of §9 are built, merged and installed,
+2026-12-13; designed and §8 ruled 2026-12-10, with a fifth ruling
+2026-12-12.** Which merged when, and what the first nights said, is in
+`HISTORY.md`; what is open is in `HANDOFF.md`. Of §6, steps 1 and 2 are
+what is built: the appraisal is recorded and its expectation judged.
+Delivery to the run (step 3) waits on §10's measures, and gating
+(step 4) on the owner's ruling. One measurement round ran before the
+build (§3).
 
 It designs one thing: **an appraisal the harness makes during a run, in
 language, of what the run's events mean for the goals in force, stored so
@@ -346,6 +352,19 @@ The owner's, 2026-12-10, each as proposed and the first revised:
 4. **The goals supplied are the run's goal chain (`SituationBrief`) and
    every charter line**, as the nightly appraiser lists them today.
 
+And one of 2026-12-12, on step 5 of §9 as built:
+
+5. **A reappraisal makes the bearings and the implication again, and
+   leaves the expectation as it was.** §4 names all three. A prediction
+   written after the fact is a postdiction, the verdict and score on
+   record are of the one made at the time, and it would be the only prose
+   a reappraisal stored. The implication is made again because it is
+   where a changed goal shows, and the pass is shown what the record
+   claimed at the time and nothing that happened after; a record written
+   after the fact carries no implication and gains none. Changing the
+   implication only where a changed line is worked against was offered
+   and not taken up.
+
 ## 9. As pull requests
 
 1. **One reply, and the nightly record.** `interpretation::parse_reply`
@@ -375,6 +394,13 @@ The owner's, 2026-12-10, each as proposed and the first revised:
    often a checkable expectation held, beside how many were checkable,
    and how many named assumptions a later result refuted.
 5. **Reappraisal** as a store operation, run nightly on a changed goal.
+   Built as the last leg of `mecha distill` (`reappraisal.rs`), over the
+   memory store's copies. A changed goal is a charter line that is new or
+   reworded; only those lines are asked, and the answer is closed words
+   and claim indices kept as a new revision of the record. Narrower than
+   §4 in one respect: the expectation is not made again, because one
+   written after the fact is a postdiction and the verdict on record is
+   of the original.
 
 Steps 3 and 4 of §6 are not scheduled.
 
@@ -386,4 +412,8 @@ the model: the share of expectations that hold among those that could be
 checked (82% in §3), and whether the assumptions it names are ones a later
 result refutes. The first is read beside the share that could be checked
 at all (44 of 76 in §3), and the pair has to hold together: an appraiser
-that writes vaguer expectations raises the one by lowering the other.
+that writes vaguer expectations raises the one by lowering the other. As
+built (`expectation::Summary::checkable`), a record the harness could not
+place in its transcript is in neither side of that share, since it was
+never set against what followed; §3's round had none, so the two figures
+compare.

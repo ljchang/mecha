@@ -32,7 +32,14 @@ name = "mecha-docs"
 path = "src/bin/mecha-docs.rs"
 
 [dependencies]
+# Cuts an email's own HTML to a list of harmless tags before a browser
+# prints it (`pdf.rs`).
+ammonia = "4"
+url = "2"
 mecha-core = { path = "../mecha-core", version = "0.1.1", default-features = false }
+# The list of addresses a picture is never asked of. It was this crate's
+# own until `http_fetch` and the vault needed the same one.
+mecha-netguard = { path = "../mecha-netguard", version = "0.1.25" }
 anyhow.workspace = true
 async-trait.workspace = true
 base64 = "0.23"
@@ -62,3 +69,5 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
+# A paused clock, for the picture time limit's test.
+tokio = { workspace = true, features = ["test-util"] }

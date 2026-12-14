@@ -178,7 +178,7 @@ impl Tool for Narrow {
     fn read_only(&self) -> bool {
         true
     }
-    fn narrows_surface_to(&self) -> Option<Vec<String>> {
+    fn narrows_surface_to(&self, _ctx: &ToolCtx) -> Option<Vec<String>> {
         Some(self.0.clone())
     }
     async fn call(&self, _input: Value, _ctx: &ToolCtx) -> Result<ToolOutput> {

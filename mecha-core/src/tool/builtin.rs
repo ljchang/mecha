@@ -645,6 +645,22 @@ impl Tool for Shell {
         })
     }
 
+    /// Two facts, both the sandbox's: what a command writes stays in the
+    /// workspace (bwrap or docker with no `writable` mount — and
+    /// `Sandbox::preflight` stops a run whose sandbox does not work), and
+    /// nothing in it reaches the network. A `writable` mount lets code
+    /// delete outside the workspace, where a `forbid` on `rm` cannot see
+    /// it (review of #1001), and a backend that only narrows the network
+    /// does not close it; neither earns this. A `readable` mount does not
+    /// lose it: what is read there has no way out. Asked of the sandbox
+    /// the call will run in, grants mounted, as `call` builds it: a write
+    /// grant is a `writable` mount by another door, and keeps the floor;
+    /// a read grant does not.
+    fn confines_commands(&self, ctx: &ToolCtx) -> bool {
+        let sandbox = self.sandbox.with_grants(&ctx.grants.all());
+        sandbox.writes_stay_in_workspace() && !sandbox.can_reach_network()
+    }
+
     fn capabilities(&self) -> Capabilities {
         // Unconfined, `shell` is universal: it reads your machine, it can
         // `curl` data out, and it can delete things. Taint tracking cannot see
@@ -1044,6 +1060,34 @@ pub(crate) enum Fetched {
     },
 }
 
+/// The client one vetted hop is made with: no redirect followed, and the
+/// connection pinned to the addresses `check_url` passed.
+fn vetted_client(
+    vetted: Option<&(String, Vec<std::net::SocketAddr>)>,
+) -> reqwest::Result<reqwest::Client> {
+    let mut builder = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        // Following a redirect re-opens everything check_url just closed:
+        // a public host can 302 straight to 169.254.169.254.
+        .redirect(reqwest::redirect::Policy::none());
+    // Pin the connection to the addresses that passed the private-IP
+    // check. Without this the client re-resolves the hostname itself, and
+    // a DNS answer with TTL 0 can hand the check a public address and the
+    // connection 169.254.169.254 — the classic rebinding TOCTOU.
+    if let Some((host, addrs)) = vetted {
+        builder = builder
+            .resolve_to_addrs(host, addrs)
+            // A proxy named in the environment resolves the host itself,
+            // so the pin above is never consulted and the check is advice
+            // again: the same hole, opened by `HTTPS_PROXY` in place of
+            // DNS. With the guard on, the connection is made from here.
+            // With it off there is no pin to lose, and a proxy is used as
+            // before.
+            .no_proxy();
+    }
+    builder.build()
+}
+
 /// One GET of `url`, vetted by `check_url` and pinned to the addresses that
 /// passed it, with redirects reported rather than followed.
 ///
@@ -1056,19 +1100,7 @@ pub(crate) async fn fetch_vetted(url: &str, ctx: &ToolCtx) -> Result<Fetched> {
         Err(e) => return Ok(Fetched::Done(ToolOutput::err(e.to_string()))),
     };
 
-    let mut builder = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(30))
-        // Following a redirect re-opens everything check_url just closed:
-        // a public host can 302 straight to 169.254.169.254.
-        .redirect(reqwest::redirect::Policy::none());
-    // Pin the connection to the addresses that passed the private-IP
-    // check. Without this the client re-resolves the hostname itself, and
-    // a DNS answer with TTL 0 can hand the check a public address and the
-    // connection 169.254.169.254 — the classic rebinding TOCTOU.
-    if let Some((host, addrs)) = &vetted {
-        builder = builder.resolve_to_addrs(host, addrs);
-    }
-    let client = builder.build()?;
+    let client = vetted_client(vetted.as_ref())?;
     // Every failure past this point is `from_outside`: the redirect
     // target is a header the remote server chose, and a transport error's
     // text can carry what the far end said. An error built clean let
@@ -1207,13 +1239,22 @@ async fn check_url(
         // Resolve first and check every address: a hostname under the
         // attacker's control can point at 127.0.0.1 or the metadata service.
         let port = parsed.port_or_known_default().unwrap_or(80);
-        let addrs = tokio::net::lookup_host((host.as_str(), port))
+        // A URL spells an IPv6 address in brackets and the resolver takes
+        // it bare. Asked with the brackets on, every IPv6 literal failed
+        // to resolve, a public one included, so none was ever judged.
+        let name = host
+            .strip_prefix('[')
+            .and_then(|h| h.strip_suffix(']'))
+            .unwrap_or(host.as_str());
+        let addrs = tokio::net::lookup_host((name, port))
             .await
             .map_err(|e| anyhow::anyhow!("cannot resolve {host}: {e}"))?;
 
         let mut vetted = Vec::new();
         for addr in addrs {
-            if is_internal(&addr.ip()) {
+            // One list, shared with the mail renderer and the vault, so the
+            // three cannot come to disagree (`mecha-netguard`).
+            if mecha_netguard::is_internal(&addr.ip()) {
                 anyhow::bail!(
                     "{host} resolves to the internal address {} — refused",
                     addr.ip()
@@ -1228,35 +1269,6 @@ async fn check_url(
     }
 
     Ok(None)
-}
-
-/// Addresses an agent has no business reaching on the user's behalf.
-fn is_internal(ip: &std::net::IpAddr) -> bool {
-    use std::net::IpAddr;
-    match ip {
-        IpAddr::V4(v4) => {
-            v4.is_loopback()
-                || v4.is_private()
-                // 169.254.0.0/16 — includes the cloud metadata endpoint.
-                || v4.is_link_local()
-                || v4.is_broadcast()
-                || v4.is_documentation()
-                || v4.is_unspecified()
-                // 100.64.0.0/10, carrier-grade NAT and tailnets.
-                || (v4.octets()[0] == 100 && (64..128).contains(&v4.octets()[1]))
-                // 0.0.0.0/8
-                || v4.octets()[0] == 0
-        }
-        IpAddr::V6(v6) => {
-            v6.is_loopback()
-                || v6.is_unspecified()
-                // fc00::/7 unique-local, fe80::/10 link-local.
-                || (v6.segments()[0] & 0xfe00) == 0xfc00
-                || (v6.segments()[0] & 0xffc0) == 0xfe80
-                // IPv4-mapped addresses must be checked as IPv4.
-                || v6.to_ipv4_mapped().is_some_and(|v4| is_internal(&IpAddr::V4(v4)))
-        }
-    }
 }
 
 /// Summarise the middle of the transcript now, rather than when the threshold
@@ -1365,6 +1377,45 @@ mod tests {
         })))
     }
 
+    /// Only a sandbox that is on and closes the network lets `shell` say
+    /// its commands are confined, which is what lifts the approval rules'
+    /// inline-eval floor. Landlock narrows the network without closing it.
+    #[test]
+    fn shell_says_its_commands_are_confined_only_behind_a_closed_sandbox() {
+        assert!(shell_with(Backend::Bwrap, false).confines_commands(&ToolCtx::default()));
+        assert!(shell_with(Backend::Docker, false).confines_commands(&ToolCtx::default()));
+        assert!(!shell_with(Backend::Bwrap, true).confines_commands(&ToolCtx::default()));
+        assert!(!shell_with(Backend::None, false).confines_commands(&ToolCtx::default()));
+        assert!(!shell_with(Backend::Landlock, false).confines_commands(&ToolCtx::default()));
+        let mounting = |writable: &[&str], readable: &[&str]| {
+            Shell::new(Arc::new(Sandbox::new(SandboxConfig {
+                kind: Backend::Bwrap,
+                network: false,
+                writable: writable.iter().map(std::path::PathBuf::from).collect(),
+                readable: readable.iter().map(std::path::PathBuf::from).collect(),
+                ..SandboxConfig::default()
+            })))
+        };
+        // Code that can write outside the workspace can delete there.
+        assert!(!mounting(&["/srv/projects"], &[]).confines_commands(&ToolCtx::default()));
+        // The owner's grants are mounts made per call: a write grant is a
+        // place outside the workspace, a read grant is not.
+        use crate::grant::{Access, Grant, Grants, Source};
+        let granting = |access| ToolCtx {
+            grants: Grants::standing(vec![Grant {
+                path: "/srv/papers".into(),
+                access,
+                source: Source::Config,
+            }]),
+            ..ToolCtx::default()
+        };
+        let shell = shell_with(Backend::Bwrap, false);
+        assert!(!shell.confines_commands(&granting(Access::Write)));
+        assert!(shell.confines_commands(&granting(Access::Read)));
+        // A toolchain mounted read-only changes nothing it can do.
+        assert!(mounting(&[], &["/opt/toolchain"]).confines_commands(&ToolCtx::default()));
+    }
+
     /// The built-ins' effect classes (`tool::effect`, ROLLOUT-DESIGN.md
     /// §3.2). Each row also states what `read_only()` says, because a class
     /// derived from it is the naive build this axis exists to replace: it
@@ -1410,6 +1461,133 @@ mod tests {
             EffectClass::Undeclared
         );
         assert_eq!(class_of(&CompactTool, false), EffectClass::Undeclared);
+    }
+
+    /// A background run's approver in its own folder (the owner's ruling,
+    /// 2026-12-12): what stays inside the folder goes ahead, and every other
+    /// call that would have asked is the machine's no.
+    #[tokio::test]
+    async fn a_work_folder_approver_passes_what_stays_in_the_folder_and_nothing_else() {
+        use crate::tool::{Approver, Decision, WorkFolderApprover};
+        let input = serde_json::json!({});
+        let approver = WorkFolderApprover {
+            routed: Vec::new(),
+            commands_confined: true,
+        };
+        let passes: [&dyn Tool; 3] = [&FsWrite, &FsEdit, &shell_with(Backend::Bwrap, false)];
+        for tool in passes {
+            assert_eq!(
+                approver.approve(tool, &input).await,
+                Decision::Allow,
+                "{}",
+                tool.name()
+            );
+        }
+        // A shell the sandbox does not hold, one with a network, and tools
+        // nobody has classified: refused, and as policy, never as the owner.
+        let refused: [&dyn Tool; 4] = [
+            &shell_with(Backend::None, false),
+            &shell_with(Backend::Bwrap, true),
+            &super::super::todo::TodoTool::new(),
+            &CompactTool,
+        ];
+        for tool in refused {
+            match approver.approve(tool, &input).await {
+                Decision::Blocked(why) => assert!(why.contains("nobody is at this run"), "{why}"),
+                other => panic!("{} was not refused: {other:?}", tool.name()),
+            }
+        }
+        // A name the operator routed is the outbox's, whatever it declares.
+        let routing = WorkFolderApprover {
+            routed: vec!["fs_write".into()],
+            commands_confined: true,
+        };
+        assert!(matches!(
+            routing.approve(&FsWrite, &input).await,
+            Decision::Blocked(_)
+        ));
+        // A sandbox with a writable mount outside the workspace: `shell`
+        // still resolves `Workspace`, since its class keys on the network,
+        // and its commands can delete there. Refused, and the file tools,
+        // which the jail bounds, are not (review of #1021).
+        let mounted = Shell::new(Arc::new(Sandbox::new(SandboxConfig {
+            kind: Backend::Bwrap,
+            network: false,
+            writable: vec![std::path::PathBuf::from("/srv/projects")],
+            ..SandboxConfig::default()
+        })));
+        assert_eq!(
+            crate::tool::effect::class_of(&mounted, false),
+            crate::tool::effect::EffectClass::Workspace,
+            "the class alone would have passed it"
+        );
+        assert!(!mounted.confines_commands(&ToolCtx::default()));
+        let loose = WorkFolderApprover {
+            routed: Vec::new(),
+            commands_confined: mounted.confines_commands(&ToolCtx::default()),
+        };
+        assert!(matches!(
+            loose.approve(&mounted, &input).await,
+            Decision::Blocked(_)
+        ));
+        assert_eq!(loose.approve(&FsWrite, &input).await, Decision::Allow);
+        // The whole passing set over the built-ins, in a sandbox that holds
+        // `shell`: a fourth name here is a tool every background task run
+        // calls with nobody asked, so adding one is a decision, made here.
+        let confined = Arc::new(Sandbox::new(SandboxConfig {
+            kind: Backend::Bwrap,
+            network: false,
+            ..SandboxConfig::default()
+        }));
+        let passing: Vec<String> = all(confined)
+            .into_iter()
+            .filter(|t| !t.read_only() && approver.passes(t.as_ref()))
+            .map(|t| t.name().to_string())
+            .collect();
+        assert_eq!(passing, ["fs_write", "fs_edit", "shell"], "{passing:?}");
+        // A server's tool is never passed, whatever class it resolves: the
+        // first-party table gives two mail tools this class.
+        struct FromServer;
+        #[async_trait::async_trait]
+        impl Tool for FromServer {
+            fn name(&self) -> &str {
+                "mail_attachment_get"
+            }
+            fn description(&self) -> &str {
+                "saves an attachment"
+            }
+            fn input_schema(&self) -> Value {
+                serde_json::json!({ "type": "object" })
+            }
+            fn effect(&self) -> Option<crate::tool::effect::Effect> {
+                Some(crate::tool::effect::Effect::Workspace)
+            }
+            fn provided_by_a_server(&self) -> bool {
+                true
+            }
+            async fn call(&self, _: Value, _: &ToolCtx) -> Result<ToolOutput> {
+                Ok(ToolOutput::ok("saved"))
+            }
+        }
+        assert_eq!(
+            crate::tool::effect::class_of(&FromServer, false),
+            crate::tool::effect::EffectClass::Workspace
+        );
+        assert!(matches!(
+            approver.approve(&FromServer, &input).await,
+            Decision::Blocked(_)
+        ));
+        // An approval rule's allow is still the yes nobody is here to give.
+        assert_eq!(approver.permit(&CompactTool, &input).await, Decision::Allow);
+        // And every question for a person is refused, a grant among them.
+        assert!(matches!(
+            approver.escalate_access(&FsWrite, &input, "outside").await,
+            Decision::Blocked(_)
+        ));
+        assert!(matches!(
+            approver.consult(&FsWrite, &input, "a rule asks").await,
+            Decision::Blocked(_)
+        ));
     }
 
     /// `shell` may stand in a granted directory, as the file tools may read
@@ -1851,10 +2029,39 @@ mod tests {
             "http://localhost/x",
             "http://127.0.0.1/x",
             "http://169.254.169.254/meta",
+            // Refused since the list became `mecha-netguard`'s: this
+            // tool's own copy let a multicast address through, and an
+            // internal IPv4 address behind the NAT64 prefix.
+            "http://224.0.0.1/x",
+            "http://[ff02::1]/x",
+            "http://[64:ff9b::a00:1]/x",
+            "http://[64:ff9b::a9fe:a9fe]/meta",
         ] {
             let err = check_url(url, &ctx).await.unwrap_err().to_string();
             assert!(err.contains("internal"), "{url}: {err}");
         }
+
+        // An IPv6 literal is judged like any other address. It used to
+        // fail before the check, brackets and all, as a name nobody had.
+        let err = check_url("http://[::1]/x", &ctx)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("internal"), "{err}");
+        let (host, addrs) = check_url("http://[2606:2800:220:1:248:1893:25c8:1946]:8080/x", &ctx)
+            .await
+            .unwrap()
+            .expect("the guard is on, so there is a pin");
+        assert_eq!(host, "[2606:2800:220:1:248:1893:25c8:1946]");
+        assert_eq!(
+            addrs,
+            vec!["[2606:2800:220:1:248:1893:25c8:1946]:8080".parse().unwrap()]
+        );
+
+        // The NAT64 prefix in front of a public address is still public.
+        assert!(check_url("http://[64:ff9b::5db8:d822]/x", &ctx)
+            .await
+            .is_ok());
 
         // A public literal passes, and the vetted addresses come back so the
         // caller can pin the connection to them — returning only Ok(()) here
@@ -1876,6 +2083,91 @@ mod tests {
             .await
             .unwrap()
             .is_none());
+    }
+
+    /// A pinned connection goes to the address that was vetted, whatever
+    /// proxy the environment names. The proxy would resolve the host
+    /// itself, and the check would have vetted an address nothing
+    /// connects to.
+    ///
+    /// The environment is the child's alone: this test runs itself again
+    /// with the proxy variables set, since setting them here would hand a
+    /// proxy to every other test in the process.
+    #[tokio::test]
+    async fn a_pinned_connection_ignores_a_proxy_from_the_environment() {
+        const CHILD: &str = "MECHA_HTTP_FETCH_PROXY_TEST_CHILD";
+        if let Ok(direct) = std::env::var(CHILD) {
+            let addr: std::net::SocketAddr = direct.parse().unwrap();
+            let vetted = ("pinned.example".to_string(), vec![addr]);
+            let status = vetted_client(Some(&vetted))
+                .unwrap()
+                .get(format!("http://pinned.example:{}/x", addr.port()))
+                .send()
+                .await
+                .unwrap()
+                .status();
+            assert_eq!(status, 200);
+            return;
+        }
+
+        async fn listener() -> (
+            std::net::SocketAddr,
+            std::sync::Arc<std::sync::atomic::AtomicUsize>,
+            tokio::task::JoinHandle<()>,
+        ) {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let seen = count.clone();
+            let task = tokio::spawn(async move {
+                while let Ok((mut socket, _)) = listener.accept().await {
+                    seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let mut buf = [0; 4096];
+                    let _ = socket.read(&mut buf).await;
+                    let _ = socket
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        )
+                        .await;
+                }
+            });
+            (addr, count, task)
+        }
+
+        let (direct, reached, direct_task) = listener().await;
+        let (proxy, proxied, proxy_task) = listener().await;
+        let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "tool::builtin::tests::a_pinned_connection_ignores_a_proxy_from_the_environment",
+                "--nocapture",
+            ])
+            .env(CHILD, direct.to_string())
+            .env("NO_PROXY", "")
+            .env("no_proxy", "");
+        for key in [
+            "HTTP_PROXY",
+            "http_proxy",
+            "HTTPS_PROXY",
+            "https_proxy",
+            "ALL_PROXY",
+            "all_proxy",
+        ] {
+            command.env(key, format!("http://{proxy}"));
+        }
+        let output = command.output().await.unwrap();
+        direct_task.abort();
+        proxy_task.abort();
+        let ord = std::sync::atomic::Ordering::SeqCst;
+        assert_eq!(proxied.load(ord), 0, "the request went to the proxy");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(reached.load(ord), 1, "the vetted address was not reached");
     }
 
     #[tokio::test]

@@ -574,7 +574,10 @@ machine from starting is one people turn off.
 
 The model is the embedder catalog's (`mecha-core/src/embedder.rs`), chosen by
 `mecha embedder use` into `~/.mecha/embedder.choice`, which the launcher
-reads; each entry carries its own flags. Every entry gets
+reads; each entry carries its own flags. The record names a model's
+projector (`--mmproj`) only while image learning is switched on, or when
+`embedder use --pictures` asked for it: `mecha features enable` and `disable`
+rewrite it and stop the server (`embedder::follow_image_learning`). Every entry gets
 `--embeddings --embd-normalize 2`, and then:
 
 ```

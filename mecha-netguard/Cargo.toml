@@ -1,0 +1,16 @@
+[package]
+name = "mecha-netguard"
+description = "The addresses a fetch made on someone else's say-so must never reach: one list, for every process that vets a hop."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# The dependency list is the invariant, and it is meant to be read: it is
+# empty, and it stays empty of every other crate in this workspace. The
+# vault must not link `mecha-core` (docs/VAULT-DESIGN.md §3), `mecha-mail`
+# stands on `mecha-core`, and all three vet a hop against the same list, so
+# the list lives where each of them can take it. A second copy is how the
+# first two came to disagree.
+[dependencies]

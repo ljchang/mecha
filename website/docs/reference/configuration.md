@@ -354,6 +354,11 @@ and refuses when nobody can answer. `forbid` refuses without asking.
 `[approval] strict_inline_eval` is a global-only boolean, default `true`.
 Inline code and command wrappers such as `python -c` and `sh -c` require at
 least a prompt under this setting. Prefix rules are not a shell sandbox.
+A `shell` confined by `[sandbox]` with `kind = "bwrap"` or `"docker"`,
+`network = false` and no `writable` path is the exception: the sandbox bounds
+what inline code can change and send, so it is not asked about there. A run
+holding a write grant is asked as before, because that folder is outside the
+workspace; a read grant changes nothing. `forbid` and `prompt` rules still apply to what the code wraps.
 
 Project rules append to global rules; a project cannot replace your restrictions.
 Outbox staging happens before approval rules. A global `allow` or `prompt` rule
@@ -515,6 +520,7 @@ setup` asks about it. `mecha features enable <id>` writes `true` in place; a
 # mail = false       # mail and calendar
 # mail_rules = false # owner-approved automatic mail rules (requires mail)
 # docs = false       # Google Docs, Sheets and Slides
+# invoices = false   # a month's vendor invoices, fetched by the vault (invoice_fetch)
 # graph = false      # the knowledge graph and the task board
 # search = false     # web search and open
 # documents = false  # PDF extraction (OCR and layout are [documents] settings)
@@ -535,9 +541,11 @@ setup` asks about it. `mecha features enable <id>` writes `true` in place; a
 ```
 
 `image_learning` requires `image` and defaults off. On, the web chat's
-picture cards show a thumbs up and a thumbs down, and your verdicts on pictures, and the pictures
+picture cards show a thumbs up and a thumbs down, Regenerate becomes Redraw
+and asks why, and your verdicts on pictures, and the pictures
 themselves, are kept in `~/.mecha/imagelearn/`; never from an incognito chat.
-Off, the cards show neither and nothing is recorded. Its settings are
+Off, the cards show no thumbs, Regenerate is as it was, and nothing is
+recorded. Its settings are
 [`[image_learning]`](#image_learning).
 
 `github` defaults off. Its repository list is `~/.mecha/github/repos.toml`,
@@ -992,7 +1000,7 @@ Global file only — a project layer's `[image]` is ignored with a warning.
 | `min_available_mb` | integer | `20480` (`34816` on a Mac) | What a generation needs when the image server holds no model (just started, or its stats can't be read). A server that has already loaded the model needs this figure less what a load costs (12 GB at the Linux default). A Mac's server cannot report whether it has loaded, so a Mac always asks this figure. The [memory floor](#system) adds its reserve on top and refuses under memory pressure. `0` skips the check. |
 | `unload_after_secs` | integer | `900` | Ask the server to unload its models after this long idle. `0` keeps them loaded. On a Mac, the ComfyUI that `mecha features enable image` installs runs behind a proxy that stops it after fifteen idle minutes whatever this is set to, so this setting has no effect there. |
 | `server_temp_dir` | path | unset | The directory the server writes temp files into — for ComfyUI, the `--temp-directory` path with `temp` appended. When set, each job's uploaded references and preview are deleted there after the job. Unset, they stay until the server restarts, and incognito chats cannot generate images. |
-| `people_check` | boolean | `true` | Count the people in a new picture after it is drawn, and draw it again (at most twice more) when it shows more than the scene has. Needs SAM 3.1 on the image server, which `mecha features enable image` installs; without it nothing is counted. `false` draws every picture once. |
+| `people_check` | boolean | `true` | Count the people in a picture after it is drawn. A new picture is drawn again (at most twice more) when it shows more than the scene has; an edit is counted for the record only. Needs SAM 3.1 on the image server, which `mecha features enable image` installs; without it nothing is counted. `false` counts nothing and draws every picture once. |
 
 `image_generate` declares no capabilities at all: what comes back is a file name
 and a seed, and the prompt goes only to a server on this machine. That is why

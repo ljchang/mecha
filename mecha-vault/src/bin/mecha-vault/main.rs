@@ -1,0 +1,1467 @@
+//! `mecha-vault`: the service, and the owner's command for it.
+//!
+//! The command is the vault's own binary and not a `mecha` subcommand:
+//! nothing of mecha's links the code that opens a secret
+//! (docs/VAULT-DESIGN.md §3).
+
+mod tty;
+
+use clap::{Parser, Subcommand};
+use mecha_vault::client::Client;
+use mecha_vault::definition::{plain_segment, Charged, Definition};
+use mecha_vault::fetch::{Invoice, Period};
+use mecha_vault::month::{SavedFile, VendorRow, VendorState};
+use mecha_vault::proto::RefusalKind;
+use mecha_vault::service::{serve, Service};
+use mecha_vault::{
+    Carried, Handle, HostPattern, Key, Listed, NewEntry, Origin, Secret, Standing, Store, Use,
+    MAX_SECRET,
+};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Arc;
+
+/// Where the service answers. Fixed, and never taken from the
+/// environment: mecha clears a child's environment, so a path built from
+/// a variable would point a relay at nothing.
+const SOCKET: &str = mecha_vault::relay::SOCKET;
+
+/// Where the vendors' definitions are. Root's directory, apart from the
+/// key's: the service reads this one as its own user, and the key's
+/// directory is closed to everyone but root.
+const VENDORS: &str = "/etc/mecha-vault-vendors";
+
+#[derive(Parser)]
+#[command(
+    name = "mecha-vault",
+    version,
+    about = "Secrets that are written once and never read back."
+)]
+struct Cli {
+    /// The service's socket.
+    #[arg(long, global = true, default_value = SOCKET)]
+    socket: PathBuf,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Run the service. This is what the unit starts; it is not for a
+    /// terminal.
+    Serve {
+        /// The vault's directory. Defaults to the unit's state directory.
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// The vault's key, 32 bytes. Defaults to the unit's credential.
+        #[arg(long)]
+        key_file: Option<PathBuf>,
+        /// The user whose processes may add and list. Never 0.
+        #[arg(long)]
+        owner_uid: u32,
+        /// The vendors' definitions.
+        #[arg(long, default_value = VENDORS)]
+        vendors: PathBuf,
+        /// The user that directory and its files must belong to. Root,
+        /// except where a test runs the service as somebody else.
+        #[arg(long, default_value_t = 0)]
+        vendors_uid: u32,
+    },
+    /// Add an entry. The value is typed here, with echo off, and goes
+    /// nowhere but the vault. It is not used until it is approved.
+    ///
+    /// A vendor with a definition (see `vendors`) takes only the handle
+    /// and, if wanted, --account: the definition says the rest.
+    Add {
+        /// `<vendor>/<kind>`; kind is password, totp_seed, api_token or
+        /// signing_key.
+        handle: Handle,
+        /// Where it may be used: `https://host`. A token takes one.
+        #[arg(long = "origin")]
+        origins: Vec<Origin>,
+        /// The account it belongs to.
+        #[arg(long)]
+        account: Option<String>,
+        /// For a token: a request it may go on, as `"GET /v2/invoices"` or
+        /// `"GET /v2/invoices?page&per_page"`. `*` is any one path segment.
+        #[arg(long = "use")]
+        uses: Vec<Use>,
+        /// For a token: another host a redirect may lead to, as
+        /// `files.example.com` or `*.files.example.com`.
+        #[arg(long = "hop")]
+        hops: Vec<HostPattern>,
+        /// For a token: how it goes on a request, as `bearer`
+        /// (`Authorization: Bearer …`) or `header:<name>`.
+        #[arg(long = "as")]
+        carried: Option<Carried>,
+    },
+    /// Approve an entry for use. Needs the owner's password: run with sudo.
+    Approve { handle: Handle },
+    /// Remove an entry. Needs the owner's password: run with sudo.
+    Remove { handle: Handle },
+    /// Every entry, and where it stands. Never a value.
+    List,
+    /// Whether an entry's value opens under this machine's key.
+    Check { handle: Handle },
+    /// Fetch a vendor's invoices for one month into a directory, by the
+    /// vendor's definition and its approved token.
+    Fetch {
+        /// The vendor, as its handle names it.
+        vendor: String,
+        /// The month the invoices are for: YYYY-MM.
+        period: Period,
+        /// Where the files go. Nothing there is replaced.
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Say which vendors a month needs an invoice from: the ones with a
+    /// charge in it. mecha sets this from the month's statement; this
+    /// is the same by hand.
+    Need {
+        /// The month the charges are in: YYYY-MM.
+        period: Period,
+        /// The vendors, as their handles name them.
+        vendors: Vec<String>,
+        /// The month needs no vendor.
+        #[arg(long, conflicts_with = "vendors")]
+        none: bool,
+    },
+    /// Fetch what a month needs, and show where each vendor stands.
+    /// What was fetched is kept by the vault until it is saved.
+    Month {
+        /// The month the charges are in: YYYY-MM.
+        period: Period,
+        /// Where the files go. Nothing there is replaced, and a file
+        /// written is not handed over again.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// The vendors the vault has a definition for, and what each says.
+    Vendors {
+        /// Read this file instead, and say whether it is a definition the
+        /// vault would take. Asks the service nothing.
+        #[arg(long)]
+        check: Option<PathBuf>,
+    },
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    match run(cli) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(why) => {
+            eprintln!("mecha-vault: {why}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(cli: Cli) -> Result<(), String> {
+    let socket = cli.socket;
+    match cli.command {
+        Command::Serve {
+            dir,
+            key_file,
+            owner_uid,
+            vendors,
+            vendors_uid,
+        } => serve_at(&socket, dir, key_file, owner_uid, (vendors, vendors_uid)),
+        Command::Add {
+            handle,
+            origins,
+            account,
+            uses,
+            hops,
+            carried,
+        } => {
+            let stated = NewEntry {
+                handle,
+                username: account,
+                origins,
+                uses,
+                hops,
+                carried,
+            };
+            let (entry, definition) = entry_to_add(&socket, stated)?;
+            if let Some(definition) = &definition {
+                print!("{}", describe_definition(definition));
+            }
+            let added = add(&socket, &entry, |prompt| {
+                let mut typed = tty::hidden(prompt, MAX_SECRET).map_err(|e| e.to_string())?;
+                Secret::new(std::mem::take(&mut *typed)).map_err(|e| e.to_string())
+            })?;
+            println!("Added {}.", added.handle);
+            println!(
+                "It is not used until it is approved: sudo mecha-vault approve {}",
+                added.handle
+            );
+            Ok(())
+        }
+        Command::Approve { handle } => {
+            needs_root("approve", &handle)?;
+            approve(&socket, &handle, |prompt| {
+                tty::yes(prompt).map_err(|e| e.to_string())
+            })?;
+            println!("Approved {handle}.");
+            Ok(())
+        }
+        Command::Remove { handle } => {
+            needs_root("remove", &handle)?;
+            remove(&socket, &handle, |prompt| {
+                tty::yes(prompt).map_err(|e| e.to_string())
+            })?;
+            println!("Removed {handle}.");
+            Ok(())
+        }
+        Command::List => {
+            let listing = connect(&socket)?.list().map_err(|e| e.to_string())?;
+            if listing.entries.is_empty() && listing.unreadable.is_empty() {
+                println!("The vault holds no entries.");
+            }
+            for listed in &listing.entries {
+                print!("{}", describe(listed));
+            }
+            for file in &listing.unreadable {
+                println!("{file}");
+            }
+            // A file that cannot be read is a finding, and the exit says so.
+            if listing.unreadable.is_empty() {
+                Ok(())
+            } else {
+                Err("some of the vault's files could not be read".into())
+            }
+        }
+        Command::Check { handle } => {
+            connect(&socket)?
+                .check(&handle)
+                .map_err(|e| e.to_string())?;
+            println!("The value of {handle} opens with this machine's key.");
+            Ok(())
+        }
+        Command::Need {
+            period,
+            vendors,
+            none,
+        } => {
+            if vendors.is_empty() && !none {
+                return Err(
+                    "name the vendors with a charge that month, or say --none for a month \
+                     that needs no vendor"
+                        .into(),
+                );
+            }
+            let stored = connect(&socket)?
+                .need(period, &vendors)
+                .map_err(|e| e.to_string())?;
+            match stored.as_slice() {
+                [] => println!("{period} needs no vendor."),
+                vendors => println!("{period} needs: {}", vendors.join(", ")),
+            }
+            Ok(())
+        }
+        Command::Month { period, out } => {
+            let mut client = connect(&socket)?;
+            let rows = client.month(period).map_err(|e| e.to_string())?;
+            if rows.is_empty() {
+                println!("{period} needs no vendor.");
+            }
+            let mut written = Vec::new();
+            let mut not_written = 0;
+            let mut handed = 0;
+            for (row, files) in &rows {
+                print!("{}", describe_row(row));
+                handed += files.len();
+                let Some(out) = &out else { continue };
+                for (named, file) in row.files.iter().zip(files) {
+                    let invoice = Invoice {
+                        id: named.id.clone(),
+                        period: named.period,
+                        amount_cents: named.amount_cents,
+                        file: file.clone(),
+                    };
+                    match save(out, &row.vendor, &invoice) {
+                        Ok(path) => {
+                            println!("  saved {}", path.display());
+                            written.push(SavedFile {
+                                vendor: row.vendor.clone(),
+                                id: named.id.clone(),
+                            });
+                        }
+                        Err(why) => {
+                            println!("  not saved: {why}");
+                            not_written += 1;
+                        }
+                    }
+                }
+            }
+            // Only what was written is said to be saved; the rest is
+            // still the vault's to hand over.
+            if !written.is_empty() {
+                client.saved(period, &written).map_err(|e| {
+                    format!("the files were written, and the vault was not told: {e}")
+                })?;
+            }
+            if out.is_none() && handed > 0 {
+                println!("The vault keeps them. Give --out DIR to save them.");
+            }
+            if not_written > 0 {
+                return Err(format!(
+                    "{not_written} file(s) were not saved; the vault still keeps them"
+                ));
+            }
+            Ok(())
+        }
+        Command::Fetch {
+            vendor,
+            period,
+            out,
+        } => {
+            let invoices = connect(&socket)?
+                .fetch(&vendor, period)
+                .map_err(|e| e.to_string())?;
+            if invoices.is_empty() {
+                println!("{vendor} lists no invoice for {period}.");
+            }
+            for invoice in &invoices {
+                let path = save(&out, &vendor, invoice)?;
+                println!(
+                    "saved {} ({}, {})",
+                    path.display(),
+                    match invoice.amount_cents {
+                        Some(cents) => format!("total {}", money(cents)),
+                        None => "total not read".into(),
+                    },
+                    size(invoice.file.len()),
+                );
+            }
+            Ok(())
+        }
+        Command::Vendors { check: Some(file) } => {
+            let definition = mecha_vault::definition::check_file(&file)
+                .map_err(|why| format!("{} is not a definition: {why}", file.display()))?;
+            print!(
+                "{}\n{}",
+                definition.vendor,
+                describe_definition(&definition)
+            );
+            Ok(())
+        }
+        Command::Vendors { check: None } => {
+            let all = connect(&socket)?.definitions().map_err(|e| e.to_string())?;
+            if all.found.is_empty() && all.unreadable.is_empty() && all.directory.is_none() {
+                println!("No vendor has a definition.");
+            }
+            for definition in &all.found {
+                print!("{}\n{}", definition.vendor, describe_definition(definition));
+            }
+            for file in all.unreadable.iter().chain(&all.directory) {
+                println!("{file}");
+            }
+            // A definition that cannot be read is a finding, and the exit
+            // says so.
+            if all.unreadable.is_empty() && all.directory.is_none() {
+                Ok(())
+            } else {
+                Err("some definitions could not be read, and are not used".into())
+            }
+        }
+    }
+}
+
+/// The entry an `add` is for. A vendor with a definition takes its entry
+/// from it, and stating any of it by hand is refused, so that there is
+/// one place that says where a vendor's token goes. A vendor with none is
+/// stated in full, as before.
+fn entry_to_add(socket: &Path, stated: NewEntry) -> Result<(NewEntry, Option<Definition>), String> {
+    let vendor = stated.handle.vendor().to_string();
+    let all = connect(socket)?.definitions().map_err(|e| e.to_string())?;
+    match all.of(&stated.handle) {
+        Err(unreadable) => Err(format!(
+            "the definition for {vendor} is not usable: {unreadable}"
+        )),
+        Ok(Some(definition)) => {
+            let by_hand = !stated.origins.is_empty()
+                || !stated.uses.is_empty()
+                || !stated.hops.is_empty()
+                || stated.carried.is_some();
+            if by_hand {
+                return Err(format!(
+                    "{vendor} has a definition, which says where its token goes: leave out \
+                     --origin, --use, --hop and --as (mecha-vault vendors shows it)"
+                ));
+            }
+            let entry = definition
+                .entry(stated.username)
+                .map_err(|e| e.to_string())?;
+            Ok((entry, Some(definition.clone())))
+        }
+        Ok(None) if stated.origins.is_empty() => Err(format!(
+            "say where it may be used: --origin https://host ({vendor} has no definition)"
+        )),
+        Ok(None) => Ok((stated, None)),
+    }
+}
+
+/// Says to use sudo before the owner is asked anything. The service is
+/// what refuses; this only spares a question whose answer would be thrown
+/// away.
+fn needs_root(verb: &str, handle: &Handle) -> Result<(), String> {
+    // SAFETY: `geteuid` reads this process's user and cannot fail.
+    if unsafe { libc::geteuid() } == 0 {
+        Ok(())
+    } else {
+        Err(format!(
+            "this needs the owner's password: sudo mecha-vault {verb} {handle}"
+        ))
+    }
+}
+
+/// A connection for one request. **No connection is open while the owner
+/// reads or types**: the service closes one that sits idle, and a
+/// connection held across a prompt timed out the owner who read the
+/// approval screen with care and not the one who typed yes at once.
+fn connect(socket: &Path) -> Result<Client, String> {
+    Client::connect(socket).map_err(|e| e.to_string())
+}
+
+/// Adds an entry with the value `typed` returns.
+fn add(
+    socket: &Path,
+    entry: &NewEntry,
+    typed: impl FnOnce(&str) -> Result<Secret, String>,
+) -> Result<mecha_vault::Entry, String> {
+    // Both before the question: an entry the vault will refuse, and a
+    // vault that is not there, are said before the owner has typed a
+    // secret at nothing. The connection is let go again.
+    entry.check().map_err(|e| e.to_string())?;
+    drop(connect(socket)?);
+    let secret = typed(&format!("Value for {} (it is not shown): ", entry.handle))?;
+    connect(socket)?
+        .add(entry, &secret)
+        .map_err(|e| e.to_string())
+}
+
+/// Shows the entry and approves the one that was shown, if `yes` says so.
+fn approve(
+    socket: &Path,
+    handle: &Handle,
+    yes: impl FnOnce(&str) -> Result<bool, String>,
+) -> Result<(), String> {
+    // An entry whose approval file cannot be read is refused here, with
+    // the reason, before the owner is asked anything.
+    let listed = connect(socket)?.get(handle).map_err(|e| e.to_string())?;
+    // The same for its vendor's definition: one that cannot be read, or
+    // that describes another entry, is said now.
+    let all = connect(socket)?.definitions().map_err(|e| e.to_string())?;
+    let definition = all.of(handle).map_err(|unreadable| {
+        format!(
+            "the definition for {} is not usable, so there is nothing to approve this \
+             against: {unreadable}",
+            handle.vendor()
+        )
+    })?;
+    if definition.is_some_and(|d| !d.describes(&listed.entry)) {
+        return Err(format!(
+            "{handle} is not the entry {}'s definition describes: remove it and add it again",
+            handle.vendor()
+        ));
+    }
+    print!("{}", describe(&listed));
+    // What is approved is both: where the token can go, and what is
+    // fetched with it.
+    if let Some(definition) = definition {
+        print!("{}", describe_definition(definition));
+    }
+    if !yes("Approve this entry for use? Type yes: ")? {
+        return Err("not approved".into());
+    }
+    let digest = definition.map(Definition::digest);
+    connect(socket)?
+        .approve(handle, &listed.entry.binding(), digest.as_ref())
+        .map(drop)
+        .map_err(|e| e.to_string())
+}
+
+/// Shows the entry and removes it, if `yes` says so.
+fn remove(
+    socket: &Path,
+    handle: &Handle,
+    yes: impl FnOnce(&str) -> Result<bool, String>,
+) -> Result<(), String> {
+    match connect(socket)?.get(handle) {
+        Ok(listed) => print!("{}", describe(&listed)),
+        // A file the vault cannot read is still one the owner can remove,
+        // and removing it is the way out. Shown as what it is.
+        Err(refused) if refused.kind == RefusalKind::Unreadable => {
+            println!("{handle}\n  {refused}");
+        }
+        Err(refused) => return Err(refused.to_string()),
+    }
+    if !yes("Remove this entry and its value? Type yes: ")? {
+        return Err("not removed".into());
+    }
+    connect(socket)?.remove(handle).map_err(|e| e.to_string())
+}
+
+/// An entry as the owner reads it before approving: every field that
+/// decides where the secret can go, and no value.
+fn describe(listed: &Listed) -> String {
+    let entry = &listed.entry;
+    let mut out = format!("{}\n", entry.handle);
+    let mut row = |label: &str, value: String| out.push_str(&format!("  {label:<12}{value}\n"));
+    if let Some(account) = &entry.username {
+        // Debug-quoted, so a name with odd characters cannot draw a line
+        // of its own into what the owner is approving.
+        row("account", format!("{account:?}"));
+    }
+    for origin in &entry.origins {
+        row("used at", origin.to_string());
+    }
+    if let Some(carried) = &entry.carried {
+        row(
+            "sent as",
+            format!("the header {}: {}…", carried.header(), carried.prefix()),
+        );
+    }
+    for request in &entry.uses {
+        row("goes on", request.to_string());
+    }
+    for hop in &entry.hops {
+        row(
+            "may follow",
+            format!("a redirect to {hop}, once, with nothing attached"),
+        );
+    }
+    row("added", date(entry.added));
+    row(
+        "standing",
+        match listed.standing {
+            Standing::Unapproved => "not approved".into(),
+            Standing::Changed => "made or changed after its approval; needs one again".into(),
+            Standing::Approved { at, .. } => format!("approved {}", date(at)),
+        },
+    );
+    row(
+        "used",
+        match listed.counters.last_used {
+            None => "never".into(),
+            Some(at) => format!("{} times, last {}", listed.counters.uses, date(at)),
+        },
+    );
+    out
+}
+
+/// Writes one invoice as `<vendor>-<month>-<id>.pdf`, the owner's alone,
+/// and never over a file that is there.
+fn save(dir: &Path, vendor: &str, invoice: &Invoice) -> Result<PathBuf, String> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    // Both name a file here, so both are looked at here, whatever the
+    // service already checked.
+    if !plain_segment(vendor) || !plain_segment(&invoice.id) {
+        return Err("the vendor or the invoice's id is not a name a file can have".into());
+    }
+    let path = dir.join(format!("{vendor}-{}-{}.pdf", invoice.period, invoice.id));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::AlreadyExists => format!(
+                "{} is already there, and it was not replaced",
+                path.display()
+            ),
+            _ => format!("cannot write {}: {e}", path.display()),
+        })?;
+    file.write_all(&invoice.file)
+        .and_then(|()| file.sync_all())
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    Ok(path)
+}
+
+/// One vendor's row for a month, as the owner reads it.
+fn describe_row(row: &VendorRow) -> String {
+    let mut out = match &row.state {
+        VendorState::Fetched => format!("{}: fetched\n", row.vendor),
+        VendorState::NoInvoice => format!(
+            "{}: its list was read whole and has no invoice for that month's charge\n",
+            row.vendor
+        ),
+        VendorState::InProgress => {
+            format!("{}: still fetching; ask again\n", row.vendor)
+        }
+        VendorState::Broken { message, .. } => {
+            format!("{}: not fetched: {message}\n", row.vendor)
+        }
+        VendorState::Unknown => format!(
+            "{}: in a state this command does not know; the vault is a later build\n",
+            row.vendor
+        ),
+    };
+    for file in &row.files {
+        // The id is the vendor's text, checked to be a plain segment.
+        let amount = file.amount_cents.map_or("amount not read".into(), money);
+        out.push_str(&format!(
+            "  invoice {} for {} ({}, {})\n",
+            file.id,
+            file.period,
+            amount,
+            size(file.len)
+        ));
+    }
+    if row.later > 0 {
+        out.push_str(&format!(
+            "  {} more kept, to come with the next call\n",
+            row.later
+        ));
+    }
+    if row.saved > 0 {
+        out.push_str(&format!("  {} saved before\n", row.saved));
+    }
+    out
+}
+
+/// Hundredths as `41.07`.
+fn money(cents: i64) -> String {
+    let sign = if cents < 0 { "-" } else { "" };
+    let cents = cents.unsigned_abs();
+    format!("{sign}{}.{:02}", cents / 100, cents % 100)
+}
+
+fn size(bytes: usize) -> String {
+    match bytes {
+        b if b < 1024 => format!("{b} bytes"),
+        b if b < 1 << 20 => format!("{} KB", b.div_ceil(1024)),
+        b => format!("{:.1} MB", b as f64 / f64::from(1 << 20)),
+    }
+}
+
+/// A vendor's definition as the owner reads it: what is fetched, how an
+/// invoice is found in the answer, and which charges it answers.
+fn describe_definition(definition: &Definition) -> String {
+    let mut out = String::new();
+    let mut row = |label: &str, value: String| out.push_str(&format!("  {label:<12}{value}\n"));
+    // Quoted like an account name: text from a file, shown where the
+    // owner is deciding.
+    row(
+        "fetches",
+        format!("invoices from {:?}, by its definition", definition.name),
+    );
+    let names: Vec<String> = definition
+        .descriptors
+        .iter()
+        .map(|d| format!("{d:?}"))
+        .collect();
+    row("on a card", names.join(", "));
+    row(
+        "charged",
+        match definition.charged {
+            Charged::SameMonth => "in the month an invoice is for".into(),
+            Charged::NextMonth => "in the month after the one an invoice is for".into(),
+        },
+    );
+    let list = &definition.list;
+    row(
+        "lists with",
+        match &list.pages {
+            None => format!("GET {}", definition.list_target(1)),
+            Some(pages) => format!(
+                "GET {}, up to page {}",
+                definition.list_target(1),
+                pages.max
+            ),
+        },
+    );
+    let mut places = format!("id {:?}, month {:?}", list.id, list.period);
+    if let Some(amount) = &list.amount {
+        places.push_str(&format!(", amount {amount:?}"));
+    }
+    row(
+        "reads",
+        format!("each invoice in {:?}: {places}", list.items),
+    );
+    row("file from", format!("GET {}", definition.file.path));
+    out
+}
+
+/// Seconds since the epoch as `2026-12-13 14:05 UTC`.
+fn date(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let (hour, minute) = ((secs % 86_400) / 3600, (secs % 3600) / 60);
+    // Days to a civil date, after Howard Hinnant's `civil_from_days`.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02} UTC")
+}
+
+fn serve_at(
+    socket: &Path,
+    dir: Option<PathBuf>,
+    key_file: Option<PathBuf>,
+    owner: u32,
+    vendors: (PathBuf, u32),
+) -> Result<(), String> {
+    // The unit names both; the flags are for a machine without one.
+    let dir = dir
+        .or_else(|| std::env::var_os("STATE_DIRECTORY").map(PathBuf::from))
+        .ok_or("no directory for the vault: give --dir, or run under the unit")?;
+    // systemd joins several state directories with colons. The vault has
+    // one, and a joined list read as a path would be a directory nobody
+    // meant.
+    if dir.to_string_lossy().contains(':') {
+        return Err(format!(
+            "the vault has one directory, and {} names several",
+            dir.display()
+        ));
+    }
+    let key_file = key_file
+        .or_else(|| {
+            std::env::var_os("CREDENTIALS_DIRECTORY").map(|d| PathBuf::from(d).join("vault.key"))
+        })
+        .ok_or("no key for the vault: give --key-file, or run under the unit")?;
+    // Under its unit the socket is systemd's: made by root with the
+    // owner's group and handed over, so the service needs no group of
+    // the owner's and the owner needs no new one. Taken before anything
+    // else is opened, so descriptor 3 can be nothing this process made.
+    let handed = inherited(socket)?;
+    let key = Key::read(&key_file).map_err(|e| e.to_string())?;
+    let store = Store::open(&dir, key).map_err(|e| e.to_string())?;
+    let service = Arc::new(Service::new(store, owner)?.vendors(vendors.0, vendors.1));
+
+    // A socket file left by a service that died is cleared. One that
+    // answers is another vault, and two must not share a directory. A
+    // socket that was handed over is neither: it answers because it is
+    // this one.
+    if handed.is_none() && socket.exists() {
+        if std::os::unix::net::UnixStream::connect(socket).is_ok() {
+            return Err(format!(
+                "a vault is already answering at {}",
+                socket.display()
+            ));
+        }
+        std::fs::remove_file(socket)
+            .map_err(|e| format!("cannot clear {}: {e}", socket.display()))?;
+    }
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    runtime.block_on(async {
+        let ours = handed.is_none();
+        let listener = match handed {
+            Some(handed) => tokio::net::UnixListener::from_std(handed)
+                .map_err(|e| format!("cannot use the socket the unit handed over: {e}"))?,
+            None => bind(socket)?,
+        };
+        eprintln!(
+            "mecha-vault: answering at {} for user {owner}",
+            socket.display()
+        );
+        let stop = async {
+            let mut term =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = async {
+                    match term.as_mut() {
+                        Some(term) => { term.recv().await; }
+                        None => std::future::pending().await,
+                    }
+                } => {}
+            }
+        };
+        let served = serve(listener, service, stop).await;
+        // A socket the unit made is the unit's to remove. Taking it away
+        // would leave systemd listening at a name nothing can find.
+        if ours {
+            let _ = std::fs::remove_file(socket);
+        }
+        served.map_err(|e| e.to_string())
+    })
+}
+
+/// Makes the socket, for a machine with no unit to make it.
+fn bind(socket: &Path) -> Result<tokio::net::UnixListener, String> {
+    // The owner and the group, and nobody else. Who is answered is
+    // decided by the kernel's word on the caller, not by this; this
+    // keeps other users from reaching the parser at all. The mask is
+    // set around the bind, so the socket is never there with a wider
+    // mode, whatever mask the caller gave; the mode is then set by name
+    // as well.
+    // SAFETY: `umask` only swaps this process's mask and cannot fail.
+    // Nothing else in the process is making files yet.
+    let mask = unsafe { libc::umask(0o117) };
+    let bound = tokio::net::UnixListener::bind(socket);
+    // SAFETY: as above.
+    unsafe { libc::umask(mask) };
+    let listener = bound.map_err(|e| format!("cannot listen at {}: {e}", socket.display()))?;
+    std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o660))
+        .map_err(|e| format!("cannot set the mode of {}: {e}", socket.display()))?;
+    Ok(listener)
+}
+
+/// The socket systemd made and handed to this process, if it did
+/// (`sd_listen_fds`: `LISTEN_PID` names this process, `LISTEN_FDS` counts
+/// what was handed over, and the first is descriptor 3).
+///
+/// **It must be the socket at the vault's one path.** Every client looks
+/// there and nowhere else, so a unit that listens somewhere else would
+/// start a vault nothing reaches, and that is refused at the start.
+fn inherited(socket: &Path) -> Result<Option<std::os::unix::net::UnixListener>, String> {
+    use std::os::fd::FromRawFd;
+    let Some(count) = std::env::var_os("LISTEN_FDS") else {
+        return Ok(None);
+    };
+    // Set for one process. A child that inherited the variables is not
+    // who they were set for, and descriptor 3 is not its socket.
+    let pid = std::env::var("LISTEN_PID").ok();
+    if pid.and_then(|p| p.parse::<u32>().ok()) != Some(std::process::id()) {
+        return Ok(None);
+    }
+    if count != "1" {
+        return Err(format!(
+            "the unit hands over {} sockets, and the vault listens at one",
+            count.to_string_lossy()
+        ));
+    }
+    // SAFETY: the two variables together are systemd's word that
+    // descriptor 3 is open and is this process's to own, and this runs
+    // before the process opens anything of its own. Were it something
+    // else all the same, the check below is what refuses it: only a
+    // socket at the vault's path gets past.
+    let listener = unsafe { std::os::unix::net::UnixListener::from_raw_fd(3) };
+    let at = listener
+        .local_addr()
+        .map_err(|e| format!("what the unit handed over is not a socket: {e}"))?;
+    if at.as_pathname() != Some(socket) {
+        return Err(format!(
+            "the unit's socket is at {}, and the vault's is at {}",
+            at.as_pathname()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "no path".into()),
+            socket.display()
+        ));
+    }
+    listener
+        .set_nonblocking(true)
+        .map_err(|e| format!("cannot use the socket the unit handed over: {e}"))?;
+    Ok(Some(listener))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mecha_vault::{Counters, Entry, Method};
+    use std::time::Duration;
+
+    /// A real service on a socket in `dir`, with its own patience. Returns
+    /// the socket, this process's user, and what stops the service when
+    /// dropped.
+    fn vault(dir: &Path, idle: Duration) -> (PathBuf, u32, tokio::sync::oneshot::Sender<()>) {
+        vault_with(dir, idle, None)
+    }
+
+    /// The same, reading vendors' definitions from a directory this
+    /// process's user owns.
+    fn vault_with(
+        dir: &Path,
+        idle: Duration,
+        vendors: Option<PathBuf>,
+    ) -> (PathBuf, u32, tokio::sync::oneshot::Sender<()>) {
+        // SAFETY: `geteuid` reads this process's user and cannot fail.
+        let me = unsafe { libc::geteuid() };
+        // As root the owner must be someone else, and root may do
+        // everything; as anyone else this process is the owner.
+        let owner = if me == 0 { 4242 } else { me };
+        let store = Store::open(&dir.join("vault"), Key::from_bytes(&[1; 32]).unwrap()).unwrap();
+        let mut service = Service::new(store, owner).unwrap().idle(idle);
+        if let Some(vendors) = vendors {
+            service = service.vendors(vendors, me);
+        }
+        let service = Arc::new(service);
+        let socket = dir.join("s.sock");
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        let path = socket.clone();
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime.block_on(async move {
+                let listener = tokio::net::UnixListener::bind(&path).unwrap();
+                ready.send(()).unwrap();
+                let _ = serve(listener, service, async {
+                    let _ = stopped.await;
+                })
+                .await;
+            });
+        });
+        is_ready.recv().unwrap();
+        (socket, me, stop)
+    }
+
+    fn token() -> NewEntry {
+        NewEntry {
+            handle: "acme-cloud/api_token".parse().unwrap(),
+            username: None,
+            origins: vec!["https://api.example.com".parse().unwrap()],
+            uses: vec!["GET /v2/invoices/*/pdf".parse().unwrap()],
+            hops: vec![],
+            carried: Some("bearer".parse().unwrap()),
+        }
+    }
+
+    /// The owner takes as long as they take. The service closes a
+    /// connection that sits idle, and none is open while a person reads
+    /// or types, so a pause far past its patience costs nothing.
+    #[test]
+    fn a_pause_longer_than_the_services_patience_costs_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (socket, me, _stop) = vault(tmp.path(), Duration::from_millis(100));
+        let slow = Duration::from_millis(600);
+        let entry = token();
+
+        let added = add(&socket, &entry, |_| {
+            std::thread::sleep(slow);
+            Secret::new(b"made-up".to_vec()).map_err(|e| e.to_string())
+        });
+        assert_eq!(added.map(|e| e.handle), Ok(entry.handle.clone()));
+
+        let approved = approve(&socket, &entry.handle, |_| {
+            std::thread::sleep(slow);
+            Ok(true)
+        });
+        let standing = connect(&socket)
+            .unwrap()
+            .get(&entry.handle)
+            .unwrap()
+            .standing;
+        if me == 0 {
+            assert_eq!(approved, Ok(()));
+            assert!(matches!(standing, Standing::Approved { .. }));
+        } else {
+            // Not root, so the service says no. It is the service that
+            // says it, after the pause: the yes was heard.
+            let said = approved.unwrap_err();
+            assert!(said.contains("sudo") || said.contains("root"), "{said}");
+            assert!(!said.contains("did not answer"), "{said}");
+            assert_eq!(standing, Standing::Unapproved);
+        }
+    }
+
+    #[test]
+    fn an_entry_that_would_be_refused_is_refused_before_a_value_is_typed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (socket, _, _stop) = vault(tmp.path(), Duration::from_secs(5));
+        let mut unsaid = token();
+        unsaid.carried = None;
+        let refused = add(&socket, &unsaid, |_| panic!("asked for a value"));
+        assert!(refused.unwrap_err().contains("how it is carried"));
+        // And with no vault there at all, the same.
+        let nowhere = tmp.path().join("no.sock");
+        let refused = add(&nowhere, &token(), |_| panic!("asked for a value"));
+        assert!(refused.unwrap_err().contains("cannot reach the vault"));
+    }
+
+    /// An approval file the vault did not write is a finding the owner
+    /// sees before being asked to approve, not after typing yes. The same
+    /// entry can still be removed, which is the way out.
+    #[test]
+    fn an_unreadable_approval_is_said_before_the_question_and_does_not_block_removal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (socket, me, _stop) = vault(tmp.path(), Duration::from_secs(5));
+        let entry = token();
+        add(&socket, &entry, |_| {
+            Secret::new(b"made-up".to_vec()).map_err(|e| e.to_string())
+        })
+        .unwrap();
+        let planted = tmp.path().join("vault/acme-cloud.api_token.approval.json");
+        std::fs::write(&planted, "{}").unwrap();
+
+        let mut asked = false;
+        let refused = approve(&socket, &entry.handle, |_| {
+            asked = true;
+            Ok(true)
+        });
+        assert!(
+            !asked,
+            "the owner was asked to approve what cannot be approved"
+        );
+        let said = refused.unwrap_err();
+        assert!(
+            said.contains("acme-cloud.api_token.approval.json"),
+            "{said}"
+        );
+
+        let mut asked = false;
+        let removed = remove(&socket, &entry.handle, |_| {
+            asked = true;
+            Ok(true)
+        });
+        assert!(asked, "removal stopped at the file it is the way out of");
+        if me == 0 {
+            assert_eq!(removed, Ok(()));
+            assert!(!planted.exists());
+        } else {
+            assert!(!removed.unwrap_err().contains("did not answer"));
+        }
+        // An entry that is not there is still said plainly.
+        let missing: Handle = "other-co/api_token".parse().unwrap();
+        let refused = remove(&socket, &missing, |_| panic!("asked about nothing"));
+        assert!(refused.unwrap_err().contains("no entry"));
+    }
+
+    #[test]
+    fn a_date_reads_as_a_date() {
+        assert_eq!(date(0), "1970-01-01 00:00 UTC");
+        assert_eq!(date(951_782_400), "2000-02-29 00:00 UTC");
+        assert_eq!(date(1_797_170_700), "2026-12-13 14:05 UTC");
+        assert_eq!(date(1_798_761_599), "2026-12-31 23:59 UTC");
+        assert_eq!(date(1_798_761_600), "2027-01-01 00:00 UTC");
+    }
+
+    fn listed(json: &str, standing: Standing) -> Listed {
+        Listed {
+            entry: serde_json::from_str::<Entry>(json).unwrap(),
+            counters: Counters::default(),
+            standing,
+        }
+    }
+
+    /// What the owner approves is what decides where the secret can go,
+    /// so every such field is on the screen.
+    #[test]
+    fn what_is_shown_for_approval_names_every_place_the_secret_can_go() {
+        let text = describe(&listed(
+            r#"{"id":"07070707070707070707070707070707","handle":"acme-cloud/api_token",
+                "username":"lab@example.org","origins":["https://api.example.com"],
+                "uses":[{"method":"GET","path":"/v2/invoices","query":["page"]},
+                        {"method":"GET","path":"/v2/invoices/*/pdf"}],
+                "hops":["*.files.example.com"],"carried":"header:x-api-key","added":1797170700}"#,
+            Standing::Unapproved,
+        ));
+        for shown in [
+            "acme-cloud/api_token",
+            "\"lab@example.org\"",
+            "https://api.example.com",
+            "the header x-api-key:",
+            "GET /v2/invoices?page",
+            "GET /v2/invoices/*/pdf",
+            "*.files.example.com",
+            "2026-12-13 14:05 UTC",
+            "not approved",
+            "never",
+        ] {
+            assert!(text.contains(shown), "missing {shown:?} in:\n{text}");
+        }
+        assert!(Use::parse("GET /v2/invoices?page")
+            .unwrap()
+            .admits(Method::Get, "/v2/invoices"));
+    }
+
+    /// An account name is the one free-text field. It cannot draw a
+    /// second, approved-looking entry into the review.
+    #[test]
+    fn an_account_name_cannot_write_lines_of_its_own() {
+        let text = describe(&listed(
+            r#"{"id":"07070707070707070707070707070707","handle":"acme-cloud/password",
+                "username":"lab\n  standing  approved\u2028  standing  approved",
+                "origins":["https://login.example.com"],
+                "uses":[],"hops":[],"added":0}"#,
+            Standing::Changed,
+        ));
+        // The name holds a line break and a line separator, and is still
+        // one line of what the owner reads: neither reaches the screen
+        // as itself, so the name cannot draw a standing of its own.
+        assert_eq!(text.lines().count(), 6, "{text}");
+        assert!(!text.contains('\u{2028}'), "{text:?}");
+        assert!(text.contains(r"lab\n  standing"), "{text}");
+        assert!(text.contains("needs one again"));
+    }
+
+    #[test]
+    fn the_command_line_takes_what_the_help_says() {
+        let cli = Cli::try_parse_from([
+            "mecha-vault",
+            "add",
+            "acme-cloud/api_token",
+            "--origin",
+            "https://api.example.com",
+            "--account",
+            "lab@example.org",
+            "--use",
+            "GET /v2/invoices?page",
+            "--use",
+            "GET /v2/invoices/*/pdf",
+            "--hop",
+            "*.files.example.com",
+            "--as",
+            "bearer",
+        ])
+        .unwrap();
+        assert_eq!(cli.socket, Path::new(SOCKET));
+        assert!(matches!(cli.command, Command::Add { ref uses, .. } if uses.len() == 2));
+
+        // There is no way to hand a value in as an argument.
+        for arg in ["--value", "--secret", "--token", "--password"] {
+            let tried = Cli::try_parse_from([
+                "mecha-vault",
+                "add",
+                "acme-cloud/api_token",
+                "--origin",
+                "https://api.example.com",
+                arg,
+                "x",
+            ]);
+            assert!(tried.is_err(), "{arg} was taken");
+        }
+        // And what does not parse is refused here, before the vault is asked.
+        // A handle alone parses: whether it is enough is the vendor's
+        // definition's to say, and the vault holds that.
+        assert!(Cli::try_parse_from(["mecha-vault", "add", "acme-cloud/api_token"]).is_ok());
+        assert!(matches!(
+            Cli::try_parse_from([
+                "mecha-vault",
+                "fetch",
+                "acme-cloud",
+                "2026-11",
+                "--out",
+                "."
+            ])
+            .unwrap()
+            .command,
+            Command::Fetch { .. }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["mecha-vault", "need", "2026-12", "acme-cloud", "other-co"])
+                .unwrap()
+                .command,
+            Command::Need { none: false, .. }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["mecha-vault", "need", "2026-12", "--none"])
+                .unwrap()
+                .command,
+            Command::Need { none: true, .. }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["mecha-vault", "month", "2026-12"])
+                .unwrap()
+                .command,
+            Command::Month { out: None, .. }
+        ));
+        for bad in [
+            vec!["mecha-vault", "need", "2026-12", "acme-cloud", "--none"],
+            vec!["mecha-vault", "need", "acme-cloud"],
+            // A call for a month names no vendor.
+            vec!["mecha-vault", "month", "2026-12", "acme-cloud"],
+            vec!["mecha-vault", "month", "December"],
+        ] {
+            assert!(Cli::try_parse_from(&bad).is_err(), "{bad:?}");
+        }
+        // A month is YYYY-MM, and where the files go is said.
+        for bad in [
+            vec!["mecha-vault", "fetch", "acme-cloud", "2026-11"],
+            vec![
+                "mecha-vault",
+                "fetch",
+                "acme-cloud",
+                "November",
+                "--out",
+                ".",
+            ],
+            vec!["mecha-vault", "fetch", "acme-cloud", "--out", "."],
+        ] {
+            assert!(Cli::try_parse_from(&bad).is_err(), "{bad:?}");
+        }
+        assert!(matches!(
+            Cli::try_parse_from(["mecha-vault", "vendors"])
+                .unwrap()
+                .command,
+            Command::Vendors { check: None }
+        ));
+        for bad in [
+            vec![
+                "mecha-vault",
+                "add",
+                "acme-cloud/api_token",
+                "--origin",
+                "http://api.example.com",
+            ],
+            vec![
+                "mecha-vault",
+                "add",
+                "acme-cloud/token",
+                "--origin",
+                "https://api.example.com",
+            ],
+            vec!["mecha-vault", "serve"],
+            vec!["mecha-vault", "read", "acme-cloud/api_token"],
+        ] {
+            assert!(Cli::try_parse_from(&bad).is_err(), "{bad:?}");
+        }
+    }
+
+    const ACME: &str = r#"{
+        "version": 1,
+        "vendor": "acme-cloud",
+        "name": "Acme Cloud",
+        "descriptors": ["ACME*CLOUD"],
+        "origin": "https://api.example.com",
+        "carried": "bearer",
+        "hops": ["*.files.example.com"],
+        "charged": "next_month",
+        "list": {
+            "path": "/v2/invoices",
+            "query": {"per_page": "100"},
+            "pages": {"param": "page", "max": 3},
+            "items": "/invoices",
+            "id": "/invoice_uuid",
+            "period": "/invoice_period",
+            "amount": "/amount"
+        },
+        "file": {"path": "/v2/invoices/{id}/pdf"}
+    }"#;
+
+    fn vendors(tmp: &Path, text: &str) -> PathBuf {
+        let dir = tmp.join("vendors");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let beside = dir.join(".acme-cloud.json.new");
+        std::fs::write(&beside, text).unwrap();
+        std::fs::set_permissions(&beside, std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::fs::rename(&beside, dir.join("acme-cloud.json")).unwrap();
+        dir
+    }
+
+    fn named(handle: &str, account: Option<&str>) -> NewEntry {
+        NewEntry {
+            handle: handle.parse().unwrap(),
+            username: account.map(str::to_string),
+            origins: vec![],
+            uses: vec![],
+            hops: vec![],
+            carried: None,
+        }
+    }
+
+    /// One place says where a vendor's token goes. With a definition the
+    /// owner names the vendor and nothing else, and what was approved is
+    /// what the definition says, not what was typed that day.
+    #[test]
+    fn a_vendor_with_a_definition_is_added_by_its_name_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = vendors(tmp.path(), ACME);
+        let (socket, me, _stop) = vault_with(tmp.path(), Duration::from_secs(5), Some(dir));
+        let definition = Definition::parse(ACME).unwrap();
+
+        let (entry, shown) = entry_to_add(
+            &socket,
+            named("acme-cloud/api_token", Some("lab@example.org")),
+        )
+        .unwrap();
+        assert_eq!(shown.as_ref(), Some(&definition));
+        assert_eq!(
+            entry,
+            definition.entry(Some("lab@example.org".into())).unwrap()
+        );
+        assert_eq!(entry.origins, token().origins);
+
+        // Stated by hand as well: refused, whichever part it is.
+        let by_hand: [fn(&mut NewEntry); 4] = [
+            |e| e.origins = token().origins,
+            |e| e.uses = token().uses,
+            |e| e.hops = vec!["files.example.net".parse().unwrap()],
+            |e| e.carried = token().carried,
+        ];
+        for state in by_hand {
+            let mut stated = named("acme-cloud/api_token", None);
+            state(&mut stated);
+            let refused = entry_to_add(&socket, stated).unwrap_err();
+            assert!(refused.contains("has a definition"), "{refused}");
+        }
+        // A vendor with none is stated in full, as before, and a handle
+        // alone says what is missing.
+        let refused = entry_to_add(&socket, named("other-co/api_token", None)).unwrap_err();
+        assert!(
+            refused.contains("--origin") && refused.contains("no definition"),
+            "{refused}"
+        );
+        let mut other = token();
+        other.handle = "other-co/api_token".parse().unwrap();
+        assert_eq!(entry_to_add(&socket, other.clone()), Ok((other, None)));
+
+        // Added, and approved with the definition shown.
+        add(&socket, &entry, |_| {
+            Secret::new(b"made-up".to_vec()).map_err(|e| e.to_string())
+        })
+        .unwrap();
+        let approved = approve(&socket, &entry.handle, |_| Ok(true));
+        let standing = connect(&socket)
+            .unwrap()
+            .get(&entry.handle)
+            .unwrap()
+            .standing;
+        if me == 0 {
+            assert_eq!(approved, Ok(()));
+            assert!(
+                matches!(standing, Standing::Approved { definition: d, .. } if d == definition.digest())
+            );
+        } else {
+            assert!(approved.unwrap_err().contains("sudo"));
+            assert_eq!(standing, Standing::Unapproved);
+        }
+    }
+
+    /// A definition that cannot be read, or that no longer describes the
+    /// entry, is said before the owner is asked to approve anything.
+    #[test]
+    fn a_definition_that_is_unusable_is_said_before_the_question() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = vendors(tmp.path(), ACME);
+        let (socket, _, _stop) = vault_with(tmp.path(), Duration::from_secs(5), Some(dir));
+        let (entry, _) = entry_to_add(&socket, named("acme-cloud/api_token", None)).unwrap();
+        add(&socket, &entry, |_| {
+            Secret::new(b"made-up".to_vec()).map_err(|e| e.to_string())
+        })
+        .unwrap();
+
+        // Another host: the entry in the vault is not the one described.
+        vendors(
+            tmp.path(),
+            &ACME.replace("api.example.com", "api.example.org"),
+        );
+        let refused = approve(&socket, &entry.handle, |_| panic!("asked"));
+        assert!(refused.unwrap_err().contains("not the entry"));
+
+        // Not a definition at all.
+        vendors(tmp.path(), "{");
+        let refused = approve(&socket, &entry.handle, |_| panic!("asked"));
+        assert!(refused.unwrap_err().contains("is not usable"));
+        let refused = entry_to_add(&socket, named("acme-cloud/api_token", None));
+        assert!(refused.unwrap_err().contains("is not usable"));
+    }
+
+    #[test]
+    fn a_months_row_is_shown_as_where_the_vendor_stands() {
+        use mecha_vault::proto::Fetched;
+        let row = |state: VendorState| VendorRow {
+            vendor: "acme-cloud".into(),
+            state,
+            files: vec![],
+            later: 0,
+            saved: 0,
+        };
+        let mut fetched = row(VendorState::Fetched);
+        fetched.files = vec![Fetched {
+            id: "inv-11".into(),
+            period: "2026-11".parse().unwrap(),
+            amount_cents: Some(4107),
+            len: 17,
+        }];
+        fetched.later = 1;
+        fetched.saved = 2;
+        assert_eq!(
+            describe_row(&fetched),
+            "acme-cloud: fetched\n  invoice inv-11 for 2026-11 (41.07, 17 bytes)\n  \
+             1 more kept, to come with the next call\n  2 saved before\n"
+        );
+        // A row that is not fetched says which of the other things it
+        // is, and none of them reads as "no invoice" but the one.
+        let broken = VendorState::Broken {
+            kind: RefusalKind::Vendor,
+            message: "the vendor answered the list of invoices with status 503".into(),
+        };
+        for (state, says) in [
+            (VendorState::NoInvoice, "has no invoice"),
+            (VendorState::InProgress, "still fetching"),
+            (broken, "not fetched: the vendor answered"),
+            (VendorState::Unknown, "a later build"),
+        ] {
+            let shown = describe_row(&row(state));
+            assert!(shown.contains(says), "{shown}");
+            assert_eq!(shown.lines().count(), 1, "{shown}");
+            assert_eq!(shown.contains("no invoice"), says == "has no invoice");
+        }
+    }
+
+    #[test]
+    fn a_definition_is_shown_as_what_is_fetched_and_which_charge_it_answers() {
+        let mut definition = Definition::parse(ACME).unwrap();
+        let shown = describe_definition(&definition);
+        for part in [
+            "invoices from \"Acme Cloud\"",
+            "\"ACME*CLOUD\"",
+            "in the month after the one an invoice is for",
+            "GET /v2/invoices?per_page=100&page=1, up to page 3",
+            "id \"/invoice_uuid\", month \"/invoice_period\", amount \"/amount\"",
+            "each invoice in \"/invoices\"",
+            "GET /v2/invoices/{id}/pdf",
+        ] {
+            assert!(shown.contains(part), "{part:?} is not in:\n{shown}");
+        }
+        // Text from a file never draws a line of its own. A definition
+        // with a line break is refused when read; this is the second
+        // lock, for one that reached here some other way.
+        definition.name = "Acme\n  standing    approved".into();
+        let shown = describe_definition(&definition);
+        assert_eq!(shown.lines().count(), 6, "{shown}");
+    }
+
+    /// An invoice is written under a name made of checked parts, as the
+    /// owner's alone, and never over a file that is already there.
+    #[test]
+    fn an_invoice_is_saved_under_a_checked_name_and_replaces_nothing() {
+        use std::os::unix::fs::MetadataExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let invoice = |id: &str| Invoice {
+            id: id.into(),
+            period: "2026-11".parse().unwrap(),
+            amount_cents: Some(4107),
+            file: b"%PDF-1.7 made up".to_vec(),
+        };
+        let path = save(tmp.path(), "acme-cloud", &invoice("inv-11a")).unwrap();
+        assert_eq!(path, tmp.path().join("acme-cloud-2026-11-inv-11a.pdf"));
+        assert_eq!(std::fs::read(&path).unwrap(), b"%PDF-1.7 made up");
+        assert_eq!(std::fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+
+        let again = save(tmp.path(), "acme-cloud", &invoice("inv-11a")).unwrap_err();
+        assert!(again.contains("already there"), "{again}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"%PDF-1.7 made up");
+
+        for (vendor, id) in [
+            ("acme-cloud", "../x"),
+            ("acme-cloud", ".."),
+            ("acme-cloud", "."),
+            ("acme-cloud", "a/b"),
+            ("acme-cloud", ""),
+            ("../acme", "inv-1"),
+            ("acme cloud", "inv-1"),
+        ] {
+            assert!(
+                save(tmp.path(), vendor, &invoice(id)).is_err(),
+                "{vendor:?} {id:?}"
+            );
+        }
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
+
+        assert_eq!(money(4107), "41.07");
+        assert_eq!(money(900), "9.00");
+        assert_eq!(money(5), "0.05");
+        assert_eq!(money(-320), "-3.20");
+        assert_eq!(size(17), "17 bytes");
+        assert_eq!(size(2048), "2 KB");
+    }
+}

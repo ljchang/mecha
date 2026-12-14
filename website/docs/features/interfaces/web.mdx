@@ -121,7 +121,7 @@ run inside the server so active conversations stay coordinated.
 | **Tasks** | One tab, three sub-tabs, split by who acts next. **To do** is your own tasks — Next, Scheduled, Waiting and Done as chips, ordered by due date (or by when they were added, or your own order — drag a task, press ⌥↑/⌥↓, or on a phone open it and tap *move up* / *move down*); ↵ or `a` marks one done, ⌫ drops it, `z` undoes within five seconds. **Review** is what mecha needs a verdict on: agent jobs (delegated runs that finished, failed or stopped on a question), the graph's merge queue, the [front door](/docs/features/public-surface/frontdoor), **Proposals** (harness changes, rule proposals, graph entity proposals, and the follow-ups and scheduled jobs a conversation proposed) and what is running now, including [workflows](/docs/features/automation/workflows). **Outbox** is the [outbox](/docs/features/security/outbox): a mail draft reads as mail beside the thread it answers, and ↵ sends it after five seconds in which `z` takes it back. With the task board switched off, Review and Outbox remain under their own **Review** entry. Old `#review/…` and `#tasks/…` addresses still land where they did |
 | **Personas** | Characters you write and talk to, apart from the assistant: each persona's chats, its files, its picture settings and a call in its voice. Everything goes through the persona door, so nothing here reads or writes one of the assistant's conversations. Shares the library's lock |
 | **Library** | The character and style library [`image_generate`](/docs/features/tools/image-generation#recurring-characters-the-image-library) compiles a scene against, in four panes — **Characters**, **Styles**, **Voices** (every voice a persona can speak in, with recording and cloning) and **Candidates** (entries a model proposed, approved or rejected from their detail view). Locked entries stay hidden until you unlock |
-| **Settings** | Behind the gear — upper-right on *every* view, since settings is chrome rather than a place to be. An index of six panes: the [charter](/docs/features/appraisal/charter) (edited as a list — tap a line, drag its grip to re-rank — behind a validated two-tap save); the [learning](/docs/features/learning) store — reflections and rules, read, edited and refused; the [voice](/docs/features/interfaces/voice) stack's health and preferences; **Images**, the chat's [picture settings](/docs/features/tools/image-generation), which a persona follows wherever it leaves one at "chat"; **Lock**, how long an unlock of the library and Personas lasts; and **Features**, every optional part of mecha, off ones included, with the command that turns each on — shown, never run. Each row says what is in there — a count, or a dash where the store could not be read |
+| **Settings** | Behind the gear — upper-right on *every* view, since settings is chrome rather than a place to be. An index of panes: the [charter](/docs/features/appraisal/charter) (edited as a list — tap a line, drag its grip to re-rank — behind a validated two-tap save); the [learning](/docs/features/learning) store — reflections and rules, read, edited and refused; **Skills**, the [skills](/docs/features/learning/skills) you have installed, each one's `SKILL.md` to read and edit, and the drafts waiting to be installed; the [voice](/docs/features/interfaces/voice) stack's health and preferences; **Images**, the chat's [picture settings](/docs/features/tools/image-generation), which a persona follows wherever it leaves one at "chat"; **Lock**, how long an unlock of the library and Personas lasts; and **Features**, every optional part of mecha, off ones included, with the command that turns each on — shown, never run. Each row says what is in there — a count, or a dash where the store could not be read |
 
 On a wider screen the app changes shape rather than stretching a phone
 column: from 900px the bottom nav becomes a left rail, and from 1180px the chat's
@@ -154,7 +154,7 @@ starting a server, which is a terminal's job on this machine.
 
 ![Settings → Features: rows for image generation, personas, voice and its parts, incognito chat and the front door read on; messages between sessions reads off, with the command mecha features enable messages beneath it](/img/screens/ref-web-settings-features.png)
 
-Five of the things settings write are fenced for what they put on disk, and
+Six of the things settings write are fenced for what they put on disk, and
 are worth knowing; the picture settings and the lock's span are on
 [Image generation](/docs/features/tools/image-generation).
 
@@ -187,6 +187,19 @@ promotion's whole justification is that the owner typed the words, and
 re-submitting the model's own sentence would launder them into the rules.
 Neither refusal deletes anything — a drop and a retirement are both flags, both
 stay on the page as evidence, and both undo.
+
+**A skill** is loaded by a run as the owner's own words, so its fences are
+about who puts one in the store and what lands there. Settings → Skills
+edits an installed skill's `SKILL.md`, creates a skill from text you type
+in the page, and installs a draft from `~/.mecha/skill-drafts/` (whose
+`SKILL.md` it can edit first); each goes through the reader every run loads through
+before anything is written, and a refusal writes nothing. An install copies
+regular files only, refuses a draft that holds a symlink, refuses a name
+that is already installed, and refuses a draft that changed after the page
+read it. No model can do any of it: there is no tool for it, only these routes.
+The change reaches terminal runs at their next start and web chats after
+`mecha serve` next restarts. [Skills](/docs/features/learning/skills#the-settings-pane-and-drafts)
+has the rest.
 
 **A cloned voice** is recorded, uploaded and deleted in Library → Voices,
 beside the voices a persona can speak in, and the fences below hold there.
@@ -279,12 +292,30 @@ chat, and refuses to open at all rather than break that promise. See
 
 ### Permission modes, and answering from the phone
 
-A web session starts **read-only**: reads run, and anything that would send
-is staged in the [outbox](/docs/features/security/outbox) instead. Switching a
-session to `ask` turns every other tool call into an approval card on the
-page — with a real reason field, because a denial with a reason is a
+A chat has one of three modes. In **read-only**, reads run and anything
+that would send is staged in the [outbox](/docs/features/security/outbox)
+instead. In `ask`, every other tool call becomes an approval card on the
+page, with a real reason field, because a denial with a reason is a
 correction the [learner](/docs/features/learning) can use and a bare "no" is
 not. `allow` runs them without asking.
+
+**A chat you start begins in `ask`.** You can change where new chats begin
+under **Settings → Chats**: read-only, ask or allow. The choice is kept on
+the server, so it holds on every device, and that page is the only thing
+that writes it: nothing a model or a message says can. It applies to the
+next chat you start at the page. A chat you already have keeps its own
+mode, and a task's conversation or a chat a voice call makes still starts
+read-only. If the choice cannot be read, a new chat starts read-only and
+the Settings page says so.
+
+A chat can wake with nobody there, to run a follow-up it proposed. Such a
+turn never shows a card and never runs anything that would need one. What
+it may do beyond reading depends on whether **you** set the chat's mode: in
+a chat you switched to `ask` or `allow` with the chip, it runs a call that
+one of your own
+[approval rules](/docs/reference/configuration#rule-and-approval) marks
+`allow`. In a chat still on the mode it started with, it runs read-only,
+as it always did, whatever that starting mode is.
 
 The chip in the header is the control and the display, and it cycles in
 ascending order of what runs unasked. **Entering `allow` asks first; leaving
@@ -316,9 +347,15 @@ Read-only tools never generate a card in any mode — `web_search`, `fs_read`
 and `recall` declare themselves read-only and are allowed without asking,
 which is why turning on `ask` does not make a research run unusable.
 
-An unanswered card times out as *blocked by policy*, not as a user denial —
-machine refusals and human corrections are different facts and only one of
-them should teach the learner anything.
+**An approval card waits for you.** It does not expire: the run holds until you
+approve or deny it, on any device, or until you stop the run, which ends
+the card as *blocked by policy*, not as a user denial. Machine refusals and
+human corrections are different facts and only one of them should teach the
+learner anything. Cards used to lapse after two minutes, which ended a run
+whose owner was still reading what it asked. A *question* the assistant asks you is a different card: after ten
+minutes it is parked for later and the run moves on. The one place an
+approval card has a limit is a voice call (two minutes), since nobody on a call is
+looking at the page.
 
 ### Files
 
@@ -337,6 +374,18 @@ A picture the model draws with
 Only images are served with a renderable content type. Everything else
 downloads as inert bytes, because a file in the jail may be model-written
 and HTML served from your own origin would run script against this very API.
+
+A saved file can still be looked at without leaving the page. **View** on
+its row opens it in a viewer: a picture as a picture, a text or CSV file as
+text, and a PDF as its pages. The app reads the PDF's bytes and paints the
+pages itself, so the PDF is never handed to the browser's own reader, nothing
+inside it runs, and its links are not links. The first 60 pages are shown,
+and a long PDF is painted a little softer so every page fits in a phone's
+memory; there is no text selection or search yet. Any other kind of file is
+a download, as before. The files a waiting draft in the Outbox will send
+open the same way, from the draft: what you see is the copy that will be
+sent, checked the way a send checks it. Once a draft is sent or rejected its
+kept copy is deleted, so its file names no longer open.
 
 ### Dictation
 

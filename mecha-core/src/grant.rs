@@ -295,6 +295,13 @@ pub struct Grants {
     /// back in through `for_run` while the record says the lever is off
     /// (review of #711).
     off: bool,
+    /// Every grant reads only, whatever it was made with
+    /// ([`Grants::reading_only`]). Carried through every derivation like
+    /// `off`, and applied where the grants are read ([`Grants::all`]), never
+    /// where they are kept: [`Grants::live`] is what goes back onto the
+    /// conversation, and a run that could not write must not hand the
+    /// conversation back a narrower grant than the owner made.
+    reading_only: bool,
 }
 
 impl Grants {
@@ -333,6 +340,18 @@ impl Grants {
         }
     }
 
+    /// These grants with every one of them read-only for as long as this
+    /// context is used: a path under a write grant is read, and a write
+    /// there is refused as it is under a read grant. For a run that writes
+    /// without asking and has nobody to ask (a background task run in its
+    /// own folder, `tool::WorkFolderApprover`): a granted folder is the
+    /// owner's, and the approval that stood in front of each write to it is
+    /// the thing that run does without.
+    pub fn reading_only(mut self) -> Self {
+        self.reading_only = true;
+        self
+    }
+
     /// Whether grants are switched off here. A run that is off leaves the
     /// conversation's grants as they were rather than carrying back none:
     /// not using a grant is not ending it.
@@ -358,6 +377,7 @@ impl Grants {
             live: Arc::new(Mutex::new(live)),
             requestable: self.requestable,
             off: false,
+            reading_only: self.reading_only,
         }
     }
 
@@ -369,6 +389,7 @@ impl Grants {
             live: Arc::default(),
             requestable: self.requestable,
             off: self.off,
+            reading_only: self.reading_only,
         }
     }
 
@@ -380,6 +401,21 @@ impl Grants {
         Grants::off()
     }
 
+    /// These grants as they are now, in a cell of their own: what is added
+    /// to the original afterwards does not appear here, and the reverse.
+    /// For a caller that must hold a call to the reach it was judged with.
+    /// A grant added to the copy is lost to the conversation, so it is
+    /// only for a call that adds none.
+    pub fn frozen(&self) -> Self {
+        Grants {
+            standing: self.standing.clone(),
+            live: Arc::new(Mutex::new(self.live())),
+            requestable: self.requestable,
+            off: self.off,
+            reading_only: self.reading_only,
+        }
+    }
+
     /// The live grants, to be carried back onto the conversation.
     pub fn live(&self) -> Vec<Grant> {
         self.live.lock().map(|g| g.clone()).unwrap_or_default()
@@ -387,9 +423,17 @@ impl Grants {
 
     /// Every grant: standing in config order, then live in the order they
     /// were granted — stable, so the mount list a sandbox builds is too.
+    /// As this context may use them: all read-only under
+    /// [`Grants::reading_only`], which is what every reader of a run's reach
+    /// goes through (the jail, `shell`'s mounts, the note the model is given).
     pub fn all(&self) -> Vec<Grant> {
         let mut out: Vec<Grant> = self.standing.to_vec();
         out.extend(self.live());
+        if self.reading_only {
+            for g in &mut out {
+                g.access = Access::Read;
+            }
+        }
         out
     }
 
@@ -420,6 +464,12 @@ impl Grants {
             bail!(
                 "grants are switched off for this run (--no-grants, or an incognito chat); \
                  nothing was granted"
+            );
+        }
+        if self.reading_only && grant.access == Access::Write {
+            bail!(
+                "this run's grants read only, since it writes without asking and nobody is \
+                 at it; nothing was granted"
             );
         }
         if self.covering(&grant.path, grant.access).is_some() {
@@ -642,6 +692,52 @@ mod tests {
         let d = std::env::temp_dir().join(format!("mecha-grant-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&d).unwrap();
         Dir(d)
+    }
+
+    /// A run that writes unasked reads a granted folder and writes nowhere
+    /// in it, and hands the conversation's grants back as it found them.
+    #[test]
+    fn reading_only_grants_cover_no_write_and_are_carried_back_whole() {
+        let papers = PathBuf::from("/srv/papers");
+        let notes = PathBuf::from("/srv/notes");
+        let write = |path: &Path, source| Grant {
+            path: path.to_path_buf(),
+            access: Access::Write,
+            source,
+        };
+        let standing = Grants::standing(vec![write(&papers, Source::Config)]).reading_only();
+        let live = write(&notes, Source::Config);
+        // Through every derivation a run's context is made by.
+        for grants in [
+            standing.for_run(std::slice::from_ref(&live)),
+            standing.for_run(std::slice::from_ref(&live)).frozen(),
+        ] {
+            for root in [&papers, &notes] {
+                let file = root.join("a.txt");
+                assert!(grants.covering(&file, Access::Read).is_some());
+                assert!(grants.covering(&file, Access::Write).is_none());
+                assert!(
+                    grants.read_only_at(&file).is_some(),
+                    "read-only, not outside"
+                );
+            }
+            assert!(grants.all().iter().all(|g| g.access == Access::Read));
+            // What goes back onto the conversation is what the owner made.
+            assert_eq!(grants.live(), vec![live.clone()]);
+            // And a write grant cannot be added past it.
+            assert!(grants
+                .add(write(Path::new("/srv/more"), Source::Config))
+                .is_err());
+        }
+        assert!(standing
+            .standing_only()
+            .covering(&papers, Access::Write)
+            .is_none());
+        // The control: the same grants, not narrowed, do cover the write.
+        let plain = Grants::standing(vec![write(&papers, Source::Config)]);
+        assert!(plain
+            .covering(&papers.join("a.txt"), Access::Write)
+            .is_some());
     }
 
     #[test]

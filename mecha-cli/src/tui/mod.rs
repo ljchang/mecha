@@ -850,6 +850,9 @@ pub async fn execute(global: &GlobalOpts, resume: Option<String>, no_session: bo
             let plan = mecha_core::tool::todo::PlanKey::of(&prepared.agent.context().tools);
             todo.rehydrate(&plan, &prior.messages);
         }
+        // The skills it had loaded come back the same way, so `/skills` and
+        // the tool surface agree with the transcript from the first turn.
+        prepared.restore_loaded_skills(&prior.messages);
         convo = prior;
         mecha_core::archive::reopened(&path, &meta.id);
         session = Some(Session { meta, path });
@@ -3388,7 +3391,13 @@ fn run_command(
             let (store, errors) = mecha_core::skill::SkillStore::load(&app.skills_dir);
             let carried: Vec<&mecha_core::skill::Skill> =
                 live.skill.iter().flat_map(|h| h.available()).collect();
-            let loaded = live.skill.as_ref().map(|h| h.loaded()).unwrap_or_default();
+            // This conversation's, by the key its runs load under — the same
+            // read as the plan pane's.
+            let loaded = live
+                .skill
+                .as_ref()
+                .map(|h| h.loaded(&live.agent.context().tools))
+                .unwrap_or_default();
 
             let mut rows: Vec<skills::SkillRow> = store
                 .all()

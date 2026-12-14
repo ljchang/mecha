@@ -804,7 +804,7 @@ The routes, in the result's own words and the manifest's `route`:
 |---|---|---|
 | `new` | no `picture` | the E1–E12 compile, library portraits at 512², up to `MAX_CAST` (5) |
 | `placed` | no `picture`, the setting a photo | an edit of the photo, each face's head crop |
-| `restaged` | a pose or a place in the frame (`where`), the camera, the setting, the light, the style, `together` as the call states it, or a removal, on a picture whose people are known | words setting: a new picture at the base picture's seed (it keeps the room: 1/1 with, 6/6 different rooms without). Photo setting: the photo again, everyone's crops, the photo's hash checked so a different file under its name is refused |
+| `restaged` | a pose or a place in the frame (`where`), the camera, the setting, the light, the style, `together` as the call states it, or a removal, on a picture whose people are known | words setting: a new picture at the base picture's seed (it keeps the room: 1/1 with, 6/6 different rooms without), and at other seeds only when that render counts a person too many (below, "A new picture is counted after it is drawn"). Photo setting: the photo again, everyone's crops, the photo's hash checked so a different file under its name is refused |
 | `edited` | clothes, an expression, someone added (a relation their arrival ends is cleared, not restaged), the text, or a restage on a picture with no record, whose keep sentence names only what the change leaves alone | an edit of the picture, crops for the people it changes |
 | `retouched` | `retouch`, on its own | an edit of the picture, no crops, a `mask` if given |
 | `redrawn` | nothing changed | the same render plan at a fresh seed |
@@ -879,8 +879,9 @@ The routes, in the result's own words and the manifest's `route`:
   seen from behind (owner, 2026-11-13). Where the faces cannot be compared
   it is kept only for a view from in front, and a view from beside or
   behind is asked in words with no face in them (`DETAIL_PROMPT_AWAY`).
-  Never on a first-person picture (`Plan::camera_only`), and never counted
-  for its people (an edit of one picture, not a new one).
+  Never on a first-person picture (`Plan::camera_only`). Its people are
+  counted once, on the pass that is kept, for the record alone (below,
+  "counted after it is drawn").
 - **A first-person camera's holder is the viewer** (`picture::first_person_holder`
   for what the camera says and the owner's character, `picture::plan` for
   the order and what the cast adds):
@@ -1317,12 +1318,12 @@ loop is what stops a picture loop (`IMAGE-DESIGN.md` §5.5).
   model the admission gauge assumes. A call that may segment asks for
   `SEGMENT_NEED_MB` on top, where the server can segment (a Mac, which is
   not asked, always). A call may segment when `mask` is words or a painted
-  region's words are about a face. The count below is asked for beside it
-  only for a call that may be counted (`picture::Call::counts_people`: no
-  mask, regions or retouch) and
-  only where the memory is there: short of it the picture is admitted as
-  it was before the count existed and is not counted, never refused for
-  it.
+  region's words are about a face. The count below is asked for beside it for every call, since any
+  picture may be counted (drawn again only where
+  `picture::Call::draws_again_when_over` holds: no mask, regions or
+  retouch), and only where the memory is there: short of it the picture is
+  admitted as it was before the count existed and is not counted, never
+  refused for it.
   - **S1: words in `mask`** become the mask SAM finds for them, prepared as
     paint is. Anything that keeps them from being one (not installed, an
     error, nothing found, too small) draws the whole picture and says why;
@@ -1337,9 +1338,9 @@ loop is what stops a picture loop (`IMAGE-DESIGN.md` §5.5).
 - **A new picture is counted after it is drawn** (`imagegen::PeopleCheck`,
   2026-11-12). The finished picture goes back to SAM in the same job, one
   mask a find (`people_graph`, `people_in`), and a picture showing more
-  people than its scene has is drawn again at a fresh seed, at most twice
-  more (`PEOPLE_REDRAWS`); the render with the fewest over is kept and its
-  seed is the record's.
+  people than its scene has is drawn again at a fresh seed, never one the job has
+  already drawn at, at most twice more (`PEOPLE_REDRAWS`); the kept
+  render's seed is the record's.
   - **"person" is what SAM is asked for.** It returns two people who
     touch as one find, and a forearm reaching into the frame as a person.
     "head" finds the touching copy but calls two heads in many faces seen
@@ -1351,14 +1352,72 @@ loop is what stops a picture loop (`IMAGE-DESIGN.md` §5.5).
     out of frame (`Plan::offstage`) and no first-person view
     (`Plan::seen_from`): there a hand or an arm of the person not drawn
     is in the frame, and SAM counts it (3 to 5 finds where the scene had
-    2). An edit and a layered build are not counted.
-  - **Only a picture at a seed of its own is drawn again.** A restage
-    keeps the scene's seed, which keeps its room, and a caller's seed is
-    the caller's: those are counted and what was found is said.
+    2).
+  - **Every other picture whose scene lists its people is counted for
+    the record alone** (`Again::RecordOnly`, since 2026-12-13): an edit of a
+    picture (edited, retouched, re-shot, a painted or worded mask),
+    people placed or restaged onto a room photo, a layered build, and a
+    new picture with a retouch line beside its scene. Counted once, as
+    the picture will be saved: after a re-shoot's second pass, and after
+    a masked edit is laid over its original. Never drawn again and never
+    said, and the manifest's row has `record_only: true`. The same
+    pictures are left out as above, and two more: one whose camera is
+    someone's eyes, which an edit of a picture keeps without the plan
+    saying so, and one whose change names a crowd in the caller's own words (a
+    retouch line, a painted region's; never a sentence the plan
+    composes, since "Place the people described below in this room."
+    is every placement's). Counted afterwards over the
+    pictures on record, 12 of 112 such one-person pictures were over (6
+    of 16 placed, 4 of 30 retouched, 1 of 25 edited, 1 of 27 restaged
+    onto a room photo, 0 of 14 re-shot). What a count over means on an
+    edit, where the extra person may have been on the canvas before it,
+    and what drawing again would cost the edit, are not measured: the
+    record is kept to read them from.
+  - **Which are drawn again, and which render is kept, follow how the
+    picture took its seed** (`imagegen::Again`). At a seed of its own: the
+    render with the fewest people, the first on a tie. A restage at its
+    scene's seed (`picture::Seed::Base`, since 2026-12-12): drawn again
+    like any other, and the first render is kept unless a later one is not
+    over. That seed is what keeps the room, so a render still over would
+    move the room and fix nothing; one that is not over becomes the
+    record's seed, and the next restage starts from it. (A restage whose
+    scene's seed drew a portrait in the frame is drawn past it, and is then
+    a picture at a seed of its own.) A caller's seed is
+    the caller's: counted, said, never drawn again.
+  - **The scene's seed carries an extra person as it carries the room.**
+    Of the one-person restages on record that share a seed with an earlier
+    picture, 15 of the 25 that followed one counted over were over
+    themselves, against 16 of the 126 that followed one counted right
+    (2026-12-12, counted afterwards with `people_graph`'s graph). Until
+    then a restage was counted and said, never drawn again.
+  - **A fresh seed fixes fewer than half, and moves the room** (replayed
+    2026-12-12). The 33 one-person restages on record that had counted
+    over were drawn again from their recorded calls on this rule's build
+    (`mecha replay --run-call 1`, at the recorded sampling; a replay draws
+    with no LoRA, and each of the 33 was drawn with one). 3 were not
+    counted and 3 were far over. Of the other 27 the first render, at the
+    scene's seed, counted right in 18: without the LoRA the extra person
+    mostly did not come back. The 9 that counted one over were drawn again:
+    4 were fixed (2 on the second render, 2 on the third) and 5 stayed over
+    through both redraws. Of the 16 fresh-seed renders counted, 4 were
+    right, where a first picture at a seed of its own is right in 244 of
+    277 on record: such a scene draws its second figure at most seeds, not
+    only its own. `layout_similarity` to the picture restaged from was 0.66
+    at the median for the 9 renders at the scene's seed and 0.35 for the 16
+    at fresh seeds. So the rule is worth two renders' wait for under half
+    the pictures it draws again, and the room it then shows is a new one;
+    the manifest's `layout` is there to read real use, with the LoRA, by.
   - **What the result says:** nothing when the first render counted right;
-    that it was drawn again when a redraw fixed it; and, when none did or
-    none was allowed, how many people the picture seems to show against
-    the scene's. The manifest's `people_check` holds the counts.
+    that it was drawn again when a redraw fixed it, and for a restage that
+    its place may look different from the picture it was restaged from;
+    and, when none did or none was allowed, how many people the picture
+    seems to show against the scene's. The manifest's `people_check` holds
+    the counts, `record_only` for a picture counted for the record alone
+    (of which the result says nothing), and for a restage drawn more than
+    once its `layout`: each
+    render's `layout_similarity` to the picture restaged from, the first at
+    the scene's seed and the rest not, which is what a fresh seed cost the
+    room.
   - **Only too many is acted on.** Two people touching come back as one
     body, so too few means nothing; that is also how the count misses a
     copy that touches the original.
@@ -1378,6 +1437,19 @@ loop is what stops a picture loop (`IMAGE-DESIGN.md` §5.5).
   - **A count that cannot be made keeps the picture**: a failed job is
     `stopped` in the manifest, no SAM on the server or no memory for the
     count leaves `people_check` null, and none is a refusal. `[image] people_check = false` draws every picture once.
+  - **A server that cannot segment is said by the doctor, since no
+    picture says it.** Each answer a count's ask or a worded mask's gets
+    (`ComfyUi::asked_to_segment`) is kept per server in
+    `~/.mecha/image/segmentation.json` (`imagegen::Segmenting`),
+    rewritten only when the answer changes, and `mecha doctor` reports a
+    "cannot" for the server `[image]` names, with why, how long ago it was
+    first said, and what mends that reason: a ComfyUI with no SAM 3 node
+    needs updating, and one with the node needs the checkpoint in a folder
+    it reads (`check_image_segmentation`). A server that could not be
+    asked writes nothing. On 2026-12-12 a machine whose ComfyUI model paths listed no
+    checkpoints folder was found to have counted none of 579 pictures in
+    four weeks; of the 428 with one person in the scene, 64 counted over
+    when the count was run afterwards.
   - **The picture panel's "remove the copy" is another try.** A record
     holds each person once, so the reader can only answer by taking the
     one person out, which drew an empty room (`Extracted::removes_a_copy`:
@@ -1474,9 +1546,22 @@ recorded is an `imagelearn::Picture`, built only through
 `WorkspaceFiles::read`, so a path the page names is resolved inside the
 chat's workspace before a byte is read and a path out of it is the same 404
 as a missing file. And what the page may say is the closed `Pressed`, which
-leaves out Redraw and sets a pick's share itself: a page's pick is the
-owner's own, never the holdout's. The page reports the act and no model can:
-there is no tool behind these routes. A tap can be taken back
+sets a pick's share itself: a page's pick is the owner's own, never the
+holdout's. The page reports the act and no model can: there is no tool
+behind these routes. **A Redraw is one of those acts, and the door draws
+nothing.** With image learning on, the card's Regenerate is Redraw.
+`PictureRedraw.svelte` only asks the reason, on the version it was opened
+on; the page's `regenerate` sends the same redraw turn Regenerate sends and
+reports `redraw` only once the chat took that turn, and never into a chat
+arrived at meanwhile, so a card's redraw the server refused is no verdict
+(one whose chat was left during the send is drawn and not recorded). The
+call screen's button reports once its line is said into the call, which is
+as far as the page sees: a line the call then refuses still left a line
+here. A fault or no reason is the version showing losing to the next, and
+its picture is pinned; `another` is written and is no verdict
+(`Event::carries_verdict`). It is never a tap, so the thumbs stand as they
+were. The reason does not change what is drawn yet
+(`IMAGE-LEARNING-DESIGN.md` §9 step 2). A tap can be taken back
 (`Kind::Clear`), and the tap that stands is the last one in file order
 (`Read::taps`), which is the one reading every surface shares. A take-back
 gives the picture's bytes back too, when no other line that kept them
@@ -1487,7 +1572,10 @@ otherwise spend the budget for good. `needs` is the one reading of "which
 pictures do these lines need": the take-back and `Store::forget` remove
 pins by it (`still_pinned`), and `Store::standing` counts by it, so
 `mecha doctor` never calls a released pin a lost one. A release that fails
-after the line is written is logged and never answered as "not recorded". `Clear` is a kind added to a wire format: a build from before
+after the line is written is logged and never answered as "not recorded". A take-back
+names its picture by the file's bytes, as every act does (`Picture::open`), so one whose
+file has left the chat's workspace cannot be taken back from the card, only forgotten
+with its chat. `Clear` is a kind added to a wire format: a build from before
 it reads the line as `Unknown`, so there the taken-back tap still shows and
 its picture stays pinned, which is the safe direction for both. The card
 learns what stands from `Store::taps_shown`, which reads no picture for a
@@ -1495,6 +1583,52 @@ chat with no tap and otherwise hashes each picture once per process
 (`Picture::sha_at`); a verdict is always recorded from the bytes. The routes
 are `Feature::ImageLearning`'s, so with the switch off they answer
 `feature_off` and nothing is written.
+
+**The judges are read beside the owner's verdicts by `imagelearn::calibrate`,
+and a reading holds no words** (`IMAGE-LEARNING-DESIGN.md` §9 step 3).
+`mecha imagelearn calibrate` asks the replay judges' questions
+(`persona::replay_judge`, through the one `battery` the replay's own
+`--judge` uses) of every picture the owner rated, from the pinned bytes
+(`Store::pinned_bytes`, checked against the hash they are named by) and
+the scene record in the picture's own chat's store. What they said is kept
+per picture as a `Reading` under `imagelearn/judged/<battery>.jsonl`:
+counts, similarities and each clause's field and answer, never the clause's
+text, a character's name or an error's sentence, which is the events file's
+own rule and is held by `a_reading_holds_no_words`. **A reading lives
+exactly as long as its picture's pin.** `Store::add_judged` writes one only
+while the picture is pinned, looked at under the store's lock, because
+asking takes minutes and a chat forgotten meanwhile must not get its
+picture's reading written back; and `forget_judged` removes readings
+wherever a pin is removed, a forget and a take-back both, in every
+battery's file. `Read::rated` is the owner's side, and it is not
+`Read::taps`: it reads the owner's own use only (`Event::owner_use`); a
+chat's word on a picture is its standing tap, or with none its last Redraw
+that counted against the version showing (`Event::carries_verdict`); and a
+picture liked in one chat and faulted in another is `Mixed`, in neither
+count. `calibrate` reads each `Judge` on its own axis: the pictures the
+owner faulted for the reason it stands for (`caught`) and the pictures the
+owner liked (`false_alarms`); a picture faulted for another reason is in
+neither rate, because a verdict names one fault and says nothing of the
+others. A judge that had nothing to read against returns `None`, which is
+counted as unscored and never as a pass, and a rate over nothing is `None`:
+a clause judge with one clause unanswered and none read as missing cannot
+say, and the identity judge cannot say where the picture has fewer faces
+than its scene has people, since the one face found may be somebody else's.
+`Bar::reads` gives `Unmeasured` to a judge with too few pictures on a side,
+which gates nothing, unless a rate it does have the pictures for is already
+outside the bar (`Misses`); the bar's numbers are a proposal (IL16), and
+nothing in mecha gates on a judge's row yet. A run keeps only what the
+judge said of a picture. Where a question did not reach it, or every
+question came back empty (the command's `heard`, off the two prefixes
+`commands::replay_judge` says those failures with), nothing is kept, the
+picture is asked about again next time, and three such pictures in a row
+stop the run: a model server that is down, or whose thinking eats every
+reply, cannot fill the file with readings that say nothing. A refusal and
+an answer nobody could read are the picture's own outcome and are kept, and
+`--again` is the way to ask afresh. The count SAM makes of a new
+picture (`PeopleCheck`) is not one of these judges: it runs only inside a
+picture job that has just drawn (`SEGMENTATION-DESIGN.md` §3), so a
+picture drawn before it could be counted is not counted here.
 
 ## Video generation
 
@@ -2498,6 +2632,27 @@ module.
     (`PersonaChats::cited`), never the file: a paper is third-party content,
     and nothing but an image is served renderable (`serve::files`). A
     CSP-sandboxed PDF would be safe and Chrome will not render one.
+  - **A file is looked at in the page, not opened by the browser**
+    (`FileViewer.svelte`, `file-view.js`; the owner, 2026-12-12). A picture
+    is an `<img>`, text is a text node, and a PDF's bytes are fetched as
+    inert bytes and painted to canvases by a bundled PDF.js
+    (`pdf-pages.js`: no XFA, no wasm, no fetch of its own; the pinned build
+    has no path that compiles code from a document, which whoever bumps
+    the pin re-checks by hand; its fonts and the plain-script decoders a
+    scan needs are copied into the build, and the build fails if a bump
+    drops one). The viewer is a native modal dialog, so the page behind it
+    is inert while a file is open, and it is keyed on the file's address:
+    another file is another viewer. The cost is a parser of a stranger's file
+    running in the page that holds the approval buttons, which the owner
+    chose over page pictures made on the server; what holds it is the CSP
+    (`script-src 'self'`, no `unsafe-eval`) and that nothing a PDF draws is
+    markup. The server's rule above is unchanged. All of a PDF's pages share one canvas
+    allowance (`file-view.js` `pageArea`), since each stays painted until
+    the viewer closes. While it is open no key reaches the page's own shortcuts. The
+    page offers a file only on a waiting draft; a carried file is
+    served by `review::file` through `carried::kept`, the read a release
+    makes: the hash comes out of the draft, never the request, and a kept
+    copy that is not the pinned bytes is refused, not shown.
 - **A reply is rendered as structure, never as markup** (`ChatProse.svelte`,
   over `mail-markdown.js`'s parser): text nodes and a closed set of elements,
   no `{@html}`, links only http/https/mailto, no image fetched — the mail
@@ -3167,7 +3322,7 @@ first sketch would have widened the jail with nobody asked:
   approver is a `ModeApprover`, whose `escalate_access` is `Blocked`. Not
   keyed on `global_config_only`, which both doors set; the first gate was, and
   the web chat shipped without the tool (2026-10-18). `request_access` is
-  `read_only()`, so a read-only chat (the web's default) still puts the card
+  `read_only()`, so a read-only chat still puts the card
   in front of the owner; a write grant made there writes nothing until the
   mode allows writes. Read-only for the approver only: `call` refuses in
   `Phase::Plan`, as `message_send` does, and it declares `destructive` so a
@@ -3330,6 +3485,29 @@ Two distinctions that are easy to get wrong:
   Any tool that reaches the network must call `.from_outside()`.
 - `http_fetch` is `read_only` (it doesn't touch your data) but is still an
   `external_send` sink, because the payload fits in a query string.
+
+**One list says which addresses a fetch must not reach, and it lives in a
+crate that depends on nothing** (`mecha-netguard::is_internal`). `http_fetch`
+and the mail renderer's picture fetch each resolve a name a stranger had a
+hand in, and each kept its own copy of the list; by 2026-12-13 the copies
+differed, and `http_fetch` let through a multicast address and an internal
+IPv4 address behind the NAT64 prefix that the renderer refused. (Review
+then added the first `/96` of RFC 8215's local-use prefix, which neither
+copy had; the function's own comment names what still cannot be known
+from an address.) The list is
+now the wider one, in one place, and the vault takes it too
+(`VAULT-DESIGN.md` §3), which is why it cannot live in `mecha-core`: the
+vault must not link the agent. The crate vets an address and nothing else:
+resolving once and pinning the connection to what was vetted stays each
+caller's job, and a caller that checks and then lets its client resolve
+again has checked nothing. **A proxy is such a client**: named in the
+environment (`HTTPS_PROXY`), it is handed the name and resolves it itself,
+so the pin is never consulted. The renderer's fetch already refused one
+and `http_fetch` did not, the second place the two copies had come apart;
+with `block_private_ips` on, both now connect from here (`vetted_client`).
+The same change found that `http_fetch` asked
+the resolver for an IPv6 literal with its URL brackets on, so every such
+address failed to resolve before it was judged; it is judged now.
 
 **Provenance gates learning.** A learned rule outlives the conversation that
 produced it and rides in every future run's system prompt, inside the cached
@@ -4022,6 +4200,493 @@ On Ubuntu 23.10+, `bwrap` fails even when installed and
 no privilege at all — but read the paragraph above for what it does not close),
 or `docker`, or install an AppArmor profile. `mecha tools` prints the active
 sandbox, and `mecha tools --json` prints each tool's capabilities.
+
+## The vault
+
+`docs/VAULT-DESIGN.md` is the design and its rulings, and its status
+line says how far the build has come; this section does not repeat it.
+What follows is what each built part holds, in the order it was built,
+and later steps stand on it.
+
+**No verb returns a value.** A `Secret` goes in through `Store::add`.
+Nothing public gives one back; it does not print, serialize or clone.
+`Store::check` opens a value to say whether it opens, and drops it. The
+code that uses one lives in this crate and nowhere else: the attach
+(`attach.rs`) now, the fill when the browser step is built.
+
+**No edge between this crate and the agent's, in either direction.**
+`mecha-vault` depends on none of `mecha-core`, `mecha-cli`, `mecha-mail`
+and `mecha-slack`, and none of them depends on it. The second half keeps
+the code that opens a secret out of the agent's address space.
+`mecha-vault/tests/no_edge.rs` reads the manifests and fails on either.
+Its parser has its own test, since a check that read nothing would pass:
+the first draft missed `name.workspace = true`, and only the assertion
+that it had read *something* from `mecha-core` showed it.
+
+**An entry is bound to what it is for, by the cipher and not by a
+check.** Its origins, and for a token the requests and the redirect
+hosts, are fixed when it is made. `Entry::binding` is a digest of every
+fixed field, each written with its length in front, and the value is
+sealed with that digest as associated data. So an origin edited on disk
+does not move a password to another site: the value stops opening
+(`Refusal::SealBroken`), and it stays unopenable if the owner is talked
+into approving the edited entry, because `Store::approve` opens the value
+first. Counters are outside the binding, since they change with use.
+
+**An entry made after an approval is not the approved one.** The spec's
+edge is that an add must not be a replace in all but name: any process of
+the owner's may add, so one could remove an approved entry and add its
+own under the same handle, account and origins. Every entry gets a random
+id when it is added and the id is in the binding; an approval records the
+binding; `Store::usable` is where every use starts. Removing and adding
+gives a new id, and the old approval, put back by hand, reads as
+`ChangedSinceApproval`. An approval also names the definition it was
+given for (in step 1, the file root placed for the vendor: its host,
+requests and card descriptors, below), so an edit to that file, which
+changes what an entry is used for, needs the owner again.
+
+**An approval is one the vault wrote, or it is not an approval.** The
+binding is a digest of fields anyone may read, so the id stops an old
+approval being *replayed* and does nothing against one being *forged* by
+whoever can write in the directory. Under the ruled layout no process of
+the owner's can; the store does not rest on that. Each approval carries
+the vault's mark, an HMAC under a key derived from the vault's own
+(`Key::mark`), over the handle, the binding, the definition and the
+time. `Store::usable` checks the mark before it believes a field, and an
+approval without it is reported as a file that was not written by this
+vault. Review of #1032 named the gap.
+
+**The store decides whether an entry is the approved one, and never who
+may ask.** That is the service's (`service::Service`), and it asks the
+kernel: a Unix socket reports the user on the other end, and nothing the
+caller says is consulted. The owner's processes may add, list and check.
+**Only user 0 may approve or remove**, which is what `sudo mecha-vault
+approve` is; `sudo` is the proof a step-1 machine has that the owner is
+present (V17). Any other user is refused everything. So an owner who *is*
+user 0 has no proof to give, and `Service::new` refuses to start for
+one: a vault that started there would call every entry approved by
+whoever asked. The command says to use `sudo` before it asks the owner
+anything, and the service is still what refuses.
+
+**An approval is for the entry the owner was shown.** `approve` reads
+the entry, prints every field that decides where the secret can go, and
+sends the binding of what it printed; the service approves that entry or
+none (`RefusalKind::NotWhatWasShown`). Between the reading and the yes an
+entry can be removed and made again, and an approval of whatever is
+there now would be for something nobody saw. The one free-text field, the
+account name, is printed quoted, so it cannot draw an approved-looking
+line of its own.
+
+**A value is typed at a terminal and travels outside the JSON.**
+`mecha-vault add` reads `/dev/tty` with echo off, never stdin and never
+an argument: a value piped or passed in was written somewhere first.
+With no terminal it refuses, and a terminal whose echo will not turn off
+is refused too. On the wire a request is a length and JSON, and an add is
+followed by the value as raw bytes whose count the JSON states, so the
+value is never a string a parser copied and the service reads exactly
+its bytes into a buffer it wipes. A count of zero or over the limit is
+refused before a byte of it is read; a value that stops short is not
+stored short. **Driving the terminal path in a test needs the input to
+arrive after the prompt**: echo is turned off with a flush, as `sudo`
+does, so text sent ahead is discarded, and a first smoke run piped early
+read an empty value.
+
+**No connection is open while the owner reads or types.** The command
+opens one for each request: to see that the vault is there, then, after
+the value is typed, to add it; to fetch the entry for the approval
+screen, then, after the yes, to approve the entry that was shown. The
+service closes a connection idle for thirty seconds, and the first
+build held one connection across the prompt, so thirty-five seconds
+reading the screen lost the owner's yes while two seconds kept it: a
+guard that timed out the careful reader and taught typing yes fast.
+
+**One entry is fetched by name, and the vault's size has a measured
+bound.** `approve` and `remove` ask for their entry alone
+(`Request::Get`), since fetching the whole listing made both fail with a
+large vault, and they are the way out of one. An entry whose approval
+file cannot be read is refused there with the reason, before the owner
+is asked to approve; `remove` shows the reason and goes on, since
+removing it is the cure. The store holds at most `MAX_ENTRIES` (128): an
+ordinary process of the owner's may add, and without a bound it could
+grow the listing past any frame. A test fills a vault with the largest
+entries the rules allow and measures the listing (12 MB) against
+`MAX_ANSWER`, the most a client reads. What the service reads is
+bounded apart and smaller (`MAX_FRAME`), since that is what a caller's
+four bytes can make it set aside.
+
+**The two ends can be different builds**, since the service is installed
+apart from what calls it. A refusal travels as a closed kind and the
+words for it, and a kind this build has not heard of reads as `Unknown`
+instead of failing the answer.
+
+**The socket's path is fixed, never from the environment**
+(`/run/mecha-vault/vault.sock`): mecha clears a child's environment, so a
+relay that built the path from a variable would be pointed at nothing.
+The service takes its directory and key from the unit
+(`STATE_DIRECTORY`, `CREDENTIALS_DIRECTORY`) or from flags. A socket file
+left by a service that died is cleared at the next start; one that still
+answers is another vault, and the second refuses to start.
+
+**Everything stored has one spelling and refuses what it does not
+understand.** An origin is `https` to a host by name, never an address:
+the vault is to resolve a name itself and vet each answer
+(`mecha-netguard`), and an entry naming an address would skip that. A
+path is plain segments with `*` for any one, with no `%`, since an
+encoded slash is a second spelling of a path. Each type is stored as the
+string it was parsed from and loads through the same parser, and every
+struct denies unknown fields. A file this build cannot read (a later
+version, a kind it does not know, a copy under another name, a link) is
+listed as unreadable with the reason, never used, and does not stop the
+others loading. An approval that cannot be read approves nothing.
+
+**The directory is the vault's alone or the store does not open.**
+`Store::open` refuses a directory any other user can enter. A store that
+opened anyway would give up every promise about who reads an entry, in
+silence.
+
+**A token goes on a request to its entry's one host, and the caller
+never names a host** (`attach.rs`). The caller gives a method and a path;
+where the request goes, which requests it may be, and how the token is
+carried (`Carried`: `Authorization: Bearer`, or a header the entry names)
+are the entry's, fixed when it was made and inside what the owner
+approved. A header that decides where a request goes or how it is framed
+(`host`, `cookie`, `content-length`, anything `proxy-`) is not one an
+entry may name.
+
+**Every hop is resolved by the vault, vetted, and pinned.** The name is
+resolved once, refused when *any* answer is an internal address
+(`mecha-netguard`, the list `http_fetch` and the mail renderer use), and
+the connection is pinned to the answers that were vetted, with no proxy,
+since a proxy would resolve the name again. The client follows no
+redirect by itself.
+
+**A redirect or a returned link is a new hop, and the key never follows
+it off the entry's host.** Back to the entry's own host it is a new
+request, checked against the entry's list like the first, at most three
+in one call. To another host it is taken only when the entry lists that
+host, only as a `GET`, only once, and with nothing attached: `link_hop`
+takes no secret among its arguments, so there is none in scope to send. A
+second redirect from there is refused, and so is a `307` or `308` that
+asks for a write to be sent again. An invoice endpoint that answers with
+a redirect to a signed address at a file store is the common case, and a
+client left to its defaults would send the header there.
+
+**A value leaves the store in one place** (`Store::take`, private to the
+crate): only for the entry the owner approved, re-read and compared so a
+file swapped between the check and the read is a refusal, and counted
+before it is handed over. Its one caller is `Service::attach`, which
+checks the request against the entry's list first, so a refused request
+is not a use, and which holds the store only while the value is taken out
+and never across the request. **The socket has no request for attach
+yet**: the design's forwarding door (`docs/VAULT-DESIGN.md` §3) is this
+function behind a socket request with a streamed answer, added with its
+first client. Until then nothing outside the service can ask for a token
+to be put on a request. No refusal holds a value or a server's own
+prose, and a failed connection names the host and not the path. A
+refusal after a redirect does name where the server sent the request:
+the path on the entry's own host, or the other host, each as `Url`
+normalised it.
+
+**What a token is used for is a file root placed, and the approval
+names it** (`definition.rs`, V18). A vendor's definition is data in a
+closed format with no script: one host, one fixed list request, one file
+request with an id in it, fixed pointers to an invoice's id, month and
+amount, and the names its charges appear under on a statement. It is
+never code in this repository, which is also what keeps a vendor's name
+out of it. `Definitions::load` reads one directory
+(`/etc/mecha-vault-vendors`, compiled in) and uses nothing that is not
+root's alone: a directory or file somebody else owns or can write, a
+link, a file named for another vendor, an unknown field or a later
+version is reported (`mecha-vault vendors`) and not used. The directory
+is read again for each request that needs it, so there is no copy to go
+stale. **Three answers, never two** (`Definitions::of`): the vendor's
+definition, none, or *cannot be known*. A definition that cannot be read
+approves nothing and sends nothing, because an approval "as listed"
+given then would be one the owner gave with no definition in front of
+them, and would hold once the file was taken away. A vendor that has a
+definition takes its entry from it (`Definition::entry`; `add` with the
+name alone), and an entry stated by hand for that vendor is refused when
+added (`RefusalKind::Definition`), so one place says where a vendor's
+token goes. `approve` shows the entry and the definition and sends both
+digests; the service approves for `Definition::digest`, which is what
+`Store::usable` was built to compare, and `Service::attach` asks for the
+definition as it is now. So a file edited after the approval, or taken
+away, or placed for a vendor approved without one, each leaves the entry
+`ChangedSinceApproval` until the owner looks again. A definition is
+checked by building the real thing: `Definition::check` makes the two
+`Use`s and the whole entry and asks them to admit each request as it
+would be sent, so a bad one is refused when read and not on the first
+fetch. An invoice's id is a vendor's text that goes into a path, and
+`file_target` takes only a plain segment.
+
+**A month's invoices are fetched by the definition, read once**
+(`fetch.rs`, `Service::fetch`). The caller names a vendor and a month and
+nothing else. The one thing a vendor's answer chooses is an invoice's
+id, which goes into one path as one plain segment and is checked where it
+is read. **One definition decides both what is asked and what the
+approval must be for**: `fetch` reads the directory once and passes that
+definition's digest to every request (`Service::attach_for`), so a file
+replaced part way cannot steer a fetch, which runs to its end by what the
+owner approved, and the next fetch reads the new file and is
+`ChangedSinceApproval`. **What cannot be known is never "no invoice".**
+`Ok` with nothing in it means the whole list was read and has no invoice
+for that month; a list that is not JSON, has no list where the definition
+says, holds an invoice with no month or one written another way, or
+still has invoices on the last page allowed, is a refusal (`NotFetched`),
+as are a list or a file that answers anything but 200, more than
+`MAX_INVOICES` for one month, and a file that does not start `%PDF-`
+(the bytes say what it is; a header only claims). **Part of a month is
+never handed over as the month**: a list with pages is whole only when a
+page comes back empty, whatever was found before it, and an invoice
+shown on two pages is one invoice. A total is hundredths or `None`,
+never zero for "not read". No refusal holds a vendor's words.
+
+**A fetch is the one request that waits on a vendor, and it does not
+hold the store** (`Request::Fetch`, `Service::fetched`). Every other
+request goes through `Service::answer`, one at a time under the store's
+lock; a fetch is answered on its own connection, takes the lock only
+while a value is taken out, and is bounded as a whole (`fetch::BUDGET`),
+which the client outwaits. The caller says a vendor and a month and
+nothing else. The files follow the frame as raw bytes, each its stated
+length, as a value follows an add: a file is never inside the JSON, and
+the client bounds what it sets aside (`MAX_INVOICES`, `MAX_FILE`) before
+it reads a byte. Who may ask is the kernel's word on the caller, the
+owner or root, as for a listing: what comes back is the owner's own
+invoice, and what it costs is a use of a token the owner approved for
+exactly these requests. A refusal crosses as a closed word beside words
+for a person (`NoDefinition`, `NotSent`, `Vendor`, `TookTooLong`, or the entry's own),
+with nothing of the vendor's in either but an invoice's id, a plain
+segment checked where it was read: a request that was not sent is said
+in fixed words (`NotFetched::crossing`), because the host of a redirect
+and a transport error's wording are text the vendor chose. `mecha-vault fetch <vendor>
+<YYYY-MM> --out DIR` is the first caller: it writes each file under a
+name made of checked parts, as the owner's alone, and never over a file
+that is there. **Attach itself still has no socket request**: a caller
+cannot name a request, only a vendor and a month.
+
+**A month's invoices are kept until they are said to be saved, and which
+vendors a month means is not the caller's to say** (`month.rs`,
+`Request::Need` / `Month` / `Saved`). A call names a month, the one the
+charges are in, and has no place for a vendor: the vendors are the
+month's need list, which the owner's side sets from the owner's
+statement, and a month with no list is refused by name
+(`NoNeedList`), never read as a month that needs nothing. The invoice
+month for a charge is the definition's (`charged`: the same month or
+the one before), read with everything else the fetch asks. **One fetch
+for a vendor and a month, however many calls ask**: a call starts one
+for each needed vendor with nothing kept and none running, waits
+`month::WAIT`, which is under mecha's two minutes for a server's answer,
+and answers a row for each: `fetched`, `no_invoice`, `in_progress`, or
+`broken` with a closed word. A fetch a call stopped waiting for goes on
+and the next call joins it; one vendor is asked by one fetch at a time.
+**A vendor that failed is its own row and never the answer's refusal**,
+because mecha saves a tool result's files all or nothing and a refused
+answer would drop every other vendor's. **"Fetched" is fetched from the
+vendor, never delivered**: the files are written under the vault's own
+directory (`months/<YYYY-MM>/<vendor>/`, by their place in the list, so
+no name on disk is a vendor's text) with each file's digest, handed over
+on every call until the caller names them in `Saved`, and never after;
+the vault's copy goes when it is told. A kept file that no longer
+matches its digest, or a list that does not read, is a broken row and no
+fetch is started over it. The files in one answer are bounded together
+(`month::MAX_HANDED`, under what mecha saves from one result, which
+checks each file alone and keeps no sum); one that would pass the bound
+is counted in its row (`later`) and comes with a later call. "No
+invoice" and a failure are not kept, so the next call asks again.
+`mecha-vault need <YYYY-MM> <vendor>...` and `mecha-vault month
+<YYYY-MM> [--out DIR]` are the first callers, and the second says
+`Saved` for exactly the files it wrote.
+
+**mecha reaches the vault through a relay, and the relay offers a run
+one thing to say** (`relay.rs`, the `mecha-vault-relay` binary). mecha's
+client for a server starts a child and speaks to it on its standard
+streams, so the vault's crate ships a small one that forwards to the
+socket. It holds no credential and nothing between two messages: each
+opens its own connection, at one fixed path and never one read from the
+environment, which mecha clears for a server. **The one tool is
+`invoice_fetch { period }`**: its schema has that one field and refuses
+any other, and the relay itself refuses a call with any other argument
+before the vault is asked, so nothing a model writes names a vendor, an
+address or a file. It never claims to be read-only and never sets the
+open-world hint. A month's answer is a line for each vendor and each
+file as a part mecha's saving code takes (a `resource` with a `blob`
+and mecha's file-name key), under `<vendor>-<month>-<id>.pdf`, every
+part of it checked; a vendor that failed is a line, and only a refusal
+of the whole call (no need list, a vault that cannot be reached) is an
+error result, with the vault's closed word in it. **Three methods are
+mecha's own code's and are not tools** (`mecha/vault/need`, `saved`,
+`vendors`): a model reaches a server only through the tools it lists,
+and these are not listed. Each file part carries, beside its name, the
+object to hand back to `saved` once the file is written. `vendors`
+answers the vendors whose definition is the one their entry is approved
+for now, with the text a statement shows for each, and counts what
+could not be read. **An answer does not wait for the one before it**:
+mecha sends a turn's calls together and shares one relay between
+chats, a call for a month can wait on the vault for most of the time
+mecha allows a server, and a second call queued behind it could only
+run out of time, though it is the call the vault would have joined to
+the first's fetch. So each message is answered on its own and each
+answer carries the id it answers; what must happen in order is sent
+after the last answer came back.
+
+**mecha's side is the `invoices` feature** (`Feature::Invoices`), and
+all of it is an `[[mcp]]` entry in the global config running the relay
+root's installer placed (`install.sh --relay`); mecha builds and fetches
+nothing for it. The relay's file name is what makes the operator's entry
+first-party (`effect::VAULT_RELAY`, `feature::server_feature`), and
+mecha's own table gives `invoice_fetch` its class: its files written
+here (`Workspace`) and a blind sender (`effect::fetches_fixed`), since
+its one argument is a month. The entry `features enable invoices` writes
+forces `untrusted_input` and `destructive` (every call may use a token
+the owner approved, so the tool is never read-only and is asked about),
+and never `external_send`, which would make the class `Chosen` and the
+tool refused in every armed chat with nothing to say why.
+`the_vaults_tool_is_a_blind_sender_through_the_entry_the_feature_writes`
+reads the class off the tool as connected through that entry. **The
+harness tells the vault which files it wrote** (`effect::told_what_was_saved`,
+`McpTool::say_saved`): each written file's own `mecha-factory.ai/saved`
+object, back to the server it came from, only for a file that is on
+disk, and only for the tool mecha's table names, so no other server is
+ever sent a method by this path. A vault that could not be told keeps
+the files and hands them over again; the result stays a success, since
+the files are here, with a line in the harness's words saying so. A
+month's need list is set by hand (`mecha-vault need`) or by the owner
+marking a statement in the web app, below.
+
+**The owner marks a mail as a month's statement, in two steps, and
+neither is a tool** (V19; `serve/invoices.rs`, `statement::Marks`).
+`POST /api/invoices/statement/read` answers what one message says about
+a month: each approved vendor it shows a charge from, the counts, what
+the vault holds no approved definition for, and the month's need list as
+it would stand. It changes nothing. `POST …/mark` is the owner's yes to
+that. **What the owner looked at is the list**, and the list comes of
+the message, the vendors the vault says are approved, and the month's
+other marks; so the mark names all of it (the message and its body
+hash, the list as shown, and how much of the vault's files did not
+read), everything is read again, and a mark is refused when any of it
+differs. A mark or an unmark holds one lock in the server from the
+record's change to the vault's answer, so two at once cannot reach the
+vault in the other order and leave it a list short of the record's. Two
+servers on one home are not held apart. **The list handed to
+the vault is always every vendor a month's marks showed**, never one
+mail's: a statement comes a week to a mail, and the vault replaces a
+month's list whole. So mecha keeps the marks
+(`~/.mecha/statements/<YYYY-MM>.json`, the owner's alone: which message,
+its hash, when, and the vendors it showed, and no row or amount), writes
+its record before the vault is told, and a vault that could not be told
+is told by marking again. A message with no rows is refused at both
+steps, and never sends an empty list. `POST …/unmark` takes a mark back
+and hands the vault what the rest add up to; **with no mark left the
+vault is told nothing**, since an empty list says the month needs no
+invoice and the vault has no word for "no list", so its list stays and
+the answer says so (`"vault": "kept"`). `mecha doctor` names a month
+whose marks do not read (`check_statements`), since no mail can be
+marked for it until the file is fixed; it reads files only, and never
+asks the vault whether its list is the same. Both routes are the owner's door
+(`Owner::Of(Feature::Invoices)`); the relay is the one in the global
+config. **mecha's own code speaks to the relay here, and only two
+methods** (`McpClient::harness_request`, `effect::harness_methods`:
+`mecha/vault/vendors` and `mecha/vault/need`): the method must be on
+mecha's table for a server it recognised as its own, so no other
+server is ever sent one, and no tool reaches either.
+
+**The page is a panel under a message in the mail reader**
+(`MailStatement.svelte`, `statement.js`), drawn only while `invoices` is
+shown. Closed it is one button; open, the owner picks a month and reads,
+and only a read's answer brings the button that marks. A read is set
+beside the month's *other* marked mails (the server answers the record
+without this message's own mark), so a mail read again after it was
+marked is not said to add nothing to a list it alone made. The mark sends
+back what the read answered (the message id, the hash and the list as
+drawn), so it names the message the server read, never the one the page
+asked for: the page's id for a message is parsed out of prose, and the
+subject, sender and date drawn are the server's own. The panel is drawn
+only under a message with an id of its own, never under the reader's
+closing line for the thread. A mail already marked for the month says
+so, with what it showed and a way to take it back. The desk's keys
+stand down for a key pressed inside the panel (`isTyping`,
+`data-own-keys`), so Enter on its focused button does not also accept
+the thread.
+
+**The two halves that route joins hold no model** (V19). `mecha-mail
+tables <thread>` (`MailTools::message_tables`,
+`mecha_mail::table`) answers one message's tables as rows of cell text,
+with the id of the message and the SHA-256 of its body as the mailbox
+gave it. The parsing is the sanitizer's: the sender's markup is cut by
+`ammonia` to the tags that make a table and the few that break a line,
+with no attribute on anything, and what is scanned is that output and
+never the sender's bytes. A table inside a table is its own table, since
+mail lays its pages out with tables and the one with the figures is
+inside two others. Too much (a body over 8 MiB, a row over 64 cells,
+more than 10,000 rows or 256 tables) is refused and never cut short: a
+statement read in part is a month with charges missing and nothing to
+say so. A cell's own bound is far above any charge's (64 KiB), since
+mail puts its prose in cells too and a bound a legal footer can pass
+would refuse the whole statement for words that are no charge. **A
+message with no HTML body is refused by name**, never answered as "no
+tables": the mailbox gives none for a plain-text mail, and its hash
+would be the hash of nothing. And `statement::read` answers nothing at
+all, not an empty list, when no row has any text. `statement::read`
+then takes those rows, the approved vendors with the text a statement
+shows for each (the relay's
+`mecha/vault/vendors`), and a month, and answers the month's need list.
+A row names a vendor when a cell holds one of its descriptors, without
+regard to case or white space; a row is in the month when any date in
+it is. **A reading keeps counts and never a row**, and **a charge that
+could not be dated counts as needed**, with the count beside the vendor
+for the owner to see: leaving it out would be "no invoice needed" said
+of something not known. Dates are read month first (`12/03/2026`),
+unless the first figure cannot be a month, and three bare numbers with
+a two-digit year are a date only when written with slashes: with
+hyphens they are as likely a reference number, and reading one as a
+date in another month is the one way this reader could take a vendor
+off the list. A date with no year (`12/03`, `Dec 3`) is read by its
+month alone, and only when it is all its cell holds: a date column
+often leaves the year to the heading, and the same figures inside a
+description are not a date.
+
+**Installed by root, run as a user of its own** (`scripts/vault/install.sh`,
+V13). The binary is root's in `/usr/local/bin`, since one the owner's
+processes could replace is how they would read every secret; the script
+refuses a directory anyone else can write. The entries are in
+`/var/lib/mecha-vault`, the vault user's alone. The key is made once
+from the system's random bytes, piped into `systemd-creds encrypt` and
+never written in the clear; the unit opens it with
+`LoadCredentialEncrypted=`. A second run keeps the key, because a new
+one would leave every stored value sealed under a key that is gone.
+
+**The socket is systemd's, handed to the service** (`inherited`). The
+socket unit makes it as the vault's user and the owner's group, mode
+`0660`, so the service is in no group of the owner's and the owner
+joins none (a new group would not reach sessions already running, and
+the feature would differ between them with nothing to say why). The
+service takes descriptor 3 only when `LISTEN_PID` names it, refuses a
+socket that is not at the vault's one path, and does not remove a
+socket it did not make. The service unit has no `RuntimeDirectory=`:
+that directory would go, socket and all, each time the service stopped.
+
+**`sudo` must ask every time, and the installer measures it.** Approval
+is `sudo mecha-vault approve`, and `sudo` remembers a password for some
+minutes on a terminal; inside that window a tool call from the same
+session would pass with none. The installer writes
+`Defaults!/usr/local/bin/mecha-vault timestamp_timeout=0`, checks the
+rule with `visudo` before changing anything, and then asks the machine:
+reached through `sudo`, the owner's password is fresh, so a plain
+command should pass without one and the vault's should not. If the
+vault's passes too, it says approval proves nothing here and exits
+non-zero. **The answer is read off what `sudo` said, not off its exit
+alone**: a `sudo` that will not run the command at all exits the same
+way as one that wants a password, and the first build called both "it
+asked". Anything but "a password is required" is not a measurement, and
+then, or where the control fails, it prints the two commands to run by
+hand. A socket unit that changed is bound again, service and all, since
+who may reach a socket is set when it is bound; and the directory the
+binary goes in is checked up to the root, for its mode and for any
+access list. The files it writes can be seen by any user with `--render`, and
+`tests/install.rs` starts the real binary from the unit's own words.
+
+**Not on crates.io yet** (`publish = false`): a published version is
+forever, and this is a store with nothing in front of it.
 
 ## Code mode's interpreter
 
@@ -4858,6 +5523,49 @@ for a confined server too, and the write goes through the jail's held
 descriptors (`WorkspaceFiles::save_new`: `O_NOFOLLOW`, `O_EXCL`, a numbered
 sibling on a collision, never an overwrite). The rules that hold it up:
 
+**A message is printed to a PDF the same way** (`mail_message_pdf`,
+`pdf.rs`; the owner, 2026-12-12, after a flight receipt that was an email's
+body could not be attached to a reply, and five such receipts were left out
+of a reconciliation). The server renders the message with a headless Chrome
+or Chromium it finds on the machine and hands the PDF back as the same
+embedded `resource`, and it is `Workspace` in the effect table beside
+`mail_attachment_get`. The message is outside content going through a
+browser, so three things hold it: the markup is cut to a list (`pdf::page`,
+through `ammonia`: no script, frame, form, `link`, `style` element or
+`meta`, since a `meta` refresh to `file:` would print a local file into
+something about to be mailed, and no inline style naming a URL); the page's
+own `Content-Security-Policy`, written ahead of the sender's markup, allows
+inline style and `data:` pictures and nothing else; and the browser has no
+route out (every name resolves to nothing, every request goes to a proxy on
+a closed port). **Pictures are in the PDF because the server fetches them
+first, which the owner chose on 2026-12-12**: a receipt with no logo, or
+one that is a picture, is not a document for a finance office. The first
+build let the browser fetch them behind a check of the written address, and
+review named what that leaves: the browser resolves the name again and
+follows redirects nobody vetted, so a public name could lead to the LAN.
+`pdf::fetch_picture` asks a hop at a time instead, each hop `https` to a
+public-looking name, resolved once, every address checked
+(`pdf::is_internal`, which is `mecha-netguard`'s list, the one `http_fetch`
+takes too) and the connection pinned to them, a redirect being a
+new hop; what returns must call itself a PNG, JPEG, GIF or WebP inside the
+caps, and is written into the page as `data:`. The cost is that the sender
+learns the message was opened, so mecha's table declares the tool
+`Egress::Blind` (`effect::fetches_fixed`): no address is the model's to
+name, which keeps it outside the interlock, and it stays inside
+`block_sends_after_private`. A picture attached inside the message (`cid:`)
+is read from the mailbox by the handler, only the ones the body names
+(`pdf::inside_wanted`), and written in under the same kinds and sizes; that
+read tells the sender nothing. Graph's `hasAttachments` is false for a
+message of inline pictures alone, so the listing is asked regardless. **`Blind` here rests on a
+property of the whole mail surface, and a new mail tool can break it**: no
+address is the model's to name only while nothing puts model-written HTML
+into the mailbox without passing a `Chosen` gate first. A tool that saved a
+draft the model wrote, unreviewed, would make this one a `Chosen` sender
+laundered through the mailbox; whoever adds such a write re-rules this.
+The file, not the exit status, is the answer: a browser that
+exits zero with no PDF made nothing. No browser is a refusal that names what
+to install, never a fallback to text.
+
 - **The switch is mecha's effect table.** Only a tool `effect::first_party`
   declares `Workspace` has its files saved; for every other server a `blob`
   is still `[resource content omitted]`. An operator's `[[mcp]] effects` cannot
@@ -4901,6 +5609,42 @@ sibling on a collision, never an overwrite). The rules that hold it up:
   listing with no `@odata.type` at all (which `$select` is not documented to
   keep), is listed as a kind mecha cannot fetch rather than dropped. A message
   with `hasAttachments` must not read as having none.
+- **The owner's reader shows a message's files without a model**
+  (the owner, 2026-12-12). The web Mail tab lists a thread's files through
+  `GET /api/mail/files` and reads one through `GET /api/mail/file`, which
+  run `mecha-mail files` and `mecha-mail file` (`MailTools::thread_files`,
+  `thread_file`): the mail program, never a tool, so nothing here is on the
+  model's surface or in the cached tool list, and nothing is saved to a
+  chat's folder. The pictures a body shows from inside the message
+  (`Email::pictures`: Gmail's image parts with a `Content-ID` that the file
+  list leaves out, Graph's inline image files) are drawn under the message
+  without asking, since reading one's own mailbox tells the sender nothing;
+  a picture on the web is still never fetched by the reader. A file is named
+  by place (an attachment's thread number, or message and picture index),
+  never by a provider handle, because a handle is good for one read. The
+  route serves a picture as one by what the mailbox calls it (PNG, JPEG,
+  GIF, WebP; not SVG) and everything else as inert bytes, `nosniff` on both,
+  and the page decides a row's viewer by the same type rule
+  (`shownPicture`), so no viewer opens onto bytes served inert.
+  **A message is joined to its files by its id, never by its place.** The
+  listing carries each message's id, the one `render_thread` prints on the
+  `Message id (for mail_reply)` line, and `messageFiles` matches on it; no
+  id on either side, or an id two entries claim, shows no files. The page's
+  messages come from `parseThread`'s read of prose, where a body line
+  beginning `--- ` (a patch) opened a message of its own and a join by
+  place drew the next message's pictures under it (review of #1018);
+  `parseThread` now takes a `--- ` line as a message's start only when the
+  id line follows it. The server asks for the mail program beside itself
+  (`mail_program_path`, the `mail_rules::child_path` rule), never
+  by bare name on the service manager's `PATH`, and a missing or older
+  `mecha-mail` answers 503 with the command that installs it. Outlook pays
+  one listing per message for the thread's listing, since `hasAttachments`
+  is false for a message of inline pictures alone; one file's fetch lists
+  only the messages that settle it (`FilesOf`: a picture's own message, or
+  for an attachment's number the messages up to the one holding it). The
+  page loads thumbnails two at a time (`pictureTurn`), the mail queue's
+  rule for thread reads, since each is a `mecha-mail` child and a mailbox
+  read.
 - **Read-only, in the approval gate's sense.** It is `readOnlyHint` on the
   footing of a generated picture (the owner's ruling of 2026-09-25): it changes
   nothing in the mailbox and makes only a new file in the chat's own folder.
@@ -4935,6 +5679,20 @@ injection wants, so the review is made structural rather than expected:
 - **The owner's own files take the same road** (`carried::pin_owned`, from
   `mecha mail compose --attach` and the web compose form), without a jail:
   the owner named them. No tool call reaches that function.
+- **The owner can add to a draft already staged, or take a file off**
+  (`mecha outbox attach`, and the web Outbox's button through it): the pins
+  are added to the ones the draft has, with the caps and the one-name rule
+  asked of the whole list, and a file taken off loses its kept copy unless
+  another pending draft pins it or the draft was staged with it (then it
+  goes when the draft resolves, `pins_of_item`). Files added or removed are
+  an edit and never a rewording: the send still counts as edited everywhere
+  an outcome is read, and the writing miner alone reads the draft through
+  `carried::without_files`. Which drafts take files is asked of the
+  config without a registry (`carried::staged_arg`): a tool in mecha's
+  table on a server the operator configured, so a third-party server with
+  a tool of the same name is never handed pins. The first draft that
+  needed it said "receipt attached" and had been staged hours before files
+  could ride at all (2026-12-11).
 - **A model cannot write a pin.** `pin` takes path strings and refuses
   anything else, so an entry shaped like a pin stages nothing.
 - **The server never opens a path** (`forward::out_files`). It takes
@@ -5821,6 +6579,48 @@ child a question that *ends the run* and waits in the store. That is a fact
 about the owner, not about the run, which is why the button is worded as
 leaving rather than as launching.
 
+**A background run in the task's own work directory writes there without
+asking** (the owner's ruling, 2026-12-12; before it, `ModeApprover { Ask }`
+refused every write and the run could read and draft and nothing else).
+`setup::works_unasked` is the whole condition — `tasks work --unattended`
+said the workspace is the one it made (`GlobalOpts::own_work_folder`, false
+under `-w`), nobody is at the approver, and the mode is `ask` — and it picks
+three things that must agree:
+
+- **The approver is `tool::WorkFolderApprover`.** It passes a call whose
+  resolved class is `EffectClass::Workspace` and refuses every other call
+  that would have asked, as `Blocked`. The class is the one place approval
+  reads the effect axis, and it is read because it cannot be claimed: a
+  built-in declares it, `[[mcp]] effects` may not, a routed name resolves
+  `Staged`, and a tool whose recipient the model names resolves
+  `Irreversible` first, which is where an unconfined or networked `shell`
+  lands. The class is not the whole test (`WorkFolderApprover::passes`,
+  review of #1021): `shell`'s class keys on the network alone, so it passes
+  only where the run's sandbox also keeps writes in the workspace
+  (`commands_confined`, `Tool::confines_commands`'s test, with no
+  `[sandbox] writable` mount), and no server's tool passes, since the
+  first-party table gives the class to two mail tools an operator can make
+  ask. An approval rule's `allow` still reaches `permit`, a `prompt` rule
+  and every escalation are still `Blocked`, and the interlock and the hooks
+  sit ahead of it as before.
+- **The run's grants read only** (`Grants::reading_only`, applied by
+  `setup::standing_grants`). A granted folder is the owner's, and the
+  approval in front of each write to it is what this run does without, so a
+  write grant covers no write here and `shell` mounts it read-only. Applied
+  where grants are read (`Grants::all`) and never to `Grants::live`, which is
+  carried back onto the conversation as the owner made it.
+- **The run is told which tools go ahead**, by registered name
+  (`tasks::Reach::unasked_in`, the approver's own test over the registry), in
+  the opening of a fresh run. The two continuing seeds still say only
+  `agent::UNATTENDED_TERMS`, which a compaction matches word for word.
+
+A subagent of such a run keeps `ModeApprover`, so its writes are refused. A
+parked question's resume (`questions answer --unattended`) is on the same
+terms when the jail it recorded is that task's own work directory
+(`tasks::is_own_work_folder`), so a run does not come back from a question
+able to do less; one parked by a web chat's task conversation has another
+jail and keeps `ModeApprover`.
+
 **The card's *run in background* is that crossing started from the board, and
 a detached start answers with what happened.** `board::task_work` continues
 the task's conversation and tells the run which kind of continuing it is
@@ -6216,6 +7016,136 @@ Decisions, each a bug if undone:
   shortened tool list alone is advisory, and measurably so — a real run
   reasoned *"let me just try calling it"* about a tool that had been narrowed
   away.
+- **A loaded skill belongs to one conversation.** `SkillTool` keeps what is
+  loaded per `ConversationKey` — the conversation a front end stamped
+  (`ToolCtx::conversation`), else the workspace, the `todo` plan's keying
+  under one type — and the restriction is asked *for a run*:
+  `Tool::narrows_surface_to`, `Registry::surface_restriction`, `specs_for`,
+  `available`, `available_names` and `blind_senders` all take the asking
+  run's `ToolCtx`. The registry belongs to the agent and one agent can serve
+  many conversations, so one list per agent would let a skill loaded in one
+  chat narrow every other chat's tools and ride into their compactions.
+  `Tool::forget_conversation_state` still clears everything, for a front end
+  with one conversation (`/clear`, the next batch item);
+  `Tool::forget_conversation` drops one key, for a process that closes or
+  deletes one chat among many.
+- **A rebuilt agent's `skill` tool shares what the last one's had loaded.**
+  `setup::Carried` hands the old tool to `prepare_carrying` beside the `todo`
+  handle, and `SkillTool::carrying` builds the new one over the same map
+  with the new build's own enabled set. A fresh tool would unload every open
+  chat's skills when a surface follows the router to another model, and lift
+  each `tools:` narrowing mid-conversation. A name the new set does not hold
+  is not loaded there: it neither narrows nor is carried.
+- **A reopened conversation's loaded skills are read back from its
+  transcript** (`SkillTool::rehydrate`, called wherever the plan is
+  rehydrated), never from a copy kept beside it, in the order they were
+  loaded and only for names in the current enabled set. Two records count:
+  a `skill` call in the conversation as it now stands, with no `file`
+  argument and a recorded result that is not an error; and, for a load a
+  compaction cut, the `[loaded: …]` line `carried_state` writes directly
+  under its section's intro, which names every loaded skill, the ones too
+  long to carry included.
+- **That line is the only thing read of a carried block, at one position,
+  because a restore is not narrow-only.** The restriction is the union of
+  what the loaded skills declare, so restoring a skill the conversation
+  never loaded *widens* a narrowed surface and carries its body as live
+  state. A procedure body, a summary and another tool's section can all hold
+  text shaped like a skill's heading, so none of them is read: the line
+  counts only in the head message, in the block that opens with
+  `CARRIED_HEADER` after a `SUMMARY_HEADER` block, with `skill` as that
+  block's first section. A skill name is lowercase letters, digits and
+  hyphens (`skill::validate_name`), so the list needs no escaping.
+- **A load made before a compaction is lost** when that compaction's block
+  does not open with that section and line: `[agent] carried_state` was off,
+  the agent that compacted had no `skill` tool, a tool whose name sorts
+  before `skill` carried state ahead of it (none does today), or the block
+  was written before the line existed. A load in a turn a rewrite removed is
+  not restored either. Losing one leaves the surface as wide as if the skill
+  had never been loaded.
+- **The web chat carries skills; Slack still carries none.** The web door's
+  one agent is built with skills on (`serve::chat::web_agent_opts`), which
+  per-conversation loads made safe. An incognito chat runs on that agent and
+  may load them (the owner's ruling, 2026-12-12): `skill` is on
+  `incognito::ALLOWED_BUILTINS`, so the level-1 list in its system prompt
+  names nothing it cannot reach, and a closed room's loads go with it
+  (`chat::forget_chat_state`). The enabled set is read when the agent is
+  built, so an edit to the store reaches web chats at the next `serve` start
+  or rebuild. A persona chat's prompt replaces the assistant's and carries
+  none. Slack (`no_skills` in its connector) stamps no conversation and
+  forgets no thread, which is what still holds it; `serve/memory_chat.rs`
+  is off as well.
+- **The store has one writer besides a text editor: the owner's Settings
+  page** (`skill::owner`, behind `serve/skills.rs`). It writes the store in
+  three ways: it saves an edit of an installed `SKILL.md`, it creates a
+  skill from text the owner typed, and it installs a draft. It also edits a
+  draft's `SKILL.md`, which writes the drafts folder and not the store. The
+  rules below are that door's.
+  - **Every writer is the owner's typing or the owner's tap.** A created
+    skill and a saved edit are text typed into the owner's authenticated
+    page; an installed draft is text the page showed and the owner said yes
+    to. No writer takes text from a run, a tool or a session, which is what
+    keeps "a skill is the owner's words, so it arms no taint" true.
+  - **Owner-only routes, and no tool.** `/api/settings/skills…` sit behind
+    the owner guard with the other settings routes
+    (`the_settings_routes_sit_behind_the_owner_guard`). Nothing in
+    `skill::owner` is registered on a registry or called by a tool. A skill
+    arms no taint because it is the owner's words, and that holds only while
+    no model can put one in the store.
+  - **Validate before write.** A saved edit, a created skill, an edited
+    draft and an installed draft go through `Skill::parse`, and the frontmatter `name` must equal the
+    directory name. A refusal writes nothing and returns the parser's
+    sentence. An edit is a temp sibling and a rename, so a dropped
+    connection leaves the old file whole.
+  - **A save carries the digest its page read, always.** A save with no
+    `base` answers 400 and one whose file changed since answers 409; there
+    is no save that skips the comparison, so an edit made at a terminal is
+    never overwritten from a stale page.
+  - **A create never writes over a skill, and never keeps the
+    placeholder.** `create_skill` claims the name with the same single
+    `create_dir` an install uses and removes the directory if the write
+    fails. A description left as `PLACEHOLDER_DESCRIPTION` is refused,
+    because the level-1 line is all a run sees before it loads a skill.
+  - **A draft edit carries the whole-draft digest and installs nothing.**
+    `save_draft_md` reads the draft strictly first, so a link anywhere in
+    it refuses the write, and it is refused with 409 when the draft changed
+    since the page read it. The write is a temp sibling and a rename of
+    `SKILL.md` alone. The page reads the draft again afterwards, so the
+    install that follows carries the digest of the edited text.
+  - **A store this door makes is private.** The store directory is created
+    0700 when it does not exist, like each skill directory (0700) and file
+    (0600) put in it. One that is there already keeps its permissions.
+  - **A store that cannot be listed is said.** `SkillStore::load` reads an
+    unreadable store as an empty one, so the list carries `dir_error`
+    (`owner::store_problem`) when the store path is there and is not a
+    readable directory. A store that is not there yet is no skills.
+  - **Names are one path component.** Every skill and draft name passes
+    `skill::validate_name` before a directory is joined, and no route takes
+    a file path from the client: a draft's files come from the server's own
+    listing.
+  - **Regular files only, never through a link.** Each entry is asked with
+    `symlink_metadata` and opened `O_NOFOLLOW`. A symlink anywhere in a
+    draft refuses the whole install and is named, because a link copied
+    into the store is a file outside it that runs would read as the owner's
+    words. An installed skill whose directory or `SKILL.md` is a link is
+    listed, and neither read nor written through.
+  - **Drafts never load.** `<mecha home>/skill-drafts/` is read by this
+    door and by nothing else; `SkillStore::load` reads the store alone.
+  - **What was read is what is installed.** A draft is read into memory
+    once, and the digest the page showed, the validation and the copy use
+    those bytes. An install carries that digest and is refused when the
+    draft changed since, so the owner's yes is to the text they saw.
+  - **A half-installed skill never loads.** The destination is claimed with
+    one `create_dir`, which is also what refuses a name already installed;
+    `SKILL.md` is written last, so the loader skips a destination that
+    stopped midway; and a failed copy removes the destination.
+  - **Bounded.** A draft holds at most `MAX_DRAFT_FILES` files and
+    `MAX_DRAFT_BYTES` bytes with one level of folder, and the refusal
+    states the limit.
+  - **Takes effect at the next start.** Nothing reloads a running agent. A
+    terminal run reads the store when it starts and the web agent when
+    `mecha serve` builds it, and the page says so after each install or
+    save. A reload would change the level-1 block mid-conversation and
+    re-pay the cached prefix.
 - **A loaded skill crosses a compaction verbatim**, via `carried_state`. A
   summariser preserves what is true and drops how far you got, and for a
   procedure it does something worse: a paraphrased procedure is a *different*
@@ -7012,7 +7942,37 @@ now makes the move one recorded event:
   posture) are `unattended`; `web_posture` applies the same rule to the
   web session's mode, so a chat set to `allow` or `read-only` from the page
   is unattended from its next turn, as voice's approve-all always was (both
-  found on review of #293). **Why the registry and
+  found on review of #293). **A recorded web chat's mode is kept beside its
+  transcript** (`<id>.mode`, `archive::mode_file`): absent is read-only,
+  unknown is read-only, `archive::archive` and `forget` clear it, and an
+  incognito chat keeps none. It is permission-granting state, and what
+  keeps a model from writing it is the jail never being rooted over the
+  mecha home (`work::ensure_outside_mecha_home`) and grants never covering
+  it. Held only in the process, every serve restart
+  reset every chat to read-only with nothing said (2026-12-11, seven
+  restarts in a day). **A chat the owner starts is given a setting when it
+  is made** (`chat::started_mode`): the owner's choice on Settings → Chats,
+  one word in `new-chat.mode` beside the chats' own, and `ask` when they
+  never chose (the owner, 2026-12-12; a chat that began read-only could do
+  nothing until its chip was found). It is written into the chat's own
+  `<id>.mode` at that moment, so absence still means a chat nobody set. It
+  is a file in the mecha home and not a config key, for the reason triggers
+  are: a cloned repo must not bring a wider start into a trusted session.
+  Its one writer is `POST /api/settings/chats`; a choice that cannot be
+  read, or cannot be kept for the new chat, starts that chat read-only. A
+  task's conversation does not take it, and neither does a chat a voice
+  call makes (`SessionInit::by_owner`, set in `ensure_session` alone): nobody on a call sees a card, so
+  its first write is refused at once as it always was. **An unattended turn
+  is narrowed only from a mode the owner set** (`chat::unattended_mode`):
+  the start is written as `ask started`, the chip's tap as `ask`, and a
+  woken turn in a chat still on its start runs read-only, as a chat nobody
+  widened always did. Without the mark, starting in `ask` would have
+  handed every woken turn whatever the owner's `allow` rules cover
+  (`ModeApprover::permit`), with nobody having chosen that (review of
+  #1014). **A typed turn's approval card has no expiry**
+  (`chat::card_limit`): it stands until it is answered or the run is
+  stopped, which drains it as `Blocked`. A spoken turn's cards keep the
+  two-minute limit, with or without `--voice-yes`. **Why the registry and
   not the variable:** the command string can set the variable
   (`MECHA_RUN_POSTURE=interactive mecha tasks set …`), which on #293 was
   allowed and recorded `owner-approved` wherever a run held no marker.
@@ -7248,9 +8208,10 @@ gate", and `message_send`, `image_generate`, `persona_propose`,
   `command`'s file name (`feature::server_feature`'s match), and only for an
   entry from the operator's global file (`McpServerConfig::from_operator`,
   never written by any file), so a project's `./tools/mecha-mail` buys
-  nothing. A tool the table does not list is undeclared. One first-party
-  tool is `Workspace`, `mail_attachment_get`, because mecha rather than the
-  server writes its file (§mecha-mail, *an attachment is saved by mecha*):
+  nothing. A tool the table does not list is undeclared. Two first-party
+  tools are `Workspace`, `mail_attachment_get` and `mail_message_pdf`,
+  because mecha rather than the server writes the file (§mecha-mail, *an
+  attachment is saved by mecha*):
   the table's word is the switch for that write.
 - **A third-party tool is undeclared until the operator says.** `[[mcp]]
   effects` names a class per tool; it is stripped from project and
@@ -7515,6 +8476,19 @@ refusal. The specification and the survey behind it are
   `prompt` floor: the wrapper's argv is judged against the rules whatever the
   setting, because that lookup only ever raises the decision, and gating it
   once made turning the knob off silently disable the `timeout 5 rm -rf` rule.
+  **The floor is for a command nothing else bounds**: a tool that says its
+  commands are confined (`Tool::confines_commands` — `shell` behind bwrap or
+  docker with no network, no `writable` mount and no write grant on the call;
+  a `readable` mount or a read grant keeps it) is
+  judged by `ExecPolicy::decide_for` without it, word lookups untouched. The
+  lookups read commands, not source: a `forbid` still fires on what a wrapper
+  or a shell runs, and inline `python3 -c` code that does the same thing
+  through a library call names no forbidden word, so there the sandbox is the
+  only bound. A driven run keeps the floor behind its sandbox
+  (`ExecPolicy::keeping_the_floor`; `DRIVER-DESIGN.md` R11). On
+  2026-12-11 a chat set to `allow` asked about every `python3 -c` a bwrap-
+  confined run wrote, where the code could reach the chat's folder and nothing
+  else.
   A quoted argument the splitter finds opaque (`bash -ec 'cd /tmp; rm -rf
   x'`) gets the same forbidden-word search an opaque outer command gets. The
   floor is about inline source and wrappers, **not about an interpreter
@@ -12224,7 +13198,10 @@ after its run in any case. What holds:
   holds fewer owner turns than it counted, or the record stood after no
   result in a session whose list was ever rewritten: each is stored as
   undetermined with `unplaced`, and never judged against events that may
-  have come before the point. A record from before the field is placed
+  have come before the point. "Ever rewritten" includes "cannot tell"
+  (`rewritten`): a transcript holding a line that is no JSON, which a
+  crash mid-append leaves and which may have been the rewrite. A record
+  of another name, known to this build or not, is no rewrite. A record from before the field is placed
   from its `DecisionPoint::messages` where that count is exact, which is
   a session whose list was never rewritten (it only grew, so the record
   saw the loaded list's first that-many messages), and nowhere else.
@@ -12250,7 +13227,9 @@ after its run in any case. What holds:
 - **A verdict is closed words and pointers, and no prose.** Held or failed
   must cite one event with a quote that is in what the judge was shown of
   it; one that does not is stored as undetermined with `ungrounded` and
-  counted. The same for each assumption said to be confirmed or refuted.
+  counted. The same for each assumption said to be confirmed or refuted,
+  and an answer about an assumption the record does not hold (an index
+  out of range, or one that is no index) is counted with them.
   The quote is checked and not kept, so `verdicts.jsonl` holds nothing a
   model wrote and nothing a session held.
 - **Provenance is read, never supplied.** The verdict carries the
@@ -12275,6 +13254,73 @@ after its run in any case. What holds:
   (`expectation::Summary`): how often an expectation that could be checked
   held, beside how many could be checked at all, with a test or
   experiment session's verdicts left out.
+
+**A kept appraisal is read again under a charter line that changed**
+(`reappraisal.rs`, step 5 of `SITUATED-APPRAISAL-DESIGN.md` §9). An
+appraisal keeps what happened apart from what it meant for a goal, so the
+second half can be made again from the first with no transcript. Last leg
+of `mecha distill`, in builds with `memory-prototype` only, since the
+records it reads and writes are the memory store's copies.
+
+- **A changed goal is a charter line that is new or reworded.** Removing
+  or reordering lines makes nothing due. A record's bearing on its task,
+  project or trigger is part of what happened and is never re-made.
+- **Only the changed lines are asked**, so a bearing on a line that did
+  not change cannot be flipped by a model's noise.
+- **Closed words and indices, no prose.** The pass is quarantined and
+  local only. It is shown the record's claims' statements and its
+  assumptions, never its interpretation, prediction or a quote, and
+  returns a bearing for each asked line, the indices of the record's own
+  claims, and an implication. An index that names no claim is dropped and
+  counted (`Reappraised::support_unread`), as is an answer about a line
+  not asked, one with no bearing this build reads, or a second one for a
+  line already answered (`strays`). The record's origin and taint are
+  untouched.
+- **The expectation is not re-made.** A prediction written after the fact
+  is a postdiction, which the backfill refuses for the same reason, and
+  the verdict and score on record are of the one made at the time (a
+  second verdict for a record is refused, so a new prediction could never
+  be judged). This narrows §4 of the design, which names the expectation
+  among what is made again; the owner's ruling of 2026-12-12 (§8,
+  ruling 5). The implication is made again, except on a record written
+  after the fact (`TextAppraisal::backfilled`), which carries none.
+- **Which charter a record was read under is recorded.** A reappraised
+  record carries it (`Reappraised::under`: line ids and digests of their
+  words, never the words). One that was not is read against
+  `~/.mecha/appraisals/charter-seen.jsonl`, which `mecha distill` appends
+  to before it appraises anything, whenever the charter's lines differ
+  from the ledger's last. The ledger's first line is the baseline: nothing
+  is due on the night it is written. A ledger with a line that cannot be
+  read stops the pass, and a charter that cannot be read is no charter to
+  read against; neither is taken as "nothing changed".
+- **The store's copy moves on and the file does not.** The re-made record
+  is kept back under the key it was read from, as a new revision
+  (`reappraisal::Shelf for SessionMemory`). `appraisals.jsonl` and
+  `in-run.jsonl` keep each record as first written, and
+  `memory-session appraisals-backfill` leaves a reappraised copy as kept
+  (`KeptAppraisals::reappraised`; a session's nightly record by its
+  session alone, as the store keys it). The cost is that such a copy no
+  longer gets the new revision a backfill writes when a later build reads
+  a word this one could not; the file still holds the record to read it
+  from.
+  A forgotten session's record is not served to the pass and a write back
+  to one is refused.
+- **A bearing on a reworded line does not outlive the wording.** Once a
+  record is read again, its old bearing on each asked line is gone,
+  whether or not the reply gave a new one: it was made under words the
+  line no longer has. A line left without one is counted
+  (`Reappraised::unjudged`). That includes a record stamped with no call.
+  The appraisal file still holds the bearing as first written.
+- **A claim's words are shown as they are.** `render` puts each claim's
+  statement between its tags without escaping, as `expectation::render`
+  does, so a claim can close its own envelope. What that can buy is a
+  different closed word for a bearing or an implication, and a second
+  answer for one line is counted (`Reappraised::strays`); no sentence
+  comes back.
+- **Bounded, and a reply that says nothing writes nothing.** At most
+  `reappraisal::MAX_PER_PASS` calls a pass, newest record first, a seat
+  for each. A record with no claim and no assumption is stamped with no
+  call. The ledger holds no session's data, so `forget` does not touch it.
 
 The graph episode stays as it is (R25), pinned twice in `distill.rs`. The
 body pushed is the reply's `episode` verbatim, with no appraisal field in

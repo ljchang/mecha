@@ -69,6 +69,30 @@ pub async fn execute(args: Args) -> Result<()> {
                 ));
             }
             findings.extend(doctor::check_github_never_ran(&home, github));
+            // The embedder's record, and its picture half against the image
+            // learning switch: the switch is the config's, so it is read here.
+            findings.extend(doctor::check_embedder(
+                &home,
+                Some(mecha_core::embedder::pictures_wanted(&cfg)),
+            ));
+            // What the image server last said about segmenting, for the
+            // server `[image]` names now and only while pictures are
+            // switched on: the record is the tool's, and a switched-off
+            // tool asks nothing that would clear it.
+            if let Some(server) = cfg
+                .image
+                .as_ref()
+                .filter(|_| {
+                    mecha_core::feature::switched_on(&cfg, mecha_core::feature::Feature::Image)
+                })
+                .and_then(|image| mecha_core::imagegen::server_key(image).ok())
+            {
+                findings.extend(doctor::check_image_segmentation(
+                    &home,
+                    &server,
+                    chrono::Utc::now(),
+                ));
+            }
             // The LoRA registry's files are checked against the folders
             // `[image]` and `[video]` name, so it reads the same config.
             findings.extend(doctor::check_loras(
@@ -77,14 +101,23 @@ pub async fn execute(args: Args) -> Result<()> {
                 cfg.video.as_ref(),
             ));
         }
-        Err(e) => findings.push(Finding {
-            component: "sandbox".to_string(),
-            severity: Severity::Attention,
-            summary: "could not read the config to check shell confinement or the LoRA registry"
-                .to_string(),
-            detail: format!("{e:#}"),
-            remedy: None,
-        }),
+        Err(e) => {
+            findings.push(Finding {
+                component: "sandbox".to_string(),
+                severity: Severity::Attention,
+                summary: "could not read the config to check shell confinement, the LoRA \
+                          registry, the image server's segmentation, or the switches the \
+                          GitHub and embeddings checks read"
+                    .to_string(),
+                detail: format!("{e:#}"),
+                remedy: None,
+            });
+            // The embedder's record needs no config to be read: one this
+            // build cannot use is said here too, and only the half that
+            // compares it with the image learning switch is skipped (review
+            // of #1007).
+            findings.extend(doctor::check_embedder(&home, None));
+        }
     }
     doctor::sort(&mut findings);
 

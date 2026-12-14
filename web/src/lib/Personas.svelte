@@ -9,6 +9,7 @@
   import ModelChip from './ModelChip.svelte';
   import EditModal from './EditModal.svelte';
   import PictureVerdict from './PictureVerdict.svelte';
+  import PictureRedraw from './PictureRedraw.svelte';
   import { PictureVerdicts } from './verdicts.svelte.js';
   import ChatProse from './ChatProse.svelte';
   import PictureQueue from './PictureQueue.svelte';
@@ -394,6 +395,9 @@
         notice('The call is not connected, so the picture was not drawn again.');
         return;
       }
+      // A call's redraw is the same verdict with no chips to ask (IL10):
+      // reported once its line is said, which is as far as the page sees.
+      if (learning) verdicts.redrew(path, null);
     } catch (err) {
       if (k === key) notice(`The picture could not be drawn again: ${err?.message ?? err}.`);
     }
@@ -1523,11 +1527,16 @@
   // stream (`applyEvent`). The card goes back to the newest once the turn is
   // taken, so the new version is what lands; a send that failed leaves it
   // where it was.
-  async function regenerate(root, picture) {
+  // `redraw` is set when the press was a Redraw (image learning on): its
+  // reason, or null for none. Reported once the server took the turn, and
+  // to the chat it was pressed in.
+  async function regenerate(root, picture, redraw = undefined) {
     if (!key || run.running) return;
+    const k = key;
     if (await send({ text: composeRegenerateMessage(picture), edit: { picture, redraw: true } })) {
       chosenVersion.delete(root);
       chosenVersion = new Map(chosenVersion);
+      if (redraw !== undefined && k === key) verdicts.redrew(picture, redraw);
     }
   }
 
@@ -2177,7 +2186,10 @@
                    picture waits for it (PICTURE_CHANGE_WAITS). -->
               <button class="genedit" class:on={continuingHere === shown} disabled={run.running} title={run.running ? `${chosen.display} is answering` : 'Build the next picture on this one'} onclick={() => continueFrom(shown)}>Continue</button>
               <button class="genedit" disabled={run.running} title={run.running ? `${chosen.display} is answering` : 'Change this picture'} onclick={() => editImage(shown)}>Edit</button>
-              {#if redrawable(entry)}<button class="genedit" disabled={run.running} title={run.running ? `${chosen.display} is answering` : 'Draw this picture again at a new seed'} onclick={() => regenerate(picture, shown)}>Regenerate</button>{/if}
+              <!-- Redraw is Regenerate with its reason asked (IL10), while
+                   image learning is on; off, Regenerate is as it was. -->
+              {#if redrawable(entry) && learning}<PictureRedraw of={shown} --pill-margin="-4px 0 0 0" disabled={run.running} title={run.running ? `${chosen.display} is answering` : 'Draw this picture again, and say why if you like'} onredraw={(reason) => regenerate(picture, shown, reason)} />
+              {:else if redrawable(entry)}<button class="genedit" disabled={run.running} title={run.running ? `${chosen.display} is answering` : 'Draw this picture again at a new seed'} onclick={() => regenerate(picture, shown)}>Regenerate</button>{/if}
               <button class="genedit" onclick={() => savePicture(shown)}>Download</button>
               {#if pictureNote?.path === shown}<span class="genfail">not downloaded: {pictureNote.why}</span>{/if}
             {:else if picture && fold}
@@ -2428,6 +2440,7 @@
       ondownload={savePicture}
       onedit={editInCall}
       onregenerate={regenerateInCall}
+      redrawWord={learning ? 'Redraw' : 'Regenerate'}
     />
   {/if}
 </div>

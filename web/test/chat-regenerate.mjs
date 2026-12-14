@@ -20,7 +20,7 @@ const readOut = (marker) => {
 };
 const fns = [
   '  async function send({ text: fixed = null, regenerate = null, regions = null, onFail = null } = {}) {',
-  '  async function regenerate(root, picture) {',
+  '  async function regenerate(root, picture, redraw = undefined) {',
   '  async function grantCommand(command) {',
 ].map(readOut).join('\n');
 

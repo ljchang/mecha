@@ -13,12 +13,13 @@
 //!
 //! **The page reports the act; no model can.** There is no tool behind
 //! these routes, and they sit behind the owner guard like every route here.
-//! What the page may write is a closed set ([`Pressed`]) that leaves out
-//! Redraw: that is step 2's, and until it lands a Regenerate records
-//! nothing, because without its reason chips a redraw cannot be told from
-//! "show me another". A pick's share is set here, never read from the
-//! page: a page's pick is the owner's own, and the uniform holdout is drawn
-//! by the harness (§6.1).
+//! What the page may write is a closed set ([`Pressed`]). A Redraw is in
+//! it since step 2 (IL10): the card asks the reason before it draws, so a
+//! redraw can be told from "show me another", which it could not while the
+//! button was Regenerate and recorded nothing. The page reports a redraw
+//! once the chat took its turn; nothing here draws. A pick's share is set
+//! here, never read from the page: a page's pick is the owner's own, and
+//! the uniform holdout is drawn by the harness (§6.1).
 
 use axum::extract::{Path as UrlPath, State};
 use axum::http::StatusCode;
@@ -36,11 +37,17 @@ type St = State<super::WebState>;
 /// The most versions a pick may name beside its winner: a card's versions
 /// are a handful, and each is read whole.
 const MAX_BESIDE: usize = 32;
+/// Why a verdicted picture was not kept, as the answer says it: the pin
+/// budget was full, or the line is a development run's and pins nothing.
+/// The page words each (`verdict.js`'s `UNKEPT`, read by a test here).
+const UNKEPT_BUDGET: &str = "budget";
+const UNKEPT_NOT_OWNER_USE: &str = "not_owner_use";
+
 /// The most pictures one question about standing taps may name.
 const MAX_ASKED: usize = 1000;
 
-/// What a page may record. Closed, and narrower than [`Kind`]: no Redraw
-/// (see the module header) and nothing unknown.
+/// What a page may record. Closed, and narrower than [`Kind`]: nothing
+/// unknown, and nothing the harness alone decides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Pressed {
@@ -52,6 +59,9 @@ enum Pressed {
     Download,
     Save,
     Pick,
+    /// Redraw: the version showing, drawn again. With a fault or no reason
+    /// it lost to the next; with `another` it is no verdict.
+    Redraw,
 }
 
 impl Pressed {
@@ -65,6 +75,7 @@ impl Pressed {
             Pressed::Download => Kind::Download,
             Pressed::Save => Kind::Save,
             Pressed::Pick => Kind::Pick,
+            Pressed::Redraw => Kind::Redraw,
         }
     }
 }
@@ -75,7 +86,8 @@ pub struct ActBody {
     /// The picture, workspace-relative, as the card names it.
     path: String,
     kind: Pressed,
-    /// The fault chip, after a 👎.
+    /// The fault chip after a 👎, or a Redraw's reason (a fault, or
+    /// `another`).
     #[serde(default)]
     reason: Option<Reason>,
     /// For a pick: the versions the card showed beside this one.
@@ -243,12 +255,27 @@ fn write(workspace: &std::path::Path, kept: &Kept, body: &ActBody) -> Result<Eve
 /// What the page is told of a line written: the tap that stands now, when
 /// the act was a tap, and whether every picture it verdicts was kept. One
 /// the pin budget refused is said, because its verdict can never be scored
-/// (`doctor` counts them; the card says it at the moment it happens).
+/// (`doctor` counts them; the card says it at the moment it happens). So is
+/// one a development run wrote: its line pins nothing (`Event::pins`), and
+/// "kept" over a picture that is not on file would be the answer the budget
+/// case exists to refuse (review of #988).
 fn said(event: &Event) -> serde_json::Value {
+    let unkept = if !event.carries_verdict() {
+        None
+    } else if !event.pins() {
+        Some(UNKEPT_NOT_OWNER_USE)
+    } else if !event.refused.is_empty() {
+        Some(UNKEPT_BUDGET)
+    } else {
+        None
+    };
     let mut out = serde_json::json!({
         "recorded": true,
-        "kept": event.refused.is_empty(),
+        "kept": unkept.is_none(),
     });
+    if let Some(why) = unkept {
+        out["unkept"] = serde_json::json!(why);
+    }
     match event.kind {
         Kind::Up => out["tap"] = wire(Thumb::Up),
         Kind::Down => out["tap"] = wire(Thumb::Down(event.reason)),
@@ -308,6 +335,11 @@ mod tests {
     /// A kept chat with two pictures in its workspace, a file that is not
     /// one, and a real picture just outside it.
     async fn chat(tag: &str) -> Chat {
+        // These tests assert what the owner's own tap answers and pins. CI's
+        // second leg exports `MECHA_SESSION_KIND=test`, under which the
+        // session below is a development run that pins nothing: a race on
+        // the one latch per test binary, not a certain red (review of #1006).
+        mecha_core::session::ignore_kind_env_for_tests();
         let home = crate::testenv::HomeGuard::new(tag);
         let chat = super::super::chat::test_chat();
         let key = "main".to_string();
@@ -463,6 +495,81 @@ mod tests {
         assert!(pin(b"the second picture").exists());
     }
 
+    /// A Redraw (IL10) is the version showing losing to the next: recorded
+    /// with its reason or with none, its picture kept to learn from, and no
+    /// tap on the card. With `another` nothing was wrong: the line is
+    /// written, it is no verdict, and it keeps no picture. A reason that is
+    /// no chip is refused.
+    #[tokio::test]
+    async fn a_redraw_is_a_verdict_unless_nothing_was_wrong() {
+        let c = chat("verdict-redraw").await;
+        let pin = |bytes: &[u8]| {
+            c.home
+                .dir
+                .join("imagelearn")
+                .join(mecha_core::imagelearn::BLOBS)
+                .join(format!("{}.png", mecha_core::imagelearn::sha_of(bytes)))
+        };
+        // `another` first, on its own picture: no verdict, no pin.
+        let (status, said) = c
+            .act(serde_json::json!({ "path": "images/b.png", "kind": "redraw", "reason": "another" }))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{said}");
+        assert_eq!(said, serde_json::json!({ "recorded": true, "kept": true }));
+        assert!(
+            !pin(b"the second picture").exists(),
+            "`another` keeps nothing"
+        );
+        // A fault, and no reason at all: each a verdict, the picture kept.
+        for body in [
+            serde_json::json!({ "path": "images/a.png", "kind": "redraw", "reason": "extra_person" }),
+            serde_json::json!({ "path": "images/a.png", "kind": "redraw" }),
+        ] {
+            let (status, said) = c.act(body.clone()).await;
+            assert_eq!(status, StatusCode::OK, "{body}: {said}");
+            assert_eq!(said, serde_json::json!({ "recorded": true, "kept": true }));
+        }
+        let lines = c.lines();
+        assert_eq!(
+            lines
+                .iter()
+                .map(|e| (e.kind, e.reason, e.carries_verdict()))
+                .collect::<Vec<_>>(),
+            [
+                (Kind::Redraw, Some(Reason::Another), false),
+                (Kind::Redraw, Some(Reason::ExtraPerson), true),
+                (Kind::Redraw, None, true),
+            ]
+        );
+        assert!(lines
+            .iter()
+            .all(|e| e.losers.is_empty() && e.share.is_none()));
+        let a = lines[1].sha.clone();
+        assert!(
+            c.home
+                .dir
+                .join("imagelearn")
+                .join(mecha_core::imagelearn::BLOBS)
+                .join(format!("{a}.png"))
+                .exists(),
+            "a fault redraw keeps the picture it faulted"
+        );
+        // Never a tap: the card's thumbs stay as they were.
+        assert_eq!(
+            c.taps(&["images/a.png", "images/b.png"]).await,
+            serde_json::json!({})
+        );
+        // A reason that is no chip, and losers a redraw does not name.
+        for body in [
+            serde_json::json!({ "path": "images/a.png", "kind": "redraw", "reason": "a new one" }),
+            serde_json::json!({ "path": "images/a.png", "kind": "redraw", "beside": ["images/b.png"] }),
+        ] {
+            let (status, said) = c.act(body.clone()).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {said}");
+        }
+        assert_eq!(c.lines().len(), 3);
+    }
+
     /// The acts a card reports beside its taps, and a pick: the version
     /// built on over the ones shown beside it, its share the owner's
     /// whatever the page says. None of them is a tap.
@@ -514,7 +621,6 @@ mod tests {
     /// What the door refuses writes nothing: a path out of the chat's
     /// workspace (a real picture sits there, so the 404 is containment),
     /// a file that is not a picture, and each act the closed rules refuse.
-    /// A Redraw is not the page's to write at all until step 2.
     #[tokio::test]
     async fn what_the_door_refuses_writes_nothing() {
         let c = chat("verdict-refused").await;
@@ -564,7 +670,7 @@ mod tests {
             let (got, said) = c.act(body.clone()).await;
             assert_eq!(got, status, "{body}: {said}");
         }
-        for kind in ["redraw", "unknown", "sheet_pick"] {
+        for kind in ["unknown", "sheet_pick"] {
             assert!(
                 serde_json::from_value::<ActBody>(
                     serde_json::json!({ "path": "images/a.png", "kind": kind })
@@ -598,6 +704,77 @@ mod tests {
             !c.home.dir.join("imagelearn").join(EVENTS).exists(),
             "a refusal left a line"
         );
+    }
+
+    /// The page caps what it sends at the numbers this file refuses past,
+    /// read from the page's own source: a card with more versions than the
+    /// cap once sent them all and showed "not recorded", and a chat with
+    /// more pictures than the other showed no standing thumbs at all
+    /// (review of #988).
+    #[test]
+    fn the_page_s_caps_are_this_file_s() {
+        let js = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../web/src/lib/verdict.js"),
+        )
+        .unwrap();
+        let on_the_page = |name: &str| -> usize {
+            let decl = format!("export const {name} = ");
+            let at = js
+                .find(&decl)
+                .unwrap_or_else(|| panic!("{name} is in verdict.js"));
+            let rest = &js[at + decl.len()..];
+            rest[..rest.find(';').unwrap()].trim().parse().unwrap()
+        };
+        assert_eq!(on_the_page("MAX_BESIDE"), MAX_BESIDE);
+        assert_eq!(on_the_page("MAX_ASKED"), MAX_ASKED);
+        // The reasons a picture was not kept, likewise: one added here and
+        // not worded on the page would be shown as a full budget.
+        let decl = "export const UNKEPT = [";
+        let at = js.find(decl).expect("UNKEPT is in verdict.js");
+        let list = &js[at + decl.len()..];
+        let worded: Vec<&str> = list[..list.find(']').unwrap()]
+            .split(',')
+            .map(|s| s.trim().trim_matches('\''))
+            .filter(|s| !s.is_empty())
+            .collect();
+        assert_eq!(worded, [UNKEPT_BUDGET, UNKEPT_NOT_OWNER_USE]);
+    }
+
+    /// A line that pinned nothing is never said to be kept: a development
+    /// run's verdict, and one the budget refused. An act that is no verdict
+    /// has nothing to keep.
+    #[test]
+    fn a_verdict_that_kept_no_picture_says_so() {
+        use mecha_core::session::SessionKind;
+        let event = |kind: Kind, session_kind: Option<SessionKind>, refused: &[&str]| Event {
+            sha: "a".repeat(64),
+            surface: Surface::Chat,
+            persona: None,
+            chat: "c".into(),
+            session_kind,
+            kind,
+            reason: None,
+            losers: Vec::new(),
+            share: None,
+            refused: refused.iter().map(|s| s.to_string()).collect(),
+            at: chrono::Utc::now(),
+        };
+        let owner = said(&event(Kind::Up, None, &[]));
+        assert_eq!(owner["kept"], true);
+        assert!(owner.get("unkept").is_none());
+        let full = said(&event(Kind::Up, None, &["x"]));
+        assert_eq!(
+            (full["kept"].clone(), full["unkept"].clone()),
+            (false.into(), "budget".into())
+        );
+        let test = said(&event(Kind::Up, Some(SessionKind::Test), &[]));
+        assert_eq!(
+            (test["kept"].clone(), test["unkept"].clone()),
+            (false.into(), "not_owner_use".into())
+        );
+        // A take-back verdicts nothing, in any run.
+        let cleared = said(&event(Kind::Clear, Some(SessionKind::Test), &[]));
+        assert_eq!(cleared["kept"], true);
     }
 
     /// The chips the card offers after a 👎 are the store's faults, in its
