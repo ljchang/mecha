@@ -11,9 +11,9 @@ tool, `invoice_fetch`, that a run calls.
 vault at rest, the fetch by API, the relay, mecha's `invoices` feature,
 the statement mark and its panel in the mail reader are on main;
 `HISTORY.md` says which pull request holds what, and `ARCHITECTURE.md`
-§The vault what each holds. Nothing is installed and nothing has run on
-a real invoice, V20's gathering from mail is not built, and nothing of
-step 2 is. `HANDOFF.md` has what the gate needs. §9 is the order; §11 holds
+§The vault says what each holds. Nothing is installed, nothing has run
+on a real invoice, and nothing of step 2 is built. `HANDOFF.md` has what
+the gate needs. §9 is the order; §11 holds
 nothing open. This is the design `GITHUB-DASHBOARD-DESIGN.md`
 G9 and §8 were waiting for, and that file's collector becomes a later client
 (§10).

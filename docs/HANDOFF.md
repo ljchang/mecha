@@ -292,8 +292,9 @@ open has shipped and is in HISTORY (#902 to #914). Open work:
     statement can come as several mails. Nothing says the last one has
     been marked, so after the first mark the vault's list may be short for
     the month. The owner's call.
-  - **V20 is not built**: a charge newer than the list is not gathered
-    from mail first.
+  - **V20 needs no code here.** A charge newer than the list is gathered
+    with the mail tools mecha has, and using them for that unasked is the
+    reconciliation skill's, which is step 4.
   - **No user page** in `website/docs/` for marking a statement and
     fetching a month. Owed after the first real run, so that it describes
     what happened.
