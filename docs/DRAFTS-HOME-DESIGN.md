@@ -33,9 +33,11 @@ happened in each case:
   draft to the one it revises.
 - In one pair the version sent was the one **before** the owner's
   corrections. The corrected one was never released.
-- That sent reply was **addressed to the owner**. The review showed the
-  thread the run had read; the reply answered a newer message, which the
-  owner had written (#1057 fixes the addressing; the review is §3.5).
+- That sent reply was **addressed to the owner**. It answered a newer
+  message than the one the run had read, and the owner had written it
+  (#1057 fixes the addressing). The outbox page would have named the
+  newest sender (§2). The approval was made on the chat's draft card,
+  which shows only the thread the run read (§3.5).
 
 So the single page has two costs. Drafts go unreviewed because the page is
 far from the work. And a review that is far from the thread shows less of
@@ -58,7 +60,17 @@ what a release will do than the thread itself would.
   (`CALENDAR-DESIGN.md`, the Pending layer), as a ghost linked to its
   outbox card.
 - **A reply's review shows the thread the run read**
-  (`outbox_source.rs`): the transcript's bytes, never a live fetch.
+  (`outbox_source.rs`): the source is the transcript's bytes, never a live
+  fetch.
+- **The outbox page already rereads the thread when a reply is opened**
+  (`Outbox.svelte`, through `/api/mail/read`; `outbox-view.js`,
+  `liveThread` and `sinceDrafted`). It says how many messages arrived
+  since the draft and names the newest sender, as the one the reply now
+  goes to. It says so only when the split into messages is verified by the
+  mail server's closing count line (`threadMessages`), because a body can
+  forge a message header and so move which message looks newest. When the
+  reread fails it shows a hint and Send stays available. It does not show
+  the full To and Cc. **The chat's draft card does none of this.**
   A reply staged by a mail rule also pins `expect_from`: the release is
   refused when the message it answers is from anyone else
   (`unified.rs`, `expect_from_refusal`). That pins who is answered, which
@@ -124,11 +136,15 @@ approves, and a release approved there is held to them.
   On `main` that rule is inside `unified.rs`, `gmail_reply_fields`, and is
   Gmail's only: Graph addresses an Outlook reply itself. #1057 names the
   rule `reply_recipients` and uses it for Outlook's own-message case.
-- **At review, on the web card:** mecha reads the thread as it is now,
-  finds the message the reply will answer (`reply_target`) and applies the
-  rule. The card shows To and Cc beside the thread the run read. When the
-  two disagree (the thread has moved on, or the newest message is the
-  owner's own) the card says so in words.
+- **At review, on the web cards:** the reread that exists (§2) names one
+  sender. This adds the whole list. The mail server finds the message the
+  reply will answer (`reply_target`) and applies the rule to the
+  provider's own fields for it (the `Email` the rule already takes), never
+  to the rendered thread text: a forged header in a body can move a split
+  of text, and cannot move the provider's fields. The outbox page and the
+  chat's draft card both show To and Cc beside the thread the run read.
+  When the two disagree (the thread has moved on, or the newest message is
+  the owner's own) the card says so in words.
 - **At release:** mecha applies the same rule again to the thread as it is
   then, and compares the result with the list the card showed (the pin).
   If they differ, nothing is sent and the refusal names both lists. If they
@@ -156,10 +172,13 @@ approves, and a release approved there is held to them.
   now, so the item's taint snapshot does not cover it, and a display name
   or a lookalike address is text a sender chose. The card shows each
   address in full, never a display name alone and never as markup.
-- **A read that fails stops the web release.** Offline, an expired token or
-  a rate limit: the card says the recipients could not be read, and Send is
-  not offered there. A card that showed no recipients and still sent would
-  be the silently-degrading guard.
+- **A read that fails stops the web release, which is a change.** Today a
+  failed reread shows a hint and Send stays. Under this design, when the
+  recipients cannot be read (offline, an expired token, a rate limit), the
+  web cards do not offer Send for a reply, so a reply cannot be released
+  from the web while the provider is unreachable. It still can be from the
+  terminal. A card that showed no recipients and still sent would be the
+  silently-degrading guard.
 
 **Why mecha computes the list and does not ask the provider.** On Outlook
 the only way to learn how Graph would address a reply is to create the
@@ -212,7 +231,9 @@ The match is computed by `mecha outbox approve`, under the store's lock:
   versions waiting.
 - Releasing an **older** version while a newer one waits is refused, with
   the newer one named. The owner can still send the older one by saying so
-  explicitly.
+  explicitly: an option on `approve` that is honoured only on the owner's
+  own release, and refused under `owner-approved` or `unknown`, for the
+  same reason as the bullet above.
 
 Every surface releases through `approve`, so this holds for the terminal,
 Slack and the call as well as the web page. A rule applied only where
@@ -249,7 +270,9 @@ and `rejection` reads that field first: a replaced item yields a new
 `Rejection` case whose word is "replaced by a newer draft". That is what
 every surface shows. The new `Actor` word also has to be placed in
 `Actor::least` (`closure.rs`), which spells out every pair so that a new
-one is a build error and not a silent default.
+one is a build error and not a silent default. So does the new
+`Rejection` case, where `sessions.rs` matches every case to count
+rejections it cannot attribute.
 
 **What it costs, and what it does not.** `forecast::observe` looks at the
 patience window before it looks at the status. A draft replaced inside the
@@ -285,7 +308,7 @@ own count, so a waiting draft is visible from the tab the owner is on.
 | D2 | Does a reply written in the Mail tab still need a second tap to send? | Yes, one tap on the thread. It is still a draft the owner reads once as it will go. |
 | D3 | When the owner sends a revised draft, are its older waiting versions closed, and is sending an older version refused unless asked for by name (§3.6)? | Yes, within one chat and one thread, only on the owner's own release, and never closing one the owner has edited. Across chats, never. |
 | D4 | Does the outbox page stay under Tasks, as ruled on 2026-12-01? | Yes for now. Once mail and calendar drafts have homes, see what is left on it before moving it. |
-| D5 | May the web review card read the thread live from the mail provider to show a reply's real recipients, and not offer Send when that read fails (§3.5)? The terminal, Slack and the call keep releasing as today. | Yes. A review that cannot say who the mail goes to is the gap that sent a reply to the wrong person. |
+| D5 | The outbox page already rereads the thread live. Should a web card that cannot read a reply's recipients stop offering Send (§3.5)? Today a failed reread still lets it send. The terminal, Slack and the call keep releasing as today. | Yes. A review that cannot say who the mail goes to is the gap that sent a reply to the wrong person. |
 | D6 | What happens to the drafts waiting today, some of them weeks old? | The owner clears them once by hand. Nothing expires a draft by age. |
 | D7 | Does a staged event's ghost open its review card on the calendar, with Send inside it? This changes `CALENDAR-DESIGN.md` §3.2, which sends the owner to the outbox card. | Yes, after mail. Until ruled, the calendar ruling stands. |
 
