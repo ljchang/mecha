@@ -1798,8 +1798,10 @@ fn window_event(mut e: Value) -> Value {
 /// One calendar's entry: its `calendar_list` fields, `can_edit` answered for
 /// both providers (Google states an `access_role`, Graph a `can_edit`), and
 /// either its `events` or the `error` that kept them from being read —
-/// never both, and never an empty `events` standing in for a failure.
-fn window_calendar(cal: &Value, events: Result<Vec<Value>, String>) -> Value {
+/// never both, and never an empty `events` standing in for a failure. A
+/// calendar the caller asked to leave unread (`None`) is `skipped` and has
+/// neither: it is listed, so it can be chosen again, and nothing was asked.
+fn window_calendar(cal: &Value, events: Option<Result<Vec<Value>, String>>) -> Value {
     let can_edit = cal["can_edit"]
         .as_bool()
         .unwrap_or_else(|| matches!(cal["access_role"].as_str(), Some("owner" | "writer")));
@@ -1810,14 +1812,22 @@ fn window_calendar(cal: &Value, events: Result<Vec<Value>, String>) -> Value {
         "can_edit": can_edit,
     });
     match events {
-        Ok(events) => {
+        Some(Ok(events)) => {
             let mut events: Vec<Value> = events.into_iter().map(window_event).collect();
             events.sort_by_key(|e| date_key(e["start_time"].as_str().unwrap_or_default()));
             out["events"] = json!(events);
         }
-        Err(e) => out["error"] = json!(e),
+        Some(Err(e)) => out["error"] = json!(e),
+        None => out["skipped"] = json!(true),
     }
     out
+}
+
+/// Whether `calendar_window` was asked to leave this calendar unread. A
+/// calendar is its account and its id together: ids repeat across accounts
+/// (`primary`, or one shared calendar seen from two logins).
+fn is_skipped(skip: &[(String, String)], account: &str, id: &str) -> bool {
+    skip.iter().any(|(a, c)| a == account && c == id)
 }
 
 /// Calendars of one account read at once by `calendar_window`. Graph's
@@ -2119,10 +2129,15 @@ impl MailTools {
     /// calendars; a calendar whose events could not be read keeps its row and
     /// carries its own `error` with no `events` key, so neither can be drawn
     /// as an empty week. `Err` only when every account failed.
+    ///
+    /// `skip` names calendars to list and not read, as (account, calendar
+    /// id): the ones the owner left out of the page. A pair that names no
+    /// calendar is ignored.
     pub async fn calendar_window(
         &self,
         time_min: &str,
         time_max: &str,
+        skip: &[(String, String)],
     ) -> Result<Vec<Value>, String> {
         let picked = self.pick(None, Mode::Read)?;
         let rows = futures::future::join_all(picked.iter().map(|a| async move {
@@ -2132,8 +2147,11 @@ impl MailTools {
             };
             let cals = in_order_at_most(WINDOW_READS_PER_ACCOUNT, cals, |c| async move {
                 let id = c["id"].as_str().unwrap_or("primary").to_string();
+                if is_skipped(skip, &a.name, &id) {
+                    return window_calendar(&c, None);
+                }
                 let events = events_one(a, &id, time_min, time_max).await;
-                window_calendar(&c, events.map_err(|e| e.to_string()))
+                window_calendar(&c, Some(events.map_err(|e| e.to_string())))
             })
             .await;
             (a.name.clone(), Ok(cals))
@@ -3648,9 +3666,19 @@ mod tests {
     }
 
     #[test]
+    fn a_skip_names_one_calendar_of_one_account() {
+        let skip = vec![("work".to_string(), "primary".to_string())];
+        assert!(is_skipped(&skip, "work", "primary"));
+        // The same id under another account is another calendar, still read.
+        assert!(!is_skipped(&skip, "home", "primary"));
+        assert!(!is_skipped(&skip, "work", "team"));
+        assert!(!is_skipped(&[], "work", "primary"));
+    }
+
+    #[test]
     fn an_unreadable_calendar_carries_an_error_and_no_events() {
         let cal = serde_json::json!({"id": "c1", "name": "Team", "is_primary": false, "access_role": "reader"});
-        let failed = window_calendar(&cal, Err("403".into()));
+        let failed = window_calendar(&cal, Some(Err("403".into())));
         assert_eq!(failed["error"], "403");
         assert!(
             failed.get("events").is_none(),
@@ -3659,16 +3687,23 @@ mod tests {
         assert_eq!(failed["can_edit"], false);
 
         // Read, and empty: the key is there and the error is not.
-        let empty = window_calendar(&cal, Ok(vec![]));
+        let empty = window_calendar(&cal, Some(Ok(vec![])));
         assert_eq!(empty["events"], serde_json::json!([]));
         assert!(empty.get("error").is_none());
+
+        // Left unread on purpose: listed, with neither events nor an error.
+        let skipped = window_calendar(&cal, None);
+        assert_eq!(skipped["skipped"], true);
+        assert_eq!(skipped["name"], "Team");
+        assert!(skipped.get("events").is_none() && skipped.get("error").is_none());
+        assert!(empty.get("skipped").is_none());
 
         // Graph states `can_edit`; Google's writer role answers the same.
         let graph =
             serde_json::json!({"id": "c2", "name": "Mine", "is_primary": true, "can_edit": true});
-        assert_eq!(window_calendar(&graph, Ok(vec![]))["can_edit"], true);
+        assert_eq!(window_calendar(&graph, Some(Ok(vec![])))["can_edit"], true);
         let writer = serde_json::json!({"id": "c3", "name": "Shared", "access_role": "writer"});
-        assert_eq!(window_calendar(&writer, Ok(vec![]))["can_edit"], true);
+        assert_eq!(window_calendar(&writer, Some(Ok(vec![])))["can_edit"], true);
     }
 
     #[test]
@@ -3679,7 +3714,7 @@ mod tests {
             serde_json::json!({"event_id": "b", "start_time": "2026-08-11T09:00:00-04:00", "end_time": "2026-08-11T10:00:00-04:00", "is_all_day": false}),
             serde_json::json!({"event_id": "a", "start_time": "2026-08-10T00:00:00.0000000Z", "end_time": "2026-08-11T00:00:00.0000000Z", "is_all_day": true}),
         ];
-        let out = window_calendar(&cal, Ok(events));
+        let out = window_calendar(&cal, Some(Ok(events)));
         assert_eq!(out["events"][0]["event_id"], "a");
         assert_eq!(out["events"][0]["start_time"], "2026-08-10");
         assert_eq!(out["events"][0]["end_time"], "2026-08-11");

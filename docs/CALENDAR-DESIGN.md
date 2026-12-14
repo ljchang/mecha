@@ -317,6 +317,7 @@ it is not in the first build.
 | C6 | Editing a recurring event | Offers *only this one* and *this and all following* |
 | C7 | The cache | As §4 proposes: in `serve`'s memory, shown stale, refreshed behind |
 | C8 | Where the tab sits in the nav (2026-12-14) | Before Mail |
+| C9 | Which calendars are on the page, and whether a hidden one is remembered (2026-12-14) | Two choices, both kept by the server across reloads and restarts: a calendar is included or not, decided once, and one left out is not read; an included one can be ticked off and on |
 
 ## 7. Build order
 
@@ -332,8 +333,6 @@ it is not in the first build.
 
 ## 8. Open
 
-- Whether hidden layers should be remembered across a reload, which needs
-  a setting the server keeps.
 - Whether Home gets a "today" card from the same route.
 - Whether the day starts at midnight or at an hour the owner sets, and which
   day starts the week.

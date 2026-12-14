@@ -8,7 +8,7 @@
   import { apiFetch as fetch } from './api.js';
   import { calendarView } from './calendar-view.svelte.js';
   import {
-    addDays, weekStart, weekDates, monthFor, addMonths, nowIn, layers, eventsOf, placeWeek, clock,
+    addDays, weekStart, weekDates, monthFor, addMonths, nowIn, layers, eventsOf, placeWeek, clock, choicesFrom,
     weekLabel, dayLabel, whenLine, asOf, ageSeconds, troubles, layerHues, DAY_NAMES, MIN_DRAWN,
     STALE_AFTER, REFRESH_EVERY, SETTLE_MS, mayRefresh,
   } from './calendar.js';
@@ -43,7 +43,14 @@
   const answer = $derived(answers[month] ?? null);
   const refreshing = $derived(!mayRefresh(inFlight, month));
   const zone = $derived(answer?.zone ?? null);
-  const hidden = $derived(new Set(Object.keys(calendarView.hidden).filter((k) => calendarView.hidden[k])));
+  // Not drawn: hidden by a tick, or left out altogether.
+  const hidden = $derived(
+    new Set([
+      ...Object.keys(calendarView.hidden).filter((k) => calendarView.hidden[k]),
+      ...Object.keys(calendarView.excluded).filter((k) => calendarView.excluded[k]),
+    ]),
+  );
+  const hiddenCount = $derived(Object.keys(calendarView.hidden).filter((k) => calendarView.hidden[k] && !calendarView.excluded[k]).length);
   const groups = $derived(layers(answer));
   const week = $derived(answer ? placeWeek(eventsOf(answer, hidden), monday, zone) : null);
   const dates = $derived(weekDates(monday));
@@ -66,10 +73,68 @@
     return () => mq.removeEventListener('change', follow);
   });
 
+  // Why the owner's choices are not in force, as the last answer said; and
+  // why a tap was not kept. Two things, so a good read does not take a
+  // failed tap's line off the page, nor a tap an unreadable file's.
+  let readChoiceError = $state('');
+  let tapError = $state('');
+  // Choosing which calendars are included at all, in place of the list.
+  let choosing = $state(false);
+  // Whether a calendar was put in or left out since choosing began: the
+  // month is read again on Done, once, not on every tick.
+  let reread = false;
+
   async function read(m, refresh = false) {
     const res = await fetch(`/api/calendar/events?month=${m}${refresh ? '&refresh=1' : ''}`);
     if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
-    return res.json();
+    const answer = await res.json();
+    // The first answer that carries the choices sets them; after that the
+    // page's own taps lead, so a slow answer never undoes one.
+    const kept = choicesFrom(answer);
+    if (kept && !calendarView.adopted) {
+      calendarView.hidden = kept.hidden;
+      calendarView.excluded = kept.excluded;
+      calendarView.adopted = true;
+    }
+    readChoiceError = answer.choices_error ? `Your calendar choices could not be read, so every calendar is being read: ${answer.choices_error}` : '';
+    return answer;
+  }
+
+  // One calendar's choice, drawn at once and sent to be kept. A choice that
+  // could not be kept is put back and said.
+  async function choose(c, state) {
+    const was = { hidden: !!calendarView.hidden[c.key], excluded: !!calendarView.excluded[c.key] };
+    calendarView.hidden[c.key] = state === 'hidden';
+    calendarView.excluded[c.key] = state === 'excluded';
+    if (was.excluded !== (state === 'excluded')) reread = true;
+    try {
+      const res = await fetch('/api/calendar/choice', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ account: c.account, id: c.id, state }),
+      });
+      if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
+      tapError = '';
+    } catch (e) {
+      calendarView.hidden[c.key] = was.hidden;
+      calendarView.excluded[c.key] = was.excluded;
+      tapError = `${c.name}: ${e.message}`;
+    }
+  }
+
+  async function doneChoosing() {
+    choosing = false;
+    if (!reread) return;
+    const m = month;
+    // The server dropped its months with the change; the other months here
+    // were read under the old choice, so they go too.
+    answers = answers[m] ? { [m]: answers[m] } : {};
+    // A refresh already out was asked for under the old choice, and
+    // `refresh` would take it for this one. Wait it out, then read.
+    while (!mayRefresh(inFlight, m)) await new Promise((r) => setTimeout(r, 150));
+    reread = false;
+    if (answers[m]) await refresh(m);
+    else await show(m);
   }
 
   async function refresh(m) {
@@ -218,6 +283,12 @@
   {#each notes as line}
     <div class="warnline">{line}</div>
   {/each}
+  {#if readChoiceError}
+    <div class="warnline">{readChoiceError}</div>
+  {/if}
+  {#if tapError}
+    <div class="warnline">{tapError}</div>
+  {/if}
   {#if week?.unplaced.length}
     <div class="warnline">
       {week.unplaced.length === 1 ? 'One event has' : `${week.unplaced.length} events have`} a time this page could not read, and {week.unplaced.length === 1 ? 'is' : 'are'} not drawn: {week.unplaced.map((e) => e.title || 'untitled').join(', ')}.
@@ -239,20 +310,41 @@
           <div class="group">
             <div class="acct" class:hazardtext={g.error}>{g.account}{#if g.error}<span class="sub"> · could not be read</span>{/if}</div>
             {#each g.calendars as c (c.key)}
-              <label class="layer" style={tint(c.key)} title={c.error ? `Could not be read: ${c.error}` : c.name}>
-                <input
-                  type="checkbox"
-                  checked={!hidden.has(c.key)}
-                  onchange={(e) => (calendarView.hidden[c.key] = !e.currentTarget.checked)}
-                />
-                <span class="dot"></span>
-                <span class="lname" class:hazardtext={c.error}>{c.name}</span>
-                <span class="count">{c.count === null ? 'unread' : c.stale_since ? `${c.count} · old` : ''}</span>
-              </label>
+              {#if choosing}
+                <label class="layer" style={tint(c.key)} title={c.name}>
+                  <input
+                    type="checkbox"
+                    checked={!calendarView.excluded[c.key]}
+                    onchange={(e) => choose(c, e.currentTarget.checked ? 'shown' : 'excluded')}
+                  />
+                  <span class="dot"></span>
+                  <span class="lname">{c.name}</span>
+                </label>
+              {:else if !calendarView.excluded[c.key]}
+                <label class="layer" style={tint(c.key)} title={c.error ? `Could not be read: ${c.error}` : c.name}>
+                  <input
+                    type="checkbox"
+                    checked={!hidden.has(c.key)}
+                    onchange={(e) => choose(c, e.currentTarget.checked ? 'shown' : 'hidden')}
+                  />
+                  <span class="dot"></span>
+                  <span class="lname" class:hazardtext={c.error}>{c.name}</span>
+                  <span class="count">{c.count === null ? 'unread' : c.stale_since ? `${c.count} · old` : ''}</span>
+                </label>
+              {/if}
             {/each}
             {#if !g.calendars.length && !g.error}<div class="sub">no calendars</div>{/if}
+            {#if !choosing && g.calendars.length && g.calendars.every((c) => calendarView.excluded[c.key])}<div class="sub">none included</div>{/if}
           </div>
         {/each}
+        {#if choosing}
+          <div class="choose">
+            <p class="sub">Tick the calendars to include. The rest are not read, and stay off this page until you tick them here again.</p>
+            <button class="pg word" onclick={doneChoosing}>Done</button>
+          </div>
+        {:else}
+          <button class="chooselink" onclick={() => (choosing = true)}>Choose calendars…</button>
+        {/if}
       {/snippet}
 
       {#if wide}
@@ -321,7 +413,7 @@
       {:else}
         <div class="list">
           <details class="fold">
-            <summary><span class="tri" aria-hidden="true">▸</span> Calendars{#if hidden.size} · {hidden.size} hidden{/if}</summary>
+            <summary><span class="tri" aria-hidden="true">▸</span> Calendars{#if hiddenCount} · {hiddenCount} hidden{/if}</summary>
             {@render layerList()}
           </details>
           {#each week.days as day, i (day.date)}
@@ -390,6 +482,10 @@
   .group { display: flex; flex-direction: column; gap: 2px; }
   .acct { font-family: var(--mono); font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--accent-500); margin-bottom: 4px; }
   .sub { text-transform: none; letter-spacing: 0; color: var(--text-muted); font-size: 11px; }
+  .choose { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+  .choose p { margin: 0; line-height: 1.4; }
+  .chooselink { align-self: flex-start; background: none; border: 0; padding: 2px 0; color: var(--text-muted); font-size: 12px; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+  .chooselink:hover { color: var(--text); }
   .layer { display: flex; align-items: center; gap: 7px; min-height: 26px; font-size: 12px; cursor: pointer; }
   .layer input { accent-color: hsl(var(--h) 55% 62%); margin: 0; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: hsl(var(--h) 55% 62%); flex-shrink: 0; }

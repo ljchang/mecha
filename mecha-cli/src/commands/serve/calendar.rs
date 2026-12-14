@@ -9,6 +9,15 @@
 //! reads it, so `mecha-mail`'s "no local cache" still holds where it was
 //! decided.
 //!
+//! **The owner's choices are the one thing kept on disk**
+//! (`calendar-choices.json` in the mecha home): account names, calendar ids
+//! and one of two words, never a title; a shared calendar's id can be its
+//! owner's address, so the file is 0600. The page stores nothing on the
+//! device, so without the file a reload showed every calendar again. A
+//! calendar is *hidden* (read, and unticked in the list) or *excluded* (not
+//! read at all, and listed only where the owner chooses calendars). The
+//! file's one writer is the owner's own tap.
+//!
 //! Three rules the page leans on:
 //!
 //! - **A month is stored whole, padded a week each side**, so a week or a
@@ -100,6 +109,143 @@ impl Cache {
             self.months.remove(&oldest);
         }
     }
+}
+
+/// The owner's choices about calendars, in the mecha home.
+const CHOICES_FILE: &str = "calendar-choices.json";
+/// Entries the file may hold, and the length of one field: the body is the
+/// owner's own, but a route that writes a file takes a bound.
+const CHOICES_MAX: usize = 500;
+const CHOICE_FIELD_MAX: usize = 512;
+/// One change at a time: each is a read, a change and a write of the file.
+static CHOOSING: Mutex<()> = Mutex::new(());
+/// Counts the changes to which calendars are read. A read that began before
+/// one is answered and not kept: it asked the providers under the old
+/// choice, and `set_choice` has already dropped the months read that way.
+static READ_SET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn read_set() -> u64 {
+    READ_SET.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+const HIDDEN: &str = "hidden";
+const EXCLUDED: &str = "excluded";
+const SHOWN: &str = "shown";
+
+/// One calendar of one account, and what the owner chose for it. Ids repeat
+/// across accounts. A calendar with no entry is shown. `state` is a word on
+/// disk: one this build does not know reads as hidden, the choice that
+/// neither puts back a calendar the owner removed nor stops reading one.
+#[derive(serde::Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+struct Choice {
+    account: String,
+    id: String,
+    state: String,
+}
+
+impl Choice {
+    fn excluded(&self) -> bool {
+        self.state == EXCLUDED
+    }
+}
+
+fn choices_path() -> Result<std::path::PathBuf, String> {
+    mecha_core::work::mecha_home()
+        .map(|h| h.join(CHOICES_FILE))
+        .map_err(|e| format!("{e:#}"))
+}
+
+/// The owner's choices. No file is every calendar shown. A file that cannot
+/// be read, or does not hold a list, is an `Err` in words for the page,
+/// which then shows and reads every calendar and says why: never a guess.
+fn read_choices(path: &std::path::Path) -> Result<Vec<Choice>, String> {
+    match std::fs::read_to_string(path) {
+        Ok(raw) => {
+            let list: Vec<Choice> =
+                serde_json::from_str(&raw).map_err(|e| format!("{CHOICES_FILE}: {e}"))?;
+            // The route never writes more; a file edited past the bound
+            // would become an argument list no read could be started with.
+            if list.len() > CHOICES_MAX {
+                return Err(format!(
+                    "{CHOICES_FILE}: {} entries, more than the {CHOICES_MAX} it may hold",
+                    list.len()
+                ));
+            }
+            // As the route bounds a field on the way in: one edited past
+            // it fails the same way, an argument no read can be started with.
+            let fits = |f: &str| !f.is_empty() && f.len() <= CHOICE_FIELD_MAX && !f.contains('\0');
+            if let Some(n) = list.iter().position(|c| !fits(&c.account) || !fits(&c.id)) {
+                return Err(format!(
+                    "{CHOICES_FILE}: entry {} does not name a calendar",
+                    n + 1
+                ));
+            }
+            Ok(list)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(format!("{CHOICES_FILE}: {e}")),
+    }
+}
+
+/// The list with one calendar's choice set; `shown` takes its entry out.
+/// `Err` when one more entry would pass `CHOICES_MAX`.
+fn with_choice(
+    mut list: Vec<Choice>,
+    account: &str,
+    id: &str,
+    state: &str,
+) -> Result<Vec<Choice>, String> {
+    list.retain(|c| !(c.account == account && c.id == id));
+    if state != SHOWN {
+        if list.len() >= CHOICES_MAX {
+            return Err(format!("{CHOICES_MAX} calendars have a choice already"));
+        }
+        list.push(Choice {
+            account: account.to_string(),
+            id: id.to_string(),
+            state: state.to_string(),
+        });
+    }
+    Ok(list)
+}
+
+/// Written beside itself and renamed, so a reader never sees half a list.
+fn write_choices(path: &std::path::Path, list: &[Choice]) -> std::io::Result<()> {
+    // A fresh name, created and never opened: a fixed `.tmp` reopened with
+    // `create(true)` keeps a leftover's mode and writes through a symlink
+    // planted there, which the rename then installs as the file itself
+    // (`imagelib`'s `write_atomic_mode` names the reviews).
+    let text = serde_json::to_string_pretty(list).map_err(std::io::Error::other)?;
+    let tmp = path.with_extension(format!("json.{}.tmp", uuid::Uuid::new_v4().simple()));
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.mode(0o600);
+    }
+    let written = open.open(&tmp).and_then(|mut f| {
+        std::io::Write::write_all(&mut f, text.as_bytes())?;
+        // On disk before it takes the name, or a crash leaves an empty
+        // file that reads as "choices unreadable" and excludes nothing.
+        f.sync_all()
+    });
+    let done = written.and_then(|()| std::fs::rename(&tmp, path));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    done
+}
+
+/// The `--skip` arguments for a read: each excluded calendar, as its account
+/// then its id. Choices that could not be read skip nothing.
+fn skip_args(choices: &Result<Vec<Choice>, String>) -> Vec<String> {
+    choices
+        .iter()
+        .flatten()
+        .filter(|c| c.excluded())
+        .flat_map(|c| ["--skip".to_string(), c.account.clone(), c.id.clone()])
+        .collect()
 }
 
 static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Mutex::default);
@@ -202,28 +348,60 @@ fn carry_forward(prior: &Entry, mut fresh: Vec<Value>) -> Vec<Value> {
     fresh
 }
 
-/// One live read: the child's JSON, or why there is none. The child's
-/// refusal is passed on as it wrote it — "no accounts configured" is the
-/// owner's next step, and "failed" is not.
-async fn read_live(time_min: &str, time_max: &str) -> Result<Vec<Value>, String> {
-    let text = super::factory::run(
-        "mecha-mail",
-        &[
-            "events".as_ref(),
-            "--from".as_ref(),
-            time_min.as_ref(),
-            "--to".as_ref(),
-            time_max.as_ref(),
-        ],
-        None,
-        super::factory::Child::Read,
-    )
-    .await
-    .map_err(|e| format!("{e:#}"))?;
-    serde_json::from_str::<Value>(&text)
-        .ok()
-        .and_then(|v| v["accounts"].as_array().cloned())
-        .ok_or_else(|| "`mecha-mail events` did not answer with accounts".to_string())
+/// One live read: the accounts in the child's JSON, or why there are none.
+/// The child's refusal is passed on as it wrote it — "no accounts
+/// configured" is the owner's next step, and "failed" is not.
+///
+/// The second half of the answer is `Some` when the excluded calendars were
+/// read all the same (`skew_hint`): the read was asked again without
+/// `--skip`, because a refusal of every month would leave the page no
+/// calendar list to take the exclusion back from.
+async fn read_live(
+    time_min: &str,
+    time_max: &str,
+    skip: &[String],
+) -> Result<(Vec<Value>, Option<String>), String> {
+    let base: [&std::ffi::OsStr; 5] = [
+        "events".as_ref(),
+        "--from".as_ref(),
+        time_min.as_ref(),
+        "--to".as_ref(),
+        time_max.as_ref(),
+    ];
+    let mut args = base.to_vec();
+    args.extend(skip.iter().map(|a| a.as_ref() as &std::ffi::OsStr));
+    async fn run(args: &[&std::ffi::OsStr]) -> Result<Vec<Value>, String> {
+        let text = super::factory::run("mecha-mail", args, None, super::factory::Child::Read)
+            .await
+            .map_err(|e| format!("{e:#}"))?;
+        serde_json::from_str::<Value>(&text)
+            .ok()
+            .and_then(|v| v["accounts"].as_array().cloned())
+            .ok_or_else(|| "`mecha-mail events` did not answer with accounts".to_string())
+    }
+    match run(&args).await {
+        Ok(accounts) => Ok((accounts, None)),
+        Err(e) => match skew_hint(&e, skip) {
+            None => Err(e),
+            Some(hint) => match run(&base).await {
+                Ok(accounts) => Ok((accounts, Some(hint))),
+                Err(_) => Err(hint),
+            },
+        },
+    }
+}
+
+/// `mecha-mail` is installed apart from `mecha`, and one that predates
+/// `--skip` refuses the whole read once a calendar is excluded. Its refusal
+/// names the flag; this is what the page is told to do about it, and `None`
+/// for any other failure.
+fn skew_hint(error: &str, skip: &[String]) -> Option<String> {
+    (!skip.is_empty() && error.contains("--skip")).then(|| {
+        format!(
+            "the installed mecha-mail does not know `--skip`, which excluded calendars need: \
+             install mecha-mail from the same build as mecha ({error})"
+        )
+    })
 }
 
 fn config_tz() -> Tz {
@@ -247,9 +425,27 @@ pub struct EventsQuery {
 /// With it, a live read; one that fails answers 200 with the cached month
 /// and a `refresh_error`, and 502 only when there is nothing cached to show.
 pub async fn events(State(_state): St, Query(q): Query<EventsQuery>) -> Response {
-    let tz = match tokio::task::spawn_blocking(config_tz).await {
-        Ok(tz) => tz,
+    let read = tokio::task::spawn_blocking(|| {
+        (
+            config_tz(),
+            // Before the choices, so a change between the two is seen.
+            read_set(),
+            choices_path().and_then(|p| read_choices(&p)),
+        )
+    });
+    let (tz, read_under, choices) = match read.await {
+        Ok(read) => read,
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("{e}\n")).into_response(),
+    };
+    let skip = skip_args(&choices);
+    // Said with every month and never cached with one: the choices are the
+    // owner's as they are now, whatever the month's age.
+    let answer = move |mut body: Value| {
+        match choices {
+            Ok(list) => body["choices"] = json!(list),
+            Err(e) => body["choices_error"] = json!(e),
+        }
+        Json(body).into_response()
     };
     let Some((min, max)) = month_window(&q.month, tz) else {
         return (
@@ -260,7 +456,7 @@ pub async fn events(State(_state): St, Query(q): Query<EventsQuery>) -> Response
     };
     if q.refresh.is_none() {
         if let Some(hit) = cache().get(&q.month, tz).map(|e| e.body(&q.month)) {
-            return Json(hit).into_response();
+            return answer(hit);
         }
     }
     let _reading = READING.lock().await;
@@ -272,11 +468,11 @@ pub async fn events(State(_state): St, Query(q): Query<EventsQuery>) -> Response
         })
         .map(|e| e.body(&q.month))
     {
-        return Json(hit).into_response();
+        return answer(hit);
     }
     let (time_min, time_max) = (stamp(min), stamp(max));
-    match read_live(&time_min, &time_max).await {
-        Ok(accounts) => {
+    match read_live(&time_min, &time_max, &skip).await {
+        Ok((accounts, unskipped)) => {
             let mut cache = cache();
             let accounts = match cache.get(&q.month, tz) {
                 Some(prior) => carry_forward(prior, accounts),
@@ -289,17 +485,87 @@ pub async fn events(State(_state): St, Query(q): Query<EventsQuery>) -> Response
                 time_max,
                 accounts,
             };
-            let body = entry.body(&q.month);
-            cache.put(&q.month, entry);
-            Json(body).into_response()
+            let mut body = entry.body(&q.month);
+            match unskipped {
+                // Not cached: the month holds calendars the owner left out,
+                // and the cached copy would be answered without saying so.
+                Some(why) => body["skip_error"] = json!(why),
+                None if read_set() == read_under => cache.put(&q.month, entry),
+                None => {}
+            }
+            answer(body)
         }
         Err(e) => match cache().get(&q.month, tz).map(|e| e.body(&q.month)) {
             Some(mut hit) => {
                 hit["refresh_error"] = json!(e);
-                Json(hit).into_response()
+                answer(hit)
             }
             None => (StatusCode::BAD_GATEWAY, format!("{e}\n")).into_response(),
         },
+    }
+}
+
+#[derive(Deserialize)]
+pub struct ChoiceBody {
+    account: String,
+    id: String,
+    /// `shown`, `hidden` or `excluded`.
+    state: String,
+}
+
+/// POST /api/calendar/choice — what the owner chose for one calendar, and
+/// the file's one writer. Answers with the list as it now stands. A list
+/// that cannot be read is not written over: the answer says why, and the
+/// file is the owner's to mend or remove.
+///
+/// A change into or out of `excluded` changes what a read asks the
+/// providers for, so every cached month is dropped: a month read while a
+/// calendar was left out has no rows for it to show.
+pub async fn set_choice(State(_state): St, Json(body): Json<ChoiceBody>) -> Response {
+    let named = |f: &str| !f.is_empty() && f.len() <= CHOICE_FIELD_MAX && !f.contains('\0');
+    if !named(&body.account) || !named(&body.id) {
+        return (
+            StatusCode::BAD_REQUEST,
+            "`account` and `id` name one calendar\n",
+        )
+            .into_response();
+    }
+    if ![SHOWN, HIDDEN, EXCLUDED].contains(&body.state.as_str()) {
+        return (
+            StatusCode::BAD_REQUEST,
+            format!(
+                "`state` is shown, hidden or excluded, got `{}`\n",
+                body.state
+            ),
+        )
+            .into_response();
+    }
+    let done = tokio::task::spawn_blocking(move || {
+        let _one = CHOOSING.lock().unwrap_or_else(|e| e.into_inner());
+        let path = choices_path()?;
+        let before = read_choices(&path)?;
+        let was_excluded = before
+            .iter()
+            .any(|c| c.account == body.account && c.id == body.id && c.excluded());
+        let list = with_choice(before, &body.account, &body.id, &body.state)?;
+        write_choices(&path, &list).map_err(|e| format!("{CHOICES_FILE}: {e}"))?;
+        if was_excluded != (body.state == EXCLUDED) {
+            // Counted first: a read that lands after the clear sees the
+            // count moved and does not put its month back.
+            READ_SET.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            cache().months.clear();
+        }
+        Ok::<_, String>(list)
+    })
+    .await;
+    match done {
+        Ok(Ok(list)) => Json(json!({ "choices": list })).into_response(),
+        Ok(Err(e)) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("the choice could not be kept, so it is unchanged: {e}\n"),
+        )
+            .into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{e}\n")).into_response(),
     }
 }
 
@@ -432,6 +698,125 @@ mod tests {
         assert_eq!(cache.months.len(), MONTHS_KEPT);
         assert!(cache.get("2026-01", New_York).is_none());
         assert!(cache.get("2026-13", New_York).is_some());
+    }
+
+    fn choice(account: &str, id: &str, state: &str) -> Choice {
+        Choice {
+            account: account.into(),
+            id: id.into(),
+            state: state.into(),
+        }
+    }
+
+    #[test]
+    fn a_choice_is_one_calendar_of_one_account_and_shown_takes_it_back() {
+        let list = with_choice(Vec::new(), "work", "c", HIDDEN).unwrap();
+        // Chosen twice is one entry, and the later word is the one kept.
+        let list = with_choice(list, "work", "c", EXCLUDED).unwrap();
+        assert_eq!(list, vec![choice("work", "c", EXCLUDED)]);
+        // The same id on another account is another calendar.
+        let list = with_choice(list, "home", "c", HIDDEN).unwrap();
+        let list = with_choice(list, "work", "c", SHOWN).unwrap();
+        assert_eq!(list, vec![choice("home", "c", HIDDEN)]);
+        // Showing one that never had a choice changes nothing.
+        assert_eq!(with_choice(list.clone(), "work", "z", SHOWN).unwrap(), list);
+    }
+
+    #[test]
+    fn the_choices_are_bounded_and_one_can_still_be_changed_at_the_bound() {
+        let full: Vec<Choice> = (0..CHOICES_MAX)
+            .map(|n| choice("a", &n.to_string(), HIDDEN))
+            .collect();
+        assert!(with_choice(full.clone(), "a", "one more", HIDDEN).is_err());
+        assert_eq!(
+            with_choice(full.clone(), "a", "3", EXCLUDED).unwrap().len(),
+            CHOICES_MAX
+        );
+        assert_eq!(
+            with_choice(full, "a", "3", SHOWN).unwrap().len(),
+            CHOICES_MAX - 1
+        );
+    }
+
+    #[test]
+    fn choices_that_cannot_be_read_are_said_and_skip_nothing() {
+        let dir = std::env::temp_dir().join(format!("mecha-cal-choices-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(CHOICES_FILE);
+        // No file: every calendar shown, and nothing wrong.
+        assert_eq!(read_choices(&path).unwrap(), Vec::new());
+        let list = vec![choice("work", "c", EXCLUDED), choice("work", "d", HIDDEN)];
+        write_choices(&path, &list).unwrap();
+        assert_eq!(read_choices(&path).unwrap(), list);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        // A file edited past the bound is unreadable, not an argument list.
+        let many: Vec<Choice> = (0..=CHOICES_MAX)
+            .map(|n| choice("a", &n.to_string(), EXCLUDED))
+            .collect();
+        std::fs::write(&path, serde_json::to_string(&many).unwrap()).unwrap();
+        assert!(read_choices(&path).unwrap_err().contains("more than"));
+        // So is one with a field no argument could carry.
+        for bad in [
+            choice("a", "", HIDDEN),
+            choice("a", &"x".repeat(CHOICE_FIELD_MAX + 1), HIDDEN),
+            choice("a\0b", "c", HIDDEN),
+        ] {
+            std::fs::write(&path, serde_json::to_string(&vec![bad]).unwrap()).unwrap();
+            assert!(read_choices(&path).unwrap_err().contains("entry 1"));
+        }
+        write_choices(&path, &list).unwrap();
+        // A file left at the old fixed temp name, or a link planted there,
+        // is neither written through nor what the choices file becomes.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let decoy = dir.join("decoy");
+            std::fs::write(&decoy, "untouched").unwrap();
+            let old_tmp = path.with_extension("json.tmp");
+            std::os::unix::fs::symlink(&decoy, &old_tmp).unwrap();
+            write_choices(&path, &list).unwrap();
+            assert_eq!(std::fs::read_to_string(&decoy).unwrap(), "untouched");
+            let meta = std::fs::symlink_metadata(&path).unwrap();
+            assert!(meta.file_type().is_file());
+            assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+            // And a write leaves no temp file of its own behind.
+            let left: Vec<_> = std::fs::read_dir(&dir)
+                .unwrap()
+                .filter_map(|e| e.ok())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| n.ends_with(".tmp") && n != "calendar-choices.json.tmp")
+                .collect();
+            assert!(left.is_empty(), "{left:?}");
+        }
+        // An older mecha-mail's refusal of the flag is said as what it is,
+        // and only when the flag was sent.
+        // (The router test drives clap's real three lines through `run`.)
+        let refusal = "error: unexpected argument '--skip' found".to_string();
+        let args = skip_args(&Ok(list.clone()));
+        assert!(skew_hint(&refusal, &args).unwrap().contains("same build"));
+        assert_eq!(skew_hint(&refusal, &[]), None);
+        assert_eq!(skew_hint("the provider is down", &args), None);
+        // Only an excluded calendar is left unread; a hidden one is read.
+        assert_eq!(skip_args(&Ok(list)), ["--skip", "work", "c"]);
+        std::fs::write(&path, "{ not a list").unwrap();
+        let unread = read_choices(&path);
+        assert!(unread.as_ref().unwrap_err().contains(CHOICES_FILE));
+        assert!(skip_args(&unread).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_word_this_build_does_not_know_is_not_excluded() {
+        // A later build's state: read, kept in the list, and still read.
+        let list: Vec<Choice> =
+            serde_json::from_str(r#"[{"account":"work","id":"c","state":"dimmed"}]"#).unwrap();
+        assert!(!list[0].excluded());
+        assert!(skip_args(&Ok(list)).is_empty());
     }
 
     #[test]

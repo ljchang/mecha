@@ -153,6 +153,10 @@ enum Command {
         /// Window end, RFC 3339.
         #[arg(long)]
         to: String,
+        /// A calendar to list and not read: its account, then its id. May
+        /// be given more than once. The row comes back `skipped`.
+        #[arg(long, num_args = 2, allow_hyphen_values = true, value_names = ["ACCOUNT", "CALENDAR_ID"], action = clap::ArgAction::Append)]
+        skip: Vec<String>,
     },
     /// Turn drained booking records into calendar events. The inbound
     /// sibling of `freebusy`: deterministic, no model, run by the drain
@@ -345,7 +349,7 @@ async fn run(cli: Cli) -> Result<()> {
             account,
             json,
         }) => freebusy(days, from, to, account, json).await,
-        Some(Command::Events { from, to }) => events(&from, &to).await,
+        Some(Command::Events { from, to, skip }) => events(&from, &to, &skip).await,
         Some(Command::Bookings {
             requests,
             account,
@@ -1058,15 +1062,22 @@ async fn remind_due(
 /// instants: a bare date would get each provider's own reading of it, and
 /// the two differ. Which zone a day is drawn in is the caller's to say; the
 /// stamps here are UTC instants and bare dates (`window_stamp`).
-async fn events(from: &str, to: &str) -> Result<()> {
+async fn events(from: &str, to: &str, skip: &[String]) -> Result<()> {
     for (name, stamp) in [("--from", from), ("--to", to)] {
         if chrono::DateTime::parse_from_rfc3339(stamp).is_err() {
             bail!("{name} must be RFC 3339 (2026-08-10T00:00:00Z), got `{stamp}`");
         }
     }
     let tools = MailTools::load()?;
+    // clap hands `--skip A B --skip C D` over flat, two at a time.
+    let skip: Vec<(String, String)> = skip
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|[account, calendar]| (account.clone(), calendar.clone()))
+        .collect();
     let accounts = tools
-        .calendar_window(from, to)
+        .calendar_window(from, to, &skip)
         .await
         .map_err(|e| anyhow::anyhow!(e))?;
     println!(
@@ -2036,6 +2047,36 @@ fn set_default(name: Option<String>, mail: bool, calendar: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `serve` and this binary are installed apart, and `--skip` is the one
+    /// thing the calendar page's read passes between them: the pairs must
+    /// parse as pairs, flat and in order, whatever a calendar id looks like.
+    #[test]
+    fn events_takes_skip_as_pairs_and_an_id_may_look_like_a_flag() {
+        use clap::Parser;
+        let parse = |extra: &[&str]| {
+            let mut args = vec!["mecha-mail", "events", "--from", "a", "--to", "b"];
+            args.extend_from_slice(extra);
+            Cli::try_parse_from(args)
+        };
+        let skips = |extra: &[&str]| match parse(extra).unwrap().command {
+            Some(Command::Events { skip, .. }) => skip,
+            _ => panic!("not the events verb"),
+        };
+        assert!(skips(&[]).is_empty());
+        assert_eq!(
+            skips(&["--skip", "work", "c1", "--skip", "home", "c2"]),
+            ["work", "c1", "home", "c2"]
+        );
+        // A provider's id is third-party text: one that starts with a dash,
+        // or is another flag's name, is still this flag's value.
+        assert_eq!(
+            skips(&["--skip", "work", "--from", "--skip", "home", "-x"]),
+            ["work", "--from", "home", "-x"]
+        );
+        // Half a pair is refused, never read as a calendar with no account.
+        assert!(parse(&["--skip", "work"]).is_err());
+    }
 
     #[test]
     fn rules_apply_filter_requires_dry_run_at_argument_parsing() {

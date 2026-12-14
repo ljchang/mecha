@@ -1180,6 +1180,11 @@ fn api() -> gate::Owned {
             get(calendar::events),
         )
         .at(
+            "/api/calendar/choice",
+            Owner::Of(Feature::Mail),
+            axum::routing::post(calendar::set_choice),
+        )
+        .at(
             "/api/mail/compose",
             Owner::Of(Feature::Mail),
             // Past axum's 2 MB default: the form may carry files.
@@ -2662,6 +2667,7 @@ mod tests {
             ("/api/jobs/delete", Owner::Core),
             ("/api/features", Owner::Core),
             ("/api/calendar/events", Owner::Of(Feature::Mail)),
+            ("/api/calendar/choice", Owner::Of(Feature::Mail)),
         ] {
             assert_eq!(owners.0.get(path), Some(&owner), "{path}");
         }
@@ -3878,6 +3884,188 @@ mod tests {
             good,
             "a refused save must leave the old charter byte-for-byte intact"
         );
+    }
+
+    /// The owner's choice about a calendar, end to end through the router
+    /// over a stand-in `mecha-mail` that records its arguments: a hidden
+    /// calendar is still read and its month still the cache's; an excluded
+    /// one drops the cached month, and the next read names it to `--skip`.
+    #[tokio::test]
+    async fn an_excluded_calendar_is_not_asked_for_and_a_hidden_one_is() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = crate::testenv::HomeGuard::new("serve-calendar-choice");
+        struct Unpin;
+        impl Drop for Unpin {
+            fn drop(&mut self) {
+                *super::factory::TEST_BIN_DIR.lock().unwrap() = None;
+                super::calendar::forget_all();
+            }
+        }
+        let _unpin = Unpin;
+        super::calendar::forget_all();
+
+        let bin = home.dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let calls = home.dir.join("calls");
+        let path = bin.join("mecha-mail");
+        std::fs::write(
+            &path,
+            format!(
+                "#!/bin/sh\necho \"$@\" >> {calls}\n\
+                 echo '{{\"accounts\":[{{\"account\":\"work\",\"calendars\":[{{\"id\":\"c\",\"name\":\"Work\",\"events\":[]}}]}}]}}'\n",
+                calls = calls.display(),
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        *super::factory::TEST_BIN_DIR.lock().unwrap() = Some(bin.clone());
+
+        let ask = |req: axum::http::request::Builder, body: Body| async move {
+            let res = test_router()
+                .oneshot(
+                    req.header("Tailscale-User-Login", "owner@example.com")
+                        .header("x-mecha-request", "1")
+                        .header("content-type", "application/json")
+                        .body(body)
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = res.status();
+            let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+                .await
+                .unwrap();
+            (status, String::from_utf8_lossy(&bytes).into_owned())
+        };
+        let month = || {
+            ask(
+                Request::builder().uri("/api/calendar/events?month=2031-05"),
+                Body::empty(),
+            )
+        };
+        let choose = |state: &'static str| {
+            ask(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/calendar/choice"),
+                Body::from(format!(
+                    r#"{{"account":"work","id":"c","state":"{state}"}}"#
+                )),
+            )
+        };
+        let json = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+        let lines = || {
+            std::fs::read_to_string(&calls)
+                .unwrap_or_default()
+                .lines()
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        };
+
+        // Nothing chosen: one read, no `--skip`, and an empty list said.
+        let (status, text) = month().await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        assert_eq!(json(&text)["choices"], serde_json::json!([]));
+        assert_eq!(lines().len(), 1);
+        assert!(!lines()[0].contains("--skip"), "{:?}", lines());
+
+        // Hidden: kept and said with the month, which is still the cache's.
+        let (status, text) = choose("hidden").await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        let (_, text) = month().await;
+        assert_eq!(json(&text)["choices"][0]["state"], "hidden");
+        assert_eq!(lines().len(), 1, "a hidden calendar costs no read");
+
+        // Excluded: the cached month is dropped, and the read that follows
+        // names the calendar to leave alone.
+        let (status, text) = choose("excluded").await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        let (_, text) = month().await;
+        assert_eq!(json(&text)["choices"][0]["state"], "excluded");
+        assert_eq!(lines().len(), 2);
+        assert!(lines()[1].ends_with("--skip work c"), "{:?}", lines());
+
+        // Shown again: read again, with nothing skipped and nothing listed.
+        let (status, _) = choose("shown").await;
+        assert_eq!(status, StatusCode::OK);
+        let (_, text) = month().await;
+        assert_eq!(json(&text)["choices"], serde_json::json!([]));
+        assert_eq!(lines().len(), 3);
+        assert!(!lines()[2].contains("--skip"), "{:?}", lines());
+
+        // A word that is not a choice is refused and nothing is written.
+        let (status, _) = choose("dimmed").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        // Choices that cannot be read are said, and every calendar is read.
+        std::fs::write(home.dir.join("calendar-choices.json"), "{ not a list").unwrap();
+        super::calendar::forget_all();
+        let (_, text) = month().await;
+        let unread = json(&text);
+        assert!(unread.get("choices").is_none(), "{unread:#}");
+        assert!(unread["choices_error"].as_str().is_some(), "{unread:#}");
+        assert!(!lines().last().unwrap().contains("--skip"));
+        // And are not written over by a tap.
+        let (status, text) = choose("hidden").await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{text}");
+        assert_eq!(
+            std::fs::read_to_string(home.dir.join("calendar-choices.json")).unwrap(),
+            "{ not a list"
+        );
+
+        // A `mecha-mail` from before `--skip` refuses the whole command
+        // line as clap does, its last line a pointer to `--help`. The read
+        // is asked again without the flag, so the page has its calendar
+        // list to take the exclusion back from, and is told what happened
+        // and what to do, not that pointer. Said every time: not cached.
+        std::fs::remove_file(home.dir.join("calendar-choices.json")).unwrap();
+        let (status, _) = choose("excluded").await;
+        assert_eq!(status, StatusCode::OK);
+        let old = |answer: &str| {
+            format!(
+                "#!/bin/sh\necho \"$@\" >> {calls}\n\
+                 case \"$*\" in *--skip*)\n\
+                 echo \"error: unexpected argument '--skip' found\" >&2\necho >&2\n\
+                 echo 'Usage: mecha-mail events --from <FROM> --to <TO>' >&2\necho >&2\n\
+                 echo \"For more information, try '--help'.\" >&2\nexit 2;;\nesac\n{answer}\n",
+                calls = calls.display(),
+            )
+        };
+        std::fs::write(
+            &path,
+            old(r#"echo '{"accounts":[{"account":"work","calendars":[{"id":"c","name":"Work","events":[]}]}]}'"#),
+        )
+        .unwrap();
+        for _ in 0..2 {
+            let before = lines().len();
+            let (status, text) = month().await;
+            assert_eq!(status, StatusCode::OK, "{text}");
+            let body = json(&text);
+            assert!(
+                body["skip_error"].as_str().unwrap().contains("same build"),
+                "{body:#}"
+            );
+            assert_eq!(body["accounts"][0]["calendars"][0]["id"], "c");
+            assert_eq!(body["choices"][0]["state"], "excluded");
+            let asked = lines();
+            assert_eq!(asked.len(), before + 2, "{asked:?}");
+            assert!(asked[before].contains("--skip"));
+            assert!(!asked[before + 1].contains("--skip"));
+        }
+        // A read that fails without the flag too is the refusal it was.
+        std::fs::write(&path, old("echo 'the provider is down' >&2\nexit 1")).unwrap();
+        let (status, text) = month().await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY, "{text}");
+        assert!(text.contains("same build"), "{text}");
+        // A field no argument can carry is refused on the way in, as on
+        // the way back out.
+        let (status, _) = ask(
+            Request::builder()
+                .method("POST")
+                .uri("/api/calendar/choice"),
+            Body::from(r#"{"account":"a\u0000b","id":"c","state":"hidden"}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
     }
 
     /// The calendar page's read, end to end through the router over a

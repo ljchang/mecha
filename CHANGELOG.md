@@ -18,6 +18,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   events on the page, marked as old. Read-only in this release. Behind it,
   `mecha-mail events --from … --to …` prints every calendar's events in a
   window as JSON. The tab is shown while mail is on.
+- **The calendar tab remembers which calendars you want.** **Choose
+  calendars…** under the list leaves a calendar out for good: it is not
+  read from the provider and is off the page until you tick it there again.
+  A calendar you keep can still be ticked off and on, and that is
+  remembered too, across reloads and restarts
+  (`~/.mecha/calendar-choices.json`). `mecha-mail events` takes
+  `--skip ACCOUNT CALENDAR_ID` for a calendar to list without reading.
 - **A mail can be marked as a month's card statement from the mail
   reader.** With `invoices` on, each message has a "Card statement…"
   button. Pick the month and read: the page shows which of your approved

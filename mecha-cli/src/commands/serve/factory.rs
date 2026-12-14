@@ -324,9 +324,23 @@ pub(super) async fn run(
 /// (the refusal itself, `Error: …`), or — for a child that died without a
 /// word, which the early-exit path makes reachable — its exit status, never
 /// a bare "failed".
+///
+/// One exception: clap ends a refused command line with a pointer to
+/// `--help`, and its refusal is the *first* line (`error: unexpected
+/// argument …`). That is what an installed child older than its caller
+/// says, and "For more information, try '--help'." told an owner nothing.
 fn refusal(name: &str, stderr: &[u8], status: std::process::ExitStatus) -> String {
     let stderr = String::from_utf8_lossy(stderr);
-    match stderr.lines().rfind(|l| !l.trim().is_empty()) {
+    let mut said = stderr.lines().filter(|l| !l.trim().is_empty());
+    let first = said.next();
+    let last = said.next_back().or(first);
+    let line = match (first, last) {
+        (Some(first), Some(last)) if last.trim_start().starts_with("For more information, try") => {
+            Some(first)
+        }
+        (_, last) => last,
+    };
+    match line {
         Some(line) => line.trim_start_matches("Error: ").to_string(),
         None => format!("`{name}` {status} and said nothing"),
     }
