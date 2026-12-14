@@ -741,6 +741,40 @@ impl Summary {
 mod tests {
     use super::*;
 
+    /// The spellings no pass writes any more are still on disk, and `Kind`,
+    /// `Validator` and `Role` fall back to `Unknown` on a name they do not
+    /// have. So dropping one of these variants would neither fail to
+    /// compile nor fail to parse: its rows would move to the unknown bucket
+    /// and the readout would report a different store. Each retired
+    /// spelling is pinned to its variant here, and written back the same.
+    #[test]
+    fn a_retired_spelling_still_reads_as_its_own_variant() {
+        fn pin<T>(spelling: &str, want: T)
+        where
+            T: serde::de::DeserializeOwned + Serialize + PartialEq + std::fmt::Debug,
+        {
+            let wire = format!("\"{spelling}\"");
+            let read: T = serde_json::from_str(&wire).unwrap();
+            assert_eq!(read, want, "{spelling}");
+            assert_eq!(serde_json::to_string(&read).unwrap(), wire);
+        }
+        pin("point-steer", Kind::PointSteer);
+        pin("point-denial", Kind::PointDenial);
+        pin("point-check", Kind::PointCheck);
+        pin("point-edited-draft", Kind::PointEditedDraft);
+        pin("point-rejected-draft", Kind::PointRejectedDraft);
+        pin("point-surprise", Kind::PointSurprise);
+        pin("point-repeat", Kind::PointRepeat);
+        pin("lesson-source", Kind::LessonSource);
+        pin("released-draft", Validator::ReleasedDraft);
+        pin("rejected-draft", Validator::RejectedDraft);
+        pin("structural-repeat", Validator::StructuralRepeat);
+        pin("unposed", Validator::Unposed);
+        pin("candidate", Role::Candidate);
+        pin("reflector-lesson", Role::ReflectorLesson);
+        pin("appraisal-lesson", Role::AppraisalLesson);
+    }
+
     /// The override isolates the store; unset or empty, it is the home's.
     #[test]
     fn the_comparison_store_root_honours_its_override() {
