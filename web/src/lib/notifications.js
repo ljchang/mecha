@@ -52,7 +52,10 @@ export function shown(listing) {
   const unread = Number.isInteger(listing.unread) && listing.unread >= 0 ? listing.unread : null;
   // Lines that did not parse make the count a lower bound, and it says so.
   const atLeast = Number.isInteger(listing.unreadable) && listing.unreadable > 0;
-  return { state: 'ready', items, unread, atLeast };
+  // How many notifications the log held when this was read: what a clear
+  // hands back, so it covers what was shown and nothing newer.
+  const posted = Number.isInteger(listing.posted) && listing.posted >= 0 ? listing.posted : null;
+  return { state: 'ready', items, unread, atLeast, posted };
 }
 
 // The badge: nothing for zero or unknown, "9+" past nine.
@@ -80,6 +83,13 @@ export function fresh(known, view) {
 export function titleWith(base, view) {
   const mark = badge(view);
   return mark ? `(${mark}) ${base}` : base;
+}
+
+// The body of a "mark all read": all, and how many this page was shown.
+// A listing that did not say clears nothing by count, and the server then
+// clears what it holds.
+export function clearBody(view) {
+  return view.posted === null || view.posted === undefined ? { all: true } : { all: true, posted: view.posted };
 }
 
 // "2 min ago", for the list. Coarse on purpose.

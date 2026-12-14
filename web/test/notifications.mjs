@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   ago,
   badge,
+  clearBody,
   conclusionOf,
   fresh,
   hrefOf,
@@ -75,6 +76,11 @@ assert.deepEqual(seen.toasts, []);
 const before = seen.known;
 seen = fresh(seen.known, broken);
 assert.equal(seen.known, before);
+
+// A clear names how many the page was shown, so one that arrived since
+// stays unread.
+assert.deepEqual(clearBody(shown({ items: [item('a')], unread: 1, posted: 4 })), { all: true, posted: 4 });
+assert.deepEqual(clearBody(shown({ items: [], unread: 0 })), { all: true });
 
 const now = Date.parse('2026-11-20T12:00:00Z');
 assert.equal(ago('2026-11-20T11:59:50Z', now), 'now');

@@ -70,11 +70,10 @@ fn read(root: PathBuf, limit: usize) -> Result<Listing, String> {
 /// bell shows as unknown: it must never read as "nothing waiting".
 fn body(listing: Result<Listing, String>) -> serde_json::Value {
     match listing {
-        Ok(l) => serde_json::json!({
-            "items": l.items,
-            "unread": l.unread,
-            "unreadable": l.unreadable,
-        }),
+        // The listing as it serialises, so a field added to it reaches the
+        // page without a second edit here.
+        Ok(l) => serde_json::to_value(l)
+            .unwrap_or_else(|e| serde_json::json!({ "error": format!("{e}") })),
         Err(e) => serde_json::json!({ "error": e }),
     }
 }
@@ -97,15 +96,21 @@ pub async fn list(Query(q): Query<ListQuery>) -> Response {
 pub struct ReadBody {
     /// One notification, by id.
     id: Option<String>,
-    /// Clear the bell: everything posted up to now.
+    /// Clear the bell.
     #[serde(default)]
     all: bool,
+    /// With `all`: how many notifications the page had been shown
+    /// (`posted` from its last listing). The clear covers those and not
+    /// one that arrived between that listing and the click. Without it,
+    /// every notification in the log now.
+    posted: Option<usize>,
 }
 
-/// POST /api/notifications/read — `{id}` or `{all: true}`.
+/// POST /api/notifications/read — `{id}` or `{all: true, posted: n}`.
 pub async fn mark_read(Json(body): Json<ReadBody>) -> Response {
     let id = body
         .id
+        .as_deref()
         .map(|id| id.trim().to_string())
         .filter(|id| !id.is_empty());
     if id.is_some() == body.all {
@@ -121,7 +126,13 @@ pub async fn mark_read(Json(body): Json<ReadBody>) -> Response {
         let now = Utc::now();
         match &id {
             Some(id) => store.mark_read(id, now),
-            None => store.mark_all_read(now),
+            None => {
+                let posted = match body.posted {
+                    Some(n) => n,
+                    None => store.list(0).map_err(|e| format!("{e:#}"))?.posted,
+                };
+                store.mark_all_read(posted)
+            }
         }
         .map_err(|e| format!("{e:#}"))?;
         read(root, LIMIT)

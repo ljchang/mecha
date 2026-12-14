@@ -1667,10 +1667,9 @@ async fn run_agent(
     record.turns = outcome.turns;
     record.cost_usd = outcome.cost_usd;
     record.blocked_sends = outcome.blocked_sends;
-    record.staged = outcome.tool_calls.iter().filter(|c| c.staged).count() as u32;
     // A declared check the harness ran is not a call the model made
     // (`step::CHECK_TRACE`), and `RunStats::of_run` leaves it out of the same
-    // three counts. They must agree: a conclusion compares refused calls
+    // four counts. They must agree: a conclusion compares refused calls
     // with all calls, and a ledger row and a transcript that count
     // differently would conclude the same run two ways.
     let calls = || {
@@ -1679,6 +1678,7 @@ async fn run_agent(
             .iter()
             .filter(|c| c.name != mecha_core::step::CHECK_TRACE)
     };
+    record.staged = calls().filter(|c| c.staged).count() as u32;
     record.tool_calls = calls().count() as u32;
     // `unknown` counts: naming a tool that does not exist is the environment
     // refusing the call, and it costs the same turn. A denial does not — a
@@ -1889,6 +1889,7 @@ mod tests {
     }
 
     use super::*;
+    use clap::CommandFactory;
 
     /// The join between a run's ledger row and the bell: a run that failed
     /// lands in the log the web app reads, under the mecha home, wherever
@@ -1919,7 +1920,6 @@ mod tests {
         assert_eq!(listing.items[0].notification.name, "morning");
         assert_eq!(listing.items[0].notification.conclusion, Conclusion::Failed);
     }
-    use clap::CommandFactory;
 
     /// A trigger store and a sessions directory in one scratch place.
     fn carry_home(name: &str) -> (TriggerStore, std::path::PathBuf) {

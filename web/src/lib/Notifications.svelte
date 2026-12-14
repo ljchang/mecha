@@ -8,7 +8,7 @@
   // With no tab open nothing interrupts, and what arrived is waiting here on
   // the next visit, because a notification is a record and this only reads it.
   import { apiFetch } from './api.js';
-  import { ago, badge, fresh, hrefOf, kindOf, sentence, shown, titleWith } from './notifications.js';
+  import { ago, badge, clearBody, fresh, hrefOf, kindOf, sentence, shown, titleWith } from './notifications.js';
 
   let { navigate } = $props();
 
@@ -127,7 +127,7 @@
     <header>
       <h2>Notifications</h2>
       {#if view.unread}
-        <button class="clear" onclick={() => markRead({ all: true })}>mark all read</button>
+        <button class="clear" onclick={() => markRead(clearBody(view))}>mark all read</button>
       {/if}
     </header>
     {#if view.state === 'pending'}

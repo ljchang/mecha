@@ -102,9 +102,13 @@ enum Entry {
         id: String,
         at: DateTime<Utc>,
     },
-    /// The owner cleared the bell: everything posted at or before `through`.
+    /// The owner cleared the bell: the first `posted` notifications in the
+    /// log, which is how many the page that cleared it had been shown.
+    /// Counted in log order and never by a time: a notification's `at` is
+    /// when its run ended, which is before its line was written, so "up to
+    /// now" would also read one the owner was never shown.
     ReadThrough {
-        through: DateTime<Utc>,
+        posted: usize,
     },
     /// A newer build's line.
     #[serde(other)]
@@ -129,6 +133,10 @@ pub struct Listing {
     /// Lines that did not parse. Said, because an unread count over a log
     /// with unreadable lines is a lower bound.
     pub unreadable: usize,
+    /// How many notifications the log holds, read or not. What a page hands
+    /// back when it clears the bell, so the clear covers what it was shown
+    /// and nothing that arrived since.
+    pub posted: usize,
 }
 
 pub struct NotificationStore {
@@ -193,8 +201,10 @@ impl NotificationStore {
         })
     }
 
-    pub fn mark_all_read(&self, through: DateTime<Utc>) -> Result<()> {
-        self.append(&Entry::ReadThrough { through })
+    /// Clear the bell for the first `posted` notifications in the log
+    /// ([`Listing::posted`], as the page that asks was shown it).
+    pub fn mark_all_read(&self, posted: usize) -> Result<()> {
+        self.append(&Entry::ReadThrough { posted })
     }
 
     /// The log folded: newest first, each with whether it was read. A
@@ -209,7 +219,7 @@ impl NotificationStore {
         let mut posted: Vec<Notification> = Vec::new();
         let mut seen: HashSet<String> = HashSet::new();
         let mut read: HashSet<String> = HashSet::new();
-        let mut through: Option<DateTime<Utc>> = None;
+        let mut cleared: usize = 0;
         let mut unreadable = 0;
         for line in bytes.split(|b| *b == b'\n') {
             if line.iter().all(|b| b.is_ascii_whitespace()) {
@@ -224,28 +234,31 @@ impl NotificationStore {
                 Ok(Entry::Read { id, .. }) => {
                     read.insert(id);
                 }
-                Ok(Entry::ReadThrough { through: t }) => {
-                    through = Some(through.map_or(t, |old| old.max(t)));
-                }
+                Ok(Entry::ReadThrough { posted: n }) => cleared = cleared.max(n),
                 Ok(Entry::Unknown) => {}
                 Err(_) => unreadable += 1,
             }
         }
-        let is_read = |n: &Notification| read.contains(&n.id) || through.is_some_and(|t| n.at <= t);
-        let unread = posted.iter().filter(|n| !is_read(n)).count();
-        posted.sort_by_key(|n| std::cmp::Reverse(n.at));
-        let items = posted
+        // `posted` is in log order, so a notification's place in it is the
+        // order it was written in, which is what a cleared bell counts.
+        let total = posted.len();
+        let mut folded: Vec<Item> = posted
             .into_iter()
-            .take(limit)
-            .map(|n| Item {
-                read: is_read(&n),
+            .enumerate()
+            .map(|(place, n)| Item {
+                read: place < cleared || read.contains(&n.id),
                 notification: n,
             })
             .collect();
+        let unread = folded.iter().filter(|i| !i.read).count();
+        folded.sort_by_key(|i| std::cmp::Reverse(i.notification.at));
+        folded.truncate(limit);
+        let items = folded;
         Ok(Listing {
             items,
             unread,
             unreadable,
+            posted: total,
         })
     }
 }
@@ -331,9 +344,13 @@ mod tests {
         }
         store.mark_read("c", at(6)).unwrap();
         assert_eq!(store.list(10).unwrap().unread, 2);
-        // Clearing at minute 3 leaves a later arrival unread.
-        store.mark_all_read(at(3)).unwrap();
+        // Clearing what the page was shown leaves a later arrival unread,
+        // though its run ended before the clear: `d` ended at minute 4 and
+        // its line lands after a clear the page made having seen three.
+        let shown = store.list(10).unwrap().posted;
+        assert_eq!(shown, 3);
         store.post(&note("d", 4)).unwrap();
+        store.mark_all_read(shown).unwrap();
         let listing = store.list(10).unwrap();
         assert_eq!(listing.unread, 1);
         let unread: Vec<_> = listing
