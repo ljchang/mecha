@@ -1,0 +1,303 @@
+# General browsing — design
+
+**2026-12-14.** What is being designed: a model in mecha drives a web
+browser, on any site, signed out or signed in as the owner. Nothing here
+is built and nothing is ruled except BR0. §9 holds the decisions.
+
+The owner's words (2026-12-14): "I want to allow general browsing I think.
+It will make the system more flexible and resilient to different ways to
+login and also help with debugging." And, the same day: "this seems like it
+will be a critical feature and requires careful thought for security", and
+that a browser driven by a hosted assistant is something the owner already
+uses routinely, so "this will be a heavily used feature eventually".
+
+| # | Ruling |
+|---|---|
+| BR0 | **mecha gets general, model-driven browsing.** Read as: the direction, with the shape still to be ruled (§9). It reopens `VAULT-DESIGN.md` V4, whose reading was "per-vendor recipes, not a free-driving browser agent", and that file's §10, which left this to "its own design". This is that design. |
+
+## 1. What changes, and what must not
+
+`VAULT-DESIGN.md` rests on two properties: **no model reads a secret, a
+sign-in page or a vendor page**, and **no model chooses a destination**.
+General browsing gives up the second by definition and half of the first:
+a model reads pages and picks where to go.
+
+So it is not a loosening of the vault's browser. It is a second thing
+beside it, and three of the vault's rules cross over unchanged:
+
+- **No model ever reads a secret.** The vault fills a password; the model
+  asks for the fill and never holds the value (§5).
+- **`invoice_fetch` stays as it is.** A recipe is still the right tool for
+  a vendor that repeats every month: no model in the loop, nothing to
+  inject, nothing to approve. General browsing is for what has no recipe.
+- **Bot checks are not evaded.** A CAPTCHA or a new-device page stops the
+  run and goes to the owner (§6).
+
+## 2. The threat, stated before the design
+
+A browser a model drives is all three legs of `TRIFECTA.md` in one tool,
+and one thing the trifecta does not name.
+
+- **Untrusted content.** Every page is someone else's words, read by the
+  model that decides the next click.
+- **A way out the model chooses.** A navigation is a send: the address
+  carries whatever the model puts in its path and query. So is typing into
+  a form. This is `Egress::Chosen`, and `EGRESS-DESIGN.md` D9 already
+  says a host allowlist does not make it less.
+- **Private data**, the moment the session is signed in: the account's
+  pages are the owner's.
+- **Authority.** A signed-in session can *act* as the owner: buy, send,
+  delete, change a setting. An injected page does not need to get data
+  out to do harm. No leak guard covers this, because nothing leaves.
+
+The hosted products the owner uses answer these with per-site permission,
+a confirmation before a risky act, and classifiers that look for an
+injection. Classifiers are a model's judgement, and this repository's rule
+is that a guard is structural or it is not a guard. What follows keeps
+permission and confirmation, puts them in the service and not in a prompt,
+and adds what a local, single-owner install can do that a hosted one
+cannot: separate browsers that share nothing.
+
+## 3. Two browsers, never one
+
+The split is by whether a session holds the owner's sign-in, and the two
+share no profile, no cookie and no process.
+
+| | The open browser | A site session |
+|---|---|---|
+| Signed in | Never | To one site the owner enrolled |
+| May reach | Any public address | That site's listed hosts, nothing else |
+| Profile | New per run, deleted at its end | One per site, kept |
+| Runs in | mecha, under the run's sandbox | The vault's service (`VAULT-DESIGN.md` §4) |
+| Reads (`GET`) | Free | Free, to the listed hosts |
+| Writes | Free: there is no account to act on | Held for the owner (§6) |
+| Legs it brings | Untrusted, `Chosen` | Untrusted, private, and a way out bounded to the site |
+
+**Why not the owner's own browser and profile**, which is what a browser
+extension uses. Three reasons. V3: the owner has no easy browser on the
+host. One profile holds every sign-in at once, so a page read on one site
+is one click from acting on another. And the owner's real sessions would
+then be mecha's to lose.
+
+Both are real Chrome, driven over a pipe and never a debugging port, with
+the flags and the vetting forward proxy `VAULT-DESIGN.md` §4 lists: Chrome
+resolves nothing itself, loopback goes through the proxy, WebRTC's direct
+routes and QUIC are off, and the proxy refuses any name that resolves to a
+loopback, private, link-local or tailnet address (`mecha_netguard`). A
+live third-party page that could reach this machine's own services would
+reach the model server and the web app.
+
+## 4. What the model sees and does
+
+**One tool, a closed set of actions**: open an address, read the page,
+click, type, choose, go back, download, ask for a sign-in fill. One tool
+and not eight, because the tool list is the front of the cached prefix.
+
+**The page comes back as text, never a picture.** A reading of the page's
+structure, each thing that can be acted on carrying a short reference the
+next action names. Images are user turns only (`Block::Image`), and a tool
+result that carried one would break that. Screenshots exist, for the owner
+(§7).
+
+**Every result is from outside** (`ToolOutput::from_outside`), and a site
+session's is private too. So a conversation that browses is tainted as one
+that fetched, and the interlock needs no new rule to know it.
+
+**A driver, not the chat, does the clicking.** `browse { task, site? }`
+starts a child run (`Subagent`) whose only tools are the browser's and a
+folder for downloads: no mail, no graph, no `http_fetch`, no shell. Two
+reasons, and the second is the security one. Page readings are large and
+stay in the child's context. And whatever a page talks the driver into,
+the driver holds nothing but that browser. The child inherits the parent's
+taint and returns its own (`TRIFECTA.md` channel 4); what it hands back is
+prose about outside content, and is treated as that.
+
+## 5. Signing in
+
+This is the owner's "resilient to different ways to login". A recipe
+breaks when a sign-in page moves a button. A model reads the page as it
+is today.
+
+- **The owner enrols a site**: its hosts, and which vault entry signs in
+  to it. Enrolling is an approval with the passkey, as installing a
+  recipe is (V8). A model cannot add a site or a host.
+- **The driver walks the sign-in page and asks the vault to fill.** The
+  action names a field; the service fills it from the entry. **The fill
+  happens only on a page whose origin is one of the entry's hosts**, which
+  is what a password manager's autofill does and why a look-alike page
+  gets nothing.
+- **The value never comes back.** The service knows the secret it typed,
+  so it removes that exact string from every page reading it returns, and
+  never returns a field's own value. A "show password" toggle then shows
+  the owner's live view a password and the model a gap.
+- **A code from a stored seed** is filled the same way (V6). **An emailed
+  link or code** stays the harness's job under rung 3's seven bounds
+  (`VAULT-DESIGN.md` §6); the driver waits for it and never reads the
+  mail.
+- **A site that signs in through a Google account, or asks for the site's
+  own passkey, is still the owner's** (V10), by live view.
+- **A sign-in that lands in another account ends signed out**, as the
+  vault's does.
+
+## 6. Acting as the owner
+
+**A write on a site session is held on the request, not the click.** The
+vault's rule, kept: the service pauses every request from every target
+(frames and workers included) and lets through a `GET` or `HEAD` to a
+listed host. Anything else stops, and the owner is shown the page as it
+stands, the request's method and address, and what it carries. Approve
+sends that one request. This is an outbox draft whose recipient is a
+website.
+
+**Top-level navigation goes only to the site's own hosts.** A page needs
+its asset hosts to render, and those are listed as assets: fetched by the
+page, never navigated to by the model. Otherwise a listed content host is
+a query string the model can write to.
+
+**Reads that a site sends as `POST`** are the hard part, since most
+modern sites do it. The first time one is held, the owner can allow *that
+kind* for that site: method, host, path, and a pattern its body must
+match. The site's list of allowed kinds is part of what the passkey
+approved, and it grows only by the owner's hand. A site is usable
+unattended once its reads are on that list, and never before.
+
+**The open browser has no held writes**: it is signed in to nothing, so a
+form it submits acts for nobody. What it can leak is what its run holds,
+which §8 bounds at the start of the run and not at each click.
+
+**A bot check, a new-device page, a consent screen the driver cannot
+pass**: the run stops with a question, and the owner takes over in the
+live view (§7).
+
+## 7. Watching, taking over, debugging
+
+This is the owner's "help with debugging", and it is where this meets
+`AUTOPILOT-DESIGN.md`.
+
+- **A run card shows the browser while it runs**: the page, the address,
+  the last action. The owner can pause, take the controls, and hand them
+  back.
+- **Every step is recorded**: the action, the address, a screenshot. A
+  failed fetch is then debugged by looking at the page it failed on.
+- **A site session's view and screenshots open only with the passkey**
+  (V16) and are held on the vault's side: they are pictures of the
+  owner's account. The open browser's are ordinary run files.
+- **While the owner drives a site session, the request rule is off**, as
+  `VAULT-DESIGN.md` §8 already states for rung 4, and the host list is
+  not.
+- **A held write and a stop for the owner are notifications**, and items
+  in Needs you.
+
+## 8. Where it sits in the trifecta
+
+**The open browser is `http_fetch` with a page in it**: `Chosen`, and
+refused once a conversation holds both private data and outside content.
+A personal assistant's conversations hold private data most of the time,
+and the first page read arms the second leg, so without more the open
+browser would be refused after one page in most chats. That refusal is
+correct. The fix is to choose *where the browsing run starts*, not to
+weaken the interlock:
+
+1. **A conversation with no private data browses directly.**
+2. **The owner's own words start a clean run.** A browse the owner typed
+   as such, or a schedule's prompt, is not a model's text. The run starts
+   with a fresh conversation and the open browser, and no private tools.
+3. **A browse a model proposes from a private conversation is staged.**
+   The owner sees the whole task text (`EGRESS-DESIGN.md` D8: an
+   escalation shows the whole payload) and releases it; it then runs as
+   2 does. This is `propose_job`'s shape with a run in place of a
+   schedule.
+
+In each case the browsing run never holds private data, so nothing a page
+says can make it send any, and its answer comes back as outside content.
+
+**A site session cannot start clean**: its pages are private. What bounds
+it is §3 and §6: it reaches one site, navigates only there, and cannot
+write without the owner. Its conversation is armed from the first page,
+so every other `Chosen` tool is refused to it, the open browser included.
+**A site session and the open browser are never in one run.**
+
+**Unattended runs.** An owner-written schedule may use the open browser.
+A site session may read unattended once its reads are allowed (§6); a
+write waits in Needs you, and the run ends `needs-you`.
+
+**Learning.** Everything read in a browser is from outside, so
+`learning.rs` already excludes it.
+
+### 8.1 What this does not close
+
+- **A site that shows other people's words inside the owner's account**
+  (webmail, a forum, a shared document). An injection there is read by a
+  driver that can read the whole account. It cannot write, cannot leave
+  the site, and cannot reach another tool, but it can spend the run's
+  budget and it can return a false answer.
+- **A `GET` with a side effect.** Some sites act on a `GET` (a one-click
+  unsubscribe, a share link). The request rule passes it.
+- **The body pattern of an allowed `POST`** is only as tight as it was
+  written.
+- **Approval fatigue.** A held write the owner approves without reading
+  is no guard. The count of holds per site is worth showing.
+- **The site sees the query.** A search typed on a site goes to that
+  site, which already holds the account.
+- **Sites that refuse an automated browser.** Many will. Nothing here
+  works around that.
+- **Whether a local model can drive pages well enough is not known.** It
+  is measured in step 1's gate before anything is built on it.
+
+## 9. Decisions for the owner
+
+**BR1. Build the open browser first?**
+- Yes: it needs nothing of the vault's unbuilt step 2, and it is where
+  the local model's ability to drive a page gets measured (recommended).
+- Start with site sessions, since signing in is the stated need. This
+  waits on the vault's browser service.
+
+**BR2. Whose browser for signed-in work?**
+- A separate profile per enrolled site, in the vault's service
+  (recommended; §3).
+- The owner's own browser and profile, through an extension. Easiest
+  sign-ins, and every session shares one profile.
+
+**BR3. What happens to a write on a signed-in site?**
+- Every one is held for the owner, with "always allow this kind" per
+  site (recommended; §6).
+- The owner marks some sites as free to act on. Faster, and an injected
+  page on such a site acts as the owner.
+- A model judges which acts are risky and asks only for those. This is
+  what hosted products do, and it is a prompt standing in for a guard.
+
+**BR4. A browse proposed from a chat that holds private data.**
+- Staged: the owner reads the task and releases it (recommended; §8).
+- Refused, with a line saying to start it by hand.
+- Allowed with a prompt at each navigation.
+
+**BR5. May unattended runs browse?**
+- Open browser for owner-written schedules; site sessions read-only,
+  writes wait (recommended; §8).
+- Not at first: browsing only from a chat the owner is in.
+
+**BR6. Does the live view of the open browser need the passkey?**
+- No: it shows public pages; the web app's own guard is enough
+  (recommended). Site sessions keep the passkey (V16).
+- Yes, one rule for both.
+
+## 10. Build steps, each with its gate
+
+| # | Step | Gate |
+|---|---|---|
+| 1 | The open browser: the tool, the driver, the proxy, behind a feature that is off by default. | A request to loopback, a private address and a tailnet address is refused, by name and by number; a data channel to an unlisted address gets nothing out; no file of the profile outlives the run; an armed conversation is refused the tool; a download over the cap is refused. A fixed set of tasks on fixture pages and a few public sites is run with the local model and the pass rate is reported, whatever it is. |
+| 2 | The live view and the step record on a run card. | The view opens for a running browse and closes at its end; pause and take over work; a failed step's screenshot is on the card. |
+| 3 | A staged browse from a private conversation (BR4). | The owner sees the whole task; nothing runs before release; the run holds no private tool. |
+| 4 | Site sessions, read-only. Needs the vault's step 2. | The vault's step 2 gate, with a model driving: a canary password is in no transcript or page reading; a fill on a look-alike origin is refused; every non-`GET` is refused and named; a navigation off the site is refused. |
+| 5 | Held writes and allowed kinds (§6). | A held request shows its whole body; approving sends one request; an allowed kind added without the passkey is refused. |
+
+A new feature starts at `ARCHITECTURE.md` §Features, *Adding a feature*.
+
+## 11. Not in this design
+
+- Solving or evading a bot check.
+- Driving the owner's own browser (BR2, unless ruled otherwise).
+- A browser for a persona.
+- Payments. A purchase is a held write like any other, and a site that
+  holds a card is one the owner may choose never to enrol.
+- macOS.
