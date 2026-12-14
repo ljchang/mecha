@@ -320,6 +320,17 @@ jobs:
       - run: pip install fastapi httpx numpy
       - run: python3 scripts/voice/test_breeze_server.py
 
+  # The model-switch handshake (`hold.rs`), every interleaving of its file
+  # operations walked for a few runs and switches. No Rust is built: the
+  # model is a table of the code's steps, and a change to their order there
+  # is made here too.
+  hold-model:
+    name: hold handshake model
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 scripts/test_hold_model.py
+
   # The daytime mail sweep's idle check (scripts/model-idle.sh): its whole job
   # is its exit code — run, skip quietly, or fail so `mecha doctor` sees it —
   # and a change that turns a loud failure quiet is only caught by running
