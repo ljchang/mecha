@@ -9,7 +9,7 @@
   import { apiFetch as fetch } from './api.js';
   import { calendarView } from './calendar-view.svelte.js';
   import {
-    weekStart, weekDates, weekday, addMonths, nowIn, layers, eventsOf, placeDays, placeMonth, clock, choicesFrom,
+    weekStart, weekDates, weekday, addMonths, nowIn, layers, eventsOf, placeDays, placeMonth, clock, choicesFrom, mayAdopt,
     dayLabel, whenLine, asOf, ageSeconds, troubles, layerHues, DAY_NAMES, MIN_DRAWN, VIEWS, viewOf, monthOf, pageBy, rangeLabel,
     draftAt, draftOf, editBody, deleteBody, guestLine, HOLD_MS,
     STALE_AFTER, REFRESH_EVERY, SETTLE_MS, mayRefresh,
@@ -95,20 +95,24 @@
   // Whether a calendar was put in or left out since choosing began: the
   // month is read again on Done, once, not on every tick.
   let reread = false;
+  // Taps not yet answered, and how many there have been. An answer sets
+  // the choices unless a tap is out or one was made while it was being
+  // read: the page's own taps lead, so a slow answer never undoes one, and
+  // a choice made in another tab is learned at the next read.
+  let tapsOut = 0;
+  let taps = 0;
 
   async function read(m, refresh = false) {
+    const tapsBefore = taps;
     const res = await fetch(`/api/calendar/events?month=${m}${refresh ? '&refresh=1' : ''}`);
     if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
     const answer = await res.json();
-    // The first answer that carries the choices sets them; after that the
-    // page's own taps lead, so a slow answer never undoes one.
     const kept = choicesFrom(answer);
-    if (kept && !calendarView.adopted) {
+    if (kept && mayAdopt(tapsOut, tapsBefore, taps)) {
       calendarView.hidden = kept.hidden;
       calendarView.excluded = kept.excluded;
-      calendarView.adopted = true;
     }
-    readChoiceError = answer.choices_error ? `Your calendar choices could not be read, so every calendar is being read: ${answer.choices_error}` : '';
+    readChoiceError = answer.choices_error ? `Your calendar choices could not be read, so every calendar is being read: ${answer.choices_error}. Mend or remove that file on the machine mecha runs on.` : '';
     return answer;
   }
 
@@ -128,7 +132,10 @@
   const calendarOf = (ev) => groups.flatMap((g) => g.calendars).find((c) => c.key === ev.layer);
 
   function openNew(date, minutes) {
-    const cal = writable.find((c) => c.primary) ?? writable[0];
+    // One that is drawn first: an event added to a hidden calendar would
+    // not appear on the page it was added from.
+    const drawn = writable.filter((c) => !calendarView.hidden[c.key]);
+    const cal = drawn.find((c) => c.primary) ?? drawn[0] ?? writable.find((c) => c.primary) ?? writable[0];
     if (!cal) return;
     picked = null;
     formWas = null;
@@ -205,7 +212,9 @@
     else await show(m);
   }
   // Leaving is not Undo: what was saved is sent, whether the tab is left
-  // for another or the page is closed or reloaded under it.
+  // for another or the page is closed or reloaded under it. Either way
+  // nothing here is left to say a refusal on: `writeError` goes with the
+  // component, so a write refused after leaving is not reported.
   $effect(() => () => untrack(() => send(true)));
   $effect(() => {
     if (form && titleField) untrack(() => titleField.focus());
@@ -217,7 +226,10 @@
     const was = { hidden: !!calendarView.hidden[c.key], excluded: !!calendarView.excluded[c.key] };
     calendarView.hidden[c.key] = state === 'hidden';
     calendarView.excluded[c.key] = state === 'excluded';
+    const rereadWas = reread;
     if (was.excluded !== (state === 'excluded')) reread = true;
+    tapsOut += 1;
+    taps += 1;
     try {
       const res = await fetch('/api/calendar/choice', {
         method: 'POST',
@@ -229,7 +241,11 @@
     } catch (e) {
       calendarView.hidden[c.key] = was.hidden;
       calendarView.excluded[c.key] = was.excluded;
+      // Nothing changed, so Done has nothing to read again for.
+      reread = rereadWas;
       tapError = `${c.name}: ${e.message}`;
+    } finally {
+      tapsOut -= 1;
     }
   }
 
@@ -662,7 +678,7 @@
         <label class="frow"><span>Calendar</span>
           <select class="fin" value={`${form.account}\u0000${form.calendar_id}`} onchange={(e) => { const c = writable.find((w) => w.key === e.currentTarget.value); if (c) { form.account = c.account; form.calendar_id = c.id; } }}>
             {#each writable as c (c.key)}
-              <option value={c.key}>{c.account} · {c.name}</option>
+              <option value={c.key}>{c.account} · {c.name}{calendarView.hidden[c.key] ? ' (hidden)' : ''}</option>
             {/each}
           </select>
         </label>

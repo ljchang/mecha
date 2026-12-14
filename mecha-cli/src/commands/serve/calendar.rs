@@ -162,12 +162,13 @@ fn read_choices(path: &std::path::Path) -> Result<Vec<Choice>, String> {
     match std::fs::read_to_string(path) {
         Ok(raw) => {
             let list: Vec<Choice> =
-                serde_json::from_str(&raw).map_err(|e| format!("{CHOICES_FILE}: {e}"))?;
+                serde_json::from_str(&raw).map_err(|e| format!("{}: {e}", path.display()))?;
             // The route never writes more; a file edited past the bound
             // would become an argument list no read could be started with.
             if list.len() > CHOICES_MAX {
                 return Err(format!(
-                    "{CHOICES_FILE}: {} entries, more than the {CHOICES_MAX} it may hold",
+                    "{}: {} entries, more than the {CHOICES_MAX} it may hold",
+                    path.display(),
                     list.len()
                 ));
             }
@@ -176,14 +177,15 @@ fn read_choices(path: &std::path::Path) -> Result<Vec<Choice>, String> {
             let fits = |f: &str| !f.is_empty() && f.len() <= CHOICE_FIELD_MAX && !f.contains('\0');
             if let Some(n) = list.iter().position(|c| !fits(&c.account) || !fits(&c.id)) {
                 return Err(format!(
-                    "{CHOICES_FILE}: entry {} does not name a calendar",
+                    "{}: entry {} does not name a calendar",
+                    path.display(),
                     n + 1
                 ));
             }
             Ok(list)
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(e) => Err(format!("{CHOICES_FILE}: {e}")),
+        Err(e) => Err(format!("{}: {e}", path.display())),
     }
 }
 

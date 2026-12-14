@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {
   addDays, weekday, weekStart, weekDates, monthFor, addMonths, inZone, layerKey, layers, eventsOf,
-  placeWeek, pack, clock, weekLabel, dayLabel, whenLine, asOf, ageSeconds, troubles, layerHues, DAY_MINUTES, mayRefresh, choicesFrom,
+  placeWeek, pack, clock, weekLabel, dayLabel, whenLine, asOf, ageSeconds, troubles, layerHues, DAY_MINUTES, mayRefresh, choicesFrom, mayAdopt,
   placeDays, placeMonth, monthGrid, monthOf, viewOf, pageBy, rangeLabel, monthLabel, dayTitle,
 } from '../src/lib/calendar.js';
 import { VIEW_FEATURE } from '../src/lib/features.js';
@@ -281,6 +281,9 @@ assert.equal(t[1], 'work · Team could not be read: 503 — showing what was rea
 assert.equal(t[2], 'work · Gone could not be read: 403 — nothing to show for it.');
 assert.equal(t[3], 'home could not be read: token revoked — nothing to show for it.');
 assert.deepEqual(troubles({ zone: NY, accounts: [] }), []);
+assert.equal(mayAdopt(0, 2, 2), true);
+assert.equal(mayAdopt(1, 2, 2), false, 'a tap is out');
+assert.equal(mayAdopt(0, 2, 3), false, 'a tap was made while this was read');
 assert.deepEqual(troubles({ zone: NY, accounts: [], skip_error: 'install both' }), ['The calendars you left out are still being read: install both.']);
 const old = troubles({ ...answer, refresh_error: 'the provider is down' }, later);
 assert.equal(old[0], 'Could not refresh: the provider is down — showing what was read on Fri 11 at 2:14pm.');
