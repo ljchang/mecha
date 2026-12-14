@@ -5497,9 +5497,18 @@ so it could not notice one left off. **A reply can be held to the list
 its review showed** (`expect_recipients`, `held_to`): the release names
 the addresses the owner approved, the server works the list out again from
 the thread as it is then, and a different list sends nothing and says
-both. It only refuses and never names a recipient, which is why a model
-setting it gains nothing, and it is in the schema so a release can tell a
-server that knows it from an older one that would ignore it. The review
+both. It never names a recipient: the list that addresses the send is
+always the one the server worked out. But it is not only a refusal. On
+Outlook a held reply is addressed by mecha's rule, where an unheld reply
+to someone else's message is addressed by Graph and follows a `Reply-To`,
+so setting it can move a reply from a `Reply-To` to the sender. The
+server cannot tell a release from a model's call, so the harness keeps
+the argument to the release (`effect::release_only_arg`,
+`carried::release_only_refusal`): the tool wrapper refuses it on any call
+without `ToolCtx::outbox_release`, the loop stages no draft that carries
+it, and it is left out of the schema a model is shown. It is in the
+server's schema so a release can tell a server that knows it from an
+older one that would ignore it, and that release is refused. The review
 asks the same rule through `mecha-mail reply-recipients`, which is a
 command and not a tool. The rule answers a message's sender and does not
 follow a `Reply-To`; the answer names one that points elsewhere

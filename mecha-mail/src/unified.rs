@@ -400,7 +400,7 @@ pub fn tool_definitions(names: &[String], file: &crate::accounts::AccountsFile) 
                     "reply_all": {"type": "boolean", "default": false},
                     "from_only": {"type": "boolean", "default": false, "description": "Address only the message's From address: never its Reply-To, never anyone else."},
                     "expect_from": {"type": "string", "description": "Refuse the reply unless the message being answered is from this address."},
-                    "expect_recipients": {"type": "object", "description": "Set when a reviewed reply is released, not by you. Refuse the reply unless it would go to exactly these addresses.", "properties": {"to": {"type": "array", "items": {"type": "string"}}, "cc": {"type": "array", "items": {"type": "string"}}}},
+                    "expect_recipients": {"type": "object", "description": "Set by the release of a reviewed reply and by nothing else; mecha refuses it on any other call. The reply is sent to the addresses mecha works out from the thread, and only when they are exactly these.", "properties": {"to": {"type": "array", "items": {"type": "string"}}, "cc": {"type": "array", "items": {"type": "string"}}}},
                     "attachments": {"type": "array", "items": {"type": "string"}, "description": "Files to attach, each a path in this chat's folder (for example `attachments/receipt.pdf`, or a file the owner uploaded under `inbox/`). mecha attaches the files themselves when the owner releases the draft, after showing them each file's name and size; a path is never opened by the mail server."}
                 },
                 "required": ["thread_id", "body_markdown"]
@@ -2295,9 +2295,10 @@ pub(crate) fn held_recipients(
 
 /// Where `target` asks for replies, when that is anywhere but its sender:
 /// the addresses of its `Reply-To`. Empty when there is none, or when it
-/// names the sender again, which says nothing. A header that does not parse
-/// is given as its own text, cut short, because a request the review cannot
-/// read is still one the owner should know was made.
+/// names the sender again, which says nothing. A header that does not parse,
+/// or parses to no address at all (an empty group), is given as its own
+/// text, cut short, because a request the review cannot read is still one
+/// the owner should know was made.
 pub(crate) fn asked_reply_to(target: &Email) -> Vec<String> {
     let Some(raw) = target.reply_to.as_deref().map(str::trim) else {
         return Vec::new();
@@ -2305,8 +2306,9 @@ pub(crate) fn asked_reply_to(target: &Email) -> Vec<String> {
     if raw.is_empty() {
         return Vec::new();
     }
-    let Some(asked) = crate::google::gmail::parse_address_list(raw) else {
-        return vec![raw.chars().take(200).collect()];
+    let asked = match crate::google::gmail::parse_address_list(raw) {
+        Some(asked) if !asked.is_empty() => asked,
+        _ => return vec![raw.chars().take(200).collect()],
     };
     let from = target.from_address.trim();
     if asked.iter().all(|a| a.trim().eq_ignore_ascii_case(from)) {
@@ -3408,7 +3410,7 @@ impl MailTools {
                         let target_id = target.provider_id.clone();
                         // A held reply goes to the list that was checked,
                         // and Graph's own addressing is not asked.
-                        let only = match held.clone() {
+                        let only = match held {
                             Some(held) => Some(held),
                             None => match outlook_reply_recipients(
                                 target,
@@ -5774,6 +5776,11 @@ mod tests {
         assert_eq!(asked_reply_to(&asks), Vec::<String>::new());
         asks.reply_to = Some("  ".into());
         assert_eq!(asked_reply_to(&asks), Vec::<String>::new());
+        // A header that names nobody is still a request that was made: an
+        // empty group parses to no address, and "no address" used to read
+        // as "the sender again".
+        asks.reply_to = Some("undisclosed-recipients:;".into());
+        assert_eq!(asked_reply_to(&asks), vec!["undisclosed-recipients:;"]);
 
         // What the reply itself would refuse, the review is told too.
         assert!(reply_addressing_of("work", &mine, me, false, true).is_err());

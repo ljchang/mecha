@@ -300,6 +300,21 @@ pub fn harness_methods(server: FirstParty) -> &'static [&'static str] {
     }
 }
 
+/// The argument of a first-party tool that only the release of a reviewed
+/// draft may set ([`crate::carried::release_only_refusal`]). The mail
+/// server cannot tell a release from any other call, so the harness, which
+/// can, is what keeps the argument to one. `mail_reply`'s
+/// `expect_recipients` holds a reply to the addresses its review showed,
+/// and on Outlook a held reply is addressed by mecha where an unheld one is
+/// addressed by Graph: set by a model it would move a reply from a
+/// message's `Reply-To` to its sender (review of #1083).
+pub fn release_only_arg(server: FirstParty, tool: &str) -> Option<&'static str> {
+    match (server, tool) {
+        (FirstParty::Mail, "mail_reply") => Some("expect_recipients"),
+        _ => None,
+    }
+}
+
 /// Whether a first-party tool sends workspace files with its call: the
 /// table's own word, like `Workspace` above, so no third-party server can
 /// have the harness read a file for it ([`crate::carried`]).
@@ -668,6 +683,18 @@ mod tests {
             (FirstParty::Graph, "mail_reply", false),
         ] {
             assert_eq!(carries_files(server, tool), carries, "{tool}");
+        }
+        // One argument is the release's alone, on the one tool that has it.
+        assert_eq!(
+            release_only_arg(FirstParty::Mail, "mail_reply"),
+            Some("expect_recipients")
+        );
+        for (server, tool) in [
+            (FirstParty::Mail, "mail_send"),
+            (FirstParty::Mail, "mail_forward"),
+            (FirstParty::Graph, "mail_reply"),
+        ] {
+            assert_eq!(release_only_arg(server, tool), None, "{tool}");
         }
         // The harness saves its file into the run's workspace; nothing else
         // a mail server offers is declared that.

@@ -542,6 +542,13 @@ pub trait Tool: Send + Sync {
         None
     }
 
+    /// The argument only the release of a reviewed draft may set, when this
+    /// tool has one ([`crate::carried::release_only_refusal`]). The loop
+    /// stages no draft that carries it.
+    fn release_only_arg(&self) -> Option<&'static str> {
+        None
+    }
+
     /// Whether a server outside the harness provides this tool (an MCP
     /// server's). Asked by a front end deciding what only use can reveal
     /// about a tool (`tool::episodes`: a server's first working call is
