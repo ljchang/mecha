@@ -6,8 +6,9 @@ every account, with the dated things only mecha knows drawn beside them.*
 > **Status: ruled 2026-12-11; steps 1 and 2 built, and step 4's first parts**
 > (§7: the read, the cache, the day, week and month views, the owner's
 > create, change and delete of a one-off event by form, a repeating event
-> created by form, and *only this one* of a series; `ARCHITECTURE.md` §The calendar
-> page). §6 records the rulings. §2 describes the tree before step 1, read at `mecha` 59eb67c0b.
+> created by form, *only this one* and *this and all following* of a
+> series, guests from the form, and drag to move or resize;
+> `ARCHITECTURE.md` §The calendar page). §6 records the rulings. §2 describes the tree before step 1, read at `mecha` 59eb67c0b.
 
 ## 0. The one-sentence shape
 

@@ -313,7 +313,7 @@ assert.equal(layerHues(null).size, 0);
 
 // The owner's edits: forms in wall clock, and only what changed is sent.
 {
-  const { draftAt, draftOf, editBody, deleteBody, guestLine, guestsOf, reached } = await import('../src/lib/calendar.js');
+  const { draftAt, draftOf, editBody, deleteBody, guestLine, guestsOf, reached, shifted } = await import('../src/lib/calendar.js');
   const cal = { account: 'work', id: 'c' };
   const fresh = draftAt('2026-12-15', 9 * 60 + 40, cal);
   assert.deepEqual([fresh.date, fresh.start, fresh.end_date, fresh.end], ['2026-12-15', '09:30', '2026-12-15', '10:30']);
@@ -381,6 +381,25 @@ assert.equal(layerHues(null).size, 0);
   assert.equal(reached('a@x.org, b@x.org', undefined), 2);
   assert.equal(reached('A@x.org', ['a@x.org']), 1);
   assert.equal(reached('', []), 0);
+  // A drag is the form with other times: a move keeps the length and
+  // snaps to a quarter hour, a pull on the end changes the end alone.
+  const base = { ...was, date: '2031-05-06', start: '09:00', end_date: '2031-05-06', end: '10:00' };
+  const at = (f) => [f.date, f.start, f.end_date, f.end];
+  assert.deepEqual(at(shifted(base, 'move', 2, 97)), ['2031-05-08', '10:30', '2031-05-08', '11:30']);
+  assert.deepEqual(at(shifted(base, 'move', -1, -7)), ['2031-05-05', '09:00', '2031-05-05', '10:00']);
+  // The start stays in its day, and a late one ends the next morning.
+  assert.deepEqual(at(shifted(base, 'move', 0, -2000)), ['2031-05-06', '00:00', '2031-05-06', '01:00']);
+  assert.deepEqual(at(shifted(base, 'move', 0, 2000)), ['2031-05-06', '23:45', '2031-05-07', '00:45']);
+  assert.deepEqual(at(shifted(base, 'end', 5, 40)), ['2031-05-06', '09:00', '2031-05-06', '10:45']);
+  // Never shorter than a step, never past midnight.
+  assert.deepEqual(at(shifted(base, 'end', 0, -600)), ['2031-05-06', '09:00', '2031-05-06', '09:15']);
+  assert.deepEqual(at(shifted(base, 'end', 0, 6000)), ['2031-05-06', '09:00', '2031-05-07', '00:00']);
+  const dragged = shifted(base, 'move', 0, 30);
+  assert.equal(dragged.startMin, 570);
+  assert.equal(dragged.endMin, 630);
+  // It saves as any change does: only the times, and nothing when let go where it began.
+  assert.deepEqual(Object.keys(editBody(dragged, base).body).sort(), ['account', 'all_day', 'calendar_id', 'end_time', 'event_id', 'op', 'start_time']);
+  assert.deepEqual(editBody(shifted(base, 'move', 0, 4), base), { same: true });
   // One of a series, from this one on: said in the request, never for a
   // change that changes nothing, and not for one that moves the day.
   assert.equal(editBody({ ...was, title: 'Review 2', scope: 'following' }, was).body.scope, 'following');
