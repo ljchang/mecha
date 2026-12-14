@@ -556,6 +556,22 @@ machine from starting is one people turn off.
   difference is four tasks, all lost at `high` (p ≈ 0.13 alone), but the
   thinking it bought was measured. Its longest single thought at `xhigh` was
   about 3,500 characters, well inside the preset's `reasoning-budget = 4096`.
+
+  **A spoken turn may name its own level** (`spoken_reasoning_effort` on the
+  entry; `ProviderConfig`). A persona's spoken turn marks its requests
+  (`RunContext::spoken`, beside the 1,024-token cap), and the entry's spoken
+  word goes in place of its everyday one, under the same rules: only to the
+  model the entry names, never beside a declined thinking. Measured on Qwen4
+  (2026-12-14, b13129, one slot, 20 spoken turns of two real calls, 80
+  samples a level, from the request to the first spoken word): median 2.3 s
+  and 5.5 s at the 90th percentile on the default `high`, 1.2 s and 3.2 s on
+  `low`, under 0.1 s with thinking off. At `high` it thought on 79 of 80
+  turns, a median 548 characters, so the cap did not bind; `low` halved
+  that. What `low` costs the reply was not judged. The level is rendered
+  into the prompt, so the first spoken turn after a typed one may re-read
+  the chat's prefix once (an earlier protocol that alternated levels per
+  request re-read it every time, 2026-12-06). No preset check covers this
+  word: a preset's level and a spoken level differ by design.
   A wrong word is a template
   exception, which the server returns as a 500, which is retried as a server
   error before the turn fails; the server's journal names the value.

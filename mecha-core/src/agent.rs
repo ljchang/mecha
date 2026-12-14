@@ -426,6 +426,11 @@ pub struct RunContext {
     /// agent because one persona agent answers both typed and spoken turns,
     /// and only a spoken turn has someone waiting in silence for it.
     pub think_budget: Option<u32>,
+    /// A spoken turn's run: every request of it is marked
+    /// [`CompletionRequest::spoken`], so a provider that names a level for
+    /// spoken turns sends that one. Per run for the same reason as
+    /// `think_budget`: one persona agent answers typed and spoken turns.
+    pub spoken: bool,
     /// The harness's words for this run alone (PERSONA-CONTEXT-DESIGN.md
     /// §5.1): added to every request of the run, at the end of its last user
     /// message (`message::attach_notes`), and **never written into
@@ -1120,6 +1125,7 @@ impl RunContext {
             outbox: None,
             mailbox: None,
             think_budget: None,
+            spoken: false,
             notes: Arc::from(Vec::new()),
             jobs: None,
             end_after_deferral: false,
@@ -1145,6 +1151,12 @@ impl RunContext {
     /// Cap the model's reasoning per request in this run; see the field.
     pub fn with_think_budget(mut self, tokens: u32) -> Self {
         self.think_budget = Some(tokens);
+        self
+    }
+
+    /// Mark this run as a spoken turn's ([`RunContext::spoken`]).
+    pub fn with_spoken(mut self) -> Self {
+        self.spoken = true;
         self
     }
 
@@ -4470,6 +4482,7 @@ impl Agent {
                 } else {
                     cx.think_budget
                 },
+                spoken: cx.spoken,
                 local_only: false,
                 trailing_notes: notes.tail.len(),
                 // The closing request keeps the tools listed (the cached
@@ -6214,6 +6227,7 @@ impl Agent {
             cache_prompt: self.cfg.cache_prompt,
             think: None,
             think_budget: cx.think_budget,
+            spoken: cx.spoken,
             local_only: false,
             trailing_notes: notes.tail.len(),
             tool_choice: crate::message::ToolChoice::Auto,
@@ -11042,6 +11056,28 @@ mod tests {
         );
         let budgets: Vec<Option<u32>> = seen.iter().map(|r| r.think_budget).collect();
         assert_eq!(budgets, vec![Some(1024); 4]);
+        assert!(
+            seen.iter().all(|r| !r.spoken),
+            "a run nobody marked spoken sends no spoken request"
+        );
+        drop(seen);
+
+        // A spoken turn's mark rides the same way: every request of the
+        // run, the forced final one included, and none of another run's.
+        let mut turns: Vec<CompletionResponse> = (0..3).map(|_| looping()).collect();
+        turns.push(assistant(
+            vec![Block::text("here is what I have")],
+            StopReason::EndTurn,
+        ));
+        let (mut agent, provider) = agent_with(turns, PermissionMode::Allow);
+        agent.cfg.max_turns = 3;
+        agent.cfg.force_final_answer = true;
+        let cx = (**agent.context()).clone().with_spoken();
+        let mut convo = Conversation::user("loop forever");
+        agent.run_in(&cx, &mut convo, None).await.unwrap();
+        let seen = provider.seen.lock().unwrap();
+        assert_eq!(seen.len(), 4);
+        assert!(seen.iter().all(|r| r.spoken), "every request is marked");
     }
 
     // --- the situation brief (3a) ---

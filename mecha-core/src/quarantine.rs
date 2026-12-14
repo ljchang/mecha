@@ -189,6 +189,7 @@ impl QuarantinedPass {
             cache_prompt: self.cache_prompt,
             think: self.think,
             think_budget: None,
+            spoken: false,
             local_only: self.local_only,
             trailing_notes: 0,
             tool_choice: crate::message::ToolChoice::Auto,

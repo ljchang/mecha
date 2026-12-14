@@ -1669,6 +1669,7 @@ mod tests {
             cache_prompt: false,
             think: None,
             think_budget: None,
+            spoken: false,
             local_only: false,
             trailing_notes: 1,
             tool_choice: ToolChoice::Auto,

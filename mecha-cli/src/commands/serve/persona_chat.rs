@@ -15839,7 +15839,9 @@ mod tests {
 
     /// A spoken turn reasons within `SPOKEN_THINK_BUDGET`; a typed turn in the
     /// same chat leaves the server's own budget. Without the cap, a call waits
-    /// in silence while the persona re-drafts its reply.
+    /// in silence while the persona re-drafts its reply. And only the spoken
+    /// turn's request is marked spoken, which is what lets a provider's entry
+    /// name a lower thinking level for it (`spoken_reasoning_effort`).
     #[tokio::test]
     async fn a_call_turn_caps_the_personas_thinking_and_a_typed_turn_does_not() {
         let w = world_with(Mode::Say("The dig went well.".into()));
@@ -15868,6 +15870,8 @@ mod tests {
             ],
             "typed, spoken, typed"
         );
+        let marks: Vec<bool> = w.seen.lock().unwrap().iter().map(|r| r.spoken).collect();
+        assert_eq!(marks, vec![false, true, false], "typed, spoken, typed");
     }
 
     /// The call note in the newest owner turn of a request, if any.

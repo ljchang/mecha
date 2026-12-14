@@ -441,6 +441,12 @@ pub struct CompletionRequest {
     /// `--reasoning-budget`). `None` sends nothing. Anthropic's adaptive
     /// thinking takes no budget, so it is not sent there.
     pub think_budget: Option<u32>,
+    /// Someone is waiting in silence for this reply: a persona's spoken turn
+    /// (`persona::turn`). A provider whose entry names a level for such a
+    /// turn (`ProviderConfig::spoken_reasoning_effort`) sends that word in
+    /// place of its everyday one; every other provider ignores it. `false`
+    /// everywhere else, so every other request is sent exactly as before.
+    pub spoken: bool,
     /// This request's bytes must not leave the machine: a provider that is
     /// not [`local`](crate::provider::Provider::local) refuses it by name,
     /// and a `Failover` skips a fallback that is not local for it. Set by a

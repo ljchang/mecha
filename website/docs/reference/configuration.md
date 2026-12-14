@@ -110,6 +110,7 @@ enforced by the merge, not asked for in a comment. See
 | `temperature` | float | unset | Sampling temperature, sent verbatim by backends that accept one. Rejected on `anthropic`. |
 | `seed` | integer | unset | Sampling seed for repeatable draws. Rejected on `anthropic`. |
 | `reasoning_effort` | string | unset | The thinking level a llama-server's chat template reads, sent as `chat_template_kwargs.reasoning_effort` on every request that does not turn thinking off. In the template's own words (see below). Only on a `local` provider with a `base_url` that names a `model`, and sent only on requests for that model. |
+| `spoken_reasoning_effort` | string | unset | The level sent in place of `reasoning_effort` on a persona's spoken turn (a voice call). Same vocabulary and the same limits. Unset, a spoken turn is sent as a typed one is. |
 | `context_window` | integer | unset | Context available to one request; for llama-server, the per-slot window. |
 | `vision` | bool | inferred from provider kind | Defaults to enabled for `anthropic`, disabled for `openai`, `local`, and `openai-compatible`. Enable only when the endpoint and model accept images. |
 | `max_retries` | integer | `3` | Retries per request on transient failures (429, 5xx, transport). `0` disables. |
@@ -175,6 +176,21 @@ kind = "local"
 base_url = "http://127.0.0.1:8080"
 model = "inkling-2-mini"
 reasoning_effort = "low"   # shorter thinking, faster replies
+```
+
+`spoken_reasoning_effort` names a second level for a persona's spoken turns,
+where someone is waiting in silence for the first word. It follows every rule
+above: the template's own word, a `local` entry with a `base_url` that names
+its `model`, sent only to that model and never beside thinking turned off. On
+Qwen4, `low` roughly halved the wait for the first spoken word against the
+default `high` (a median 1.2 s against 2.3 s over 20 spoken turns):
+
+```toml
+[providers.qwen4]
+kind = "local"
+base_url = "http://127.0.0.1:8080"
+model = "qwen4-35b-a3b"
+spoken_reasoning_effort = "low"   # typed turns keep the template's default
 ```
 
 `fallbacks` is empty by default: strict beats silently answering with a different

@@ -38,6 +38,9 @@ pub struct OpenAiCompatible {
     seed: Option<u64>,
     /// `ProviderConfig::reasoning_effort`, for a llama-server only.
     reasoning_effort: Option<String>,
+    /// `ProviderConfig::spoken_reasoning_effort`: the level a spoken turn's
+    /// request carries in place of `reasoning_effort`.
+    spoken_reasoning_effort: Option<String>,
     id: String,
     vision: bool,
     structured_output: crate::config::StructuredOutput,
@@ -94,18 +97,20 @@ impl OpenAiCompatible {
         // this must not believe a model is thinking less when it is not.
         // Trimmed once and stored trimmed: `" low "` checked as `low` but
         // sent as written raised Qwen3.8's template (review of #921).
-        let reasoning_effort = match cfg.reasoning_effort.as_deref() {
-            None => None,
-            Some(effort) => {
+        let level = |key: &str, word: Option<&str>| -> Result<Option<String>> {
+            let Some(effort) = word else {
+                return Ok(None);
+            };
+            {
                 anyhow::ensure!(
                     llama_server,
-                    "`reasoning_effort` is read by a llama-server's chat template; this \
+                    "`{key}` is read by a llama-server's chat template; this \
                      provider is not one (`kind = \"local\"` with a `base_url`)"
                 );
                 let effort = effort.trim();
                 anyhow::ensure!(
                     !effort.is_empty(),
-                    "`reasoning_effort` is empty: name the template's level, or remove the line"
+                    "`{key}` is empty: name the template's level, or remove the line"
                 );
                 // The word belongs to one model's template. An entry naming
                 // no model does not choose the template that reads it: on
@@ -121,14 +126,21 @@ impl OpenAiCompatible {
                 // resident one.
                 anyhow::ensure!(
                     cfg.model.is_some(),
-                    "`reasoning_effort` cannot ride on an entry that names no `model`: the entry \
+                    "`{key}` cannot ride on an entry that names no `model`: the entry \
                      does not choose which model reads it (on a router, whichever is loaded), and \
                      a word one template takes another raises on. Set it in that model's router \
                      preset (`reasoning-effort = {effort}`), or name the model"
                 );
-                Some(effort.to_string())
+                Ok(Some(effort.to_string()))
             }
         };
+        let reasoning_effort = level("reasoning_effort", cfg.reasoning_effort.as_deref())?;
+        // A spoken turn's level, under the same three refusals: it is the
+        // same template's word, sent to the same model.
+        let spoken_reasoning_effort = level(
+            "spoken_reasoning_effort",
+            cfg.spoken_reasoning_effort.as_deref(),
+        )?;
         Ok(Self {
             // Two clients, chosen per request by the body's `stream` flag —
             // see `provider::HttpClients` for why one cannot do both jobs.
@@ -159,6 +171,7 @@ impl OpenAiCompatible {
             temperature: cfg.temperature,
             seed: cfg.seed,
             reasoning_effort,
+            spoken_reasoning_effort,
             id: cfg.kind.clone(),
             vision: cfg.vision_enabled(),
             structured_output: cfg.structured_output,
@@ -242,8 +255,16 @@ impl OpenAiCompatible {
         // timeout, the sentence spoken undirected. Dropped for every template
         // rather than only the ones that raise, because nothing here knows
         // which template it is talking to; a router's preset is the remedy.
+        //
+        // A spoken turn (`req.spoken`) carries the entry's spoken level
+        // where it names one, under the same conditions; an entry that names
+        // none sends a spoken turn its everyday word, as before.
+        let effort = match (req.spoken, &self.spoken_reasoning_effort) {
+            (true, Some(spoken)) => Some(spoken),
+            _ => self.reasoning_effort.as_ref(),
+        };
         if let (Some(effort), true) = (
-            &self.reasoning_effort,
+            effort,
             self.llama_server && req.model == self.default_model && req.think != Some(false),
         ) {
             kwargs.insert("reasoning_effort".into(), json!(effort));
@@ -1033,6 +1054,7 @@ mod tests {
             cache_prompt: false,
             think: None,
             think_budget: None,
+            spoken: false,
             local_only: false,
             trailing_notes: 0,
             tool_choice: crate::message::ToolChoice::Auto,
@@ -1092,6 +1114,7 @@ mod tests {
             .is_none());
         let capped = CompletionRequest {
             think_budget: Some(1024),
+            spoken: false,
             trailing_notes: 0,
             tool_choice: crate::message::ToolChoice::Auto,
             ..plain_req()
@@ -1202,6 +1225,7 @@ mod tests {
         let declined = CompletionRequest {
             think: Some(false),
             think_budget: None,
+            spoken: false,
             trailing_notes: 0,
             tool_choice: crate::message::ToolChoice::Auto,
             ..own_req()
@@ -1305,6 +1329,106 @@ mod tests {
         assert!(err.contains("`[agent] effort`"), "{err}");
     }
 
+    /// A spoken turn's request carries the entry's spoken level in place of
+    /// its everyday one, under the same conditions; a typed turn's request
+    /// is sent as before, and so is a spoken one on an entry naming none.
+    /// Fails on a body that reads only `reasoning_effort`.
+    #[test]
+    fn a_spoken_turn_carries_the_entrys_spoken_level_and_a_typed_one_does_not() {
+        let entry = |effort: Option<&str>, spoken: Option<&str>| ProviderConfig {
+            kind: "local".into(),
+            base_url: Some("http://127.0.0.1:8080".into()),
+            model: Some("qwen4-35b-a3b".into()),
+            reasoning_effort: effort.map(String::from),
+            spoken_reasoning_effort: spoken.map(String::from),
+            ..Default::default()
+        };
+        let build = |effort, spoken| OpenAiCompatible::from_config(&entry(effort, spoken));
+        let typed = || CompletionRequest {
+            model: "qwen4-35b-a3b".into(),
+            ..plain_req()
+        };
+        let spoken = || CompletionRequest {
+            spoken: true,
+            ..typed()
+        };
+        let kwargs = |p: &OpenAiCompatible, r: &CompletionRequest| {
+            p.body(r, false).get("chat_template_kwargs").cloned()
+        };
+
+        // Only the spoken level named: a typed turn sends no word at all.
+        let p = build(None, Some(" low ")).unwrap();
+        assert_eq!(kwargs(&p, &typed()), None);
+        assert_eq!(
+            kwargs(&p, &spoken()),
+            Some(json!({"reasoning_effort": "low"})),
+            "stored trimmed, sent on the spoken turn"
+        );
+        // Both named: each turn gets its own.
+        let p = build(Some("xhigh"), Some("low")).unwrap();
+        assert_eq!(
+            kwargs(&p, &typed()),
+            Some(json!({"reasoning_effort": "xhigh"}))
+        );
+        assert_eq!(
+            kwargs(&p, &spoken()),
+            Some(json!({"reasoning_effort": "low"}))
+        );
+        // No spoken level: a spoken turn is sent as a typed one is.
+        let p = build(Some("xhigh"), None).unwrap();
+        assert_eq!(
+            kwargs(&p, &spoken()),
+            Some(json!({"reasoning_effort": "xhigh"}))
+        );
+        // The same two conditions as the everyday word: never beside a
+        // declined thinking (Qwen4's template raises on the pair), and only
+        // to the model the entry names.
+        let p = build(None, Some("low")).unwrap();
+        let declined = CompletionRequest {
+            think: Some(false),
+            ..spoken()
+        };
+        assert_eq!(
+            kwargs(&p, &declined),
+            Some(json!({"enable_thinking": false}))
+        );
+        let elsewhere = CompletionRequest {
+            model: "inkling-2-mini".into(),
+            ..spoken()
+        };
+        assert_eq!(kwargs(&p, &elsewhere), None);
+
+        // And the same refusals at construction, each naming this key.
+        let refused = |cfg: ProviderConfig| {
+            OpenAiCompatible::from_config(&cfg)
+                .err()
+                .expect("refused")
+                .to_string()
+        };
+        let err = refused(ProviderConfig {
+            kind: "openai".into(),
+            spoken_reasoning_effort: Some("low".into()),
+            ..Default::default()
+        });
+        assert!(err.contains("`spoken_reasoning_effort`"), "{err}");
+        let err = refused(entry(None, Some("  ")));
+        assert!(err.contains("`spoken_reasoning_effort` is empty"), "{err}");
+        let err = refused(ProviderConfig {
+            model: None,
+            ..entry(None, Some("low"))
+        });
+        assert!(err.contains("names no `model`"), "{err}");
+        let err = crate::provider::anthropic::Anthropic::from_config(&ProviderConfig {
+            kind: "anthropic".into(),
+            spoken_reasoning_effort: Some("low".into()),
+            ..Default::default()
+        })
+        .err()
+        .expect("refused on anthropic")
+        .to_string();
+        assert!(err.contains("`spoken_reasoning_effort`"), "{err}");
+    }
+
     #[test]
     fn enable_thinking_is_sent_only_when_a_request_declines_it() {
         let p = provider(None, None);
@@ -1319,6 +1443,7 @@ mod tests {
             &CompletionRequest {
                 think: Some(false),
                 think_budget: None,
+                spoken: false,
                 trailing_notes: 0,
                 tool_choice: crate::message::ToolChoice::Auto,
                 ..plain_req()

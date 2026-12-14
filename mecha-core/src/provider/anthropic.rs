@@ -39,9 +39,9 @@ impl Anthropic {
         // Refused up front rather than silently dropped: someone who pinned the
         // sampler for repeatable evals must not believe it is pinned here.
         anyhow::ensure!(
-            cfg.reasoning_effort.is_none(),
-            "`reasoning_effort` is a llama-server chat template's; on this provider effort is \
-             `[agent] effort`"
+            cfg.reasoning_effort.is_none() && cfg.spoken_reasoning_effort.is_none(),
+            "`reasoning_effort` and `spoken_reasoning_effort` are a llama-server chat \
+             template's; on this provider effort is `[agent] effort`"
         );
         if cfg.temperature.is_some() || cfg.seed.is_some() {
             bail!(
@@ -973,6 +973,7 @@ mod tests {
             cache_prompt: false,
             think: None,
             think_budget: None,
+            spoken: false,
             local_only: false,
             trailing_notes: 0,
             tool_choice: crate::message::ToolChoice::Auto,
@@ -1434,6 +1435,7 @@ mod retry_tests {
             cache_prompt: false,
             think: None,
             think_budget: None,
+            spoken: false,
             local_only: false,
             trailing_notes: 0,
             tool_choice: crate::message::ToolChoice::Auto,
@@ -3037,6 +3039,7 @@ text = "Leave work better than you found it."
                 cache_prompt: false,
                 think: None,
                 think_budget: None,
+                spoken: false,
                 local_only: false,
                 trailing_notes: 0,
                 tool_choice: crate::message::ToolChoice::Auto,

@@ -398,6 +398,7 @@ impl Default for Config {
                 temperature: None,
                 seed: None,
                 reasoning_effort: None,
+                spoken_reasoning_effort: None,
                 context_window: None,
                 // `None`, not `Some(true)`: the per-kind default in
                 // `vision_enabled` is the one place that decision is made,
@@ -519,6 +520,16 @@ pub struct ProviderConfig {
     /// Never sent on a request that turns thinking off: Qwen4's template
     /// raises on that pair, so its level lives here and not in its preset.
     pub reasoning_effort: Option<String>,
+    /// The level sent in place of `reasoning_effort` on a persona's spoken
+    /// turn (a voice call), where someone waits in silence for the first
+    /// word: the template's own word again, under every rule above (a
+    /// llama-server, an entry that names its `model`, only to that model,
+    /// never beside a declined thinking). Unset, a spoken turn is sent as a
+    /// typed one is. Measured on Qwen4 on 2026-12-14 over 20 spoken turns:
+    /// first word at a median 2.3 s on the template's default `high`, 1.2 s
+    /// on `low`. The level is a term of the prompt, so the first spoken turn
+    /// after a typed one may re-read the chat's prefix once.
+    pub spoken_reasoning_effort: Option<String>,
     /// How many tokens this model's context holds — for a local server, the
     /// `-c` it was started with.
     ///
@@ -1993,6 +2004,7 @@ impl Config {
                 // (review of #941).
                 if p.model.as_deref() != Some(v.as_str()) {
                     p.reasoning_effort = None;
+                    p.spoken_reasoning_effort = None;
                 }
                 p.model = Some(v);
             }
@@ -2927,13 +2939,26 @@ mod tests {
         // model swapped in takes none, the same model keeps it (review of #941).
         let mut c = fresh();
         c.providers.get_mut("local").unwrap().reasoning_effort = Some("low".into());
+        c.providers
+            .get_mut("local")
+            .unwrap()
+            .spoken_reasoning_effort = Some("low".into());
         c.merge_env_from(env(&[("MECHA_MODEL", "qwen4-35b-a3b")]));
         assert_eq!(c.providers["local"].reasoning_effort, None);
+        assert_eq!(c.providers["local"].spoken_reasoning_effort, None);
         let mut c = fresh();
         c.providers.get_mut("local").unwrap().reasoning_effort = Some("low".into());
+        c.providers
+            .get_mut("local")
+            .unwrap()
+            .spoken_reasoning_effort = Some("low".into());
         c.merge_env_from(env(&[("MECHA_MODEL", "local")]));
         assert_eq!(
             c.providers["local"].reasoning_effort.as_deref(),
+            Some("low")
+        );
+        assert_eq!(
+            c.providers["local"].spoken_reasoning_effort.as_deref(),
             Some("low")
         );
 

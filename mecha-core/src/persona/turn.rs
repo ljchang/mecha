@@ -86,7 +86,8 @@ pub struct Turn<'a> {
     /// the change, so no scene reader is stamped (a second read could turn
     /// a clothes edit into a pose, review of #610).
     pub panel: bool,
-    /// A spoken turn, which caps thinking (`SPOKEN_THINK_BUDGET`).
+    /// A spoken turn, which caps thinking (`SPOKEN_THINK_BUDGET`) and marks
+    /// the run spoken (`RunContext::spoken`).
     pub spoken: bool,
     /// The run's notes (PERSONA-CONTEXT-DESIGN.md §5.1).
     pub notes: Vec<String>,
@@ -237,9 +238,11 @@ pub fn context(agent: &Agent, turn: Turn<'_>) -> RunContext {
     // A persona's run ends as soon as its picture is queued: nothing after
     // the picture is the persona's job (IMAGE-DESIGN.md §5.5).
     cx.end_after_deferral = true;
-    // Someone is waiting in silence on a spoken turn.
+    // Someone is waiting in silence on a spoken turn: the cap bounds the
+    // worst case, and the mark lets the provider's entry name a lower
+    // thinking level for it (`ProviderConfig::spoken_reasoning_effort`).
     if turn.spoken {
-        cx = cx.with_think_budget(SPOKEN_THINK_BUDGET);
+        cx = cx.with_think_budget(SPOKEN_THINK_BUDGET).with_spoken();
     }
     cx
 }

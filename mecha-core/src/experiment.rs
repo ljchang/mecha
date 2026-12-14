@@ -3687,6 +3687,7 @@ pub fn child_invocation(
                 // may raise on (review of #941).
                 if provider.model.as_deref() != Some(m.as_str()) {
                     provider.reasoning_effort = None;
+                    provider.spoken_reasoning_effort = None;
                 }
                 provider.model = Some(m.clone());
             }
@@ -4905,6 +4906,7 @@ rationale = "no notice, fewer turns"
                 kind: "local".into(),
                 model: Some("big".into()),
                 reasoning_effort: Some("low".into()),
+                spoken_reasoning_effort: Some("low".into()),
                 ..Default::default()
             },
         );
@@ -4914,6 +4916,10 @@ rationale = "no notice, fewer turns"
         assert_eq!(
             inv.config.providers["small"].reasoning_effort, None,
             "the level named for `big` does not ride to `tiny`"
+        );
+        assert_eq!(
+            inv.config.providers["small"].spoken_reasoning_effort, None,
+            "nor does its spoken level"
         );
         assert_eq!(inv.config.providers["small"].seed, Some(2));
         assert_eq!(
