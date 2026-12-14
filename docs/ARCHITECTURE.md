@@ -1586,9 +1586,9 @@ are `Feature::ImageLearning`'s, so with the switch off they answer
 
 **The picture judges are one module, `picture_judges`, and judges call
 instruments.** Every judge of a finished picture is there, which is to say
-whatever reads one against what was asked for and gives a verdict; the two
-checks that run inside a draw and decide what the job draws next (the count
-after a render, a re-shoot's second pass) stay `imagegen`'s. In the module:
+whatever reads one against what was asked for and gives a verdict; what
+runs inside a draw and decides what the job draws next (the count after a
+render, a re-shoot's second pass) stays `imagegen`'s. In the module:
 the battery's questions and the identity judge (`battery`), how a question
 reaches a model (`ask`), a judgement kept as counts with the closed list of
 judges read off it (`reading`, `Judge`), and every line that turns a face's
@@ -1662,10 +1662,46 @@ picture is asked about again next time, and three such pictures in a row
 stop the run: a model server that is down, or whose thinking eats every
 reply, cannot fill the file with readings that say nothing. A refusal and
 an answer nobody could read are the picture's own outcome and are kept, and
-`--again` is the way to ask afresh. The count SAM makes of a new
-picture (`PeopleCheck`) is not one of these judges: it runs only inside a
-picture job that has just drawn (`SEGMENTATION-DESIGN.md` §3), so a
-picture drawn before it could be counted is not counted here.
+`--again` is the way to ask afresh.
+
+**The count SAM makes is on the list too, asked of a picture already drawn**
+(`Judge::PeopleCounted`, `picture_judges::count`, 2026-12-14). Inside a
+draw it is `PeopleCheck`'s and decides what the job draws next; outside one
+`ImageGenerate::count_people` asks the same graph of an old picture, so the
+one judge that already gates has a row beside the owner's verdicts, where
+its figures were measured by hand before. `mecha imagelearn calibrate`
+counts every rated picture whose reading has no count yet, without asking
+the vision model again, and keeps it as `Reading::counted`; a reading made
+before then has none, which the judge reads as could not say. A picture
+with nothing to read a count against is not counted and the reason is
+tallied: no people on record, or a scene whose words name more people than
+its cast, which a draw does not count either (`count::Skipped`). The table
+reads a plain over; a draw acts on less, leaving a first count two or more
+over alone. **A count outside a job must keep the memory gauge true.**
+Inside a job SAM never loads without the image model
+(`SEGMENTATION-DESIGN.md` §3), because `/system_stats` cannot tell which
+model a server has loaded, and a server holding SAM alone would be charged
+a reload and not the cold load, about 8 GiB short. So where the stats do
+not say the server has loaded, cold and unknown alike, the count first
+writes `SEGMENTER_ALONE` into the shared held-model record. That is no
+model's file name, so every picture reads as a switch
+(`ComfyUi::switching`), and a switch is charged cold; the picture's own
+draw writes its model over the mark, and an idle unload leaves the mark
+(`released`). A mark that cannot be written stops the count
+(`a_count_whose_mark_cannot_be_written_is_not_made`), and a draw that
+fails after writing its model over the mark puts the mark back, since it
+may have ended before the model loaded
+(`a_failed_first_picture_leaves_the_server_marked_as_holding_sam_alone`).
+A server that reads as loaded is left as its record says. The limits, each
+on the safe side or outside one install, are `SEGMENTATION-DESIGN.md`
+§3's. Not on a Mac, whose gauge charges every picture cold already
+(`marks_segmenter_alone`). The count asks the floor for SAM's own need, and
+a run of counts ends by giving SAM's memory back where SAM is all the
+server holds, marked or released before the counts, since the command's
+process ends with no idle unload of its own; a server whose record names a
+model keeps it (`release_segmenter`). An image server that cannot count is
+its own trouble and never the picture's: nothing is kept, and three in a
+row end the counting with the table printed from what there is.
 
 ## Video generation
 

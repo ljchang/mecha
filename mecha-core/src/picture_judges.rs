@@ -20,6 +20,7 @@
 //!   the judgement of one picture with its words.
 //! - [`ask`]: how the questions reach a model, as quarantined one-shots.
 //!   The caller brings the provider, and with it the hold on the model.
+//! - [`count`]: SAM's count of people, asked of a picture already drawn.
 //! - [`reading`]: a judgement kept as counts and closed names, and the
 //!   closed list of judges read off it ([`Judge`]).
 //! - [`threshold`]: every line that turns a face's similarity into a
@@ -40,16 +41,19 @@
 //!   picture on a judge the calibration table has not measured
 //!   (`docs/IMAGE-LEARNING-DESIGN.md` IL16).
 //!
-//! Not here: two checks that run inside a draw and decide what the job
-//! draws next, and so are `imagegen`'s. The count of people after a render
-//! (`ARCHITECTURE.md` §Image generation, "counted after it is drawn") is
-//! not on the list, and calibration cannot run it. A re-shoot's second
-//! pass is kept or not by its face, and that threshold is here with the
-//! others; the layout lines a draw reads (`imagegen::NEAR_COPY_LAYOUT`,
-//! `PAINT_UNCHANGED`, `PAINT_BARELY`) stay beside the draw they steer.
+//! One judge also runs inside a draw, where it decides what the job draws
+//! next, and that half is `imagegen`'s: the count of people after a render
+//! (`ARCHITECTURE.md` §Image generation, "counted after it is drawn"). It
+//! is on the list all the same ([`Judge::PeopleCounted`]), asked of a
+//! picture already drawn through [`count`], so calibration reads it beside
+//! the others. A re-shoot's second pass is kept or not by its face, inside
+//! the draw too; its threshold is here with the others, and the layout
+//! lines a draw reads (`imagegen::NEAR_COPY_LAYOUT`, `PAINT_UNCHANGED`,
+//! `PAINT_BARELY`) stay beside the draw they steer.
 
 pub mod ask;
 pub mod battery;
+pub mod count;
 pub mod reading;
 pub mod threshold;
 

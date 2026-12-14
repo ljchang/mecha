@@ -90,7 +90,13 @@ fn a_report_reads_the_store_and_asks_nothing() {
     assert_eq!(table["liked"], 2);
     assert_eq!(table["faulted"]["extra_person"], 1);
     assert_eq!(table["unjudged"], 1);
-    let asked = &table["rows"][0];
+    // SAM's count leads the list, and with no count in the readings it
+    // has scored nothing: unmeasured, never a pass.
+    let counted = &table["rows"][0];
+    assert_eq!(counted["judge"], "people_counted");
+    assert_eq!(counted["caught"]["of"], 0);
+    assert_eq!(counted["false_alarms"]["of"], 0);
+    let asked = &table["rows"][1];
     assert_eq!(asked["judge"], "people_asked");
     assert_eq!(asked["caught"]["hits"], 1);
     assert_eq!(asked["caught"]["of"], 1);

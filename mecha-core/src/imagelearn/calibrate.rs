@@ -30,6 +30,7 @@
 
 use super::{is_sha, shas_in, write_replacing, Event, Kind, Read, Reason, Store, Surface};
 use crate::picture_judges::battery::Counted;
+/// Re-exported for the path they had here: their home is `picture_judges`.
 pub use crate::picture_judges::{Answer, Judge, Reading, BATTERY};
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
@@ -146,7 +147,7 @@ impl Read {
 /// judge does not compile until it is given one.
 pub fn stands_for(judge: Judge) -> Reason {
     match judge {
-        Judge::PeopleAsked | Judge::Faces => Reason::ExtraPerson,
+        Judge::PeopleCounted | Judge::PeopleAsked | Judge::Faces => Reason::ExtraPerson,
         Judge::Identity => Reason::NotThem,
         Judge::Clauses => Reason::NotAsked,
         Judge::Wearing => Reason::Clothes,
@@ -374,12 +375,12 @@ impl Table {
         }
         out.push(String::new());
         out.push(format!(
-            "{:<13} {:<13} {:<15} {:<15} {:<15} {:<9} {}",
+            "{:<15} {:<13} {:<15} {:<15} {:<15} {:<9} {}",
             "judge", "stands for", "caught", "false alarms", "other faults", "unscored", "bar"
         ));
         for row in &self.rows {
             out.push(format!(
-                "{:<13} {:<13} {:<15} {:<15} {:<15} {:<9} {}",
+                "{:<15} {:<13} {:<15} {:<15} {:<15} {:<9} {}",
                 row.judge.id(),
                 reason_name(Some(row.stands_for)),
                 counted(&row.caught),
@@ -595,6 +596,7 @@ mod tests {
             people: Some(1),
             asked: Some(1),
             faces: Some(1),
+            counted: None,
             cast: vec![Some(0.6)],
             clauses: Vec::new(),
             own: Vec::new(),
@@ -740,6 +742,43 @@ mod tests {
         assert_eq!(r.bleeds, vec![Some(false)]);
         assert_eq!((r.unanswered, r.errors), (1, 1));
         assert_eq!(serde_json::from_str::<Reading>(&line).unwrap(), r);
+    }
+
+    /// SAM's count is read as the other counts are, and a reading with no
+    /// count, as every one made before the count could be asked of an old
+    /// picture, is one it cannot say of: a line without the field loads,
+    /// and is never a pass. Fails where an absent count read as zero.
+    #[test]
+    fn a_reading_with_no_count_is_not_a_pass_for_the_counted_judge() {
+        let base = reading(1);
+        assert_eq!(base.counted, None);
+        assert_eq!(Judge::PeopleCounted.flags(&base), None);
+        let counted = |n| Reading {
+            counted: Some(n),
+            ..base.clone()
+        };
+        assert_eq!(Judge::PeopleCounted.flags(&counted(2)), Some(true));
+        assert_eq!(Judge::PeopleCounted.flags(&counted(1)), Some(false));
+        assert_eq!(Judge::PeopleCounted.flags(&counted(0)), Some(false));
+        // No people on record: a count has nothing to be over.
+        assert_eq!(
+            Judge::PeopleCounted.flags(&Reading {
+                people: None,
+                ..counted(2)
+            }),
+            None
+        );
+        // An old line has no `counted`, and a counted one writes it.
+        let old = serde_json::to_string(&base).unwrap();
+        assert!(!old.contains("counted"), "{old}");
+        assert_eq!(serde_json::from_str::<Reading>(&old).unwrap().counted, None);
+        let line = serde_json::to_string(&counted(2)).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Reading>(&line).unwrap().counted,
+            Some(2)
+        );
+        assert_eq!(stands_for(Judge::PeopleCounted), Reason::ExtraPerson);
+        assert_eq!(Judge::PeopleCounted.id(), "people_counted");
     }
 
     /// Each judge faults on its own reading, and says nothing where it has
@@ -913,7 +952,13 @@ mod tests {
         assert_eq!(table.faulted["extra_person"], 2);
         assert_eq!(table.faulted["none"], 1);
         assert_eq!(table.no_judge, BTreeMap::from([("body".to_string(), 1)]));
-        let row = &table.rows[0];
+        // No reading here holds SAM's count: its row scores nothing, on
+        // either side, and so is unmeasured and never a pass.
+        let counted = &table.rows[0];
+        assert_eq!(counted.judge, Judge::PeopleCounted);
+        assert_eq!((counted.caught.of, counted.false_alarms.of), (0, 0));
+        assert_eq!(counted.gate, Gate::Unmeasured);
+        let row = &table.rows[1];
         assert_eq!(row.judge, Judge::PeopleAsked);
         assert_eq!((row.caught.hits, row.caught.of), (1, 2));
         assert_eq!((row.false_alarms.hits, row.false_alarms.of), (1, 2));
