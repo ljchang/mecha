@@ -267,10 +267,11 @@ open has shipped and is in HISTORY (#902 to #914). Open work:
 - **The vault: step 1's code is merged and its gate is not passed**
   (`VAULT-DESIGN.md` §9, rulings V1 to V20; HISTORY has what shipped).
   The gate is a real invoice landing in a chat, and nothing here has run
-  against a real vault, a real vendor or a real statement mail. **Nothing
-  is installed** (seen 2026-12-14: no `/usr/local/bin/mecha-vault`, no
-  `mecha-vault` user, and the installed `mecha` predates the stack). What
-  is open, in the order it has to happen:
+  against a real vault, a real vendor or a real statement mail. **The
+  vault is not installed and the feature is off** (seen 2026-12-14: no
+  `/usr/local/bin/mecha-vault`, no `mecha-vault` user; the installed
+  `mecha` and `mecha-mail` hold the stack, and `mecha features` reads
+  `invoices` as off). What is open, in the order it has to happen:
   - **The owner's acts, which no session can do.** Root's installer
     (`scripts/vault/install.sh`, with `--binary` and `--relay`, then
     `--vendor` for a definition file); `mecha-vault add` for the vendor's
@@ -5118,16 +5119,17 @@ not link `mecha-core`.
 the `work/web/{srctest,libtest}*` uploads (under `work-web/`). A persona of the
 owner's that a lane had used as a test name was not touched.
 
-**The vault's code is on main and nothing of it is on the box
-(2026-12-14).** Checked at main `74fefe55d`: `ls /usr/local/bin/mecha-vault*`
-finds nothing, `id mecha-vault` finds no such user, `mecha --version` says
-`0.1.25 (git 0e44978f0)`, which predates the invoices feature, and
-`mecha features` lists no `invoices` row. So no route under
-`/api/invoices/` is served and no chat has the `invoice_fetch` tool.
-Installing it is the owner's, with root; deploying `mecha` and
-`mecha-mail` past `74fefe55d` is the update skill's, on the owner's word.
-`mecha-mail` must be installed with it: `mecha-mail tables` is the command
-the statement routes run.
+**mecha holds the vault's side and the vault is not on the box
+(2026-12-14, 02:31 UTC).** Another lane deployed main `c05c2b1f4` at
+02:30 UTC on the owner's word, and these were then read here:
+`mecha --version` says `0.1.25 (git c05c2b1f4)`; `mecha features` lists
+`invoices` as off, "not enabled in [features]"; `mecha-mail --help`
+lists `tables`, the command the statement routes run;
+`ls /usr/local/bin/mecha-vault*` finds nothing; `id mecha-vault` finds
+no such user; and there is no `~/.mecha/statements`. So no chat has the
+`invoice_fetch` tool and the mail reader shows no statement panel.
+Installing the vault is the owner's, with root, and enabling the feature
+comes after it. Not checked: the panel in a browser, in either state.
 
 ## What the measurements say
 
