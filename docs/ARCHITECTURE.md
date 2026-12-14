@@ -5417,9 +5417,12 @@ message's sender, so a reply to a thread whose newest message the owner
 wrote went to the owner alone and read as sent (2026-12-13, an approved
 draft). Such a reply is a `createReply` draft given the message's
 recipients by the same rule as Gmail's, read back before it is sent
-(`Exactly`), and its result names who it went to. And merged calendars sort on the **raw**
-provider stamps before zone rendering, because rendered strings only sort
-within one zone.
+(`Exactly`), and its result names who it went to. It is refused when that
+message's recipients did not come back known whole (`recipients_complete`):
+the list decides the send, and the read-back compares with the same list,
+so it could not notice one left off. And merged calendars sort on the
+**raw** provider stamps before zone rendering, because rendered strings
+only sort within one zone.
 
 **Microsoft signs in with device code, not loopback.** It needs no redirect
 URI, so it reuses an org-approved app registration untouched, and no

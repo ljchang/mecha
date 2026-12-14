@@ -1957,20 +1957,35 @@ pub(crate) fn reply_recipients(
 /// as a Gmail reply does: Graph answers a message's sender, so a reply to
 /// a thread whose newest message the owner wrote was addressed to the
 /// owner alone and reported as sent (found in real use, 2026-12-13).
+///
+/// `Err` when the owner's own message did not come back with its recipient
+/// list known whole (`recipients_complete`). The list decides the send
+/// here, "these and nobody else", so a recipient the read dropped would be
+/// left off the reply, and the read-back could not tell: it compares with
+/// the same short list. Unknown is never clean.
 pub(crate) fn outlook_reply_recipients(
     target: &Email,
     self_address: Option<&str>,
     reply_all: bool,
     from_only: bool,
-) -> Option<crate::microsoft::graph_mail::Exactly> {
+) -> Result<Option<crate::microsoft::graph_mail::Exactly>, String> {
     use crate::microsoft::graph_mail::Exactly;
     if from_only {
-        return Some(Exactly::one(&target.from_address));
+        return Ok(Some(Exactly::one(&target.from_address)));
     }
-    is_own_message(target, self_address).then(|| {
-        let (to, cc) = reply_recipients(target, self_address, reply_all);
-        Exactly { to, cc }
-    })
+    if !is_own_message(target, self_address) {
+        return Ok(None);
+    }
+    if target.recipients_complete != Some(true) {
+        return Err(
+            "the message this would answer is your own, and its recipients did not come \
+             back whole, so the reply cannot be addressed to them. Name the message to \
+             answer with message_id."
+                .into(),
+        );
+    }
+    let (to, cc) = reply_recipients(target, self_address, reply_all);
+    Ok(Some(Exactly { to, cc }))
 }
 
 /// Synthesize the addressing of a Gmail reply from the message being
@@ -2007,7 +2022,7 @@ pub(crate) fn from_only_refusal(
         return Some("from_only and reply_all cannot both be set".into());
     }
     let from = target.from_address.trim();
-    if from.is_empty() || self_address.is_some_and(|a| a.eq_ignore_ascii_case(from)) {
+    if from.is_empty() || is_own_message(target, self_address) {
         return Some("from_only: the message has no sender to answer but you".into());
     }
     None
@@ -2828,12 +2843,15 @@ impl MailTools {
                 let result = match account.provider {
                     Provider::Outlook => {
                         let target_id = target.provider_id.clone();
-                        let only = outlook_reply_recipients(
+                        let only = match outlook_reply_recipients(
                             target,
                             account.address.as_deref(),
                             reply_all,
                             from_only,
-                        );
+                        ) {
+                            Ok(only) => only,
+                            Err(why) => return refuse(why),
+                        };
                         // The owner's own message: mecha addressed it, so
                         // the result says to whom. It goes by the draft
                         // that keeps the quoted message, files or none.
@@ -4865,44 +4883,75 @@ mod tests {
             "Plans",
         );
         let me = Some("owner@example.edu");
+        // As the mailbox read returned it: every recipient with an address.
+        let mut mine = mine;
+        mine.recipients_complete = Some(true);
         assert_eq!(
             outlook_reply_recipients(&mine, me, false, false),
-            Some(Exactly {
+            Ok(Some(Exactly {
                 to: vec!["priya@x.edu".into(), "bob@y.com".into()],
                 cc: vec![],
-            })
+            }))
         );
         assert_eq!(
             outlook_reply_recipients(&mine, me, true, false),
-            Some(Exactly {
+            Ok(Some(Exactly {
                 to: vec!["priya@x.edu".into(), "bob@y.com".into()],
                 cc: vec!["chair@x.edu".into()],
-            })
+            }))
         );
+
+        // A list that came back short, or not known whole, decides nothing:
+        // the reply would go to the rest and say that was everyone.
+        for unsure in [Some(false), None] {
+            let mut short = mine.clone();
+            short.recipients_complete = unsure;
+            assert!(
+                outlook_reply_recipients(&short, me, false, false)
+                    .unwrap_err()
+                    .contains("did not come back whole"),
+                "{unsure:?}"
+            );
+            // Someone else's message is Graph's to address, as before.
+            let mut theirs = email("priya@x.edu", &["owner@example.edu"], &[], "Plans");
+            theirs.recipients_complete = unsure;
+            assert_eq!(
+                outlook_reply_recipients(&theirs, me, false, false),
+                Ok(None)
+            );
+        }
 
         // A recorded address with space around it is the same address to
         // both halves of the rule: never the owner on their own reply.
         assert_eq!(
             outlook_reply_recipients(&mine, Some(" owner@example.edu "), false, false),
-            Some(Exactly {
+            Ok(Some(Exactly {
                 to: vec!["priya@x.edu".into(), "bob@y.com".into()],
                 cc: vec![],
-            })
+            }))
         );
+        // And to `from_only`, which must not answer the owner either.
+        assert!(from_only_refusal(&mine, Some(" owner@example.edu "), false).is_some());
 
         let theirs = email("priya@x.edu", &["owner@example.edu"], &[], "Plans");
-        assert_eq!(outlook_reply_recipients(&theirs, me, false, false), None);
-        assert_eq!(outlook_reply_recipients(&theirs, me, true, false), None);
-        assert_eq!(outlook_reply_recipients(&mine, None, false, false), None);
+        assert_eq!(
+            outlook_reply_recipients(&theirs, me, false, false),
+            Ok(None)
+        );
+        assert_eq!(outlook_reply_recipients(&theirs, me, true, false), Ok(None));
+        assert_eq!(
+            outlook_reply_recipients(&mine, None, false, false),
+            Ok(None)
+        );
         assert_eq!(
             outlook_reply_recipients(&mine, Some(" "), false, false),
-            None
+            Ok(None)
         );
 
         // `from_only` is unchanged: the message's From and nobody else.
         assert_eq!(
             outlook_reply_recipients(&theirs, me, false, true),
-            Some(Exactly::one("priya@x.edu"))
+            Ok(Some(Exactly::one("priya@x.edu")))
         );
     }
 
