@@ -3393,9 +3393,11 @@ impl MailTools {
                 }
                 // The list the owner approved on a review that showed it,
                 // against the list the thread gives now. It never names a
-                // recipient: mecha's rule does, and this only refuses. It
-                // is in the schema so that a release can tell a server that
-                // knows it from an older one that would ignore it and send.
+                // recipient: mecha's rule does. It is left out of the
+                // schema and said in the entry's `_meta`
+                // (`mcp::RELEASE_ONLY_KEY`), so a release can tell a server
+                // that knows it from an older one that would ignore it and
+                // send, while no model is shown it.
                 let held = match held_to(
                     args.get("expect_recipients"),
                     target,
@@ -5733,7 +5735,6 @@ mod tests {
         }
     }
 
-    /// What the review of a staged reply is told: the list, the message
     /// The held list is taken from a release and never offered to a model:
     /// the reply's entry says so in `_meta`, which only mecha reads, and its
     /// schema, which every mecha shows a model, does not name it. A mecha
@@ -5764,6 +5765,7 @@ mod tests {
         }
     }
 
+    /// What the review of a staged reply is told: the list, the message
     /// answered and whether the owner wrote it, and a Reply-To that points
     /// away from the sender, which the reply does not follow.
     #[test]

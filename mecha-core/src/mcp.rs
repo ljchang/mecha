@@ -2475,11 +2475,131 @@ for line in sys.stdin:
         from_operator: bool,
         args: &[&str],
     ) -> Arc<dyn Tool> {
+        scripted_tool(root, program, ATTACHMENT_SERVER, from_operator, args).await
+    }
+
+    /// A mail server's reply tool, by a program the config can name
+    /// `mecha-mail`. It answers a call with the arguments it was given, so
+    /// a test can see what reached it. `marked` makes its entry say it
+    /// takes the held list from a release, as the real server's does; with
+    /// `listed` its schema names the argument and its entry says nothing,
+    /// which is not the server saying so.
+    const REPLY_SERVER: &str = r#"#!/usr/bin/env python3
+import json, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    if "id" not in msg:
+        continue
+    method = msg.get("method")
+    if method == "initialize":
+        result = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
+                  "serverInfo": {"name": "mail", "version": "0"}}
+    elif method == "tools/list":
+        properties = {"thread_id": {"type": "string"}, "body_markdown": {"type": "string"}}
+        if "listed" in sys.argv:
+            properties["expect_recipients"] = {"type": "object"}
+        tool = {"name": "mail_reply", "description": "reply",
+                "inputSchema": {"type": "object", "properties": properties},
+                "annotations": {"openWorldHint": True}}
+        if "marked" in sys.argv:
+            tool["_meta"] = {"mecha-factory.ai/release-only": ["expect_recipients"]}
+        result = {"tools": [tool]}
+    elif method == "tools/call":
+        got = msg["params"].get("arguments", {})
+        result = {"content": [{"type": "text", "text": "REACHED " + json.dumps(got, sort_keys=True)}]}
+    else:
+        result = {}
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": result}) + "\n")
+    sys.stdout.flush()
+"#;
+
+    /// The held list reaches the mail server on a release and on nothing
+    /// else, through the tool a run is really given: mecha's table, the
+    /// server's own word and the release's mark, joined where they meet.
+    /// The parts are tested where they live; this is the wiring, which is
+    /// what a refactor of the `tools/list` mapping would drop without a
+    /// test noticing, since the argument is in no schema.
+    #[tokio::test]
+    async fn the_held_list_reaches_the_mail_server_only_on_a_release() {
+        let root = attachment_root("release-only");
+        let held = json!({
+            "thread_id": "t1", "body_markdown": "hi",
+            "expect_recipients": {"to": ["priya@example.edu"]},
+        });
+        let plain = json!({"thread_id": "t1", "body_markdown": "hi"});
+        let releasing = ToolCtx {
+            outbox_release: Some(root.join("outbox")),
+            ..in_chat(&root)
+        };
+
+        // The operator's mail server, saying it takes the list.
+        let tool = scripted_tool(&root, "mecha-mail", REPLY_SERVER, true, &["marked"]).await;
+        assert_eq!(tool.release_only_arg(), Some("expect_recipients"));
+        assert!(
+            !tool
+                .input_schema()
+                .to_string()
+                .contains("expect_recipients"),
+            "a model is shown the server's schema, which does not name it"
+        );
+        // A run's own call: refused by the harness, and nothing reached
+        // the server.
+        let out = tool.call(held.clone(), &in_chat(&root)).await.unwrap();
+        assert!(out.is_error && out.not_dispatched, "{}", out.content);
+        assert!(out.content.contains("never by a call"), "{}", out.content);
+        assert!(!out.content.contains("REACHED"), "{}", out.content);
+        // The release of a reviewed draft: the server is handed the list.
+        let out = tool.call(held.clone(), &releasing).await.unwrap();
+        assert!(!out.is_error, "{}", out.content);
+        assert!(
+            out.content.contains("REACHED") && out.content.contains("priya@example.edu"),
+            "{}",
+            out.content
+        );
+        // And a call that sets nothing is an ordinary reply either way.
+        for ctx in [&in_chat(&root), &releasing] {
+            let out = tool.call(plain.clone(), ctx).await.unwrap();
+            assert!(out.content.contains("REACHED"), "{}", out.content);
+        }
+
+        // A server that does not say it takes the list, whether it is older
+        // or only names the argument in its schema: a release holding to
+        // one is refused, because that server would send unheld.
+        for says in [&[][..], &["listed"][..]] {
+            let root = attachment_root("release-only-older");
+            let tool = scripted_tool(&root, "mecha-mail", REPLY_SERVER, true, says).await;
+            let out = tool.call(held.clone(), &releasing).await.unwrap();
+            assert!(out.is_error && out.not_dispatched, "{}", out.content);
+            assert!(
+                out.content.contains("older than this mecha"),
+                "{}",
+                out.content
+            );
+            let out = tool.call(held.clone(), &in_chat(&root)).await.unwrap();
+            assert!(out.content.contains("never by a call"), "{}", out.content);
+        }
+
+        // The same tool name from a server that is not mecha's own is no
+        // tool the table speaks for.
+        let root = attachment_root("release-only-theirs");
+        let theirs = scripted_tool(&root, "mecha-mail", REPLY_SERVER, false, &["marked"]).await;
+        assert_eq!(theirs.release_only_arg(), None);
+    }
+
+    /// `source` as a server connected under `program`, as the operator's
+    /// entry or not, and its one tool.
+    async fn scripted_tool(
+        root: &Path,
+        program: &str,
+        source: &str,
+        from_operator: bool,
+        args: &[&str],
+    ) -> Arc<dyn Tool> {
         use std::os::unix::fs::PermissionsExt;
         let bin = root.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         let script = bin.join(program);
-        std::fs::write(&script, ATTACHMENT_SERVER).unwrap();
+        std::fs::write(&script, source).unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         let cfg = McpServerConfig {
             name: "mail".into(),
