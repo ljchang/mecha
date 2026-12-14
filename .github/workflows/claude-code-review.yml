@@ -89,6 +89,24 @@ jobs:
                is actually measured, and whether a test would fail on the old
                behaviour.
 
+            A finding is something you confirmed, not something that might
+            be true. For each one say how you confirmed it, in one of two
+            ways: the command you ran and the output that shows the wrong
+            behaviour (a failing `cargo test`, a clippy or check error), or
+            the path you read end to end, as file:line -> file:line, from the
+            input that triggers it to the place it goes wrong. A concern you
+            could not confirm either way is not a finding: put it under a
+            final "Not confirmed" heading, three lines at most, or leave it
+            out. Style, naming, and a risk that needs some future change to
+            matter are left out.
+
+            Label each finding major, medium or minor. Major: a security
+            invariant above is eroded, data is lost, or a run fails.
+            Medium: behaviour a user would hit is wrong, or a new guarantee
+            is not measured. Minor: everything else. The author fixes major
+            and medium before merge and leaves minor to the owner, so a
+            wrong label costs a review round.
+
             Be specific and concise. Cite file:line. If the change is sound,
             say so briefly rather than inventing findings — a review that
             always finds something teaches maintainers to ignore it.
