@@ -950,6 +950,13 @@ pub enum StageLever {
     Reflect,
     Learn,
     Validate,
+    /// `harness ruminate`, removed with the command on 2026-12-14. It runs
+    /// nothing and switches nothing. It is still a name, and still in
+    /// `ALL`, because stored manifests carry it in `stages_off` and are
+    /// parsed again on every read: refused, an experiment made before the
+    /// removal could not be reported, judged or resumed, and dropped from
+    /// the resolved set, its arms would stop hashing as they did.
+    Ruminate,
     /// `rules propose-retirements --apply`; see `Schedule::retire`.
     Retire,
     SensorsInBrief,
@@ -965,13 +972,6 @@ pub enum StageLever {
     /// arm measures it on through its own environment's `config.toml`, and
     /// `stages_off` names it to force it off whatever that says.
     ContrastEvidence,
-    /// `harness ruminate`, removed with the command on 2026-12-14. It runs
-    /// nothing and switches nothing. It is still a name, and still in
-    /// `ALL`, because stored manifests carry it in `stages_off` and are
-    /// parsed again on every read: refused, an experiment made before the
-    /// removal could not be reported, judged or resumed, and dropped from
-    /// the resolved set, its arms would stop hashing as they did.
-    Ruminate,
     /// Not a lever: the principal's call at a position, on the same ledger
     /// so `stage_health` and the judge's hold read it like a stage — a
     /// principal that failed to act is a treatment not known to have
@@ -991,12 +991,14 @@ impl StageLever {
         StageLever::Reflect,
         StageLever::Learn,
         StageLever::Validate,
+        // Where it always was: `resolve_stages` orders by this list and the
+        // condition hash joins that order unsorted.
+        StageLever::Ruminate,
         StageLever::Retire,
         StageLever::SensorsInBrief,
         StageLever::AppraisalsInBrief,
         StageLever::DigestsInBrief,
         StageLever::ContrastEvidence,
-        StageLever::Ruminate,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -5463,6 +5465,16 @@ rationale = "no retirement should fail more over the sequence"
             .values()
             .any(|a| a.resolve_stages().unwrap().contains(&StageLever::Ruminate)));
         assert_eq!(StageLever::Ruminate.argv(), None);
+        // Its place in the order is part of the hash: an arm that names it
+        // beside `retire` resolves as it did before the removal.
+        let beside = Arm {
+            stages_off: vec!["retire".into(), "ruminate".into(), "learn".into()],
+            ..Arm::default()
+        };
+        assert_eq!(
+            beside.resolve_stages().unwrap(),
+            vec![StageLever::Learn, StageLever::Ruminate, StageLever::Retire]
+        );
         assert!(!Schedule::default()
             .due_after(10)
             .contains(&StageLever::Ruminate));

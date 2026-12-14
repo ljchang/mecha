@@ -36,7 +36,7 @@
 //! dependency on `mecha-graph` being installed. Optional is load-bearing —
 //! every verb here degrades to a named error rather than a failure, and
 //! `queues` still reports the four mecha-owned stores when the graph binary is
-//! missing. A summary that vanished because one of five stores was unreachable
+//! missing. A summary that vanished because one of four stores was unreachable
 //! would be worse than one that says so.
 
 use anyhow::{bail, Context, Result};
