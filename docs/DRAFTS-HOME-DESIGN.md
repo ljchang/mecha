@@ -3,18 +3,19 @@
 *2026-12-14. Where the owner reviews what mecha drafted: beside the thing
 the draft is about, and no longer on one page of its own.*
 
-> **Status: proposed 2026-12-14. Nothing here is ruled.** §5 holds the
-> decisions. Two fixes found by the same report are separate pull requests
-> and are not waiting on this: an Outlook reply to the owner's own message
-> (#1057), and a chat that shows what became of its own drafts (#1059).
+> **Status: ruled 2026-12-14, not built.** §5 holds the owner's rulings,
+> and the sections above it are written to them. Two fixes found by the
+> same report shipped as their own pull requests: an Outlook reply to the
+> owner's own message (#1057), and a chat that shows what became of its
+> own drafts (#1059).
 
 ## 0. The one-sentence shape
 
 > **One store, shown where each thing lives.** A staged reply is in the
 > Mail tab, on the thread it answers. A staged event is on the calendar.
-> A chat shows what became of the drafts it made. The outbox page keeps
-> what has no other home, and every release still goes through the one
-> door.
+> A chat shows what became of the drafts it made. The outbox page leaves
+> Tasks and becomes the Mail tab's Drafts list, and every release still
+> goes through the one door.
 
 ## 1. Why
 
@@ -89,35 +90,66 @@ the page for the thing it acts on.
 
 ### 3.2 Mail drafts live in the Mail tab
 
-- **A Drafts list** in the Mail tab beside the inbox: every waiting draft
-  the outbox page already calls mail (`outbox-view.js`, `kindOf`), newest
-  first, with the count on the tab.
+- **A Drafts list** in the Mail tab beside the inbox, with the count on
+  the tab. It is the outbox page itself, moved (§3.4), opening on its Mail
+  filter (`outbox-view.js`, `kindOf`), newest first.
 - **On the thread.** A thread with a waiting draft shows it under the
   message it answers, as a mail client shows a draft: the same reviewable
   object the outbox shows, with Send, Edit and Discard in place.
-- **A reply written in the Mail tab stays in the Mail tab.** It appears
-  on its thread as a draft to send. The message telling the owner to go to
-  the outbox goes.
+- **One card, wherever it is shown.** The draft's review card is one
+  component, mounted on the thread, in the Drafts list and in the chat
+  that staged it. §1's reply was approved on a card that showed less than
+  the outbox's did. With one component a place cannot show less than
+  another.
+- **A draft the owner asked for in the Mail tab stays in the Mail tab.**
+  It appears on its thread as a draft to send. The message telling the
+  owner to go to the outbox goes.
+- **Send on the compose form sends** (D2). The form is the review: it
+  shows every recipient, the subject and the body, whoever filled it, and
+  the owner has it open when they press Send. Today that press stages the
+  mail and a second press on another page sends it. Under the ruling the
+  one press stages the mail and releases it as the owner, through
+  `mecha outbox approve` like every release, so the store still holds the
+  record and the guards still run. The press goes through the same short
+  hold as the outbox's Send (`Outbox.svelte`, `HOLD_MS`), so Undo works
+  for a moment; the hold is a delay and asks nothing. A release that
+  fails leaves the mail in the Drafts list with the reason on it.
+  A reply a model drafted is not covered by this: the owner has not read
+  it when they ask for it. It appears on the thread, and its one Send is
+  there.
 - Send, Edit and Discard are the outbox's own verbs behind the same routes.
   Nothing in the Mail tab sends mail by another path.
 
 ### 3.3 Calendar drafts live on the calendar
 
-As `CALENDAR-DESIGN.md` §3.2 already rules: a staged event is a ghost
-block at its time, linked to its outbox card, where it is released. That
-ruling stands here. A ghost shows a time and a title, which is not the
+As `CALENDAR-DESIGN.md` §3.2 already rules, a staged event is a ghost
+block at its time. A ghost shows a time and a title, which is not the
 reviewable object, so Send does not go on it.
 
-§5 D7 asks whether the ghost should open that same card in place, on the
-calendar, the way §3.2 puts a mail draft on its thread. Send would then be
-in the opened card, with everything the outbox shows.
+D7 changes where the ghost leads. `CALENDAR-DESIGN.md` §3.2 links it to
+its outbox card on another page. Under the ruling the ghost opens that
+same card in place, on the calendar, the way §3.2 here puts a mail draft
+on its thread. Send is in the opened card, with everything the outbox
+shows. This is built after mail, and the calendar document's own text
+changes in that pull request.
 
-### 3.4 What the outbox page keeps
+### 3.4 The outbox page moves into Mail
 
-Everything is still listed there, as the one place that shows the whole
-store. What is *only* there is what has no home: a publish, a sheet write,
-a document edit, a factory push. The page moves out from under Tasks only
-if §5 D4 says so.
+D4 reverses the ruling of 2026-12-01: the page leaves Tasks, which is to
+be reworked, and becomes the Mail tab's Drafts list (§3.2). It is the same
+page with the same filter by kind, and it still lists the whole store.
+
+Most of what waits is mail, which is why Mail is its home. What is not
+mail (a publish, a sheet write, a document edit, a factory push, a poll)
+stays listed there under its own kind until that kind has a home, as a
+staged event gets one on the calendar (§3.3). Three things follow:
+
+- Home's link and the old address under Tasks lead to the new place, so
+  a saved link does not break.
+- The outbox is a core store and Mail is an optional feature. With Mail
+  switched off the page keeps an address of its own, linked from Home.
+- A count of waiting drafts that are not mail is shown on the list's
+  filter, so a publish waiting among mail is not missed.
 
 ### 3.5 A reply's review says who it will go to
 
@@ -133,9 +165,9 @@ approves, and a release approved there is held to them.
   and never addresses the owner, with one exception: a note to self, where
   the owner is the only recipient there is. The card says so when the list
   is the owner alone, since that is what §1's lost reply looked like.
-  On `main` that rule is inside `unified.rs`, `gmail_reply_fields`, and is
-  Gmail's only: Graph addresses an Outlook reply itself. #1057 names the
-  rule `reply_recipients` and uses it for Outlook's own-message case.
+  The rule is `unified.rs`, `reply_recipients`. Gmail's reply always
+  used it. Graph addresses an Outlook reply itself, except in the
+  own-message case, where #1057 applies the rule.
 - **At review, on the web cards:** the reread that exists (§2) names one
   sender. This adds the whole list. The mail server finds the message the
   reply will answer (`reply_target`) and applies the rule to the
@@ -162,9 +194,39 @@ approves, and a release approved there is held to them.
   read-back, so the rule is stated here and not left to that.
 - **The pin never chooses a recipient.** The reply tools have no recipient
   field today, so a model cannot name who a reply reaches, and that stays.
-  Recipients always come from mecha's rule over the thread. The pin is only
-  compared with them, so whoever writes one, a model included, can cause a
-  refusal and nothing else. That is the property `expect_from` has.
+  Unless the owner changes them (below), recipients come from mecha's rule
+  over the thread. The pin is only compared with them, so whoever writes
+  one, a model included, can cause a refusal and nothing else. That is the
+  property `expect_from` has.
+- **The owner can change who a reply goes to, on the card** (D5). To and
+  Cc on the web card are editable. The owner's list replaces the rule's
+  result: the reply stays in its thread and goes to exactly that list. On
+  Outlook that is the same draft path as above, and on Gmail the reply's
+  own headers.
+- **Only the owner's edit writes that list, and only a release reads it.**
+  It is a field on the item, beside the pin and outside `args`. The reply
+  tools' schemas do not gain a recipient field. Arguments that arrive at
+  staging already carrying one are refused, as a pre-written pin is for
+  carried files (`carried.rs`, `pin`). The list reaches the mail server
+  only from the code releasing a reviewed draft
+  (`ToolCtx::outbox_release`), as carried bytes do, so a direct call, a
+  program or a job cannot use it. The edit is honoured only as the
+  owner's own act (`Actor::Owner`) and refused under `owner-approved` or
+  `unknown`, for §3.6's reason: a run that can reach the command must not
+  be able to address a reply.
+- **An owner's list is the pin.** With one set, the release sends to that
+  list and does not compare it with the rule's result, since the owner
+  chose to differ from it. `expect_from` still holds: the reply still
+  answers the message the owner saw. The card can name the recipients
+  without a read, so a failed read does not remove Send from a draft whose
+  list the owner set. The release still has to find the message it
+  answers, and refuses when it cannot.
+- **Changing the recipients is recorded, and the addresses are not
+  mined.** The item records that the owner changed the list. Because the
+  list is outside `args`, `OutboxItem::edited` and `mecha reflect` do not
+  read it, so an address does not become a learned rule. A new mail and a
+  forward already carry `to` and `cc` in their arguments, and the card's
+  Edit changes those as it does today.
 - **The pin travels beside the arguments, not in them.** It is its own
   field on the item, written when the owner approves, like `resolved_by`.
   Written into `args` it would make every web release count as edited
@@ -204,14 +266,13 @@ who the reply went to (#1057 adds it for Outlook's own-message case; step 1
 adds it for every reply). They keep today's gap before the send, and this
 design says so and does not hide it.
 
-**How much of this exists.** On `main`, `reply_to_only` takes one address,
-`recipients_refusal` passes only one To with no Cc, and `Graph::reply`
-refuses a named recipient together with reply-all. #1057 widens the first
-two to a To and Cc set compared as sets (`Exactly`). Step 1 builds on that
-and still has to add: reply-all through the draft path, the pin as an item
-field handed to the mail server at release, the comparison on both
-providers, the read behind the web card, and the result line. It is a real
-build step and waits for #1057.
+**How much of this exists.** Since #1057, `reply_to_only` and
+`recipients_refusal` take a To and Cc set and compare as sets (`Exactly`),
+and `Graph::reply` still refuses a named list together with reply-all.
+Step 1 builds on that and still has to add: the pin as an item field
+handed to the mail server at release, the comparison on both providers,
+the read behind the web card, and the result line. It is a real build
+step.
 
 ### 3.6 A new draft replaces the one it revises
 
@@ -265,14 +326,17 @@ anticipation resolves as `Abandoned`, and `forecast::observe` records
 harness's act (a new `Actor` word, which an older binary reads as
 `unknown`, and `unknown` already signs nothing).
 
-**Two readers do not, and step 4 has to change them.** Neither is a build
+**Three readers do not, and step 6 has to change them.** None is a build
 error. `workflow.rs`, `actions_resolved` reads the bare status and counts
 any `rejected` as the owner having disposed of the item, so a replaced
 draft would mark a workflow's actions resolved when the owner never looked.
-And `distill.rs` writes the episode for a rejection through a catch-all
-arm, so a replaced draft would enter the knowledge graph as "it was
-rejected". Both must tell the harness's close from a decision: the first
-by not counting it, the second by saying it was replaced.
+`distill.rs` writes the episode for a rejection through a catch-all arm,
+so a replaced draft would enter the knowledge graph as "it was rejected".
+And `backlog.rs`, `outbox_depth` counts any `rejected` as the owner having
+given up on a commitment. All three must tell the harness's close from a
+decision: the first and third by not counting it, the second by saying it
+was replaced. The front door already keeps the rows it closes with nobody
+deciding out of that count (`backlog.rs`, `frontdoor_given_up`).
 
 **Why it was closed is a typed word, not a reason.** A reason on a
 rejection that is not the owner's is never shown: `Rejection::word` is
@@ -283,7 +347,9 @@ with no reason, before it looks at who closed it. So the item records the
 id of the draft that replaced it in its own field, no reason is written,
 and `rejection` reads that field first: a replaced item yields a new
 `Rejection` case whose word is "replaced by a newer draft". That is what
-every surface shows. The new `Actor` word also has to be placed in
+every surface shows. (`rejection` answers only for a message a model
+wrote, which is every draft this rule can match: a chat's own.) The new
+`Actor` word also has to be placed in
 `Actor::least` (`closure.rs`), which spells out every pair so that a new
 one is a build error and not a silent default. So does the new
 `Rejection` case, where `sessions.rs` matches every case to count
@@ -305,37 +371,55 @@ second mail will be sent.
 
 ### 3.7 One count on the way in
 
-Home already links to the outbox. Each tab that now holds drafts shows its
-own count, so a waiting draft is visible from the tab the owner is on.
+Home's link follows the page to Mail (§3.4). Each tab that holds drafts
+shows its own count, so a waiting draft is visible from the tab the owner
+is on.
 
 ## 4. Not in scope
 
-- Auto-sending anything. Every release is still the owner's act.
+- Auto-sending anything. Every release is still the owner's act, and
+  Send on the compose form (§3.2) is one.
+- Expiring a draft by age. The drafts waiting today are cleared by the
+  owner, by hand (D6).
 - A second store, or a release path outside `mecha outbox approve`.
 - Changing what is routed through the outbox.
 - Slack and the TUI. They keep their review as it is.
 
-## 5. Decisions for the owner
+## 5. The owner's rulings, 2026-12-14
 
-| | Question | Recommended |
+| | Question | Ruling |
 |---|---|---|
-| D1 | Do mail drafts appear in the Mail tab as a Drafts list, on their thread, or both? | Both. The thread is where a reply is judged; the list is where a forgotten one is found. |
-| D2 | Does a reply written in the Mail tab still need a second tap to send? | Yes, one tap on the thread. It is still a draft the owner reads once as it will go. |
-| D3 | When the owner sends a revised draft, are its older waiting versions closed, and is sending an older version refused unless asked for by name (§3.6)? | Yes, within one chat and one thread, only on the owner's own release, and never closing one the owner has edited. Across chats, never. |
-| D4 | Does the outbox page stay under Tasks, as ruled on 2026-12-01? | Yes for now. Once mail and calendar drafts have homes, see what is left on it before moving it. |
-| D5 | The outbox page already rereads the thread live. Should a web card that cannot read a reply's recipients stop offering Send (§3.5)? Today a failed reread still lets it send. The terminal, Slack and the call keep releasing as today. | Yes. A review that cannot say who the mail goes to is the gap that sent a reply to the wrong person. |
-| D6 | What happens to the drafts waiting today, some of them weeks old? | The owner clears them once by hand. Nothing expires a draft by age. |
-| D7 | Does a staged event's ghost open its review card on the calendar, with Send inside it? This changes `CALENDAR-DESIGN.md` §3.2, which sends the owner to the outbox card. | Yes, after mail. Until ruled, the calendar ruling stands. |
+| D1 | Do mail drafts appear in the Mail tab as a Drafts list, on their thread, or both? | Both. |
+| D2 | Does mail written in the Mail tab need a second tap to send? | No. It sends when the owner presses Send; a second tap is confusing (§3.2). Recommended otherwise, and overruled. |
+| D3 | When the owner sends a revised draft, are its older waiting versions closed? | Yes (§3.6). |
+| D4 | Does the outbox page stay under Tasks, as ruled on 2026-12-01? | No. Tasks is to be reworked and the page is in the wrong place. It moves into Mail (§3.4). Recommended otherwise, and overruled. |
+| D5 | Should a web card that cannot read a reply's recipients stop offering Send? | Yes, and the owner can edit who the reply goes to on the card (§3.5). |
+| D6 | What happens to the drafts waiting today? | The owner clears them by hand, for now. |
+| D7 | Does a staged event's ghost open its review card on the calendar, with Send inside it? | Yes, after mail (§3.3). |
+
+Three readings of these rulings are this document's and not the owner's
+words, and each is cheap to change before its step is built:
+
+- D2 is applied to the compose form, which the owner has read. A reply a
+  model drafted still shows on its thread first, with one Send there.
+- D3 is built with the limits §3.6 gives it: one chat and one thread, the
+  owner's own release only, and never closing a draft the owner edited.
+- D4 leaves what is not mail listed in the moved page under its own kind.
 
 ## 6. Build steps, each its own pull request
 
-1. **Recipients on the review and held at release** (§3.5), after #1057.
-   First, because it is the one that stops a wrong send.
-2. **Drafts on the thread in the Mail tab**, with the outbox's verbs
-   (§3.2), and the Mail tab's own replies staying there.
-3. **The Drafts list and the tab's count** (§3.2, §3.7).
-4. **Replacement** (§3.6): the rule in `approve`, the harness's stamp, the
-   paired listing, the "an earlier version went" line, and the two readers
-   that count any rejection as a decision.
-5. **The review card opened from the calendar's ghost** (§3.3), only if D7
-   is ruled yes, with the calendar's own next step.
+1. **Recipients on the review and held at release** (§3.5), on both web
+   cards as they are today. First, because it is the one that stops a
+   wrong send.
+2. **Recipients the owner can edit** (§3.5): the field, its two refusals,
+   and the control on the card.
+3. **One card, and drafts on the thread in the Mail tab** (§3.2), with the
+   outbox's verbs.
+4. **The outbox page moves into Mail** as its Drafts list, with the tab's
+   count, Home's link and the old address (§3.2, §3.4, §3.7).
+5. **Send on the compose form sends** (§3.2), through the hold.
+6. **Replacement** (§3.6): the rule in `approve`, the harness's stamp, the
+   paired listing, the "an earlier version went" line, and the three
+   readers that count any rejection as a decision.
+7. **The review card opened from the calendar's ghost** (§3.3), with the
+   calendar's own next step.
