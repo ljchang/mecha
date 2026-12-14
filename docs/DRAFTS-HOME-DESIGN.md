@@ -118,9 +118,12 @@ approves, and a release approved there is held to them.
   evaluations can differ only when the thread has. It answers the sender
   (and with `from_only`, the sender alone), or the target's recipients when
   the target is the owner's own message, keeps everyone on for reply-all,
-  and never addresses the owner.
-  On `main` that rule is inside `unified.rs`, `gmail_reply_fields`; #1057
-  names it `reply_recipients` and uses it for Outlook's own-message case.
+  and never addresses the owner, with one exception: a note to self, where
+  the owner is the only recipient there is. The card says so when the list
+  is the owner alone, since that is what §1's lost reply looked like.
+  On `main` that rule is inside `unified.rs`, `gmail_reply_fields`, and is
+  Gmail's only: Graph addresses an Outlook reply itself. #1057 names the
+  rule `reply_recipients` and uses it for Outlook's own-message case.
 - **At review, on the web card:** mecha reads the thread as it is now,
   finds the message the reply will answer (`reply_target`) and applies the
   rule. The card shows To and Cc beside the thread the run read. When the
@@ -131,8 +134,8 @@ approves, and a release approved there is held to them.
   If they differ, nothing is sent and the refusal names both lists. If they
   agree, the reply goes to exactly that list. Graph does not take a list
   with a reply: its `reply` takes a body and addresses it itself. So on
-  Outlook the check is mecha's, on the draft path (`graph_mail.rs`,
-  `reply_to_only`): create the reply as a draft, set its recipients, read
+  Outlook the check is mecha's, on the draft path
+  (`microsoft/graph_mail.rs`, `reply_to_only`): create the reply as a draft, set its recipients, read
   them back, refuse through `recipients_refusal` when they differ, and only
   then send. Gmail's reply already carries the recipients mecha computed.
 - **The pin never chooses a recipient.** The reply tools have no recipient
@@ -182,13 +185,17 @@ refuses a named recipient together with reply-all. #1057 widens the first
 two to a To and Cc set compared as sets (`Exactly`). Step 1 builds on that
 and still has to add: reply-all through the draft path, the pin as an item
 field handed to the mail server at release, the comparison on both
-providers, the read behind the web card, and the result line. It is a real build step and waits for #1057.
+providers, the read behind the web card, and the result line. It is a real
+build step and waits for #1057.
 
 ### 3.6 A new draft replaces the one it revises
 
-When a chat stages a draft of the same kind, to the same thread (or, for a
-new mail, the same recipients and subject), while its earlier one is still
-waiting, the earlier one is the **older version** of a pair. The surfaces
+When a chat stages a draft through the same tool, to the same thread (or,
+for a new mail, the same recipients and subject), while an earlier one
+from that same chat is still waiting, the earlier one is the **older
+version** of a pair. The match is by tool, not by the page's kind: a reply
+and a forward on one thread are both "mail" to `kindOf`, and they are
+different acts to different people. The surfaces
 that list drafts show the pair together, newest first.
 
 **The release is where it is enforced.** Staging takes no lock, so that the
@@ -198,7 +205,8 @@ The match is computed by `mecha outbox approve`, under the store's lock:
 - Releasing the **newer** draft closes its older waiting versions in the
   same write, **when the release is the owner's own act** (`Actor::Owner`).
   `mecha outbox approve` is also a command a run's shell can reach, where
-  the release is stamped `owner-approved`. A run that staged a second copy
+  the release is stamped `owner-approved`, or `unknown` for a run nobody
+  is attending. A run that staged a second copy
   and released it would otherwise remove a draft the owner had not seen
   yet, which is a lane promoting itself. Such a release leaves the older
   versions waiting.
@@ -243,9 +251,15 @@ every surface shows. The new `Actor` word also has to be placed in
 `Actor::least` (`closure.rs`), which spells out every pair so that a new
 one is a build error and not a silent default.
 
-**What it costs.** Each replaced draft is a forecast point that ends as
-unknown, so the forecast has fewer settled points as replacement becomes
-common.
+**What it costs, and what it does not.** `forecast::observe` looks at the
+patience window before it looks at the status. A draft replaced inside the
+window (48 hours unless configured) ends as `Unknown`, so that forecast
+point is lost. A draft replaced after the window is recorded as `NoAct`,
+exactly as it would have been with no replacement: the window closed and
+the owner had not acted, which was already true before the harness closed
+anything. So the harness's close is never scored as an act of the owner's,
+and a draft left for weeks counts the same whether or not a newer version
+later replaces it.
 
 When the earlier one was **already sent**, nothing is closed. The new
 card says an earlier version went, when, and to whom, so the owner knows a
