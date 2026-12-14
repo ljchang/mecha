@@ -1036,6 +1036,18 @@ mod tests {
         assert_eq!(asks.session.as_deref(), Some("20261120T090000-asks"));
         let bad = got.iter().find(|r| r.name == "bad").unwrap();
         assert_eq!(bad.detail.as_deref(), Some("provider timed out"));
+        // Each row carries how the run concluded, in the ledger's words.
+        use mecha_core::conclusion::Conclusion;
+        assert_eq!(bad.conclusion, Some(Conclusion::Failed));
+        assert_eq!(asks.conclusion, Some(Conclusion::NeedsYou));
+        let good = got.iter().find(|r| r.name == "good").unwrap();
+        assert_eq!(good.conclusion, Some(Conclusion::Done));
+        let future = got.iter().find(|r| r.name == "future").unwrap();
+        assert_eq!(
+            future.conclusion,
+            Some(Conclusion::Unknown),
+            "a status this build cannot name did not conclude done"
+        );
         // Newest first: the ledger's tail is read first.
         assert_eq!(got.first().unwrap().name, "future");
     }
