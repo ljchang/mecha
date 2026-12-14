@@ -5493,7 +5493,17 @@ recipients by the same rule as Gmail's, read back before it is sent
 (`Exactly`), and its result names who it went to. It is refused when that
 message's recipients did not come back known whole (`recipients_complete`):
 the list decides the send, and the read-back compares with the same list,
-so it could not notice one left off. And merged calendars sort on the
+so it could not notice one left off. **A reply can be held to the list
+its review showed** (`expect_recipients`, `held_to`): the release names
+the addresses the owner approved, the server works the list out again from
+the thread as it is then, and a different list sends nothing and says
+both. It only refuses and never names a recipient, which is why a model
+setting it gains nothing, and it is in the schema so a release can tell a
+server that knows it from an older one that would ignore it. The review
+asks the same rule through `mecha-mail reply-recipients`, which is a
+command and not a tool. The rule answers a message's sender and does not
+follow a `Reply-To`; the answer names one that points elsewhere
+(`asked_reply_to`), so the review can say so. And merged calendars sort on the
 **raw** provider stamps before zone rendering, because rendered strings
 only sort within one zone.
 

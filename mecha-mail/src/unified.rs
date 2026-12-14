@@ -400,6 +400,7 @@ pub fn tool_definitions(names: &[String], file: &crate::accounts::AccountsFile) 
                     "reply_all": {"type": "boolean", "default": false},
                     "from_only": {"type": "boolean", "default": false, "description": "Address only the message's From address: never its Reply-To, never anyone else."},
                     "expect_from": {"type": "string", "description": "Refuse the reply unless the message being answered is from this address."},
+                    "expect_recipients": {"type": "object", "description": "Set when a reviewed reply is released, not by you. Refuse the reply unless it would go to exactly these addresses.", "properties": {"to": {"type": "array", "items": {"type": "string"}}, "cc": {"type": "array", "items": {"type": "string"}}}},
                     "attachments": {"type": "array", "items": {"type": "string"}, "description": "Files to attach, each a path in this chat's folder (for example `attachments/receipt.pdf`, or a file the owner uploaded under `inbox/`). mecha attaches the files themselves when the owner releases the draft, after showing them each file's name and size; a path is never opened by the mail server."}
                 },
                 "required": ["thread_id", "body_markdown"]
@@ -1510,6 +1511,38 @@ impl MailTools {
         Ok((account, emails))
     }
 
+    /// Who a reply would reach, for the review of a staged reply
+    /// (`mecha-mail reply-recipients`). Not a tool: no model is shown it.
+    ///
+    /// The arguments are the staged reply's own, and the answer is what
+    /// `mail_reply` would be held to with `expect_recipients`
+    /// ([`held_recipients`]): `to` and `cc` as addresses, the message
+    /// answered (`answers`: its id, its sender, and whether the owner wrote
+    /// it), and `reply_to`, the addresses that message asks for replies at
+    /// when they are not its sender. This rule answers the sender and does
+    /// not follow them ([`asked_reply_to`]).
+    pub async fn reply_addressing(
+        &self,
+        account: Option<&str>,
+        thread_id: &str,
+        message_id: Option<&str>,
+        reply_all: bool,
+        from_only: bool,
+    ) -> Result<Value, String> {
+        let (account, emails) = self.locate_thread(account, thread_id).await?;
+        let target = reply_target(&emails, message_id).ok_or_else(|| match message_id {
+            Some(mid) => format!("no message `{mid}` in thread {thread_id}"),
+            None => format!("thread {thread_id} has no messages"),
+        })?;
+        reply_addressing_of(
+            &account.name,
+            target,
+            account.address.as_deref(),
+            reply_all,
+            from_only,
+        )
+    }
+
     /// What a thread's messages carry, for the owner's reader
     /// (`mecha-mail files`). Not a tool: no model is shown it.
     pub async fn thread_files(
@@ -2227,6 +2260,172 @@ pub(crate) fn outlook_reply_recipients(
     }
     let (to, cc) = reply_recipients(target, self_address, reply_all);
     Ok(Some(Exactly { to, cc }))
+}
+
+/// Who a reply to `target` reaches when mecha names the whole list: what a
+/// review shows before the owner approves, and what a release approved
+/// there is held to (`expect_recipients`).
+///
+/// `from_only` answers the From alone. Anything else is
+/// [`reply_recipients`]. `Err` when that rule reads the target's own To and
+/// Cc (reply-all, or the owner's own message) and they did not come back
+/// whole: the list decides the send, so a recipient the read dropped would
+/// be shown to nobody and left off the reply. Unknown is never clean.
+pub(crate) fn held_recipients(
+    target: &Email,
+    self_address: Option<&str>,
+    reply_all: bool,
+    from_only: bool,
+) -> Result<crate::microsoft::graph_mail::Exactly, String> {
+    use crate::microsoft::graph_mail::Exactly;
+    if from_only {
+        return Ok(Exactly::one(&target.from_address));
+    }
+    let reads_lists = reply_all || is_own_message(target, self_address);
+    if reads_lists && target.recipients_complete != Some(true) {
+        return Err(
+            "the recipients of the message this would answer did not come back whole, \
+             so who the reply reaches cannot be said"
+                .into(),
+        );
+    }
+    let (to, cc) = reply_recipients(target, self_address, reply_all);
+    Ok(Exactly { to, cc })
+}
+
+/// Where `target` asks for replies, when that is anywhere but its sender:
+/// the addresses of its `Reply-To`. Empty when there is none, or when it
+/// names the sender again, which says nothing. A header that does not parse
+/// is given as its own text, cut short, because a request the review cannot
+/// read is still one the owner should know was made.
+pub(crate) fn asked_reply_to(target: &Email) -> Vec<String> {
+    let Some(raw) = target.reply_to.as_deref().map(str::trim) else {
+        return Vec::new();
+    };
+    if raw.is_empty() {
+        return Vec::new();
+    }
+    let Some(asked) = crate::google::gmail::parse_address_list(raw) else {
+        return vec![raw.chars().take(200).collect()];
+    };
+    let from = target.from_address.trim();
+    if asked.iter().all(|a| a.trim().eq_ignore_ascii_case(from)) {
+        return Vec::new();
+    }
+    asked
+}
+
+/// [`MailTools::reply_addressing`]'s answer for one message.
+pub(crate) fn reply_addressing_of(
+    account: &str,
+    target: &Email,
+    self_address: Option<&str>,
+    reply_all: bool,
+    from_only: bool,
+) -> Result<Value, String> {
+    if from_only {
+        if let Some(why) = from_only_refusal(target, self_address, reply_all) {
+            return Err(why);
+        }
+    }
+    let held = held_recipients(target, self_address, reply_all, from_only)?;
+    let reply_to = asked_reply_to(target);
+    Ok(json!({
+        "account": account,
+        "to": held.to,
+        "cc": held.cc,
+        "answers": {
+            "id": target.provider_id,
+            "from": target.from_address,
+            "own": is_own_message(target, self_address),
+        },
+        "reply_to": reply_to,
+    }))
+}
+
+/// The list a release was approved for, as `expect_recipients` carries it:
+/// `{"to": [..], "cc": [..]}`, addresses as text. `Err` names what is wrong
+/// with it. No To refuses: it names nobody the owner approved.
+pub(crate) fn expected_recipients(
+    arg: &Value,
+) -> Result<crate::microsoft::graph_mail::Exactly, String> {
+    let list = |field: &str| -> Result<Vec<String>, String> {
+        match arg.get(field) {
+            None | Some(Value::Null) => Ok(Vec::new()),
+            Some(Value::Array(items)) => items
+                .iter()
+                .map(|a| {
+                    a.as_str()
+                        .map(|a| a.trim().to_string())
+                        .filter(|a| !a.is_empty())
+                        .ok_or_else(|| format!("expect_recipients.{field} must be addresses"))
+                })
+                .collect(),
+            Some(_) => Err(format!("expect_recipients.{field} must be a list")),
+        }
+    };
+    if !arg.is_object() {
+        return Err("expect_recipients must be an object with `to` and `cc`".into());
+    }
+    let (to, cc) = (list("to")?, list("cc")?);
+    if to.is_empty() {
+        return Err("expect_recipients names nobody in `to`".into());
+    }
+    Ok(crate::microsoft::graph_mail::Exactly { to, cc })
+}
+
+/// Why a reply approved for one list cannot go: the thread now gives
+/// another. The same addresses in any order or case are the same list. The
+/// approval was made looking at `approved`, and a message that arrived
+/// since, or a different message being the one answered, moves who a reply
+/// reaches (a reply went to its own writer this way, 2026-12-13).
+pub(crate) fn expect_recipients_refusal(
+    now: &crate::microsoft::graph_mail::Exactly,
+    approved: &crate::microsoft::graph_mail::Exactly,
+) -> Option<String> {
+    let key = |list: &[String]| {
+        let mut list: Vec<String> = list.iter().map(|a| a.trim().to_lowercase()).collect();
+        list.sort_unstable();
+        list.dedup();
+        list
+    };
+    if key(&now.to) == key(&approved.to) && key(&now.cc) == key(&approved.cc) {
+        return None;
+    }
+    let said = |list: &crate::microsoft::graph_mail::Exactly| {
+        if list.cc.is_empty() {
+            list.to.join(", ")
+        } else {
+            format!("{}, cc {}", list.to.join(", "), list.cc.join(", "))
+        }
+    };
+    Some(format!(
+        "this reply was approved to go to {}, and the thread as it is now sends it to {}, \
+         so it was not sent. Review it again.",
+        said(approved),
+        said(now)
+    ))
+}
+
+/// What `expect_recipients` decides for a reply to `target`: `Ok(None)`
+/// when the call carries none, `Ok(Some(list))` when the thread still gives
+/// the list that was approved, and `Err` with the refusal otherwise.
+pub(crate) fn held_to(
+    arg: Option<&Value>,
+    target: &Email,
+    self_address: Option<&str>,
+    reply_all: bool,
+    from_only: bool,
+) -> Result<Option<crate::microsoft::graph_mail::Exactly>, String> {
+    let Some(arg) = arg.filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    let approved = expected_recipients(arg)?;
+    let now = held_recipients(target, self_address, reply_all, from_only)?;
+    match expect_recipients_refusal(&now, &approved) {
+        Some(why) => Err(why),
+        None => Ok(Some(now)),
+    }
 }
 
 /// Synthesize the addressing of a Gmail reply from the message being
@@ -3187,29 +3386,50 @@ impl MailTools {
                         return refuse(why);
                     }
                 }
+                // The list the owner approved on a review that showed it,
+                // against the list the thread gives now. It never names a
+                // recipient: mecha's rule does, and this only refuses. It
+                // is in the schema so that a release can tell a server that
+                // knows it from an older one that would ignore it and send.
+                let held = match held_to(
+                    args.get("expect_recipients"),
+                    target,
+                    account.address.as_deref(),
+                    reply_all,
+                    from_only,
+                ) {
+                    Ok(held) => held,
+                    Err(why) => return refuse(why),
+                };
 
                 let html = markdown_to_html(&body_md);
                 let result = match account.provider {
                     Provider::Outlook => {
                         let target_id = target.provider_id.clone();
-                        let only = match outlook_reply_recipients(
-                            target,
-                            account.address.as_deref(),
-                            reply_all,
-                            from_only,
-                        ) {
-                            Ok(only) => only,
-                            Err(why) => return refuse(why),
+                        // A held reply goes to the list that was checked,
+                        // and Graph's own addressing is not asked.
+                        let only = match held.clone() {
+                            Some(held) => Some(held),
+                            None => match outlook_reply_recipients(
+                                target,
+                                account.address.as_deref(),
+                                reply_all,
+                                from_only,
+                            ) {
+                                Ok(only) => only,
+                                Err(why) => return refuse(why),
+                            },
                         };
-                        // The owner's own message: mecha addressed it, so
-                        // the result says to whom. It goes by the draft
-                        // that keeps the quoted message, files or none.
-                        let own = !from_only && only.is_some();
+                        // The owner's own message, or a held reply: mecha
+                        // addressed it, so the result says to whom. It goes
+                        // by the draft that keeps the quoted message, files
+                        // or none.
+                        let addressed = !from_only && only.is_some();
                         // Recipients mecha names are the whole list, so
                         // Graph is not also asked for everyone.
                         let reply_all = reply_all && only.is_none();
                         let said = match &only {
-                            Some(only) if own => {
+                            Some(only) if addressed => {
                                 let cc = if only.cc.is_empty() {
                                     String::new()
                                 } else {
@@ -3228,7 +3448,7 @@ impl MailTools {
                             let files = files.clone();
                             async move {
                                 let outlook = OutlookProvider::new(t);
-                                if files.is_empty() && !own {
+                                if files.is_empty() && !addressed {
                                     outlook
                                         .reply(&target_id, &html, reply_all, only.as_ref())
                                         .await
@@ -3293,7 +3513,13 @@ impl MailTools {
                             }
                         })
                         .await
-                        .map(|id| format!("replied in the original conversation (message id {id})"))
+                        .map(|id| {
+                            let cc = cc.as_deref().map(|cc| format!(", cc {cc}"));
+                            format!(
+                                "replied in the original conversation, to {to}{} (message id {id})",
+                                cc.unwrap_or_default()
+                            )
+                        })
                     }
                 };
                 match result {
@@ -5397,6 +5623,165 @@ mod tests {
         );
         let (to, _, _) = gmail_reply_fields(&e, Some("me@example.edu"), false);
         assert_eq!(to, "priya@x.edu, bob@y.com");
+    }
+
+    /// A reply approved on a review that showed its recipients goes only
+    /// while the thread still gives that list. The case it exists for: the
+    /// approval was made looking at a reply to one person, and by the
+    /// release the newest message is the owner's own, to two.
+    #[test]
+    fn a_held_reply_goes_only_while_the_thread_gives_the_approved_list() {
+        use crate::microsoft::graph_mail::Exactly;
+        let me = Some("owner@example.edu");
+        let mut theirs = email(
+            "priya@x.edu",
+            &["owner@example.edu", "bob@y.com"],
+            &["chair@x.edu"],
+            "Plans",
+        );
+        theirs.recipients_complete = Some(true);
+        let approved = json!({"to": ["priya@x.edu"]});
+
+        // No list on the call: nothing is held, and the reply is addressed
+        // as it always was.
+        assert_eq!(held_to(None, &theirs, me, false, false), Ok(None));
+        assert_eq!(
+            held_to(Some(&Value::Null), &theirs, me, false, false),
+            Ok(None)
+        );
+
+        // The thread still gives the approved list: it goes, to that list.
+        assert_eq!(
+            held_to(Some(&approved), &theirs, me, false, false),
+            Ok(Some(Exactly {
+                to: vec!["priya@x.edu".into()],
+                cc: vec![],
+            }))
+        );
+        // The same addresses in another order and case are the same list.
+        let everyone = json!({"to": ["BOB@y.com", " priya@x.edu "], "cc": ["Chair@X.edu"]});
+        assert_eq!(
+            held_to(Some(&everyone), &theirs, me, true, false),
+            Ok(Some(Exactly {
+                to: vec!["priya@x.edu".into(), "bob@y.com".into()],
+                cc: vec!["chair@x.edu".into()],
+            }))
+        );
+        // Answering the sender alone is the sender alone.
+        assert_eq!(
+            held_to(Some(&approved), &theirs, me, false, true),
+            Ok(Some(Exactly::one("priya@x.edu")))
+        );
+
+        // The newest message is now the owner's own, to two people. The
+        // approval named one, so nothing is sent and both lists are said.
+        let mut mine = email(
+            "owner@example.edu",
+            &["priya@x.edu", "bob@y.com"],
+            &[],
+            "Plans",
+        );
+        mine.recipients_complete = Some(true);
+        let why = held_to(Some(&approved), &mine, me, false, false).unwrap_err();
+        assert!(why.contains("approved to go to priya@x.edu,"), "{why}");
+        assert!(why.contains("sends it to priya@x.edu, bob@y.com"), "{why}");
+        assert!(why.contains("was not sent"), "{why}");
+        // A Cc that appeared is a different list too.
+        let why = held_to(
+            Some(&json!({"to": ["priya@x.edu", "bob@y.com"]})),
+            &theirs,
+            me,
+            true,
+            false,
+        )
+        .unwrap_err();
+        assert!(why.contains("cc chair@x.edu"), "{why}");
+
+        // A list read from recipients that did not come back whole decides
+        // nothing. A reply to the sender alone does not read them.
+        for unsure in [Some(false), None] {
+            let mut short = theirs.clone();
+            short.recipients_complete = unsure;
+            let why = held_to(Some(&everyone), &short, me, true, false).unwrap_err();
+            assert!(why.contains("did not come back whole"), "{why}");
+            assert!(held_to(Some(&approved), &short, me, false, false).is_ok());
+            let mut short = mine.clone();
+            short.recipients_complete = unsure;
+            assert!(held_to(Some(&approved), &short, me, false, false).is_err());
+        }
+
+        // A list that names nobody, or is not a list, refuses: it is not
+        // read as "no list".
+        for bad in [
+            json!("priya@x.edu"),
+            json!({"to": []}),
+            json!({"cc": ["chair@x.edu"]}),
+            json!({"to": "priya@x.edu"}),
+            json!({"to": [7]}),
+            json!({"to": ["priya@x.edu"], "cc": "chair@x.edu"}),
+            json!({"to": [" "]}),
+        ] {
+            assert!(
+                held_to(Some(&bad), &theirs, me, false, false).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    /// What the review of a staged reply is told: the list, the message
+    /// answered and whether the owner wrote it, and a Reply-To that points
+    /// away from the sender, which the reply does not follow.
+    #[test]
+    fn a_review_is_told_who_a_reply_reaches_and_what_it_answers() {
+        let me = Some("owner@example.edu");
+        let mut theirs = email(
+            "priya@x.edu",
+            &["owner@example.edu", "bob@y.com"],
+            &["chair@x.edu"],
+            "Plans",
+        );
+        theirs.recipients_complete = Some(true);
+        let said = reply_addressing_of("work", &theirs, me, false, false).unwrap();
+        assert_eq!(
+            said,
+            json!({
+                "account": "work",
+                "to": ["priya@x.edu"],
+                "cc": [],
+                "answers": {"id": "1", "from": "priya@x.edu", "own": false},
+                "reply_to": [],
+            })
+        );
+        let all = reply_addressing_of("work", &theirs, me, true, false).unwrap();
+        assert_eq!(all["to"], json!(["priya@x.edu", "bob@y.com"]));
+        assert_eq!(all["cc"], json!(["chair@x.edu"]));
+
+        // The owner's own message: the reply goes to the people it went to.
+        let mut mine = email("owner@example.edu", &["priya@x.edu"], &[], "Plans");
+        mine.recipients_complete = Some(true);
+        let own = reply_addressing_of("work", &mine, me, false, false).unwrap();
+        assert_eq!(own["to"], json!(["priya@x.edu"]));
+        assert_eq!(own["answers"]["own"], json!(true));
+
+        // A Reply-To elsewhere is said, and the list is still the sender.
+        let mut asks = theirs.clone();
+        asks.reply_to = Some("Help Desk <desk@z.org>".into());
+        let said = reply_addressing_of("work", &asks, me, false, false).unwrap();
+        assert_eq!(said["reply_to"], json!(["desk@z.org"]));
+        assert_eq!(said["to"], json!(["priya@x.edu"]));
+        // One that names the sender again says nothing.
+        asks.reply_to = Some("Priya <PRIYA@x.edu>".into());
+        assert_eq!(asked_reply_to(&asks), Vec::<String>::new());
+        asks.reply_to = Some("  ".into());
+        assert_eq!(asked_reply_to(&asks), Vec::<String>::new());
+
+        // What the reply itself would refuse, the review is told too.
+        assert!(reply_addressing_of("work", &mine, me, false, true).is_err());
+        assert!(reply_addressing_of("work", &theirs, me, true, true).is_err());
+        let mut short = theirs.clone();
+        short.recipients_complete = None;
+        assert!(reply_addressing_of("work", &short, me, true, false).is_err());
+        assert!(reply_addressing_of("work", &short, me, false, false).is_ok());
     }
 
     /// The send this fixes: a thread whose newest message the owner wrote,
