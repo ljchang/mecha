@@ -10,14 +10,19 @@
 #   --no-size  skip `du`, which is the slow part on a full disk
 #   --no-pr    skip the one `gh pr list` call (offline, or no gh login)
 #
-# Output is tab-separated, largest first:
-#   bucket  size  ahead  dirty  untracked  age_days  pr  branch  path
+# Output is tab-separated, largest first (with --no-size, in no order):
+#   bucket  size  ahead  dirty  untracked  ignored  age_days  pr  branch  path
+#
+# `ignored` counts gitignored paths that cannot be rebuilt: everything
+# ignored except build output (REBUILT below). A local `mecha.toml`, a
+# `.mecha/`, a `results/` are in no commit, and go with the worktree.
 #
 # The bucket is advice, never permission. Another session may be working in
 # a worktree this calls `remove`; `ListAgents` and the owner say who is live.
-#   keep     uncommitted tracked edits, files never added, a merge or
-#            rebase in flight, a lock, an open pull request — or a worktree
-#            git could not read (`keep:unknown`), which is not a clean one
+#   keep     uncommitted tracked edits, files never added (untracked, or
+#            ignored and not build output), a merge or rebase in flight, a
+#            lock, an open pull request — or a worktree git could not read
+#            (`keep:unknown`), which is not a clean one
 #   remove   its pull request merged, or every commit is already in the base
 #            and the branch has had a pull request
 #   empty    no commit the base lacks and no pull request: just created, or
@@ -55,10 +60,12 @@ git rev-parse --verify --quiet "$base^{commit}" >/dev/null ||
 
 # branch<TAB>STATE<TAB>number, newest pull request first, so the first match
 # for a branch is its latest. An unreadable answer is said, not read as
-# "no pull requests": every branch would then look abandoned.
+# "no pull requests": every branch would then look abandoned. A branch
+# whose pull request is older than the newest 5000 reads as having none,
+# which can cost it `remove` and never grants it.
 prs=
 if [ "$pr" = 1 ]; then
-	if ! prs=$(gh pr list --state all --limit 1000 \
+	if ! prs=$(gh pr list --state all --limit 5000 \
 		--json headRefName,state,number \
 		--jq '.[] | [.headRefName, .state, .number] | @tsv' 2>/dev/null); then
 		echo "warn: gh pr list failed; the pr column is unknown, and no bucket rests on it" >&2
@@ -66,40 +73,47 @@ if [ "$pr" = 1 ]; then
 	fi
 fi
 
+# Ignored paths a build puts back. Anything else ignored is somebody's.
+REBUILT='(^|/)(target|node_modules|__pycache__)/?$|^web/dist(-demo)?/$|^website/(build|\.docusaurus)/$'
+
 now=$(date +%s)
 main_wt=$(git worktree list --porcelain | awk '/^worktree /{print substr($0, 10); exit}')
 
 audit_one() {
 	local path=$1 branch=$2 locked=$3
-	local ahead dirty untracked last age gitdir state= num= prcol=- bucket sz=-
+	local ahead dirty untracked ignored last age gitdir state='' num='' prcol=- bucket sz=-
 	local status unknown=0
 
 	if [ ! -d "$path" ]; then
-		printf 'missing\t-\t-\t-\t-\t-\t-\t%s\t%s\n' "$branch" "$path"
+		printf 'missing\t-\t-\t-\t-\t-\t-\t-\t%s\t%s\n' "$branch" "$path"
 		return
 	fi
-	ahead=$(git -C "$path" rev-list --count "$base..HEAD" 2>/dev/null) || { ahead=?; unknown=1; }
+	ahead=$(git -C "$path" rev-list --count "$base..HEAD" 2>/dev/null) || { ahead='?'; unknown=1; }
 	# One `git status`, its exit status and its warnings both read: a status
 	# that failed, or that could not look inside a directory, has not shown
 	# the worktree clean, and unknown must never land in `remove`.
-	if status=$(git -C "$path" status --porcelain 2>&1) &&
+	# `--ignored=matching` names an ignored directory once and does not
+	# walk it, so `target/` costs one line.
+	if status=$(git -C "$path" status --porcelain --ignored=matching 2>&1) &&
 		! printf '%s\n' "$status" | grep -q '^warning: '; then
-		dirty=$(printf '%s\n' "$status" | grep -vc -e '^??' -e '^$')
+		dirty=$(printf '%s\n' "$status" | grep -vc -e '^??' -e '^!!' -e '^$')
 		untracked=$(printf '%s\n' "$status" | grep -c '^??')
+		ignored=$(printf '%s\n' "$status" | sed -n 's/^!! //p' | grep -Evc "$REBUILT")
 	else
-		dirty=?
-		untracked=?
+		dirty='?'
+		untracked='?'
+		ignored='?'
 		unknown=1
 	fi
 	last=$(git -C "$path" log -1 --format=%ct 2>/dev/null) || last=
-	if [ -n "$last" ]; then age=$(((now - last) / 86400)); else age=?; fi
+	if [ -n "$last" ]; then age=$(((now - last) / 86400)); else age='?'; fi
 	gitdir=$(git -C "$path" rev-parse --absolute-git-dir 2>/dev/null)
 
 	if [ "$pr" = 1 ] && [ "$branch" != "(detached)" ]; then
 		IFS=$'\t' read -r _ state num < <(printf '%s\n' "$prs" | awk -F'\t' -v b="$branch" '$1 == b {print; exit}')
 		[ -n "${state:-}" ] && prcol="$state#$num"
 	fi
-	[ "$pr" = 0 ] && prcol=?
+	[ "$pr" = 0 ] && prcol='?'
 
 	if [ "$unknown" = 1 ]; then
 		bucket=keep:unknown
@@ -109,6 +123,8 @@ audit_one() {
 		# Commits outlive a removed worktree, in the shared .git. Tracked
 		# edits and files never added are the two things that do not.
 		bucket=keep:untracked
+	elif [ "$ignored" -gt 0 ]; then
+		bucket=keep:ignored
 	elif [ -e "$gitdir/MERGE_HEAD" ] || [ -d "$gitdir/rebase-merge" ] || [ -d "$gitdir/rebase-apply" ]; then
 		bucket=keep:mid-merge
 	elif [ "$locked" = 1 ]; then
@@ -129,8 +145,8 @@ audit_one() {
 		sz=$(du -sk "$path" 2>/dev/null | cut -f1)
 		[ -n "$sz" ] || sz=-
 	fi
-	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-		"$bucket" "$sz" "$ahead" "$dirty" "$untracked" "$age" "$prcol" "$branch" "$path"
+	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+		"$bucket" "$sz" "$ahead" "$dirty" "$untracked" "$ignored" "$age" "$prcol" "$branch" "$path"
 }
 
 rows=$(
@@ -152,7 +168,7 @@ rows=$(
 	}
 )
 
-printf 'bucket\tsize\tahead\tdirty\tuntracked\tage_days\tpr\tbranch\tpath\n'
+printf 'bucket\tsize\tahead\tdirty\tuntracked\tignored\tage_days\tpr\tbranch\tpath\n'
 [ -n "$rows" ] || exit 0
 printf '%s\n' "$rows" | sort -t$'\t' -k2,2nr | awk -F'\t' -v OFS='\t' '
 	$2 != "-" { $2 = sprintf("%.1fG", $2 / 1048576) }

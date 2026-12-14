@@ -78,7 +78,8 @@ class Audit(unittest.TestCase):
         rows = {}
         for line in lines[1:]:
             cols = line.split("\t")
-            rows[Path(cols[8]).name] = cols
+            self.assertEqual(len(cols), 10, line)
+            rows[Path(cols[9]).name] = cols
         return rows, out.stderr
 
     def test_buckets_without_github(self):
@@ -93,7 +94,7 @@ class Audit(unittest.TestCase):
         rows, _ = self.run_audit("--no-pr")
         self.assertEqual(rows["fresh"][0], "empty")
         self.assertEqual(rows["loose"][0], "empty")
-        self.assertEqual(rows["loose"][7], "(detached)")
+        self.assertEqual(rows["loose"][8], "(detached)")
         self.assertEqual(rows["ahead"][0], "stale")
         self.assertEqual(rows["ahead"][2], "1")
         self.assertEqual(rows["dirty"][0], "keep:uncommitted")
@@ -101,7 +102,7 @@ class Audit(unittest.TestCase):
         # The main checkout is never a candidate.
         self.assertNotIn("repo", rows)
         # With GitHub not asked, the column says unknown rather than "none".
-        self.assertEqual(rows["ahead"][6], "?")
+        self.assertEqual(rows["ahead"][7], "?")
 
     def test_pull_request_state_decides(self):
         self.worktree("merged", "merged", commit=True)
@@ -113,7 +114,7 @@ class Audit(unittest.TestCase):
 
         rows, _ = self.run_audit()
         self.assertEqual(rows["merged"][0], "remove")
-        self.assertEqual(rows["merged"][6], "MERGED#7")
+        self.assertEqual(rows["merged"][7], "MERGED#7")
         self.assertEqual(rows["open"][0], "keep:open-pr")
         self.assertEqual(rows["closed"][0], "stale")
         self.assertEqual(rows["landed"][0], "remove")
@@ -134,6 +135,36 @@ class Audit(unittest.TestCase):
         rows, _ = self.run_audit()
         self.assertEqual(rows["merged"][0], "keep:untracked")
         self.assertEqual(rows["merged"][4], "1")
+
+    def test_an_ignored_file_that_is_not_build_output_outranks_a_merged_pull_request(self):
+        # Review of #1075: `git status` does not list ignored files, and a
+        # local config or a results directory is in no commit either.
+        (self.repo / ".gitignore").write_text("/mecha.toml\ntarget/\n__pycache__/\nresults/\n")
+        git(self.repo, "add", ".gitignore")
+        git(self.repo, "commit", "-qm", "ignore")
+        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        self.gh("built\tMERGED\t7\nlocal\tMERGED\t8\noutputs\tMERGED\t9\n")
+
+        built = self.worktree("built", "built", commit=True)
+        (built / "target").mkdir()
+        (built / "target" / "big").write_text("rebuilt by cargo\n")
+        (built / "scripts").mkdir()
+        (built / "scripts" / "__pycache__").mkdir()
+        (built / "scripts" / "__pycache__" / "x.pyc").write_text("x")
+        local = self.worktree("local", "local", commit=True)
+        (local / "mecha.toml").write_text("[agent]\n")
+        (local / "target").mkdir()
+        (local / "target" / "big").write_text("rebuilt by cargo\n")
+        results = self.worktree("outputs", "outputs", commit=True)
+        (results / "results").mkdir()
+        (results / "results" / "run.json").write_text("{}\n")
+
+        rows, _ = self.run_audit()
+        self.assertEqual(rows["built"][0], "remove")
+        self.assertEqual(rows["built"][5], "0")
+        self.assertEqual(rows["local"][0], "keep:ignored")
+        self.assertEqual(rows["local"][5], "1")
+        self.assertEqual(rows["outputs"][0], "keep:ignored")
 
     def test_a_worktree_git_cannot_read_is_never_removable(self):
         # Review of #1075: a `git status` that failed counted as zero edits.
@@ -179,7 +210,7 @@ class Audit(unittest.TestCase):
         rows, err = self.run_audit()
         self.assertIn("gh pr list failed", err)
         self.assertEqual(rows["ahead"][0], "stale")
-        self.assertEqual(rows["ahead"][6], "?")
+        self.assertEqual(rows["ahead"][7], "?")
 
     def test_the_newest_pull_request_for_a_branch_wins(self):
         self.worktree("reused", "reused", commit=True)
