@@ -144,6 +144,35 @@ One page, named Autopilot, with three sections, newest first in each.
 - **Later, a run card can open the browser's live view** when a sign-in is
   waiting. No other change to the page is needed for that.
 
+### 5.1 What a waiting item shows (proposed, D9)
+
+Relayed by a peer session on 2026-12-14 from a review the owner asked for
+of an open-source "catch-up" skill (the `ketchup` skill in the pstack
+plugin, MIT). It is a display contract for Needs you, not a new store, and
+it is not ruled.
+
+- **The section leads with one sentence**: what waits on the owner, or that
+  nothing does.
+- **An item is only a call the owner alone can make**: a choice, an
+  approval, an irreversible act, access the run lacks. Work the run can
+  still do is never listed, and nothing is invented to fill the section.
+- **An item is decidable from the card**, without opening the run: the call
+  being asked, the pick, what it changes, the evidence, and the risk even
+  when low. A fact the call needs and the record lacks reads "unknown".
+- **Items that share one call are grouped under it**, each on its own
+  line, riskiest first. Never a count in place of the list.
+- **What happened stays apart from what waits**: one line per run, with its
+  conclusion. Nothing reads as done that still waits on the owner.
+- **Plain words.** No ids, paths or counts unless the owner needs one to
+  act.
+
+Two things it needs that mecha does not have yet. The "pick" and the
+"evidence" must come from the harness and not from the run's own account
+(a pointer `step.rs` or `grounding.rs` found), or the card is the model's
+summary under another name. And a question parked today carries the
+question and its options, not what each option costs; a card this complete
+needs the parked question to hold more.
+
 ## 6. Delivery
 
 - **`needs_you`, `blocked`, `failed` and `incomplete` interrupt, inside the
@@ -258,6 +287,12 @@ The 12-14 system ruling moves the agent's task queue into agent memory.
   idea in the system design (§9 there), and is better designed with it.
 
 **D7. Confirm the change to B1** (§7): acting from the card you are watching.
+
+**D9. Does Needs you follow the catch-up contract in §5.1?**
+- Adopt it as the rule for the section, built when the page is (step 5),
+  with the harness-sourced pick and evidence as its own later piece
+  (recommended).
+- Keep the simpler card (the question, answered in place) and revisit.
 
 **D8. Sequencing against open work.** PR #1066 and #1068 edit `Home.svelte`,
 `work-tabs.js` and `backlog.rs`; #1058 is about drafts. Steps 1 and 2 touch
