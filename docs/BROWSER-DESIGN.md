@@ -114,7 +114,8 @@ result that carried one would break that. Screenshots exist, for the owner
 
 **Every result is from outside** (`ToolOutput::from_outside`), and a site
 session's is private too. So a conversation that browses is tainted as one
-that fetched, and the interlock needs no new rule to know it.
+that fetched. The open browser needs no new rule of the interlock; a site
+session needs one, and §8 states it.
 
 **A driver, not the chat, does the clicking.** `browse { task, site? }`
 starts a child run (`Subagent`) whose only tools are the browser's and a
@@ -134,15 +135,28 @@ is today.
 - **The owner enrols a site**: its hosts, and which vault entry signs in
   to it. Enrolling is an approval with the passkey, as installing a
   recipe is (V8). A model cannot add a site or a host.
-- **The driver walks the sign-in page and asks the vault to fill.** The
-  action names a field; the service fills it from the entry. **The fill
-  happens only on a page whose origin is one of the entry's hosts**, which
-  is what a password manager's autofill does and why a look-alike page
-  gets nothing.
-- **The value never comes back.** The service knows the secret it typed,
-  so it removes that exact string from every page reading it returns, and
-  never returns a field's own value. A "show password" toggle then shows
-  the owner's live view a password and the model a gap.
+- **A sign-in page is read by a pass that cannot act, and filled by the
+  service.** The driver never reads a sign-in page. When a site session
+  lands on one, the service hands the page's reading to a quarantined pass
+  (`quarantine.rs`: no tools, no history) whose whole answer is typed:
+  which field is the name, which the password, which a code, which
+  control submits, or "this is not a sign-in page". Nothing is filled yet,
+  so that pass reads no secret. The service then fills and submits. This
+  is what keeps "resilient to different ways to login": a model reads the
+  page as it is today, and the model that reads it can do nothing.
+- **The fill happens only on a page whose origin is one of the entry's
+  hosts**, which is what a password manager's autofill does and why a
+  look-alike page gets nothing.
+- **A document that received a fill is never read by a model.** Not by
+  the driver and not by the pass. The service sees only whether its
+  signed-in mark appeared; before any reading is handed out again it has
+  navigated or reloaded, so the field is gone. A sign-in in several steps
+  repeats: a new document, a new pass, a new fill, up to a small fixed
+  number, and then the owner (§6).
+- **Removing the secret's text from a reading is kept as a second layer
+  and is not the guard.** A site can echo what was typed re-encoded, one
+  character a tag, or split across nodes, and a string match sees none of
+  those. The guard is the rule above: no model is handed the document.
 - **A code from a stored seed** is filled the same way (V6). **An emailed
   link or code** stays the harness's job under rung 3's seven bounds
   (`VAULT-DESIGN.md` §6); the driver waits for it and never reads the
@@ -185,7 +199,8 @@ live view (§7).
 ## 7. Watching, taking over, debugging
 
 This is the owner's "help with debugging", and it is where this meets
-`AUTOPILOT-DESIGN.md`.
+`AUTOPILOT-DESIGN.md`, the design for the page that shows unattended
+runs. It is not on main yet; it arrives with the run conclusion change.
 
 - **A run card shows the browser while it runs**: the page, the address,
   the last action. The owner can pause, take the controls, and hand them
@@ -213,21 +228,51 @@ weaken the interlock:
 
 1. **A conversation with no private data browses directly.**
 2. **The owner's own words start a clean run.** A browse the owner typed
-   as such, or a schedule's prompt, is not a model's text. The run starts
-   with a fresh conversation and the open browser, and no private tools.
+   as such, or the prompt of a schedule the owner wrote, is not a model's
+   text. The run starts with a fresh conversation and the open browser,
+   and no private tools. **A schedule a conversation proposed is not
+   this**: under a chat's auto setting nobody read its prompt, it carries
+   `Trigger::prompt_taint`, and its runs start tainted, so it is refused
+   the browser as any tainted run is.
 3. **A browse a model proposes from a private conversation is staged.**
    The owner sees the whole task text (`EGRESS-DESIGN.md` D8: an
    escalation shows the whole payload) and releases it; it then runs as
-   2 does. This is `propose_job`'s shape with a run in place of a
-   schedule.
+   2 does. This is `propose_job`'s owner path with a run in place of a
+   schedule, **and it has no auto path**: no setting releases a browse
+   nobody read (BR4).
 
 In each case the browsing run never holds private data, so nothing a page
 says can make it send any, and its answer comes back as outside content.
 
-**A site session cannot start clean**: its pages are private. What bounds
-it is §3 and §6: it reaches one site, navigates only there, and cannot
-write without the owner. Its conversation is armed from the first page,
-so every other `Chosen` tool is refused to it, the open browser included.
+**A site session starts by the same three rules, and needs one new
+rule of the interlock.** Its pages are private and from outside, so its
+run is armed from the first page, and the interlock keys on a tool's
+class: an armed run is refused every `Chosen` tool
+(`Taint::trifecta_armed` beside `Egress::Chosen` in the loop), and the
+leak guard refuses any sender once a run holds private data. The site's
+browser names an address, so it is `Chosen` (`EGRESS-DESIGN.md` D9: a
+host list does not make a tool blind). Left alone it would read one page
+and be refused its next action. `VAULT-DESIGN.md` §8 met the same thing
+with `invoice_fetch`.
+
+So the driver of a site session is a **site-bound run**, and the
+interlock and the leak guard pass that one tool inside it. This is an
+exemption, stated as one, and it is earned by three facts the harness
+constructs and no config can claim:
+
+- *It starts with no private data.* The three starts above apply, so its
+  task is the owner's words or a text the owner released. The only
+  private data it ever holds is what that site showed it.
+- *It holds one tool.* The site's browser and a folder for downloads. No
+  other sender exists in its registry to refuse.
+- *That tool reaches only the site, and cannot write.* §3's host list and
+  §6's request rule, enforced in the vault's service and not in the
+  model's process.
+
+What the exemption then permits is sending a site's own data back to
+that site as a read. What it does not permit is in §8.1. The parent
+conversation gets no exemption: the driver's answer arms it, and every
+`Chosen` tool is refused to it from then on, the open browser included.
 **A site session and the open browser are never in one run.**
 
 **Unattended runs.** An owner-written schedule may use the open browser.
@@ -244,6 +289,16 @@ write waits in Needs you, and the run ends `needs-you`.
   driver that can read the whole account. It cannot write, cannot leave
   the site, and cannot reach another tool, but it can spend the run's
   budget and it can return a false answer.
+- **The open browser can act where no account is needed.** A contact
+  form, a sign-up, a report button, a wiki edit: an injected page can
+  walk the driver to one and have it submit. No private data is in the
+  run to leak, so what is exposed is the owner's address being the one
+  that did it. Holding every `POST` in a signed-out browser would hold
+  most of the web, so step 1 does not; the step record (§7) shows what
+  was submitted.
+- **The site-bound exemption trusts the request rule.** If a read slips
+  through that the site treats as a write, the interlock is not behind
+  it.
 - **A `GET` with a side effect.** Some sites act on a `GET` (a one-click
   unsubscribe, a share link). The request rule passes it.
 - **The body pattern of an allowed `POST`** is only as tight as it was
@@ -281,7 +336,7 @@ change will propose again.
 | 1 | The open browser: the tool, the driver, the proxy, behind a feature that is off by default. | A request to loopback, a private address and a tailnet address is refused, by name and by number; a data channel to an unlisted address gets nothing out; no file of the profile outlives the run; an armed conversation is refused the tool; a download over the cap is refused. A fixed set of tasks on fixture pages and a few public sites is run with the local model and the pass rate is reported, whatever it is. |
 | 2 | The live view and the step record on a run card. | The view opens for a running browse and closes at its end; pause and take over work; a failed step's screenshot is on the card. |
 | 3 | A staged browse from a private conversation (BR4). | The owner sees the whole task; nothing runs before release; the run holds no private tool. |
-| 4 | Site sessions, read-only. Needs the vault's step 2. | The vault's step 2 gate, with a model driving: a canary password is in no transcript or page reading; a fill on a look-alike origin is refused; every non-`GET` is refused and named; a navigation off the site is refused. |
+| 4 | Site sessions, read-only. Needs the vault's step 2. | The vault's step 2 gate, with a model driving: a canary password is in no transcript or page reading, on a page that echoes it plainly and on one that echoes it re-encoded; no model is handed a document that received a fill; the site-bound exemption is refused to a run that holds any second tool or started with private data; a fill on a look-alike origin is refused; every non-`GET` is refused and named; a navigation off the site is refused. |
 | 5 | Held writes and allowed kinds (§6). | A held request shows its whole body; approving sends one request; an allowed kind added without the passkey is refused. |
 
 A new feature starts at `ARCHITECTURE.md` §Features, *Adding a feature*.
