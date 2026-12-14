@@ -184,6 +184,11 @@ code, and the bug that would come back if it were undone.
 
 State the rule, then the incident in one sentence. Not the other way round.
 
+A rule a machine could check gets a row in
+[`RULE-ENFORCEMENT.md`](RULE-ENFORCEMENT.md) in the same change, saying what
+holds it or that nothing does — and before adding the sentence at all, see
+whether a type or a test would make it unnecessary.
+
 Since 2026-08-28 the per-subsystem sections live in `ARCHITECTURE.md` (same
 writing convention, one section per subsystem) and `CLAUDE.md` keeps only
 what cuts across subsystems, plus pointers. The routing test for a new
