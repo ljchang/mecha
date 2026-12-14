@@ -153,6 +153,10 @@ enum Command {
         /// Window end, RFC 3339.
         #[arg(long)]
         to: String,
+        /// A calendar to list and not read: its account, then its id. May
+        /// be given more than once. The row comes back `skipped`.
+        #[arg(long, num_args = 2, allow_hyphen_values = true, value_names = ["ACCOUNT", "CALENDAR_ID"], action = clap::ArgAction::Append)]
+        skip: Vec<String>,
     },
     /// Turn drained booking records into calendar events. The inbound
     /// sibling of `freebusy`: deterministic, no model, run by the drain
@@ -345,7 +349,7 @@ async fn run(cli: Cli) -> Result<()> {
             account,
             json,
         }) => freebusy(days, from, to, account, json).await,
-        Some(Command::Events { from, to }) => events(&from, &to).await,
+        Some(Command::Events { from, to, skip }) => events(&from, &to, &skip).await,
         Some(Command::Bookings {
             requests,
             account,
@@ -1058,15 +1062,22 @@ async fn remind_due(
 /// instants: a bare date would get each provider's own reading of it, and
 /// the two differ. Which zone a day is drawn in is the caller's to say; the
 /// stamps here are UTC instants and bare dates (`window_stamp`).
-async fn events(from: &str, to: &str) -> Result<()> {
+async fn events(from: &str, to: &str, skip: &[String]) -> Result<()> {
     for (name, stamp) in [("--from", from), ("--to", to)] {
         if chrono::DateTime::parse_from_rfc3339(stamp).is_err() {
             bail!("{name} must be RFC 3339 (2026-08-10T00:00:00Z), got `{stamp}`");
         }
     }
     let tools = MailTools::load()?;
+    // clap hands `--skip A B --skip C D` over flat, two at a time.
+    let skip: Vec<(String, String)> = skip
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|[account, calendar]| (account.clone(), calendar.clone()))
+        .collect();
     let accounts = tools
-        .calendar_window(from, to)
+        .calendar_window(from, to, &skip)
         .await
         .map_err(|e| anyhow::anyhow!(e))?;
     println!(

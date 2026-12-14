@@ -5887,8 +5887,16 @@ week) is what is built.
   instant in it (`calendar.js`, `inZone`), so a browser in another zone draws
   the same week. A cached month cut in another zone is a miss.
 - **The page stores nothing on the device** (`no-storage.mjs`): the week
-  shown and the layers hidden last for the life of the page
-  (`calendar-view.svelte.js`).
+  shown lasts for the life of the page (`calendar-view.svelte.js`).
+- **The owner's choices about calendars are the one thing on disk**:
+  `calendar-choices.json` in the mecha home, account names and calendar ids
+  with one word each, written only by `POST /api/calendar/choice`. *Hidden*
+  is read and unticked; *excluded* is passed to `mecha-mail events --skip`,
+  comes back `skipped` with neither `events` nor an `error`, and is listed
+  only where calendars are chosen. A change into or out of excluded drops
+  every cached month, since a month read without a calendar has no rows for
+  it. Choices that cannot be read skip nothing, are said on the page, and
+  are never written over. A word a later build wrote reads as hidden.
 - **The tab rides the `mail` feature** (`VIEW_FEATURE.calendar`), with the
   route under `Owner::Of(Feature::Mail)`.
 

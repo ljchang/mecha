@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {
   addDays, weekday, weekStart, weekDates, monthFor, addMonths, inZone, layerKey, layers, eventsOf,
-  placeWeek, pack, clock, weekLabel, dayLabel, whenLine, asOf, ageSeconds, troubles, layerHues, DAY_MINUTES, mayRefresh,
+  placeWeek, pack, clock, weekLabel, dayLabel, whenLine, asOf, ageSeconds, troubles, layerHues, DAY_MINUTES, mayRefresh, choicesFrom,
 } from '../src/lib/calendar.js';
 import { VIEW_FEATURE } from '../src/lib/features.js';
 
@@ -15,6 +15,28 @@ assert.equal(VIEW_FEATURE.calendar, 'mail');
 assert.equal(mayRefresh({}, '2026-12'), true);
 assert.equal(mayRefresh({ '2026-12': true }, '2026-12'), false);
 assert.equal(mayRefresh({ '2026-12': true }, '2027-01'), true);
+
+// The owner's choices: excluded and hidden are kept apart, a word this page
+// does not know is hidden, and no list is no opinion (never "show all").
+{
+  const kept = choicesFrom({ choices: [
+    { account: 'work', id: 'a', state: 'excluded' },
+    { account: 'work', id: 'b', state: 'hidden' },
+    { account: 'home', id: 'a', state: 'dimmed' },
+    { id: 'no account', state: 'excluded' },
+  ] });
+  assert.deepEqual(kept.excluded, { [layerKey('work', 'a')]: true });
+  assert.deepEqual(kept.hidden, { [layerKey('work', 'b')]: true, [layerKey('home', 'a')]: true });
+  assert.deepEqual(choicesFrom({ choices: [] }), { hidden: {}, excluded: {} });
+  assert.equal(choicesFrom({ choices_error: 'unreadable' }), null);
+  assert.equal(choicesFrom(null), null);
+  // A calendar left unread is listed, with nothing counted and no events.
+  const skipped = { accounts: [{ account: 'work', calendars: [{ id: 'a', name: 'A', skipped: true }] }] };
+  assert.equal(layers(skipped)[0].calendars[0].count, null);
+  assert.equal(layers(skipped)[0].calendars[0].id, 'a');
+  assert.deepEqual(eventsOf(skipped), []);
+  assert.deepEqual(troubles(skipped), []);
+}
 
 // Dates are strings, and the arithmetic does not care what zone node is in.
 assert.equal(addDays('2026-12-31', 1), '2027-01-01');

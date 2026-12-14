@@ -124,6 +124,8 @@ export function layers(answer) {
     stale_since: a.stale_since ?? null,
     calendars: (a.calendars ?? []).map((c) => ({
       key: layerKey(a.account, c.id),
+      account: a.account,
+      id: c.id,
       name: c.name || c.id,
       primary: !!c.is_primary,
       can_edit: !!c.can_edit,
@@ -132,6 +134,25 @@ export function layers(answer) {
       count: Array.isArray(c.events) ? c.events.length : null,
     })),
   }));
+}
+
+/**
+ * The owner's choices as the server keeps them (`answer.choices`), as two
+ * maps of layer key → true: `excluded` calendars are not read and are
+ * listed only where calendars are chosen; `hidden` ones are read and
+ * unticked. A state this page does not know is hidden, as the server reads
+ * it. `null` when the answer carries no list (the choices could not be
+ * read): the page then keeps what it has rather than showing everything
+ * over the owner's own taps.
+ */
+export function choicesFrom(answer) {
+  if (!Array.isArray(answer?.choices)) return null;
+  const out = { hidden: {}, excluded: {} };
+  for (const c of answer.choices) {
+    if (typeof c?.account !== 'string' || typeof c?.id !== 'string') continue;
+    (c.state === 'excluded' ? out.excluded : out.hidden)[layerKey(c.account, c.id)] = true;
+  }
+  return out;
 }
 
 /**
