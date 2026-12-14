@@ -831,6 +831,11 @@ mod tests {
         assert!(!shown.contains("private reasoning"));
         assert!(shown.contains("- charter:household: Keep the household running."));
         assert!(shown.ends_with(ASK));
+        // The claims are asked for before the judgments that cite them by
+        // index, in the example and in the list. The other order lost
+        // about half of all support on the local model.
+        assert!(ASK.find("\"claims\"").unwrap() < ASK.find("\"judgments\"").unwrap());
+        assert!(ASK.find("- claims:").unwrap() < ASK.find("- judgments:").unwrap());
         // No goal on record is said, never an empty list.
         let none = render(PointKind::EndOfRun, &messages, &[]);
         assert!(none.contains("No goal is on record for this run"));
