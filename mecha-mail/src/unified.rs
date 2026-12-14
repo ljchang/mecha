@@ -1906,10 +1906,12 @@ pub(crate) fn reply_recipients(
     self_address: Option<&str>,
     reply_all: bool,
 ) -> (Vec<String>, Vec<String>) {
+    // Trimmed, as `is_own_message` trims it: the two must agree on whose
+    // message this is, or an own message is answered to its own From.
     let is_self = |addr: &str| {
         self_address
-            .map(|s| s.eq_ignore_ascii_case(addr.trim()))
-            .unwrap_or(false)
+            .map(str::trim)
+            .is_some_and(|s| !s.is_empty() && s.eq_ignore_ascii_case(addr.trim()))
     };
     let own_message = is_self(&target.from_address);
 
@@ -4875,6 +4877,16 @@ mod tests {
             Some(Exactly {
                 to: vec!["priya@x.edu".into(), "bob@y.com".into()],
                 cc: vec!["chair@x.edu".into()],
+            })
+        );
+
+        // A recorded address with space around it is the same address to
+        // both halves of the rule: never the owner on their own reply.
+        assert_eq!(
+            outlook_reply_recipients(&mine, Some(" owner@example.edu "), false, false),
+            Some(Exactly {
+                to: vec!["priya@x.edu".into(), "bob@y.com".into()],
+                cc: vec![],
             })
         );
 
