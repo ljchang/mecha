@@ -3,9 +3,9 @@
 *2026-12-11. A calendar view for the web app: the owner's real events from
 every account, with the dated things only mecha knows drawn beside them.*
 
-> **Status: ruled 2026-12-11; step 1 built** (§7: the read, the cache and
-> the week view; `ARCHITECTURE.md` §The calendar page). §6 records the seven
-> rulings. §2 describes the tree before step 1, read at `mecha` 59eb67c0b.
+> **Status: ruled 2026-12-11; steps 1 and 2 built** (§7: the read, the
+> cache, and the day, week and month views; `ARCHITECTURE.md` §The calendar
+> page). §6 records the rulings. §2 describes the tree before step 1, read at `mecha` 59eb67c0b.
 
 ## 0. The one-sentence shape
 
@@ -84,8 +84,12 @@ today, and ← and → page (↑ and ↓ stay the shared keymap's next and previ
 | View | Shows | Default on |
 |---|---|---|
 | Week | Seven time columns; all-day events in a strip above | a wide screen |
-| Day | One column, with the event detail beside it | a phone, and a click on a month day |
-| Month | Each day's first titles and a count of the rest; dots on a phone | never |
+| Day | One column, with the event detail beside it | a phone, and a click on a month day or a week's day name |
+| Month | Each day's first three titles and a count of the rest; on a phone, the count alone | never |
+
+The default holds until the owner picks a view, which then lasts for the
+life of the page. As built, the event detail is the same panel in every
+view; "beside it" in the day view is not built (§8).
 
 The split between wide and narrow follows `MailDesk` and `Mail`: one route,
 two layouts.
@@ -334,6 +338,8 @@ it is not in the first build.
 ## 8. Open
 
 - Whether Home gets a "today" card from the same route.
+- The day view's event detail beside the column (§3.1): today it is the
+  same panel as the other views.
 - Whether the day starts at midnight or at an hour the owner sets, and which
   day starts the week.
 - Whether a declined or cancelled event is drawn faint or left out.

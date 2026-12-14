@@ -1,6 +1,7 @@
 <script>
-  // The calendar (docs/CALENDAR-DESIGN.md), step 1: every account's events
-  // for a week, read without a model, with a layer per account calendar.
+  // The calendar (docs/CALENDAR-DESIGN.md), steps 1 and 2: every account's
+  // events for a day, a week or a month, read without a model, with a layer
+  // per account calendar.
   // The page paints what the server's cache holds and says when it was
   // read, then asks for a live read behind it; an account or a calendar
   // that could not be read is named, and is never drawn as an empty week.
@@ -8,8 +9,8 @@
   import { apiFetch as fetch } from './api.js';
   import { calendarView } from './calendar-view.svelte.js';
   import {
-    addDays, weekStart, weekDates, monthFor, addMonths, nowIn, layers, eventsOf, placeWeek, clock, choicesFrom,
-    weekLabel, dayLabel, whenLine, asOf, ageSeconds, troubles, layerHues, DAY_NAMES, MIN_DRAWN,
+    weekStart, weekDates, weekday, addMonths, nowIn, layers, eventsOf, placeDays, placeMonth, clock, choicesFrom,
+    dayLabel, whenLine, asOf, ageSeconds, troubles, layerHues, DAY_NAMES, MIN_DRAWN, VIEWS, viewOf, monthOf, pageBy, rangeLabel,
     STALE_AFTER, REFRESH_EVERY, SETTLE_MS, mayRefresh,
   } from './calendar.js';
 
@@ -17,7 +18,7 @@
   const HOUR = 48;
   const HOURS = Array.from({ length: 24 }, (_, h) => h);
 
-  // Month → the server's answer for it. A week reads one month (`monthFor`).
+  // Month → the server's answer for it. Each view reads one month (`monthOf`).
   let answers = $state({});
   // Why the month shown has nothing to show, when it has nothing.
   let error = $state('');
@@ -35,11 +36,17 @@
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   };
-  if (!calendarView.monday) calendarView.monday = weekStart(localToday());
-  let settled = calendarView.monday !== weekStart(localToday());
+  if (!calendarView.day) calendarView.day = localToday();
+  let settled = calendarView.day !== localToday();
 
-  const monday = $derived(calendarView.monday);
-  const month = $derived(monthFor(monday));
+  const WIDE = '(min-width: 900px)';
+  let wide = $state(typeof matchMedia === 'function' && matchMedia(WIDE).matches);
+  // Above everything that reads it: the owner's pick, or the screen's default.
+  const view = $derived(viewOf(calendarView.view, wide));
+
+  const day = $derived(calendarView.day);
+  const monday = $derived(weekStart(day));
+  const month = $derived(monthOf(view, day));
   const answer = $derived(answers[month] ?? null);
   const refreshing = $derived(!mayRefresh(inFlight, month));
   const zone = $derived(answer?.zone ?? null);
@@ -52,8 +59,14 @@
   );
   const hiddenCount = $derived(Object.keys(calendarView.hidden).filter((k) => calendarView.hidden[k] && !calendarView.excluded[k]).length);
   const groups = $derived(layers(answer));
-  const week = $derived(answer ? placeWeek(eventsOf(answer, hidden), monday, zone) : null);
-  const dates = $derived(weekDates(monday));
+  // The columns of the hour grid: one day, or the week.
+  const dates = $derived(view === 'day' ? [day] : weekDates(monday));
+  const shown = $derived(answer ? eventsOf(answer, hidden) : null);
+  const week = $derived(shown && view !== 'month' ? placeDays(shown, dates, zone) : null);
+  const monthly = $derived(shown && view === 'month' ? placeMonth(shown, month, zone) : null);
+  const unplaced = $derived(week?.unplaced ?? monthly?.unplaced ?? []);
+  // Events a month's cell lists before "+n more".
+  const CELL_SHOWN = 3;
   const now = $derived.by(() => {
     minute;
     return zone ? nowIn(zone) : null;
@@ -63,8 +76,6 @@
 
   // The week grid needs room for seven columns; under that, the same week
   // is a list. One route, two layouts, as Mail has.
-  const WIDE = '(min-width: 900px)';
-  let wide = $state(typeof matchMedia === 'function' && matchMedia(WIDE).matches);
   $effect(() => {
     if (typeof matchMedia !== 'function') return;
     const mq = matchMedia(WIDE);
@@ -169,10 +180,10 @@
     if (!settled && answers[m]?.zone) {
       // The owner's today, now that the zone is known.
       settled = true;
-      const theirs = weekStart(nowIn(answers[m].zone).date);
-      if (theirs !== calendarView.monday) {
-        calendarView.monday = theirs;
-        return;
+      const theirs = nowIn(answers[m].zone).date;
+      if (theirs !== calendarView.day) {
+        calendarView.day = theirs;
+        if (monthOf(view, theirs) !== m) return;
       }
     }
     if (ageSeconds(answers[m]) > STALE_AFTER) {
@@ -218,21 +229,28 @@
   });
 
   // Open on the working day, not on midnight.
-  let scrolled = false;
+  // Each time the hour grid is drawn anew: coming back from the month view
+  // makes a new one, and it too should open on the morning.
+  let scrolled = null;
   $effect(() => {
-    if (scroller && week && !scrolled) {
-      scrolled = true;
+    if (scroller && week && scrolled !== scroller) {
+      scrolled = scroller;
       scroller.scrollTop = 7 * HOUR - 10;
     }
   });
 
   const page = (n) => {
     picked = null;
-    calendarView.monday = addDays(monday, 7 * n);
+    calendarView.day = pageBy(view, day, n);
   };
   const today = () => {
     picked = null;
-    calendarView.monday = weekStart(zone ? nowIn(zone).date : localToday());
+    calendarView.day = zone ? nowIn(zone).date : localToday();
+  };
+  const look = (v, at = day) => {
+    picked = null;
+    calendarView.day = at;
+    calendarView.view = v;
   };
 
   function onkey(e) {
@@ -243,6 +261,9 @@
     else if (e.key === 'ArrowLeft') page(-1);
     else if (e.key === 'ArrowRight') page(1);
     else if (e.key === 't') today();
+    else if (e.key === 'd') look('day');
+    else if (e.key === 'w') look('week');
+    else if (e.key === 'm') look('month');
     else return;
     e.preventDefault();
   }
@@ -266,11 +287,16 @@
   <div class="head">
     <span class="title">calendar</span>
     <div class="pager">
-      <button class="pg" onclick={() => page(-1)} aria-label="Previous week" title="Previous week (←)">‹</button>
-      <button class="pg word" onclick={today} title="This week (t)">Today</button>
-      <button class="pg" onclick={() => page(1)} aria-label="Next week" title="Next week (→)">›</button>
+      <button class="pg" onclick={() => page(-1)} aria-label="Previous {view}" title="Previous {view} (←)">‹</button>
+      <button class="pg word" onclick={today} title="Today (t)">Today</button>
+      <button class="pg" onclick={() => page(1)} aria-label="Next {view}" title="Next {view} (→)">›</button>
     </div>
-    <span class="range">{weekLabel(monday)}</span>
+    <div class="views" role="group" aria-label="View">
+      {#each VIEWS as v}
+        <button class="pg word" class:on={view === v} aria-pressed={view === v} onclick={() => look(v)} title="{v[0].toUpperCase() + v.slice(1)} ({v[0]})">{v[0].toUpperCase() + v.slice(1)}</button>
+      {/each}
+    </div>
+    <span class="range">{rangeLabel(view, day)}</span>
     <span class="grow"></span>
     <span class="asof" aria-live="polite">
       {#if loading}reading your calendars…{:else if refreshing}{asOf(answer)} · refreshing…{:else}{asOf(answer)}{/if}{#if zone} · {zone}{/if}
@@ -289,9 +315,9 @@
   {#if tapError}
     <div class="warnline">{tapError}</div>
   {/if}
-  {#if week?.unplaced.length}
+  {#if unplaced.length}
     <div class="warnline">
-      {week.unplaced.length === 1 ? 'One event has' : `${week.unplaced.length} events have`} a time this page could not read, and {week.unplaced.length === 1 ? 'is' : 'are'} not drawn: {week.unplaced.map((e) => e.title || 'untitled').join(', ')}.
+      {unplaced.length === 1 ? 'One event has' : `${unplaced.length} events have`} a time this page could not read, and {unplaced.length === 1 ? 'is' : 'are'} not drawn: {unplaced.map((e) => e.title || 'untitled').join(', ')}.
     </div>
   {/if}
 
@@ -347,15 +373,62 @@
         {/if}
       {/snippet}
 
-      {#if wide}
+      {#snippet monthGridView()}
+        <div class="month">
+          <div class="mhead">
+            {#each DAY_NAMES as n}<div class="mh">{n}</div>{/each}
+          </div>
+          {#each monthly.weeks as cells (cells[0].date)}
+            <div class="mweek">
+              {#each cells as cell (cell.date)}
+                {@const more = cell.items.length - (wide ? Math.min(cell.items.length, CELL_SHOWN) : 0)}
+                <div class="mcell" class:out={!cell.inMonth} class:today={now?.date === cell.date}>
+                  <button class="mnum" onclick={() => look('day', cell.date)} title="Open {dayLabel(cell.date)}">{Number(cell.date.slice(8))}</button>
+                  {#if wide}
+                    {#each cell.items.slice(0, CELL_SHOWN) as it (it.event.key)}
+                      <button
+                        class="mchip"
+                        class:solid={it.allDay}
+                        class:faint={it.event.status === 'cancelled'}
+                        class:stale={stale(it.event)}
+                        style={tint(it.event.layer)}
+                        title={it.event.title || 'untitled'}
+                        onclick={() => (picked = it.event)}
+                      >{#if !it.allDay}<span class="mdot"></span><span class="mw">{it.continued ? '…' : clock(it.start)}</span>{/if}<span class="mt">{it.event.title || 'untitled'}</span></button>
+                    {/each}
+                  {/if}
+                  {#if more > 0}
+                    <button class="mmore" onclick={() => look('day', cell.date)} aria-label="{more} {wide ? 'more ' : ''}{more === 1 ? 'event' : 'events'} on {dayLabel(cell.date)}" title="Open {dayLabel(cell.date)}">{wide ? `+${more} more` : more}</button>
+                  {/if}
+                </div>
+              {/each}
+            </div>
+          {/each}
+        </div>
+      {/snippet}
+
+      {#if view === 'month'}
+        {#if wide}
+          <aside class="layers">{@render layerList()}</aside>
+          {@render monthGridView()}
+        {:else}
+          <div class="list">
+            <details class="fold">
+              <summary><span class="tri" aria-hidden="true">▸</span> Calendars{#if hiddenCount} · {hiddenCount} hidden{/if}</summary>
+              {@render layerList()}
+            </details>
+            {@render monthGridView()}
+          </div>
+        {/if}
+      {:else if wide}
         <aside class="layers">{@render layerList()}</aside>
         <div class="grid">
           <div class="dayhead">
             <div class="gutter"></div>
-            {#each dates as d, i}
-              <div class="dh" class:today={now?.date === d}>
-                <span class="dn">{DAY_NAMES[i]}</span><span class="dd">{Number(d.slice(8))}</span>
-              </div>
+            {#each dates as d (d)}
+              <button class="dh" class:today={now?.date === d} onclick={() => look('day', d)} disabled={view === 'day'} title={view === 'day' ? '' : `Open ${dayLabel(d)}`}>
+                <span class="dn">{DAY_NAMES[weekday(d)]}</span><span class="dd">{Number(d.slice(8))}</span>
+              </button>
             {/each}
           </div>
           {#if allDayRows}
@@ -369,7 +442,7 @@
                     class:stale={stale(b.event)}
                     class:before={b.before}
                     class:after={b.after}
-                    style="{tint(b.event.layer)}; left: calc({(b.from / 7) * 100}% + 1px); width: calc({((b.to - b.from + 1) / 7) * 100}% - 3px); top: {b.row * 22 + 2}px"
+                    style="{tint(b.event.layer)}; left: calc({(b.from / dates.length) * 100}% + 1px); width: calc({((b.to - b.from + 1) / dates.length) * 100}% - 3px); top: {b.row * 22 + 2}px"
                     onclick={() => (picked = b.event)}
                   >{b.event.title || 'untitled'}</button>
                 {/each}
@@ -463,6 +536,8 @@
   .head { display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 14px var(--gutter-gear) 8px 20px; flex-wrap: wrap; }
   .title { font-family: var(--mono); font-size: 13px; color: var(--accent-400); }
   .pager { display: flex; align-items: center; gap: 2px; }
+  .views { display: flex; align-items: center; gap: 2px; }
+  .views .pg.on { background: var(--accent-900); border-color: var(--accent-700); }
   .pg { background: none; border: 1px solid var(--accent-900); border-radius: var(--radius-chip); color: var(--text); font: inherit; font-size: 15px; min-width: 32px; min-height: 32px; cursor: pointer; }
   .pg.word { font-size: 12px; padding: 0 10px; }
   .pg:hover:not(:disabled) { border-color: var(--accent-700); }
@@ -496,7 +571,32 @@
   .gutter { width: 52px; flex-shrink: 0; position: relative; }
   .gutter.small { font-family: var(--mono); font-size: 9px; color: var(--text-muted); text-align: right; padding: 6px 6px 0 0; }
   .dayhead { display: flex; border-bottom: 1px solid var(--accent-900); }
-  .dh { flex: 1; min-width: 0; padding: 8px 6px; display: flex; align-items: baseline; gap: 6px; border-left: 1px solid var(--accent-900); }
+  .dh { flex: 1; min-width: 0; padding: 8px 6px; display: flex; align-items: baseline; gap: 6px; border: 0; border-left: 1px solid var(--accent-900); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  .dh:disabled { cursor: default; }
+  .dh:hover:not(:disabled) { background: color-mix(in srgb, var(--accent-900) 35%, transparent); }
+  .month { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--accent-900); border-radius: var(--radius); background: var(--bg); overflow-x: hidden; overflow-y: auto; }
+  .mhead { display: flex; flex-shrink: 0; position: sticky; top: 0; z-index: 1; background: var(--bg); border-bottom: 1px solid var(--accent-900); }
+  .mh { flex: 1; min-width: 0; padding: 6px; font-family: var(--mono); font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-muted); }
+  .mweek { flex: 1 0 auto; min-height: 84px; display: flex; border-bottom: 1px solid var(--accent-900); }
+  .mweek:last-child { border-bottom: 0; }
+  .mcell { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 3px; border-left: 1px solid var(--accent-900); overflow: hidden; }
+  .mcell:first-child { border-left: 0; }
+  .mcell.out { background: color-mix(in srgb, var(--accent-900) 18%, transparent); }
+  .mcell.out .mnum { color: var(--text-muted); }
+  .mcell.today { background: color-mix(in srgb, var(--accent-900) 35%, transparent); }
+  .mcell.today .mnum { color: var(--accent-400); font-weight: 600; }
+  .mnum { align-self: flex-start; background: none; border: 0; padding: 1px 4px; border-radius: var(--radius-chip); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+  .mnum:hover { background: var(--accent-900); }
+  .mchip { display: flex; align-items: center; gap: 4px; min-width: 0; background: none; border: 0; padding: 1px 4px; border-radius: 4px; color: var(--text); font: inherit; font-size: 11.5px; line-height: 1.35; text-align: left; cursor: pointer; }
+  .mchip:hover { background: hsl(var(--h) 35% 26% / 0.6); }
+  .mchip.solid { background: hsl(var(--h) 35% 26%); }
+  .mchip.faint { opacity: 0.5; text-decoration: line-through; }
+  .mchip.stale { opacity: 0.7; }
+  .mdot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; background: hsl(var(--h) 55% 62%); }
+  .mw { flex-shrink: 0; font-family: var(--mono); font-size: 10.5px; color: var(--text-muted); }
+  .mt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mmore { align-self: flex-start; background: none; border: 0; padding: 0 4px; color: var(--text-muted); font: inherit; font-size: 11px; cursor: pointer; }
+  .mmore:hover { color: var(--text); }
   .dn { font-family: var(--mono); font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); }
   .dd { font-size: 16px; font-weight: 500; }
   .dh.today .dn, .dh.today .dd { color: var(--accent-400); }

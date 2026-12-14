@@ -187,11 +187,20 @@ export function eventsOf(answer, hidden = new Set()) {
  * - An event whose stamps could not be read is in `unplaced`, to be counted
  *   on the page: a week that silently lacks one is the wrong week.
  */
+// The tests' spelling of one week; the page calls `placeDays` for every view.
 export function placeWeek(events, monday, zone) {
-  const dates = weekDates(monday);
+  return placeDays(events, weekDates(monday), zone);
+}
+
+/**
+ * `placeWeek` over any run of consecutive `dates`: seven for a week, one for
+ * a day. An all-day bar's `from`/`to` index into `dates`.
+ */
+export function placeDays(events, dates, zone) {
+  const monday = dates[0];
   const days = dates.map((date) => ({ date, timed: [] }));
   const index = new Map(dates.map((d, i) => [d, i]));
-  const last = dates[6];
+  const last = dates[dates.length - 1];
   const allDay = [];
   const unplaced = [];
 
@@ -207,7 +216,7 @@ export function placeWeek(events, monday, zone) {
       allDay.push({
         event: e,
         from: start < monday ? 0 : index.get(start),
-        to: end > last ? 6 : index.get(end),
+        to: end > last ? dates.length - 1 : index.get(end),
         before: start < monday,
         after: end > last,
       });
@@ -247,6 +256,73 @@ export function placeWeek(events, monday, zone) {
   allDay.sort((a, b) => a.from - b.from || b.to - a.to || a.event.title?.localeCompare(b.event.title ?? '') || 0);
   rows(allDay);
   return { days, allDay, unplaced };
+}
+
+/** The views, in the order the header offers them. The page opens on `week`
+ *  on a wide screen and `day` on a phone, until the owner picks one. */
+export const VIEWS = ['day', 'week', 'month'];
+
+/** The view to draw: the owner's pick, or the week where there is room for
+ *  it and the day where there is not. A pick this build does not know (a
+ *  later build's, a typo) is no pick. */
+export function viewOf(picked, wide) {
+  return VIEWS.includes(picked) ? picked : wide ? 'week' : 'day';
+}
+
+/** The month to ask the server for, to draw `view` around `day`. */
+export function monthOf(view, day) {
+  return view === 'week' ? monthFor(weekStart(day)) : day.slice(0, 7);
+}
+
+/**
+ * `day` moved by `n` pages of `view`: a day, a week, or a month. A month's
+ * page lands on its first, so the 31st never skips a short month.
+ */
+export function pageBy(view, day, n) {
+  if (view === 'day') return addDays(day, n);
+  if (view === 'month') return `${addMonths(day.slice(0, 7), n)}-01`;
+  return addDays(day, 7 * n);
+}
+
+/**
+ * The weeks a month's grid shows, Monday first: every week that holds a day
+ * of the month, so five or six rows (four for a February that starts on a
+ * Monday). The days outside the month are within the week the server pads
+ * each side, so the grid is one read.
+ */
+export function monthGrid(month) {
+  const first = `${month}-01`;
+  const next = `${addMonths(month, 1)}-01`;
+  const weeks = [];
+  for (let monday = weekStart(first); monday < next; monday = addDays(monday, 7)) weeks.push(weekDates(monday));
+  return weeks;
+}
+
+/**
+ * A month's events by day. Returns
+ * `{ weeks: [[{ date, inMonth, items: [...] }]], unplaced: [...] }`, where an
+ * item is `{ event, allDay, start, continued }`: an event is on every day it
+ * touches, all-day ones first, then by the minute it starts on that day. On
+ * a day it runs into, `start` is 0 and `continued` says that is not a time
+ * it starts at. The rules for what can be placed are `placeDays`'.
+ */
+export function placeMonth(events, month, zone) {
+  const grid = monthGrid(month);
+  const dates = grid.flat();
+  const placed = placeDays(events, dates, zone);
+  const cells = dates.map((date) => ({ date, inMonth: date.slice(0, 7) === month, items: [] }));
+  for (const bar of placed.allDay) {
+    for (let i = bar.from; i <= bar.to; i++) cells[i].items.push({ event: bar.event, allDay: true, start: 0, continued: false });
+  }
+  placed.days.forEach((day, i) => {
+    for (const s of day.timed) cells[i].items.push({ event: s.event, allDay: false, start: s.start, continued: s.continued });
+  });
+  for (const cell of cells) {
+    cell.items.sort(
+      (a, b) => Number(b.allDay) - Number(a.allDay) || a.start - b.start || (a.event.title ?? '').localeCompare(b.event.title ?? ''),
+    );
+  }
+  return { weeks: grid.map((_, w) => cells.slice(w * 7, w * 7 + 7)), unplaced: placed.unplaced };
 }
 
 /** The shortest a segment is drawn, so a five-minute event is a line of text. */
@@ -313,6 +389,27 @@ export function weekLabel(monday) {
   if (y1 !== y2) return `${MONTHS[m1 - 1]} ${d1}, ${y1} – ${MONTHS[m2 - 1]} ${d2}, ${y2}`;
   if (m1 !== m2) return `${MONTHS[m1 - 1]} ${d1} – ${MONTHS[m2 - 1]} ${d2}, ${y1}`;
   return `${MONTHS[m1 - 1]} ${d1} – ${d2}, ${y1}`;
+}
+
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/** `December 2026`. */
+export function monthLabel(month) {
+  const [y, m] = month.split('-').map(Number);
+  return `${MONTH_NAMES[m - 1]} ${y}`;
+}
+
+/** `Mon, Dec 14, 2026`. */
+export function dayTitle(date) {
+  const [y, m, d] = date.split('-').map(Number);
+  return `${DAY_NAMES[weekday(date)]}, ${MONTHS[m - 1]} ${d}, ${y}`;
+}
+
+/** What the header says is shown: the day, the week, or the month. */
+export function rangeLabel(view, day) {
+  if (view === 'day') return dayTitle(day);
+  if (view === 'month') return monthLabel(day.slice(0, 7));
+  return weekLabel(weekStart(day));
 }
 
 /** `Mon 7`. */

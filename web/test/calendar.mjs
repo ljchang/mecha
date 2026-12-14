@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   addDays, weekday, weekStart, weekDates, monthFor, addMonths, inZone, layerKey, layers, eventsOf,
   placeWeek, pack, clock, weekLabel, dayLabel, whenLine, asOf, ageSeconds, troubles, layerHues, DAY_MINUTES, mayRefresh, choicesFrom,
+  placeDays, placeMonth, monthGrid, monthOf, viewOf, pageBy, rangeLabel, monthLabel, dayTitle,
 } from '../src/lib/calendar.js';
 import { VIEW_FEATURE } from '../src/lib/features.js';
 
@@ -36,6 +37,70 @@ assert.equal(mayRefresh({ '2026-12': true }, '2027-01'), true);
   assert.equal(layers(skipped)[0].calendars[0].id, 'a');
   assert.deepEqual(eventsOf(skipped), []);
   assert.deepEqual(troubles(skipped), []);
+}
+
+// Day, week and month: what is asked for, where a page lands, what it says.
+{
+  // A week is read from the month its Monday is in; a day and a month from their own.
+  assert.equal(monthOf('week', '2026-12-02'), '2026-11');
+  assert.equal(monthOf('day', '2026-12-02'), '2026-12');
+  assert.equal(monthOf('month', '2026-12-02'), '2026-12');
+  assert.equal(pageBy('day', '2026-12-31', 1), '2027-01-01');
+  assert.equal(pageBy('week', '2026-12-14', -1), '2026-12-07');
+  // A month's page lands on the first, so the 31st does not skip February.
+  assert.equal(pageBy('month', '2027-01-31', 1), '2027-02-01');
+  assert.equal(pageBy('month', '2027-01-15', -1), '2026-12-01');
+  assert.equal(rangeLabel('day', '2026-12-14'), 'Mon, Dec 14, 2026');
+  assert.equal(rangeLabel('week', '2026-12-16'), 'Dec 14 – 20, 2026');
+  assert.equal(rangeLabel('month', '2026-12-16'), 'December 2026');
+  assert.equal(monthLabel('2027-01'), 'January 2027');
+  assert.equal(dayTitle('2027-01-03'), 'Sun, Jan 3, 2027');
+
+  // The grid is every week that holds a day of the month, Monday first.
+  const dec = monthGrid('2026-12');
+  assert.equal(dec.length, 5);
+  assert.equal(dec[0][0], '2026-11-30');
+  assert.equal(dec[4][6], '2027-01-03');
+  assert.equal(monthGrid('2026-08').length, 6); // starts on a Saturday
+  assert.equal(monthGrid('2027-02').length, 4); // twenty-eight days from a Monday
+  // No grid reaches past the week the server pads each side.
+  for (let m = 1; m <= 12; m++) {
+    const month = `2026-${String(m).padStart(2, '0')}`;
+    const g = monthGrid(month).flat();
+    assert.ok(g[0] >= addDays(`${month}-01`, -6), month);
+    assert.ok(g.at(-1) <= addDays(`${addMonths(month, 1)}-01`, 5), month);
+    assert.equal(g.length % 7, 0);
+  }
+
+  const evs = [
+    { event_id: 'late', title: 'Late', start_time: '2026-12-15T22:00:00Z', end_time: '2026-12-15T23:00:00Z' },
+    { event_id: 'early', title: 'Early', start_time: '2026-12-15T14:00:00Z', end_time: '2026-12-15T15:00:00Z' },
+    { event_id: 'trip', title: 'Trip', is_all_day: true, start_time: '2026-12-15', end_time: '2026-12-17' },
+    // 11pm to 1am New York: on both days, at the top of the second.
+    { event_id: 'night', title: 'Night', start_time: '2026-12-16T04:00:00Z', end_time: '2026-12-16T06:00:00Z' },
+    { event_id: 'bad', title: 'Bad', start_time: 'next tuesday', end_time: '' },
+  ].map((e) => ({ ...e, key: e.event_id, layer: 'l' }));
+
+  // One day is one column, and a bar is clipped to it.
+  const one = placeDays(evs, ['2026-12-16'], NY);
+  assert.equal(one.days.length, 1);
+  assert.deepEqual(one.days[0].timed.map((s) => [s.event.event_id, s.start, s.continued]), [['night', 0, true]]);
+  assert.deepEqual(one.allDay.map((b) => [b.event.event_id, b.from, b.to, b.before, b.after]), [['trip', 0, 0, true, false]]);
+  assert.equal(one.unplaced.length, 1);
+
+  const m = placeMonth(evs, '2026-12', NY);
+  assert.equal(m.weeks.length, 5);
+  const cell = (date) => m.weeks.flat().find((c) => c.date === date);
+  // All-day first, then by the minute it starts.
+  assert.deepEqual(cell('2026-12-15').items.map((i) => i.event.event_id), ['trip', 'early', 'late', 'night']);
+  // The trip's exclusive end leaves the 17th alone; the night runs into the 16th at 0.
+  assert.deepEqual(cell('2026-12-16').items.map((i) => [i.event.event_id, i.allDay, i.start, i.continued]), [['trip', true, 0, false], ['night', false, 0, true]]);
+  // On the day it starts it has a time, and is not marked as running in.
+  assert.equal(cell('2026-12-15').items.find((i) => i.event.event_id === 'night').continued, false);
+  assert.deepEqual(cell('2026-12-17').items, []);
+  assert.equal(cell('2026-11-30').inMonth, false);
+  assert.equal(cell('2026-12-01').inMonth, true);
+  assert.deepEqual(m.unplaced.map((e) => e.event_id), ['bad']);
 }
 
 // Dates are strings, and the arithmetic does not care what zone node is in.
@@ -232,5 +297,14 @@ const many = layerHues({ accounts: [{ account: 'a', calendars: Array.from({ leng
 const sorted = [...many.values()].sort((x, y) => x - y);
 assert.ok(sorted.every((h, i) => i === 0 || h - sorted[i - 1] >= 8), String(sorted));
 assert.equal(layerHues(null).size, 0);
+
+
+// The view before the owner picks one, and after.
+{
+  assert.equal(viewOf(null, true), 'week');
+  assert.equal(viewOf(null, false), 'day');
+  assert.equal(viewOf('month', false), 'month');
+  assert.equal(viewOf('agenda', true), 'week');
+}
 
 console.log('ok   calendar');

@@ -5931,8 +5931,8 @@ owner to read and edit, and staging is still their *Stage it*.
 
 ## The calendar page
 
-`docs/CALENDAR-DESIGN.md` is the design; step 1 (the read, the cache, the
-week) is what is built.
+`docs/CALENDAR-DESIGN.md` is the design; steps 1 and 2 (the read, the cache,
+and the day, week and month views) are what is built.
 
 - **The page's read is its own, and has no model in it.** `serve::calendar`
   runs `mecha-mail events` (`MailTools::calendar_window`), a second reader
@@ -5968,8 +5968,16 @@ week) is what is built.
   `[agent] timezone`, sends it with the answer, and the page places every
   instant in it (`calendar.js`, `inZone`), so a browser in another zone draws
   the same week. A cached month cut in another zone is a miss.
-- **The page stores nothing on the device** (`no-storage.mjs`): the week
-  shown lasts for the life of the page (`calendar-view.svelte.js`).
+- **The page stores nothing on the device** (`no-storage.mjs`): the day it
+  is on and the view around it last for the life of the page
+  (`calendar-view.svelte.js`).
+- **Every view is one month's read.** A week asks for the month its Monday
+  is in, a day and a month for their own (`monthOf`); a month's grid is the
+  weeks that hold one of its days (`monthGrid`), which never reaches past
+  the week `serve` pads each side. Day and week are one hour grid over one
+  or seven dates (`placeDays`), and a month's cells are the same placement
+  read by day (`placeMonth`), so an event that cannot be placed is counted
+  the same way in all three.
 - **The owner's choices about calendars are the one thing on disk**:
   `calendar-choices.json` in the mecha home, account names and calendar ids
   with one word each, written only by `POST /api/calendar/choice`. *Hidden*
