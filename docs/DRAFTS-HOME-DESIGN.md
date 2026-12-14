@@ -193,8 +193,11 @@ approves, and a release approved there is held to them.
   Outlook the check is mecha's, on the draft path
   (`microsoft/graph_mail.rs`, `reply_to_only`): create the reply as a
   draft, set its recipients, read them back, refuse through
-  `recipients_refusal` when they differ, and only then send. Gmail's reply
-  already carries the recipients mecha computed.
+  `recipients_refusal` when they differ, and only then send. A reply-all
+  that is held goes the same way: its list already is everyone, so Graph
+  is given the list and is not also asked to reply to all, which it
+  refuses together with a named list. Gmail's reply already carries the
+  recipients mecha computed.
 - **A release that cannot read the thread sends nothing.** Applying the
   rule at release needs its own read of the thread. When that read fails,
   the pinned reply is refused and the refusal says so, on both providers.
@@ -212,7 +215,8 @@ approves, and a release approved there is held to them.
   Outlook that is the same draft path as above, and on Gmail the reply's
   own headers.
 - **Only the owner's edit writes that list, and only a release reads it.**
-  It is a field on the item, beside the pin and outside `args`. The reply
+  It is a field on the item, outside `args`. (The pin is not on the item
+  at all: see "the pin travels" below.) The reply
   tools' schemas do not gain a recipient field. Arguments that arrive at
   staging already carrying one are refused, as a pre-written pin is for
   carried files (`carried.rs`, `pin`). The list reaches the mail server
@@ -237,22 +241,30 @@ approves, and a release approved there is held to them.
   Edit changes those as it does today.
 - **A re-addressed draft was not sent unchanged.** With the list outside
   `args`, a draft whose only correction was its recipients has
-  `args == args_before`, and today's readers would call its release the
-  owner sending the model's draft as written (`writing_outcome`,
-  `owners_unchanged_release`), which `drafting_verdict_signs` counts in
-  the model's favour. It was not: the owner had to fix who it went to.
-  The readers that ask "was this changed by the owner" read the
-  recipients mark as well as `edited`, so a re-addressed release signs
-  nothing for the drafting. Only the diff `mecha reflect` mines stays
-  `args` alone.
+  `args == args_before`, so `OutboxItem::writing_outcome` says
+  `SentUnchanged` and `owners_unchanged_release` is true. It was not
+  unchanged: the owner had to fix who it went to. Five readers take that
+  answer as the owner sending the model's draft as written, and each must
+  read the recipients mark as well: `appraisal.rs`, the arm that scores an
+  unchanged release in the run's favour; `success::derive`;
+  `attempts.rs`, `Draft::of`; `brief/attempts.rs`, `act_of`; and
+  `forecast::observe`, which would otherwise mark a sealed forecast right
+  about a release the owner had to re-address. All five ask the item
+  (`owners_unchanged_release`, `writing_outcome`), so the change is made
+  there once: neither calls a re-addressed release unchanged, and the
+  five follow. Only the diff `mecha reflect` mines stays `args` alone.
 - **The pin travels beside the arguments, not in them.** It is the
   release's own input (`mecha outbox approve --expect-recipients`), handed
-  to the send and never stored in the draft. An owner's edited list (below)
-  is what needs a field on the item. Written into `args` the pin would
-  make every web release count as edited
-  (`OutboxItem::edited`): the owner's unchanged release would stop being
-  recorded as one, and `mecha reflect` would mine the pin as the owner's
-  rewriting.
+  to the send and never stored in the draft or anywhere on the item. It
+  reaches the mail server as an argument of the call the release makes
+  (`expect_recipients`, #1083), which only a release may set: the harness
+  refuses it on any other call and stages no draft that carries it, and
+  the server takes it without listing it in the schema a model is shown.
+  An owner's edited list (above) is the one thing that needs a field on
+  the item. Written into `args` the pin would make every web release
+  count as edited (`OutboxItem::edited`): the owner's unchanged release
+  would stop being recorded as one, and `mecha reflect` would mine the
+  pin as the owner's rewriting.
 - **Both pins are kept.** `expect_from` pins who the answered message is
   from, and is what stops a reply being redirected to another message. The
   new pin is over who receives it. They are different fields.
@@ -288,11 +300,11 @@ design says so and does not hide it.
 
 **How much of this exists.** Since #1057, `reply_to_only` and
 `recipients_refusal` take a To and Cc set and compare as sets (`Exactly`),
-and `Graph::reply` still refuses a named list together with reply-all.
-Step 1 builds on that and still has to add: the pin as an item field
-handed to the mail server at release, the comparison on both providers,
-the read behind the web card, and the result line. It is a real build
-step.
+and `Graph::reply` still refuses a named list together with reply-all,
+which a held reply-all never asks for (above). Step 1 builds on that and
+adds: the pin as the release's input, handed to the mail server with the
+call; the comparison on both providers; the read behind the web card; and
+the result line. It is #1083 and #1085.
 
 ### 3.6 A new draft replaces the one it revises
 
