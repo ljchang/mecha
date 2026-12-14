@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   vendors the mail has a charge from, what was left out and why, and the
   vault's list as it would stand. Only then can you mark it. A marked
   mail says so and can be taken back.
+- **`mecha doctor` names a month of marked card statements that cannot
+  be read.** No mail can be marked for such a month until its file under
+  `~/.mecha/statements/` is fixed or removed, and nothing else said why.
 - **The web server can mark a mail as a month's card statement**
   (`POST /api/invoices/statement/read`, then `…/mark`; `GET
   /api/invoices/statement?month=`). The read shows which of your approved

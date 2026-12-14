@@ -4580,7 +4580,10 @@ steps, and never sends an empty list. `POST …/unmark` takes a mark back
 and hands the vault what the rest add up to; **with no mark left the
 vault is told nothing**, since an empty list says the month needs no
 invoice and the vault has no word for "no list", so its list stays and
-the answer says so (`"vault": "kept"`). Both routes are the owner's door
+the answer says so (`"vault": "kept"`). `mecha doctor` names a month
+whose marks do not read (`check_statements`), since no mail can be
+marked for it until the file is fixed; it reads files only, and never
+asks the vault whether its list is the same. Both routes are the owner's door
 (`Owner::Of(Feature::Invoices)`); the relay is the one in the global
 config. **mecha's own code speaks to the relay here, and only two
 methods** (`McpClient::harness_request`, `effect::harness_methods`:
