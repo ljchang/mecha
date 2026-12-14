@@ -30,6 +30,7 @@
 
 use super::{is_sha, shas_in, write_replacing, Event, Kind, Read, Reason, Store, Surface};
 use crate::picture_judges::battery::Counted;
+/// Re-exported for the path they had here: their home is `picture_judges`.
 pub use crate::picture_judges::{Answer, Judge, Reading, BATTERY};
 use anyhow::{bail, Context, Result};
 use serde::Serialize;

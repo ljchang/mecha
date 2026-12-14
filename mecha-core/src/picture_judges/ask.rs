@@ -34,7 +34,9 @@ pub const UNREACHED: &str = "the judge could not be reached";
 pub const EMPTY: &str = "the judge's answer was empty";
 
 /// One question, answered or not: the answer's text, or why there is none.
-pub async fn ask(
+/// Private, so the only way in from outside is [`questions`], whose every
+/// request is a quarantined one-shot.
+async fn ask(
     provider: &dyn Provider,
     request: crate::message::CompletionRequest,
 ) -> std::result::Result<String, String> {
