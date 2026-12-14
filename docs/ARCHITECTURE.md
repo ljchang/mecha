@@ -5867,6 +5867,14 @@ week) is what is built.
 - **The cache is `serve`'s memory.** Twelve months at most, a month padded a
   week each side, nothing on disk. `mecha-mail`'s clients keep no cache, as
   `google/calendar.rs` says, and no tool reads this one.
+- **A read asks one account for four calendars at a time**
+  (`WINDOW_READS_PER_ACCOUNT`), accounts side by side. Graph's documented
+  Outlook limit is four requests in flight per app per mailbox, so twenty
+  calendars asked at once invite a 429 on sixteen of them. `serve` makes one
+  live read at a time; a request that waited behind one takes the month it
+  left, and only a refresh insists on a read younger than `FRESH_SECS`. The
+  page keeps one refresh in flight per month, so a read of another month
+  never holds one back.
 - **The owner's zone cuts the month and places the day.** `serve` reads
   `[agent] timezone`, sends it with the answer, and the page places every
   instant in it (`calendar.js`, `inZone`), so a browser in another zone draws

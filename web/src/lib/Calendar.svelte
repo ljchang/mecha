@@ -10,7 +10,7 @@
   import {
     addDays, weekStart, weekDates, monthFor, addMonths, nowIn, layers, eventsOf, placeWeek, clock,
     weekLabel, dayLabel, whenLine, asOf, ageSeconds, troubles, layerHues, DAY_NAMES, MIN_DRAWN,
-    STALE_AFTER, REFRESH_EVERY,
+    STALE_AFTER, REFRESH_EVERY, mayRefresh,
   } from './calendar.js';
 
   // Pixels an hour is tall in the grid.
@@ -22,7 +22,8 @@
   // Why the month shown has nothing to show, when it has nothing.
   let error = $state('');
   let loading = $state(false);
-  let refreshing = $state(false);
+  // Months a refresh is in flight for.
+  let inFlight = $state({});
   let picked = $state(null);
   // Bumped each minute so "now" moves without a read.
   let minute = $state(0);
@@ -40,6 +41,7 @@
   const monday = $derived(calendarView.monday);
   const month = $derived(monthFor(monday));
   const answer = $derived(answers[month] ?? null);
+  const refreshing = $derived(!mayRefresh(inFlight, month));
   const zone = $derived(answer?.zone ?? null);
   const hidden = $derived(new Set(Object.keys(calendarView.hidden).filter((k) => calendarView.hidden[k])));
   const groups = $derived(layers(answer));
@@ -71,8 +73,8 @@
   }
 
   async function refresh(m) {
-    if (refreshing) return;
-    refreshing = true;
+    if (!mayRefresh(inFlight, m)) return;
+    inFlight[m] = true;
     try {
       answers[m] = await read(m, true);
       if (m === month) error = '';
@@ -82,7 +84,7 @@
       if (answers[m]) answers[m] = { ...answers[m], refresh_error: e.message };
       else if (m === month) error = e.message;
     } finally {
-      refreshing = false;
+      delete inFlight[m];
     }
   }
 

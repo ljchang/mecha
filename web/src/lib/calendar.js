@@ -353,6 +353,14 @@ export const STALE_AFTER = 60;
 export const REFRESH_EVERY = 5 * 60 * 1000;
 
 /**
+ * Whether a refresh of month `m` may start, given the months being read
+ * (month → true). One per month at a time; a read of another month never
+ * holds this one back, or paging across a month's edge mid-refresh would
+ * leave the new month unrefreshed until the timer.
+ */
+export const mayRefresh = (inFlight, m) => !inFlight[m];
+
+/**
  * What could not be read, as lines for the page: the whole refresh, an
  * account, or one calendar. Each says whether older rows are still shown,
  * because "could not refresh, showing 2:14pm" and "could not read, nothing
