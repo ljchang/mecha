@@ -252,7 +252,15 @@ approves, and a release approved there is held to them.
   about a release the owner had to re-address. All five ask the item
   (`owners_unchanged_release`, `writing_outcome`), so the change is made
   there once: neither calls a re-addressed release unchanged, and the
-  five follow. Only the diff `mecha reflect` mines stays `args` alone.
+  five follow. A sixth does not follow, and needs a case of its own:
+  `distill.rs` branches on `writing_outcome` for a sent draft and writes
+  the answer into the knowledge graph. Unchanged, it would record "the
+  owner released it unchanged". Told the draft was edited, it would ask
+  `owners_edit`, which is `edited` and so false, and record an edit that
+  is "not the owner's own". The episode has to say what happened: the
+  owner changed who it went to and sent it. So the outcome for a
+  re-addressed release is a word of its own, not `SentEdited` reused.
+  Only the diff `mecha reflect` mines stays `args` alone.
 - **The pin travels beside the arguments, not in them.** It is the
   release's own input (`mecha outbox approve --expect-recipients`), handed
   to the send and never stored in the draft or anywhere on the item. It
@@ -449,7 +457,7 @@ is on.
 | D6 | What happens to the drafts waiting today? | The owner clears them by hand, for now. |
 | D7 | Does a staged event's ghost open its review card on the calendar, with Send inside it? | Yes, after mail (§3.3). |
 
-Three readings of these rulings are this document's and not the owner's
+Four readings of these rulings are this document's and not the owner's
 words, and each is cheap to change before its step is built:
 
 - D2 is applied to the compose form, which the owner has read. A reply a
@@ -457,6 +465,9 @@ words, and each is cheap to change before its step is built:
 - D3 is built with the limits §3.6 gives it: one chat and one thread, the
   owner's own release only, and never closing a draft the owner edited.
 - D4 leaves what is not mail listed in the moved page under its own kind.
+- D5 says Send is not offered when the recipients cannot be read. §3.5
+  keeps Send on a draft whose list the owner set, since there is then no
+  list to read: the owner named it.
 
 ## 6. Build steps, each its own pull request
 
@@ -464,7 +475,7 @@ words, and each is cheap to change before its step is built:
    cards as they are today. First, because it is the one that stops a
    wrong send.
 2. **Recipients the owner can edit** (§3.5): the field, its two refusals,
-   the control on the card, and the readers that must not call a
+   the control on the card, and the six readers that must not call a
    re-addressed release unchanged.
 3. **One card, and drafts on the thread in the Mail tab** (§3.2), with the
    outbox's verbs.
