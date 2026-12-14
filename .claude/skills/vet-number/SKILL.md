@@ -25,7 +25,9 @@ For a ballpark the owner asked for, one run is enough: answer questions 4 and
   `mecha system probe` for what mecha itself reads. Nightly timers, a peer session's build and a
   resident chat model all share the box. One benchmark server at a time: on
   2026-12-10 three at once ran the machine out of memory and killed the
-  router and the speech server.
+  router and the speech server. `mecha system admit --need 24G && ./bench …`
+  makes the machine hold that line: it exits non-zero when the memory is
+  not there.
 - **Mark the runs.** `MECHA_SESSION_KIND=test` on anything that touches the
   real store, or the corpus measures your benchmark.
 

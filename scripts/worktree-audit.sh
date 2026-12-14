@@ -16,7 +16,8 @@
 # The bucket is advice, never permission. Another session may be working in
 # a worktree this calls `remove`; `ListAgents` and the owner say who is live.
 #   keep     uncommitted tracked edits, files never added, a merge or
-#            rebase in flight, a lock, or an open pull request
+#            rebase in flight, a lock, an open pull request — or a worktree
+#            git could not read (`keep:unknown`), which is not a clean one
 #   remove   its pull request merged, or every commit is already in the base
 #            and the branch has had a pull request
 #   empty    no commit the base lacks and no pull request: just created, or
@@ -71,14 +72,25 @@ main_wt=$(git worktree list --porcelain | awk '/^worktree /{print substr($0, 10)
 audit_one() {
 	local path=$1 branch=$2 locked=$3
 	local ahead dirty untracked last age gitdir state= num= prcol=- bucket sz=-
+	local status unknown=0
 
 	if [ ! -d "$path" ]; then
 		printf 'missing\t-\t-\t-\t-\t-\t-\t%s\t%s\n' "$branch" "$path"
 		return
 	fi
-	ahead=$(git -C "$path" rev-list --count "$base..HEAD" 2>/dev/null) || ahead=?
-	dirty=$(git -C "$path" status --porcelain --untracked-files=no 2>/dev/null | wc -l)
-	untracked=$(git -C "$path" status --porcelain 2>/dev/null | grep -c '^??')
+	ahead=$(git -C "$path" rev-list --count "$base..HEAD" 2>/dev/null) || { ahead=?; unknown=1; }
+	# One `git status`, its exit status and its warnings both read: a status
+	# that failed, or that could not look inside a directory, has not shown
+	# the worktree clean, and unknown must never land in `remove`.
+	if status=$(git -C "$path" status --porcelain 2>&1) &&
+		! printf '%s\n' "$status" | grep -q '^warning: '; then
+		dirty=$(printf '%s\n' "$status" | grep -vc -e '^??' -e '^$')
+		untracked=$(printf '%s\n' "$status" | grep -c '^??')
+	else
+		dirty=?
+		untracked=?
+		unknown=1
+	fi
 	last=$(git -C "$path" log -1 --format=%ct 2>/dev/null) || last=
 	if [ -n "$last" ]; then age=$(((now - last) / 86400)); else age=?; fi
 	gitdir=$(git -C "$path" rev-parse --absolute-git-dir 2>/dev/null)
@@ -89,7 +101,9 @@ audit_one() {
 	fi
 	[ "$pr" = 0 ] && prcol=?
 
-	if [ "$dirty" -gt 0 ]; then
+	if [ "$unknown" = 1 ]; then
+		bucket=keep:unknown
+	elif [ "$dirty" -gt 0 ]; then
 		bucket=keep:uncommitted
 	elif [ "$untracked" -gt 0 ]; then
 		# Commits outlive a removed worktree, in the shared .git. Tracked

@@ -135,6 +135,34 @@ class Audit(unittest.TestCase):
         self.assertEqual(rows["merged"][0], "keep:untracked")
         self.assertEqual(rows["merged"][4], "1")
 
+    def test_a_worktree_git_cannot_read_is_never_removable(self):
+        # Review of #1075: a `git status` that failed counted as zero edits.
+        path = self.worktree("merged", "merged", commit=True)
+        (path / "notes.txt").write_text("never added\n")
+        gitdir = subprocess.run(
+            ["git", "rev-parse", "--absolute-git-dir"], cwd=path,
+            capture_output=True, text=True, check=True).stdout.strip()
+        Path(gitdir, "index").write_bytes(b"not an index")
+        self.gh("merged\tMERGED\t7\n")
+        rows, _ = self.run_audit()
+        self.assertEqual(rows["merged"][0], "keep:unknown")
+        self.assertEqual(rows["merged"][3], "?")
+
+    def test_a_directory_git_cannot_look_inside_is_never_removable(self):
+        if os.geteuid() == 0:
+            self.skipTest("root reads every directory")
+        path = self.worktree("merged", "merged", commit=True)
+        closed = path / "closed"
+        closed.mkdir()
+        (closed / "notes.txt").write_text("never added\n")
+        self.gh("merged\tMERGED\t7\n")
+        closed.chmod(0)
+        try:
+            rows, _ = self.run_audit()
+        finally:
+            closed.chmod(0o700)  # or the temporary directory cannot be removed
+        self.assertEqual(rows["merged"][0], "keep:unknown")
+
     def test_a_merge_in_flight_is_kept(self):
         path = self.worktree("merging", "merging", commit=True)
         gitdir = subprocess.run(
