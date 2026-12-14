@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`invoices`: a run can fetch a month's vendor invoices** (`mecha
+  features enable invoices`). The feature is one `[[mcp]]` entry running
+  the vault's relay, which root's installer now places
+  (`scripts/vault/install.sh --relay`). Its one tool, `invoice_fetch`,
+  takes a month and nothing else, so it stays usable after a
+  conversation has read mail; every call asks first, since it may use a
+  token you approved. Each PDF lands in the chat's `attachments/` with a
+  download row, and mecha tells the vault which files it wrote, so a
+  file is not handed over twice. A month's list of vendors is still set
+  with `mecha-vault need`; marking a statement from mail is not built.
 - **`mecha-vault-relay`: what mecha will start to reach the vault.** It
   speaks MCP on its standard streams and forwards to the vault's socket,
   holding nothing itself. It offers one tool, `invoice_fetch`, whose
@@ -16,8 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   before the vault is asked. A month's invoices come back as a line for
   each vendor and each PDF as a file mecha saves. Setting a month's
   need list, saying which files were written, and reading the approved
-  vendors are methods for mecha's own code, not tools. Nothing in mecha
-  starts it yet.
+  vendors are methods for mecha's own code, not tools.
 - **The vault fetches what a month needs and keeps it until it is
   saved** (`mecha-vault need`, `mecha-vault month`). A month's need list
   names the vendors with a charge in it; a call for the month names no

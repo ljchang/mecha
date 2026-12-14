@@ -138,6 +138,17 @@ sender. The class comes from mecha's table (`effect::fetches_fixed`), never
 from the server's annotations, so only the mail server the operator named
 has it.
 
+`invoice_fetch` is the fourth (2026-12-13), by the shortest argument of
+the four: its one argument is a month. The vendors asked are the ones
+the owner's need list for that month names, each at the host in a
+definition root placed and the owner approved (`VAULT-DESIGN.md` §7), so
+what an armed conversation can cause through it is the fetches the
+month already called for, and what leaks is that the month was asked
+about, to vendors the owner pays. The class is mecha's table's
+(`effect::fetches_fixed`), for the relay the operator's entry names;
+the entry `features enable invoices` writes never sets `external_send`,
+and a hand edit that does makes the tool `Chosen`.
+
 An armed conversation is served by the blind backends only, at quick depth
 (`SearchChain::search_blind`), and the result says so rather than silently
 answering shallower. With no blind backend configured there is no armed path

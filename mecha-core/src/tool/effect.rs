@@ -242,7 +242,13 @@ pub enum FirstParty {
     Docs,
     /// `mecha-graph-mcp`, at the revision `graph_mcp::REV` pins.
     Graph,
+    /// `mecha-vault-relay`: the vault's one tool, `invoice_fetch`.
+    Vault,
 }
+
+/// The vault relay's file name, which is what makes an operator's entry
+/// that runs it first-party (`feature::server_feature`).
+pub const VAULT_RELAY: &str = "mecha-vault-relay";
 
 impl FirstParty {
     /// Which first-party server an `[[mcp]]` entry runs, by the file name of
@@ -262,8 +268,21 @@ impl FirstParty {
             Feature::Mail => Some(FirstParty::Mail),
             Feature::Docs => Some(FirstParty::Docs),
             Feature::Graph => Some(FirstParty::Graph),
+            Feature::Invoices => Some(FirstParty::Vault),
             _ => None,
         }
+    }
+}
+
+/// The method a first-party server is told on, once the harness has
+/// written a tool's files, which of them were written: the table's own
+/// word, so no other server is ever sent one. The vault keeps a month's
+/// invoices until it is told this, and hands them over again until then
+/// (`mecha-vault/src/relay.rs`, `SAVED`).
+pub fn told_what_was_saved(server: FirstParty, tool: &str) -> Option<&'static str> {
+    match (server, tool) {
+        (FirstParty::Vault, "invoice_fetch") => Some("mecha/vault/saved"),
+        _ => None,
     }
 }
 
@@ -285,8 +304,17 @@ pub fn carries_files(server: FirstParty, tool: &str) -> bool {
 /// keeps the tool inside `block_sends_after_private`.
 ///
 /// [`Egress::Blind`]: crate::tool::Egress::Blind
+///
+/// `invoice_fetch` is the same class by a shorter argument: its one
+/// argument is a month (`mecha-vault/src/relay.rs`, whose test fails on a
+/// second field), and the vendors asked are the ones the owner's statement
+/// for that month names, each at the host the owner approved. What a model
+/// chooses is the month.
 pub fn fetches_fixed(server: FirstParty, tool: &str) -> bool {
-    matches!((server, tool), (FirstParty::Mail, "mail_message_pdf"))
+    matches!(
+        (server, tool),
+        (FirstParty::Mail, "mail_message_pdf") | (FirstParty::Vault, "invoice_fetch")
+    )
 }
 
 /// mecha's own table for its first-party servers, by the server's own
@@ -318,6 +346,9 @@ pub fn first_party(server: FirstParty, tool: &str) -> Option<Effect> {
         // The same road for a message printed to a PDF: the server hands
         // back the bytes, the harness writes the file.
         (FirstParty::Mail, "mail_message_pdf") => Workspace,
+        // mecha-vault-relay (`mecha-vault/src/relay.rs`, `tools`): the
+        // invoices come back as files the harness writes.
+        (FirstParty::Vault, "invoice_fetch") => Workspace,
         (
             FirstParty::Mail,
             "mail_send"
