@@ -25,6 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   remembered too, across reloads and restarts
   (`~/.mecha/calendar-choices.json`). `mecha-mail events` takes
   `--skip ACCOUNT CALENDAR_ID` for a calendar to list without reading.
+- **The calendar tab has day and month views.** **Day**, **Week** and
+  **Month** in the header switch between them, and ← → and Today move by
+  the view's own step. A month's day lists its first three events and how
+  many more there are; a day's name in the week, or its number in the
+  month, opens that day.
 - **A mail can be marked as a month's card statement from the mail
   reader.** With `invoices` on, each message has a "Card statement…"
   button. Pick the month and read: the page shows which of your approved
