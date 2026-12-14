@@ -4551,11 +4551,45 @@ disk, and only for the tool mecha's table names, so no other server is
 ever sent a method by this path. A vault that could not be told keeps
 the files and hands them over again; the result stays a success, since
 the files are here, with a line in the harness's words saying so. A
-month's need list is still set by hand (`mecha-vault need`): the route
-that marks a statement from mail is not built.
+month's need list is set by hand (`mecha-vault need`) or by the owner
+marking a statement in the web app, below; no page offers the mark yet.
 
-**The two halves that route will join are built, and neither holds a
-model** (V19). `mecha-mail tables <thread>` (`MailTools::message_tables`,
+**The owner marks a mail as a month's statement, in two steps, and
+neither is a tool** (V19; `serve/invoices.rs`, `statement::Marks`).
+`POST /api/invoices/statement/read` answers what one message says about
+a month: each approved vendor it shows a charge from, the counts, what
+the vault holds no approved definition for, and the month's need list as
+it would stand. It changes nothing. `POST …/mark` is the owner's yes to
+that. **What the owner looked at is the list**, and the list comes of
+the message, the vendors the vault says are approved, and the month's
+other marks; so the mark names all of it (the message and its body
+hash, the list as shown, and how much of the vault's files did not
+read), everything is read again, and a mark is refused when any of it
+differs. A mark or an unmark holds one lock in the server from the
+record's change to the vault's answer, so two at once cannot reach the
+vault in the other order and leave it a list short of the record's. Two
+servers on one home are not held apart. **The list handed to
+the vault is always every vendor a month's marks showed**, never one
+mail's: a statement comes a week to a mail, and the vault replaces a
+month's list whole. So mecha keeps the marks
+(`~/.mecha/statements/<YYYY-MM>.json`, the owner's alone: which message,
+its hash, when, and the vendors it showed, and no row or amount), writes
+its record before the vault is told, and a vault that could not be told
+is told by marking again. A message with no rows is refused at both
+steps, and never sends an empty list. `POST …/unmark` takes a mark back
+and hands the vault what the rest add up to; **with no mark left the
+vault is told nothing**, since an empty list says the month needs no
+invoice and the vault has no word for "no list", so its list stays and
+the answer says so (`"vault": "kept"`). Both routes are the owner's door
+(`Owner::Of(Feature::Invoices)`); the relay is the one in the global
+config. **mecha's own code speaks to the relay here, and only two
+methods** (`McpClient::harness_request`, `effect::harness_methods`:
+`mecha/vault/vendors` and `mecha/vault/need`): the method must be on
+mecha's table for a server it recognised as its own, so no other
+server is ever sent one, and no tool reaches either.
+
+**The two halves that route joins hold no model** (V19). `mecha-mail
+tables <thread>` (`MailTools::message_tables`,
 `mecha_mail::table`) answers one message's tables as rows of cell text,
 with the id of the message and the SHA-256 of its body as the mailbox
 gave it. The parsing is the sanitizer's: the sender's markup is cut by
@@ -4568,12 +4602,13 @@ more than 10,000 rows or 256 tables) is refused and never cut short: a
 statement read in part is a month with charges missing and nothing to
 say so. A cell's own bound is far above any charge's (64 KiB), since
 mail puts its prose in cells too and a bound a legal footer can pass
-would refuse the whole statement for words that are no charge. **A message with no HTML
-body is refused by name**, never answered as "no tables": the mailbox
-gives none for a plain-text mail, and its hash would be the hash of
-nothing. And `statement::read` answers nothing at all, not an empty
-list, when no row has any text. `statement::read` then takes those rows, the approved vendors
-with the text a statement shows for each (the relay's
+would refuse the whole statement for words that are no charge. **A
+message with no HTML body is refused by name**, never answered as "no
+tables": the mailbox gives none for a plain-text mail, and its hash
+would be the hash of nothing. And `statement::read` answers nothing at
+all, not an empty list, when no row has any text. `statement::read`
+then takes those rows, the approved vendors with the text a statement
+shows for each (the relay's
 `mecha/vault/vendors`), and a month, and answers the month's need list.
 A row names a vendor when a cell holds one of its descriptors, without
 regard to case or white space; a row is in the month when any date in

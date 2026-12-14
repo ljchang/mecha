@@ -393,7 +393,7 @@ pub async fn read(State(state): St, Query(q): Query<ReadQuery>) -> Response {
 /// page shows as it stands, so it says what is wrong and, where a command
 /// fixes it, the command.
 #[derive(Debug, PartialEq, Eq)]
-enum MailProgramError {
+pub(super) enum MailProgramError {
     /// Not there, or older than the command asked of it: nothing the
     /// mailbox said, and asking again changes nothing until it is installed.
     Install(String),
@@ -402,7 +402,7 @@ enum MailProgramError {
 }
 
 impl MailProgramError {
-    fn into_response(self) -> Response {
+    pub(super) fn into_response(self) -> Response {
         match self {
             Self::Install(why) => (StatusCode::SERVICE_UNAVAILABLE, format!("{why}\n")),
             Self::Failed(why) => (StatusCode::BAD_GATEWAY, format!("{why}\n")),
@@ -422,7 +422,9 @@ const INSTALL_MAIL: &str = "cargo install --path mecha-mail";
 ///
 /// `executable` is `std::env::current_exe()`, not `exe::self_exe()`: on
 /// Linux that one is `/proc/self/exe`, whose directory is `/proc/self`.
-fn mail_program_path(executable: &std::path::Path) -> Result<std::path::PathBuf, MailProgramError> {
+pub(super) fn mail_program_path(
+    executable: &std::path::Path,
+) -> Result<std::path::PathBuf, MailProgramError> {
     use mecha_core::mail_rules;
     match mail_rules::child_path(executable) {
         Ok(path) if mail_rules::is_executable_file(&path) => Ok(path),
@@ -460,7 +462,7 @@ async fn mail_program(args: &[&str]) -> Result<Vec<u8>, MailProgramError> {
     mail_program_at(&mail_program_path(&executable)?, args).await
 }
 
-async fn mail_program_at(
+pub(super) async fn mail_program_at(
     program: &std::path::Path,
     args: &[&str],
 ) -> Result<Vec<u8>, MailProgramError> {
