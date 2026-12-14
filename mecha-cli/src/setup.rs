@@ -1126,6 +1126,8 @@ fn build(
             // nothing a reviewer could read. Excluded here by name rather
             // than by a capability filter, because the filter that used to do
             // it (`!destructive`) also dropped the calendar cancellation.
+            // A fetch from fixed addresses into the workspace is left out one
+            // level down, by its class (`Registry::senders`).
             if name == "shell" {
                 continue;
             }
