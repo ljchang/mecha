@@ -348,39 +348,60 @@ fn carry_forward(prior: &Entry, mut fresh: Vec<Value>) -> Vec<Value> {
     fresh
 }
 
-/// One live read: the child's JSON, or why there is none. The child's
-/// refusal is passed on as it wrote it — "no accounts configured" is the
-/// owner's next step, and "failed" is not.
-async fn read_live(time_min: &str, time_max: &str, skip: &[String]) -> Result<Vec<Value>, String> {
-    let mut args: Vec<&std::ffi::OsStr> = vec![
+/// One live read: the accounts in the child's JSON, or why there are none.
+/// The child's refusal is passed on as it wrote it — "no accounts
+/// configured" is the owner's next step, and "failed" is not.
+///
+/// The second half of the answer is `Some` when the excluded calendars were
+/// read all the same (`skew_hint`): the read was asked again without
+/// `--skip`, because a refusal of every month would leave the page no
+/// calendar list to take the exclusion back from.
+async fn read_live(
+    time_min: &str,
+    time_max: &str,
+    skip: &[String],
+) -> Result<(Vec<Value>, Option<String>), String> {
+    let base: [&std::ffi::OsStr; 5] = [
         "events".as_ref(),
         "--from".as_ref(),
         time_min.as_ref(),
         "--to".as_ref(),
         time_max.as_ref(),
     ];
+    let mut args = base.to_vec();
     args.extend(skip.iter().map(|a| a.as_ref() as &std::ffi::OsStr));
-    let text = super::factory::run("mecha-mail", &args, None, super::factory::Child::Read)
-        .await
-        .map_err(|e| skew_hint(format!("{e:#}"), skip))?;
-    serde_json::from_str::<Value>(&text)
-        .ok()
-        .and_then(|v| v["accounts"].as_array().cloned())
-        .ok_or_else(|| "`mecha-mail events` did not answer with accounts".to_string())
+    async fn run(args: &[&std::ffi::OsStr]) -> Result<Vec<Value>, String> {
+        let text = super::factory::run("mecha-mail", args, None, super::factory::Child::Read)
+            .await
+            .map_err(|e| format!("{e:#}"))?;
+        serde_json::from_str::<Value>(&text)
+            .ok()
+            .and_then(|v| v["accounts"].as_array().cloned())
+            .ok_or_else(|| "`mecha-mail events` did not answer with accounts".to_string())
+    }
+    match run(&args).await {
+        Ok(accounts) => Ok((accounts, None)),
+        Err(e) => match skew_hint(&e, skip) {
+            None => Err(e),
+            Some(hint) => match run(&base).await {
+                Ok(accounts) => Ok((accounts, Some(hint))),
+                Err(_) => Err(hint),
+            },
+        },
+    }
 }
 
 /// `mecha-mail` is installed apart from `mecha`, and one that predates
 /// `--skip` refuses the whole read once a calendar is excluded. Its refusal
-/// names the flag; the page is told what to do about it.
-fn skew_hint(error: String, skip: &[String]) -> String {
-    if !skip.is_empty() && error.contains("--skip") {
+/// names the flag; this is what the page is told to do about it, and `None`
+/// for any other failure.
+fn skew_hint(error: &str, skip: &[String]) -> Option<String> {
+    (!skip.is_empty() && error.contains("--skip")).then(|| {
         format!(
             "the installed mecha-mail does not know `--skip`, which excluded calendars need: \
              install mecha-mail from the same build as mecha ({error})"
         )
-    } else {
-        error
-    }
+    })
 }
 
 fn config_tz() -> Tz {
@@ -451,7 +472,7 @@ pub async fn events(State(_state): St, Query(q): Query<EventsQuery>) -> Response
     }
     let (time_min, time_max) = (stamp(min), stamp(max));
     match read_live(&time_min, &time_max, &skip).await {
-        Ok(accounts) => {
+        Ok((accounts, unskipped)) => {
             let mut cache = cache();
             let accounts = match cache.get(&q.month, tz) {
                 Some(prior) => carry_forward(prior, accounts),
@@ -464,9 +485,13 @@ pub async fn events(State(_state): St, Query(q): Query<EventsQuery>) -> Response
                 time_max,
                 accounts,
             };
-            let body = entry.body(&q.month);
-            if read_set() == read_under {
-                cache.put(&q.month, entry);
+            let mut body = entry.body(&q.month);
+            match unskipped {
+                // Not cached: the month holds calendars the owner left out,
+                // and the cached copy would be answered without saying so.
+                Some(why) => body["skip_error"] = json!(why),
+                None if read_set() == read_under => cache.put(&q.month, entry),
+                None => {}
             }
             answer(body)
         }
@@ -773,12 +798,9 @@ mod tests {
         // (The router test drives clap's real three lines through `run`.)
         let refusal = "error: unexpected argument '--skip' found".to_string();
         let args = skip_args(&Ok(list.clone()));
-        assert!(skew_hint(refusal.clone(), &args).contains("same build"));
-        assert_eq!(skew_hint(refusal.clone(), &[]), refusal);
-        assert_eq!(
-            skew_hint("the provider is down".into(), &args),
-            "the provider is down"
-        );
+        assert!(skew_hint(&refusal, &args).unwrap().contains("same build"));
+        assert_eq!(skew_hint(&refusal, &[]), None);
+        assert_eq!(skew_hint("the provider is down", &args), None);
         // Only an excluded calendar is left unread; a hidden one is read.
         assert_eq!(skip_args(&Ok(list)), ["--skip", "work", "c"]);
         std::fs::write(&path, "{ not a list").unwrap();

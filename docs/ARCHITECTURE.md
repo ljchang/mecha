@@ -5899,8 +5899,10 @@ week) is what is built.
   are never written over. A word a later build wrote reads as hidden.
   A shared calendar's id can be its owner's address, so the file is 0600.
   `mecha-mail` must be the same build as `mecha`: one that predates
-  `--skip` refuses the whole read once a calendar is excluded, and `serve`
-  says so (`skew_hint`).
+  `--skip` refuses the whole read once a calendar is excluded. `serve`
+  then reads once more without the flag and says so in a `skip_error`
+  (`skew_hint`), never caching that month: a refusal of every month would
+  leave the page no calendar list to take the exclusion back from.
 - **The tab rides the `mail` feature** (`VIEW_FEATURE.calendar`), with the
   route under `Owner::Of(Feature::Mail)`.
 

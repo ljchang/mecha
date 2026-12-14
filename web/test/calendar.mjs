@@ -216,6 +216,7 @@ assert.equal(t[1], 'work · Team could not be read: 503 — showing what was rea
 assert.equal(t[2], 'work · Gone could not be read: 403 — nothing to show for it.');
 assert.equal(t[3], 'home could not be read: token revoked — nothing to show for it.');
 assert.deepEqual(troubles({ zone: NY, accounts: [] }), []);
+assert.deepEqual(troubles({ zone: NY, accounts: [], skip_error: 'install both' }), ['The calendars you left out are still being read: install both.']);
 const old = troubles({ ...answer, refresh_error: 'the provider is down' }, later);
 assert.equal(old[0], 'Could not refresh: the provider is down — showing what was read on Fri 11 at 2:14pm.');
 assert.equal(old[1], 'work · Team could not be read: 503 — showing what was read on Fri 11 at 10am.');

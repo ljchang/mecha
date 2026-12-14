@@ -397,6 +397,7 @@ export function troubles(answer, now = new Date()) {
     const at = readAt(stamp, answer.zone, now);
     return at ? `showing what was read ${at.day ? `on ${at.day} ` : ''}at ${at.time}` : 'nothing to show for it';
   };
+  if (answer?.skip_error) out.push(`The calendars you left out are still being read: ${answer.skip_error}.`);
   if (answer?.refresh_error) out.push(`Could not refresh: ${answer.refresh_error} — ${since(answer.read_at)}.`);
   for (const a of answer?.accounts ?? []) {
     if (a.error) {

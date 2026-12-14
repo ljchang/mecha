@@ -4013,18 +4013,46 @@ mod tests {
         );
 
         // A `mecha-mail` from before `--skip` refuses the whole command
-        // line as clap does, its last line a pointer to `--help`. The page
-        // is told what it is and what to do, not that pointer.
+        // line as clap does, its last line a pointer to `--help`. The read
+        // is asked again without the flag, so the page has its calendar
+        // list to take the exclusion back from, and is told what happened
+        // and what to do, not that pointer. Said every time: not cached.
         std::fs::remove_file(home.dir.join("calendar-choices.json")).unwrap();
         let (status, _) = choose("excluded").await;
         assert_eq!(status, StatusCode::OK);
+        let old = |answer: &str| {
+            format!(
+                "#!/bin/sh\necho \"$@\" >> {calls}\n\
+                 case \"$*\" in *--skip*)\n\
+                 echo \"error: unexpected argument '--skip' found\" >&2\necho >&2\n\
+                 echo 'Usage: mecha-mail events --from <FROM> --to <TO>' >&2\necho >&2\n\
+                 echo \"For more information, try '--help'.\" >&2\nexit 2;;\nesac\n{answer}\n",
+                calls = calls.display(),
+            )
+        };
         std::fs::write(
             &path,
-            "#!/bin/sh\necho \"error: unexpected argument '--skip' found\" >&2\necho >&2\n\
-             echo 'Usage: mecha-mail events --from <FROM> --to <TO>' >&2\necho >&2\n\
-             echo \"For more information, try '--help'.\" >&2\nexit 2\n",
+            old(r#"echo '{"accounts":[{"account":"work","calendars":[{"id":"c","name":"Work","events":[]}]}]}'"#),
         )
         .unwrap();
+        for _ in 0..2 {
+            let before = lines().len();
+            let (status, text) = month().await;
+            assert_eq!(status, StatusCode::OK, "{text}");
+            let body = json(&text);
+            assert!(
+                body["skip_error"].as_str().unwrap().contains("same build"),
+                "{body:#}"
+            );
+            assert_eq!(body["accounts"][0]["calendars"][0]["id"], "c");
+            assert_eq!(body["choices"][0]["state"], "excluded");
+            let asked = lines();
+            assert_eq!(asked.len(), before + 2, "{asked:?}");
+            assert!(asked[before].contains("--skip"));
+            assert!(!asked[before + 1].contains("--skip"));
+        }
+        // A read that fails without the flag too is the refusal it was.
+        std::fs::write(&path, old("echo 'the provider is down' >&2\nexit 1")).unwrap();
         let (status, text) = month().await;
         assert_eq!(status, StatusCode::BAD_GATEWAY, "{text}");
         assert!(text.contains("same build"), "{text}");
