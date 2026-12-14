@@ -227,9 +227,11 @@ approves, and a release approved there is held to them.
   read it, so an address does not become a learned rule. A new mail and a
   forward already carry `to` and `cc` in their arguments, and the card's
   Edit changes those as it does today.
-- **The pin travels beside the arguments, not in them.** It is its own
-  field on the item, written when the owner approves, like `resolved_by`.
-  Written into `args` it would make every web release count as edited
+- **The pin travels beside the arguments, not in them.** It is the
+  release's own input (`mecha outbox approve --expect-recipients`), handed
+  to the send and never stored in the draft. An owner's edited list (below)
+  is what needs a field on the item. Written into `args` the pin would
+  make every web release count as edited
   (`OutboxItem::edited`): the owner's unchanged release would stop being
   recorded as one, and `mecha reflect` would mine the pin as the owner's
   rewriting.
@@ -326,17 +328,27 @@ anticipation resolves as `Abandoned`, and `forecast::observe` records
 harness's act (a new `Actor` word, which an older binary reads as
 `unknown`, and `unknown` already signs nothing).
 
-**Three readers do not, and step 6 has to change them.** None is a build
+**Four readers do not, and step 6 has to change them.** None is a build
 error. `workflow.rs`, `actions_resolved` reads the bare status and counts
 any `rejected` as the owner having disposed of the item, so a replaced
 draft would mark a workflow's actions resolved when the owner never looked.
 `distill.rs` writes the episode for a rejection through a catch-all arm,
 so a replaced draft would enter the knowledge graph as "it was rejected".
-And `backlog.rs`, `outbox_depth` counts any `rejected` as the owner having
-given up on a commitment. All three must tell the harness's close from a
-decision: the first and third by not counting it, the second by saying it
-was replaced. The front door already keeps the rows it closes with nobody
-deciding out of that count (`backlog.rs`, `frontdoor_given_up`).
+`backlog.rs`, `outbox_depth` counts any `rejected` as the owner having
+given up on a commitment. And `brief/attempts.rs`, `owner_act` tells a
+later run "draft rejected" for any `rejected` that is not the owner's, in
+the brief that says what the owner made of what the assistant tried. All
+four must tell the harness's close from a decision: the first and third
+by not counting it, the second and fourth by saying it was replaced. The
+front door already keeps the rows it closes with nobody deciding out of
+that count (`backlog.rs`, `frontdoor_given_up`).
+
+One more to check in that step: `frontdoor.rs` sends a request back to be
+triaged again when its newest draft is `rejected`, and picks the newest by
+id. A replaced draft is older than its replacement, so the order saves
+it, except for two drafts staged in the same second. `followup::measure`
+needs nothing: it already files a resolution that is not the owner's as
+unknown.
 
 **Why it was closed is a typed word, not a reason.** A reason on a
 rejection that is not the owner's is never shown: `Rejection::word` is
@@ -419,7 +431,7 @@ words, and each is cheap to change before its step is built:
    count, Home's link and the old address (§3.2, §3.4, §3.7).
 5. **Send on the compose form sends** (§3.2), through the hold.
 6. **Replacement** (§3.6): the rule in `approve`, the harness's stamp, the
-   paired listing, the "an earlier version went" line, and the three
+   paired listing, the "an earlier version went" line, and the four
    readers that count any rejection as a decision.
 7. **The review card opened from the calendar's ghost** (§3.3), with the
    calendar's own next step.
