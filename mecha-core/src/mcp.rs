@@ -1191,7 +1191,8 @@ impl McpClient {
                         .is_some_and(|s| crate::tool::effect::carries_files(s, &remote_name)),
                     release_only: self
                         .first_party
-                        .and_then(|s| crate::tool::effect::release_only_arg(s, &remote_name)),
+                        .and_then(|s| crate::tool::effect::release_only_arg(s, &remote_name))
+                        .map(|key| (key, crate::carried::server_takes_release_only(&t, key))),
                     background,
                     persona: None,
                     effect,
@@ -1548,9 +1549,10 @@ struct McpTool {
     /// (`effect::carries_files`): pinned at staging, attached at release.
     carries_files: bool,
     /// The argument mecha's own table keeps for the release of a reviewed
-    /// draft (`effect::release_only_arg`): refused on any other call, and
-    /// left out of the schema a model is shown.
-    release_only: Option<&'static str>,
+    /// draft (`effect::release_only_arg`), refused on any other call, and
+    /// whether this server says it takes it
+    /// (`carried::server_takes_release_only`).
+    release_only: Option<(&'static str, bool)>,
     /// The server asked for this tool's calls to run as background jobs.
     background: bool,
     /// The persona this form serves, when a persona chat holds it (§9).
@@ -1578,10 +1580,7 @@ impl Tool for McpTool {
     }
 
     fn input_schema(&self) -> Value {
-        match self.release_only {
-            Some(key) => crate::carried::without_property(self.schema.clone(), key),
-            None => self.schema.clone(),
-        }
+        self.schema.clone()
     }
 
     fn read_only(&self) -> bool {
@@ -1643,19 +1642,20 @@ impl Tool for McpTool {
     }
 
     fn release_only_arg(&self) -> Option<&'static str> {
-        self.release_only
+        self.release_only.map(|(key, _)| key)
     }
 
     async fn call(&self, mut input: Value, ctx: &ToolCtx) -> Result<ToolOutput> {
         // An argument that is the release's alone, on any other call: the
-        // server cannot tell the two apart, so it is stopped here. Asked of
-        // the server's own schema on a release, as the files below are.
-        if let Some(key) = self.release_only {
+        // server cannot tell the two apart, so it is stopped here. On a
+        // release the server's own word is asked, as it is for the files
+        // below: one that does not take the argument would send unheld.
+        if let Some((key, server_takes)) = self.release_only {
             if let Some(why) = crate::carried::release_only_refusal(
                 &input,
                 key,
                 ctx.outbox_release.is_some(),
-                &self.schema,
+                server_takes,
             ) {
                 // The harness's own refusal: counted with denials, not as
                 // a tool that failed.

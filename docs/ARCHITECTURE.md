@@ -5505,10 +5505,13 @@ so setting it can move a reply from a `Reply-To` to the sender. The
 server cannot tell a release from a model's call, so the harness keeps
 the argument to the release (`effect::release_only_arg`,
 `carried::release_only_refusal`): the tool wrapper refuses it on any call
-without `ToolCtx::outbox_release`, the loop stages no draft that carries
-it, and it is left out of the schema a model is shown. It is in the
-server's schema so a release can tell a server that knows it from an
-older one that would ignore it, and that release is refused. The review
+without `ToolCtx::outbox_release`, and the loop stages no draft that
+carries it. The server does not list it in the tool's schema, which is
+what a model is shown by every mecha, one too old to refuse the argument
+included; it says it takes it in the entry's `_meta`
+(`mecha-factory.ai/release-only`), so a release can tell a server that
+knows it from an older one that would ignore it, and that release is
+refused (`carried::server_takes_release_only`). The review
 asks the same rule through `mecha-mail reply-recipients`, which is a
 command and not a tool. The rule answers a message's sender and does not
 follow a `Reply-To`; the answer names one that points elsewhere

@@ -481,26 +481,30 @@ fn is_set(args: &Value, key: &str) -> bool {
 /// release of a reviewed draft (`ToolCtx::outbox_release`). Any other call
 /// that sets it is refused: the argument is the release's word about what
 /// the owner approved, and a model that could say it would be approving
-/// for them. On a release, a server whose schema does not take it is
-/// refused too, as [`server_refusal`] refuses files: an older server
-/// would drop the argument and send the message unheld.
+/// for them. On a release, a server that does not say it takes the
+/// argument (`server_takes`, read from the tool's `_meta`) is refused too,
+/// as [`server_refusal`] refuses files: an older server would drop the
+/// argument and send the message unheld.
 pub fn release_only_refusal(
     args: &Value,
     key: &str,
     releasing: bool,
-    schema: &Value,
+    server_takes: bool,
 ) -> Option<String> {
     if !is_set(args, key) {
         return None;
     }
     if !releasing {
         return Some(format!(
-            "`{key}` is set when a reviewed draft is released, and never by a call.              Nothing was sent. Leave it out."
+            "`{key}` is set when a reviewed draft is released, and never by a call. \
+             Nothing was sent. Leave it out."
         ));
     }
-    schema["properties"].get(key).is_none().then(|| {
+    (!server_takes).then(|| {
         format!(
-            "the installed mail server does not take `{key}` (it is older than this mecha),              so it would send the message without holding it to what was reviewed. Nothing              was sent. Update the mail server, then release the draft again."
+            "the installed mail server does not take `{key}` (it is older than this mecha), \
+             so it would send the message without holding it to what was reviewed. Nothing \
+             was sent. Update the mail server, then release the draft again."
         )
     })
 }
@@ -517,15 +521,21 @@ pub fn release_only_at_staging(args: &Value, key: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// `schema` as a model is shown it: without the release-only property. An
-/// argument a model may never set is not offered to one, and the tool list
-/// at the front of every prompt stays as it was before the server had it.
-pub fn without_property(mut schema: Value, key: &str) -> Value {
-    if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) {
-        properties.remove(key);
-    }
-    schema
+/// Whether a `tools/list` entry says its server takes `key` from a release:
+/// the entry's `_meta` lists it under [`RELEASE_ONLY_META`]. Said there and
+/// not in the input schema, because the schema is what a model is shown,
+/// by every mecha including one too old to know the argument is not a
+/// model's to set (review of #1083).
+pub fn server_takes_release_only(tool: &Value, key: &str) -> bool {
+    tool["_meta"][RELEASE_ONLY_META]
+        .as_array()
+        .is_some_and(|keys| keys.iter().any(|k| k.as_str() == Some(key)))
 }
+
+/// The `_meta` key on a `tools/list` entry naming the arguments its server
+/// takes from the release of a reviewed draft and from nothing else. The
+/// mail server spells the same key; a test on each side pins the literal.
+pub const RELEASE_ONLY_META: &str = "mecha-factory.ai/release-only";
 
 /// How a draft's pinned files read to a reviewer at a terminal or by ear:
 /// `receipt.pdf (2 KB, from attachments/receipt.pdf)`, one per line. `None`
@@ -850,39 +860,62 @@ mod tests {
     }
 
     /// A release-only argument reaches a server on a release and on nothing
-    /// else, is never staged, and is not in the schema a model is shown.
+    /// else, and only a server that says it takes it; it is never staged.
     #[test]
     fn a_release_only_argument_is_the_releases_alone() {
         let key = "expect_recipients";
-        let schema = json!({"properties": {"body": {}, "expect_recipients": {}}});
-        let older = json!({"properties": {"body": {}}});
         let held = json!({"body": "hi", "expect_recipients": {"to": ["priya@example.edu"]}});
 
-        let why = release_only_refusal(&held, key, false, &schema).unwrap();
+        let why = release_only_refusal(&held, key, false, true).unwrap();
+        assert_eq!(
+            why,
+            "`expect_recipients` is set when a reviewed draft is released, and never by a \
+             call. Nothing was sent. Leave it out."
+        );
+        assert_eq!(release_only_refusal(&held, key, true, true), None);
+        let why = release_only_refusal(&held, key, true, false).unwrap();
         assert!(
-            why.contains("never by a call") && why.contains("Nothing was sent"),
+            why.contains("older than this mecha") && why.contains("Nothing was sent."),
             "{why}"
         );
-        assert_eq!(release_only_refusal(&held, key, true, &schema), None);
-        let why = release_only_refusal(&held, key, true, &older).unwrap();
-        assert!(why.contains("older than this mecha"), "{why}");
         // Not set is not held: an ordinary call is untouched on every path,
         // and an older server is no reason to refuse it.
         for plain in [json!({"body": "hi"}), json!({"expect_recipients": null})] {
             for releasing in [false, true] {
-                assert_eq!(release_only_refusal(&plain, key, releasing, &older), None);
+                assert_eq!(release_only_refusal(&plain, key, releasing, false), None);
             }
             assert!(release_only_at_staging(&plain, key).is_ok());
         }
         let why = release_only_at_staging(&held, key).unwrap_err();
         assert!(why.contains("never by a call"), "{why}");
+    }
 
-        assert_eq!(
-            without_property(schema.clone(), key),
-            json!({"properties": {"body": {}}})
-        );
-        assert_eq!(without_property(older.clone(), key), older);
-        assert_eq!(without_property(json!({}), key), json!({}));
+    /// A server says it takes the argument in the entry's `_meta`, where no
+    /// model reads, and anything else there is "it does not".
+    #[test]
+    fn a_server_says_what_it_takes_from_a_release_outside_its_schema() {
+        assert_eq!(RELEASE_ONLY_META, "mecha-factory.ai/release-only");
+        let key = "expect_recipients";
+        let says = |meta: Value| server_takes_release_only(&json!({"_meta": meta}), key);
+        assert!(says(json!({RELEASE_ONLY_META: ["expect_recipients"]})));
+        assert!(says(
+            json!({RELEASE_ONLY_META: ["other", "expect_recipients"]})
+        ));
+        for no in [
+            json!({}),
+            json!({RELEASE_ONLY_META: []}),
+            json!({RELEASE_ONLY_META: ["other"]}),
+            json!({RELEASE_ONLY_META: "expect_recipients"}),
+            json!({RELEASE_ONLY_META: true}),
+            json!(null),
+        ] {
+            assert!(!says(no.clone()), "{no}");
+        }
+        // The schema naming it is not the server saying so.
+        assert!(!server_takes_release_only(
+            &json!({"inputSchema": {"properties": {"expect_recipients": {}}}}),
+            key
+        ));
     }
 
     /// The jail decides what may be pinned, and a model cannot hand in a

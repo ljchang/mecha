@@ -400,12 +400,15 @@ pub fn tool_definitions(names: &[String], file: &crate::accounts::AccountsFile) 
                     "reply_all": {"type": "boolean", "default": false},
                     "from_only": {"type": "boolean", "default": false, "description": "Address only the message's From address: never its Reply-To, never anyone else."},
                     "expect_from": {"type": "string", "description": "Refuse the reply unless the message being answered is from this address."},
-                    "expect_recipients": {"type": "object", "description": "Set by the release of a reviewed reply and by nothing else; mecha refuses it on any other call. The reply is sent to the addresses mecha works out from the thread, and only when they are exactly these.", "properties": {"to": {"type": "array", "items": {"type": "string"}}, "cc": {"type": "array", "items": {"type": "string"}}}},
                     "attachments": {"type": "array", "items": {"type": "string"}, "description": "Files to attach, each a path in this chat's folder (for example `attachments/receipt.pdf`, or a file the owner uploaded under `inbox/`). mecha attaches the files themselves when the owner releases the draft, after showing them each file's name and size; a path is never opened by the mail server."}
                 },
                 "required": ["thread_id", "body_markdown"]
             },
-            "annotations": {"openWorldHint": true}
+            "annotations": {"openWorldHint": true},
+            // Taken from mecha's release of a reviewed reply and from
+            // nothing else, so it is said here and left out of the schema
+            // above, which is what a model is shown (`held_to`).
+            "_meta": {(crate::mcp::RELEASE_ONLY_KEY): ["expect_recipients"]}
         },
         {
             "name": "mail_forward",
@@ -5731,6 +5734,36 @@ mod tests {
     }
 
     /// What the review of a staged reply is told: the list, the message
+    /// The held list is taken from a release and never offered to a model:
+    /// the reply's entry says so in `_meta`, which only mecha reads, and its
+    /// schema, which every mecha shows a model, does not name it. A mecha
+    /// too old to refuse the argument is then also too old to show it.
+    #[test]
+    fn the_held_list_is_announced_outside_the_schema_a_model_is_shown() {
+        assert_eq!(
+            crate::mcp::RELEASE_ONLY_KEY,
+            "mecha-factory.ai/release-only"
+        );
+        let defs = tool_definitions(&names(&["a"]), &conf(Some("a"), None, None));
+        let reply = defs.iter().find(|d| d["name"] == "mail_reply").unwrap();
+        assert_eq!(
+            reply["_meta"]["mecha-factory.ai/release-only"],
+            json!(["expect_recipients"])
+        );
+        for def in &defs {
+            assert!(
+                !def["inputSchema"].to_string().contains("expect_recipients"),
+                "{} offers the held list to a model",
+                def["name"]
+            );
+            assert!(
+                def["name"] == "mail_reply" || def.get("_meta").is_none(),
+                "{} claims a release-only argument",
+                def["name"]
+            );
+        }
+    }
+
     /// answered and whether the owner wrote it, and a Reply-To that points
     /// away from the sender, which the reply does not follow.
     #[test]

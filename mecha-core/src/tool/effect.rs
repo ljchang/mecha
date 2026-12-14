@@ -307,7 +307,9 @@ pub fn harness_methods(server: FirstParty) -> &'static [&'static str] {
 /// `expect_recipients` holds a reply to the addresses its review showed,
 /// and on Outlook a held reply is addressed by mecha where an unheld one is
 /// addressed by Graph: set by a model it would move a reply from a
-/// message's `Reply-To` to its sender (review of #1083).
+/// message's `Reply-To` to its sender (review of #1083). The server takes
+/// the argument without listing it in its schema, and says so in the
+/// entry's `_meta` ([`crate::carried::RELEASE_ONLY_META`]).
 pub fn release_only_arg(server: FirstParty, tool: &str) -> Option<&'static str> {
     match (server, tool) {
         (FirstParty::Mail, "mail_reply") => Some("expect_recipients"),
