@@ -1884,17 +1884,28 @@ pub(crate) fn reply_target<'a>(emails: &'a [Email], wanted: Option<&str>) -> Opt
     }
 }
 
-/// Synthesize the addressing of a Gmail reply from the message being
-/// answered. Outlook gets this from Graph's reply endpoint; Gmail threads by
-/// headers, so the recipient logic has to live here: answer the sender
-/// (or, when the target is the user's own message, its recipients), keep
-/// everyone on for reply-all, and never put the user's own address on the
-/// list. Returns `(to, cc, subject)`.
-pub(crate) fn gmail_reply_fields(
+/// Is `target` a message the account's owner sent? Unknown when the
+/// account's own address was never recorded, and unknown is `false`: the
+/// caller then addresses the reply as it would any other message.
+pub(crate) fn is_own_message(target: &Email, self_address: Option<&str>) -> bool {
+    self_address.is_some_and(|me| {
+        !me.trim().is_empty() && me.trim().eq_ignore_ascii_case(target.from_address.trim())
+    })
+}
+
+/// Who a reply to `target` is addressed to, `(to, cc)`: its sender, or,
+/// when the target is the user's own message, its recipients; everyone
+/// kept on for reply-all; and the user's own address never on the list.
+///
+/// Gmail threads by headers, so every Gmail reply is addressed from this.
+/// Outlook's reply endpoint addresses a reply itself and gets one case
+/// wrong, the owner's own message, which it answers to the owner
+/// ([`outlook_reply_recipients`]).
+pub(crate) fn reply_recipients(
     target: &Email,
     self_address: Option<&str>,
     reply_all: bool,
-) -> (String, Option<String>, String) {
+) -> (Vec<String>, Vec<String>) {
     let is_self = |addr: &str| {
         self_address
             .map(|s| s.eq_ignore_ascii_case(addr.trim()))
@@ -1923,8 +1934,8 @@ pub(crate) fn gmail_reply_fields(
         to.push(target.from_address.clone());
     }
 
-    let cc = if reply_all {
-        let mut cc: Vec<String> = Vec::new();
+    let mut cc: Vec<String> = Vec::new();
+    if reply_all {
         for a in &target.cc_addresses {
             // Someone listed in both To and Cc of the original (moved to To,
             // never removed from Cc) must not be addressed twice.
@@ -1932,10 +1943,43 @@ pub(crate) fn gmail_reply_fields(
                 push(&mut cc, a);
             }
         }
-        (!cc.is_empty()).then(|| cc.join(", "))
-    } else {
-        None
-    };
+    }
+    (to, cc)
+}
+
+/// The recipients mecha gives an Outlook reply itself, or `None` when
+/// Graph's reply endpoint is left to address it.
+///
+/// Two cases. `from_only` answers the message's From and nobody else. And
+/// a reply to the owner's own message goes to that message's recipients,
+/// as a Gmail reply does: Graph answers a message's sender, so a reply to
+/// a thread whose newest message the owner wrote was addressed to the
+/// owner alone and reported as sent (found in real use, 2026-12-13).
+pub(crate) fn outlook_reply_recipients(
+    target: &Email,
+    self_address: Option<&str>,
+    reply_all: bool,
+    from_only: bool,
+) -> Option<crate::microsoft::graph_mail::Exactly> {
+    use crate::microsoft::graph_mail::Exactly;
+    if from_only {
+        return Some(Exactly::one(&target.from_address));
+    }
+    is_own_message(target, self_address).then(|| {
+        let (to, cc) = reply_recipients(target, self_address, reply_all);
+        Exactly { to, cc }
+    })
+}
+
+/// Synthesize the addressing of a Gmail reply from the message being
+/// answered ([`reply_recipients`]). Returns `(to, cc, subject)`.
+pub(crate) fn gmail_reply_fields(
+    target: &Email,
+    self_address: Option<&str>,
+    reply_all: bool,
+) -> (String, Option<String>, String) {
+    let (to, cc) = reply_recipients(target, self_address, reply_all);
+    let cc = (!cc.is_empty()).then(|| cc.join(", "));
 
     let subject = if target
         .subject
@@ -2782,16 +2826,35 @@ impl MailTools {
                 let result = match account.provider {
                     Provider::Outlook => {
                         let target_id = target.provider_id.clone();
-                        let only = from_only.then(|| target.from_address.trim().to_string());
+                        let only = outlook_reply_recipients(
+                            target,
+                            account.address.as_deref(),
+                            reply_all,
+                            from_only,
+                        );
+                        // The owner's own message: mecha addressed it, so
+                        // the result says to whom. It goes by the draft
+                        // that keeps the quoted message, files or none.
+                        let own = !from_only && only.is_some();
+                        // Recipients mecha names are the whole list, so
+                        // Graph is not also asked for everyone.
+                        let reply_all = reply_all && only.is_none();
+                        let said = match &only {
+                            Some(only) if own => format!(
+                                "replied in the original conversation, to {}",
+                                only.to.join(", ")
+                            ),
+                            _ => "replied in the original conversation".to_string(),
+                        };
                         with_token(&account.manager, |t| {
                             let (target_id, html, only) =
                                 (target_id.clone(), html.clone(), only.clone());
                             let files = files.clone();
                             async move {
                                 let outlook = OutlookProvider::new(t);
-                                if files.is_empty() {
+                                if files.is_empty() && !own {
                                     outlook
-                                        .reply(&target_id, &html, reply_all, only.as_deref())
+                                        .reply(&target_id, &html, reply_all, only.as_ref())
                                         .await
                                 } else {
                                     outlook
@@ -2799,7 +2862,7 @@ impl MailTools {
                                             &target_id,
                                             &html,
                                             reply_all,
-                                            only.as_deref(),
+                                            only.as_ref(),
                                             &files,
                                         )
                                         .await
@@ -2807,7 +2870,7 @@ impl MailTools {
                             }
                         })
                         .await
-                        .map(|()| "replied in the original conversation".to_string())
+                        .map(|()| said)
                     }
                     Provider::Google => {
                         let (to, cc, subject) =
@@ -4774,6 +4837,54 @@ mod tests {
         );
         let (to, _, _) = gmail_reply_fields(&e, Some("me@example.edu"), false);
         assert_eq!(to, "priya@x.edu, bob@y.com");
+    }
+
+    /// The send this fixes: a thread whose newest message the owner wrote,
+    /// answered on Outlook. Graph addresses a reply to the message's sender,
+    /// which is the owner, so mecha names the recipients itself: the
+    /// message's own, as a Gmail reply's are, with its Cc only for
+    /// reply-all and the owner never on the list. Someone else's message is
+    /// left to Graph, and so is any message when the account's own address
+    /// was never recorded.
+    #[test]
+    fn an_outlook_reply_to_your_own_message_names_its_recipients() {
+        use crate::microsoft::graph_mail::Exactly;
+        let mine = email(
+            "Owner@Example.edu",
+            &["priya@x.edu", "owner@example.edu", "bob@y.com"],
+            &["chair@x.edu"],
+            "Plans",
+        );
+        let me = Some("owner@example.edu");
+        assert_eq!(
+            outlook_reply_recipients(&mine, me, false, false),
+            Some(Exactly {
+                to: vec!["priya@x.edu".into(), "bob@y.com".into()],
+                cc: vec![],
+            })
+        );
+        assert_eq!(
+            outlook_reply_recipients(&mine, me, true, false),
+            Some(Exactly {
+                to: vec!["priya@x.edu".into(), "bob@y.com".into()],
+                cc: vec!["chair@x.edu".into()],
+            })
+        );
+
+        let theirs = email("priya@x.edu", &["owner@example.edu"], &[], "Plans");
+        assert_eq!(outlook_reply_recipients(&theirs, me, false, false), None);
+        assert_eq!(outlook_reply_recipients(&theirs, me, true, false), None);
+        assert_eq!(outlook_reply_recipients(&mine, None, false, false), None);
+        assert_eq!(
+            outlook_reply_recipients(&mine, Some(" "), false, false),
+            None
+        );
+
+        // `from_only` is unchanged: the message's From and nobody else.
+        assert_eq!(
+            outlook_reply_recipients(&theirs, me, false, true),
+            Some(Exactly::one("priya@x.edu"))
+        );
     }
 
     #[test]

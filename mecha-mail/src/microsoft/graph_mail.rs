@@ -133,20 +133,53 @@ trait DraftReply {
     async fn delete_draft(&self, draft: &str) -> Result<(), MailError>;
 }
 
+/// The recipients a reply is given when Graph's own choice is not the one
+/// wanted: exactly these, replaced on the draft and read back before it is
+/// sent.
+///
+/// Two callers. A mail rule's reply answers one sender and never the
+/// message's `replyTo` ([`Exactly::one`]). And a reply to the owner's own
+/// message goes to that message's recipients: Graph answers a message's
+/// sender, so left to it the reply to a thread whose newest message the
+/// owner wrote is addressed to the owner alone, and reads "sent" (found in
+/// real use, 2026-12-13).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Exactly {
+    pub to: Vec<String>,
+    pub cc: Vec<String>,
+}
+
+impl Exactly {
+    /// One recipient, and no Cc.
+    pub fn one(address: &str) -> Self {
+        Self {
+            to: vec![address.trim().to_string()],
+            cc: Vec::new(),
+        }
+    }
+}
+
 /// The patch that makes a reply draft answer `only` and nobody else.
-fn only_patch(body: &str, only: &str) -> Value {
+fn only_patch(body: &str, only: &Exactly) -> Value {
+    let list = |addresses: &[String]| -> Vec<Value> {
+        addresses
+            .iter()
+            .map(|a| json!({"emailAddress": {"address": a}}))
+            .collect()
+    };
     json!({
-        "toRecipients": [{"emailAddress": {"address": only}}],
-        "ccRecipients": [],
+        "toRecipients": list(&only.to),
+        "ccRecipients": list(&only.cc),
         "bccRecipients": [],
         "body": {"contentType": "HTML", "content": body},
     })
 }
 
-/// Why a reply draft, read back, is not addressed to exactly `only`: one To,
-/// that address, and no Cc or Bcc. A list Graph did not return is unknown,
-/// and unknown refuses.
-fn recipients_refusal(read: &Value, only: &str) -> Option<String> {
+/// Why a reply draft, read back, is not addressed to exactly `only`: its To
+/// and its Cc, the same addresses whatever their order or case, at least
+/// one To, and no Bcc. A list Graph did not return is unknown, and unknown
+/// refuses.
+fn recipients_refusal(read: &Value, only: &Exactly) -> Option<String> {
     let addresses = |field: &str| -> Option<Vec<String>> {
         read[field]
             .as_array()?
@@ -158,34 +191,42 @@ fn recipients_refusal(read: &Value, only: &str) -> Option<String> {
             })
             .collect()
     };
+    // The same addresses: order and case are the mailbox's to choose.
+    let same = |read: &[String], wanted: &[String]| {
+        let key = |list: &[String]| {
+            let mut list: Vec<String> = list.iter().map(|a| a.trim().to_lowercase()).collect();
+            list.sort_unstable();
+            list
+        };
+        key(read) == key(wanted)
+    };
     match (
         addresses("toRecipients"),
         addresses("ccRecipients"),
         addresses("bccRecipients"),
     ) {
         (Some(to), Some(cc), Some(bcc))
-            if cc.is_empty()
-                && bcc.is_empty()
-                && to.len() == 1
-                && to[0].eq_ignore_ascii_case(only.trim()) =>
+            if bcc.is_empty() && !only.to.is_empty() && same(&to, &only.to) && same(&cc, &only.cc) =>
         {
             None
         }
         (Some(to), Some(cc), Some(bcc)) => Some(format!(
-            "the reply draft is not addressed to `{only}` alone (to: {to:?}, cc: {cc:?}, bcc: {bcc:?}), so it was not sent"
+            "the reply draft is not addressed to exactly {:?} with cc {:?} (to: {to:?}, cc: {cc:?}, bcc: {bcc:?}), so it was not sent",
+            only.to, only.cc
         )),
         _ => Some("the reply draft's recipients could not be read back, so it was not sent".into()),
     }
 }
 
-/// Reply to `message_id` addressed to `only` alone: create the draft, replace
-/// its recipients, read them back, send. Any failure after the draft exists
-/// deletes it (best effort: a draft left behind is clutter, never a send).
+/// Reply to `message_id` addressed to `only` and nobody else: create the
+/// draft, replace its recipients, read them back, send. Any failure after
+/// the draft exists deletes it (best effort: a draft left behind is
+/// clutter, never a send).
 async fn reply_to_only(
     ops: &impl DraftReply,
     message_id: &str,
     body: &str,
-    only: &str,
+    only: &Exactly,
 ) -> Result<(), MailError> {
     let draft = ops.create_reply(message_id).await?;
     let outcome = async {
@@ -399,12 +440,12 @@ const UPLOAD_CHUNK_BYTES: usize = 10 * 320 * 1024;
 enum Outgoing<'a> {
     /// A new message, as the JSON `POST /me/messages` takes.
     New(Value),
-    /// A reply in `message_id`'s conversation; `only` narrows it to one
-    /// recipient, as [`reply_to_only`] does.
+    /// A reply in `message_id`'s conversation; `only` gives it exactly
+    /// those recipients, as [`reply_to_only`] does.
     Reply {
         message_id: &'a str,
         reply_all: bool,
-        only: Option<&'a str>,
+        only: Option<&'a Exactly>,
     },
 }
 
@@ -1182,7 +1223,7 @@ impl OutlookProvider {
     /// Reply to a message, in its conversation. Graph sets `In-Reply-To`,
     /// `References`, and `conversationId` itself — which is the whole reason
     /// this is a separate operation from [`Self::send_email`].
-    /// `only`: address exactly this recipient, never the message's
+    /// `only`: address exactly these recipients, never the message's
     /// `replyTo` — through a draft whose recipients are replaced and read
     /// back before it is sent ([`reply_to_only`]).
     pub async fn reply(
@@ -1190,12 +1231,12 @@ impl OutlookProvider {
         message_id: &str,
         body: &str,
         reply_all: bool,
-        only: Option<&str>,
+        only: Option<&Exactly>,
     ) -> Result<(), MailError> {
         if let Some(only) = only {
             if reply_all {
                 return Err(MailError::InvalidInput(
-                    "a reply to one recipient cannot be reply-all".into(),
+                    "a reply to named recipients cannot be reply-all".into(),
                 ));
             }
             return reply_to_only(self, message_id, body, only).await;
@@ -1243,12 +1284,12 @@ impl OutlookProvider {
         message_id: &str,
         body: &str,
         reply_all: bool,
-        only: Option<&str>,
+        only: Option<&Exactly>,
         files: &[OutFile],
     ) -> Result<(), MailError> {
         if only.is_some() && reply_all {
             return Err(MailError::InvalidInput(
-                "a reply to one recipient cannot be reply-all".into(),
+                "a reply to named recipients cannot be reply-all".into(),
             ));
         }
         let what = Outgoing::Reply {
@@ -3398,7 +3439,7 @@ mod tests {
     #[tokio::test]
     async fn a_reply_to_one_recipient_sends_only_what_it_read_back() {
         let d = Drafts::default();
-        reply_to_only(&d, "m-1", "<p>x</p>", "dana@example.com")
+        reply_to_only(&d, "m-1", "<p>x</p>", &Exactly::one("dana@example.com"))
             .await
             .unwrap();
         assert_eq!(
@@ -3430,7 +3471,7 @@ mod tests {
             derived: Some(additive),
             ..Drafts::default()
         };
-        let err = reply_to_only(&d, "m-1", "<p>x</p>", "dana@example.com")
+        let err = reply_to_only(&d, "m-1", "<p>x</p>", &Exactly::one("dana@example.com"))
             .await
             .unwrap_err();
         assert!(err.to_string().contains("not addressed"), "{err}");
@@ -3448,9 +3489,11 @@ mod tests {
             fail_send: true,
             ..Drafts::default()
         };
-        assert!(reply_to_only(&d, "m-1", "<p>x</p>", "dana@example.com")
-            .await
-            .is_err());
+        assert!(
+            reply_to_only(&d, "m-1", "<p>x</p>", &Exactly::one("dana@example.com"))
+                .await
+                .is_err()
+        );
         assert_eq!(calls(&d).last().unwrap(), "delete draft-1");
     }
 
@@ -3458,15 +3501,103 @@ mod tests {
     fn a_read_back_is_one_address_case_aside_and_unknown_refuses() {
         let read = |to: Value, cc: Value| json!({"toRecipients": to, "ccRecipients": cc, "bccRecipients": []});
         let dana = json!([{"emailAddress": {"address": "Dana@Example.com"}}]);
+        let only = Exactly::one("dana@example.com");
         assert_eq!(
-            recipients_refusal(&read(dana.clone(), json!([])), "dana@example.com"),
+            recipients_refusal(&read(dana.clone(), json!([])), &only),
             None
         );
-        assert!(
-            recipients_refusal(&read(dana.clone(), dana.clone()), "dana@example.com").is_some()
+        assert!(recipients_refusal(&read(dana.clone(), dana.clone()), &only).is_some());
+        assert!(recipients_refusal(&read(json!([]), json!([])), &only).is_some());
+        assert!(recipients_refusal(&json!({"toRecipients": dana}), &only).is_some());
+    }
+
+    /// A reply to the owner's own message is given that message's
+    /// recipients: several To and a Cc are patched on, and the read-back
+    /// passes whatever order or case the mailbox returns them in. One
+    /// missing, one extra, or a Cc moved to To is a refusal, and so is a
+    /// list with nobody on it.
+    #[tokio::test]
+    async fn a_reply_to_named_recipients_is_all_of_them_and_no_one_else() {
+        let only = Exactly {
+            to: vec!["priya@example.edu".into(), "bob@example.com".into()],
+            cc: vec!["chair@example.edu".into()],
+        };
+        let d = Drafts::default();
+        reply_to_only(&d, "m-1", "<p>x</p>", &only).await.unwrap();
+        let sent = d.recipients.lock().unwrap().clone();
+        assert_eq!(
+            sent["toRecipients"],
+            json!([
+                {"emailAddress": {"address": "priya@example.edu"}},
+                {"emailAddress": {"address": "bob@example.com"}},
+            ])
         );
-        assert!(recipients_refusal(&read(json!([]), json!([])), "dana@example.com").is_some());
-        assert!(recipients_refusal(&json!({"toRecipients": dana}), "dana@example.com").is_some());
+        assert_eq!(
+            sent["ccRecipients"],
+            json!([{"emailAddress": {"address": "chair@example.edu"}}])
+        );
+        assert_eq!(sent["bccRecipients"], json!([]));
+        assert_eq!(calls(&d).last().unwrap(), "send draft-1");
+
+        let list = |addresses: &[&str]| -> Value {
+            addresses
+                .iter()
+                .map(|a| json!({"emailAddress": {"address": a}}))
+                .collect()
+        };
+        let read = |to: &[&str], cc: &[&str]| json!({"toRecipients": list(to), "ccRecipients": list(cc), "bccRecipients": []});
+        assert_eq!(
+            recipients_refusal(
+                &read(
+                    &["Bob@Example.com", "priya@example.edu"],
+                    &["chair@example.edu"]
+                ),
+                &only
+            ),
+            None
+        );
+        // The owner alone, which is what Graph derives for the owner's own
+        // message: the send this exists to stop.
+        assert!(recipients_refusal(&read(&["owner@example.edu"], &[]), &only).is_some());
+        assert!(
+            recipients_refusal(&read(&["priya@example.edu"], &["chair@example.edu"]), &only)
+                .is_some()
+        );
+        assert!(recipients_refusal(
+            &read(
+                &[
+                    "priya@example.edu",
+                    "bob@example.com",
+                    "elsewhere@example.net"
+                ],
+                &["chair@example.edu"]
+            ),
+            &only
+        )
+        .is_some());
+        assert!(recipients_refusal(
+            &read(
+                &["priya@example.edu", "bob@example.com", "chair@example.edu"],
+                &[]
+            ),
+            &only
+        )
+        .is_some());
+        let nobody = Exactly {
+            to: vec![],
+            cc: vec![],
+        };
+        assert!(recipients_refusal(&read(&[], &[]), &nobody).is_some());
+
+        // A mailbox that keeps what it derived is never sent from.
+        let kept = Drafts {
+            derived: Some(read(&["owner@example.edu"], &[])),
+            ..Drafts::default()
+        };
+        assert!(reply_to_only(&kept, "m-1", "<p>x</p>", &only)
+            .await
+            .is_err());
+        assert_eq!(calls(&kept).last().unwrap(), "delete draft-1");
     }
 
     #[test]
@@ -4210,7 +4341,7 @@ mod forward_tests {
         let what = Outgoing::Reply {
             message_id: "m-1",
             reply_all: false,
-            only: Some("ines@example.edu"),
+            only: Some(&Exactly::one("ines@example.edu")),
         };
         assert!(send_with_files(&cc, what, "x", &[receipt("a.pdf")])
             .await
@@ -4219,6 +4350,42 @@ mod forward_tests {
             .calls()
             .iter()
             .any(|c| c.starts_with("add") || c.starts_with("send")));
+    }
+
+    /// A reply to the owner's own message carries no file and still goes
+    /// by this draft: the message's recipients are put on it and read back,
+    /// and the quoted message stays under the owner's words.
+    #[tokio::test]
+    async fn a_reply_to_named_recipients_with_no_file_keeps_the_quote() {
+        let only = Exactly {
+            to: vec!["priya@example.edu".into(), "bob@example.com".into()],
+            cc: vec![],
+        };
+        let f = Forwards::default();
+        let what = Outgoing::Reply {
+            message_id: "m-1",
+            reply_all: false,
+            only: Some(&only),
+        };
+        send_with_files(&f, what, "<p>Here it is.</p>", &[])
+            .await
+            .unwrap();
+        let calls = f.calls();
+        assert_eq!(calls.first().unwrap(), "reply m-1");
+        assert_eq!(calls.last().unwrap(), "send draft-1");
+        assert!(!calls.iter().any(|c| c.starts_with("add")), "{calls:?}");
+        let sent = f.recipients.lock().unwrap().clone();
+        assert_eq!(
+            sent["toRecipients"],
+            json!([
+                {"emailAddress": {"address": "priya@example.edu"}},
+                {"emailAddress": {"address": "bob@example.com"}},
+            ])
+        );
+        assert_eq!(
+            sent["body"]["content"],
+            "<html><body class=\"x\"><div><p>Here it is.</p></div><br><p>original</p></body></html>"
+        );
     }
 
     #[tokio::test]
