@@ -119,6 +119,16 @@ the page for the thing it acts on.
   `MailDesk.svelte`, `writeDraft`, which sets `cSubject` and `cBody` and
   no `cTo`). The one press is safe on that: who it goes to is always what
   the owner typed. Step 5 keeps it so, and tests it.
+  The one press also means nothing can come between staging and release,
+  so the draft is always "sent unchanged". `mecha mail compose` stages as
+  a model's draft today (`Author::Model`), and an unchanged release of one
+  is the signal that a model drafted well (`owners_unchanged_release`).
+  Mail the owner typed is not that. The one press stages it as not a
+  model's (`stage_by_harness`, the author the poll's pick card uses, or a
+  word of its own), so it signs nothing for drafting. That holds when
+  "write it for me" filled the body too: the form does not keep what the
+  pass wrote apart from what the owner then changed, so it cannot say the
+  draft went unchanged.
   A reply a model drafted is not covered by this: the owner has not read
   it when they ask for it. It appears on the thread, and its one Send is
   there.
@@ -394,8 +404,9 @@ harness's act (a new `Actor` word, which an older binary reads as
 error. `workflow.rs`, `actions_resolved` reads the bare status and counts
 any `rejected` as the owner having disposed of the item, so a replaced
 draft would mark a workflow's actions resolved when the owner never looked.
-`distill.rs` writes the episode for a rejection through a catch-all arm,
-so a replaced draft would enter the knowledge graph as "it was rejected".
+`distill.rs` writes the episode for a rejection that is not the owner's
+and has no reason as "it was rejected", so a replaced draft would enter
+the knowledge graph that way.
 `backlog.rs`, `outbox_depth` counts any `rejected` as the owner having
 given up on a commitment. And `brief/attempts.rs`, `act_of` (the
 `OwnerAct::DraftRejectedNotOwners` case, worded by `act_words`) tells a
@@ -444,6 +455,16 @@ When the earlier one was **already sent**, nothing is closed. The new
 card says an earlier version went, when, and to whom, so the owner knows a
 second mail will be sent.
 
+There is a third state: an earlier version whose release was pressed and
+whose delivery never resolved (`OutboxItem::delivery_uncertain`). It is
+still `pending`, so it matches, and it cannot be closed: the store
+refuses to reject a draft that may have gone (`ensure_delivery_ready`),
+and closing it would say it did not. It is left waiting with its
+uncertainty on it, as an edited older version is, and the new card says
+an earlier version may already have gone. The close is never what stops
+the owner's release of the newer draft: an older version that cannot be
+closed is skipped, and the send goes on.
+
 ### 3.7 One count on the way in
 
 Home's link follows the page to Mail (§3.4). Each tab that holds drafts
@@ -472,7 +493,7 @@ is on.
 | D6 | What happens to the drafts waiting today? | The owner clears them by hand, for now. |
 | D7 | Does a staged event's ghost open its review card on the calendar, with Send inside it? | Yes, after mail (§3.3). |
 
-Four readings of these rulings are this document's and not the owner's
+Five readings of these rulings are this document's and not the owner's
 words, and each is cheap to change before its step is built:
 
 - D2 is applied to the compose form, which the owner has read. A reply a
@@ -483,6 +504,8 @@ words, and each is cheap to change before its step is built:
 - D5 says Send is not offered when the recipients cannot be read. §3.5
   keeps Send on a draft whose list the owner set, since there is then no
   list to read: the owner named it.
+- D2's one press is not scored as a model's draft sent unchanged, even
+  when "write it for me" filled the body (§3.2).
 
 ## 6. Build steps, each its own pull request
 
@@ -497,8 +520,9 @@ words, and each is cheap to change before its step is built:
 4. **The outbox page moves into Mail** as its Drafts list, with the tab's
    count, Home's link, the old address, and `ARCHITECTURE.md` §The task
    board's text (§3.2, §3.4, §3.7).
-5. **Send on the compose form sends** (§3.2), through the hold, with a
-   test that the release is stamped the owner's and that nothing a model
+5. **Send on the compose form sends** (§3.2), through the hold, staged as
+   not a model's draft, with a test that the release is stamped the
+   owner's, that it signs nothing for drafting, and that nothing a model
    wrote reaches the recipients.
 6. **Replacement** (§3.6): the rule in `approve`, the harness's stamp, the
    paired listing, the "an earlier version went" line, and the four
