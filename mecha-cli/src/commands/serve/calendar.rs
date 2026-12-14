@@ -118,6 +118,14 @@ const CHOICES_MAX: usize = 500;
 const CHOICE_FIELD_MAX: usize = 512;
 /// One change at a time: each is a read, a change and a write of the file.
 static CHOOSING: Mutex<()> = Mutex::new(());
+/// Counts the changes to which calendars are read. A read that began before
+/// one is answered and not kept: it asked the providers under the old
+/// choice, and `set_choice` has already dropped the months read that way.
+static READ_SET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn read_set() -> u64 {
+    READ_SET.load(std::sync::atomic::Ordering::SeqCst)
+}
 
 const HIDDEN: &str = "hidden";
 const EXCLUDED: &str = "excluded";
@@ -151,7 +159,19 @@ fn choices_path() -> Result<std::path::PathBuf, String> {
 /// which then shows and reads every calendar and says why: never a guess.
 fn read_choices(path: &std::path::Path) -> Result<Vec<Choice>, String> {
     match std::fs::read_to_string(path) {
-        Ok(raw) => serde_json::from_str(&raw).map_err(|e| format!("{CHOICES_FILE}: {e}")),
+        Ok(raw) => {
+            let list: Vec<Choice> =
+                serde_json::from_str(&raw).map_err(|e| format!("{CHOICES_FILE}: {e}"))?;
+            // The route never writes more; a file edited past the bound
+            // would become an argument list no read could be started with.
+            if list.len() > CHOICES_MAX {
+                return Err(format!(
+                    "{CHOICES_FILE}: {} entries, more than the {CHOICES_MAX} it may hold",
+                    list.len()
+                ));
+            }
+            Ok(list)
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => Err(format!("{CHOICES_FILE}: {e}")),
     }
@@ -348,9 +368,14 @@ pub struct EventsQuery {
 /// and a `refresh_error`, and 502 only when there is nothing cached to show.
 pub async fn events(State(_state): St, Query(q): Query<EventsQuery>) -> Response {
     let read = tokio::task::spawn_blocking(|| {
-        (config_tz(), choices_path().and_then(|p| read_choices(&p)))
+        (
+            config_tz(),
+            // Before the choices, so a change between the two is seen.
+            read_set(),
+            choices_path().and_then(|p| read_choices(&p)),
+        )
     });
-    let (tz, choices) = match read.await {
+    let (tz, read_under, choices) = match read.await {
         Ok(read) => read,
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("{e}\n")).into_response(),
     };
@@ -403,7 +428,9 @@ pub async fn events(State(_state): St, Query(q): Query<EventsQuery>) -> Response
                 accounts,
             };
             let body = entry.body(&q.month);
-            cache.put(&q.month, entry);
+            if read_set() == read_under {
+                cache.put(&q.month, entry);
+            }
             answer(body)
         }
         Err(e) => match cache().get(&q.month, tz).map(|e| e.body(&q.month)) {
@@ -461,6 +488,9 @@ pub async fn set_choice(State(_state): St, Json(body): Json<ChoiceBody>) -> Resp
         let list = with_choice(before, &body.account, &body.id, &body.state)?;
         write_choices(&path, &list).map_err(|e| format!("{CHOICES_FILE}: {e}"))?;
         if was_excluded != (body.state == EXCLUDED) {
+            // Counted first: a read that lands after the clear sees the
+            // count moved and does not put its month back.
+            READ_SET.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             cache().months.clear();
         }
         Ok::<_, String>(list)
@@ -662,6 +692,13 @@ mod tests {
             let mode = std::fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+        // A file edited past the bound is unreadable, not an argument list.
+        let many: Vec<Choice> = (0..=CHOICES_MAX)
+            .map(|n| choice("a", &n.to_string(), EXCLUDED))
+            .collect();
+        std::fs::write(&path, serde_json::to_string(&many).unwrap()).unwrap();
+        assert!(read_choices(&path).unwrap_err().contains("more than"));
+        write_choices(&path, &list).unwrap();
         // Only an excluded calendar is left unread; a hidden one is read.
         assert_eq!(skip_args(&Ok(list)), ["--skip", "work", "c"]);
         std::fs::write(&path, "{ not a list").unwrap();

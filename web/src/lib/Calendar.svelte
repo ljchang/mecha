@@ -73,8 +73,11 @@
     return () => mq.removeEventListener('change', follow);
   });
 
-  // Why the owner's choices are not in force or were not kept, when so.
-  let choiceError = $state('');
+  // Why the owner's choices are not in force, as the last answer said; and
+  // why a tap was not kept. Two things, so a good read does not take a
+  // failed tap's line off the page, nor a tap an unreadable file's.
+  let readChoiceError = $state('');
+  let tapError = $state('');
   // Choosing which calendars are included at all, in place of the list.
   let choosing = $state(false);
   // Whether a calendar was put in or left out since choosing began: the
@@ -93,7 +96,7 @@
       calendarView.excluded = kept.excluded;
       calendarView.adopted = true;
     }
-    if (answer.choices_error) choiceError = `Your calendar choices could not be read, so every calendar is shown: ${answer.choices_error}`;
+    readChoiceError = answer.choices_error ? `Your calendar choices could not be read, so every calendar is shown: ${answer.choices_error}` : '';
     return answer;
   }
 
@@ -111,23 +114,27 @@
         body: JSON.stringify({ account: c.account, id: c.id, state }),
       });
       if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
-      choiceError = '';
+      tapError = '';
     } catch (e) {
       calendarView.hidden[c.key] = was.hidden;
       calendarView.excluded[c.key] = was.excluded;
-      choiceError = `${c.name}: ${e.message}`;
+      tapError = `${c.name}: ${e.message}`;
     }
   }
 
-  function doneChoosing() {
+  async function doneChoosing() {
     choosing = false;
     if (!reread) return;
-    reread = false;
+    const m = month;
     // The server dropped its months with the change; the other months here
     // were read under the old choice, so they go too.
-    answers = answers[month] ? { [month]: answers[month] } : {};
-    if (answers[month]) refresh(month);
-    else show(month);
+    answers = answers[m] ? { [m]: answers[m] } : {};
+    // A refresh already out was asked for under the old choice, and
+    // `refresh` would take it for this one. Wait it out, then read.
+    while (!mayRefresh(inFlight, m)) await new Promise((r) => setTimeout(r, 150));
+    reread = false;
+    if (answers[m]) await refresh(m);
+    else await show(m);
   }
 
   async function refresh(m) {
@@ -276,8 +283,11 @@
   {#each notes as line}
     <div class="warnline">{line}</div>
   {/each}
-  {#if choiceError}
-    <div class="warnline">{choiceError}</div>
+  {#if readChoiceError}
+    <div class="warnline">{readChoiceError}</div>
+  {/if}
+  {#if tapError}
+    <div class="warnline">{tapError}</div>
   {/if}
   {#if week?.unplaced.length}
     <div class="warnline">
