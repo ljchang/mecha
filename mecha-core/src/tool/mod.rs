@@ -2516,10 +2516,22 @@ impl Registry {
     /// cancellation to everyone (`ARCHITECTURE.md` §mecha-mail says writes
     /// must be routed), while `mail_send` beside it warned — a silence that
     /// read as a clean bill.
+    ///
+    /// Not a tool whose class resolves `Workspace` either
+    /// ([`effect::class_of`], unrouted): it asks at addresses no model
+    /// writes and what it changes is the run's own workspace, so a draft of
+    /// the call would show the owner nothing to release. Read from the
+    /// class and never from a name. A tool whose recipient the model names
+    /// resolves `Irreversible` whatever it declares, so no send leaves this
+    /// list by declaring `Workspace`. The vault's `invoice_fetch` was warned
+    /// about on every start (2026-12-14), and the warning's advice, to route
+    /// it, would have put a draft holding only a month in front of the
+    /// owner and handed the run that asked no file until it was released.
     pub fn senders(&self) -> Vec<&str> {
         self.tools
             .values()
             .filter(|t| t.capabilities().can_send() && !t.read_only())
+            .filter(|t| effect::class_of(t.as_ref(), false) != effect::EffectClass::Workspace)
             .map(|t| t.name())
             .collect()
     }
@@ -3362,6 +3374,73 @@ mod sender_tests {
         assert_eq!(
             r.senders(),
             vec!["calendar_delete_event", "mail_send", "shell"]
+        );
+    }
+
+    /// A [`Shaped`] tool that also declares an effect.
+    struct Declared(Shaped, effect::Effect);
+
+    #[async_trait]
+    impl Tool for Declared {
+        fn name(&self) -> &str {
+            self.0.name()
+        }
+        fn description(&self) -> &str {
+            ""
+        }
+        fn input_schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+        fn read_only(&self) -> bool {
+            self.0.read_only()
+        }
+        fn capabilities(&self) -> Capabilities {
+            self.0.capabilities()
+        }
+        fn effect(&self) -> Option<effect::Effect> {
+            Some(self.1)
+        }
+        async fn call(&self, _input: Value, _ctx: &ToolCtx) -> Result<ToolOutput> {
+            Ok(ToolOutput::ok(""))
+        }
+    }
+
+    /// The vault's `invoice_fetch`: it reaches a vendor, at an address no
+    /// model writes, it is not read-only, and what it changes is the run's
+    /// workspace. Nothing in the call is a draft, so it is not a sender. The
+    /// two beside it are the ways the exclusion could be too wide: a tool
+    /// that declares `Workspace` and whose recipient the model names, and a
+    /// blind tool that declares a write somewhere else.
+    #[test]
+    fn a_fixed_fetch_into_the_workspace_is_not_a_sender() {
+        let mut r = Registry::new();
+        r.insert(Arc::new(Declared(
+            Shaped(
+                "invoice_fetch",
+                Capabilities::default().private().sends_blind(),
+                false,
+            ),
+            effect::Effect::Workspace,
+        )));
+        r.insert(Arc::new(Declared(
+            Shaped(
+                "save_from_anywhere",
+                Capabilities::default().private().sends(),
+                false,
+            ),
+            effect::Effect::Workspace,
+        )));
+        r.insert(Arc::new(Declared(
+            Shaped(
+                "post_to_the_fixed_place",
+                Capabilities::default().private().sends_blind(),
+                false,
+            ),
+            effect::Effect::Irreversible,
+        )));
+        assert_eq!(
+            r.senders(),
+            vec!["post_to_the_fixed_place", "save_from_anywhere"]
         );
     }
 }

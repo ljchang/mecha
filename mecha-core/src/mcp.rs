@@ -2776,6 +2776,19 @@ for line in sys.stdin:
         // As the feature writes it, neither.
         let written = relay_tool_with(&root, relay, false, &[], "").await;
         assert_eq!(written.capabilities().egress, Egress::Blind);
+
+        // And the start's warning about a send the outbox does not hold
+        // (`Registry::senders`) follows the class: silent for the tool as
+        // the feature writes it, which holds nothing a draft could show,
+        // and raised for either trap.
+        let warned_about = |tool: Arc<dyn Tool>| {
+            let mut registry = crate::tool::Registry::new();
+            registry.insert(tool);
+            !registry.senders().is_empty()
+        };
+        assert!(!warned_about(written));
+        assert!(warned_about(forced));
+        assert!(warned_about(open));
         let _ = std::fs::remove_dir_all(&root);
     }
 
