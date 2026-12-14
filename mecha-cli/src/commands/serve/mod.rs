@@ -4011,6 +4011,33 @@ mod tests {
             std::fs::read_to_string(home.dir.join("calendar-choices.json")).unwrap(),
             "{ not a list"
         );
+
+        // A `mecha-mail` from before `--skip` refuses the whole command
+        // line as clap does, its last line a pointer to `--help`. The page
+        // is told what it is and what to do, not that pointer.
+        std::fs::remove_file(home.dir.join("calendar-choices.json")).unwrap();
+        let (status, _) = choose("excluded").await;
+        assert_eq!(status, StatusCode::OK);
+        std::fs::write(
+            &path,
+            "#!/bin/sh\necho \"error: unexpected argument '--skip' found\" >&2\necho >&2\n\
+             echo 'Usage: mecha-mail events --from <FROM> --to <TO>' >&2\necho >&2\n\
+             echo \"For more information, try '--help'.\" >&2\nexit 2\n",
+        )
+        .unwrap();
+        let (status, text) = month().await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY, "{text}");
+        assert!(text.contains("same build"), "{text}");
+        // A field no argument can carry is refused on the way in, as on
+        // the way back out.
+        let (status, _) = ask(
+            Request::builder()
+                .method("POST")
+                .uri("/api/calendar/choice"),
+            Body::from(r#"{"account":"a\u0000b","id":"c","state":"hidden"}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
     }
 
     /// The calendar page's read, end to end through the router over a

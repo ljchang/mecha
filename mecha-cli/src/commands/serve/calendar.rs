@@ -497,7 +497,7 @@ pub struct ChoiceBody {
 /// providers for, so every cached month is dropped: a month read while a
 /// calendar was left out has no rows for it to show.
 pub async fn set_choice(State(_state): St, Json(body): Json<ChoiceBody>) -> Response {
-    let named = |f: &str| !f.is_empty() && f.len() <= CHOICE_FIELD_MAX;
+    let named = |f: &str| !f.is_empty() && f.len() <= CHOICE_FIELD_MAX && !f.contains('\0');
     if !named(&body.account) || !named(&body.id) {
         return (
             StatusCode::BAD_REQUEST,
@@ -770,6 +770,7 @@ mod tests {
         }
         // An older mecha-mail's refusal of the flag is said as what it is,
         // and only when the flag was sent.
+        // (The router test drives clap's real three lines through `run`.)
         let refusal = "error: unexpected argument '--skip' found".to_string();
         let args = skip_args(&Ok(list.clone()));
         assert!(skew_hint(refusal.clone(), &args).contains("same build"));
