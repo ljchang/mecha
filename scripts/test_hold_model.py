@@ -28,10 +28,15 @@ schedule that breaks a rule.
 **What is not.** A process that dies (the pid sweep in `live` and `pending`, and
 so a switch file left behind by nobody),
 `--now` and "switch now" (which cut runs off by the owner's ruling, so they
-break the first rule on purpose), unreadable files, and more than one router.
+break the first rule on purpose), unreadable files, more than one router,
+and more than one `cancel-switch` in a schedule. The switch here is
+`mecha model use`; `engine_gate::take_switch` and `setup_engine` share
+`begin_switch` and the wait, and differ after it.
 A pass covers the model at these sizes; it is not a proof about the code.
 
-**Keeping it in step.** Last read against `hold.rs` and
+**Keeping it in step.** Nothing here reads the Rust: this is a hand-kept
+copy, and a reorder there leaves it green and wrong. A finding closed in
+`hold.rs` is closed here by hand too. Last read against `hold.rs` and
 `mecha-cli/src/commands/model.rs` at commit 06e9952c1. A change to the order
 of file operations in any function the table names needs the matching step
 here changed, and the scenarios run again.
@@ -56,12 +61,19 @@ class Model:
     # (and looks and removes in one step), and a finished switch removes its
     # file only if it is still its own, in one step.
     #
-    # **The first is stronger than honouring the `.past` marker as written
-    # today.** A plain `mecha model use` writes that marker only once the
-    # router has accepted the load, so the window from the last check to
-    # that moment has no marker in it. A fix that reads `.past` without
-    # also writing it at the last check leaves the first finding open, and
-    # `both-closed` says nothing about such a fix.
+    # **The first is stronger than honouring the `.past` marker as `use_`
+    # writes it today.** A plain `mecha model use` writes that marker only
+    # once the router has accepted the load, so the window from the last
+    # check to that moment has no marker in it; a fix that reads `.past`
+    # without also writing it at the last check leaves the first finding
+    # open there. The other two switch-makers (`engine_gate::take_switch`,
+    # `setup_engine`) do write it straight after their wait — and
+    # `withdraw_all_switches` deletes it unread, so nothing honours it yet.
+    #
+    # **The second is not one system call**: no filesystem offers "remove
+    # if still mine". It stands for any change with that effect — the
+    # identity in the file's name, so a path is never reused, is one that
+    # can be built.
     cancel_honours_past: bool = False
     drop_is_atomic: bool = False
 
@@ -173,7 +185,8 @@ def steps(m: Model, s: State):
     elif s.cancel == "idle" and s.switch:
         yield "cancel-switch sees a switch file", s._replace(cancel="removing")
     elif s.cancel == "removing":
-        yield "cancel-switch removes the switch file", s._replace(switch=0, cancel="done")
+        whose = f" (switch {chr(64 + s.switch)}'s)" if s.switch else " (already gone)"
+        yield f"cancel-switch removes the switch file{whose}", s._replace(switch=0, cancel="done")
 
 
 def one_model_per_run(s: State) -> Optional[str]:
