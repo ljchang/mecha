@@ -114,6 +114,11 @@ the page for the thing it acts on.
   hold as the outbox's Send (`Outbox.svelte`, `HOLD_MS`), so Undo works
   for a moment; the hold is a delay and asks nothing. A release that
   fails leaves the mail in the Drafts list with the reason on it.
+  The form's "write it for me" fills the subject and the body from a
+  quarantined pass and never the recipients (`Mail.svelte` and
+  `MailDesk.svelte`, `writeDraft`, which sets `cSubject` and `cBody` and
+  no `cTo`). The one press is safe on that: who it goes to is always what
+  the owner typed. Step 5 keeps it so, and tests it.
   A reply a model drafted is not covered by this: the owner has not read
   it when they ask for it. It appears on the thread, and its one Send is
   there.
@@ -492,7 +497,9 @@ words, and each is cheap to change before its step is built:
 4. **The outbox page moves into Mail** as its Drafts list, with the tab's
    count, Home's link, the old address, and `ARCHITECTURE.md` §The task
    board's text (§3.2, §3.4, §3.7).
-5. **Send on the compose form sends** (§3.2), through the hold.
+5. **Send on the compose form sends** (§3.2), through the hold, with a
+   test that the release is stamped the owner's and that nothing a model
+   wrote reaches the recipients.
 6. **Replacement** (§3.6): the rule in `approve`, the harness's stamp, the
    paired listing, the "an earlier version went" line, and the four
    readers that count any rejection as a decision.
