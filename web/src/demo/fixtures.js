@@ -317,6 +317,20 @@ export const mailCalendars = [
 // of whichever week `now` falls in — so the page opens on events rather than
 // on a week that passed when this was written. Stamps are UTC instants; in
 // New York the working ones land between 9am and 5pm.
+/** The scheduled jobs' fires this week, for the calendar's jobs layer. */
+export function calendarJobs(now = Date.now()) {
+  const today = new Date(now);
+  const monday = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - ((today.getUTCDay() + 6) % 7));
+  const at = (i, h, m) => new Date(monday + i * 86400000 + (h * 60 + m) * 60000).toISOString().replace('.000Z', 'Z');
+  return {
+    problems: 0,
+    jobs: [
+      { name: 'morning-brief', description: 'Morning brief', dense: false, fires: [0, 1, 2, 3, 4].map((i) => at(i, 12, 30)) },
+      { name: 'inbox-sweep', description: null, dense: true, fires: [] },
+    ],
+  };
+}
+
 export function calendarMonth(month, now = Date.now()) {
   const today = new Date(now);
   const monday = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - ((today.getUTCDay() + 6) % 7)));

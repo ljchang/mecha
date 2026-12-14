@@ -413,6 +413,97 @@ fn config_tz() -> Tz {
         .unwrap_or(chrono_tz::UTC)
 }
 
+/// Fires one job may put on a month's page. Past it the job is `dense`
+/// and draws nothing: a job that runs every few minutes is not a thing to
+/// see on a calendar, and it would bury what is.
+const JOB_FIRES_MAX: usize = 120;
+
+/// When `schedule` fires in `[min, max)`, read in `tz`: every fire, or
+/// `None` once there are more than `cap`.
+fn fires_in(
+    schedule: &mecha_core::cron::Schedule,
+    tz: Tz,
+    min: DateTime<Utc>,
+    max: DateTime<Utc>,
+    cap: usize,
+) -> Option<Vec<DateTime<Utc>>> {
+    let mut out = Vec::new();
+    // `next_after` is strictly after, and a fire on `min` itself counts.
+    let mut at = min - Duration::seconds(1);
+    while let Some(next) = schedule.next_after(at, tz) {
+        if next >= max {
+            break;
+        }
+        if out.len() == cap {
+            return None;
+        }
+        out.push(next);
+        at = next;
+    }
+    Some(out)
+}
+
+/// The month's scheduled jobs, from the trigger store: each enabled job's
+/// name, its one line, and its fires in the month's window. Never a
+/// prompt. A job file that does not load is counted in `problems`.
+fn read_job_fires(min: DateTime<Utc>, max: DateTime<Utc>, fallback: Tz) -> Result<Value, String> {
+    use mecha_core::trigger::TriggerStore;
+    let root = TriggerStore::default_root().map_err(|e| format!("{e:#}"))?;
+    // No store is no jobs; opening it here would create it.
+    let Some(store) = TriggerStore::existing_at(&root) else {
+        return Ok(json!({ "jobs": [], "problems": 0 }));
+    };
+    let (triggers, problems) = store.list().map_err(|e| format!("{e:#}"))?;
+    let jobs: Vec<Value> = triggers
+        .iter()
+        .filter(|t| t.enabled)
+        .map(|t| {
+            let fires = fires_in(&t.schedule, t.tz(Some(fallback)), min, max, JOB_FIRES_MAX);
+            json!({
+                "name": t.name,
+                "description": t.description,
+                "dense": fires.is_none(),
+                "fires": fires.unwrap_or_default().iter()
+                    .map(|at| at.to_rfc3339_opts(SecondsFormat::Secs, true))
+                    .collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    Ok(json!({ "jobs": jobs, "problems": problems.len() }))
+}
+
+#[derive(Deserialize)]
+pub struct JobsQuery {
+    /// `YYYY-MM`, in the owner's zone.
+    month: String,
+}
+
+/// GET /api/calendar/jobs?month=YYYY-MM
+///
+/// The scheduled jobs' fires across the month the events route would read
+/// (`month_window`), for the page's *Scheduled jobs* layer. Read from the
+/// trigger files each time: no provider, no cache. A store that cannot be
+/// read answers 200 with an `error`, which the layer says on its toggle;
+/// it is not the calendar's failure.
+pub async fn job_fires(State(_state): St, Query(q): Query<JobsQuery>) -> Response {
+    let month = q.month.clone();
+    let read = tokio::task::spawn_blocking(move || {
+        let tz = config_tz();
+        let (min, max) = month_window(&month, tz).ok_or(None)?;
+        read_job_fires(min, max, tz).map_err(Some)
+    });
+    match read.await {
+        Ok(Ok(body)) => Json(body).into_response(),
+        Ok(Err(None)) => (
+            StatusCode::BAD_REQUEST,
+            format!("`month` must be YYYY-MM, got `{}`\n", q.month),
+        )
+            .into_response(),
+        Ok(Err(Some(e))) => Json(json!({ "jobs": [], "problems": 0, "error": e })).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{e}\n")).into_response(),
+    }
+}
+
 #[derive(Deserialize)]
 pub struct EventsQuery {
     /// `YYYY-MM`, in the owner's zone.
@@ -728,6 +819,37 @@ pub(super) fn age_all(secs: i64) {
 mod tests {
     use super::*;
     use chrono_tz::America::New_York;
+
+    #[test]
+    fn a_jobs_fires_are_the_windows_own_and_a_dense_job_has_none() {
+        let utc = |s: &str| s.parse::<DateTime<Utc>>().unwrap();
+        let (min, max) = (utc("2031-05-05T04:00:00Z"), utc("2031-05-08T04:00:00Z"));
+        // 07:30 on weekdays, in the owner's zone: three mornings, each at
+        // 11:30Z, and none from the days either side.
+        let mornings = mecha_core::cron::Schedule::parse("30 7 * * 1-5").unwrap();
+        let fires = fires_in(&mornings, New_York, min, max, 10).unwrap();
+        assert_eq!(
+            fires,
+            [
+                utc("2031-05-05T11:30:00Z"),
+                utc("2031-05-06T11:30:00Z"),
+                utc("2031-05-07T11:30:00Z")
+            ]
+        );
+        // A fire on the window's first second is in it; one on its last is not.
+        let midnight = mecha_core::cron::Schedule::parse("0 0 * * *").unwrap();
+        let at_edge = fires_in(&midnight, New_York, min, max, 10).unwrap();
+        assert_eq!(at_edge.first(), Some(&min));
+        assert_eq!(at_edge.len(), 3);
+        // More than the cap is none at all, never the first few.
+        let often = mecha_core::cron::Schedule::parse("*/5 * * * *").unwrap();
+        assert_eq!(fires_in(&often, New_York, min, max, 120), None);
+        assert_eq!(
+            fires_in(&mornings, New_York, min, max, 3).map(|f| f.len()),
+            Some(3)
+        );
+        assert_eq!(fires_in(&mornings, New_York, min, max, 2), None);
+    }
 
     fn entry(read_at: &str, accounts: Value) -> Entry {
         Entry {

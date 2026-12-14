@@ -5977,6 +5977,18 @@ and the day, week and month views) are what is built.
   or seven dates (`placeDays`), and a month's cells are the same placement
   read by day (`placeMonth`), so an event that cannot be placed is counted
   the same way in all three.
+- **Mecha's own layers are drawn as events and are not events**
+  (`CALENDAR-DESIGN.md` §3.2). Open tasks with a due date
+  (`/api/tasks`, `taskEvents`) are all-day rows; each enabled job's fires
+  across the month (`GET /api/calendar/jobs`, `fires_in`, `jobEvents`) are
+  times with no length. The route reads the trigger files each time and
+  answers a name, the one-line description and stamps, never a prompt; a
+  job with more than `JOB_FIRES_MAX` fires in the window is `dense` and
+  draws nothing, which its tick says. Each layer is read apart from the
+  calendars, so one that fails says so on its own tick. `kind` marks the
+  row: nothing writes one, it cannot be dragged (no calendar answers
+  `can_edit` for it), and its detail links to Tasks or Scheduled jobs.
+  The two ticks last for the life of the page (`calendarView.off`).
 - **The owner's choices about calendars are the one thing on disk**:
   `calendar-choices.json` in the mecha home, account names and calendar ids
   with one word each, written only by `POST /api/calendar/choice`. *Hidden*
