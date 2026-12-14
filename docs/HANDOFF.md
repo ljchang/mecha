@@ -81,9 +81,10 @@ did before this work. Open work:
   - The store's copy of a reappraised record keeps the first writing's
     `goals_unjudged`; nothing reads it from the store.
 
-**Image learning (2026-12-13).** Steps 1 and 2a of
-`IMAGE-LEARNING-DESIGN.md` §9 are merged, deployed and switched on on this
-machine (`mecha features enable image_learning`); HISTORY has the entry.
+**Image learning (2026-12-14).** Steps 1, 2a and 3 of
+`IMAGE-LEARNING-DESIGN.md` §9 are merged and deployed, and the feature is
+switched on on this machine (`mecha features enable image_learning`);
+HISTORY has the entry.
 The owner's taps are recorded (`imagelearn`,
 `mecha-cli/src/commands/serve/verdicts.rs`), the
 picture card's Regenerate is Redraw and asks why, and a new picture's
@@ -120,7 +121,17 @@ so). Open work:
   verdicts come in (it asks only about what is new), above all once there
   are marks of `not_them`, `not_asked` or `clothes`, of which there is 1.
   The readings on this machine were made from the branch's build before it
-  merged, in `~/.mecha/imagelearn/judged/`.
+  merged, in `~/.mecha/imagelearn/judged/`; the merged build reads them
+  and gives the same table (checked on the installed binary, 2026-12-14).
+- **Measured, not ruled: the face-match threshold** (2026-12-14, the
+  design's §6.2). At 0.35 (`replay_judge::IDENTITY_MATCH`) no picture
+  passes as another library character (0 of 955 pairs), which is what the
+  bank's admission wants, and 8 of 51 liked pictures are called not them.
+  At 0.25 that is 2 of 51, with 3 of 955 wrong pairs passing. So the
+  judge and the bank may want two thresholds where there is one constant.
+  The owner has not said. 16 of 68 liked pictures show no face the
+  detector finds, and two library portraits show none either, so identity
+  says nothing about those at any threshold.
 - **Not started:** steps 4 to 7 (the taste model and reference bank, the
   nightly loop and contact sheet, scene-writing, LoRA compiling). Nothing
   in mecha embeds a picture yet, though the embeddings server loads its

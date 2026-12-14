@@ -137,7 +137,7 @@ Traps worth keeping:
   from another pull request that ran `/bin/true` failed #1008's macOS job;
   the fix was the other lane's (#1012).
 
-### Image learning: the owner's verdicts, Redraw with a reason, and the people count made to run (2026-12-10 to 12-13)
+### Image learning: the owner's verdicts, Redraw with a reason, the people count made to run, and the judges read beside the verdicts (2026-12-10 to 12-14)
 
 The owner wanted pictures to get better from use without retraining a
 model by hand. `IMAGE-LEARNING-DESIGN.md` (#974) is the plan, and its
@@ -152,7 +152,15 @@ marks then led somewhere the plan had not: #1016 has the measurement,
 #1015 (merged `df5039eee`) the doctor finding, and #1020 (merged
 `f7f411395`) the one rule built from it; all three deployed 2026-12-13
 with main `e5e6f9a34`. `ARCHITECTURE.md` §Image generation ("counted
-after it is drawn") has the rules.
+after it is drawn") has the rules. Step 3, #1043 (merged `0e44978f0`,
+deployed 2026-12-13), is the judge calibration: `mecha imagelearn
+calibrate` asks the replay battery's questions once of every picture the
+owner rated and sets each judge's flags beside the owner's verdicts
+(`imagelearn::calibrate`). A reading is counts and closed names, kept in
+`imagelearn/judged/`, and it goes when its picture's pin goes
+(`Store::add_judged`, `Store::forget_judged`). It gates nothing; the same
+section of `ARCHITECTURE.md` has its rules ("The judges are read beside
+the owner's verdicts").
 
 What the marks said: 21 of the first 28 👎 were `extra_person`, all on
 one-person scenes. The count that exists for exactly that
@@ -160,7 +168,42 @@ one-person scenes. The count that exists for exactly that
 afterwards, and had never run on this machine: 0 of 579 manifests held a
 `people_check`.
 
+What the judges said, on the 102 pictures rated in the first two days (68
+liked, 34 faulted: 21 `extra_person`, 12 `body`, 1 `not_asked`), all read
+by one vision model on 2026-12-13: none clears the bar the design
+proposes (IL16, not ruled). The vision model's people count caught 21 of
+21 `extra_person` pictures and flagged 9 of 68 liked ones. The face count
+caught 3 of 21 and flagged no liked picture. Identity by `face_id` had no
+marked picture to catch and called 8 of 51 liked pictures not them, with
+17 it could not score. A clause read as not shown flagged 23 of 68 liked
+pictures. Nothing stands for `body`. The design's §9 has the table.
+
+The face-match threshold was then measured on its own (2026-12-14), since
+the reference bank is to admit candidates by it. The 75 rated pictures
+that show a face were each compared with every library character whose
+portrait shows one (14 of 16): 81 pairs of a picture with its own
+character and 955 with another. At 0.35 (`replay_judge::IDENTITY_MATCH`)
+68 of 81 own pairs pass and 0 of 955 others; at 0.25, 76 of 81 and 3 of
+955; lower gains nothing. The design's §6.2 has the table. Whether the
+judge and the bank take different thresholds is not ruled.
+
 Traps worth keeping:
+- **A stop rule keyed on one kind of silence misses the other.** The run
+  stopped after three pictures in a row the judge could not be reached
+  for. A server that answers every question with an empty reply was not
+  that, so the run would have gone on through every picture and kept a
+  reading of nothing for each, and a picture with a reading is not asked
+  again. Review found it; an empty answer now counts toward the same stop
+  and is not kept (`heard` in `mecha-cli/src/commands/imagelearn.rs`). It
+  is the envelope rule again: an HTTP 200 with nothing in it is a
+  refusal.
+- **A throwaway home isolates only what lives under it.** The test of
+  forgetting ran `mecha sessions delete` in a scratch `MECHA_HOME`, and
+  the delete also tells the knowledge graph to forget the chat. The graph
+  is not under the home, so two tombstones for made-up chat ids went into
+  the real graph, and were lifted by hand. Set `MECHA_GRAPH_DB` beside
+  `MECHA_HOME`, and before a destructive command meets a scratch store,
+  list every store the command writes.
 - **A guard that degrades by design still needs somewhere to say so.** The
   count keeps the picture when the server cannot segment, which is right
   for the picture and silent for the owner: a ComfyUI upgrade's model
