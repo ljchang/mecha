@@ -331,8 +331,15 @@ outfit's bank is a later extension of the same mechanism.
   bank's likeliest first candidates. The 75 rated pictures that show a
   face were each compared (`mecha imagelib face compare --character`)
   with every library character whose portrait shows a face, 14 of 16.
-  That is 81 pairs of a picture with its own character and 955 pairs
-  with another.
+  One picture's reading gives its character no similarity, so which
+  character is its own could not be told and it is left out: 74 pictures,
+  81 pairs of a picture with its own character and 955 pairs with
+  another. The command compares with a character's `Face` reference when
+  it has one (`Library::face_picture`), where the judge of step 3 reads
+  the portrait. Here each of the 14 resolved to its portrait, as the
+  command's `reference` line said, so the anchor is the judge's. A
+  re-measurement after a character gains a `Face` reference must check
+  that line again.
 
   | Threshold | Own character passes | Another character passes | Liked pictures called not them |
   |---|---|---|---|

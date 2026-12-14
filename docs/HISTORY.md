@@ -181,8 +181,9 @@ pictures. Nothing stands for `body`. The design's §9 has the table.
 The face-match threshold was then measured on its own (2026-12-14), since
 the reference bank is to admit candidates by it. The 75 rated pictures
 that show a face were each compared with every library character whose
-portrait shows one (14 of 16): 81 pairs of a picture with its own
-character and 955 with another. At 0.35 (`replay_judge::IDENTITY_MATCH`)
+portrait shows one (14 of 16). One picture's own character could not be
+told from its reading, which leaves 74: 81 pairs of a picture with its
+own character and 955 with another. At 0.35 (`replay_judge::IDENTITY_MATCH`)
 68 of 81 own pairs pass and 0 of 955 others; at 0.25, 76 of 81 and 3 of
 955; lower gains nothing. The design's §6.2 has the table. Whether the
 judge and the bank take different thresholds is not ruled.
