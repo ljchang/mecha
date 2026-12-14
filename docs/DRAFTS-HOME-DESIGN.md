@@ -121,15 +121,26 @@ approves, and a release approved there is held to them.
   rule. The card shows To and Cc beside the thread the run read. When the
   two disagree (the thread has moved on, or the newest message is the
   owner's own) the card says so in words.
-- **At release:** the list the card showed goes with the approval as a pin
-  on the call, the way `expect_from` rides on a rule's reply. A reply that
-  carries the pin is sent only to exactly that list. No provider refuses a
-  reply by its recipients: Graph's `reply` takes a body and addresses it
-  itself. The mechanism is the draft path (`graph_mail.rs`,
-  `reply_to_only`): create the reply as a draft, set its recipients, read
-  them back, refuse through `recipients_refusal` when they differ, and only
-  then send. Gmail's reply already carries the recipients mecha computed,
-  so there the check is that they equal the pin.
+- **At release:** mecha applies the same rule again to the thread as it is
+  then, and compares the result with the list the card showed (the pin).
+  If they differ, nothing is sent and the refusal names both lists. If they
+  agree, the reply goes to exactly that list. No provider refuses a reply
+  by its recipients: Graph's `reply` takes a body and addresses it itself.
+  The mechanism is the draft path (`graph_mail.rs`, `reply_to_only`):
+  create the reply as a draft, set its recipients, read them back, refuse
+  through `recipients_refusal` when they differ, and only then send.
+  Gmail's reply already carries the recipients mecha computed.
+- **The pin never chooses a recipient.** The reply tools have no recipient
+  field today, so a model cannot name who a reply reaches, and that stays.
+  Recipients always come from mecha's rule over the thread. The pin is only
+  compared with them, so whoever writes one, a model included, can cause a
+  refusal and nothing else. That is the property `expect_from` has.
+- **The pin travels beside the arguments, not in them.** It is its own
+  field on the item, written when the owner approves, like `resolved_by`.
+  Written into `args` it would make every web release count as edited
+  (`OutboxItem::edited`): the owner's unchanged release would stop being
+  recorded as one, and `mecha reflect` would mine the pin as the owner's
+  rewriting.
 - **Both pins are kept.** `expect_from` pins who the answered message is
   from, and is what stops a reply being redirected to another message. The
   new pin is over who receives it. They are different fields.
@@ -160,9 +171,9 @@ design says so and does not hide it.
 `recipients_refusal` passes only one To with no Cc, and `Graph::reply`
 refuses a named recipient together with reply-all. #1057 widens the first
 two to a To and Cc set compared as sets (`Exactly`). Step 1 builds on that
-and still has to add: reply-all through the draft path, the pin as an
-argument of the reply tools, the Gmail comparison, the read behind the web
-card, and the result line. It is a real build step and waits for #1057.
+and still has to add: reply-all through the draft path, the pin as an item
+field handed to the mail server at release, the comparison on both
+providers, the read behind the web card, and the result line. It is a real build step and waits for #1057.
 
 ### 3.6 A new draft replaces the one it revises
 
@@ -203,8 +214,15 @@ does not count it as the owner's verdict, `OutboxItem::rejection` gives
 the anticipation resolves as `Abandoned`, and `forecast::observe` records
 `Unknown`. So an older version is closed as `rejected`, stamped as the
 harness's act (a new `Actor` word, which an older binary reads as
-`unknown`, and `unknown` already signs nothing), with a reason that names
-the draft that replaced it. The surfaces show "replaced by a newer draft".
+`unknown`, and `unknown` already signs nothing).
+
+**Why it was closed is a typed word, not a reason.** A reason on a
+rejection that is not the owner's is never shown: `Rejection::word` is
+fixed harness text with no byte of the reason, so a reason string saying
+"replaced" would reach the owner as "not recorded as the owner's own
+words". The item records the id of the draft that replaced it in its own
+field, and `Rejection` gains a case for it whose word is "replaced by a
+newer draft". That is what every surface shows.
 
 **What it costs.** Each replaced draft is a forecast point that ends as
 unknown, so the forecast has fewer settled points as replacement becomes
