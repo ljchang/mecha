@@ -125,6 +125,16 @@ class Audit(unittest.TestCase):
         rows, _ = self.run_audit()
         self.assertEqual(rows["merged"][0], "keep:uncommitted")
 
+    def test_a_file_never_added_outranks_a_merged_pull_request(self):
+        # Review of #1075: `remove` read only tracked edits, and a file
+        # nobody ran `git add` on is lost with the worktree just the same.
+        path = self.worktree("merged", "merged", commit=True)
+        (path / "notes.txt").write_text("never added\n")
+        self.gh("merged\tMERGED\t7\n")
+        rows, _ = self.run_audit()
+        self.assertEqual(rows["merged"][0], "keep:untracked")
+        self.assertEqual(rows["merged"][4], "1")
+
     def test_a_merge_in_flight_is_kept(self):
         path = self.worktree("merging", "merging", commit=True)
         gitdir = subprocess.run(

@@ -15,12 +15,14 @@
 #
 # The bucket is advice, never permission. Another session may be working in
 # a worktree this calls `remove`; `ListAgents` and the owner say who is live.
-#   keep     uncommitted tracked edits, a merge or rebase in flight, a lock,
-#            or an open pull request
+#   keep     uncommitted tracked edits, files never added, a merge or
+#            rebase in flight, a lock, or an open pull request
 #   remove   its pull request merged, or every commit is already in the base
 #            and the branch has had a pull request
 #   empty    no commit the base lacks and no pull request: just created, or
 #            merged some way GitHub did not record. Look before removing
+#   missing  git lists the worktree and its directory is gone;
+#            `git worktree prune` forgets it
 #   stale    commits the base lacks, no open pull request. `age_days` says
 #            how long since the last commit; deleting only its `target/`
 #            reclaims the space and loses nothing
@@ -89,6 +91,10 @@ audit_one() {
 
 	if [ "$dirty" -gt 0 ]; then
 		bucket=keep:uncommitted
+	elif [ "$untracked" -gt 0 ]; then
+		# Commits outlive a removed worktree, in the shared .git. Tracked
+		# edits and files never added are the two things that do not.
+		bucket=keep:untracked
 	elif [ -e "$gitdir/MERGE_HEAD" ] || [ -d "$gitdir/rebase-merge" ] || [ -d "$gitdir/rebase-apply" ]; then
 		bucket=keep:mid-merge
 	elif [ "$locked" = 1 ]; then
