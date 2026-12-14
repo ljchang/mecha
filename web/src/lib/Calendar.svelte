@@ -196,7 +196,16 @@
     if (e.button !== 0 || e.pointerType === 'touch' || !mayDrag(s)) return;
     const was = draftOf(s.event, zone);
     if (!was || was.all_day) return;
+    // An event with no length is given one by its lower edge, not moved:
+    // a move would send an end that is its start.
+    if (edge === 'move' && was.date === was.end_date && was.start === was.end) return;
     e.stopPropagation();
+    // So the release is heard wherever it happens, the window's edge included.
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // A pointer already gone: the drag ends on the next move.
+    }
     drag = { event: s.event, was, edge, x: e.clientX, y: e.clientY, moved: false, form: null };
     window.addEventListener('pointermove', dragMove);
     window.addEventListener('pointerup', dragEnd);
