@@ -1854,6 +1854,9 @@ pub struct OwnerEdit {
     /// request says otherwise. Google honours either answer; Graph has no
     /// way to stay silent, and tells them.
     pub notify: bool,
+    /// How a created event repeats; none is once. A create's alone: an
+    /// existing event's rule is not changed from here.
+    pub repeat: Option<crate::types::Repeat>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1906,7 +1909,28 @@ impl OwnerEdit {
             all_day,
             timezone: text("timezone")?,
             notify: v["notify"].as_bool().unwrap_or(true),
+            repeat: match &v["repeat"] {
+                Value::Null => None,
+                rule => {
+                    let every = rule["every"]
+                        .as_str()
+                        .and_then(crate::types::Every::from_word)
+                        .ok_or("`repeat.every` is daily, weekdays, weekly, monthly or yearly")?;
+                    let until = match &rule["until"] {
+                        Value::Null => None,
+                        day => Some(
+                            day.as_str()
+                                .and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
+                                .ok_or("`repeat.until` must be YYYY-MM-DD")?,
+                        ),
+                    };
+                    Some(crate::types::Repeat { every, until })
+                }
+            },
         };
+        if edit.repeat.is_some() && op != OwnerOp::Create {
+            return Err("`repeat` is set when an event is created".into());
+        }
         if v.get("attendees").is_some() {
             return Err("an event with guests is created through the outbox, not here".into());
         }
@@ -1962,6 +1986,24 @@ impl OwnerEdit {
                     .is_none_or(|z| z.parse::<chrono_tz::Tz>().is_err())
             {
                 return Err("`timezone` must be an IANA name for a timed event".into());
+            }
+        }
+        if let Some(repeat) = &edit.repeat {
+            use chrono::Datelike;
+            // A create, so the start is there and was read as a stamp above.
+            let stamp = edit.start_time.as_deref().unwrap_or_default();
+            let start =
+                chrono::NaiveDate::parse_from_str(stamp.get(..10).unwrap_or_default(), "%Y-%m-%d")
+                    .map_err(|_| "`start_time` must begin with a day".to_string())?;
+            if repeat.until.is_some_and(|until| until < start) {
+                return Err("the event cannot stop repeating before it starts".into());
+            }
+            // Graph begins a series on its start whatever the rule says,
+            // and Google does not: refused, so the two cannot differ.
+            if repeat.every == crate::types::Every::Weekdays
+                && start.weekday().number_from_monday() > 5
+            {
+                return Err("an event that repeats on weekdays starts on one".into());
             }
         }
         Ok(edit)
@@ -2388,11 +2430,11 @@ impl MailTools {
                 };
                 match (edit.op, account.provider) {
                     (OwnerOp::Create, Provider::Google) => gcal::CalendarProvider::new(t)
-                        .create_event(cal, &create())
+                        .create_event_repeating(cal, &create(), edit.repeat.as_ref())
                         .await
                         .map(|e| to_value(serde_json::to_value(e))),
                     (OwnerOp::Create, Provider::Outlook) => mcal::OutlookCalendarProvider::new(t)
-                        .create_event(cal, &to_outlook(&create()))
+                        .create_event_repeating(cal, &to_outlook(&create()), edit.repeat.as_ref())
                         .await
                         .map(|e| to_value(serde_json::to_value(e))),
                     (OwnerOp::Update, Provider::Google) => {
@@ -3872,6 +3914,40 @@ mod tests {
         }
         assert!(with(serde_json::json!({"all_day": true, "start_time": "2031-05-06", "end_time": "2031-05-07", "timezone": null})).is_ok());
 
+        // A rule is one of the closed set, ends no sooner than it starts,
+        // and is a create's alone. 6 May 2031 is a Tuesday, 10 May a Saturday.
+        let weekly =
+            with(serde_json::json!({"repeat": {"every": "weekly", "until": "2031-06-30"}}))
+                .unwrap();
+        assert_eq!(
+            weekly.repeat,
+            Some(crate::types::Repeat {
+                every: crate::types::Every::Weekly,
+                until: chrono::NaiveDate::from_ymd_opt(2031, 6, 30),
+            })
+        );
+        assert!(with(serde_json::json!({"repeat": {"every": "weekdays"}})).is_ok());
+        for (rule, why) in [
+            (serde_json::json!({"every": "fortnightly"}), "repeat.every"),
+            (serde_json::json!("weekly"), "repeat.every"),
+            (
+                serde_json::json!({"every": "daily", "until": "soon"}),
+                "repeat.until",
+            ),
+            (
+                serde_json::json!({"every": "daily", "until": "2031-05-05"}),
+                "before it starts",
+            ),
+        ] {
+            let err = with(serde_json::json!({"repeat": rule})).unwrap_err();
+            assert!(err.contains(why), "{rule}: {err}");
+        }
+        let saturday = with(serde_json::json!({
+            "start_time": "2031-05-10T12:00:00", "end_time": "2031-05-10T13:00:00",
+            "repeat": {"every": "weekdays"},
+        }));
+        assert!(saturday.unwrap_err().contains("weekdays"));
+
         // A change names its event, moves both ends or neither, and may be
         // a retitle with no time at all. A delete needs only the event.
         let update = |patch: Value| {
@@ -3883,6 +3959,9 @@ mod tests {
         };
         assert!(update(serde_json::json!({"title": "Later"})).is_ok());
         assert!(update(serde_json::json!({"event_id": null})).is_err());
+        assert!(update(serde_json::json!({"repeat": {"every": "daily"}}))
+            .unwrap_err()
+            .contains("created"));
         assert!(update(serde_json::json!({"start_time": "2031-05-06T12:00:00", "all_day": false, "timezone": "UTC"})).is_err());
         let gone = OwnerEdit::parse(&serde_json::json!({"op": "delete", "account": "work", "calendar_id": "c", "event_id": "e", "notify": true})).unwrap();
         assert!(gone.notify && gone.op == OwnerOp::Delete);

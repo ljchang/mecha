@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 
 use crate::http::send_with_retry;
 use crate::microsoft::graph_mail::urlencode;
-use crate::types::MailError;
+use crate::types::{Every, MailError, Repeat};
 
 const GRAPH: &str = "https://graph.microsoft.com/v1.0";
 
@@ -162,7 +162,27 @@ impl OutlookCalendarProvider {
         calendar_id: &str,
         event: &CreateEventRequest,
     ) -> Result<CalendarEvent, MailError> {
-        let body = create_body(event);
+        self.create_event_repeating(calendar_id, event, None).await
+    }
+
+    /// `create_event`, as a series when `repeat` says how.
+    pub async fn create_event_repeating(
+        &self,
+        calendar_id: &str,
+        event: &CreateEventRequest,
+        repeat: Option<&Repeat>,
+    ) -> Result<CalendarEvent, MailError> {
+        let mut body = create_body(event);
+        if let Some(repeat) = repeat {
+            let date = &event.start_time[..event.start_time.len().min(10)];
+            let start = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").map_err(|_| {
+                MailError::ApiError {
+                    status: 400,
+                    message: format!("a repeating event needs a start day, got `{date}`"),
+                }
+            })?;
+            body["recurrence"] = recurrence(repeat, start);
+        }
 
         let url = if calendar_id.is_empty() || calendar_id == "primary" {
             format!("{GRAPH}/me/events")
@@ -371,6 +391,44 @@ pub(crate) fn update_body(event: &UpdateEventRequest) -> Value {
     body
 }
 
+/// The rule of a series as Graph takes it. Graph has no rule that leaves
+/// the day unsaid, so each is spelled from the event's own start: its day
+/// of the week, of the month, or its day and month. The range begins on the
+/// start, as Graph requires, and its `endDate` is inclusive. No
+/// `recurrenceTimeZone`: left out, the event's own zone is used.
+pub(crate) fn recurrence(repeat: &Repeat, start: chrono::NaiveDate) -> Value {
+    use chrono::Datelike;
+    const DAYS: [&str; 7] = [
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday",
+    ];
+    let weekly = |days: &[&str]| json!({"type": "weekly", "interval": 1, "daysOfWeek": days, "firstDayOfWeek": "sunday"});
+    let pattern = match repeat.every {
+        Every::Daily => json!({"type": "daily", "interval": 1}),
+        Every::Weekdays => weekly(&DAYS[..5]),
+        Every::Weekly => weekly(&[DAYS[start.weekday().num_days_from_monday() as usize]]),
+        Every::Monthly => {
+            json!({"type": "absoluteMonthly", "interval": 1, "dayOfMonth": start.day()})
+        }
+        Every::Yearly => {
+            json!({"type": "absoluteYearly", "interval": 1, "dayOfMonth": start.day(), "month": start.month()})
+        }
+    };
+    let from = start.format("%Y-%m-%d").to_string();
+    let range = match repeat.until {
+        Some(until) => {
+            json!({"type": "endDate", "startDate": from, "endDate": until.format("%Y-%m-%d").to_string()})
+        }
+        None => json!({"type": "noEnd", "startDate": from}),
+    };
+    json!({"pattern": pattern, "range": range})
+}
+
 fn graph_time(stamp: &str, all_day: bool, tz: &str) -> Value {
     if all_day {
         let date = &stamp[..stamp.len().min(10)];
@@ -470,6 +528,43 @@ pub(crate) fn create_body(event: &CreateEventRequest) -> Value {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_rule_names_the_starts_own_day_and_begins_on_it() {
+        use super::*;
+        let day = |y, m, d| chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        // 6 May 2031 is a Tuesday.
+        let start = day(2031, 5, 6);
+        let of = |every, until| recurrence(&Repeat { every, until }, start);
+        let weekly = of(Every::Weekly, None);
+        assert_eq!(weekly["pattern"]["daysOfWeek"], json!(["tuesday"]));
+        assert_eq!(weekly["pattern"]["firstDayOfWeek"], "sunday");
+        assert_eq!(
+            weekly["range"],
+            json!({"type": "noEnd", "startDate": "2031-05-06"})
+        );
+        assert_eq!(
+            of(Every::Weekdays, None)["pattern"]["daysOfWeek"],
+            json!(["monday", "tuesday", "wednesday", "thursday", "friday"])
+        );
+        assert_eq!(
+            of(Every::Daily, None)["pattern"],
+            json!({"type": "daily", "interval": 1})
+        );
+        assert_eq!(
+            of(Every::Monthly, None)["pattern"],
+            json!({"type": "absoluteMonthly", "interval": 1, "dayOfMonth": 6})
+        );
+        let yearly = of(Every::Yearly, Some(day(2035, 5, 6)));
+        assert_eq!(
+            yearly["pattern"],
+            json!({"type": "absoluteYearly", "interval": 1, "dayOfMonth": 6, "month": 5})
+        );
+        assert_eq!(
+            yearly["range"],
+            json!({"type": "endDate", "startDate": "2031-05-06", "endDate": "2035-05-06"})
+        );
+    }
 
     #[test]
     fn a_patch_says_all_day_with_its_times_and_nothing_it_was_not_asked() {

@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   events on the page, marked as old. Read-only in this release. Behind it,
   `mecha-mail events --from … --to …` prints every calendar's events in a
   window as JSON. The tab is shown while mail is on.
+- **Repeating events from the calendar tab.** A new event can repeat every
+  day, weekday, week, month or year, until a last day or for good. An
+  event that repeats now has **Edit this one** and **Delete this one**,
+  which change that occurrence and leave the rest of the series alone.
+  Changing a series from one occurrence onward is not built yet.
 - **The calendar tab remembers which calendars you want.** **Choose
   calendars…** under the list leaves a calendar out for good: it is not
   read from the provider and is off the page until you tick it there again.

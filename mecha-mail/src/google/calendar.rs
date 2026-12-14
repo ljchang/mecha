@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use crate::google::gmail::urlencode;
 use crate::http::send_with_retry;
-use crate::types::MailError;
+use crate::types::{Every, MailError, Repeat};
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Calendar {
@@ -177,7 +177,21 @@ impl CalendarProvider {
         calendar_id: &str,
         event: &CreateEventRequest,
     ) -> Result<CalendarEvent, MailError> {
-        let body = create_body(event);
+        self.create_event_repeating(calendar_id, event, None).await
+    }
+
+    /// `create_event`, as a series when `repeat` says how.
+    pub async fn create_event_repeating(
+        &self,
+        calendar_id: &str,
+        event: &CreateEventRequest,
+        repeat: Option<&Repeat>,
+    ) -> Result<CalendarEvent, MailError> {
+        let mut body = create_body(event);
+        if let Some(repeat) = repeat {
+            let tz = event.timezone.as_deref().unwrap_or("UTC");
+            body["recurrence"] = json!([rrule(repeat, event.all_day, tz)]);
+        }
         let send_updates = sends_updates(event);
 
         let url = format!(
@@ -376,6 +390,38 @@ fn parse_google_freebusy(body: &Value) -> Result<Vec<(String, String)>, MailErro
 
 /// The first 10 chars of an RFC 3339 stamp — its `YYYY-MM-DD`. Safe on short
 /// input, where a fixed `[..10]` slice would panic.
+/// The rule of a series as Google takes it: one `RRULE` line. Its weekday,
+/// day of the month and month are the start's, which is what a rule with
+/// none of them means. `UNTIL` is inclusive: a bare date for an all-day
+/// event, and for a timed one the last second of that day in the event's
+/// zone, written in UTC as the `Z` form requires.
+pub(crate) fn rrule(repeat: &Repeat, all_day: bool, tz: &str) -> String {
+    let mut rule = String::from(match repeat.every {
+        Every::Daily => "RRULE:FREQ=DAILY",
+        Every::Weekdays => "RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
+        Every::Weekly => "RRULE:FREQ=WEEKLY",
+        Every::Monthly => "RRULE:FREQ=MONTHLY",
+        Every::Yearly => "RRULE:FREQ=YEARLY",
+    });
+    if let Some(until) = repeat.until {
+        if all_day {
+            rule.push_str(&until.format(";UNTIL=%Y%m%d").to_string());
+        } else {
+            use chrono::TimeZone;
+            let last = until.and_hms_opt(23, 59, 59).expect("a time of day");
+            let zone: chrono_tz::Tz = tz.parse().unwrap_or(chrono_tz::UTC);
+            // A second a clock change skips or repeats: the later reading,
+            // or the wall clock as UTC where there is none.
+            let utc = match zone.from_local_datetime(&last).latest() {
+                Some(at) => at.naive_utc(),
+                None => last,
+            };
+            rule.push_str(&utc.format(";UNTIL=%Y%m%dT%H%M%SZ").to_string());
+        }
+    }
+    rule
+}
+
 /// One bound of an event patch. A patch merges `start` and `end` key by
 /// key, so the form the event is leaving is cleared by name: a `date` left
 /// beside a new `dateTime` (or the reverse) is an event with both, which
@@ -574,6 +620,41 @@ mod tests {
         });
         let err = parse_google_freebusy(&body).unwrap_err();
         assert!(err.to_string().contains("notFound"), "{err}");
+    }
+
+    #[test]
+    fn a_rule_is_one_line_and_its_last_day_is_whole_in_the_events_zone() {
+        let day = |y, m, d| chrono::NaiveDate::from_ymd_opt(y, m, d);
+        let rule = |every, until| Repeat { every, until };
+        assert_eq!(
+            rrule(&rule(Every::Weekly, None), false, "America/New_York"),
+            "RRULE:FREQ=WEEKLY"
+        );
+        assert_eq!(
+            rrule(&rule(Every::Weekdays, None), false, "UTC"),
+            "RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"
+        );
+        // 23:59:59 on 30 June in New York is 03:59:59 UTC on 1 July.
+        assert_eq!(
+            rrule(
+                &rule(Every::Daily, day(2031, 6, 30)),
+                false,
+                "America/New_York"
+            ),
+            "RRULE:FREQ=DAILY;UNTIL=20310701T035959Z"
+        );
+        assert_eq!(
+            rrule(
+                &rule(Every::Monthly, day(2031, 6, 30)),
+                true,
+                "America/New_York"
+            ),
+            "RRULE:FREQ=MONTHLY;UNTIL=20310630"
+        );
+        assert_eq!(
+            rrule(&rule(Every::Yearly, None), true, "UTC"),
+            "RRULE:FREQ=YEARLY"
+        );
     }
 
     #[test]

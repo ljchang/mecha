@@ -3,9 +3,10 @@
 *2026-12-11. A calendar view for the web app: the owner's real events from
 every account, with the dated things only mecha knows drawn beside them.*
 
-> **Status: ruled 2026-12-11; steps 1 and 2 built, and step 4's first part**
-> (§7: the read, the cache, the day, week and month views, and the owner's
-> create, change and delete of a one-off event by form; `ARCHITECTURE.md` §The calendar
+> **Status: ruled 2026-12-11; steps 1 and 2 built, and step 4's first parts**
+> (§7: the read, the cache, the day, week and month views, the owner's
+> create, change and delete of a one-off event by form, a repeating event
+> created by form, and *only this one* of a series; `ARCHITECTURE.md` §The calendar
 > page). §6 records the rulings. §2 describes the tree before step 1, read at `mecha` 59eb67c0b.
 
 ## 0. The one-sentence shape
@@ -205,12 +206,15 @@ starts, and the held action names the choice.
 
 - **Only this one** changes the occurrence by its own id, which both
   providers keep as an exception to the series.
-- **This and all following** has no single call. Google's guide gives two:
-  end the original series before this occurrence (an `UNTIL` on its rule),
-  then create a new series that starts at this occurrence with the change.
-  Microsoft Graph's shape is expected to be the same (end the master's
-  recurrence range, create a new series) and **has not been checked against
-  its documentation**; step 4 checks it before building.
+- **This and all following** has no single call: end the original series
+  before this occurrence (an `UNTIL` on its rule), then create a new series
+  that starts at this occurrence with the change. **Not built.** Read on
+  2026-12-14: Google's recurring-events guide no longer spells the two
+  calls out (it says only not to change instances one by one for this),
+  and Graph's event update lists `recurrence` as a property a patch may
+  set, with a range whose `endDate` is inclusive and whose `startDate`
+  must be the event's own start. Neither page says what happens to a
+  series' exceptions when its rule is cut short.
 - **Deleting** asks the same question. *This and all following* is the first
   call alone.
 

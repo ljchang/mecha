@@ -11,7 +11,7 @@
   import {
     weekStart, weekDates, weekday, addMonths, nowIn, layers, eventsOf, placeDays, placeMonth, clock, choicesFrom, mayAdopt,
     dayLabel, whenLine, asOf, ageSeconds, troubles, layerHues, DAY_NAMES, MIN_DRAWN, VIEWS, viewOf, monthOf, pageBy, rangeLabel,
-    draftAt, draftOf, editBody, deleteBody, guestLine, HOLD_MS,
+    draftAt, draftOf, editBody, deleteBody, guestLine, HOLD_MS, REPEATS,
     STALE_AFTER, REFRESH_EVERY, SETTLE_MS, mayRefresh,
   } from './calendar.js';
 
@@ -152,7 +152,7 @@
     if (!draft) return;
     formWas = { ...draft };
     formError = '';
-    form = { ...draft, guests: ev.attendees?.length ?? 0, quiet: !!calendarOf(ev)?.quiet, notes_locked: !calendarOf(ev)?.notes };
+    form = { ...draft, guests: ev.attendees?.length ?? 0, quiet: !!calendarOf(ev)?.quiet, notes_locked: !calendarOf(ev)?.notes, one_of_many: !!ev.series_id };
     picked = null;
   }
   // A click on an empty part of a day's column starts an event there.
@@ -164,14 +164,17 @@
   function save() {
     const out = editBody(form, formWas);
     if (out.error) return (formError = out.error);
-    const { guests = 0, quiet = false, title } = form;
+    const { guests = 0, quiet = false, title, one_of_many } = form;
     form = null;
     if (out.same) return;
-    hold(out.body, `${out.body.op === 'create' ? 'Adding' : 'Changing'} “${title.trim()}”`, guests, quiet);
+    const act = out.body.op !== 'create' ? 'Changing' : out.body.repeat ? 'Adding a repeating' : 'Adding';
+    hold(out.body, `${act} “${title.trim()}”${one_of_many ? ', this one only' : ''}`, guests, quiet);
   }
+  // An occurrence of a series is deleted by its own id, which leaves the
+  // rest of the series as it was.
   function remove(ev) {
     picked = null;
-    hold(deleteBody(ev), `Deleting “${ev.title || 'untitled'}”. It cannot be brought back once this closes`, ev.attendees?.length ?? 0, !!calendarOf(ev)?.quiet);
+    hold(deleteBody(ev), `Deleting “${ev.title || 'untitled'}”${ev.series_id ? ', this one only' : ''}. It cannot be brought back once this closes`, ev.attendees?.length ?? 0, !!calendarOf(ev)?.quiet);
   }
 
   function hold(body, label, guests, quiet) {
@@ -654,13 +657,14 @@
       {#if link(picked)}<a class="dlink" href={link(picked)} target="_blank" rel="noopener noreferrer">Open in {picked.account}'s calendar</a>{/if}
       {#if calendarOf(picked)?.can_edit}
         {#if picked.series_id}
-          <div class="dline muted">This event repeats. Change or delete it in {picked.account}'s calendar for now.</div>
-        {:else if !draftOf(picked, zone)}
+          <div class="dline muted">This event repeats. Edit and Delete here change this one only; the whole series is changed in {picked.account}'s calendar for now.</div>
+        {/if}
+        {#if !draftOf(picked, zone)}
           <div class="dline muted">Its times could not be read, so it cannot be changed here.</div>
         {:else}
           <div class="dacts">
-            <button class="pg word" onclick={() => openEdit(picked)}>Edit</button>
-            <button class="pg word danger" onclick={() => remove(picked)}>Delete</button>
+            <button class="pg word" onclick={() => openEdit(picked)}>{picked.series_id ? 'Edit this one' : 'Edit'}</button>
+            <button class="pg word danger" onclick={() => remove(picked)}>{picked.series_id ? 'Delete this one' : 'Delete'}</button>
           </div>
         {/if}
       {/if}
@@ -670,7 +674,7 @@
   {#if form}
     <form class="detail form" aria-label={form.op === 'create' ? 'New event' : 'Change event'} onsubmit={(e) => { e.preventDefault(); save(); }}>
       <div class="dtop">
-        <span class="dtitle">{form.op === 'create' ? 'New event' : 'Change event'}</span>
+        <span class="dtitle">{form.op === 'create' ? 'New event' : form.one_of_many ? 'Change this one' : 'Change event'}</span>
         <button type="button" class="pg" onclick={() => (form = null)} aria-label="Close">×</button>
       </div>
       <input class="fin" bind:this={titleField} bind:value={form.title} placeholder="Title" aria-label="Title" maxlength="300" />
@@ -692,6 +696,21 @@
         <input class="fin" type="date" bind:value={form.end_date} aria-label={form.all_day ? 'Last day' : 'End day'} />
         {#if !form.all_day}<input class="fin" type="time" step="300" bind:value={form.end} aria-label="End time" />{/if}
       </div>
+      {#if form.op === 'create'}
+        <label class="frow"><span>Repeats</span>
+          <select class="fin" bind:value={form.repeat}>
+            {#each REPEATS as [word, label] (word)}
+              <option value={word}>{label}</option>
+            {/each}
+          </select>
+        </label>
+        {#if form.repeat !== 'none'}
+          <label class="frow"><span>Until</span>
+            <input class="fin" type="date" bind:value={form.until} min={form.date} aria-label="Last day it repeats" />
+          </label>
+          <div class="dline muted">{form.until ? '' : 'With no last day it repeats for good. '}Later, each one is changed or deleted on its own here.</div>
+        {/if}
+      {/if}
       <input class="fin" bind:value={form.location} placeholder="Location" aria-label="Location" maxlength="500" />
       {#if form.notes_locked}
         {#if form.description}<div class="ddesc">{form.description}</div>{/if}
@@ -843,7 +862,9 @@
   .dacts { display: flex; gap: 8px; margin-top: 4px; }
   .pg.danger { border-color: var(--hazard); color: var(--hazard); }
   .col.canadd { cursor: cell; }
-  .form { gap: 8px; }
+  /* Taller than a detail, and its rows keep their height: it scrolls. */
+  .form { gap: 8px; max-height: calc(100% - 40px); }
+  .form > :global(*) { flex-shrink: 0; }
   .fin { background: var(--bg); color: var(--text); border: 1px solid var(--accent-900); border-radius: var(--radius-chip); font: inherit; font-size: 13px; padding: 6px 8px; min-width: 0; width: 100%; box-sizing: border-box; color-scheme: dark light; }
   .fin:focus { outline: 1px solid var(--accent-400); }
   .frow { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--text-muted); }

@@ -5930,8 +5930,15 @@ and the day, week and month views) are what is built.
   told; never a title), and is never reported as failed because the record
   could not be kept (`record_error`). Guests are told or not as the owner
   chose on Google; Graph tells them whatever is asked, so the page offers
-  the choice only where `quiet_edits` is true. An occurrence of a series
-  (`series_id`) is read-only on the page until the recurring step.
+  the choice only where `quiet_edits` is true. A create may carry a
+  rule (`types::Repeat`: a closed set, each anchored on the event's own
+  start, until a last day or for good), which each provider spells its own
+  way (`google::calendar::rrule`, `graph_calendar::recurrence`); the
+  parser refuses what would make the two differ, such as a weekday rule
+  that starts on a weekend. An occurrence of a series (`series_id`) is
+  changed or deleted by its own id, which both providers keep as an
+  exception and which leaves the rest of the series alone; the page says
+  "this one only". Changing a series from an occurrence on is not built.
 - **The tab rides the `mail` feature** (`VIEW_FEATURE.calendar`), with the
   route under `Owner::Of(Feature::Mail)`.
 

@@ -619,3 +619,41 @@ mod tests {
         assert!(loaded.reply_to.is_none());
     }
 }
+
+/// How an event the owner creates repeats: one of a closed set of rules,
+/// each anchored on the event's own start, until a last day or for good.
+/// The two providers spell a rule differently (`google::calendar::rrule`,
+/// `microsoft::graph_calendar::recurrence`); this is what both are built
+/// from, so the page offers one list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Repeat {
+    pub every: Every,
+    /// The last day an occurrence may start on, in the event's zone.
+    pub until: Option<chrono::NaiveDate>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Every {
+    Daily,
+    /// Monday to Friday.
+    Weekdays,
+    /// The start's day of the week.
+    Weekly,
+    /// The start's day of the month.
+    Monthly,
+    /// The start's day and month.
+    Yearly,
+}
+
+impl Every {
+    pub fn from_word(word: &str) -> Option<Self> {
+        Some(match word {
+            "daily" => Self::Daily,
+            "weekdays" => Self::Weekdays,
+            "weekly" => Self::Weekly,
+            "monthly" => Self::Monthly,
+            "yearly" => Self::Yearly,
+            _ => return None,
+        })
+    }
+}
