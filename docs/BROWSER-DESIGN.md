@@ -505,6 +505,8 @@ change will propose again.
 | 5 | Held writes and allowed kinds (§6). | A held request shows its whole body; approving sends one request; an allowed kind added without the passkey is refused; the count of holds per site per week is on the site's enrolment row. |
 | 6 | A browse-only schedule may carry its last answer (BR5, refined), when the owner wants a page watched for "what changed". A carried answer's private mark comes from what the run that wrote it held, recorded beside the answer, not unconditionally. A run that held only the browser and the owner's prompt carries an answer marked outside but not private, so the next run may browse. A change to taint, so its own change with its own tests, after step 1. | A carried answer from a run that held only the browser arms untrusted and not private, and the next run's `browse` dispatches. One from a run that held a private tool, or whose record says nothing, arms private, and its `browse` is refused. A schedule that reads private data carries exactly as it does today. |
 
+| 7 | The open browser on macOS (§12), on step 1's code: the same tool, a Seatbelt jail in place of `bwrap`. Waits on the rulings in §12.4. | Step 1's network and file gates, run on a Mac against the jail's own profile: loopback, a private address and a tailnet address refused by name and by number, and with Chrome's proxy flags removed none of them reached; a file in the owner's home and one under `~/.mecha` unread, by both spellings (`/Users/…` and `/System/Volumes/Data/Users/…`), and a directory there lists nothing. Nothing outside the jail is launched: with the jail's services, a process inside it cannot open an application or a URL (§12.2). Chrome asks the network for nothing the page did not ask. No file of the profile outlives the run, Chrome's temporary directory included. A machine where the profile cannot be applied refuses the start; a profile that fails at a call refuses that call. Each test fails when run against the old behaviour (no profile, or the profile without the grant it checks). |
+
 A new feature starts at `ARCHITECTURE.md` §Features, *Adding a feature*.
 
 ## 11. Not in this design
@@ -514,4 +516,141 @@ A new feature starts at `ARCHITECTURE.md` §Features, *Adding a feature*.
 - A browser for a persona.
 - Payments. A purchase is a held write like any other, and a site that
   holds a card is one the owner may choose never to enrol.
-- macOS.
+- Site sessions on macOS (§12 covers the open browser only; site
+  sessions live in the vault's service, which has no macOS layout yet).
+
+## 12. macOS: the open browser in a Seatbelt jail
+
+**2026-12-15. Measured, not built**, on a Mac (Apple silicon, macOS 27.2.1)
+with stock Google Chrome 159.0.8154.59. The question was whether §3's jail
+has a Mac form: Chrome under a `sandbox-exec` profile that denies all
+network but the way to the proxy, and every read of the owner's home but a
+scratch profile. It mostly does. Two things do not carry over, and §12.4
+puts them to the owner before anything is built.
+
+### 12.1 What was measured
+
+Each finding has a control: the same command without the profile, or
+with the grant removed, showing that the check fails on the old behaviour.
+
+1. **Chrome's own sandbox cannot run inside a Seatbelt profile.** Under
+   even `(version 1)(allow default)`, every child logs `sandbox
+   initialization failed: Operation not permitted` and the browser exits
+   133. With `--no-sandbox` it renders. So, as on Linux, the outer jail is
+   the only sandbox, and every Chrome process (renderers included) runs
+   under it. Seatbelt is inherited across `fork` and `exec`, so this holds.
+2. **Chrome runs under a deny-by-default profile.** Measured by removing
+   each grant in turn and checking that a page still renders (`--dump-dom`)
+   and a screenshot is written, because this macOS does not log Seatbelt
+   denials, even with `(with report)`. What survives, beyond `(import
+   "system.sb")`:
+   - `process-exec` of the Chrome bundle (subpath) and `process-fork`;
+   - `file-read-metadata` everywhere (without it, nothing starts), and
+     `file-read*` of the bundle and the documents profile's system trees
+     (`seatbelt::SYSTEM_READ`); no other reads;
+   - read and write of the profile directory, which is outside the home;
+   - `mach-register` and `mach-lookup` of `com.google.Chrome.*` (Chrome's
+     own rendezvous between its processes);
+   - `mach-lookup` of exactly three system services:
+     `com.apple.coreservices.launchservicesd`, `com.apple.lsd.mapdb` and
+     `com.apple.windowserver.active`. Without the first, Chrome aborts in
+     `HIServices RegisterApplication` (from `TransformProcessType`). The
+     other 30 candidates tried, fonts, pasteboard, `tccd`, the keychain's
+     `SecurityServer` and `cfprefsd`'s extra names among them, are not
+     needed;
+   - create, write and `network-bind` in Chrome's own temporary directory,
+     `$(getconf DARWIN_USER_TEMP_DIR)/com.google.Chrome.*`, for the
+     process-singleton socket. Chrome ignores `TMPDIR` for it, and exits 21
+     without it. Unlink and rename there are *not* granted. The directory
+     is shared with the owner's own Chrome, so a jailed Chrome must not be
+     able to remove or replace that Chrome's socket. It therefore leaves
+     its directory behind, and mecha removes it after the browser exits;
+   - `network-outbound` to `localhost:<the proxy's port>` and nothing
+     else (`(deny network*)` before it).
+3. **The network has one way out.** Through the proxy, `http://` and
+   `https://example.com` load. With Chrome's proxy and resolver flags
+   *removed*, under the profile, nothing loads: `example.com`,
+   `127.0.0.1` and `localhost` on another port, `[::1]`, the machine's LAN
+   address and its tailnet address. Without the profile, the same Chrome
+   reads a page served on each of the last three. So the jail, not the
+   flags, holds the boundary, as §3 requires.
+4. **Nothing of the home is read.** A canary file in the home is unread
+   under the profile, by its `/Users/…` path and by its
+   `/System/Volumes/Data/Users/…` spelling. A `file://` listing of
+   `~/.ssh` shows no entries (the control shows them). `cfprefsd` does not
+   serve the owner's preferences: `defaults read com.apple.dock` inside
+   the profile finds no domain. Chrome's keychain lookup fails (`paramErr`),
+   and `--use-mock-keychain --password-store=basic` stop it asking. Crashpad
+   reaches for `~/Library/Application Support/Google/Chrome/Crashpad` and is
+   refused, harmlessly.
+
+### 12.2 What does not carry over
+
+**LaunchServices is a way out of the jail.** The one service Chrome cannot
+start without, `launchservicesd`, opens applications and URLs for whoever
+asks. With the profile's grants plus `exec` of `/usr/bin/open` (standing in
+for a broken-out renderer, which needs no `exec` to send the same message),
+`open -g -a Calculator` launched Calculator outside the jail. Adding
+`(deny lsopen)` did not stop it. A renderer that can do this can open a URL
+in the owner's own browser, which is signed in to everything, and that is
+§3's reason for two browsers undone. **No profile built from stock Chrome
+closes this**, because Chrome aborts without the service. `windowserver`
+is a second, smaller concern: a client of the window server, though screen
+capture is behind TCC.
+
+**Managed policy has no per-process path.** On Linux the jail supplies
+policy from a directory it binds (§3, *the browser asks the network for what
+a page asks*). On a Mac, Chrome reads mandatory policy only from forced
+preferences, in `/Library/Managed Preferences`, which is root's to write
+and applies to every Chrome on the machine, the owner's own included.
+Measured: a `com.google.Chrome` plist under `CFFIXED_USER_HOME` (with
+`user-preference-read` of that domain granted) changed nothing. With
+command-line flags alone (Linux's set, plus
+`--disable-features=NetworkTimeServiceQuerying,…`), Chrome still opens
+`accounts.google.com`, `www.google.com` and `www.gstatic.com` at every
+start, through the proxy, with no page asking. A visit to a page added
+nothing further (no Safe Browsing lookup was seen). The network-time query
+goes with the flag.
+
+### 12.3 What the Mac jail would be
+
+Everything else is §3 and step 1 unchanged: the same proxy, `Chosen`, the
+same flags, driven over a pipe. The differences:
+
+- **The proxy listens on a loopback TCP port, not a socket file.** Chrome
+  cannot use a socket file as its proxy, and a Mac has no private loopback
+  for a relay to sit on. So the profile allows `network-outbound` to that
+  one port and no other. Any process of the owner's can also reach the
+  proxy, but such a process already has the network, so this gives it
+  nothing.
+- **The profile is built per call** by `sandbox::seatbelt`, beside
+  `profile` and `worker_profile`, with the measured grants above and the
+  owner's home denied by the same `require-not` construction. Preflight
+  applies it to `/usr/bin/true` (present is not working), and `live`
+  checks the running browser's pid: sandboxed, `network-outbound` denied,
+  the home denied.
+- **The profile directory** is a new directory outside the home, removed
+  at the run's end along with Chrome's temporary directory, which is found
+  through the profile's `SingletonSocket` link.
+
+### 12.4 For the owner to rule
+
+**BRM1: closing LaunchServices.** Without one of these, there is no Mac
+browser: the feature refuses the start on a Mac, as now.
+
+| Option | What it costs |
+|---|---|
+| **A. `chrome-headless-shell`** (Google's headless build, a separate download) **(recommended, after measuring)** | Not yet measured, because downloading it needs the owner's approval on this machine. Likely needs neither LaunchServices nor the window server, since it is no application bundle, and likely makes none of §12.2's sign-in requests. It reverses step 1's choice of "a full Chrome … so that what a site sees is the browser a person would use", on a Mac only. |
+| B. **A separate macOS user** for the browser, with no login session | LaunchServices has no session to open anything in. Needs `sudo` at setup, as the vault does on Linux, and the vault's Mac layout will likely want the same user. More to build, and unmeasured. |
+| C. Accept the hole | Refused in advance: it is §3's boundary. Listed so that it is not proposed again. |
+
+**BRM2: the browser's own requests** (§12.2). Option A may settle this too.
+Otherwise there are three choices: (i) install forced policy with `sudo`,
+which changes the owner's own Chrome as well and is not recommended; (ii)
+refuse at the proxy any connection Chrome makes before its first
+navigation, which is fragile; (iii) accept three connections to Google per
+start, with the gate naming exactly those three, so that any new one fails
+it.
+
+The recommendation: measure A first (one approved download), then rule on
+BRM1 and BRM2 with A's numbers in hand.
