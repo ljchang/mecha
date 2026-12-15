@@ -23,8 +23,9 @@ maps which document holds what.
 ## Where the work is
 
 **The calendar page (2026-12-15).** Steps 1 to 4 of `CALENDAR-DESIGN.md`
-§7 and two of step 3's three sources are merged and deployed
-(`3d59ed38f`); HISTORY has the entry. Open work:
+§7 are merged and deployed (`3d59ed38f`), step 3's three layers among
+them (due tasks, scheduled jobs, pending); the pending layer has one of
+its two sources. HISTORY has the entry. Open work:
 - **No write from the page has met a real calendar.** Create, edit,
   delete, repeat rules, *this and all following* (the cut, the new
   series, the put-back on failure), guests and drag are tested against
