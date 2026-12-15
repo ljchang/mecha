@@ -814,7 +814,8 @@ fn build(
     // Behind its switch, and thrown by `--no-browse`, which `mecha eval`
     // forces. Never on a persona's list: `persona_agent` builds its own.
     #[cfg(target_os = "linux")]
-    if let Some(browse) = browse_tool(&cfg, provider_cfg, opts, &ctx, &hooks, &policy, &outbox)? {
+    if let Some(launcher) = browse_launcher(&cfg, opts)? {
+        let browse = browse_tool(&cfg, provider_cfg, launcher, &ctx, &hooks, &policy, &outbox)?;
         let kept = opts
             .tool_profile
             .is_none_or(|p| p.keeps(&browse, &cfg.outbox.tools));
@@ -1412,12 +1413,13 @@ fn policy_for(
 /// argument (§7): a fallback answers a turn on a model that is not the
 /// arm's, which is both an egress nobody priced and a confound for D4's
 /// split between harness and model.
-pub const DRIVEN_OFF: [Lever; 6] = [
+pub const DRIVEN_OFF: [Lever; 7] = [
     Lever::Mcp,
     Lever::Hooks,
     Lever::Grants,
     Lever::Messages,
     Lever::SystemRead,
+    Lever::Browse,
     Lever::Fallback,
 ];
 
@@ -2872,41 +2874,46 @@ fn subagent_code_refusal(name: &str, cfg: &Config) -> String {
     )
 }
 
-/// `browse`, or `None` where this run does not get it: the switch off,
-/// `--no-browse`, a `--tool` list without it, or `[tools]` withholding it.
-/// A machine with no browser still gets the tool, so the tool list does not
-/// move with what is installed; the tool says why per call.
+/// Probe only when this run gets `browse`. As with code mode, a missing
+/// dependency or a broken jail must fail startup.
+#[cfg(target_os = "linux")]
+fn browse_launcher(
+    cfg: &Config,
+    opts: &GlobalOpts,
+) -> Result<Option<mecha_core::browser::chrome::Launcher>> {
+    use mecha_core::browser::chrome::Launcher;
+    use mecha_core::tool::browse::BROWSE;
+    if !mecha_core::feature::switched_on(cfg, mecha_core::feature::Feature::Browser)
+        || opts.no_browse
+        || !(opts.tools.is_empty() || opts.tools.iter().any(|t| t == BROWSE))
+        || !cfg.tools.registers(BROWSE)
+    {
+        return Ok(None);
+    }
+    Launcher::find()
+        .and_then(|launcher| {
+            launcher.preflight()?;
+            Ok(Some(launcher))
+        })
+        .map_err(anyhow::Error::msg)
+        .context(
+            "`[features] browser` is on and the browser cannot start \
+             (use `--no-browse` or `mecha features disable browser` to run without it)",
+        )
+}
+
 #[cfg(target_os = "linux")]
 fn browse_tool(
     cfg: &Config,
     // The run's own provider: a driver answers on the model its parent does.
     provider_cfg: &mecha_core::config::ProviderConfig,
-    opts: &GlobalOpts,
+    launcher: mecha_core::browser::chrome::Launcher,
     ctx: &ToolCtx,
     hooks: &Option<Arc<mecha_core::hooks::HookSet>>,
     policy: &Arc<mecha_core::policy::ExecPolicy>,
     outbox: &Option<Arc<mecha_core::outbox::OutboxRoute>>,
-) -> Result<Option<mecha_core::tool::browse::Browse>> {
-    use mecha_core::tool::browse::{driver_profile, Browse, BrowserTool, BROWSE};
-    let name = BROWSE;
-    if !mecha_core::feature::switched_on(cfg, mecha_core::feature::Feature::Browser)
-        || opts.no_browse
-        || !(opts.tools.is_empty() || opts.tools.iter().any(|t| t == name))
-        || !cfg.tools.registers(name)
-    {
-        return Ok(None);
-    }
-    // Found once, for the tool's life. Missing pieces are the tool's to say
-    // per call (`Launcher::preflight` asks again), so a launcher that names
-    // nothing real stands in.
-    let launcher = mecha_core::browser::chrome::Launcher::find().unwrap_or_else(|_| {
-        mecha_core::browser::chrome::Launcher {
-            browser: "chrome".into(),
-            bwrap: "bwrap".into(),
-            helper: std::env::current_exe().unwrap_or_default(),
-            helper_args: vec![mecha_core::browser::chrome::INSIDE_COMMAND.into()],
-        }
-    });
+) -> Result<mecha_core::tool::browse::Browse> {
+    use mecha_core::tool::browse::{driver_profile, Browse, BrowserTool};
     let (cfg, provider_cfg, ctx) = (cfg.clone(), provider_cfg.clone(), ctx.clone());
     let (hooks, policy, outbox) = (hooks.clone(), Arc::clone(policy), outbox.clone());
     let build: mecha_core::tool::browse::BuildDriver = Arc::new(move || {
@@ -2926,7 +2933,7 @@ fn browse_tool(
             None,
         )
     });
-    Ok(Some(Browse::new(build)?))
+    Browse::new(build)
 }
 
 /// Build one subagent: a child [`Agent`] with a restricted registry, wrapped as
@@ -4454,7 +4461,8 @@ mod tests {
             levers_off(&opts, &cfg).contains(&Lever::Browse),
             !cfg!(target_os = "linux")
         );
-        opts.no_browse = true;
+        super::force_driven(&mut opts).unwrap();
+        assert!(opts.no_browse);
         assert!(levers_off(&opts, &cfg).contains(&Lever::Browse));
     }
 
@@ -5120,20 +5128,22 @@ mod tests {
             base_url: Some("http://127.0.0.1:1".into()),
             ..Default::default()
         };
-        let none = |cfg: &mecha_core::config::Config, opts: &crate::GlobalOpts| {
-            crate::setup::browse_tool(
-                cfg,
-                &provider_cfg,
-                opts,
-                &mecha_core::tool::ToolCtx::default(),
-                &None,
-                &std::sync::Arc::new(mecha_core::policy::ExecPolicy::empty()),
-                &None,
-            )
-            .unwrap()
+        let launcher = mecha_core::browser::chrome::Launcher {
+            browser: "/nonexistent/chrome".into(),
+            bwrap: "/nonexistent/bwrap".into(),
+            helper: "/nonexistent/mecha".into(),
+            helper_args: vec![],
         };
-        use crate::GlobalOpts;
-        let browse = none(&cfg, &GlobalOpts::default()).expect("switched on, it registers");
+        let browse = super::browse_tool(
+            &cfg,
+            &provider_cfg,
+            launcher,
+            &mecha_core::tool::ToolCtx::default(),
+            &None,
+            &std::sync::Arc::new(mecha_core::policy::ExecPolicy::empty()),
+            &None,
+        )
+        .unwrap();
         assert_eq!(browse.name(), "browse");
         assert_eq!(browse.driver_tools(), ["browser"]);
         let caps = browse.capabilities();
@@ -5141,23 +5151,26 @@ mod tests {
         assert!(!caps.private_data, "a driver reads nothing of the owner's");
         assert_eq!(caps.egress, mecha_core::tool::Egress::Chosen);
 
-        // Off by its switch, by `--no-browse`, and by a `--tool` list
-        // without it.
-        assert!(none(
-            &mecha_core::config::Config::default(),
-            &GlobalOpts::default()
-        )
-        .is_none());
+        // None of the ways to withhold the tool should probe the machine.
+        assert!(
+            super::browse_launcher(&Config::default(), &GlobalOpts::default())
+                .unwrap()
+                .is_none()
+        );
         let thrown = GlobalOpts {
             no_browse: true,
             ..GlobalOpts::default()
         };
-        assert!(none(&cfg, &thrown).is_none());
+        assert!(super::browse_launcher(&cfg, &thrown).unwrap().is_none());
         let narrowed = GlobalOpts {
             tools: vec!["fs_read".into()],
             ..GlobalOpts::default()
         };
-        assert!(none(&cfg, &narrowed).is_none());
+        assert!(super::browse_launcher(&cfg, &narrowed).unwrap().is_none());
+        cfg.tools.disabled.push("browse".into());
+        assert!(super::browse_launcher(&cfg, &GlobalOpts::default())
+            .unwrap()
+            .is_none());
     }
 
     #[tokio::test]
