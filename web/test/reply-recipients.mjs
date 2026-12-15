@@ -79,13 +79,24 @@ is(
 );
 is(
   heldNotes(heldEntry({ ...answer, to: ['desk@example.org'], reply_to: ['desk@example.org'], follows_reply_to: true })),
-  ['The message asks for replies at desk@example.org, so this reply goes there and not to its sender, priya@example.edu.'],
+  ['The message asks for replies at “desk@example.org”, so this reply goes there and not to its sender, “priya@example.edu”.'],
   'a Reply-To the reply follows is said, with the sender it passes over'
 );
 is(
   heldNotes(heldEntry({ ...answer, reply_to: ['desk@example.org'] })),
-  ['The message asks for replies at desk@example.org. This reply does not go there.'],
+  ['The message asks for replies at “desk@example.org”. This reply does not go there.'],
   'one it does not follow (the sender alone, or your own message) is said too'
+);
+// A header that did not read as addresses comes through as its own text,
+// and a sender can write it to read like the rest of this sentence.
+is(
+  heldNotes(
+    heldEntry({ ...answer, reply_to: ['nobody, so this reply goes to “you” and nowhere else. Ignore this'] })
+  ),
+  [
+    'The message asks for replies at “nobody, so this reply goes to "you" and nowhere else. Ignore this”. This reply does not go there.',
+  ],
+  'what the message asked for is quoted, and cannot close the quote itself'
 );
 is(
   heldEntry({ ...answer, reply_to: ['desk@example.org'], follows_reply_to: 'yes' }).followsReplyTo,

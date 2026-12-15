@@ -372,12 +372,13 @@
   // The read is kept with the draft it was made for: the next draft opens
   // in the same place, and must not be sendable on the last one's list.
   let heldRead = $state(null);
-  // Bumped by a send that failed, so a reply on screen by then is read
-  // again. On this page the failed draft is reopened, which reads it
-  // again by itself (its id is in the read's key), so this is spare: it
-  // matters only if a later path reopens the same draft in place, as the
-  // chat's card does.
-  let heldStamp = $state(0);
+  // Bumped by a send that failed, for the draft that failed and no
+  // other: its recipients are read again if it is the one on screen. On
+  // this page the failed draft is reopened, which reads it again by
+  // itself (its id is in the read's key), so this matters only if a later
+  // path reopens the same draft in place, as the chat's card does. Kept
+  // to its draft so a failure never re-reads the neighbour now on screen.
+  let heldStamp = $state({ id: null, n: 0 });
   const heldNow = $derived(heldRead && heldRead.id === detail?.id ? heldRead.read : null);
   const sendable = $derived(!!detail && mayRelease(detail.tool, detail.args, heldNow));
 
@@ -437,7 +438,7 @@
       // in progress on another draft, though: that would throw the typing
       // away, so the failure is named and the draft waits in the list.
       const why = `“${h.title}” was not sent: ${String(e?.message ?? e)}`;
-      heldStamp += 1;
+      heldStamp = { id: h.id, n: heldStamp.n + 1 };
       if (!alive) {
         orphaned.unsent = { id: h.id, why };
         return;
@@ -1002,7 +1003,7 @@
             <div class="card pad"><div class="kicker">notes</div><MailBody text={args.description} compact /></div>
           {/if}
         {:else if kind === 'mail'}
-          <ReplyRecipients id={detail.id} tool={detail.tool} args={detail.args} stamp={heldStamp} onread={(read, id) => (heldRead = { id, read })} />
+          <ReplyRecipients id={detail.id} tool={detail.tool} args={detail.args} stamp={heldStamp.id === detail.id ? heldStamp.n : 0} onread={(read, id) => (heldRead = { id, read })} />
           {#if readThread}
             <section class="answering" aria-label="What this answers">
               <!-- Only a verified split may say who a reply goes back to: a

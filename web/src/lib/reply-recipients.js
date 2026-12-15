@@ -41,6 +41,9 @@ export function heldEntry(json) {
 
 const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
+/** Text a sender chose, set apart from the sentence that carries it. */
+const quoted = (text) => `“${String(text).replace(/[“”]/g, '"')}”`;
+
 /**
  * What a review says beside the list, each a whole sentence. They are the
  * cases where the list is not what a reader would assume from the thread.
@@ -53,12 +56,17 @@ export function heldNotes(entry) {
   } else if (entry.own) {
     notes.push('This answers a message you wrote, so it goes to the people that message went to.');
   }
+  // What the message asked for is text its sender chose, and when it did
+  // not read as addresses it is the raw header. It is quoted, so it is
+  // read as the message's words and never as a continuation of this
+  // sentence.
+  const asked = entry.replyTo.map(quoted).join(', ');
   if (entry.replyTo.length && entry.followsReplyTo) {
     notes.push(
-      `The message asks for replies at ${entry.replyTo.join(', ')}, so this reply goes there and not to its sender, ${entry.from}.`,
+      `The message asks for replies at ${asked}, so this reply goes there and not to its sender, ${quoted(entry.from)}.`,
     );
   } else if (entry.replyTo.length) {
-    notes.push(`The message asks for replies at ${entry.replyTo.join(', ')}. This reply does not go there.`);
+    notes.push(`The message asks for replies at ${asked}. This reply does not go there.`);
   }
   return notes;
 }
