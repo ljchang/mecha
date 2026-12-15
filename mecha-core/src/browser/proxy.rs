@@ -147,7 +147,8 @@ impl Policy {
     /// For this crate's tests with a real browser: names resolve as the
     /// test says, and a host `waived` names may be on loopback, where the
     /// test's fixture is. Every other host meets the real list.
-    #[cfg(test)]
+    // Only the Linux-only browser tests drive a real proxy this way.
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn for_tests(
         resolve: impl Fn(String, u16) -> Vec<SocketAddr> + Send + Sync + 'static,
         waived: impl Fn(&str) -> bool + Send + Sync + 'static,
