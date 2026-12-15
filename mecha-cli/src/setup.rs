@@ -1322,8 +1322,10 @@ pub fn levers_off(opts: &GlobalOpts, cfg: &Config) -> Vec<Lever> {
                 opts.no_system_read
                     || !mecha_core::feature::switched_on(cfg, mecha_core::feature::Feature::System)
             }
+            // The switch can be on even where browse_tool is compiled out.
             Lever::Browse => {
                 opts.no_browse
+                    || !cfg!(target_os = "linux")
                     || !mecha_core::feature::switched_on(cfg, mecha_core::feature::Feature::Browser)
             }
             Lever::Grants => opts.no_grants,
@@ -4440,6 +4442,20 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_browse_lever_records_what_this_build_can_offer() {
+        let mut cfg = Config::default();
+        let mut opts = GlobalOpts::default();
+        assert!(levers_off(&opts, &cfg).contains(&Lever::Browse));
+        mecha_core::feature::set_switch(&mut cfg, mecha_core::feature::Feature::Browser, true);
+        assert_eq!(
+            levers_off(&opts, &cfg).contains(&Lever::Browse),
+            !cfg!(target_os = "linux")
+        );
+        opts.no_browse = true;
+        assert!(levers_off(&opts, &cfg).contains(&Lever::Browse));
     }
 
     /// `[messages] enabled = false` is a run with no mailbox, and nothing in

@@ -267,7 +267,7 @@ fn browser_inside(browser: &Path) -> String {
 /// `bwrap`'s arguments. Pure, so a test can read what the jail is given:
 /// the system read-only, the browser's own directory, this binary, one
 /// directory holding one socket, and nothing of the owner's.
-fn jail_args(launcher: &Launcher, scratch: &Path, inside: &Inside) -> Vec<String> {
+fn jail_args(launcher: &Launcher, scratch: &Path, inside: &Inside) -> Result<Vec<String>> {
     let s = |p: &Path| p.to_string_lossy().into_owned();
     let mut a: Vec<String> = [
         // Every namespace, the network among them.
@@ -316,14 +316,36 @@ fn jail_args(launcher: &Launcher, scratch: &Path, inside: &Inside) -> Vec<String
             dir.into(),
         ]);
     }
-    let browser_dir = launcher
+    // Check the very directory we bind. Either PATH or MECHA_BROWSER can
+    // name a symlink, and a read-only bind still gives a renderer every byte.
+    let browser = launcher
         .browser
         .canonicalize()
-        .unwrap_or_else(|_| launcher.browser.clone());
-    let browser_dir = browser_dir.parent().unwrap_or(Path::new("/"));
+        .context("resolving the browser for its jail")?;
+    let browser_dir = browser
+        .parent()
+        .context("the browser has no parent directory")?;
+    let mecha = crate::work::mecha_home()?;
+    let home =
+        dirs::home_dir().context("cannot determine the owner's home for the browser jail")?;
+    for (name, path) in [
+        ("mecha home", Some(mecha)),
+        ("owner's home", Some(home)),
+        ("mecha home", crate::work::owner_mecha_home()),
+        ("owner's home", crate::work::owner_home()),
+    ] {
+        let Some(path) = path else { continue };
+        let path = crate::work::as_it_would_resolve(&std::path::absolute(path)?);
+        if path.starts_with(browser_dir) {
+            bail!("refusing a browser directory that contains the {name}. Set {BROWSER_ENV} to a browser in its own directory");
+        }
+    }
     a.extend([
         "--ro-bind".into(),
-        s(browser_dir),
+        browser_dir
+            .to_str()
+            .context("the browser directory is not UTF-8")?
+            .into(),
         "/browser".into(),
         "--ro-bind".into(),
         s(&launcher.helper),
@@ -346,7 +368,7 @@ fn jail_args(launcher: &Launcher, scratch: &Path, inside: &Inside) -> Vec<String
         "/mecha".into(),
     ]);
     a.extend(launcher.helper_args.iter().cloned());
-    a
+    Ok(a)
 }
 
 /// A pipe whose two ends are clear of descriptors 3 and 4 and closed on
@@ -446,7 +468,7 @@ impl Chrome {
 
         let mut command = tokio::process::Command::new(&launcher.bwrap);
         command
-            .args(jail_args(launcher, scratch, &inside))
+            .args(jail_args(launcher, scratch, &inside)?)
             .env_clear()
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -589,7 +611,7 @@ pub(crate) mod tests {
 
     fn launcher() -> Launcher {
         Launcher {
-            browser: PathBuf::from("/opt/somewhere/chrome"),
+            browser: PathBuf::from("/bin/sh"),
             bwrap: PathBuf::from("/usr/bin/bwrap"),
             helper: PathBuf::from("/home/owner/bin/mecha"),
             helper_args: vec![INSIDE_COMMAND.into()],
@@ -626,7 +648,8 @@ pub(crate) mod tests {
             args: browser_args(RELAY_PORT),
             port: RELAY_PORT,
         };
-        let args = jail_args(&launcher(), Path::new("/tmp/scratch-1"), &inside);
+        let scratch = Path::new("/tmp/scratch-1");
+        let args = jail_args(&launcher(), scratch, &inside).unwrap();
         assert_eq!(args[0], "--unshare-all");
         assert!(args.iter().any(|a| a == "--clearenv"));
         assert!(args.iter().any(|a| a == "--die-with-parent"));
@@ -672,6 +695,22 @@ pub(crate) mod tests {
         let told: Inside = serde_json::from_str(&args[at + 1]).unwrap();
         assert_eq!(told, inside);
         assert_eq!(args[args.len() - 2..], ["/mecha", INSIDE_COMMAND]);
+
+        // The browser itself can be what would bring the home into the jail.
+        let home = crate::work::tests::HomeGuard::new();
+        let mut unsafe_launcher = launcher();
+        unsafe_launcher.browser = home.dir().join("chrome");
+        std::fs::write(&unsafe_launcher.browser, b"").unwrap();
+        let err = jail_args(&unsafe_launcher, scratch, &inside).unwrap_err();
+        assert!(err.to_string().contains("mecha home"), "{err}");
+
+        // A PATH entry in a subdirectory can point straight back into the home.
+        let bin = home.dir().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let link = bin.join("chrome");
+        std::os::unix::fs::symlink(&unsafe_launcher.browser, &link).unwrap();
+        unsafe_launcher.browser = link;
+        assert!(jail_args(&unsafe_launcher, scratch, &inside).is_err());
     }
 
     #[test]
