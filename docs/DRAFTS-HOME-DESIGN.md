@@ -111,7 +111,7 @@ the page for the thing it acts on.
   one press stages the mail and releases it as the owner, through
   `mecha outbox approve` like every release, so the store still holds the
   record and the guards still run. The press goes through the same short
-  hold as the outbox's Send (`Outbox.svelte`, `HOLD_MS`), so Undo works
+  hold as the outbox's Send (`keymap.js`, `HOLD_MS`), so Undo works
   for a moment; the hold is a delay and asks nothing. The hold is in the
   page and comes first: nothing is staged until it ends, so Undo returns
   to the form as it was and leaves no draft behind. That has a cost the
