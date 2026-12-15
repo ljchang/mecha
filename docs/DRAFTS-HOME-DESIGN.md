@@ -265,7 +265,8 @@ approves, and a release approved there is held to them.
   offers no Send and the release refuses, since answering the sender
   instead would be a guess. The card says when the reply goes to a
   `Reply-To` and not the sender (`follows_reply_to`, beside the
-  addresses the message asked for). Built in #1083.
+  addresses the message asked for). #1083 builds it; until it merges,
+  `reply_recipients` answers the sender.
 - **The pin never chooses a recipient.** The reply tools have no recipient
   field today, so a model cannot name who a reply reaches, and that stays.
   Unless the owner changes them (below), recipients come from mecha's rule
@@ -657,8 +658,8 @@ words, and each is cheap to change before its step is built:
   leaves it out (§3.5).
 - D9 was asked of a held Outlook reply and is applied to every reply,
   held or not, on both providers, since the point is that holding a
-  reply does not change who it reaches. An unheld Gmail reply answered
-  the sender until #1083 and now follows a `Reply-To` too.
+  reply does not change who it reaches. An unheld Gmail reply answers
+  the sender today; #1083 makes it follow a `Reply-To` too.
 
 ## 6. Build steps, each its own pull request
 
