@@ -693,17 +693,20 @@ fn act_of(cite: &Cite, drafts: &[&crate::outbox::OutboxItem], stores: &Stores) -
                     OwnerAct::DraftSentAsWritten { draft: id.clone() }
                 }
                 (Some(WritingOutcome::SentUnchanged), _) => return None,
+                (Some(WritingOutcome::SentReaddressed), _) if d.owners_edit() => {
+                    OwnerAct::DraftSentAsWritten { draft: id.clone() }
+                }
                 (Some(WritingOutcome::SentEdited), _) if d.owners_edit() => {
                     OwnerAct::DraftSentAfterEdits { draft: id.clone() }
                 }
-                (Some(WritingOutcome::SentEdited), _) => {
+                (Some(WritingOutcome::SentEdited | WritingOutcome::SentReaddressed), _) => {
                     OwnerAct::DraftEditedNotOwners { draft: id.clone() }
                 }
-                (_, "rejected") if d.resolved_by() == crate::closure::Actor::Owner => {
+                (None, "rejected") if d.resolved_by() == crate::closure::Actor::Owner => {
                     OwnerAct::DraftRejected { draft: id.clone() }
                 }
-                (_, "rejected") => OwnerAct::DraftRejectedNotOwners { draft: id.clone() },
-                _ => return None,
+                (None, "rejected") => OwnerAct::DraftRejectedNotOwners { draft: id.clone() },
+                (None, _) => return None,
             }
         }
         Cite::Outcome { draft, verdict, .. } => OwnerAct::DraftOutcome {
@@ -1877,6 +1880,15 @@ mod tests {
         // Round-trips.
         let back: Attempts = serde_json::from_value(serde_json::to_value(&a).unwrap()).unwrap();
         assert_eq!(back, a);
+    }
+
+    #[test]
+    fn readdressed_draft_citation_reads_as_a_release() {
+        let d = crate::outbox::readdressed_reply();
+        assert_eq!(
+            act_of(&Cite::Draft(d.id.clone()), &[&d], &Stores::default()),
+            Some(OwnerAct::DraftSentAsWritten { draft: d.id })
+        );
     }
 
     /// The owner's ruling (2026-09-27): a reject or an edit rides under "The

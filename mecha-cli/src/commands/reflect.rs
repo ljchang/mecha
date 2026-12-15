@@ -1161,7 +1161,7 @@ fn rejection_intervention(item: &mecha_core::outbox::OutboxItem) -> Option<Inter
             item.id,
             // The words only: a pin holds the owner's local path and a
             // hash, and this text can end in a learned rule.
-            pretty(&mecha_core::carried::without_files(&item.args))
+            pretty(&mecha_core::carried::words(&item.tool, &item.args))
         ),
         text: format!("the user rejected the draft, saying: {reason}"),
         aftermath: "nothing was sent".to_string(),
@@ -1225,10 +1225,10 @@ fn given_at_staging<'a>(
 fn outbox_intervention(item: &mecha_core::outbox::OutboxItem) -> Intervention {
     let pretty =
         |v: &serde_json::Value| serde_json::to_string_pretty(v).unwrap_or_else(|_| v.to_string());
-    // The words only: the files a draft carries are pins, not prose, and
-    // an owner's local path has no business in a reflection.
-    let before = mecha_core::carried::without_files(&item.args_before);
-    let after = mecha_core::carried::without_files(&item.args);
+    // Neither an owner's local path nor a reply's new addresses belong
+    // in any of the three parts the reflector reads.
+    let before = mecha_core::carried::words(&item.tool, &item.args_before);
+    let after = mecha_core::carried::words(&item.tool, &item.args);
     Intervention {
         trigger: Trigger::Edit,
         context: format!(
@@ -1596,6 +1596,37 @@ mod tests {
         let a = decide(&answer, &reason, &given_at_staging(&item, &[], &[]));
         assert_eq!((a.class, a.basis), (Class::Unknown, Basis::NoRecord));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn readdressed_words_alone_reach_both_reflectors() {
+        use serde_json::json;
+        let mut item: mecha_core::outbox::OutboxItem = serde_json::from_value(json!({
+            "id":"d1", "tool":"mail__mail_reply", "status":"sent", "summary":"a reply",
+            "args_before":{"body":"Thursday works."},
+            "args":{"body":"Friday works.", "recipients":{
+                "to":["desk@example.edu"],"cc":["chair@example.com"],
+                "answers":{"id":"m1","from":"sender@example.edu"}
+            }},
+            "created_at":"2026-09-20T12:00:00Z", "edited_by":"owner", "resolved_by":"owner"
+        }))
+        .unwrap();
+        assert!(item.mineable_as_writing());
+        // Even an old baseline that carried a list must be safe to quote.
+        item.args_before["recipients"] = item.args["recipients"].clone();
+        item.args_before["recipients"]["to"] = json!(["old@example.com"]);
+        let edit = outbox_intervention(&item);
+        assert!(edit.context.contains("Thursday works."));
+        assert!(edit.text.contains("Friday works."));
+        assert!(edit.aftermath.contains("Friday works."));
+        item.status = "rejected".into();
+        item.reason = Some("Wrong day".into());
+        let reject = rejection_intervention(&item).unwrap();
+        for i in [edit, reject] {
+            for text in [i.context, i.text, i.aftermath] {
+                assert!(!text.contains('@') && !text.contains("answers"), "{text}");
+            }
+        }
     }
 
     /// R16a: a draft the owner rejected with a reason reaches the reflector

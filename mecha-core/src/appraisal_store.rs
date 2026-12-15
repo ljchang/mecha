@@ -3603,6 +3603,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn readdressed_is_an_edit_for_the_appraisals_prediction() {
+        let drafts = [crate::outbox::readdressed_reply()];
+        let end: DateTime<Utc> = "2026-09-20T12:00:00Z".parse().unwrap();
+        let at = end + chrono::Duration::hours(1);
+        assert_eq!(
+            observe("s1", None, end, &acts(&drafts), at),
+            ObservedAct::Act {
+                act: ExpectedAct::Edited,
+                at
+            }
+        );
+    }
+
     /// R37's boundary: "no act" becomes the act that happened only once the
     /// output's store patience has elapsed from the session's end — the
     /// doctor's constant, or the charter line watching the outbox. An act

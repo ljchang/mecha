@@ -8317,16 +8317,17 @@ impl Agent {
             // then what leaves. A file that cannot be pinned stages nothing.
             // And an argument that is the release's alone is not staged:
             // it would be released as if the owner had said it.
-            let pinned = match tool.release_only_arg() {
-                Some(key) => crate::carried::release_only_at_staging(&staged_args, key),
-                None => Ok(()),
-            }
-            .and_then(|()| match tool.carried_files_arg() {
-                Some(key) => {
-                    crate::carried::pin(&mut staged_args, key, &cx.tools, route.store.root())
-                }
-                None => Ok(()),
-            });
+            let pinned =
+                crate::carried::release_only_at_staging(&staged_args, tool.release_only_arg())
+                    .and_then(|()| match tool.carried_files_arg() {
+                        Some(key) => crate::carried::pin(
+                            &mut staged_args,
+                            key,
+                            &cx.tools,
+                            route.store.root(),
+                        ),
+                        None => Ok(()),
+                    });
             let staging = pinned.map_err(|why| anyhow::anyhow!(why)).and_then(|()| {
                 route.store.stage(
                     name,
@@ -22688,8 +22689,8 @@ justification = "echo is off on this box"
         fn carried_files_arg(&self) -> Option<&'static str> {
             Some("attachments")
         }
-        fn release_only_arg(&self) -> Option<&'static str> {
-            Some("expect_recipients")
+        fn release_only_arg(&self) -> &'static [&'static str] {
+            &["expect_recipients", "recipients"]
         }
         async fn call(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput> {
             MustNotRun.call(input, ctx).await
@@ -22700,6 +22701,15 @@ justification = "echo is off on this box"
     /// that word is the release's, and staged it would be released as theirs.
     #[tokio::test]
     async fn a_draft_is_not_staged_carrying_the_releases_own_argument() {
+        cannot_stage("expect_recipients").await;
+    }
+
+    #[tokio::test]
+    async fn readdressed_reply_cannot_be_staged_by_a_run() {
+        cannot_stage("recipients").await;
+    }
+
+    async fn cannot_stage(key: &str) {
         let turns = vec![
             assistant(
                 vec![Block::ToolUse {
@@ -22708,7 +22718,7 @@ justification = "echo is off on this box"
                     input: json!({
                         "to": "ines@example.edu",
                         "body": "hi",
-                        "expect_recipients": {"to": ["ines@example.edu"]},
+                        (key): {"to": ["ines@example.edu"]},
                     }),
                 }],
                 StopReason::ToolUse,
@@ -22717,7 +22727,7 @@ justification = "echo is off on this box"
         ];
         let (mut agent, _) = agent_with(turns, PermissionMode::ReadOnly);
         agent.registry.insert(Arc::new(SendsFiles));
-        let (route, root) = outbox_route("release-only");
+        let (route, root) = outbox_route(key);
         agent.set_outbox(Arc::clone(&route));
         let mut convo = Conversation::from(vec![Message::user("send it")]);
         agent.run(&mut convo, None).await.unwrap();

@@ -1759,6 +1759,7 @@ pub fn of_session(
                 (1.0, Agency::Own)
             }
             (Some(crate::outbox::WritingOutcome::SentUnchanged), _) => continue,
+            (Some(crate::outbox::WritingOutcome::SentReaddressed), _) => continue,
             // The edited and rejected verdicts, by the same rule going
             // forward (ruling 2A→C, `OutboxItem::drafting_verdict_signs`):
             // the owner's stamped act signs, a stamped act that is not the
@@ -1785,7 +1786,7 @@ pub fn of_session(
             // Still pending: the owner has not said anything yet, and reading
             // silence as either answer is what a queue nobody has reached
             // would turn into a verdict.
-            _ => continue,
+            (None, _) => continue,
         };
         errors.push(GoalError {
             related: Vec::new(),
@@ -1799,8 +1800,8 @@ pub fn of_session(
             // exposure error — a draft they rewrote in `$EDITOR` sends their
             // words, not mecha's, and the review that caught the difference
             // is the mechanism working, not something that should itself read
-            // as `Embarrassment`. Only `SentUnchanged` is mecha's text
-            // actually reaching a third party.
+            // as `Embarrassment`. Of the verdicts above, only `SentUnchanged`
+            // has mecha's text actually reaching a third party.
             visible: item.writing_outcome() == Some(crate::outbox::WritingOutcome::SentUnchanged),
             controllable: None,
             cite: Cite::Draft(item.id.clone()),
@@ -3724,6 +3725,40 @@ mod tests {
             Some(stats.taint),
             "2026-08-27T00:00:00Z".into(),
         )
+    }
+
+    #[test]
+    fn readdressed_reply_gives_no_drafting_verdict() {
+        let d = crate::outbox::readdressed_reply();
+        assert!(built(&stats(), &[&d], &[]).errors.is_empty());
+    }
+
+    #[test]
+    fn readdressed_reply_is_not_the_models_own_exposure() {
+        use crate::anticipation::{Outcome, OutcomeInput, Prediction, Source, Verdict};
+        let mut d = crate::outbox::readdressed_reply();
+        let p = Prediction::new(d.args.clone(), Default::default(), Source::Owner, false);
+        // Even a stored attribution cannot override the draft's actual edit.
+        d.outcomes.push(
+            Outcome {
+                id: "o1".into(),
+                recorded_at: d.resolved_at.clone().unwrap(),
+                observation: OutcomeInput {
+                    prediction_id: p.id.clone(),
+                    verdict: Verdict::ErrorExposed,
+                    evidence: "The date was wrong.".into(),
+                    attributable_to_mecha: true,
+                    supersedes: None,
+                },
+            }
+            .into(),
+        );
+        d.predictions.push(p.into());
+        let a = built(&stats(), &[&d], &[]);
+        assert_eq!(a.errors.len(), 1);
+        assert_eq!(a.errors[0].channel, Channel::Commitment);
+        assert_eq!(a.errors[0].agency, Agency::Owner);
+        assert!(!a.errors[0].visible);
     }
 
     /// The one channel that says something went well, and the reason the

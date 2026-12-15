@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The owner can re-address a staged reply through `mecha outbox edit --json`.**
+  Only the owner can release that edit. The reply stays in its thread and
+  stops if it would answer a different message. Changing only To or Cc
+  keeps the draft's wording out of writing corrections.
 - **A calendar tab in the web app.** The week across every mail account's
   calendars, read without a model: a toggle per calendar, an event's time,
   place, people and description on a click, and the same week as a list on

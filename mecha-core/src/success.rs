@@ -6,9 +6,9 @@
 //! and it needs no new recording, because each kind is an act the owner
 //! already performs, in the store that already owns it:
 //!
-//! - **a draft sent unchanged by the owner** — a model-written message the
-//!   owner released as drafted: `OutboxItem::owners_unchanged_release`, the
-//!   release stamped `owner` (#352). A run's shell approving its own draft is
+//! - **a draft the owner sent as written**, even when the owner changed
+//!   who a reply reaches. The release must be stamped `owner` (#352).
+//!   A run's shell approving its own draft is
 //!   no success, and a release whose actor cannot be read (every one from
 //!   before the stamp) is listed as unknown;
 //! - **a task closed `done`** that no recorded reopen undoes (1b's closure
@@ -36,7 +36,7 @@
 //! **Writing exemplars ride on it, in shadow.** A draft sent unchanged is the
 //! positive half of the comparison `reflect` mines from edits
 //! (`mined_outbox`), and its exemplar is the draft itself, verbatim — its
-//! tool, the arguments that went out, the situation keyed the way an edit's
+//! tool, its arguments without the owner's list, the situation keyed as an edit's
 //! lesson is (the drafting tool), and an [`Origin`] from the staging taint.
 //! No model call makes one. **Nothing serves an exemplar to a run in this
 //! row**: the only reader is the owner's readout (`mecha sessions
@@ -135,8 +135,7 @@ pub struct Exemplar {
     pub item: String,
     /// The drafting tool, by registry name.
     pub tool: String,
-    /// The arguments that went out — equal to the drafted ones, which is
-    /// what "unchanged" means.
+    /// The draft as written, without the recipients the owner chose.
     pub args: serde_json::Value,
     pub session: Option<String>,
     /// Keyed as an edit's lesson is: the drafting tool, nothing else. The
@@ -361,14 +360,18 @@ fn placed(out: &mut Successes, success: &Success, facts: &dyn SessionFacts) -> b
 }
 
 /// A model's message draft sent as written, whoever released it — the
-/// candidates; [`derive`] keeps the owner's (`OutboxItem::
-/// owners_unchanged_release`, R16a's ruling D3 carried to releases). A run's
+/// candidates include a reply the owner re-addressed. [`derive`] checks
+/// the release stamp separately (R16a's ruling D3). A run's
 /// shell that approves its own draft is no success; a release whose actor
 /// this build cannot read — every release from before the stamp — is listed
 /// as unknown, never standing: the set starts from stamped releases, empty
 /// of pre-stamp history by design, and says what it left out.
 fn sent_unchanged(item: &OutboxItem) -> bool {
-    item.writing_outcome() == Some(crate::outbox::WritingOutcome::SentUnchanged)
+    use crate::outbox::WritingOutcome;
+    matches!(
+        item.writing_outcome(),
+        Some(WritingOutcome::SentUnchanged | WritingOutcome::SentReaddressed)
+    )
 }
 
 /// Derive the success set from the stores that own each act.
@@ -408,7 +411,7 @@ pub fn derive(src: &Sources<'_>, facts: &dyn SessionFacts) -> Successes {
         // cannot read — including every release from before the stamp — is
         // listed, as a closure by an unreadable actor is below, so the
         // readout says what it left out (review of #352).
-        if !item.owners_unchanged_release() {
+        if item.resolved_by() != Actor::Owner {
             out.unknown.push(Unknown {
                 pointer: success.act.pointer(),
                 why: "released by an actor this build cannot read (or before who released it \
@@ -419,7 +422,7 @@ pub fn derive(src: &Sources<'_>, facts: &dyn SessionFacts) -> Successes {
         out.exemplars.push(Exemplar {
             item: item.id.clone(),
             tool: item.tool.clone(),
-            args: item.args.clone(),
+            args: crate::carried::without_recipients(&item.tool, &item.args),
             session: item.session_id.clone(),
             // Through the door, keyed on the tool alone: the item's
             // `workspace` is the drafting jail, which is not the workspace
@@ -635,6 +638,27 @@ mod tests {
 
     fn admitted() -> Facts {
         Facts::default().with(DANA, Seen::Admitted, Some(true))
+    }
+
+    #[test]
+    fn readdressed_writing_is_an_exemplar_on_an_owner_release() {
+        let mut d = crate::outbox::readdressed_reply();
+        d.session_id = Some(DANA.into());
+        let read = |d: &OutboxItem| {
+            derive(
+                &Sources {
+                    drafts: std::slice::from_ref(d),
+                    ..Default::default()
+                },
+                &admitted(),
+            )
+        };
+        let set = read(&d);
+        assert_eq!(set.standing.len(), 1);
+        assert!(set.unknown.is_empty());
+        assert_eq!(set.exemplars[0].args, d.args_before);
+        d.resolved_by = Some(Actor::OwnerApproved);
+        assert!(read(&d).standing.is_empty());
     }
 
     /// Row 2e-4's first acceptance: a draft sent unchanged is mined as an
