@@ -71,6 +71,11 @@ pub enum Withdrawal {
     Removed(Switch),
     /// A live switch checks for withdrawal only while it waits.
     Asked(Switch),
+    /// The switch was there and could not be reached: the lock could not be
+    /// taken, the orphan could not be removed, or the marker could not be
+    /// written. Said, never folded into "nothing was pending" — the runs on
+    /// that router are still waiting.
+    Failed(Switch, String),
 }
 
 /// [`Holds::census`]'s answer: live holds, and files that may be.
@@ -159,23 +164,31 @@ fn unreadable(path: &Path, base: &str) -> Switch {
 }
 
 /// Only the lock owner may remove the file. A busy lock can also belong
-/// to another cancel, so read the file after trying the lock.
+/// to another cancel, so read the file after trying the lock. `None` means
+/// no switch file was there; every failure to act on one is `Failed`.
 fn withdraw_path(path: &Path, base: &str) -> Option<Withdrawal> {
     if !path.exists() {
         return None;
     }
-    let lock = try_switch_lock(path, 1)
-        .inspect_err(|e| tracing::warn!("{e:#}"))
-        .ok()?;
+    let lock = match try_switch_lock(path, 1) {
+        Ok(lock) => lock,
+        Err(e) => {
+            let switch = read::<Switch>(path).unwrap_or_else(|| unreadable(path, base));
+            return Some(Withdrawal::Failed(switch, format!("{e:#}")));
+        }
+    };
     let switch = match read::<Switch>(path) {
         Some(s) => s,
         None if path.exists() => unreadable(path, base),
         None => return None,
     };
     if let Some(_lock) = lock {
-        std::fs::remove_file(path)
-            .inspect_err(|e| tracing::warn!("removing {}: {e}", path.display()))
-            .ok()?;
+        if let Err(e) = std::fs::remove_file(path) {
+            return Some(Withdrawal::Failed(
+                switch,
+                format!("removing {}: {e}", path.display()),
+            ));
+        }
         for ext in MARKERS {
             let _ = std::fs::remove_file(path.with_extension(ext));
         }
@@ -183,13 +196,13 @@ fn withdraw_path(path: &Path, base: &str) -> Option<Withdrawal> {
     }
     // A switcher that cannot read its own file stops at its next check.
     if switch.pid != 0 {
-        write_marker(
+        if let Err(e) = write_marker(
             &path.with_extension("withdraw"),
             switch.pid,
             switch.started_at,
-        )
-        .inspect_err(|e| tracing::warn!("{e:#}"))
-        .ok()?;
+        ) {
+            return Some(Withdrawal::Failed(switch, format!("{e:#}")));
+        }
     }
     Some(Withdrawal::Asked(switch))
 }
@@ -513,9 +526,17 @@ impl Holds {
     /// Reach every switch, including routers the config no longer follows.
     /// Sweep stray markers even if their JSON is gone, but leave a live
     /// switcher's markers and temporary files to it.
-    pub fn withdraw_all_switches(&self) -> Vec<Withdrawal> {
-        let Ok(entries) = std::fs::read_dir(&self.dir) else {
-            return Vec::new();
+    ///
+    /// A holds directory that does not exist holds no switch; one that cannot
+    /// be read is an error, never "nothing pending".
+    pub fn withdraw_all_switches(&self) -> Result<Vec<Withdrawal>> {
+        let entries = match std::fs::read_dir(&self.dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => {
+                return Err(anyhow::Error::new(e)
+                    .context(format!("reading the switches in {}", self.dir.display())))
+            }
         };
         let mut out = Vec::new();
         for entry in entries.flatten() {
@@ -547,7 +568,7 @@ impl Holds {
                 }
             }
         }
-        out
+        Ok(out)
     }
 
     /// Ask the switch waiting on `base_url` to load `to` to stop waiting — it
@@ -764,7 +785,7 @@ mod tests {
         let first = h.begin_switch(ROUTER, None, "b").unwrap().unwrap();
         assert!(first.still_pending());
         first.past_the_wait().unwrap();
-        let outcomes = h.withdraw_all_switches();
+        let outcomes = h.withdraw_all_switches().unwrap();
         assert!(matches!(outcomes.as_slice(), [Withdrawal::Asked(s)] if s.to == "b"));
         let pending = h.pending(ROUTER).unwrap();
         assert_eq!(pending.started_at, first.started_at);
@@ -783,7 +804,7 @@ mod tests {
         let h = holds("cancel-switch");
         let first = h.begin_switch(ROUTER, None, "b").unwrap().unwrap();
         assert!(first.still_pending());
-        h.withdraw_all_switches();
+        h.withdraw_all_switches().unwrap();
         let Err(pending) = h.begin_switch(ROUTER, None, "c").unwrap() else {
             panic!("a second switch started during the first load");
         };
@@ -851,7 +872,7 @@ mod tests {
         assert!(next.still_pending());
         drop(next);
         assert!(marker.exists());
-        assert!(h.withdraw_all_switches().is_empty());
+        assert!(h.withdraw_all_switches().unwrap().is_empty());
         assert!(!marker.exists());
     }
 
@@ -891,11 +912,11 @@ mod tests {
             panic!("a switch started while another held the lock");
         };
         assert!(err.to_string().contains("starting or finishing"));
-        h.withdraw_all_switches();
+        h.withdraw_all_switches().unwrap();
         assert!(marker.exists());
         assert!(temp.exists());
         drop(lock);
-        h.withdraw_all_switches();
+        h.withdraw_all_switches().unwrap();
         assert!(!marker.exists());
         assert!(!temp.exists());
         assert!(path.with_extension("lock").exists());
@@ -952,7 +973,7 @@ mod tests {
 
         // A stray marker with no JSON is still swept.
         assert!(marker.exists());
-        h.withdraw_all_switches();
+        h.withdraw_all_switches().unwrap();
         assert!(!marker.exists(), "cancel-switch left a stale marker");
 
         // A finished switch takes its marker with it.
@@ -1040,7 +1061,7 @@ mod tests {
         old_temp(&old_tmp);
         std::fs::write(&young_tmp, b"").unwrap();
         assert!(marker.exists());
-        h.withdraw_all_switches();
+        h.withdraw_all_switches().unwrap();
         assert!(!marker.exists(), "cancel-switch left a stale .past");
         assert!(!old_tmp.exists(), "cancel-switch left an old temp file");
         assert!(
@@ -1094,10 +1115,13 @@ mod tests {
         std::fs::write(h.dir.join("switch-elsewhere.json"), b"damaged").unwrap();
         let mut to: Vec<String> = h
             .withdraw_all_switches()
+            .unwrap()
             .into_iter()
             .map(|outcome| match outcome {
                 Withdrawal::Removed(s) => s.to,
-                Withdrawal::Asked(_) => panic!("an orphan was treated as live"),
+                Withdrawal::Asked(_) | Withdrawal::Failed(..) => {
+                    panic!("an orphan was treated as live, or not reached")
+                }
             })
             .collect();
         to.sort();
@@ -1155,5 +1179,50 @@ mod tests {
         assert_eq!(told.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert_eq!(h.live(ROUTER).len(), 1);
         drop(held);
+    }
+
+    /// A cancel that cannot act says so: with a switch live and the holds
+    /// directory read-only, the withdraw marker cannot be written, and the
+    /// answer is `Failed`, never "no switch was pending" (review of #1099).
+    /// An unreadable holds directory is an error the same way.
+    #[test]
+    fn a_cancel_that_cannot_act_says_so() {
+        use std::os::unix::fs::PermissionsExt;
+        if unsafe { libc::geteuid() } == 0 {
+            return; // root writes through a read-only directory
+        }
+        let h = holds("cancel-fails");
+        let switching = h.begin_switch(ROUTER, Some("a"), "b").unwrap().unwrap();
+        let open = std::fs::metadata(&h.dir).unwrap().permissions();
+        std::fs::set_permissions(&h.dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let outcome = h.withdraw_switch(ROUTER);
+        let all = h.withdraw_all_switches();
+        std::fs::set_permissions(&h.dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let unreadable = h.withdraw_all_switches();
+        std::fs::set_permissions(&h.dir, open).unwrap();
+
+        assert!(
+            matches!(&outcome, Some(Withdrawal::Failed(s, _)) if s.to == "b"),
+            "a cancel that could not write its marker was not reported: {outcome:?}"
+        );
+        assert!(
+            matches!(all.unwrap().as_slice(), [Withdrawal::Failed(s, _)] if s.to == "b"),
+            "withdraw_all folded the failure away"
+        );
+        assert!(
+            unreadable.is_err(),
+            "an unreadable holds directory read as no switches"
+        );
+        assert!(
+            switching.still_pending(),
+            "a failed cancel still withdrew the switch"
+        );
+        assert!(
+            holds("cancel-missing")
+                .withdraw_all_switches()
+                .unwrap()
+                .is_empty(),
+            "a holds directory that does not exist is no switches"
+        );
     }
 }

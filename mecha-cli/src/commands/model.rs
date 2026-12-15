@@ -780,7 +780,7 @@ fn cancel_switch() -> Result<()> {
     use mecha_core::hold::Withdrawal;
 
     let holds = mecha_core::hold::Holds::open_default()?;
-    let withdrawn = holds.withdraw_all_switches();
+    let withdrawn = holds.withdraw_all_switches()?;
     for outcome in &withdrawn {
         match outcome {
             Withdrawal::Removed(s) => eprintln!(
@@ -790,13 +790,33 @@ fn cancel_switch() -> Result<()> {
                 s.pid,
                 s.started_at.format("%H:%M:%SZ")
             ),
+            // No readable identity, so no marker: the switcher stops at its
+            // next check because it cannot read its own file either.
+            Withdrawal::Asked(s) if s.pid == 0 => eprintln!(
+                "the switch file on {} cannot be read and a switcher still holds it; that \
+                 switcher stops at its next check",
+                s.base_url
+            ),
             Withdrawal::Asked(s) => eprintln!(
                 "asked the switch to {} on {} (pid {}) to withdraw: it stops if it is still waiting \
                  for runs, and finishes if its load has begun — `mecha model list` shows which",
                 s.to, s.base_url, s.pid
             ),
+            Withdrawal::Failed(s, why) => eprintln!(
+                "could not withdraw the switch to {} on {} (pid {}): {why}; runs on that router \
+                 are still waiting for it",
+                s.to, s.base_url, s.pid
+            ),
         }
     }
+    let failed = withdrawn
+        .iter()
+        .filter(|w| matches!(w, Withdrawal::Failed(..)))
+        .count();
+    anyhow::ensure!(
+        failed == 0,
+        "{failed} switch(es) could not be withdrawn; nothing about them changed"
+    );
     if withdrawn.is_empty() {
         eprintln!("no switch is pending");
     }
