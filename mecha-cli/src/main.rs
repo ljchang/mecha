@@ -7,10 +7,8 @@ mod commands;
 mod editor;
 mod exe;
 mod follow;
-mod harness_probe;
 mod interrupt;
 mod logs;
-mod pointwise_pass;
 mod probe;
 mod render;
 mod review_policy;
@@ -279,16 +277,6 @@ pub struct GlobalOpts {
     #[arg(long, global = true)]
     pub no_situation_brief: bool,
 
-    /// Serve no past appraisal through `goal_context`, whatever `[agent]
-    /// past_appraisals` says (`Lever::PastAppraisals`).
-    #[arg(long, global = true)]
-    pub no_past_appraisals: bool,
-
-    /// Serve no planning success example through `goal_context`, whatever
-    /// `[agent] success_examples` says (`Lever::SuccessExamples`).
-    #[arg(long, global = true)]
-    pub no_success_examples: bool,
-
     /// Make no in-run appraiser for the run, whatever `[agent]
     /// in_run_appraisal` says (`Lever::InRunAppraisal`).
     #[arg(long, global = true)]
@@ -453,13 +441,6 @@ pub enum Command {
     /// which step failed roughly one time in seven and the whole design is
     /// arranged so that being wrong costs one measurement.
     Diagnose(commands::diagnose::Args),
-
-    /// The harness improving itself, on the record: `ruminate` diagnoses one
-    /// change nightly, measures it by counterfactual replay of recent
-    /// sessions, and auto-applies only a measured, holdout-confirmed config
-    /// win — reversibly, through an override layer your own config always
-    /// beats. Everything else stages here for review.
-    Harness(commands::harness::Args),
 
     /// A designed comparison over a chosen set of runs: arms that vary the
     /// closed lever set, a control, a prediction per treatment arm, and one
@@ -654,7 +635,7 @@ impl Command {
     /// the holder it waits on (`trigger <name>`, `web chat`) — the place to
     /// look (review of #350).
     fn is_one_run(&self) -> bool {
-        use commands::{exp, frontdoor, harness, mail, questions, sessions, tasks};
+        use commands::{exp, frontdoor, mail, questions, sessions, tasks};
         match self {
             #[cfg(feature = "memory-prototype")]
             // Memory commands with explicit local endpoint/model arguments manage
@@ -702,26 +683,14 @@ impl Command {
                 Some(frontdoor::Cmd::Extract { .. } | frontdoor::Cmd::Triage { .. })
             ),
             Command::Questions(a) => matches!(a.cmd, Some(questions::Cmd::Answer { .. })),
-            // `null` replays on the served model as `ruminate` does, so a
-            // switch must wait for it too: unheld, the model could change
-            // between its pick and its replays, and they would name the old
-            // one — the load `diagnose::Pick` exists to prevent. It spawns no
-            // `mecha` child, so it cannot deadlock a switch (review of #726).
-            Command::Harness(a) => matches!(
-                a.cmd,
-                harness::Cmd::Ruminate { .. } | harness::Cmd::Null { .. }
-            ),
             Command::Exp(a) => matches!(a.cmd, exp::Cmd::Run { .. } | exp::Cmd::Judge { .. }),
             // The collector's summary pass holds the router for itself, after
             // the collection, and refuses rather than waits on a switch: held
             // for the command's life, a switch would wait behind eight minutes
             // of `gh` calls for a pass that has not started.
             Command::Github(_) => false,
-            // `appraise --probe` and `compare` replay sessions against a model.
-            Command::Sessions(a) => matches!(
-                a,
-                sessions::Args::Appraise { probe: true, .. } | sessions::Args::Compare { .. }
-            ),
+            // `appraise --probe` replays sessions against a model.
+            Command::Sessions(a) => matches!(a, sessions::Args::Appraise { probe: true, .. }),
             // `persona memory write` runs the memory writer on the local
             // model, so it holds and follows like `distill`; every other
             // `persona` verb reads or edits the store and runs no model.
@@ -822,7 +791,6 @@ impl Command {
             | Command::Setup(_)
             | Command::Serve(_)
             | Command::Diagnose(_)
-            | Command::Harness(_)
             | Command::Exp(_)
             | Command::Frontdoor(_)
             | Command::Tasks(_)
@@ -993,7 +961,7 @@ async fn follow_the_loaded_model(global: &GlobalOpts, may_follow: bool) {
     let Ok(cfg) = load_config(global) else { return };
     // A process given `--model` or `--provider` has named what it runs, so it
     // does not follow — the passes that resolve `cfg.provider(global.provider)`
-    // themselves (pointwise, gossip, …) never reach `setup`'s pin. It
+    // themselves (gossip, …) never reach `setup`'s pin. It
     // is still observed: its permit pool is sized to what is loaded.
     let follows = may_follow && global.model.is_none() && global.provider.is_none();
     let line = mecha_core::provider::router::CommandLine {
@@ -1149,7 +1117,6 @@ async fn dispatch() -> Result<()> {
         Command::Features(args) => commands::features::execute(args).await,
         Command::Serve(args) => commands::serve::execute(args, cli.global.dynamic_goals).await,
         Command::Diagnose(args) => commands::diagnose::execute(&cli.global, args).await,
-        Command::Harness(args) => commands::harness::execute(&cli.global, args).await,
         Command::Exp(args) => {
             let edits = commands::exp::arm_edits(&Cli::command(), &matches)?;
             commands::exp::execute(args, edits).await
@@ -1280,8 +1247,6 @@ mod tests {
             &["mecha", "tasks", "work", "task-1a2b3c4d"],
             &["mecha", "mail", "classify"],
             &["mecha", "frontdoor", "triage"],
-            &["mecha", "harness", "ruminate"],
-            &["mecha", "harness", "null"],
             &["mecha", "sessions", "appraise", "--probe"],
         ] {
             assert!(one_run(held), "{held:?} runs a model and must hold");
@@ -1292,7 +1257,6 @@ mod tests {
             &["mecha", "mail", "recent"],
             &["mecha", "frontdoor", "list"],
             &["mecha", "workflow", "list"],
-            &["mecha", "harness", "list"],
             &["mecha", "serve"],
             &["mecha", "sessions", "list"],
             &["mecha", "model", "list"],

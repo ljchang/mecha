@@ -1411,7 +1411,9 @@ impl Taint {
     /// 2f): a clean run's appraisal can speak of the owner's files. The
     /// section sits mid-brief, so it is matched anywhere in the text by its
     /// stem (`diagnose::APPRAISAL_STEM`); over-matching a user who types the
-    /// phrase only arms more, which is the safe direction.
+    /// phrase only arms more, which is the safe direction. No brief carries
+    /// the section or the digests below since 2026-12-14; both stems stay
+    /// for the transcripts recorded before.
     pub fn arm_for_content(&mut self, messages: &[Message]) {
         if messages.iter().any(|m| {
             m.content.iter().any(|b| match b {
@@ -3621,23 +3623,6 @@ impl Agent {
                 tools.step_checks_unavailable = true;
                 tools.step_escalation = None;
                 tools.plan_call = None;
-            }
-            // Past appraisals are keyed on the tool set the run record will
-            // name — this registry, after whatever a front-end withheld
-            // since the block was rendered (`PastAppraisals::for_registry`).
-            if tools.goal_appraisals.is_some() || tools.success_examples.is_some() {
-                let names: Vec<String> =
-                    self.registry.iter().map(|t| t.name().to_string()).collect();
-                if let Some(past) = tools.goal_appraisals.as_mut() {
-                    past.for_registry(&names);
-                }
-                // And success examples (2e-4b-1), on the same registry, for
-                // the same reason — and less what the owner has reopened
-                // since the pool was read, since one build drives many runs
-                // (both found on review of #342).
-                if let Some(successes) = tools.success_examples.as_mut() {
-                    successes.at_run_start(&names);
-                }
             }
             // Fresh counters, the caller's anchor: a question resume seeds
             // the goal the owner just answered, and it must reach this run
@@ -11248,214 +11233,6 @@ mod tests {
         }
     }
 
-    /// I2 (2c-2): past appraisals are served on demand through the
-    /// `goal_context` result and never pushed — the prefix (tools and
-    /// system) is the same bytes with the lever on and off, and no request
-    /// carries an appraisal until the model asks. The loop re-selects on the
-    /// registry the run carries. Fails if the lever touched the prefix or
-    /// pushed the text.
-    #[tokio::test]
-    async fn past_appraisals_reach_a_run_only_through_goal_context_and_never_the_prefix() {
-        let ask = || {
-            vec![
-                assistant(
-                    vec![Block::ToolUse {
-                        id: "g1".into(),
-                        name: "goal_context".into(),
-                        input: json!({"serves": "task:t-budget"}),
-                    }],
-                    StopReason::ToolUse,
-                ),
-                assistant(vec![Block::text("done")], StopReason::EndTurn),
-            ]
-        };
-        // Recorded with the tool set this registry carries.
-        let run = crate::situation::Situation::of_run(&["goal_context".into()], None).toward(Some(
-            crate::situation::GoalKey::Named("task:t-budget".parse().unwrap()),
-        ));
-        let mut seen_by_lever = Vec::new();
-        for lever in [false, true] {
-            let (agent, provider) = agent_with_tools(
-                ask(),
-                vec![Arc::new(crate::tool::goal_context::GoalContext)],
-                PermissionMode::Allow,
-            );
-            let mut cx = (**agent.context()).clone();
-            let mut tools = (*cx.tools).clone();
-            if lever {
-                // Selected against a registry the front-end has since
-                // narrowed: the loop's re-selection finds the record.
-                let built = crate::situation::Situation {
-                    tools: vec!["goal_context".into(), "kg_task_update".into()],
-                    ..run.clone()
-                };
-                tools.goal_appraisals = Some(crate::appraisal_store::PastAppraisals::select(
-                    crate::appraisal_store::clean_read_of(vec![
-                        crate::appraisal_store::test_row(
-                            "s-past",
-                            &run,
-                            true,
-                            "2026-09-22T00:00:00Z",
-                        ),
-                        crate::appraisal_store::test_row(
-                            "s-tainted",
-                            &run,
-                            false,
-                            "2026-09-23T00:00:00Z",
-                        ),
-                    ]),
-                    &built,
-                ));
-            }
-            cx.tools = Arc::new(tools);
-            let mut convo = Conversation::user("pick up the budget task");
-            agent.run_in(&cx, &mut convo, None).await.unwrap();
-            let seen = provider.seen.lock().unwrap().clone();
-            assert_eq!(seen.len(), 2);
-            let first_text = serde_json::to_string(&seen[0].messages).unwrap();
-            assert!(!first_text.contains("date quoted"), "never pushed");
-            seen_by_lever.push(seen);
-        }
-        let (off, on) = (&seen_by_lever[0], &seen_by_lever[1]);
-        for i in 0..2 {
-            assert_eq!(
-                serde_json::to_string(&off[i].tools).unwrap(),
-                serde_json::to_string(&on[i].tools).unwrap(),
-                "the tool list is the same bytes with the lever on and off"
-            );
-            assert_eq!(off[i].system, on[i].system, "and so is the system prompt");
-        }
-        let result = |reqs: &Vec<CompletionRequest>| -> String {
-            reqs[1]
-                .messages
-                .iter()
-                .flat_map(|m| m.content.iter())
-                .find_map(|b| match b {
-                    Block::ToolResult { content, .. } => Some(content.clone()),
-                    _ => None,
-                })
-                .unwrap()
-        };
-        assert!(!result(off).contains("past_appraisals"));
-        let served = result(on);
-        assert!(served.contains("date quoted"), "{served}");
-        assert!(served.contains("s-past"));
-        assert!(
-            !served.contains("s-tainted"),
-            "a tainted appraisal is never served"
-        );
-    }
-
-    /// L2 (2e-4b-1): a planning success example reaches a run only through
-    /// the `goal_context` result — the prefix is the same bytes with the
-    /// lever on and off, the first request carries none of it — and the
-    /// call that serves it arms `private`, which is R35's arming for the
-    /// owner's own work. The set is re-keyed on the registry the run starts
-    /// with, as past appraisals are. Fails if the lever touched the prefix,
-    /// pushed the sequence, served it from a tool that does not arm, or kept
-    /// the build's selection (found on review of #342).
-    #[tokio::test]
-    async fn success_examples_reach_a_run_only_through_goal_context_and_arm_private() {
-        let ask = || {
-            vec![
-                assistant(
-                    vec![Block::ToolUse {
-                        id: "g1".into(),
-                        name: "goal_context".into(),
-                        input: json!({"serves": "task:task-northwind-report"}),
-                    }],
-                    StopReason::ToolUse,
-                ),
-                assistant(vec![Block::text("done")], StopReason::EndTurn),
-            ]
-        };
-        let mut seen_by_lever = Vec::new();
-        for lever in [false, true] {
-            let (agent, provider) = agent_with_tools(
-                ask(),
-                vec![Arc::new(crate::tool::goal_context::GoalContext)],
-                PermissionMode::Allow,
-            );
-            let mut cx = (**agent.context()).clone();
-            let mut tools = (*cx.tools).clone();
-            if lever {
-                // Selected against the registry as rendered, before the
-                // front-end changed it (found on review of #342): there
-                // `kg_task_update` was registered and `goal_context` not
-                // yet, so the build served the example the run is *not* in
-                // the situation of and withheld the one it is. The loop
-                // re-keys on the registry the run starts with.
-                let goal = "task:task-northwind-report";
-                let pool = crate::planning::SuccessExamples {
-                    examples: vec![
-                        crate::planning::test_success(
-                            goal,
-                            "fs_read → shell ×2 → fs_write",
-                            "s-dana",
-                            &["goal_context"],
-                        ),
-                        crate::planning::test_success(
-                            goal,
-                            "kg_task_update → mail_send",
-                            "s-chat",
-                            &["kg_task_update"],
-                        ),
-                    ],
-                    withheld: Vec::new(),
-                };
-                let built = crate::situation::Situation::of_run(&["kg_task_update".into()], None);
-                let served = crate::planning::ServedSuccesses::fixed(pool, &built);
-                assert_eq!(
-                    served
-                        .served()
-                        .iter()
-                        .map(|e| e.source.as_str())
-                        .collect::<Vec<_>>(),
-                    vec!["s-chat"],
-                    "not vacuous: the build's registry picks the other one"
-                );
-                tools.success_examples = Some(served);
-            }
-            cx.tools = Arc::new(tools);
-            let mut convo = Conversation::user("pick up the Northwind Labs report");
-            agent.run_in(&cx, &mut convo, None).await.unwrap();
-            assert!(convo.taint.private, "goal_context arms private");
-            let seen = provider.seen.lock().unwrap().clone();
-            assert_eq!(seen.len(), 2);
-            let first = serde_json::to_string(&seen[0].messages).unwrap();
-            assert!(!first.contains("fs_write"), "never pushed");
-            seen_by_lever.push(seen);
-        }
-        let (off, on) = (&seen_by_lever[0], &seen_by_lever[1]);
-        for i in 0..2 {
-            assert_eq!(
-                serde_json::to_string(&off[i].tools).unwrap(),
-                serde_json::to_string(&on[i].tools).unwrap(),
-                "the tool list is the same bytes with the lever on and off"
-            );
-            assert_eq!(off[i].system, on[i].system, "and so is the system prompt");
-        }
-        let result = |reqs: &Vec<CompletionRequest>| -> String {
-            reqs[1]
-                .messages
-                .iter()
-                .flat_map(|m| m.content.iter())
-                .find_map(|b| match b {
-                    Block::ToolResult { content, .. } => Some(content.clone()),
-                    _ => None,
-                })
-                .unwrap()
-        };
-        assert!(!result(off).contains("tools_in_order"));
-        let served = result(on);
-        assert!(served.contains("fs_read → shell ×2 → fs_write"), "{served}");
-        assert!(served.contains("closure:c1"));
-        assert!(
-            !served.contains("s-chat"),
-            "keyed on the registry the run started with, not the build's"
-        );
-    }
-
     /// A long-lived conversation (a web chat) is handed a fresh brief each
     /// turn: the same situation is said once, and a changed one is a new
     /// block in the turn it changed on, the old one left where it was — so
@@ -14239,14 +14016,15 @@ justification = "echo is off on this box"
         assert!(send.denied, "the send should be recorded as denied");
     }
 
-    /// Row 2f (R38): a diagnostician's brief carrying a clean appraisal
-    /// opens its conversation private, so once it reads one outside page
-    /// the interlock refuses a model-chosen send — through the loop, not
-    /// only on the flag. Without the appraisal the same script sends, which
-    /// is the non-vacuous half (`SendTool` panics if it runs, so the control
-    /// swaps in one that records the call).
+    /// Row 2f (R38): a transcript holding a diagnostician's brief with its
+    /// appraisal section — no brief carries one since 2026-12-14, and one
+    /// recorded before still does — is private, so once it reads one outside
+    /// page the interlock refuses a model-chosen send — through the loop,
+    /// not only on the flag. Without the section the same script sends,
+    /// which is the non-vacuous half (`SendTool` panics if it runs, so the
+    /// control swaps in one that records the call).
     #[tokio::test]
-    async fn a_diagnostician_brief_carrying_an_appraisal_is_refused_a_send_after_a_fetch() {
+    async fn a_transcript_holding_an_appraisal_section_is_refused_a_send_after_a_fetch() {
         let script = || {
             vec![
                 assistant(
@@ -14268,36 +14046,21 @@ justification = "echo is off on this box"
                 assistant(vec![Block::text("stopped")], StopReason::EndTurn),
             ]
         };
-        let situation = crate::situation::Situation::default();
-        let read = crate::appraisal_store::clean_read_of(vec![crate::appraisal_store::test_row(
-            "s-1",
-            &situation,
-            true,
-            "2026-09-20T00:00:00Z",
-        )]);
-        let briefed = crate::diagnose::Evidence::default().with_appraisals(&read, &["s-1".into()]);
-        assert!(!briefed.appraisals.is_empty());
-
+        // The loop arms it off the transcript at run start (found on review
+        // of #329).
         let (mut agent, _) = agent_with(script(), PermissionMode::Allow);
         agent.registry.insert(Arc::new(UntrustedTool));
         agent.registry.insert(Arc::new(SendTool)); // panics if it ever runs
         agent.ctx_mut().security.trifecta = TrifectaPolicy::Block;
-        let mut convo = briefed.conversation("diagnose");
-        let outcome = agent.run(&mut convo, None).await.unwrap();
-        assert_eq!(outcome.blocked_sends, 1);
-        assert!(outcome.taint.private && outcome.taint.untrusted);
-
-        // And built by hand from the rendered brief — the construction
-        // `run_diagnostician` had before 2f: the loop arms it off the
-        // transcript at run start (found on review of #329).
-        let (mut agent, _) = agent_with(script(), PermissionMode::Allow);
-        agent.registry.insert(Arc::new(UntrustedTool));
-        agent.registry.insert(Arc::new(SendTool)); // panics if it ever runs
-        agent.ctx_mut().security.trifecta = TrifectaPolicy::Block;
-        let mut convo = Conversation::user(format!("{}\n---\ndiagnose", briefed.brief()));
+        let mut convo = Conversation::user(format!(
+            "{}\n{} this change\n---\ndiagnose",
+            crate::diagnose::Evidence::default().brief(),
+            crate::diagnose::APPRAISAL_STEM
+        ));
         assert!(!convo.taint.private);
         let outcome = agent.run(&mut convo, None).await.unwrap();
         assert_eq!(outcome.blocked_sends, 1);
+        assert!(outcome.taint.private && outcome.taint.untrusted);
 
         struct CountingSend(Arc<std::sync::atomic::AtomicUsize>);
         #[async_trait]

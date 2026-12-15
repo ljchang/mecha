@@ -46,7 +46,7 @@ pub struct RecordedCall {
     /// `None` degrades to its own batch of one — the strict positional
     /// matching this module did throughout. No production path produces it:
     /// `Trajectory` is never persisted, and every caller derives one fresh
-    /// from a transcript (`harness_probe`, `probe`, `commands::replay`), so
+    /// from a transcript (`probe`, `commands::replay`), so
     /// `extract` marks every call. The default is defensive, for the day this
     /// type is stored rather than a migration anyone is mid-way through.
     #[serde(default)]

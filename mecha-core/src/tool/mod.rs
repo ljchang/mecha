@@ -1060,23 +1060,7 @@ pub struct ToolCtx {
     pub goal_guidance: bool,
     /// Version seen by the provider that requested the current tool batch.
     pub goal_context_version: Arc<std::sync::Mutex<Option<crate::goal_context::ContextVersion>>>,
-    pub goal_lessons: Vec<crate::planning::Lesson>,
     pub goal_examples: Vec<crate::planning::Example>,
-    /// Past clean appraisals of this run's situation and goal, for
-    /// `goal_context` to serve on demand (I2, built as 2c-2). `None` is the
-    /// lever off (`Lever::PastAppraisals`), and the tool's answer is then
-    /// the bytes it was before the lever existed. Only a
-    /// [`crate::appraisal_store::Clean`] can be held here, so a tainted
-    /// appraisal cannot be served whatever the caller loaded.
-    pub goal_appraisals: Option<crate::appraisal_store::PastAppraisals>,
-    /// Planning success examples for `goal_context` to serve on demand (L2,
-    /// built as 2e-4b-1, R40), ahead of `goal_examples`. `None` is the lever
-    /// off (`Lever::SuccessExamples`), and the answer is then the bytes it
-    /// was before the lever existed. Holds the whole pool and is re-keyed
-    /// on the registry the run starts with (`ServedSuccesses::for_registry`),
-    /// as past appraisals are, since a front-end may withhold or insert a
-    /// tool after the block is rendered.
-    pub success_examples: Option<crate::planning::ServedSuccesses>,
     pub step_checks: Option<std::sync::Arc<std::sync::Mutex<Vec<crate::step::CheckRequest>>>>,
     /// Checks are enabled, but the run has no registered `shell`. Stamped
     /// by the agent each run; a missing queue alone can also mean that the
@@ -1401,10 +1385,7 @@ impl Default for ToolCtx {
             goal_commitments: None,
             goal_guidance: false,
             goal_context_version: Arc::default(),
-            goal_lessons: Vec::new(),
             goal_examples: Vec::new(),
-            goal_appraisals: None,
-            success_examples: None,
             step_checks: None,
             step_checks_unavailable: false,
             run_posture: None,

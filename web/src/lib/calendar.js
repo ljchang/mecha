@@ -11,6 +11,9 @@
 // day before in half the world, and the persona week view already paid for
 // that once.
 
+import { CLOSED_STATUSES } from './background.js';
+import { stampIn, isZone, toolSuffix } from './outbox-view.js';
+
 export const DAY_MINUTES = 24 * 60;
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -525,6 +528,21 @@ export function troubles(answer, now = new Date()) {
 }
 
 /**
+ * What Settings → Calendars counts, over the calendars it lists:
+ * `included` of `total`, and `unread`, the accounts that could not be read
+ * and have no calendars listed (one whose earlier list was carried forward
+ * is listed and counted, so it is not among them).
+ */
+export function countIncluded(groups, excluded = {}) {
+  const all = (groups ?? []).flatMap((g) => g.calendars ?? []);
+  return {
+    included: all.filter((c) => !excluded[c.key]).length,
+    total: all.length,
+    unread: (groups ?? []).filter((g) => g.error && !(g.calendars ?? []).length).length,
+  };
+}
+
+/**
  * A hue per layer, by its place in the answer: the golden angle keeps each
  * new calendar far from the ones before it, so twenty of them stay apart
  * where a hash onto a short palette put three on the same pink. The
@@ -539,6 +557,118 @@ export function layerHues(answer) {
     for (const c of a.calendars ?? []) hues.set(layerKey(a.account, c.id), Math.round((258 + i++ * 137.508) % 360));
   }
   return hues;
+}
+
+// ---------------------------------------------------------- mecha's own
+//
+// Due tasks and scheduled jobs beside the provider's events
+// (docs/CALENDAR-DESIGN.md §3.2). Each is given the shape of an event so
+// one placement draws all three views: a task is an all-day row on its due
+// date, a job's fire is a time with no length. Neither is an event: `kind`
+// says which, nothing writes one, and the detail links to its own page.
+
+/** The account name the two layers are grouped under. No mail account is
+ *  called this: `layerKey` of a real one holds its own name. */
+export const MECHA = '\u0000mecha';
+export const TASKS_LAYER = layerKey(MECHA, 'tasks');
+export const JOBS_LAYER = layerKey(MECHA, 'jobs');
+export const PENDING_LAYER = layerKey(MECHA, 'pending');
+/** Their colours, fixed, so they do not move as calendars come and go. */
+export const MECHA_HUES = { [TASKS_LAYER]: 42, [JOBS_LAYER]: 195, [PENDING_LAYER]: 300 };
+
+// An instant that says its own offset, and a wall clock that does not. A
+// staged event's stamp is the model's text, and `Date.parse` would read the
+// second in the browser's zone.
+const NAIVE_STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/;
+const OFFSET_STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+
+/**
+ * Staged new events waiting in the outbox (`/api/outbox`), drawn where
+ * they would land. Only a create is one: an update or a delete names no
+ * whole event (the reason `outbox-view.js` `editsAsEvent` gives; the short
+ * spelling of a create is drawn here too, though its card is the generic one). A draft whose times cannot
+ * be placed is counted in `unread`, never guessed at.
+ */
+export function pendingEvents(outbox) {
+  const events = [];
+  let unread = 0;
+  for (const d of outbox?.pending ?? []) {
+    // Both spellings a create is staged under (`review.rs` `label_for`).
+    if (!['calendar_create_event', 'calendar_create'].includes(toolSuffix(d?.tool))) continue;
+    // The draft's own `all_day` decides, as it does for the provider, which
+    // takes the date part of either stamp (`create_body`): an all-day event
+    // sent as midnight stamps keeps the days the stamps name, and is never
+    // moved into the owner's zone (a Tuesday would start on Monday evening
+    // anywhere west of the stamp).
+    const day = (x) => (typeof x === 'string' && (isDate(x) || OFFSET_STAMP.test(x) || NAIVE_STAMP.test(x)) ? x.slice(0, 10) : x);
+    // A stamp with no offset is a wall clock in the draft's `timezone`,
+    // UTC when it names none: what the provider is sent.
+    const zone = isZone(d.timezone) ? d.timezone : 'UTC';
+    const instant = (x) => (NAIVE_STAMP.test(x ?? '') ? stampIn(zone, x.slice(0, 10), x.slice(11, 16)) : x);
+    const s = d.all_day === true ? day(d.start_time) : instant(d.start_time);
+    const f = d.all_day === true ? day(d.end_time) : instant(d.end_time);
+    const allDay = isDate(s) && (f == null || isDate(f));
+    const timed = !d.all_day && OFFSET_STAMP.test(s ?? '') && OFFSET_STAMP.test(f ?? '') && Date.parse(f) >= Date.parse(s);
+    if (!allDay && !timed) {
+      unread += 1;
+      continue;
+    }
+    events.push({
+      kind: 'pending', event_id: String(d.id), title: d.headline ?? '', draft: d.id, for_account: d.account ?? null, tainted: d.tainted === true,
+      // `lastDay` reads a missing or same-day end as one day.
+      start_time: s, end_time: f ?? null, is_all_day: allDay, status: 'tentative', attendees: [],
+      account: MECHA, calendar_id: 'pending', calendar_name: 'Waiting in the outbox', layer: PENDING_LAYER,
+      key: `${PENDING_LAYER}\u0000${d.id}`,
+    });
+  }
+  return { events, unread };
+}
+
+/**
+ * Open tasks with a due date (`/api/tasks`), as all-day rows. A closed task
+ * is left out; a due date that is not a date is counted in `unread`.
+ */
+export function taskEvents(board) {
+  const events = [];
+  let unread = 0;
+  for (const t of board?.items ?? []) {
+    if (!t?.due_at || CLOSED_STATUSES.includes(t.status)) continue;
+    const due = String(t.due_at).slice(0, 10);
+    if (!isDate(due)) {
+      unread += 1;
+      continue;
+    }
+    events.push({
+      kind: 'task', event_id: String(t.id), title: t.name ?? '', overdue: !!t.overdue, project: t.project ?? null,
+      start_time: due, end_time: addDays(due, 1), is_all_day: true, status: 'confirmed', attendees: [],
+      account: MECHA, calendar_id: 'tasks', calendar_name: 'Due tasks', layer: TASKS_LAYER,
+      key: `${TASKS_LAYER}\u0000${t.id}`,
+    });
+  }
+  return { events, unread };
+}
+
+/**
+ * Each scheduled job's fires in the month (`/api/calendar/jobs`), as times
+ * with no length. `dense` names the jobs that fire too often to draw, and
+ * `problems` counts the job files that did not load: a layer missing one is
+ * partly unread, not empty.
+ */
+export function jobEvents(answer) {
+  const events = [];
+  const dense = [];
+  for (const j of answer?.jobs ?? []) {
+    if (j.dense) dense.push(j.name);
+    for (const at of j.fires ?? []) {
+      events.push({
+        kind: 'job', event_id: j.name, title: j.description || j.name, job: j.name,
+        start_time: at, end_time: at, is_all_day: false, status: 'confirmed', attendees: [],
+        account: MECHA, calendar_id: 'jobs', calendar_name: 'Scheduled jobs', layer: JOBS_LAYER,
+        key: `${JOBS_LAYER}\u0000${j.name}\u0000${at}`,
+      });
+    }
+  }
+  return { events, dense, problems: Number(answer?.problems) || 0 };
 }
 
 // ---------------------------------------------------------------- edits
@@ -560,6 +690,7 @@ export function draftAt(date, minutes, cal) {
   return {
     op: 'create', account: cal.account, calendar_id: cal.id, event_id: null,
     title: '', location: '', description: '', all_day: false,
+    repeat: 'none', until: '', guests_text: '',
     date, start: hhmm(start),
     end_date: end >= 1440 ? addDays(date, 1) : date, end: hhmm(end % 1440),
   };
@@ -570,6 +701,7 @@ export function draftOf(event, zone) {
   const base = {
     op: 'update', account: event.account, calendar_id: event.calendar_id, event_id: event.event_id,
     title: event.title ?? '', location: event.location ?? '', description: event.description ?? '',
+    guests_text: (event.attendees ?? []).join(', '),
   };
   if (event.is_all_day) {
     if (!isDate(event.start_time)) return null;
@@ -601,9 +733,11 @@ function stamps(form) {
  * `{ same: true }` when a change changes nothing. `was` is the form as it
  * opened (`draftOf`), for a change; a field left as it was is not sent.
  */
-export function editBody(form, was = null) {
+export function editBody(form, was = null, untitled = false) {
   const title = (form.title ?? '').trim();
-  if (!title) return { error: 'Give it a title.' };
+  // `untitled`: a change that is not the form's (a drag) leaves a missing
+  // title as it found it.
+  if (!title && !(untitled && form.op === 'update')) return { error: 'Give it a title.' };
   const when = stamps(form);
   if (when.error) return when;
   const head = { op: form.op, account: form.account, calendar_id: form.calendar_id };
@@ -611,6 +745,12 @@ export function editBody(form, was = null) {
   if (form.op === 'create') {
     const body = { ...head, title, ...times };
     for (const key of ['location', 'description']) if ((form[key] ?? '').trim()) body[key] = form[key].trim();
+    const rule = repeatOf(form);
+    if (rule.error) return rule;
+    if (rule.repeat) body.repeat = rule.repeat;
+    const invited = guestsOf(form.guests_text);
+    if (invited.error) return invited;
+    if (invited.list.length) body.attendees = invited.list;
     return { body };
   }
   const body = { ...head, event_id: form.event_id };
@@ -620,12 +760,133 @@ export function editBody(form, was = null) {
   for (const key of form.notes_locked ? ['location'] : ['location', 'description']) if ((form[key] ?? '') !== (was?.[key] ?? '')) body[key] = form[key] ?? '';
   const before = was ? stamps(was) : {};
   if (!was || !!was.all_day !== times.all_day || before.start_time !== times.start_time || before.end_time !== times.end_time) Object.assign(body, times);
+  // The whole list, and only when it is not the list the event had. An
+  // address the event already carried is the provider's, not something
+  // typed here: a change that never touched the field is not refused
+  // for it.
+  let guestsChanged = false;
+  if ((form.guests_text ?? '') !== (was?.guests_text ?? '')) {
+    const invited = guestsOf(form.guests_text);
+    if (invited.error) return invited;
+    const lower = (list) => list.map((a) => a.toLowerCase()).sort().join('\n');
+    guestsChanged = lower(invited.list) !== lower(guestWords(was?.guests_text));
+    if (guestsChanged) body.attendees = invited.list;
+  }
   if (Object.keys(body).length === 4) return { same: true };
+  if (guestsChanged && form.scope === 'following') return { error: 'Guests are changed on this one only, or in the calendar itself.' };
+  // How far a change to one of a series reaches. From this one on, the
+  // day and the kind stay: the series' rule names both (the server
+  // refuses the same, after reading the series).
+  if (form.scope === 'following') {
+    if (was && (form.date !== was.date || !!form.all_day !== !!was.all_day)) {
+      return { error: 'A change to this and all following keeps its day and stays all-day or timed. Move the day on this one only.' };
+    }
+    body.scope = 'following';
+  }
   return { body };
 }
 
-/** What deleting `event` sends. */
-export const deleteBody = (event) => ({ op: 'delete', account: event.account, calendar_id: event.calendar_id, event_id: event.event_id });
+/** A guests field's entries as typed, unjudged. */
+export const guestWords = (text) => String(text ?? '').split(/[\s,;]+/).filter(Boolean);
+
+/**
+ * How many people a save reaches: everyone the event had and everyone
+ * `now` names (an invitation or a cancellation each), or those it had
+ * when the list is not changed (`now` undefined).
+ */
+export function reached(hadText, now) {
+  const all = new Set(guestWords(hadText).map((a) => a.toLowerCase()));
+  for (const a of now ?? []) all.add(a.toLowerCase());
+  return all.size;
+}
+
+/** What a drag snaps to, in minutes. */
+export const DRAG_STEP = 15;
+const minutesOf = (clock) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3, 5));
+
+/**
+ * A timed event's form (`draftOf`) after a drag: moved by `days` and
+ * `minutes` with its length kept (`edge` 'move'), or its end alone moved
+ * by `minutes` (`edge` 'end'). The time it lands on snaps to `DRAG_STEP`,
+ * so an event that began off the quarter hour is put on it. A move keeps
+ * the start inside its day; a new end is at least one step after the
+ * start and no later than midnight. Also `startMin` and `endMin`, from
+ * the start day's midnight, for drawing it.
+ */
+export function shifted(was, edge, days, minutes) {
+  const snap = (m) => Math.round(m / DRAG_STEP) * DRAG_STEP;
+  const first = minutesOf(was.start);
+  const apart = Math.round((Date.parse(`${was.end_date}T00:00:00Z`) - Date.parse(`${was.date}T00:00:00Z`)) / 86400000);
+  const length = apart * DAY_MINUTES + minutesOf(was.end) - first;
+  let date = was.date;
+  let start = first;
+  let end = first + length;
+  if (edge === 'end') {
+    end = Math.max(start + DRAG_STEP, Math.min(Math.max(DAY_MINUTES, end), snap(end + minutes)));
+  } else {
+    date = addDays(was.date, days);
+    start = Math.max(0, Math.min(DAY_MINUTES - DRAG_STEP, snap(first + minutes)));
+    end = start + length;
+  }
+  return {
+    ...was, date, start: hhmm(start),
+    end_date: addDays(date, Math.floor(end / DAY_MINUTES)), end: hhmm(end % DAY_MINUTES),
+    startMin: start, endMin: end,
+  };
+}
+
+/** Most guests one event takes from the form, as the server bounds it. */
+export const GUESTS_MAX = 100;
+
+/**
+ * The addresses typed into the form's guests field, split on commas,
+ * semicolons and spaces, each once: `{ list }` or `{ error }`. The count
+ * is taken before repeats are folded and an address is bounded, as the
+ * server does both (`mecha_mail::guests::parse`).
+ */
+export function guestsOf(text) {
+  const list = [];
+  const words = guestWords(text);
+  if (words.length > GUESTS_MAX) return { error: `An event takes at most ${GUESTS_MAX} guests from here.` };
+  for (const word of words) {
+    if (word.length > 254 || !/^[^\s@]+@[^\s@.][^\s@]*\.[^\s@]*[^\s@.]$/.test(word)) return { error: `“${word}” is not an address.` };
+    if (!list.some((a) => a.toLowerCase() === word.toLowerCase())) list.push(word);
+  }
+  return { list };
+}
+
+/** How a new event may repeat, in the order the form lists them. */
+export const REPEATS = [
+  ['none', 'Does not repeat'],
+  ['daily', 'Every day'],
+  ['weekdays', 'Every weekday (Mon to Fri)'],
+  ['weekly', 'Every week'],
+  ['monthly', 'Every month'],
+  ['yearly', 'Every year'],
+];
+
+/** A form's rule as the server takes it: `{}` for once, `{ repeat }`, or
+ *  `{ error }`. The server refuses the same things; said here first so the
+ *  form is still open to mend. */
+function repeatOf(form) {
+  const every = form.repeat ?? 'none';
+  if (every === 'none') return {};
+  if (!REPEATS.some(([word]) => word === every)) return { error: 'Pick how it repeats.' };
+  if (every === 'weekdays' && weekday(form.date) > 4) return { error: 'An event that repeats on weekdays starts on one.' };
+  // A day some months or years lack: the calendars disagree about those.
+  const [, month, dayOfMonth] = String(form.date).split('-').map(Number);
+  if (every === 'monthly' && dayOfMonth > 28) return { error: 'An event that repeats monthly starts on the 1st to the 28th.' };
+  if (every === 'yearly' && month === 2 && dayOfMonth === 29) return { error: 'An event that repeats yearly cannot start on 29 February.' };
+  const until = form.until || null;
+  if (until && (!isDate(until) || until < form.date)) return { error: 'It cannot stop repeating before it starts.' };
+  return { repeat: { every, until } };
+}
+
+/** What deleting `event` sends; `following` for it and every one after. */
+export const deleteBody = (event, following = false) => ({
+  op: 'delete', account: event.account, calendar_id: event.calendar_id, event_id: event.event_id,
+  ...(following ? { scope: 'following' } : {}),
+});
 
 /** How long a save or a delete waits before it is sent, so it can be taken
  *  back: the same delay the triage surfaces hold an action for. */
@@ -633,7 +894,7 @@ export { HOLD_MS } from './keymap.js';
 
 /**
  * What the held action says about the event's guests, or '' when it has
- * none (a create never has: one with guests goes through the outbox).
+ * none.
  * `quiet` is whether this calendar can stay silent at all.
  */
 export function guestLine(count, quiet, notify) {

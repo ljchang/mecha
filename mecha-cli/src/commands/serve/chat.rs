@@ -13433,6 +13433,12 @@ mod task_run_release_tests {
 
     const TASK: &str = "task-1a2b3c4d";
 
+    // Every test here moves the home first. Opening a session records its
+    // tool surface under the mecha home, and a task's session opens the
+    // question store there too. Without the guard those writes landed in
+    // whichever home another test had moved to at that moment, or in the
+    // owner's own.
+
     fn state_holding(chat: &Arc<ChatState>) -> super::super::WebState {
         let mut state = super::super::tests::test_state();
         state.chat = Some(Arc::clone(chat));
@@ -13453,6 +13459,7 @@ mod task_run_release_tests {
     /// no chat agent holds nothing to release.
     #[tokio::test]
     async fn nothing_held_is_nothing_released() {
+        let _home = crate::testenv::HomeGuard::new("task-release-none");
         let chat = test_chat();
         open(&chat, "elsewhere").await;
         let state = state_holding(&chat);
@@ -13473,6 +13480,7 @@ mod task_run_release_tests {
     /// conversation to carry on when the board names none.
     #[tokio::test]
     async fn the_tasks_own_conversation_is_released_and_named() {
+        let _home = crate::testenv::HomeGuard::new("task-release-own");
         let chat = test_chat();
         let planned = open(&chat, &task_key(TASK)).await;
         open(&chat, "elsewhere").await;
@@ -13494,6 +13502,7 @@ mod task_run_release_tests {
     /// and not handed to the run.
     #[tokio::test]
     async fn a_conversation_the_board_names_that_is_not_this_tasks_stays_where_it_is() {
+        let _home = crate::testenv::HomeGuard::new("task-release-named");
         let chat = test_chat();
         let ordinary = open(&chat, "elsewhere").await;
         let another = open_about(&chat, "another", "task-9z8y7x6w").await;
@@ -13525,6 +13534,7 @@ mod task_run_release_tests {
     /// task's, and a run continuing it must not share it with this process.
     #[tokio::test]
     async fn the_recorded_session_is_released_under_any_key() {
+        let _home = crate::testenv::HomeGuard::new("task-release-any-key");
         // Reads a session's kind: latched here, never left to another test.
         mecha_core::session::ignore_kind_env_for_tests();
         let chat = test_chat();
@@ -13546,6 +13556,7 @@ mod task_run_release_tests {
     /// still held afterwards.
     #[tokio::test]
     async fn a_busy_copy_refuses_and_releases_nothing() {
+        let _home = crate::testenv::HomeGuard::new("task-release-busy");
         // Reads a session's kind: latched here, never left to another test.
         mecha_core::session::ignore_kind_env_for_tests();
         let chat = test_chat();

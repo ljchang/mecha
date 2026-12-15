@@ -282,7 +282,8 @@ exists to fix.
       The 46-of-143 incident is the reason.
 - **Locality.** Rollouts drive only a loopback provider.
   `pointwise::on_this_machine` (R29) moves from the per-pass check into the
-  engine, so no caller can forget it.
+  engine, so no caller can forget it. (That symbol went with the point-wise
+  pass on 2026-12-14; the engine needs its own check.)
 - **Pacing.**
   - A rollout takes a background seat (`permit::Permits`) like every other
     background model job.

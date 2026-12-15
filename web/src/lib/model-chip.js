@@ -67,8 +67,8 @@ export function phase(router) {
   if (!router) return { kind: 'unknown' };
   const p = router.pending_switch;
   if (p) {
-    // A switch file nobody can read: pending (the fail-closed way), with no
-    // switcher behind it — so nothing is loading and nothing can hurry it.
+    // An unreadable file still blocks runs. Without an identity we cannot
+    // tell which model is loading or address a hurry to its switcher.
     // `readable` absent is an older build's list, whose files were readable.
     if (p.readable === false) {
       return { kind: 'switching', stuck: true, past: false, to: null, loading: false, waitingOn: [] };
@@ -159,7 +159,7 @@ export function canHurry(ph) {
 export function waitingLine(ph) {
   if (ph.kind !== 'switching') return null;
   if (ph.stuck) {
-    return 'a switch file here cannot be read, and every run on this router waits for it — cancel withdraws it';
+    return 'a switch file here cannot be read, and every run on this router waits for it — cancel clears it if the switcher has exited';
   }
   if (ph.loading) return `loading ${ph.to}…`;
   if (ph.past) return `switching to ${ph.to}…`;

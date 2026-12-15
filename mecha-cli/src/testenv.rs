@@ -32,7 +32,7 @@ const STORE_OVERRIDES: [&str; 8] = [
     // #952).
     "MECHA_JOB_PROPOSALS_DIR",
     "MECHA_LEARNING_DIR",
-    // The comparison store's (#357): exported, every pointwise test that
+    // The comparison store's (#357): exported, every test that
     // moves the home would share one real directory outside it.
     "MECHA_COMPARISONS_DIR",
 ];

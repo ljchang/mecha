@@ -1077,7 +1077,7 @@ fn api() -> gate::Owned {
             Owner::Of(Feature::Graph),
             axum::routing::post(review::bind),
         )
-        // The proposal stores: harness candidates, rule proposals, the
+        // The proposal stores: rule proposals, the
         // graph's entity proposals. One generic surface over
         // `commands::review::review_source`, so a store added to that table
         // reaches the phone without another handler.
@@ -1178,6 +1178,11 @@ fn api() -> gate::Owned {
             "/api/calendar/events",
             Owner::Of(Feature::Mail),
             get(calendar::events),
+        )
+        .at(
+            "/api/calendar/jobs",
+            Owner::Of(Feature::Mail),
+            get(calendar::job_fires),
         )
         .at(
             "/api/calendar/choice",
@@ -2672,6 +2677,7 @@ mod tests {
             ("/api/jobs/delete", Owner::Core),
             ("/api/features", Owner::Core),
             ("/api/calendar/events", Owner::Of(Feature::Mail)),
+            ("/api/calendar/jobs", Owner::Of(Feature::Mail)),
             ("/api/calendar/choice", Owner::Of(Feature::Mail)),
             ("/api/calendar/event", Owner::Of(Feature::Mail)),
         ] {
@@ -2973,7 +2979,7 @@ mod tests {
             ("POST", "/api/proposals/%65ntities/x/accept", Some("graph")),
             ("GET", "/api/proposals/%65ntities", Some("graph")),
             ("GET", "/api/proposals/entities", Some("graph")),
-            ("GET", "/api/proposals/harness", None),
+            ("GET", "/api/proposals/rules", None),
             // A store the table does not know fails closed.
             ("GET", "/api/proposals/nonesuch", Some("graph")),
             ("POST", "/api/chat/%69ncognito-k/send", Some("incognito")),
@@ -3286,17 +3292,17 @@ mod tests {
             ("POST", "/api/entity/merge"),
             ("POST", "/api/entity/create"),
             // The proposal stores, and the higher-stakes half: an accept on
-            // `harness` writes an entry into the override layer every future
-            // run reads its config through, and one on `entities` applies a
+            // `rules` changes a prompt every future
+            // run reads, and one on `entities` applies a
             // merge with no undo. The guard is a whole-router layer, so these
             // are covered today and this pins that they stay so — which is
             // this test's own argument, since a route added later is exactly
             // the one an earlier guard test cannot be covering.
             ("GET", "/api/proposals"),
-            ("GET", "/api/proposals/harness"),
-            ("GET", "/api/proposals/harness/1"),
-            ("POST", "/api/proposals/harness/1/accept"),
-            ("POST", "/api/proposals/harness/1/reject"),
+            ("GET", "/api/proposals/rules"),
+            ("GET", "/api/proposals/rules/1"),
+            ("POST", "/api/proposals/rules/1/accept"),
+            ("POST", "/api/proposals/rules/1/reject"),
         ] {
             let response = test_router()
                 .oneshot(

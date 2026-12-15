@@ -1405,7 +1405,6 @@ mod tests {
                 surprises: Some(0),
                 recurrence: Some(1),
                 age_days: 0.0,
-                hopeless: Some(false),
             })
         };
         let priorities: BTreeMap<String, Priority> = [

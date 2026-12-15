@@ -161,7 +161,8 @@ enum Command {
     /// The owner's own create, change or delete of one calendar event: the
     /// web app's calendar page calls it, and nothing else does. The request
     /// is JSON on stdin (`unified::OwnerEdit`), so a title is never an
-    /// argument; the answer is JSON. Deterministic, no model, no guests.
+    /// argument; the answer is JSON. Deterministic, no model. It may name
+    /// guests, whom the provider invites at once.
     Event,
     /// Turn drained booking records into calendar events. The inbound
     /// sibling of `freebusy`: deterministic, no model, run by the drain

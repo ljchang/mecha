@@ -1831,8 +1831,9 @@ fn window_calendar(cal: &Value, events: Option<Result<Vec<Value>, String>>) -> V
 /// **This is the owner's door and no tool's.** A model's calendar write
 /// stages through the outbox (`calendar_hold` apart); this one goes to the
 /// provider, because the owner's own click on the owner's own page is the
-/// approval a card would ask for (`CALENDAR-DESIGN.md` §3.4). It carries no
-/// guests: an event with invitees is created through the outbox.
+/// approval a card would ask for (`CALENDAR-DESIGN.md` §3.4). That holds
+/// for its guests too (ruled 2026-12-14): an invitation the owner writes
+/// here goes from the provider at once (`crate::guests`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct OwnerEdit {
     pub op: OwnerOp,
@@ -1854,6 +1855,15 @@ pub struct OwnerEdit {
     /// request says otherwise. Google honours either answer; Graph has no
     /// way to stay silent, and tells them.
     pub notify: bool,
+    /// How a created event repeats; none is once. A create's alone: an
+    /// existing event's rule is not changed from here.
+    pub repeat: Option<crate::types::Repeat>,
+    /// For an occurrence of a series: the occurrence alone (`false`), or
+    /// it and every one after it (`crate::series`).
+    pub following: bool,
+    /// The event's guests, whole: a create's invitees, or on a change the
+    /// list as it should now stand. `None` leaves the guests alone.
+    pub attendees: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1906,9 +1916,62 @@ impl OwnerEdit {
             all_day,
             timezone: text("timezone")?,
             notify: v["notify"].as_bool().unwrap_or(true),
+            attendees: match &v["attendees"] {
+                Value::Null => None,
+                list => Some(crate::guests::parse(list)?),
+            },
+            following: match v["scope"].as_str() {
+                None if v["scope"].is_null() => false,
+                Some("one") => false,
+                Some("following") => true,
+                _ => return Err("`scope` is one or following".into()),
+            },
+            repeat: match &v["repeat"] {
+                Value::Null => None,
+                rule => {
+                    let every = rule["every"]
+                        .as_str()
+                        .and_then(crate::types::Every::from_word)
+                        .ok_or("`repeat.every` is daily, weekdays, weekly, monthly or yearly")?;
+                    let until = match &rule["until"] {
+                        Value::Null => None,
+                        day => Some(
+                            day.as_str()
+                                .and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
+                                .ok_or("`repeat.until` must be YYYY-MM-DD")?,
+                        ),
+                    };
+                    Some(crate::types::Repeat { every, until })
+                }
+            },
         };
-        if v.get("attendees").is_some() {
-            return Err("an event with guests is created through the outbox, not here".into());
+        if edit.following {
+            if op == OwnerOp::Create {
+                return Err("`scope` is for an event that already repeats".into());
+            }
+            // The occurrence's day is worked out in it, with or without a time.
+            if edit
+                .timezone
+                .as_deref()
+                .is_none_or(|z| z.parse::<chrono_tz::Tz>().is_err())
+            {
+                return Err("`timezone` must be an IANA name to change a series".into());
+            }
+        }
+        if edit.repeat.is_some() && op != OwnerOp::Create {
+            return Err("`repeat` is set when an event is created".into());
+        }
+        if edit.attendees.is_some() {
+            if op == OwnerOp::Delete {
+                return Err("a delete names no guests".into());
+            }
+            // The new series takes the old one's guests as they are.
+            if edit.following {
+                return Err(
+                    "guests are changed on one occurrence, or in the provider's own calendar"
+                        .into(),
+                );
+            }
         }
         match op {
             OwnerOp::Create => {
@@ -1962,6 +2025,39 @@ impl OwnerEdit {
                     .is_none_or(|z| z.parse::<chrono_tz::Tz>().is_err())
             {
                 return Err("`timezone` must be an IANA name for a timed event".into());
+            }
+        }
+        if let Some(repeat) = &edit.repeat {
+            use chrono::Datelike;
+            // A create, so the start is there and was read as a stamp above.
+            let stamp = edit.start_time.as_deref().unwrap_or_default();
+            let start =
+                chrono::NaiveDate::parse_from_str(stamp.get(..10).unwrap_or_default(), "%Y-%m-%d")
+                    .map_err(|_| "`start_time` must begin with a day".to_string())?;
+            if repeat.until.is_some_and(|until| until < start) {
+                return Err("the event cannot stop repeating before it starts".into());
+            }
+            // Graph begins a series on its start whatever the rule says,
+            // and Google does not: refused, so the two cannot differ.
+            if repeat.every == crate::types::Every::Weekdays
+                && start.weekday().number_from_monday() > 5
+            {
+                return Err("an event that repeats on weekdays starts on one".into());
+            }
+            // A day not every month (or year) has: Google skips the months
+            // without it and Outlook moves to their last day.
+            let short = match repeat.every {
+                crate::types::Every::Monthly => start.day() > 28,
+                crate::types::Every::Yearly => start.month() == 2 && start.day() == 29,
+                _ => false,
+            };
+            if short {
+                return Err(
+                    "an event that repeats monthly starts on the 1st to the 28th, and one \
+                     that repeats yearly not on 29 February: the calendars disagree about \
+                     the months and years without the day"
+                        .into(),
+                );
             }
         }
         Ok(edit)
@@ -2427,6 +2523,9 @@ impl MailTools {
     /// the event as `calendar_window` would hand it over, or `{ "op" }`
     /// alone for a delete.
     pub async fn owner_event_write(&self, edit: &OwnerEdit) -> Result<Value, String> {
+        if edit.following {
+            return self.owner_series_write(edit).await;
+        }
         let account = self.pick(Some(&edit.account), Mode::Item)?[0];
         let done = with_token(&account.manager, |t| {
             let edit = edit.clone();
@@ -2439,7 +2538,7 @@ impl MailTools {
                     start_time: edit.start_time.clone().unwrap_or_default(),
                     end_time: edit.end_time.clone().unwrap_or_default(),
                     location: edit.location.clone(),
-                    attendees: Vec::new(),
+                    attendees: edit.attendees.clone().unwrap_or_default(),
                     all_day: edit.all_day.unwrap_or(false),
                     timezone: edit.timezone.clone(),
                     private: false,
@@ -2448,12 +2547,28 @@ impl MailTools {
                     e.map(window_event).unwrap_or(Value::Null)
                 };
                 match (edit.op, account.provider) {
+                    // With guests, the insert is this door's own: whether
+                    // they are told is the owner's choice, where
+                    // `create_event` always tells them.
+                    (OwnerOp::Create, Provider::Google) if edit.attendees.is_some() => {
+                        let request = create();
+                        let mut body = gcal::create_body(&request);
+                        if let Some(repeat) = &edit.repeat {
+                            let zone = request.timezone.as_deref().unwrap_or("UTC");
+                            body["recurrence"] =
+                                json!([gcal::rrule(repeat, request.all_day, zone)]);
+                        }
+                        gcal::CalendarProvider::new(t)
+                            .insert_raw(cal, &body, edit.notify)
+                            .await
+                            .map(|e| to_value(serde_json::to_value(e)))
+                    }
                     (OwnerOp::Create, Provider::Google) => gcal::CalendarProvider::new(t)
-                        .create_event(cal, &create())
+                        .create_event_repeating(cal, &create(), edit.repeat.as_ref())
                         .await
                         .map(|e| to_value(serde_json::to_value(e))),
                     (OwnerOp::Create, Provider::Outlook) => mcal::OutlookCalendarProvider::new(t)
-                        .create_event(cal, &to_outlook(&create()))
+                        .create_event_repeating(cal, &to_outlook(&create()), edit.repeat.as_ref())
                         .await
                         .map(|e| to_value(serde_json::to_value(e))),
                     (OwnerOp::Update, Provider::Google) => {
@@ -2467,10 +2582,21 @@ impl MailTools {
                             all_day: edit.all_day,
                             timezone: edit.timezone.clone(),
                         };
-                        gcal::CalendarProvider::new(t)
-                            .update_event_notifying(cal, id, &request, Some(edit.notify))
-                            .await
-                            .map(|e| to_value(serde_json::to_value(e)))
+                        let p = gcal::CalendarProvider::new(t);
+                        match &edit.attendees {
+                            // One patch, so guests hear of one change.
+                            Some(list) => {
+                                let now = p.event_raw(cal, id).await?;
+                                let mut body = gcal::update_body(&request);
+                                body["attendees"] = crate::guests::google_merge(&now, list);
+                                p.patch_event(cal, id, &body, edit.notify).await
+                            }
+                            None => {
+                                p.update_event_notifying(cal, id, &request, Some(edit.notify))
+                                    .await
+                            }
+                        }
+                        .map(|e| to_value(serde_json::to_value(e)))
                     }
                     (OwnerOp::Update, Provider::Outlook) => {
                         let request = mcal::UpdateEventRequest {
@@ -2483,10 +2609,17 @@ impl MailTools {
                             all_day: edit.all_day,
                             timezone: edit.timezone.clone(),
                         };
-                        mcal::OutlookCalendarProvider::new(t)
-                            .update_event(id, &request)
-                            .await
-                            .map(|e| to_value(serde_json::to_value(e)))
+                        let p = mcal::OutlookCalendarProvider::new(t);
+                        match &edit.attendees {
+                            Some(list) => {
+                                let now = p.event_raw(id).await?;
+                                let mut body = mcal::update_body(&request);
+                                body["attendees"] = crate::guests::graph_merge(&now, list);
+                                p.patch_event(cal, id, &body).await
+                            }
+                            None => p.update_event(id, &request).await,
+                        }
+                        .map(|e| to_value(serde_json::to_value(e)))
                     }
                     (OwnerOp::Delete, Provider::Google) => gcal::CalendarProvider::new(t)
                         .delete_event_notifying(cal, id, edit.notify)
@@ -2509,6 +2642,232 @@ impl MailTools {
         Ok(match done {
             Value::Null => json!({ "op": op }),
             event => json!({ "op": op, "event": event }),
+        })
+    }
+
+    /// `owner_event_write` for *this and all following* of a repeating
+    /// event (`crate::series`, `CALENDAR-DESIGN.md` §3.4). The occurrence
+    /// and its master are read first and everything that can be refused is
+    /// refused before a write. Then the series is cut short before the
+    /// occurrence, and for a change a new series is made from it on; if
+    /// that is refused the old rule is put back, and the answer says which
+    /// of the two happened. The first occurrence is the whole series, and
+    /// the master is changed or deleted as one event.
+    ///
+    /// A token refreshed mid-way runs this again from the top, which is
+    /// safe: each step reads what the last one left.
+    async fn owner_series_write(&self, edit: &OwnerEdit) -> Result<Value, String> {
+        use crate::series;
+        let account = self.pick(Some(&edit.account), Mode::Item)?[0];
+        let zone = edit.timezone.clone().unwrap_or_default();
+        let tz: chrono_tz::Tz = zone
+            .parse()
+            .map_err(|_| "`timezone` must be an IANA name to change a series".to_string())?;
+        // The three say one thing; two of them would be a change of time
+        // quietly not made.
+        if edit.start_time.is_some() && edit.all_day.is_none() {
+            return Err("a change of time to a series says `all_day` too".into());
+        }
+        let changes = series::Changes {
+            title: edit.title.clone(),
+            description: edit.description.clone(),
+            location: edit.location.clone(),
+            times: match (&edit.start_time, &edit.end_time, edit.all_day) {
+                (Some(start), Some(end), Some(all_day)) => {
+                    Some((start.clone(), end.clone(), all_day))
+                }
+                _ => None,
+            },
+        };
+        fn shown<T: serde::Serialize>(event: T) -> Value {
+            serde_json::to_value(event)
+                .map(window_event)
+                .unwrap_or(Value::Null)
+        }
+        // The new series was refused after the old one was cut. Either
+        // way two writes reached the provider (guests may have heard of
+        // the first, and a later occurrence's own change does not come
+        // back with the rule), so both are answered as a change, with a
+        // `warning`: recorded, and the page reads the months again.
+        fn half_way(why: &str, put_back: bool) -> Result<Value, String> {
+            Ok(json!({ "warning": series::half_done(why, put_back), "put_back": put_back }))
+        }
+        // The inner error is this code's own refusal, in words; the outer
+        // one is the provider's.
+        let done: Result<Result<Value, String>, MailError> = with_token(&account.manager, |t| {
+            let (edit, changes, zone) = (edit.clone(), changes.clone(), zone.clone());
+            async move {
+                let cal = edit.calendar_id.as_str();
+                let id = edit.event_id.as_deref().unwrap_or_default();
+                let update = edit.op == OwnerOp::Update;
+                macro_rules! or_refuse {
+                    ($e:expr) => {
+                        match $e {
+                            Ok(v) => v,
+                            Err(why) => return Ok(Err(why)),
+                        }
+                    };
+                }
+                match account.provider {
+                    Provider::Google => {
+                        let p = gcal::CalendarProvider::new(t);
+                        let occurrence = p.event_raw(cal, id).await?;
+                        let place = or_refuse!(series::google_place(&occurrence));
+                        let master = p.event_raw(cal, &place.master_id).await?;
+                        if update {
+                            or_refuse!(series::google_on_its_day(&occurrence, &place.original, tz));
+                        }
+                        or_refuse!(series::keeps_day(&changes, place.original.day(tz)));
+                        or_refuse!(series::keeps_kind(
+                            &changes,
+                            occurrence["start"]["date"].is_string()
+                        ));
+                        if series::google_is_first(&master, &place.original) {
+                            if !update {
+                                p.delete_event_notifying(cal, &place.master_id, edit.notify)
+                                    .await?;
+                                return Ok(Ok(Value::Null));
+                            }
+                            let request = gcal::UpdateEventRequest {
+                                title: edit.title.clone(),
+                                description: edit.description.clone(),
+                                start_time: edit.start_time.clone(),
+                                end_time: edit.end_time.clone(),
+                                location: edit.location.clone(),
+                                attendees: None,
+                                all_day: edit.all_day,
+                                timezone: edit.timezone.clone(),
+                            };
+                            let event = p
+                                .update_event_notifying(
+                                    cal,
+                                    &place.master_id,
+                                    &request,
+                                    Some(edit.notify),
+                                )
+                                .await?;
+                            return Ok(Ok(shown(event)));
+                        }
+                        let new = match update {
+                            true => Some(or_refuse!(series::google_following(
+                                &master,
+                                &occurrence,
+                                &changes,
+                                &zone
+                            ))),
+                            false => None,
+                        };
+                        let cut = or_refuse!(series::google_cut(&master, &place.original));
+                        p.patch_raw(
+                            cal,
+                            &place.master_id,
+                            &json!({ "recurrence": cut }),
+                            edit.notify,
+                        )
+                        .await?;
+                        let Some(new) = new else {
+                            return Ok(Ok(Value::Null));
+                        };
+                        // This error must not leave the closure with `?`:
+                        // `with_token` would run it all again over a
+                        // series already cut.
+                        match p.insert_raw(cal, &new, edit.notify).await {
+                            Ok(event) => Ok(Ok(shown(event))),
+                            Err(why) => {
+                                let back = json!({ "recurrence": master["recurrence"] });
+                                let put_back = p
+                                    .patch_raw(cal, &place.master_id, &back, false)
+                                    .await
+                                    .is_ok();
+                                Ok(half_way(&why.to_string(), put_back))
+                            }
+                        }
+                    }
+                    Provider::Outlook => {
+                        let p = mcal::OutlookCalendarProvider::new(t);
+                        let occurrence = p.event_raw(id).await?;
+                        let place = or_refuse!(series::graph_place(&occurrence));
+                        let master = p.event_raw(&place.master_id).await?;
+                        let on = series::graph_day(&master, &place.original, tz);
+                        if update {
+                            or_refuse!(series::graph_on_its_day(&master, &occurrence, on, tz));
+                        }
+                        or_refuse!(series::keeps_day(&changes, on));
+                        or_refuse!(series::keeps_kind(
+                            &changes,
+                            master["isAllDay"].as_bool().unwrap_or(false)
+                        ));
+                        // A zone only Outlook knows: Graph is asked what
+                        // the series' start is there.
+                        let there = match series::graph_foreign_zone(&master) {
+                            Some(name) => Some(p.event_raw_in(&place.master_id, &name).await?),
+                            None => None,
+                        };
+                        let cut_on = or_refuse!(series::graph_range_day(
+                            &master,
+                            there.as_ref(),
+                            &place.original
+                        ));
+                        let Some(cut) = or_refuse!(series::graph_cut(&master, cut_on)) else {
+                            if !update {
+                                p.delete_event(&place.master_id).await?;
+                                return Ok(Ok(Value::Null));
+                            }
+                            let request = mcal::UpdateEventRequest {
+                                title: edit.title.clone(),
+                                description: edit.description.clone(),
+                                start_time: edit.start_time.clone(),
+                                end_time: edit.end_time.clone(),
+                                location: edit.location.clone(),
+                                attendees: None,
+                                all_day: edit.all_day,
+                                timezone: edit.timezone.clone(),
+                            };
+                            let event = p.update_event(&place.master_id, &request).await?;
+                            return Ok(Ok(shown(event)));
+                        };
+                        if update {
+                            or_refuse!(series::graph_one_day(on, cut_on));
+                        }
+                        let new = match update {
+                            true => Some(or_refuse!(series::graph_following(
+                                &master,
+                                &occurrence,
+                                &changes,
+                                on,
+                                &zone
+                            ))),
+                            false => None,
+                        };
+                        p.patch_raw(&place.master_id, &json!({ "recurrence": cut }))
+                            .await?;
+                        let Some(new) = new else {
+                            return Ok(Ok(Value::Null));
+                        };
+                        match p.insert_raw(cal, &new).await {
+                            Ok(event) => Ok(Ok(shown(event))),
+                            Err(why) => {
+                                let back = json!({ "recurrence": master["recurrence"] });
+                                let put_back = p.patch_raw(&place.master_id, &back).await.is_ok();
+                                Ok(half_way(&why.to_string(), put_back))
+                            }
+                        }
+                    }
+                }
+            }
+        })
+        .await;
+        let done = done.map_err(|e| format!("account `{}`: {e}", account.name))??;
+        let op = match edit.op {
+            OwnerOp::Update => "update",
+            _ => "delete",
+        };
+        Ok(match done {
+            Value::Null => json!({ "op": op, "scope": "following" }),
+            half if half["warning"].is_string() => {
+                json!({ "op": op, "scope": "following", "warning": half["warning"], "put_back": half["put_back"] })
+            }
+            event => json!({ "op": op, "scope": "following", "event": event }),
         })
     }
 
@@ -3930,10 +4289,15 @@ mod tests {
         assert!(ok.event_id.is_none() && ok.notify);
         assert!(!with(serde_json::json!({"notify": false})).unwrap().notify);
 
-        // Guests never ride this door, whatever else is right.
-        assert!(with(serde_json::json!({"attendees": ["a@example.org"]}))
+        // Guests ride this door as a whole list of addresses (ruled
+        // 2026-12-14); `null` leaves an event's guests alone.
+        let invited =
+            with(serde_json::json!({"attendees": ["a@example.org", "A@example.org"]})).unwrap();
+        assert_eq!(invited.attendees, Some(vec!["a@example.org".to_string()]));
+        assert_eq!(ok.attendees, None);
+        assert!(with(serde_json::json!({"attendees": ["nobody"]}))
             .unwrap_err()
-            .contains("outbox"));
+            .contains("not an address"));
         for (patch, why) in [
             (serde_json::json!({"op": "move"}), "op"),
             (serde_json::json!({"account": ""}), "account"),
@@ -3962,6 +4326,57 @@ mod tests {
         }
         assert!(with(serde_json::json!({"all_day": true, "start_time": "2031-05-06", "end_time": "2031-05-07", "timezone": null})).is_ok());
 
+        // A rule is one of the closed set, ends no sooner than it starts,
+        // and is a create's alone. 6 May 2031 is a Tuesday, 10 May a Saturday.
+        let weekly =
+            with(serde_json::json!({"repeat": {"every": "weekly", "until": "2031-06-30"}}))
+                .unwrap();
+        assert_eq!(
+            weekly.repeat,
+            Some(crate::types::Repeat {
+                every: crate::types::Every::Weekly,
+                until: chrono::NaiveDate::from_ymd_opt(2031, 6, 30),
+            })
+        );
+        assert!(with(serde_json::json!({"repeat": {"every": "weekdays"}})).is_ok());
+        for (rule, why) in [
+            (serde_json::json!({"every": "fortnightly"}), "repeat.every"),
+            (serde_json::json!("weekly"), "repeat.every"),
+            (
+                serde_json::json!({"every": "daily", "until": "soon"}),
+                "repeat.until",
+            ),
+            (
+                serde_json::json!({"every": "daily", "until": "2031-05-05"}),
+                "before it starts",
+            ),
+        ] {
+            let err = with(serde_json::json!({"repeat": rule})).unwrap_err();
+            assert!(err.contains(why), "{rule}: {err}");
+        }
+        for (start, every) in [
+            ("2031-05-29", "monthly"),
+            ("2031-01-31", "monthly"),
+            ("2032-02-29", "yearly"),
+        ] {
+            let err = with(serde_json::json!({
+                "start_time": format!("{start}T12:00:00"), "end_time": format!("{start}T13:00:00"),
+                "repeat": {"every": every},
+            }))
+            .unwrap_err();
+            assert!(err.contains("28th"), "{start} {every}: {err}");
+        }
+        assert!(with(serde_json::json!({
+            "start_time": "2031-05-28T12:00:00", "end_time": "2031-05-28T13:00:00",
+            "repeat": {"every": "monthly"},
+        }))
+        .is_ok());
+        let saturday = with(serde_json::json!({
+            "start_time": "2031-05-10T12:00:00", "end_time": "2031-05-10T13:00:00",
+            "repeat": {"every": "weekdays"},
+        }));
+        assert!(saturday.unwrap_err().contains("weekdays"));
+
         // A change names its event, moves both ends or neither, and may be
         // a retitle with no time at all. A delete needs only the event.
         let update = |patch: Value| {
@@ -3973,6 +4388,44 @@ mod tests {
         };
         assert!(update(serde_json::json!({"title": "Later"})).is_ok());
         assert!(update(serde_json::json!({"event_id": null})).is_err());
+        // How far a change reaches is one of two words, and "following"
+        // is for an event that exists, with the zone its day is read in.
+        assert!(
+            !update(serde_json::json!({"scope": "one"}))
+                .unwrap()
+                .following
+        );
+        assert!(
+            update(serde_json::json!({"scope": "following", "timezone": "UTC"}))
+                .unwrap()
+                .following
+        );
+        assert!(update(serde_json::json!({"scope": "following"}))
+            .unwrap_err()
+            .contains("IANA"));
+        assert!(update(serde_json::json!({"scope": "all"}))
+            .unwrap_err()
+            .contains("scope"));
+        // An emptied list is a change; guests are not changed from one
+        // occurrence on, and a delete names none.
+        assert_eq!(
+            update(serde_json::json!({"attendees": []}))
+                .unwrap()
+                .attendees,
+            Some(vec![])
+        );
+        assert!(update(serde_json::json!({"scope": "following", "timezone": "UTC", "attendees": ["a@example.org"]}))
+            .unwrap_err()
+            .contains("one occurrence"));
+        assert!(OwnerEdit::parse(&serde_json::json!({"op": "delete", "account": "work", "calendar_id": "c", "event_id": "e", "attendees": []}))
+            .unwrap_err()
+            .contains("names no guests"));
+        assert!(with(serde_json::json!({"scope": "following"}))
+            .unwrap_err()
+            .contains("already repeats"));
+        assert!(update(serde_json::json!({"repeat": {"every": "daily"}}))
+            .unwrap_err()
+            .contains("created"));
         assert!(update(serde_json::json!({"start_time": "2031-05-06T12:00:00", "all_day": false, "timezone": "UTC"})).is_err());
         let gone = OwnerEdit::parse(&serde_json::json!({"op": "delete", "account": "work", "calendar_id": "c", "event_id": "e", "notify": true})).unwrap();
         assert!(gone.notify && gone.op == OwnerOp::Delete);

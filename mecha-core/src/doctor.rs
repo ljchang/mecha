@@ -809,7 +809,6 @@ pub fn examine_with(home: &Path, mail: &MailStores, now: DateTime<Utc>) -> Vec<F
     findings.extend(check_image_learning(home));
     findings.extend(check_runs(&home.join("sessions"), charter));
     findings.extend(check_unfinished_forgets(&home.join("sessions")));
-    findings.extend(check_harness(&home.join("learning").join("harness"), now));
     findings.extend(check_learning(
         &home.join("learning"),
         &home.join("sessions"),
@@ -817,6 +816,7 @@ pub fn examine_with(home: &Path, mail: &MailStores, now: DateTime<Utc>) -> Vec<F
     ));
     findings.extend(check_rule_commits(&home.join("learning"), now));
     findings.extend(check_rule_files(&home.join("learning")));
+    findings.extend(check_harness_overrides(&home.join("learning")));
     findings.extend(check_proposal_review(
         &home.join("learning"),
         &home.join("sessions"),
@@ -2947,11 +2947,6 @@ fn check_proposal_review(root: &Path, sessions: &Path, now: DateTime<Utc>) -> Ve
     out
 }
 
-/// A staged harness candidate older than this is the nightly loop waiting on
-/// a review nobody knows is due — the same shape as a stuck draft, one store
-/// over. Not blocking anything, hence the longer leash.
-const STALE_CANDIDATE_AFTER: chrono::Duration = chrono::Duration::hours(72);
-
 /// Below this many origin-excluded reflections, a learner that has not run is
 /// a young install, not a starved one — the silence carries no information.
 /// High on the doctor rule: a finding that fires on every fresh setup trains
@@ -3285,6 +3280,32 @@ fn check_rule_commits(root: &Path, now: DateTime<Utc>) -> Vec<Finding> {
     out
 }
 
+/// An accepted harness override file left on disk. The override layer was
+/// removed on 2026-12-14 and the file is left where it was, so the settings
+/// in it stopped applying with nothing to say so. Its presence is the whole
+/// finding: the file is never opened, and nothing in it is shown.
+fn check_harness_overrides(root: &Path) -> Vec<Finding> {
+    let path = root.join("harness").join("overrides.toml");
+    if !path.is_file() {
+        return Vec::new();
+    }
+    vec![Finding {
+        component: "learning".to_string(),
+        severity: Severity::Attention,
+        summary: "an accepted harness override file is still on disk and is no longer read \
+                  (the override layer was removed on 2026-12-14); the settings in it \
+                  stopped applying"
+            .to_string(),
+        detail: format!(
+            "{} held the config changes `mecha harness accept` applied beneath every \
+             config file. No build reads it now. Move any setting you still want into \
+             `config.toml`, then delete the file.",
+            path.display()
+        ),
+        remedy: None,
+    }]
+}
+
 /// A rules file that does not parse (D1, `docs/LEARNING-STORE-RESEARCH.md`
 /// §7). The consequence differs by author, and so does the finding:
 /// - the owner's `*.user.toml` stops every run start, so it is broken;
@@ -3383,93 +3404,6 @@ fn check_rule_files(root: &Path) -> Vec<Finding> {
                 ),
                 remedy: None,
             }
-        });
-    }
-    out
-}
-
-/// Scan `<learning>/harness/candidates` for staged candidates waiting on the
-/// user. Quiet when the store has never existed — the loop not being wired is
-/// not a finding. Reads the files directly, on the rule that an examination
-/// must not heal (or create) what it reports on.
-fn check_harness(root: &Path, now: DateTime<Utc>) -> Vec<Finding> {
-    let mut out = Vec::new();
-    let dir = root.join("candidates");
-    if !dir.is_dir() {
-        return out;
-    }
-    let entries = match std::fs::read_dir(&dir) {
-        Ok(entries) => entries,
-        Err(e) => {
-            out.push(Finding::unreadable(
-                "harness",
-                "the harness candidate directory",
-                format!("{}: {e}", dir.display()),
-            ));
-            return out;
-        }
-    };
-    let mut stale: Vec<String> = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("json") {
-            continue;
-        }
-        let cand: crate::harness::HarnessCandidate =
-            match std::fs::read_to_string(&path).map(|t| serde_json::from_str(&t)) {
-                Ok(Ok(cand)) => cand,
-                Ok(Err(e)) => {
-                    out.push(Finding::unreadable(
-                        "harness",
-                        &format!(
-                            "candidate {} did not parse",
-                            path.file_name().unwrap_or_default().to_string_lossy()
-                        ),
-                        format!("{}: {e}", path.display()),
-                    ));
-                    continue;
-                }
-                Err(e) => {
-                    out.push(Finding::unreadable(
-                        "harness",
-                        &format!(
-                            "candidate {} could not be read",
-                            path.file_name().unwrap_or_default().to_string_lossy()
-                        ),
-                        format!("{}: {e}", path.display()),
-                    ));
-                    continue;
-                }
-            };
-        if !cand.pending() {
-            continue;
-        }
-        let old_enough = chrono::DateTime::parse_from_rfc3339(&cand.created_at)
-            .map(|t| {
-                now.signed_duration_since(t.with_timezone(&chrono::Utc)) > STALE_CANDIDATE_AFTER
-            })
-            // An unparseable stamp cannot prove the candidate is fresh.
-            .unwrap_or(true);
-        if old_enough {
-            stale.push(format!("{} · {:?} {}", cand.id, cand.class, cand.change));
-        }
-    }
-    if !stale.is_empty() {
-        stale.sort();
-        out.push(Finding {
-            component: "harness".to_string(),
-            severity: Severity::Attention,
-            summary: format!(
-                "{} harness candidate(s) staged for more than {}h",
-                stale.len(),
-                STALE_CANDIDATE_AFTER.num_hours()
-            ),
-            detail: stale.join("\n"),
-            remedy: Some(Remedy {
-                description: "review the staged candidates — doctor never accepts one".to_string(),
-                argv: vec!["mecha".into(), "harness".into(), "list".into()],
-                needs_terminal: false,
-            }),
         });
     }
     out
@@ -4223,6 +4157,33 @@ mod tests {
         std::fs::remove_dir_all(&root).ok();
     }
 
+    /// The override layer is gone, so a file it left behind is said once,
+    /// by path and never by content; an install without one hears nothing.
+    #[test]
+    fn a_leftover_override_file_is_reported_by_path_and_an_absent_one_is_not() {
+        let root = std::env::temp_dir()
+            .join("mecha-doctor-test")
+            .join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(root.join("harness")).unwrap();
+        assert!(check_harness_overrides(&root).is_empty(), "no file yet");
+
+        let path = root.join("harness").join("overrides.toml");
+        std::fs::write(&path, "[agent]\nmax_turns = 41\n").unwrap();
+        let found = check_harness_overrides(&root);
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert_eq!(found[0].severity, Severity::Attention);
+        assert_eq!(found[0].component, "learning");
+        assert!(found[0].summary.contains("no longer read"));
+        assert!(found[0].detail.contains(&path.display().to_string()));
+        assert!(found[0].detail.contains("config.toml"));
+        let said = format!("{} {}", found[0].summary, found[0].detail);
+        assert!(!said.contains("max_turns"), "the contents are not shown");
+
+        std::fs::remove_file(&path).unwrap();
+        assert!(check_harness_overrides(&root).is_empty(), "deleted");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
     /// D1's two consequences, reported apart: the owner's file stops every
     /// run (broken, with the verb that fixes it); a learned one is skipped
     /// (attention: quiet by construction, so said here).
@@ -4880,33 +4841,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&fresh);
     }
 
-    fn harness_candidate(home: &Path, id: &str, created_at: &str, status: &str) {
-        let dir = home.join("learning").join("harness").join("candidates");
-        std::fs::create_dir_all(&dir).unwrap();
-        let cand = crate::harness::HarnessCandidate {
-            id: id.into(),
-            created_at: created_at.into(),
-            class: crate::candidate::ChangeClass::Config,
-            change: "compact_at_tokens=24000".into(),
-            metric: crate::candidate::Metric::CutShort,
-            rationale: "test".into(),
-            evidence: String::new(),
-            model: None,
-            status: status.into(),
-            measurement: None,
-            resolved_at: None,
-            reason: None,
-            rejection: None,
-            cites: None,
-            shown: None,
-        };
-        std::fs::write(
-            dir.join(format!("{id}.json")),
-            serde_json::to_string_pretty(&cand).unwrap(),
-        )
-        .unwrap();
-    }
-
     fn reflection_line(id: &str, origin: &str, processed: bool, created_at: &str) -> String {
         reflection_line_with_intervention(id, origin, processed, created_at, "")
     }
@@ -5430,38 +5364,6 @@ mod tests {
         write_reflections(&home, &lines);
         let findings = examine(&home, utc(NOW));
         assert_eq!(of(&findings, "learning").len(), 1, "{findings:#?}");
-
-        let _ = std::fs::remove_dir_all(&home);
-    }
-
-    #[test]
-    fn a_staged_harness_candidate_is_stale_at_73_hours_and_not_at_71() {
-        let home = home("harness-stale");
-        // 73h before NOW.
-        harness_candidate(&home, "hc-old", "2026-08-11T11:00:00Z", "staged");
-        // Resolved candidates never nag, however old.
-        harness_candidate(&home, "hc-done", "2026-08-01T00:00:00Z", "rejected");
-        let findings = examine(&home, utc(NOW));
-        let harness = of(&findings, "harness");
-        assert_eq!(harness.len(), 1, "{findings:#?}");
-        assert_eq!(harness[0].severity, Severity::Attention);
-        assert!(harness[0].summary.contains("staged for more than 72h"));
-        assert!(
-            harness[0].detail.contains("hc-old"),
-            "{}",
-            harness[0].detail
-        );
-        assert_eq!(
-            harness[0].remedy.as_ref().unwrap().argv,
-            vec!["mecha", "harness", "list"],
-            "the remedy is the review surface, never accept"
-        );
-
-        // 71h old: the person may simply not have looked yet.
-        let _ = std::fs::remove_dir_all(home.join("learning"));
-        harness_candidate(&home, "hc-new", "2026-08-11T13:00:00Z", "staged");
-        let findings = examine(&home, utc(NOW));
-        assert!(of(&findings, "harness").is_empty(), "{findings:#?}");
 
         let _ = std::fs::remove_dir_all(&home);
     }

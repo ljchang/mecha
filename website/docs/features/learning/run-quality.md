@@ -1,7 +1,7 @@
 ---
 title: Run quality
 sidebar_position: 3
-description: The corpus of how runs went rather than what they cost — and the detect, diagnose, measure, gate loop built on top of it.
+description: The corpus of how runs went rather than what they cost — and the detect, diagnose, measure, gate steps built on top of it.
 ---
 
 # Run quality
@@ -15,10 +15,10 @@ mecha sessions health --days 30      # the human view
 mecha doctor                         # the alarm, when a rate crosses a threshold
 mecha diagnose                       # one proposed change, with a prediction
 mecha eval --ab-config max_turns=40  # the measurement that would falsify it
-mecha harness ruminate               # all four, nightly, on a timer
 ```
 
-Those four commands are one loop — **detect → diagnose → measure → gate** — and
+Those four commands are one loop — **detect → diagnose → measure → gate** — that
+you run by hand, and
 the reason it exists is that nothing else in mecha could see a harness problem.
 `reflect` mines the moments a *human* stepped in, so a run that quietly failed a
 third of its tool calls produced no intervention, no reflection, and nothing
@@ -178,7 +178,7 @@ attribution measures at 53.5% for naming the responsible agent and 14.2% for
 pinpointing the failing step — some methods below random. A diagnostician will
 usually be wrong. Every proposal therefore carries a falsifiable prediction and
 nothing is accepted until a measurement it did not run confirms it, so a bad
-diagnosis costs one replay. That property does not hold at the accept gate,
+diagnosis costs one measurement. That property does not hold at the accept gate,
 which is why there is no model there.
 
 Two rules are structural rather than instructed:
@@ -186,19 +186,12 @@ Two rules are structural rather than instructed:
 - **The brief is built from counters, not content.** `Evidence` holds numbers
   and doctor's findings — machine-authored text, written by this program. There
   is deliberately no field for a transcript excerpt and no argument that adds
-  one. The one kind of prose it admits is a **clean text appraisal**: mecha's
-  own interpretation of a session that read no third-party content. The
-  nightly pass shows the diagnostician the appraisals of the sessions its
-  candidate may be selected from, but never those of the held-out sessions
-  that confirm a change. It shows at most six, cut short and marked where
-  cut, with no quote from the session and no number. A brief that carries one
-  counts as private data in the diagnostician's conversation, so after it
-  reads one outside page it can search the web but not fetch from it.
-  `mecha diagnose` run by hand shows no appraisals.
+  one. The removed nightly pass could also show it clean text appraisals
+  and per-session digests of tool calls; `mecha diagnose` never did, and both
+  are gone.
 - **The proposal never quotes its evidence.** The diagnostician runs read-only
   with the web tools and may read the source and these docs; a proposal that
-  reproduces **eight consecutive words** from anything it read — an appraisal
-  in its brief included — is refused. An
+  reproduces **eight consecutive words** from anything it read is refused. An
   instruction lifted from a page cannot survive that; a conclusion drawn from
   one can. Eight because shorter runs collide on ordinary technical prose, and a
   check that fires on honest proposals gets turned off and protects nothing.
@@ -230,9 +223,13 @@ is a named failure mode. A block missing its class or metric parses as
 
 ## The gate
 
-`candidate.rs` decides what happens to a proposed change. It is **pure** for the
+`candidate.rs` judges a measured change. Two commands run it:
+`mecha eval --ab-config` and `--ab-rules` over eval cases, and `mecha exp`
+over an experiment's trials. Each prints the verdict and stops there. No
+command applies one: `mecha harness`, which did, was removed on 2026-12-14.
+It is **pure** for the
 same reason [`compact.rs`](/docs/features/models/compaction) is: getting it wrong is silent — a
-rule that scores well ships and rides in every future prompt — so it is
+change that scores well gets adopted on its number — so it is
 unit-tested rather than trialled.
 
 It takes two arms' worth of outcomes and the prediction that was made *before*
@@ -259,15 +256,12 @@ Seven decisions carry it:
   is a multiple-comparisons trap that looks *better* the more it overfits. The
   split is seeded and the seed recorded with the holdout's episodes: a split
   nobody can redraw is a holdout nobody can check.
-- **The confirming slice is drawn first, at random; the rest is drawn by
-  priority.** The holdout is taken uniformly from the eligible sessions before
-  anything is ranked. The selection then takes, from what remains, the
-  sessions that have room to improve on the predicted metric, and orders them
-  by [replay priority](/docs/features/appraisal#6-picking-which-past-run-to-replay-tonight).
-  That priority is your verdicts on the run, weighted by your charter, times
-  how often its situation recurs, fading with age. Sessions that have been
-  replayed three nights with nothing won go to the back. The priority chooses
-  what is examined. It never touches the slice that confirms.
+- **The confirming slice is drawn at random.** The holdout is taken
+  uniformly, by a recorded seed, and nothing ranks it. The nightly loop that
+  chose its selection sessions by
+  [replay priority](/docs/features/appraisal#6-picking-which-past-run-to-replay-tonight)
+  was removed with `mecha harness`; the learner and the validator still spend
+  their budgets in that order.
 - **The work guardrail outranks the score.** A change that improves its metric
   while tool calls fall below 75% of the baseline is rejected, not ranked.
   "Fewer errors" is trivially achieved by attempting less — the null run, and
@@ -287,11 +281,10 @@ Seven decisions carry it:
   repetition (pass^k), not a p-value over one sample. The raw win/loss/tie
   counts ride on the judgement so a human sees what it was decided from.
 - **Two currencies, one gate.** The same judgement grades anything that can name
-  an episode and produce a cost: replayed sessions on their outcome counters
-  (did the *harness* go better) and eval cases on whether the case **passed**.
-  The second is the content-sensitive arm a prose change needs, because replay
-  holds tool results fixed and cannot see a change in what the model said. One
-  gate, so the holdout and the guardrails cannot drift apart between them.
+  an episode and produce a cost: an experiment's trials on their outcome
+  counters (did the *harness* go better) and eval cases on whether the case
+  **passed**. The second is the content-sensitive arm a prose change needs.
+  One gate, so the holdout and the guardrails cannot drift apart between them.
 - **`architecture` and `security` changes reach a person however well they
   scored.** The standing recommendation is that `security` is never proposed at
   all — a loop that can argue for widening its own confinement will eventually
@@ -299,40 +292,10 @@ Seven decisions carry it:
 
 The verdict is one of three: **accept** (measurement carried it), **propose**
 (measured well, but the class requires a person or the evidence is thin), or
-**reject** (measured badly, or a guardrail moved).
-
-### The owner's own decisions decide; the numbers guard
-
-A config candidate that `mecha harness ruminate` measures is also compared at
-up to eight of your own recorded decision points — a steer, a denial, a draft
-you rewrote or rejected ([`mecha sessions compare`](/docs/features/learning#mecha-sessions-compare--policies-at-the-moments-you-decided)
-explains the points and how each is graded). At each, the recorded run is
-replayed a few turns from the point twice: under the config it had, and with
-the candidate's change applied. The two readings combine:
-
-| the point-wise comparison | the numbers | verdict |
-|---|---|---|
-| decides **for** the change (at least 4 decided points, more where only the change did what you decided) | nothing got worse | **accept** — if the kind of change may be accepted by measurement at all |
-| decides for the change | something got worse | **reject** |
-| decides for the change | a cost appeared from nothing, or too few episodes to tell | **propose** — you decide |
-| decides **against** the change | anything | **reject** |
-| does not decide | anything | the numeric verdict above, unchanged, and recorded as numeric only |
-
-"Nothing got worse" is its own test, apart from "the numbers won": work stayed
-above 75% of the baseline, the predicted cost was not worse, and no other cost
-rose past its ceiling. A change that merely did not beat the original has not
-made anything worse, so a point-wise win still carries it. The work floor is
-what stops the change that wins by doing less — a policy that simply stops
-before drafting wins every rejected-draft point, and attempts far less work
-everywhere else.
-
-Many config changes cannot show within a few turns (`max_turns`,
-`compact_at_tokens`), so their comparison does not decide and the numbers
-decide exactly as they always did. The same holds when the pass cannot run: a
-model not on this machine, no point to compare, or a check point that needs
-hooks, the outbox and messages switched off, which the nightly job does not
-do. `mecha harness show <id>` prints the point-wise line beside the tallies,
-including which of the two decided.
+**reject** (measured badly, or a guardrail moved). `mecha eval --ab-config`
+prints them as `BETTER`, `READ IT` and `NO`, and `mecha exp` as `ACCEPT`,
+`PROPOSE` and `REJECT`. An accept is a line of output. Adopting the change
+is yours to do.
 
 ## Measuring a config change
 
@@ -358,7 +321,7 @@ verdict: BETTER — beat the original on the selection slice and held on the hol
 ```
 
 **Overrides are a closed set of run options** — `compact_at_tokens`,
-`max_turns`, `max_output_tokens`, `effort`. The knobs an automated proposer may
+`max_turns`, `max_output_tokens`, `effort`. The knobs an arm may
 move are exactly the ones a run can be launched with, so both arms are built by
 one code path; a second construction site is how two arms silently stop being
 comparable. An unknown key is refused, and every override is parsed *before* the
@@ -370,87 +333,20 @@ candidate override is not comparable to one produced without it, and filing it
 as though it were is how an A/B contaminates a series — the same rule
 `--ab-rules` already followed.
 
-## Running the whole loop unattended
-
-`mecha harness ruminate` is the nightly verb: diagnose one change from the
-corpus, record it as a candidate, measure it by counterfactual replay of recent
-sessions, and dispose of it through the gate — in one pass, on a timer.
-Replay spends its budget on the sessions where the predicted metric has the
-most room to move; when two are tied, the one whose signed errors touch a
-higher-ranked [charter](/docs/features/appraisal/charter) line goes first.
-The held-out sessions, drawn at random, are chosen **before** the diagnosis.
-The diagnostician reads the appraisals of the other sessions only, so a change
-is always confirmed on sessions its author never read about.
-
-```bash
-mecha harness ruminate --sessions 16 --days 7   # the nightly pass
-mecha harness list                              # what is waiting on you
-mecha harness show <id>                         # prediction, measurement, evidence
-mecha harness overrides                         # the active layer, and where each entry came from
-mecha harness revert <id|key>                   # take one back out
-mecha harness reject <id> --verdict unmeasured  # say why: harmful, no-effect or unmeasured
-mecha harness null                              # the same replay with nothing changed
-mecha harness floors                            # how often "nothing changed" still got a verdict
-```
-
-**Each earlier candidate reaches the next diagnosis with a verdict.** That
-verdict comes from what the record holds, never from the wording of a reason.
-Harm, whether measured or ruled by you, is never proposed again. Neither is a
-plain rejection, a revert, or a key that doesn't exist. "No observed effect"
-waits until the measurement method changes. A change whose measurement could not
-tell either way may be proposed again. Before this, every earlier candidate sat
-under one "do not propose any of these again", including knobs you rejected
-because the measurement had tied everything.
-
-**The diagnosis sees what each recent session did, not only totals.**
-For up to 12 sampled sessions, the ones with something to look at first, it
-gets the tools called in order, which calls
-failed, which results came from outside, why the run stopped, and where you
-stepped in. It never gets an argument, a result or a word anyone wrote, and
-it never sees the held-out sessions a change will be checked against. A
-proposal must cite the session and call it is about, or it is refused before
-anything is measured. The brief says how many sessions it left out, and
-how many of those had a failure. `[agent] digests_in_brief = false` turns all
-of this off.
-
-**A null run measures the gate's thresholds against noise.** It replays the
-sessions the nightly would, with nothing changed on either arm. A local model
-does not repeat its own runs exactly, so an unchanged configuration can still
-"win". Any accept or reject it gets is the gate reacting to noise, and `floors`
-counts how often that has happened.
-
-**A config change that wins on selection, is confirmed on the holdout, and holds
-the work guardrail auto-accepts** into a revertible override layer. Everything
-else waits for a person: prose and architecture stage unmeasured — prose needs
-the content-sensitive arm (`mecha eval --ab-config`), which is a human's spend —
-and a `security`-class proposal stages with a standing warning and is **never
-measured at all**, because a loop that can argue for widening its own
-confinement will eventually argue well and the metric will agree with it.
-
-The override layer is what makes auto-acceptance reversible rather than merely
-recorded. `mecha harness revert` takes an entry out and the key returns to
-whatever your config says; the candidate record survives as evidence either way.
-Your own `accept`, `reject` and `revert` also append a line, against the
-candidate's id, to `curation.jsonl` in the harness store; the automatic gate's
-decisions do not, so the record can tell your verdict from the loop's. It is
-credit for that change and the diagnosis behind it, never a run's score.
-Exits 0 on "nothing to do" — a skipped night is not a failed night, and the
-diagnostician declining to propose is a legitimate answer that is never coerced
-into a change.
-
-Everything is recorded, acceptances and rejections alike, so *is this loop
-actually helping* is answerable from the store rather than from impression.
-
 ## What is deliberately not here
 
-**No model in the gate, and no model applying anything outside the closed set.**
+**No unattended loop.** `mecha harness ruminate` ran these four steps nightly
+and applied a measured win to a layer of config overrides. It was removed,
+with the `mecha harness` command, its candidate store and that layer. Nothing
+changes your configuration but you.
+
+**No model in the gate, and no model applying anything.**
 `mecha diagnose` is the one place a model authors a change, and it is safe there
 precisely because being wrong costs one measurement — automated failure
 attribution is right about which step failed roughly one time in seven. That
 property does not hold at the gate, which is why the gate is a pure function.
-The set of keys an automated proposer may move is exactly the set a run can be
-launched with, so both arms are built by one code path and there is no path from
-a measured win to an arbitrary edit.
+The set of keys a measured arm may move is exactly the set a run can be
+launched with, so both arms are built by one code path.
 
 **No signal that a run went *well*.** Every metric here is phrased as a cost by
 deliberate constraint, so this corpus can rank two bad runs and cannot rank two

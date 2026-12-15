@@ -503,6 +503,9 @@ ordered by that diagnosis rather than by size.
 
 ### 5.0 Why harness rumination has produced nothing, measured
 
+*`mecha harness`, the loop this section measures, was removed on 2026-12-14
+(files on disk are left). The section is kept as the record.*
+
 `mecha harness list --all`, read 2026-10-18: **17 candidates since
 2026-08-25, none accepted.** 12 were rejected and 5 are staged.
 
@@ -635,7 +638,8 @@ rollout is all the evidence (`core/prompts.py::experience`).
 **Rules kept.** Counters in, no prose. The prompt sits in the
 diagnostician's brief, not in any run's prefix.
 
-**Built (2026-10-19)** as `harness::HistoryVerdict`, with three decisions
+**Built (2026-10-19)** as `harness::HistoryVerdict` (removed on 2026-12-14
+with `mecha harness`), with three decisions
 the shape above left open:
 - **An owner rejection with no typed verdict is still never re-proposed.**
   `reject` without `--verdict` is a plain no. The owner can type an old
@@ -715,8 +719,9 @@ that never existed.
    ever moves toward defaults, which is a narrowing. Whether it reverts
    automatically or stages for a person is **R4**.
 
-**Built (2026-10-19): step 1 only.** `mecha harness null` and `mecha harness
-floors` exist. A null run uses `ruminate`'s draw and the same `drive_arms`
+**Built (2026-10-19): step 1 only; removed on 2026-12-14 with `mecha
+harness`.** `mecha harness null` and `mecha harness
+floors` existed. A null run uses `ruminate`'s draw and the same `drive_arms`
 loop with nothing changed on either arm, and judges the pairs under every
 metric. It is not scheduled: the owner adds the trigger, because a null run
 costs as much replay as a real measurement. The point-wise comparison's own
@@ -981,7 +986,8 @@ multi-step effects.
   point source.
 - **Built** (`PointKind::Repeat`, `counterfactual::first_repeats` and
   `repeat_verdict`; ARCHITECTURE "Point-wise comparison at decision
-  points"). Two choices the paragraph above left open: only the **first**
+  points"), and removed on 2026-12-14 with the point-wise pass (rows on
+  disk still load). Two choices the paragraph above left open: only the **first**
   repeat of a failure is a point, and only the arm's **decision turn** is
   graded, because a call that leaves the dead end with other arguments is
   answered from the recording with the failure it avoided. Both `sessions

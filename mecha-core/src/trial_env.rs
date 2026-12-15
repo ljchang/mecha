@@ -69,7 +69,7 @@ pub const MACHINE_TABLES: [&str; 7] = [
 /// prompts go to, the OCR server the owner's documents go to or the PDF parser's
 /// confinement (`[documents]`: its `ocr_url` and `confine`, missing from this
 /// list while `merge_file` stripped it — FEATURES-DESIGN.md §5.1),
-/// `[harness] source_dir`, the authority a `ruminate` stage's
+/// `[harness] source_dir`, the authority `mecha diagnose`'s
 /// diagnostician reads on which protections are load-bearing, the speech
 /// server the owner's audio goes to (`[voice]`), or a persona safety
 /// setting (`[personas]`: configuration supplied with a checkout may only

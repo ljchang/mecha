@@ -149,8 +149,7 @@ impl ProbePrep {
 
     /// [`Self::unrunnable_under`] over the levers alone — the only part of
     /// the prepared run it reads, so the refusal is testable without one.
-    /// `Some` only for an artifact probe, which is only ever posed for an
-    /// owner-bound check point (`sessions compare` counts it as such).
+    /// `Some` only for an artifact probe.
     pub fn unrunnable_with(&self, levers_off: &[mecha_core::harness::Lever]) -> Option<String> {
         if !matches!(self.method, ProbeMethod::Artifact { .. }) {
             return None;
@@ -271,11 +270,6 @@ impl ProbePrep {
             ProbeMethod::Trace { point, .. } => match &point.kind {
                 ProbeKind::Steer => Validator::StructuralSteer,
                 ProbeKind::Denial { .. } => Validator::StructuralDenial,
-                ProbeKind::Draft { owner, .. } => match owner {
-                    mecha_core::counterfactual::OwnerAct::Released(_) => Validator::ReleasedDraft,
-                    mecha_core::counterfactual::OwnerAct::Rejected => Validator::RejectedDraft,
-                },
-                ProbeKind::Repeat { .. } => Validator::StructuralRepeat,
             },
             ProbeMethod::Followup { .. } => Validator::Judge,
             ProbeMethod::Artifact { .. } => Validator::ArtifactGold,
@@ -430,29 +424,6 @@ pub fn prepare_probe_in(
     trigger: &str,
     intervention: &str,
 ) -> Result<Result<ProbePrep, String>> {
-    prepare_intervention(path, trigger, intervention, None)
-}
-
-/// [`prepare_probe_in`] for a steer or denial whose message is already known
-/// — a point-wise comparison's point, found by `extract_interventions`.
-/// Relocated **at** that message (`locate_steer_at` / `locate_denial_at`),
-/// never by text alone: two identical steers in one session are two points,
-/// and by text both would prepare the first and store under its pointers.
-pub fn prepare_intervention_at(
-    path: &Path,
-    trigger: &str,
-    intervention: &str,
-    at: usize,
-) -> Result<Result<ProbePrep, String>> {
-    prepare_intervention(path, trigger, intervention, Some(at))
-}
-
-fn prepare_intervention(
-    path: &Path,
-    trigger: &str,
-    intervention: &str,
-    at: Option<usize>,
-) -> Result<Result<ProbePrep, String>> {
     let transcript = match Session::read(path) {
         Ok(t) => t,
         Err(e) => return Ok(Err(format!("session unreadable: {e:#}"))),
@@ -473,23 +444,14 @@ fn prepare_intervention(
             index,
         )
     } else {
-        use mecha_core::counterfactual::{locate_denial_at, locate_steer_at};
         let point = if trigger == Trigger::Steer.as_str() {
-            match at {
-                Some(at) => locate_steer_at(messages, at, intervention),
-                None => locate_steer(messages, intervention),
-            }
+            locate_steer(messages, intervention)
         } else if trigger == Trigger::Denial.as_str() {
-            match at {
-                Some(at) => locate_denial_at(messages, at, intervention),
-                None => locate_denial(messages, intervention),
-            }
+            locate_denial(messages, intervention)
         } else {
             // An `edit` reflection's intervention lives in an outbox item, not
             // in any transcript — there is no prefix to replay. Explicit, so a
             // new trigger kind cannot silently be probed as if it were a denial.
-            // (A point-wise comparison reaches an edited draft by the item's
-            // own staging call instead: [`prepare_draft_in`].)
             return Ok(Err(format!(
                 "`{trigger}` interventions have no replayable intervention point"
             )));
@@ -534,100 +496,6 @@ fn trace_method(
         },
         index,
     ))
-}
-
-/// Load the recording behind a draft the owner rewrote or rejected, branched
-/// before the turn that staged it (row 2d-1). The item's `call_id` anchors
-/// the staging call; the owner's act — the released arguments, or the
-/// rejection — rides in the point, in memory only, for
-/// `counterfactual::draft_verdict` to grade against. `Err(reason)` in the
-/// inner result is a skip, as everywhere else here.
-pub fn prepare_draft_in(
-    path: &Path,
-    item: &mecha_core::outbox::OutboxItem,
-) -> Result<Result<ProbePrep, String>> {
-    use mecha_core::counterfactual::{locate_staging, OwnerAct};
-    let owner = match mecha_core::pointwise::draft_kind(item) {
-        Some(mecha_core::pointwise::PointKind::RejectedDraft) => OwnerAct::Rejected,
-        Some(mecha_core::pointwise::PointKind::EditedDraft) => {
-            OwnerAct::Released(item.args.clone())
-        }
-        _ => {
-            return Ok(Err(
-                "the owner's act on this draft is not a draft point".into()
-            ))
-        }
-    };
-    let Some(call_id) = item.call_id.as_deref() else {
-        return Ok(Err("the draft records no staging call".into()));
-    };
-    let transcript = match Session::read(path) {
-        Ok(t) => t,
-        Err(e) => return Ok(Err(format!("session unreadable: {e:#}"))),
-    };
-    let messages = &transcript.convo.messages;
-    // The schema is filled in below, once the recorded surface is loaded.
-    let Some(point) = locate_staging(
-        messages,
-        call_id,
-        &item.tool,
-        item.args_before.clone(),
-        owner,
-        serde_json::Value::Null,
-    ) else {
-        return Ok(Err("could not locate the staging call".into()));
-    };
-    let (method, message_index) = match trace_method(messages, point) {
-        Ok(m) => m,
-        Err(why) => return Ok(Err(why)),
-    };
-    let mut prep = match finish_prep(&transcript, method, message_index) {
-        Ok(prep) => prep,
-        Err(why) => return Ok(Err(why)),
-    };
-    let spec_schema = prep
-        .recorded_specs
-        .iter()
-        .find(|s| s.name == item.tool)
-        .map(|s| s.input_schema.clone());
-    if let ProbeMethod::Trace {
-        point:
-            ProbePoint {
-                kind: ProbeKind::Draft { schema, .. },
-                ..
-            },
-        ..
-    } = &mut prep.method
-    {
-        // No recorded spec leaves the schema empty: defaults go unfilled, so
-        // an arm's raw call can only fail to match either draft — never a
-        // false verdict — and the store refuses such a recording anyway
-        // (`Fidelity` is not `Matches` without the blob).
-        *schema = spec_schema.unwrap_or(serde_json::Value::Null);
-    }
-    Ok(Ok(prep))
-}
-
-/// Load the recording behind a repeat point — a failed call the run repeated
-/// unchanged — branched before the turn that repeated it
-/// (`HARNESS-EVOLUTION-DESIGN.md` P8). `call_id` is the repeat's own
-/// `tool_use` id; the failing calls ride in the point for
-/// `counterfactual::repeat_verdict`. `Err(reason)` in the inner result is a
-/// skip, as everywhere else here.
-pub fn prepare_repeat_in(path: &Path, call_id: &str) -> Result<Result<ProbePrep, String>> {
-    let transcript = match Session::read(path) {
-        Ok(t) => t,
-        Err(e) => return Ok(Err(format!("session unreadable: {e:#}"))),
-    };
-    let messages = &transcript.convo.messages;
-    let Some(point) = mecha_core::counterfactual::locate_repeat(messages, call_id) else {
-        return Ok(Err("could not locate the repeated call".into()));
-    };
-    let (method, message_index) = match trace_method(messages, point) {
-        Ok(m) => m,
-        Err(why) => return Ok(Err(why)),
-    };
-    Ok(finish_prep(&transcript, method, message_index))
 }
 
 /// Everything a prepared probe needs past its method: the config covering
@@ -689,12 +557,6 @@ fn finish_prep(
                     .checked_sub(1)
                     .and_then(|i| trajectory.calls.get(i))
                     .and_then(|c| CallClass::of(&c.name, &c.input, &recorded_specs)),
-                // The staging call, or the repeat, as the run recorded it.
-                mecha_core::counterfactual::ProbeKind::Draft { .. }
-                | mecha_core::counterfactual::ProbeKind::Repeat { .. } => trajectory
-                    .calls
-                    .get(point.call_index)
-                    .and_then(|c| CallClass::of(&c.name, &c.input, &recorded_specs)),
             };
             (Some(point.call_index), call)
         }
@@ -735,24 +597,9 @@ fn prepare_mismatch(sessions_dir: &Path, r: &Reflexion) -> Result<Result<ProbePr
     Ok(attempt().map_err(|e| format!("artifact mismatch probe unavailable: {e:#}")))
 }
 
-/// Load the recording behind a failed check that an owner-bound criterion
-/// graded, for a point-wise comparison (row 2d-1): the same artifact-task
-/// repeat against the owner's pinned gold that a mismatch reflection gets,
-/// addressed by the step the harness recorded rather than by a reflection.
-/// `point` names the point in the receipt `drive_arm` writes.
-pub fn prepare_check_in(
-    path: &Path,
-    expected: &mecha_core::planning::StepFeedback,
-    point: &str,
-) -> Result<ProbePrep, String> {
-    artifact_prep(path, expected, point)
-        .map_err(|e| format!("artifact check probe unavailable: {e:#}"))
-}
-
-/// The artifact-task probe's preparation, shared by a mismatch reflection
-/// and a failed-check point: the step must name a mismatch that appears
-/// exactly once in a clean stretch of a fresh single-run recording that
-/// carries the owner's bound artifact case.
+/// The artifact-task probe's preparation for a mismatch reflection: the
+/// step must name a mismatch that appears exactly once in a clean stretch of
+/// a fresh single-run recording that carries the owner's bound artifact case.
 fn artifact_prep(
     path: &Path,
     expected: &mecha_core::planning::StepFeedback,
@@ -867,40 +714,6 @@ pub async fn drive_arm(
     prep: &ProbePrep,
     system: String,
 ) -> Result<Result<ProbeVerdict, String>> {
-    drive_arm_within(prepared, provider_cfg, model, prep, system, None).await
-}
-
-/// [`drive_arm`] with a ceiling on the assistant turns a trace arm may take
-/// from its point — the short horizon a point-wise comparison drives
-/// (`pointwise::HORIZON_TURNS`); `None` is the recording's own `max_turns`,
-/// as every other caller has always had. The recorded ceiling still binds
-/// when it is the lower. An artifact arm repeats its whole task against
-/// pinned gold, so no horizon applies to it: its horizon is the fixture's.
-pub async fn drive_arm_within(
-    prepared: &Prepared,
-    provider_cfg: &ProviderConfig,
-    model: &str,
-    prep: &ProbePrep,
-    system: String,
-    horizon: Option<u32>,
-) -> Result<Result<ProbeVerdict, String>> {
-    drive_arm_under(prepared, provider_cfg, model, prep, system, horizon, None).await
-}
-
-/// [`drive_arm_within`] under a harness candidate's config change, applied
-/// over the recorded config the arm otherwise replays under — the candidate
-/// arm of R26's point-wise comparison (row 2d-2). The horizon still binds
-/// after the change: a `max_turns` candidate above it cannot lengthen a
-/// trace arm, so it ties at every point and the numbers decide (R36).
-pub async fn drive_arm_under(
-    prepared: &Prepared,
-    provider_cfg: &ProviderConfig,
-    model: &str,
-    prep: &ProbePrep,
-    system: String,
-    horizon: Option<u32>,
-    change: Option<&mecha_core::harness::ConfigChange>,
-) -> Result<Result<ProbeVerdict, String>> {
     let recorded = &prep.recorded;
     if let ProbeMethod::Artifact {
         case,
@@ -933,11 +746,6 @@ pub async fn drive_arm_under(
             .levers_off
             .as_ref()
             .is_some_and(|off| off.contains(&mecha_core::harness::Lever::StepChecks));
-        if let Some(change) = change {
-            if let Err(e) = change.apply_to_agent(&mut cfg) {
-                return Ok(Err(format!("the change does not apply: {e:#}")));
-            }
-        }
         let provider_cfg = repeat_provider(provider_cfg, recorded, model);
         let provider = match mecha_core::provider::build(&provider_cfg) {
             Ok(p) => p,
@@ -977,27 +785,14 @@ pub async fn drive_arm_under(
             "followups require the judge-graded continuation path".into()
         ));
     };
-    Ok(
-        continuation(prepared, provider_cfg, model, prep, system, horizon, change)
-            .await?
-            .map(|report| {
-                let result = verdict(&report, point);
-                tracing::debug!(?result, calls = ?report.replayed_calls,
+    Ok(continuation(prepared, provider_cfg, model, prep, system)
+        .await?
+        .map(|report| {
+            let result = verdict(&report, point);
+            tracing::debug!(?result, calls = ?report.replayed_calls,
                     diffs = ?report.divergences, text = %report.final_text, "probe arm");
-                result
-            }),
-    )
-}
-
-/// The turn ceiling an arm runs under: the config's own, capped by the
-/// horizon when there is one. A config that kept no ceiling (`0`) gets the
-/// horizon, never zero turns.
-fn within_horizon(max_turns: u32, horizon: Option<u32>) -> u32 {
-    match horizon {
-        Some(h) if max_turns > 0 => max_turns.min(h),
-        Some(h) => h,
-        None => max_turns,
-    }
+            result
+        }))
 }
 
 /// The provider a repeat runs under: today's entry with the recording's
@@ -1044,7 +839,7 @@ pub async fn drive_continuation(
     prep: &ProbePrep,
     system: String,
 ) -> Result<Result<mecha_core::replay_run::ReplayReport, String>> {
-    continuation(prepared, provider_cfg, model, prep, system, None, None).await
+    continuation(prepared, provider_cfg, model, prep, system).await
 }
 
 async fn continuation(
@@ -1053,8 +848,6 @@ async fn continuation(
     model: &str,
     prep: &ProbePrep,
     system: String,
-    horizon: Option<u32>,
-    change: Option<&mecha_core::harness::ConfigChange>,
 ) -> Result<Result<mecha_core::replay_run::ReplayReport, String>> {
     let recorded = &prep.recorded;
     let (trajectory, branch) = match &prep.method {
@@ -1105,14 +898,6 @@ async fn continuation(
     agent_cfg.max_output_tokens = recorded.max_output_tokens;
     agent_cfg.max_cost_usd = recorded.max_cost_usd;
     agent_cfg.compact_at_tokens = recorded.compact_at_tokens;
-    // A candidate's change lands over the recording, as the whole-session
-    // arm applies it; the horizon then binds whatever the change said.
-    if let Some(change) = change {
-        if let Err(e) = change.apply_to_agent(&mut agent_cfg) {
-            return Ok(Err(format!("the change does not apply: {e:#}")));
-        }
-    }
-    agent_cfg.max_turns = within_horizon(agent_cfg.max_turns, horizon);
     agent_cfg.compact_keep_recent = recorded.compact_keep_recent;
 
     let mut tool_ctx = mecha_core::tool::ToolCtx {
@@ -1124,8 +909,7 @@ async fn continuation(
         tool_ctx.workspace = std::env::temp_dir();
     }
 
-    // The threshold the arm's own config carries — the recording's, or a
-    // `compact_at_tokens` candidate's — as the whole-session arm reads it.
+    // The threshold the arm's own config carries: the recording's.
     let compact_at = agent_cfg.compact_at_tokens;
     let agent = Agent::new(
         mecha_core::provider::build(provider_cfg)?,
@@ -1328,37 +1112,7 @@ mod repeat_provider_tests {
 }
 
 #[cfg(test)]
-mod horizon_tests {
-    use super::within_horizon;
-
-    /// The horizon caps the config's ceiling — the recording's, or a
-    /// candidate's `max_turns` applied over it — and a config that kept no
-    /// ceiling gets the horizon rather than zero turns (the one mapping no
-    /// test exercised, found on review of #312).
-    #[test]
-    fn the_horizon_caps_the_ceiling_and_never_makes_it_zero() {
-        assert_eq!(
-            within_horizon(40, Some(4)),
-            4,
-            "a candidate's 40 cannot lengthen an arm"
-        );
-        assert_eq!(within_horizon(2, Some(4)), 2, "a lower ceiling still binds");
-        assert_eq!(
-            within_horizon(0, Some(4)),
-            4,
-            "no ceiling is the horizon, not zero"
-        );
-        assert_eq!(within_horizon(40, None), 40, "no horizon, the config's own");
-        assert_eq!(
-            within_horizon(0, None),
-            0,
-            "unchanged for every other caller"
-        );
-    }
-}
-
-#[cfg(test)]
-pub(crate) mod mismatch_tests {
+mod mismatch_tests {
     use super::*;
     use mecha_core::{
         agent::Taint,
@@ -1367,7 +1121,7 @@ pub(crate) mod mismatch_tests {
         planning::{Feedback, StepFeedback, Verification},
         session::{Record, SessionMeta},
     };
-    pub(crate) fn fixture(
+    fn fixture(
         clean: Option<bool>,
         artifact: bool,
         criterion: bool,

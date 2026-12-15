@@ -160,9 +160,9 @@ pub struct Args {
 /// settings, which are never a measurement's to decide.
 fn apply_override(opts: &mut GlobalOpts, spec: &str) -> Result<()> {
     // The closed set itself lives in `mecha_core::harness` — one definition,
-    // because `mecha harness` measures candidates by replay and applies them
+    // because an experiment arm sets its knobs
     // through the same parse, and a second spelling of the set here is how
-    // the two arms would silently stop being comparable.
+    // the two would silently stop being comparable.
     use mecha_core::harness::{parse_change, OverrideKey};
     let change =
         parse_change(spec).with_context(|| format!("--ab-config could not use `{spec}`"))?;
@@ -1662,12 +1662,6 @@ mod tests {
             // config.toml could still turn delivery on, and the brief is
             // harness text in the model's first user turn.
             ("situation brief", opts.no_situation_brief),
-            // Off by default too: retrieved appraisals are model-written
-            // text a machine's config.toml could turn on.
-            ("past appraisals", opts.no_past_appraisals),
-            // And success examples: the owner's verified sessions, which a
-            // machine's config.toml could turn on.
-            ("success examples", opts.no_success_examples),
             // And the in-run appraiser: a second request on the model under
             // test, which a machine's config.toml could turn on.
             ("in-run appraisal", opts.no_in_run_appraisal),
@@ -2006,9 +2000,28 @@ mod tests {
                 Lever::CodeLibrary,
                 Lever::InRunAppraisal
             ],
-            "messaging, step escalation, goal guidance, the brief's delivery, past \
-             appraisals, success examples, system_read and code (their feature switches) \
-             ship off, the code library with code, and the in-run appraiser"
+            "messaging, step escalation, goal guidance, the brief's delivery, system_read \
+             and code (their feature switches) ship off, the code library with code, and \
+             the in-run appraiser; past appraisals and success examples were removed on \
+             2026-12-14 and are recorded off by every run, as a default run always \
+             recorded them, so old and new rows hash and compare alike"
+        );
+        // And no flag or config can record a removed lever on.
+        let mut cfg = folded(&untouched);
+        cfg.agent.situation_brief = true;
+        let off = crate::setup::levers_off(&untouched, &cfg);
+        assert!(!off.contains(&Lever::SituationBrief), "not vacuous");
+        for lever in Lever::ALL.into_iter().filter(|l| l.removed()) {
+            assert!(off.contains(&lever), "{lever:?} is always off");
+        }
+        assert_eq!(
+            Lever::ALL
+                .into_iter()
+                .filter(|l| l.removed())
+                .map(Lever::as_str)
+                .collect::<Vec<_>>(),
+            ["past_appraisals", "success_examples"],
+            "under the names every stored record holds"
         );
     }
 

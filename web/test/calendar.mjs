@@ -313,7 +313,7 @@ assert.equal(layerHues(null).size, 0);
 
 // The owner's edits: forms in wall clock, and only what changed is sent.
 {
-  const { draftAt, draftOf, editBody, deleteBody, guestLine } = await import('../src/lib/calendar.js');
+  const { draftAt, draftOf, editBody, deleteBody, guestLine, guestsOf, reached, shifted } = await import('../src/lib/calendar.js');
   const cal = { account: 'work', id: 'c' };
   const fresh = draftAt('2026-12-15', 9 * 60 + 40, cal);
   assert.deepEqual([fresh.date, fresh.start, fresh.end_date, fresh.end], ['2026-12-15', '09:30', '2026-12-15', '10:30']);
@@ -326,6 +326,18 @@ assert.equal(layerHues(null).size, 0);
     op: 'create', account: 'work', calendar_id: 'c', title: 'Lunch',
     all_day: false, start_time: '2026-12-15T09:30:00', end_time: '2026-12-15T10:30:00',
   });
+  // A rule rides a create: once sends none, and what the server would
+  // refuse is said while the form is open. 15 December 2026 is a Tuesday.
+  assert.equal(fresh.repeat, 'none');
+  assert.equal(editBody({ ...fresh, title: 'x' }).body.repeat, undefined);
+  assert.deepEqual(editBody({ ...fresh, title: 'x', repeat: 'weekly', until: '2027-01-31' }).body.repeat, { every: 'weekly', until: '2027-01-31' });
+  assert.deepEqual(editBody({ ...fresh, title: 'x', repeat: 'weekdays' }).body.repeat, { every: 'weekdays', until: null });
+  assert.ok(editBody({ ...fresh, title: 'x', repeat: 'daily', until: '2026-12-14' }).error);
+  assert.ok(editBody({ ...fresh, title: 'x', repeat: 'fortnightly' }).error);
+  assert.ok(editBody({ ...fresh, title: 'x', date: '2026-12-29', end_date: '2026-12-29', repeat: 'monthly' }).error);
+  assert.ok(editBody({ ...fresh, title: 'x', date: '2028-02-29', end_date: '2028-02-29', repeat: 'yearly' }).error);
+  assert.ok(editBody({ ...fresh, title: 'x', date: '2026-12-28', end_date: '2026-12-28', repeat: 'monthly' }).body);
+  assert.ok(editBody({ ...fresh, title: 'x', date: '2026-12-19', end_date: '2026-12-19', repeat: 'weekdays' }).error);
   assert.ok(editBody({ ...fresh, title: 'x', end: '09:30' }).error);
   assert.ok(editBody({ ...fresh, title: 'x', date: '2026-02-30' }).error);
   assert.ok(editBody({ ...fresh, title: 'x', start: '25:00' }).error);
@@ -343,6 +355,67 @@ assert.equal(layerHues(null).size, 0);
   assert.deepEqual([was.date, was.start, was.end], ['2026-12-15', '14:00', '15:00']);
   assert.deepEqual(editBody({ ...was }, was), { same: true });
   assert.deepEqual(editBody({ ...was, title: 'Review 2' }, was).body, { op: 'update', account: 'work', calendar_id: 'c', event_id: 'e1', title: 'Review 2' });
+  // Guests are typed as addresses and sent as the whole list: on a create
+  // when there are any, on a change only when the list is another list.
+  assert.deepEqual(guestsOf(' wen@lab.example.edu, ito@example.org;WEN@lab.example.edu ').list, ['wen@lab.example.edu', 'ito@example.org']);
+  assert.deepEqual(guestsOf('').list, []);
+  assert.ok(guestsOf(Array(101).fill('a@x.org').join(' ')).error);
+  assert.ok(guestsOf(`${'a'.repeat(250)}@x.org`).error);
+  for (const bad of ['wen', 'wen@lab', '@example.org', 'a@b@example.org', 'wen@.org', 'wen@lab.']) assert.ok(guestsOf(bad).error, bad);
+  assert.deepEqual(editBody({ ...fresh, title: 'x', guests_text: 'wen@lab.example.edu' }).body.attendees, ['wen@lab.example.edu']);
+  assert.equal(editBody({ ...fresh, title: 'x' }).body.attendees, undefined);
+  assert.ok(editBody({ ...fresh, title: 'x', guests_text: 'wen' }).error);
+  const withGuests = { ...was, guests_text: 'wen@lab.example.edu, ito@example.org' };
+  assert.deepEqual(editBody({ ...withGuests, guests_text: 'ito@example.org  Wen@lab.example.edu' }, withGuests), { same: true });
+  assert.deepEqual(editBody({ ...withGuests, guests_text: 'ito@example.org' }, withGuests).body.attendees, ['ito@example.org']);
+  assert.deepEqual(editBody({ ...withGuests, guests_text: '' }, withGuests).body.attendees, []);
+  assert.ok(editBody({ ...withGuests, guests_text: '', scope: 'following' }, withGuests).error);
+  // A guest the provider reported and the form would not take is left
+  // alone by a change that does not touch the field.
+  const room = { ...was, guests_text: 'room@localhost' };
+  assert.equal(editBody({ ...room, title: 'Review 2' }, room).body.title, 'Review 2');
+  assert.equal(editBody({ ...room, title: 'Review 2' }, room).body.attendees, undefined);
+  assert.ok(editBody({ ...room, guests_text: 'room@localhost, wen' }, room).error);
+  // Everyone a save reaches: who is dropped as well as who is added.
+  assert.equal(reached('a@x.org, b@x.org, c@x.org', ['d@x.org']), 4);
+  assert.equal(reached('a@x.org, b@x.org', undefined), 2);
+  assert.equal(reached('A@x.org', ['a@x.org']), 1);
+  assert.equal(reached('', []), 0);
+  // A drag is the form with other times: a move keeps the length and
+  // snaps to a quarter hour, a pull on the end changes the end alone.
+  const base = { ...was, date: '2031-05-06', start: '09:00', end_date: '2031-05-06', end: '10:00' };
+  const at = (f) => [f.date, f.start, f.end_date, f.end];
+  assert.deepEqual(at(shifted(base, 'move', 2, 97)), ['2031-05-08', '10:30', '2031-05-08', '11:30']);
+  assert.deepEqual(at(shifted(base, 'move', -1, -7)), ['2031-05-05', '09:00', '2031-05-05', '10:00']);
+  // The start stays in its day, and a late one ends the next morning.
+  assert.deepEqual(at(shifted(base, 'move', 0, -2000)), ['2031-05-06', '00:00', '2031-05-06', '01:00']);
+  assert.deepEqual(at(shifted(base, 'move', 0, 2000)), ['2031-05-06', '23:45', '2031-05-07', '00:45']);
+  assert.deepEqual(at(shifted(base, 'end', 5, 40)), ['2031-05-06', '09:00', '2031-05-06', '10:45']);
+  // Never shorter than a step, never past midnight.
+  assert.deepEqual(at(shifted(base, 'end', 0, -600)), ['2031-05-06', '09:00', '2031-05-06', '09:15']);
+  assert.deepEqual(at(shifted(base, 'end', 0, 6000)), ['2031-05-06', '09:00', '2031-05-07', '00:00']);
+  // It lands on the quarter hour, wherever it began.
+  const odd = { ...base, start: '09:07', end: '09:37' };
+  assert.deepEqual(at(shifted(odd, 'move', 0, 60)), ['2031-05-06', '10:00', '2031-05-06', '10:30']);
+  assert.deepEqual(at(shifted(odd, 'end', 0, 40)), ['2031-05-06', '09:07', '2031-05-06', '10:15']);
+  // An untitled event moves; the form still asks for a title.
+  const bare = { ...base, title: '' };
+  assert.ok(editBody(shifted(bare, 'move', 0, 60), bare).error);
+  assert.equal(editBody(shifted(bare, 'move', 0, 60), bare, true).body.start_time, '2031-05-06T10:00:00');
+  const dragged = shifted(base, 'move', 0, 30);
+  assert.equal(dragged.startMin, 570);
+  assert.equal(dragged.endMin, 630);
+  // It saves as any change does: only the times, and nothing when let go where it began.
+  assert.deepEqual(Object.keys(editBody(dragged, base).body).sort(), ['account', 'all_day', 'calendar_id', 'end_time', 'event_id', 'op', 'start_time']);
+  assert.deepEqual(editBody(shifted(base, 'move', 0, 4), base), { same: true });
+  // One of a series, from this one on: said in the request, never for a
+  // change that changes nothing, and not for one that moves the day.
+  assert.equal(editBody({ ...was, title: 'Review 2', scope: 'following' }, was).body.scope, 'following');
+  assert.equal(editBody({ ...was, title: 'Review 2', scope: 'one' }, was).body.scope, undefined);
+  assert.deepEqual(editBody({ ...was, scope: 'following' }, was), { same: true });
+  assert.ok(editBody({ ...was, date: '2026-12-25', end_date: '2026-12-25', scope: 'following' }, was).error);
+  assert.equal(deleteBody({ account: 'work', calendar_id: 'c', event_id: 'e1' }, true).scope, 'following');
+  assert.equal(deleteBody({ account: 'work', calendar_id: 'c', event_id: 'e1' }).scope, undefined);
   // Notes that are a preview of a longer body are never sent back.
   assert.deepEqual(editBody({ ...was, description: 'a preview, edited', notes_locked: true }, was), { same: true });
   assert.equal(editBody({ ...was, description: 'new notes' }, was).body.description, 'new notes');
@@ -360,6 +433,110 @@ assert.equal(layerHues(null).size, 0);
   assert.equal(guestLine(3, true, false), '3 people will not be told.');
   // A calendar that cannot stay silent says so whatever was asked.
   assert.equal(guestLine(3, false, false), '3 people will be told.');
+}
+
+
+// Mecha's own layers: a due task is an all-day row, a job's fire a moment.
+{
+  const { taskEvents, jobEvents, placeDays, TASKS_LAYER, JOBS_LAYER, layerKey } = await import('../src/lib/calendar.js');
+  const board = { items: [
+    { id: 7, name: 'Send the review', due_at: '2031-05-06', status: 'next', overdue: false },
+    { id: 8, name: 'Closed', due_at: '2031-05-06', status: 'done' },
+    { id: 9, name: 'No date', due_at: null, status: 'inbox' },
+    { id: 10, name: 'Odd date', due_at: 'soon', status: 'next' },
+  ] };
+  const tasks = taskEvents(board);
+  assert.equal(tasks.events.length, 1);
+  assert.equal(tasks.unread, 1);
+  assert.deepEqual([tasks.events[0].start_time, tasks.events[0].end_time, tasks.events[0].is_all_day, tasks.events[0].kind], ['2031-05-06', '2031-05-07', true, 'task']);
+  assert.equal(tasks.events[0].layer, TASKS_LAYER);
+  assert.deepEqual(taskEvents(null), { events: [], unread: 0 });
+  const jobs = jobEvents({ jobs: [
+    { name: 'brief', description: 'Morning brief', dense: false, fires: ['2031-05-06T11:30:00Z', '2031-05-07T11:30:00Z'] },
+    { name: 'sweep', description: null, dense: true, fires: [] },
+  ], problems: 2 });
+  assert.equal(jobs.problems, 2);
+  assert.equal(jobEvents(null).problems, 0);
+  assert.equal(jobs.events.length, 2);
+  assert.deepEqual(jobs.dense, ['sweep']);
+  assert.equal(jobs.events[0].title, 'Morning brief');
+  assert.equal(jobs.events[0].start_time, jobs.events[0].end_time);
+  assert.notEqual(jobs.events[0].key, jobs.events[1].key);
+  // No mail account's layer can be one of these.
+  assert.notEqual(layerKey('mecha', 'tasks'), TASKS_LAYER);
+  assert.notEqual(layerKey('mecha', 'jobs'), JOBS_LAYER);
+  // They are placed as events are: the task in the all-day strip, the fire in its day.
+  const week = placeDays([...tasks.events, ...jobs.events], ['2031-05-05', '2031-05-06', '2031-05-07'], 'America/New_York');
+  assert.equal(week.allDay.length, 1);
+  assert.equal(week.days[1].timed.length, 1);
+  assert.equal(week.days[1].timed[0].start, 7 * 60 + 30);
+  assert.equal(week.unplaced.length, 0);
+}
+
+// The pending layer: a staged new event, drawn only when its times can be placed.
+{
+  const { pendingEvents, placeDays, PENDING_LAYER } = await import('../src/lib/calendar.js');
+  const d = (id, tool, start_time, end_time, more = {}) => ({ id, tool, headline: `Draft ${id}`, start_time, end_time, account: 'work', ...more });
+  const out = pendingEvents({ pending: [
+    d('a', 'mail__calendar_create_event', '2031-05-06T15:00:00+02:00', '2031-05-06T16:30:00+02:00'),
+    d('b', 'calendar_create_event', '2031-05-07', null),
+    d('c', 'mail__calendar_create_event', '2031-05-07', '2031-05-09'),
+    // No offset and a zone Intl does not know leaves nothing to place it by
+    // but UTC, which is what the provider would be sent.
+    d('e', 'mail__calendar_create_event', '2031-05-06T15:00:00', 'at four'),
+    // Ends before it starts, and no end at all.
+    d('f', 'mail__calendar_create_event', '2031-05-06T15:00:00Z', '2031-05-06T14:00:00Z'),
+    d('g', 'mail__calendar_create_event', '2031-05-06T15:00:00Z', null),
+    // Not a create: an update names no whole event.
+    d('h', 'mail__calendar_update_event', '2031-05-06T15:00:00Z', '2031-05-06T16:00:00Z'),
+    d('i', 'mail__mail_reply', null, null),
+  ] });
+  assert.deepEqual(out.events.map((e) => e.draft), ['a', 'b', 'c']);
+  assert.equal(out.unread, 3);
+  assert.deepEqual([out.events[1].start_time, out.events[1].end_time, out.events[1].is_all_day], ['2031-05-07', null, true]);
+  // The draft's own all_day wins over the stamps' shape: midnight stamps
+  // are the days they name, not an evening block in the owner's zone.
+  const flagged = pendingEvents({ pending: [
+    d('z', 'mail__calendar_create_event', '2031-05-06T00:00:00Z', '2031-05-07T00:00:00Z', { all_day: true, tainted: true }),
+    // The provider takes the date part whether or not there is an offset.
+    d('y', 'mail__calendar_create_event', '2031-05-06T00:00:00', '2031-05-07T00:00:00', { all_day: true }),
+    d('x', 'mail__calendar_create_event', 'tomorrow', '2031-05-07', { all_day: true }),
+  ] });
+  assert.deepEqual(flagged.events.map((e) => [e.draft, e.is_all_day, e.start_time, e.end_time, e.tainted]), [['z', true, '2031-05-06', '2031-05-07', true], ['y', true, '2031-05-06', '2031-05-07', false]]);
+  assert.equal(flagged.unread, 1);
+  // A wall clock with the draft's own zone is an instant: 15:00 in
+  // Johannesburg is 9am in New York. With no zone it is UTC, as sent.
+  const naive = pendingEvents({ pending: [
+    d('n', 'mail__calendar_create_event', '2031-05-06T15:00:00', '2031-05-06T16:30:00', { timezone: 'Africa/Johannesburg' }),
+    d('u', 'calendar_create', '2031-05-06T15:00', '2031-05-06T16:00'),
+  ] });
+  assert.deepEqual(naive.events.map((e) => e.start_time), ['2031-05-06T15:00:00+02:00', '2031-05-06T15:00:00+00:00']);
+  assert.equal(naive.unread, 0);
+  const placed = placeDays(naive.events, ['2031-05-06'], 'America/New_York').days[0].timed.map((x) => x.start);
+  assert.deepEqual(placed.sort((a, b) => a - b), [9 * 60, 11 * 60]);
+  const west = placeDays(flagged.events, ['2031-05-05', '2031-05-06'], 'America/New_York');
+  assert.deepEqual([west.allDay.length, west.allDay[0].from, west.days[0].timed.length, west.days[1].timed.length], [2, 1, 0, 0]);
+  assert.equal(out.events[0].tainted, false);
+  assert.equal(out.events[2].end_time, '2031-05-09');
+  assert.ok(out.events.every((e) => e.kind === 'pending' && e.layer === PENDING_LAYER));
+  assert.deepEqual(pendingEvents(null), { events: [], unread: 0 });
+  const week = placeDays(out.events, ['2031-05-06', '2031-05-07'], 'America/New_York');
+  assert.equal(week.days[0].timed[0].start, 9 * 60);
+  assert.equal(week.allDay.length, 2);
+  assert.equal(week.unplaced.length, 0);
+}
+
+// Settings → Calendars: the count is over what is listed, and an account
+// with a carried-forward list is in it, not beside it.
+{
+  const { countIncluded } = await import('../src/lib/calendar.js');
+  const groups = [
+    { account: 'work', calendars: [{ key: 'a' }, { key: 'b' }] },
+    { account: 'home', error: 'timed out', calendars: [{ key: 'c' }] },
+    { account: 'old', error: 'expired', calendars: [] },
+  ];
+  assert.deepEqual(countIncluded(groups, { b: true }), { included: 2, total: 3, unread: 1 });
+  assert.deepEqual(countIncluded(undefined), { included: 0, total: 0, unread: 0 });
 }
 
 console.log('ok   calendar');

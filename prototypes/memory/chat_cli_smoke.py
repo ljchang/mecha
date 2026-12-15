@@ -291,7 +291,7 @@ def main():
 
     revise(0)
     transport = AuthoredTransport(root)
-    command = [str(binary), "chat", "--no-mcp", "--no-code-tool", "--no-grants", "--no-learned-rules", "--no-past-appraisals", "--no-success-examples", "--no-messages", "--no-hooks", "--no-fallback", "--no-outbox", "--tool", "fs_read", "--tool", "fs_write", "--tool", "goal_context"]
+    command = [str(binary), "chat", "--no-mcp", "--no-code-tool", "--no-grants", "--no-learned-rules", "--no-messages", "--no-hooks", "--no-fallback", "--no-outbox", "--tool", "fs_read", "--tool", "fs_write", "--tool", "goal_context"]
     write_private(mecha / "config.toml", f'''default_provider = "fixture"
 [providers.fixture]
 kind = "openai-compatible"

@@ -11,7 +11,7 @@
   // keeps the panes' list (read by the Rust reachability test) and draws the
   // non-outbox panes, nothing else.
   let { initial = null, navigate = () => {} } = $props();
-  // The five proposal stores are panes in their own right rather than one
+  // The four proposal stores are panes in their own right rather than one
   // `proposals` pane with hidden state: each is a card on the home page, and
   // a card has to land on the store it names. They share one component and
   // one tab — six tabs on a phone is a scroller nobody reads.
@@ -20,7 +20,7 @@
   // and failed loudly on a `...spread`, which is the guard working. The
   // proposal stores are what is left after the panes that own their own
   // component, so the two lists cannot drift.
-  const panes = ['outbox', 'graph', 'frontdoor', 'harness', 'rules', 'entities', 'followups', 'proposedjobs'];
+  const panes = ['outbox', 'graph', 'frontdoor', 'rules', 'entities', 'followups', 'proposedjobs'];
   const ownPanes = ['outbox', 'graph', 'frontdoor'];
   const proposalStores = panes.filter((p) => !ownPanes.includes(p));
   // Derived, never copied into state — `Settings.svelte` records this trap
@@ -43,7 +43,7 @@
     <Frontdoor />
   {:else if inProposals}
     <!-- The store selection is the route itself, so Back out of `entities`
-         returns to `harness` instead of leaving the tab. -->
+         returns to the store before it instead of leaving the tab. -->
     <Proposals store={pane} onstore={(s) => navigate(`review/${s}`)} />
   {:else}
     <div class="scrollwrap"><Queue /></div>

@@ -2,6 +2,10 @@
 //! (docs/VAULT-DESIGN.md §3). The rule is checkable in `Cargo.toml`, and
 //! this is the check: a convenient import in either direction fails here
 //! and not in a review.
+//!
+//! The two other crates whose dependency list is their invariant are held
+//! here too, by the same parser: `mecha-slack` never names the agent
+//! (docs/SLACK-DESIGN.md §1), and `mecha-netguard` names nothing at all.
 
 use std::path::Path;
 
@@ -79,6 +83,42 @@ fn the_agent_does_not_depend_on_the_vault() {
              in the agent's address space (docs/VAULT-DESIGN.md §3)"
         );
     }
+}
+
+#[test]
+fn slack_knows_nothing_about_the_agent() {
+    let deps = dependencies(&workspace().join("mecha-slack/Cargo.toml"));
+    assert!(
+        deps.iter().any(|d| d == "reqwest"),
+        "the parser read nothing: {deps:?}"
+    );
+    // `mecha-mail` stands on `mecha-core`, so naming it is the same edge.
+    for agent in ["mecha-core", "mecha-cli", "mecha-mail"] {
+        assert!(
+            !deps.iter().any(|d| d == agent),
+            "mecha-slack depends on {agent}; a crate that cannot depend on the agent \
+             cannot learn what a run, a tool or a conversation is, and the wiring \
+             belongs in mecha-cli/src/slack/ (docs/SLACK-DESIGN.md §1)"
+        );
+    }
+}
+
+#[test]
+fn netguard_depends_on_nothing() {
+    let manifest = workspace().join("mecha-netguard/Cargo.toml");
+    // An empty list is also what a parser that found no table returns, so
+    // the table is shown to be there first.
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    assert!(
+        text.lines().any(|l| l.trim() == "[dependencies]"),
+        "mecha-netguard/Cargo.toml has no [dependencies] table to read"
+    );
+    let deps = dependencies(&manifest);
+    assert!(
+        deps.is_empty(),
+        "mecha-netguard depends on {deps:?}; it must depend on nothing, so that \
+         the vault, mecha-core and mecha-mail can all take the one list"
+    );
 }
 
 /// The parser above is the whole of the check, so it is shown reading

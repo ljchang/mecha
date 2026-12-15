@@ -550,7 +550,7 @@ See [The charter](/docs/features/appraisal/charter).
 Inspect saved transcripts. Requires a subcommand.
 
 ```
-mecha sessions <list|show|path|stats|health|appraise|compare> [OPTIONS]
+mecha sessions <list|show|path|stats|health|appraise> [OPTIONS]
 ```
 
 | Subcommand | Flag | Description |
@@ -574,9 +574,6 @@ mecha sessions <list|show|path|stats|health|appraise|compare> [OPTIONS]
 | `appraise` | `<session>` | Print that session's text appraisal with its taint label; `--text` prints every one on record, and `--json` gives the records. |
 | `appraise` | `--appraise` | **Retired.** A no-op that says so on stderr; the text appraisal `mecha distill` writes replaced the counts-only appraiser. Kept so scripts still run. |
 | `appraise` | `--max-appraisals <N>` | **Retired** with `--appraise`; accepted and ignored. |
-| `compare` | `--points <N>` | Most decision points to drive this pass. Default `8`. A point no structural validator can pose drives nothing and is not counted. **Paid** — up to three replays per point, on the local model only. |
-| `compare` | `--seed <N>` | Seed for the draw of points, which is shuffled and then ordered by replay priority, so the seed decides among equals. Defaults to today's day number, and is printed. |
-| `compare` | `--days <N>`, `-n`/`--limit <N>`, `--kind <KIND>`, `--include-tests`, `--json` | As for `appraise`. |
 
 `stats` totals token usage — and cost, where prices are configured — grouped by
 provider and model. Transcripts live in `~/.mecha/sessions` unless
@@ -609,16 +606,6 @@ project directory or name one with `--workspace`; from a home directory it
 refuses, because the jail would cover `~/.mecha`. See
 [the paid pass](/docs/features/appraisal/reference#the-paid-pass).
 
-`compare` asks a narrower question at the moments you already answered: at a
-steer, a denial, a failed check, a draft you rewrote or rejected, or a
-surprise, would the prompt the run carried, today's learned rules, or no
-rules have done what you decided? Each point's policies are replayed a few
-turns from it and graded by your recorded act, and one comparison per point
-lands in the comparison store — clean sessions only. A point nothing
-structural can grade is stored inconclusive and never judged by a model. It
-refuses a provider that is not on this machine, and, like `--probe`, needs a
-project directory. See [Point-wise comparison](/docs/features/learning#mecha-sessions-compare--policies-at-the-moments-you-decided).
-
 ```bash
 mecha sessions list -n 50
 mecha sessions show 20260805T091500 --json | jq -r 'select(.role == "user") | .content'
@@ -628,7 +615,6 @@ mecha sessions health --json | jq '.by_model'
 mecha sessions appraise --days 30
 mecha sessions appraise --days 7 --probe --max-probes 10
 mecha sessions appraise --json | jq '.labels'
-mecha sessions compare --points 4 --json | jq '.pass'
 cat "$(mecha sessions path 20260805T091500)"
 mecha sessions programs --replay
 ```
@@ -1815,9 +1801,7 @@ because a web page was open would gut the memory — and the taint snapshot is r
 on the episode's metadata instead. Idempotent at both ends.
 
 Every pass that writes, with or without sessions to distill, also scores the
-appraisals' predictions and adds each decided comparison's [losing
-arm](/docs/features/appraisal/reference#what-a-losing-arm-taught) to its
-session's appraisal. Neither makes a model call.
+appraisals' predictions. This makes no model call.
 
 Where appraisals were made while runs were going (`[agent]
 in_run_appraisal`), the pass also checks what each one expected against
@@ -2423,66 +2407,6 @@ mecha diagnose --dry-run                    # see the evidence, pay nothing
 mecha diagnose --model qwen3-moe --days 14
 ```
 
-## `harness`
-
-The self-improvement loop over the harness itself, and the review surface for
-what it did. Requires a subcommand.
-
-```
-mecha harness <ruminate|list|show|accept|reject|revert|overrides|null|floors> [OPTIONS]
-```
-
-| Subcommand | Flag | Description |
-|---|---|---|
-| `ruminate` | `--sessions <N>` | Replay this many recent sessions per arm. Default `16`. |
-| `ruminate` | `--days <N>` | Only diagnose from sessions started in the last N days. |
-| `ruminate` | `-n`, `--limit <N>` | Scan at most this many sessions for the corpus. Default `200`. |
-| `ruminate` | `--holdout-in <N>` | One episode in this many is held out of selection. Default `3`, minimum `2`. |
-| `ruminate` | `--from-workspace <PATH>` | Only diagnose from sessions rooted at this path or beneath it. |
-| `list` | `--all` | The whole record, not just what is waiting on you. |
-| `list` | `--json` | Machine-readable, for `/queues`. |
-| `show` | `<ID>` | One candidate, whole: prediction, measurement, evidence. |
-| `accept` | `<ID>` | Accept a staged candidate. |
-| `reject` | `<ID>` `--reason <TEXT>` | Reject one, with a reason the record keeps. |
-| `reject` | `--verdict <V>` | Why: `harmful`, `no-effect` or `unmeasured`. On a candidate already rejected, retypes it. |
-| `revert` | `<ID\|KEY>` | Take an accepted override back out. |
-| `overrides` | | The active override layer, with where each entry came from. |
-| `null` | `--sessions`, `--days`, `-n`, `--holdout-in`, `--from-workspace` | As `ruminate`: the replay with nothing changed on either arm. |
-| `null` | `--drawn-by <METRIC>` | The metric the selection is ranked by. Default `tool_error_rate`. |
-| `floors` | `--json` | The gate's floors, beside what the null runs measured. |
-
-`ruminate` is the nightly verb — diagnose, record, measure by replay, dispose —
-and it exits 0 on "nothing to do", because a skipped night is not a failed
-night. **A config change that wins on selection, is confirmed on the holdout and
-holds the work guardrail auto-accepts** into the override layer; `accept` on
-anything else only marks the record, since the change itself is yours to make.
-A `security`-class proposal is never measured and never applied.
-
-`revert` puts the key back to whatever your config says and keeps the candidate
-record as evidence.
-
-`reject --verdict` decides what the next nightly diagnosis is told about that
-change. `harmful` means never propose it again. `no-effect` means not until the
-measurement method changes. `unmeasured` means the measurement could not tell,
-so it may be proposed again. A rejection with no verdict is a plain no.
-
-`null` runs the nightly replay with nothing changed. Any verdict it gets is the
-gate reacting to noise, and `floors` shows how often that has happened. Until a
-null run exists, the gate's thresholds are asserted rather than measured.
-
-```bash
-mecha harness ruminate --days 7
-mecha harness list
-mecha harness show hc-20260828T0330
-mecha harness overrides
-mecha harness revert max_turns
-mecha harness reject hc-20260903T0345 --verdict unmeasured
-mecha harness null --sessions 16
-mecha harness floors
-```
-
-See [Run quality](/docs/features/learning/run-quality#running-the-whole-loop-unattended).
-
 ## `vet`
 
 Judge queued knowledge-graph claims against the evidence they were extracted
@@ -2596,8 +2520,8 @@ mecha model [list|use|cancel-switch] [ARGS] [--json]
 | `use` | `<NAME>` | A provider entry or a router model name. Loads it and waits until it is resident. |
 | `use` | `--now` | Don't wait for the runs using the loaded model: ask each to stop at its next safe point, give them 15 s, then switch. A reply in progress ends early. Without it, the switch waits for every run to finish, with no time limit. For a switch already waiting on the same model, `--now` hurries that switch instead of being refused as a second one. |
 | `use` | `--wait-secs <N>` | Give up on the *load* after this many seconds (default 600; a cold load measured 33–39 s). Separately bounds a loaded model that stays busy answering a request before the load: the router won't evict a busy model, so the switch asks again each second meanwhile, still cancellable and still hurried by `--now`. The wait for runs before either is not bounded. |
-| `cancel-switch` | | Withdraw every pending switch, on every router — the way out of one whose `mecha model use` is gone or whose file can't be read, which every run on that router would otherwise wait for. A live switch is better stopped with Ctrl-C where it runs. |
-| `list`, `use` | `--json` | Machine-readable output. An unreachable router is listed with `"reachable": false`. `list` also gives each router's `pending_switch` (its target, the runs it waits for, `readable: false` for a switch file nobody can read, which only `cancel-switch` clears, and `past_the_wait` once nothing is left to hurry or withdraw: the router has answered the load, or `--now` is about to unload the old model) and, per model, `would_not_follow`: why default runs would not follow it once it is loaded. The web chat's model chip reads this. |
+| `cancel-switch` | | Ask waiting switches on every router to withdraw and clear files left by exited switchers. A load already under way finishes before waiting runs start. Use `mecha model list` to check the result. |
+| `list`, `use` | `--json` | Machine-readable output. An unreachable router is listed with `"reachable": false`. `list` also gives each router's `pending_switch` (its target, the runs it waits for, `readable: false` for a switch file nobody can read, which `cancel-switch` clears if the switcher has exited, and `past_the_wait` once nothing is left to hurry or withdraw: the router has answered the load, or `--now` is about to unload the old model) and, per model, `would_not_follow`: why default runs would not follow it once it is loaded. The web chat's model chip reads this. |
 
 Behind a router, `--model` on any command selects as well as names: `mecha run
 --model qwen3.8-27b "…"` loads that model, evicting the one that was loaded,

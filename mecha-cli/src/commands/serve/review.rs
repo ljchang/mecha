@@ -59,6 +59,9 @@ pub struct Row {
     /// An event's start, verbatim (RFC 3339 or a date) — the list shows when
     /// an event is without opening it. `None` for everything that is not one.
     start_time: Option<String>,
+    /// Its end, verbatim, for the calendar page's pending layer, which
+    /// draws a staged event where it would land.
+    end_time: Option<String>,
     /// The event's own zone and all-day flag, so the list renders its start
     /// the way the draft pane does rather than in the browser's zone.
     timezone: Option<String>,
@@ -174,6 +177,9 @@ fn row(item: &OutboxItem) -> Row {
         // Calendar calls only: another tool's `start_time` is not an event's.
         start_time: is_calendar
             .then(|| item.args["start_time"].as_str().map(str::to_string))
+            .flatten(),
+        end_time: is_calendar
+            .then(|| item.args["end_time"].as_str().map(str::to_string))
             .flatten(),
         timezone: is_calendar
             .then(|| item.args["timezone"].as_str().map(str::to_string))
@@ -1952,6 +1958,24 @@ mod tests {
             "the file id is noise on a card"
         );
         assert!(row.snippet.contains("Office hours"));
+    }
+
+    #[test]
+    fn an_events_row_carries_its_times_and_another_tools_are_not_an_events() {
+        let mut it = item("c", "pending", "2026-08-24T10:00:00Z");
+        it.tool = "mail__calendar_create_event".into();
+        it.args = serde_json::json!({
+            "start_time": "2031-05-06T15:00:00+02:00",
+            "end_time": "2031-05-06T16:30:00+02:00",
+            "all_day": false,
+        });
+        let r = row(&it);
+        assert_eq!(r.start_time.as_deref(), Some("2031-05-06T15:00:00+02:00"));
+        assert_eq!(r.end_time.as_deref(), Some("2031-05-06T16:30:00+02:00"));
+        // Another tool's `end_time` is not an event's.
+        it.tool = "mail__mail_send".into();
+        let r = row(&it);
+        assert_eq!((r.start_time, r.end_time), (None, None));
     }
 
     /// Ruling D3 carried to edits: the card carries who edited, so the page

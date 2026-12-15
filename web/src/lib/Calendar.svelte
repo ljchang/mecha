@@ -7,13 +7,17 @@
   // that could not be read is named, and is never drawn as an empty week.
   import { untrack } from 'svelte';
   import { apiFetch as fetch } from './api.js';
-  import { calendarView } from './calendar-view.svelte.js';
+  import { calendarView, calendarTaps } from './calendar-view.svelte.js';
   import {
     weekStart, weekDates, weekday, addMonths, nowIn, layers, eventsOf, placeDays, placeMonth, clock, choicesFrom, mayAdopt,
     dayLabel, whenLine, asOf, ageSeconds, troubles, layerHues, DAY_NAMES, MIN_DRAWN, VIEWS, viewOf, monthOf, pageBy, rangeLabel,
-    draftAt, draftOf, editBody, deleteBody, guestLine, HOLD_MS,
+    draftAt, draftOf, editBody, deleteBody, guestLine, reached, HOLD_MS, REPEATS, shifted, DAY_MINUTES,
     STALE_AFTER, REFRESH_EVERY, SETTLE_MS, mayRefresh,
+    taskEvents, jobEvents, pendingEvents, TASKS_LAYER, JOBS_LAYER, PENDING_LAYER, MECHA_HUES,
   } from './calendar.js';
+  import { features } from './features.svelte.js';
+  import { isShown } from './features.js';
+  import { outboxWant } from './outbox-want.svelte.js';
 
   // Pixels an hour is tall in the grid.
   const HOUR = 48;
@@ -62,7 +66,86 @@
   const groups = $derived(layers(answer));
   // The columns of the hour grid: one day, or the week.
   const dates = $derived(view === 'day' ? [day] : weekDates(monday));
-  const shown = $derived(answer ? eventsOf(answer, hidden) : null);
+  // Mecha's own layers (§3.2): due tasks and the scheduled jobs' fires.
+  // Each is read apart from the calendars, so one that cannot be read says
+  // so on its own tick and takes nothing else off the page. The reverse
+  // does not hold: they are drawn on the calendars' grid, so with no
+  // calendar answer at all (the page's "could not be read" state) there
+  // is no grid and they are not shown either. Tasks are offered only
+  // while their feature shows.
+  let tasksBoard = $state(null);
+  let tasksError = $state('');
+  let jobsByMonth = $state({});
+  let jobsError = $state('');
+  const tasksOn = $derived(isShown(features.rows, 'tasks'));
+  const tasks = $derived(taskEvents(tasksBoard));
+  const jobs = $derived(jobEvents(jobsByMonth[month]));
+  // Staged new events waiting in the outbox, drawn where they would land.
+  let outbox = $state(null);
+  let pendingError = $state('');
+  const waiting = $derived(pendingEvents(outbox));
+  const own = $derived([
+    ...(tasksOn && !calendarView.off[TASKS_LAYER] ? tasks.events : []),
+    ...(!calendarView.off[JOBS_LAYER] ? jobs.events : []),
+    ...(!calendarView.off[PENDING_LAYER] ? waiting.events : []),
+  ]);
+  async function readOutbox() {
+    try {
+      const res = await fetch('/api/outbox');
+      if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
+      outbox = await res.json();
+      pendingError = '';
+    } catch (e) {
+      pendingError = String(e?.message ?? e);
+    }
+  }
+  function openDraft(id) {
+    outboxWant.id = id;
+    navigate('review/outbox');
+  }
+  async function readTasks() {
+    try {
+      const res = await fetch('/api/tasks');
+      if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
+      tasksBoard = await res.json();
+      tasksError = '';
+    } catch (e) {
+      tasksError = String(e?.message ?? e);
+    }
+  }
+  async function readJobs(m) {
+    try {
+      const res = await fetch(`/api/calendar/jobs?month=${m}`);
+      if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
+      const body = await res.json();
+      jobsByMonth[m] = body;
+      if (m === month) jobsError = body.error ?? '';
+    } catch (e) {
+      if (m === month) jobsError = String(e?.message ?? e);
+    }
+  }
+  $effect(() => {
+    if (tasksOn) untrack(readTasks);
+  });
+  $effect(() => {
+    untrack(readOutbox);
+  });
+  $effect(() => {
+    const m = month;
+    untrack(() => readJobs(m));
+  });
+  // A job's fires are moments, and the month's cells hold three lines: a
+  // job that runs daily would take one in every cell, so the month view
+  // leaves the fires out and the tick says so.
+  const shown = $derived(answer ? [...eventsOf(answer, hidden), ...(view === 'month' ? own.filter((e) => e.kind !== 'job') : own)] : null);
+  // Read again on the page's timer, on coming back to it, and on Read
+  // again, so a task ticked off or a job switched off elsewhere does not
+  // sit beside events read since. A calendar write does not re-read them.
+  function readOwn() {
+    if (tasksOn) readTasks();
+    readJobs(month);
+    readOutbox();
+  }
   const week = $derived(shown && view !== 'month' ? placeDays(shown, dates, zone) : null);
   const monthly = $derived(shown && view === 'month' ? placeMonth(shown, month, zone) : null);
   const unplaced = $derived(week?.unplaced ?? monthly?.unplaced ?? []);
@@ -90,26 +173,18 @@
   // failed tap's line off the page, nor a tap an unreadable file's.
   let readChoiceError = $state('');
   let tapError = $state('');
-  // Choosing which calendars are included at all, in place of the list.
-  let choosing = $state(false);
-  // Whether a calendar was put in or left out since choosing began: the
-  // month is read again on Done, once, not on every tick.
-  let reread = false;
-  // Taps not yet answered, and how many there have been. An answer sets
-  // the choices unless a tap was out when its read began or is now, or one
-  // was made in between: the page's own taps lead, so a slow answer never
-  // undoes one, and a choice made in another tab is learned at the next read.
-  let tapsOut = 0;
-  let taps = 0;
+  // Which calendars are included at all is chosen in Settings.
+  let { navigate } = $props();
+  // An answer sets the choices unless a tap leads it (`calendarTaps`).
 
   async function read(m, refresh = false) {
-    const tapsBefore = taps;
-    const outBefore = tapsOut;
+    const tapsBefore = calendarTaps.n;
+    const outBefore = calendarTaps.out;
     const res = await fetch(`/api/calendar/events?month=${m}${refresh ? '&refresh=1' : ''}`);
     if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
     const answer = await res.json();
     const kept = choicesFrom(answer);
-    if (kept && mayAdopt(outBefore, tapsOut, tapsBefore, taps)) {
+    if (kept && mayAdopt(outBefore, calendarTaps.out, tapsBefore, calendarTaps.n)) {
       calendarView.hidden = kept.hidden;
       calendarView.excluded = kept.excluded;
     }
@@ -152,26 +227,109 @@
     if (!draft) return;
     formWas = { ...draft };
     formError = '';
-    form = { ...draft, guests: ev.attendees?.length ?? 0, quiet: !!calendarOf(ev)?.quiet, notes_locked: !calendarOf(ev)?.notes };
+    form = { ...draft, guests: ev.attendees?.length ?? 0, quiet: !!calendarOf(ev)?.quiet, notes_locked: !calendarOf(ev)?.notes, one_of_many: !!ev.series_id, scope: 'one' };
     picked = null;
   }
   // A click on an empty part of a day's column starts an event there.
   function slotClick(e, date) {
-    if (e.target !== e.currentTarget && !e.target.classList.contains('line')) return;
+    // A drag let go over an empty part of a day is a click there too.
+    if (dragged || (e.target !== e.currentTarget && !e.target.classList.contains('line'))) return;
     const top = e.clientY - e.currentTarget.getBoundingClientRect().top;
     openNew(date, (top / HOUR) * 60 - 15);
   }
   function save() {
     const out = editBody(form, formWas);
     if (out.error) return (formError = out.error);
-    const { guests = 0, quiet = false, title } = form;
+    const { quiet = false, title, one_of_many } = form;
+    // Everyone the act reaches: who was invited, or who now is.
+    const guests = reached(formWas?.guests_text, out.body?.attendees);
+    const quietNow = form.op === 'create' ? !!writable.find((c) => c.account === form.account && c.id === form.calendar_id)?.quiet : quiet;
     form = null;
     if (out.same) return;
-    hold(out.body, `${out.body.op === 'create' ? 'Adding' : 'Changing'} “${title.trim()}”`, guests, quiet);
+    const act = out.body.op !== 'create' ? 'Changing' : out.body.repeat ? 'Adding a repeating' : 'Adding';
+    hold(out.body, `${act} “${title.trim()}”${reach(one_of_many, out.body.scope === 'following')}`, guests, quietNow);
   }
-  function remove(ev) {
+  // How far an act on one of a series reaches, as the held bar says it.
+  const reach = (oneOfMany, following) => (!oneOfMany ? '' : following ? ', this and all following' : ', this one only');
+  // An occurrence of a series is deleted by its own id, which leaves the
+  // rest of the series as it was; from this one on, the series is ended
+  // before it.
+  function remove(ev, following = false) {
     picked = null;
-    hold(deleteBody(ev), `Deleting “${ev.title || 'untitled'}”. It cannot be brought back once this closes`, ev.attendees?.length ?? 0, !!calendarOf(ev)?.quiet);
+    hold(deleteBody(ev, following), `Deleting “${ev.title || 'untitled'}”${reach(!!ev.series_id, following)}. It cannot be brought back once this closes`, ev.attendees?.length ?? 0, !!calendarOf(ev)?.quiet);
+  }
+
+  // A drag on the hour grid: an event pulled to another time or day, or
+  // its lower edge pulled to another end. It is the form's change with
+  // other times, held and undone the same way. Mouse and pen only: a
+  // finger on the grid scrolls it. One of a series moves alone.
+  let drag = $state(null);
+  let dragged = false;
+  const mayDrag = (s) =>
+    !s.continued && !s.continues && s.event.status !== 'cancelled' && !!calendarOf(s.event)?.can_edit;
+  function dragStart(e, s, edge) {
+    if (e.button !== 0 || e.pointerType === 'touch' || !mayDrag(s)) return;
+    const was = draftOf(s.event, zone);
+    if (!was || was.all_day) return;
+    // An event with no length is given one by its lower edge, not moved:
+    // a move would send an end that is its start.
+    if (edge === 'move' && was.date === was.end_date && was.start === was.end) return;
+    e.stopPropagation();
+    // So the release is heard wherever it happens, the window's edge included.
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // A pointer already gone: the drag ends on the next move.
+    }
+    drag = { event: s.event, was, edge, x: e.clientX, y: e.clientY, moved: false, form: null };
+    window.addEventListener('pointermove', dragMove);
+    window.addEventListener('pointerup', dragEnd);
+    window.addEventListener('pointercancel', dragDrop);
+  }
+  function dragMove(e) {
+    if (!drag) return;
+    // Let go where no `pointerup` was heard (a pen lifted out of range):
+    // the drag is dropped, never finished by a later click.
+    if (!(e.buttons & 1)) return dragStop(true);
+    if (!drag.moved && Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) < 5) return;
+    const over = document.elementsFromPoint(e.clientX, e.clientY).find((el) => el.classList?.contains('col'))?.dataset.date;
+    const from = dates.indexOf(drag.was.date);
+    const days = over && from >= 0 && drag.edge === 'move' ? dates.indexOf(over) - from : (drag.days ?? 0);
+    drag.moved = true;
+    drag.days = days;
+    drag.form = shifted(drag.was, drag.edge, days, ((e.clientY - drag.y) / HOUR) * 60);
+  }
+  const dragDrop = () => dragStop(true);
+  // `released`: the button is already up. Escape drops a drag with it
+  // still down, and the click comes when it is let go.
+  function dragStop(released = false) {
+    window.removeEventListener('pointermove', dragMove);
+    window.removeEventListener('pointerup', dragEnd);
+    window.removeEventListener('pointercancel', dragDrop);
+    const d = drag;
+    drag = null;
+    // The click that ends a drag, finished or dropped, is not a click on
+    // the event or on the day under it.
+    if (d?.moved) {
+      dragged = true;
+      const clear = () => setTimeout(() => (dragged = false), 0);
+      if (released) clear();
+      else window.addEventListener('pointerup', clear, { once: true });
+    }
+    return d;
+  }
+  function dragEnd() {
+    const d = dragStop(true);
+    if (!d?.moved) return;
+    // A title is the form's to ask for: an untitled event still moves.
+    const out = editBody(d.form, d.was, true);
+    if (out.error) return (writeError = `“${d.event.title || 'untitled'}” was not moved: ${out.error}`);
+    if (!out.body) return;
+    const ev = d.event;
+    const name = `“${ev.title || 'untitled'}”`;
+    const what = d.edge === 'end' ? `Ending ${name} at ${d.form.end}` : `Moving ${name} to ${dayLabel(d.form.date)}, ${d.form.start}`;
+    picked = null;
+    hold(out.body, `${what}${reach(!!ev.series_id, false)}`, ev.attendees?.length ?? 0, !!calendarOf(ev)?.quiet);
   }
 
   function hold(body, label, guests, quiet) {
@@ -199,7 +357,8 @@
       });
       if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
       const done = await res.json();
-      writeError = done.record_error ? `The change was made, but could not be recorded: ${done.record_error}` : '';
+      // A change that went half way is said first: it is the bigger news.
+      writeError = done.warning ? `${h.label.split('.')[0]}: ${done.warning}.` : done.record_error ? `The change was made, but could not be recorded: ${done.record_error}` : '';
     } catch (e) {
       if (!leaving) writeError = `${h.label.split('.')[0]} did not go through: ${e.message}`;
       return;
@@ -227,11 +386,8 @@
     const was = { hidden: !!calendarView.hidden[c.key], excluded: !!calendarView.excluded[c.key] };
     calendarView.hidden[c.key] = state === 'hidden';
     calendarView.excluded[c.key] = state === 'excluded';
-    // Only ever set here: a refused tap may cost Done one read it did not
-    // need, and a re-read wrongly skipped is another calendar's events.
-    if (was.excluded !== (state === 'excluded')) reread = true;
-    tapsOut += 1;
-    taps += 1;
+    calendarTaps.out += 1;
+    calendarTaps.n += 1;
     try {
       const res = await fetch('/api/calendar/choice', {
         method: 'POST',
@@ -245,23 +401,8 @@
       calendarView.excluded[c.key] = was.excluded;
       tapError = `${c.name}: ${e.message}`;
     } finally {
-      tapsOut -= 1;
+      calendarTaps.out -= 1;
     }
-  }
-
-  async function doneChoosing() {
-    choosing = false;
-    if (!reread) return;
-    const m = month;
-    // The server dropped its months with the change; the other months here
-    // were read under the old choice, so they go too.
-    answers = answers[m] ? { [m]: answers[m] } : {};
-    // A refresh already out was asked for under the old choice, and
-    // `refresh` would take it for this one. Wait it out, then read.
-    while (!mayRefresh(inFlight, m)) await new Promise((r) => setTimeout(r, 150));
-    reread = false;
-    if (answers[m]) await refresh(m);
-    else await show(m);
   }
 
   async function refresh(m) {
@@ -330,11 +471,17 @@
 
   $effect(() => {
     const again = setInterval(() => {
-      if (document.visibilityState === 'visible') refresh(month);
+      if (document.visibilityState === 'visible') {
+        refresh(month);
+        readOwn();
+      }
     }, REFRESH_EVERY);
     const tick = setInterval(() => minute++, 60_000);
     const seen = () => {
-      if (document.visibilityState === 'visible' && answers[month] && ageSeconds(answers[month]) > STALE_AFTER) refresh(month);
+      if (document.visibilityState === 'visible' && answers[month] && ageSeconds(answers[month]) > STALE_AFTER) {
+        refresh(month);
+        readOwn();
+      }
     };
     document.addEventListener('visibilitychange', seen);
     return () => {
@@ -373,6 +520,11 @@
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const el = e.target;
     if (el instanceof HTMLElement && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))) return;
+    if (drag) {
+      // Nothing else is done from the keyboard with an event in hand.
+      if (e.key === 'Escape') dragStop();
+      return;
+    }
     if (e.key === 'Escape' && form) form = null;
     else if (e.key === 'Escape' && picked) picked = null;
     else if (e.key === 'z' && held) undo();
@@ -387,7 +539,7 @@
   }
 
   const hues = $derived(layerHues(answer));
-  const tint = (layer) => `--h: ${hues.get(layer) ?? 258}`;
+  const tint = (layer) => `--h: ${MECHA_HUES[layer] ?? hues.get(layer) ?? 258}`;
   const span = (s) =>
     `top: ${(s.start / 60) * HOUR}px; height: ${(Math.max(s.end - s.start, MIN_DRAWN) / 60) * HOUR - 2}px; left: calc(${(s.col / s.cols) * 100}% + 1px); width: calc(${100 / s.cols}% - 3px);`;
   const stale = (e) => groups.some((g) => g.calendars.some((c) => c.key === e.layer && c.stale_since));
@@ -423,7 +575,7 @@
       <button class="pg word" onclick={newNow} title="New event">+ New</button>
     {/if}
     {#if answer}
-      <button class="pg" onclick={() => refresh(month)} disabled={refreshing} aria-label="Read again" title="Read again">↻</button>
+      <button class="pg" onclick={() => { refresh(month); readOwn(); }} disabled={refreshing} aria-label="Read again" title="Read again">↻</button>
     {/if}
   </div>
 
@@ -460,17 +612,7 @@
           <div class="group">
             <div class="acct" class:hazardtext={g.error}>{g.account}{#if g.error}<span class="sub"> · could not be read</span>{/if}</div>
             {#each g.calendars as c (c.key)}
-              {#if choosing}
-                <label class="layer" style={tint(c.key)} title={c.name}>
-                  <input
-                    type="checkbox"
-                    checked={!calendarView.excluded[c.key]}
-                    onchange={(e) => choose(c, e.currentTarget.checked ? 'shown' : 'excluded')}
-                  />
-                  <span class="dot"></span>
-                  <span class="lname">{c.name}</span>
-                </label>
-              {:else if !calendarView.excluded[c.key]}
+              {#if !calendarView.excluded[c.key]}
                 <label class="layer" style={tint(c.key)} title={c.error ? `Could not be read: ${c.error}` : c.name}>
                   <input
                     type="checkbox"
@@ -484,17 +626,33 @@
               {/if}
             {/each}
             {#if !g.calendars.length && !g.error}<div class="sub">no calendars</div>{/if}
-            {#if !choosing && g.calendars.length && g.calendars.every((c) => calendarView.excluded[c.key])}<div class="sub">none included</div>{/if}
+            {#if g.calendars.length && g.calendars.every((c) => calendarView.excluded[c.key])}<div class="sub">none included</div>{/if}
           </div>
         {/each}
-        {#if choosing}
-          <div class="choose">
-            <p class="sub">Tick the calendars to include. The rest are not read, and stay off this page until you tick them here again.</p>
-            <button class="pg word" onclick={doneChoosing}>Done</button>
-          </div>
-        {:else}
-          <button class="chooselink" onclick={() => (choosing = true)}>Choose calendars…</button>
-        {/if}
+        <div class="group">
+          <div class="acct">mecha</div>
+          {#if tasksOn}
+            <label class="layer" style={tint(TASKS_LAYER)} title={tasksError ? `Could not be read: ${tasksError}` : 'Open tasks with a due date'}>
+              <input type="checkbox" checked={!calendarView.off[TASKS_LAYER]} onchange={(e) => (calendarView.off[TASKS_LAYER] = !e.currentTarget.checked)} />
+              <span class="dot"></span>
+              <span class="lname" class:hazardtext={tasksError}>Due tasks</span>
+              <span class="count">{tasksError ? 'unread' : tasks.unread ? `${tasks.unread} date${tasks.unread === 1 ? '' : 's'} not read` : ''}</span>
+            </label>
+          {/if}
+          <label class="layer" style={tint(JOBS_LAYER)} title={jobsError ? `Could not be read: ${jobsError}` : jobs.problems ? `${jobs.problems} job file${jobs.problems === 1 ? '' : 's'} could not be read; Scheduled jobs names them` : jobs.dense.length ? `Not drawn, as they run too often: ${jobs.dense.join(', ')}` : view === 'month' ? 'Drawn in the day and the week, not in the month' : 'When each scheduled job runs'}>
+            <input type="checkbox" checked={!calendarView.off[JOBS_LAYER]} onchange={(e) => (calendarView.off[JOBS_LAYER] = !e.currentTarget.checked)} />
+            <span class="dot"></span>
+            <span class="lname" class:hazardtext={jobsError || jobs.problems}>Scheduled jobs</span>
+            <span class="count">{jobsError ? 'unread' : jobs.problems ? `${jobs.problems} unread` : jobs.dense.length ? `${jobs.dense.length} too often` : view === 'month' ? 'day and week' : ''}</span>
+          </label>
+          <label class="layer" style={tint(PENDING_LAYER)} title={pendingError ? `Could not be read: ${pendingError}` : waiting.unread ? 'Some staged events have times that could not be placed; they are in the outbox' : 'New events waiting for you in the outbox'}>
+            <input type="checkbox" checked={!calendarView.off[PENDING_LAYER]} onchange={(e) => (calendarView.off[PENDING_LAYER] = !e.currentTarget.checked)} />
+            <span class="dot"></span>
+            <span class="lname" class:hazardtext={pendingError}>Waiting in the outbox</span>
+            <span class="count">{pendingError ? 'unread' : waiting.unread ? `${waiting.unread} not placed` : ''}</span>
+          </label>
+        </div>
+        <button class="chooselink" onclick={() => navigate('settings/calendars')} title="Which calendars are included is set in Settings">Choose calendars…</button>
       {/snippet}
 
       {#snippet monthGridView()}
@@ -562,6 +720,7 @@
                 {#each week.allDay as b (b.event.key)}
                   <button
                     class="bar"
+                    class:pend={b.event.kind === 'pending'}
                     class:faint={b.event.status === 'cancelled'}
                     class:stale={stale(b.event)}
                     class:before={b.before}
@@ -582,7 +741,7 @@
               </div>
               {#each week.days as day (day.date)}
                 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-                <div class="col" class:today={now?.date === day.date} class:canadd={writable.length > 0} onclick={(e) => slotClick(e, day.date)}>
+                <div class="col" data-date={day.date} class:today={now?.date === day.date} class:canadd={writable.length > 0} onclick={(e) => slotClick(e, day.date)}>
                   {#each HOURS as h}
                     <div class="line" style="top: {h * HOUR}px"></div>
                   {/each}
@@ -592,17 +751,29 @@
                   {#each day.timed as s (s.event.key + day.date)}
                     <button
                       class="ev"
+                      class:pend={s.event.kind === 'pending'}
                       class:faint={s.event.status === 'cancelled'}
                       class:stale={stale(s.event)}
                       class:short={s.end - s.start < 45}
                       class:on={picked?.key === s.event.key}
+                      class:lifted={drag?.moved && drag.event.key === s.event.key}
                       style="{tint(s.event.layer)}; {span(s)}"
-                      onclick={() => (picked = s.event)}
+                      onpointerdown={(e) => dragStart(e, s, 'move')}
+                      onclick={() => !dragged && (picked = s.event)}
                     >
                       <span class="et">{s.event.title || 'untitled'}</span>
                       <span class="ew">{s.continued ? '' : clock(s.start)}{s.continues ? ' →' : ''}</span>
+                      {#if mayDrag(s)}
+                        <span class="grip" onpointerdown={(e) => dragStart(e, s, 'end')} aria-hidden="true"></span>
+                      {/if}
                     </button>
                   {/each}
+                  {#if drag?.form?.date === day.date}
+                    <div class="ev ghost" style="{tint(drag.event.layer)}; top: {(drag.form.startMin / 60) * HOUR}px; height: {((Math.min(drag.form.endMin, DAY_MINUTES) - drag.form.startMin) / 60) * HOUR - 2}px; left: 1px; right: 1px">
+                      <span class="et">{drag.event.title || 'untitled'}</span>
+                      <span class="ew">{drag.form.start} – {drag.form.end}</span>
+                    </div>
+                  {/if}
                 </div>
               {/each}
             </div>
@@ -643,6 +814,19 @@
         <span class="dtitle">{picked.title || 'untitled'}</span>
         <button class="pg" onclick={() => (picked = null)} aria-label="Close">×</button>
       </div>
+      {#if picked.kind === 'task'}
+        <div class="dline">Due {dayLabel(picked.start_time)}{picked.overdue ? ' · overdue' : ''}</div>
+        <div class="dline muted">A task{picked.project ? ` in ${picked.project}` : ''}, not an event.</div>
+        <div class="dacts"><button class="pg word" onclick={() => navigate('tasks')}>Open Tasks</button></div>
+      {:else if picked.kind === 'pending'}
+        <div class="dline">{whenLine(picked, zone)}</div>
+        <div class="dline muted">Not on a calendar yet: a draft waiting in the outbox{picked.for_account ? ` for ${picked.for_account}` : ''}.{picked.tainted ? ' Written after reading outside content.' : ''}</div>
+        <div class="dacts"><button class="pg word" onclick={() => openDraft(picked.draft)}>Open in the outbox</button></div>
+      {:else if picked.kind === 'job'}
+        <div class="dline">Runs {whenLine(picked, zone).replace(/ – .*$/, '')}</div>
+        <div class="dline muted">The scheduled job “{picked.job}”, not an event.</div>
+        <div class="dacts"><button class="pg word" onclick={() => navigate('jobs')}>Open Scheduled jobs</button></div>
+      {:else}
       <div class="dline">{whenLine(picked, zone)}</div>
       <div class="dline muted">{picked.account} · {picked.calendar_name}{#if NOTED.includes(picked.status)} · {picked.status}{/if}</div>
       {#if picked.location}<div class="dline">{picked.location}</div>{/if}
@@ -654,15 +838,18 @@
       {#if link(picked)}<a class="dlink" href={link(picked)} target="_blank" rel="noopener noreferrer">Open in {picked.account}'s calendar</a>{/if}
       {#if calendarOf(picked)?.can_edit}
         {#if picked.series_id}
-          <div class="dline muted">This event repeats. Change or delete it in {picked.account}'s calendar for now.</div>
-        {:else if !draftOf(picked, zone)}
+          <div class="dline muted">This event repeats. A change or a delete is for this one, or for this and all following.</div>
+        {/if}
+        {#if !draftOf(picked, zone)}
           <div class="dline muted">Its times could not be read, so it cannot be changed here.</div>
         {:else}
           <div class="dacts">
             <button class="pg word" onclick={() => openEdit(picked)}>Edit</button>
-            <button class="pg word danger" onclick={() => remove(picked)}>Delete</button>
+            <button class="pg word danger" onclick={() => remove(picked)}>{picked.series_id ? 'Delete this one' : 'Delete'}</button>
+            {#if picked.series_id}<button class="pg word danger" onclick={() => remove(picked, true)}>Delete this and all following</button>{/if}
           </div>
         {/if}
+      {/if}
       {/if}
     </div>
   {/if}
@@ -692,6 +879,31 @@
         <input class="fin" type="date" bind:value={form.end_date} aria-label={form.all_day ? 'Last day' : 'End day'} />
         {#if !form.all_day}<input class="fin" type="time" step="300" bind:value={form.end} aria-label="End time" />{/if}
       </div>
+      {#if form.op === 'create'}
+        <label class="frow"><span>Repeats</span>
+          <select class="fin" bind:value={form.repeat}>
+            {#each REPEATS as [word, label] (word)}
+              <option value={word}>{label}</option>
+            {/each}
+          </select>
+        </label>
+        {#if form.repeat !== 'none'}
+          <label class="frow"><span>Until</span>
+            <input class="fin" type="date" bind:value={form.until} min={form.date} aria-label="Last day it repeats" />
+          </label>
+          <div class="dline muted">{form.until ? '' : 'With no last day it repeats for good. '}Later, each one is changed or deleted on its own here.</div>
+        {/if}
+      {/if}
+      {#if form.one_of_many}
+        <fieldset class="fscope">
+          <legend>This event repeats. Change</legend>
+          <label class="fcheck"><input type="radio" bind:group={form.scope} value="one" /> Only this one</label>
+          <label class="fcheck"><input type="radio" bind:group={form.scope} value="following" /> This and all following</label>
+          {#if form.scope === 'following'}
+            <div class="dline muted">The series ends before this one and a new one starts here with the change. One-off changes to later ones are not carried over{form.guests ? ', and guests are invited again' : ''}.</div>
+          {/if}
+        </fieldset>
+      {/if}
       <input class="fin" bind:value={form.location} placeholder="Location" aria-label="Location" maxlength="500" />
       {#if form.notes_locked}
         {#if form.description}<div class="ddesc">{form.description}</div>{/if}
@@ -699,8 +911,11 @@
       {:else}
         <textarea class="fin" rows="3" bind:value={form.description} placeholder="Notes" aria-label="Notes"></textarea>
       {/if}
-      {#if form.op === 'create'}
-        <div class="dline muted">To invite people, ask mecha to schedule it: an invitation is reviewed in the Outbox before it is sent.</div>
+      <label class="frow"><span>Guests</span>
+        <input class="fin" bind:value={form.guests_text} placeholder="Addresses, separated by commas" aria-label="Guests" autocapitalize="off" autocomplete="off" spellcheck="false" />
+      </label>
+      {#if (form.guests_text ?? '').trim()}
+        <div class="dline muted">{form.op === 'create' ? 'They are invited when this is saved, after the five seconds in which you can undo.' : 'Anyone added is invited, and anyone removed is dropped, when this is saved.'}</div>
       {/if}
       {#if formError}<div class="warnline">{formError}</div>{/if}
       <div class="dacts">
@@ -752,8 +967,6 @@
   .group { display: flex; flex-direction: column; gap: 2px; }
   .acct { font-family: var(--mono); font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--accent-500); margin-bottom: 4px; }
   .sub { text-transform: none; letter-spacing: 0; color: var(--text-muted); font-size: 11px; }
-  .choose { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
-  .choose p { margin: 0; line-height: 1.4; }
   .chooselink { align-self: flex-start; background: none; border: 0; padding: 2px 0; color: var(--text-muted); font-size: 12px; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
   .chooselink:hover { color: var(--text); }
   .layer { display: flex; align-items: center; gap: 7px; min-height: 26px; font-size: 12px; cursor: pointer; }
@@ -808,6 +1021,11 @@
   .line { position: absolute; left: 0; right: 0; border-top: 1px solid var(--accent-900); opacity: 0.6; }
   .now { position: absolute; left: 0; right: 0; border-top: 2px solid var(--hazard); z-index: 2; pointer-events: none; }
   .ev { position: absolute; box-sizing: border-box; border: none; border-radius: 4px; background: hsl(var(--h) 35% 26%); color: var(--text); font: inherit; text-align: left; padding: 3px 6px; overflow: hidden; display: flex; flex-direction: column; gap: 1px; cursor: pointer; z-index: 1; }
+  /* The lower edge, pulled to change when it ends. */
+  .grip { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; cursor: ns-resize; }
+  .ev.lifted { opacity: 0.35; }
+  .ev.ghost { pointer-events: none; z-index: 3; outline: 1px solid hsl(var(--h) 55% 70%); background: hsl(var(--h) 40% 36%); cursor: grabbing; }
+  .ev.pend, .bar.pend { background: hsl(var(--h) 30% 20% / 0.55); outline: 1px dashed hsl(var(--h) 50% 62%); outline-offset: -1px; }
   .ev.short { flex-direction: row; gap: 6px; align-items: baseline; padding-top: 1px; padding-bottom: 1px; }
   .ev:hover, .ev.on, .bar:hover { background: hsl(var(--h) 38% 34%); }
   .et { font-size: 11px; font-weight: 500; line-height: 1.25; overflow: hidden; overflow-wrap: anywhere; }
@@ -843,11 +1061,16 @@
   .dacts { display: flex; gap: 8px; margin-top: 4px; }
   .pg.danger { border-color: var(--hazard); color: var(--hazard); }
   .col.canadd { cursor: cell; }
-  .form { gap: 8px; }
+  /* Taller than a detail, and its rows keep their height: it scrolls. */
+  .form { gap: 8px; max-height: calc(100% - 40px); }
+  .form > :global(*) { flex-shrink: 0; }
   .fin { background: var(--bg); color: var(--text); border: 1px solid var(--accent-900); border-radius: var(--radius-chip); font: inherit; font-size: 13px; padding: 6px 8px; min-width: 0; width: 100%; box-sizing: border-box; color-scheme: dark light; }
   .fin:focus { outline: 1px solid var(--accent-400); }
   .frow { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--text-muted); }
   .frow2 { display: flex; gap: 8px; }
+  .fscope { border: 1px solid var(--accent-900); border-radius: var(--radius-chip); padding: 6px 8px; margin: 0; display: flex; flex-direction: column; gap: 4px; }
+  .fscope legend { font-size: 11px; color: var(--text-muted); padding: 0 4px; }
+  .dacts { flex-wrap: wrap; }
   .fcheck { display: flex; align-items: center; gap: 6px; font-size: 13px; }
   .inline { background: none; border: none; color: var(--accent-400); font: inherit; cursor: pointer; text-decoration: underline; padding: 0; }
   .held { position: absolute; left: 50%; transform: translateX(-50%); bottom: 20px; width: min(560px, calc(100% - 40px)); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: var(--surface); border: 1px solid var(--accent-700); border-radius: var(--radius); padding: 10px 12px; font-size: 13px; z-index: 6; box-shadow: 0 8px 30px rgb(0 0 0 / 0.45); overflow: hidden; }

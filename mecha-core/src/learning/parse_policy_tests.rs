@@ -102,13 +102,12 @@ fn a_domain_is_a_name_never_a_path() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-/// Run start reads the learned files five times (`setup::build`): three
+/// Run start reads the learned files four times (`setup::build`): three
 /// warnings (`over_budget_domains`, `unloadable_rules`, `unrouted_domains`),
-/// then `goal_lessons`, then `rules_carried_for`. The skip has to hold for
-/// all five. The first version made only the last lenient, so a bad file
-/// still stopped the run through `goal_lessons`; and the warnings, which
-/// setup reads with `unwrap_or_default`, went silent for every domain. Both
-/// were found on review of #397. This runs all five in setup's order.
+/// then `rules_carried_for`. The skip has to hold for all four. The first
+/// version made only the last lenient, and the warnings, which setup reads
+/// with `unwrap_or_default`, went silent for every domain (found on review
+/// of #397). This runs all four in setup's order.
 #[test]
 fn every_run_start_read_skips_a_bad_learned_file() {
     let (store, dir) = store();
@@ -132,8 +131,6 @@ fn every_run_start_read_skips_a_bad_learned_file() {
         vec!["writting".to_string()],
         "the typo is still said"
     );
-    let lessons = goal_lessons(&store, &situation).expect("goal_lessons stops the run");
-    assert!(lessons.is_empty());
     let carried = store
         .rules_carried_for(RUN_DOMAINS, &situation)
         .expect("rules_carried_for stops the run");
