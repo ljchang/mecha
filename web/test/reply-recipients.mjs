@@ -177,9 +177,10 @@ check('reset saves the thread addresses through the same route', () => {
   return JSON.parse(saveRecipientsRequest(recipientFields(reset)).body);
 }, { to: live.to, cc: live.cc });
 
-check('offline Send needs a saved list and carries no pin', () => [
-  mayRelease(tool, reply, offline), mayRelease(tool, saved, offline), approveRequest(tool, saved, offline),
-], [false, true, { method: 'POST' }]);
+check('offline Send needs a saved list and is held to it', () => [
+  mayRelease(tool, reply, offline), mayRelease(tool, saved, offline),
+  JSON.parse(approveRequest(tool, saved, offline).body),
+], [false, true, { recipients: { to: saved.recipients.to, cc: saved.recipients.cc } }]);
 
 check('a moved thread requires review and blocks Send', () => [
   recipientReview(saved, moved, 'owner').warning,
@@ -191,11 +192,14 @@ check('unsaved address changes block both sends', () => [reply, saved].map((args
   return [mayRelease(tool, args, editing), !!throws(() => approveRequest(tool, args, editing))];
 }), [[false, true], [false, true]]);
 
-check('Save & send pins only the unchanged list', () => [reply, saved].map((args) => {
+check('Save & send pins the list its card showed', () => [reply, saved].map((args) => {
   const edited = { ...args, body_markdown: 'Updated.' };
   const request = approveRequest(tool, edited, live);
   return [mayRelease(tool, edited, live), request.method, request.body ? JSON.parse(request.body) : null];
-}), [[true, 'POST', { recipients: { to: live.to, cc: live.cc } }], [true, 'POST', null]]);
+}), [
+  [true, 'POST', { recipients: { to: live.to, cc: live.cc } }],
+  [true, 'POST', { recipients: { to: saved.recipients.to, cc: saved.recipients.cc } }],
+]);
 
 check('an incomplete saved list cannot fall back to the thread', () => {
   const bad = { ...saved, recipients: { ...saved.recipients, to: [] } };

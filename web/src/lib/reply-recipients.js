@@ -132,14 +132,14 @@ export function mayRelease(tool, args, read) {
   return !!review.list && !review.warning && !read?.editing;
 }
 
-/** The approve request for a draft: a held reply's carries the list read.
- * A saved list travels in the draft itself, including after a body edit. */
+/** The approve request for a draft: a held reply's carries the list this
+ * card showed, the owner's saved one included. The release compares it
+ * with the draft, so a card left showing another list sends nothing. */
 export function approveRequest(tool, args, read) {
   if (!isHeldReply(tool, args)) return { method: 'POST' };
   const review = recipientReview(args, read);
   if (review.warning) throw new Error(review.warning);
   if (read?.editing) throw new Error('Save or cancel the recipient changes first.');
   if (!review.list) throw new Error('its recipients were not read, so it was not sent');
-  if (hasSavedRecipients(tool, args)) return { method: 'POST' };
-  return post({ recipients: { to: read.to, cc: read.cc } });
+  return post({ recipients: { to: review.list.to, cc: review.list.cc } });
 }

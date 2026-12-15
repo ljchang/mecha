@@ -187,7 +187,7 @@ export const ROUTES = [
       if (!draft || draft.delivery_uncertain || draft.tool !== 'mail__mail_reply') {
         return new Response('This draft cannot be re-addressed.', { status: 400 });
       }
-      const { to, cc } = JSON.parse(init.body);
+      const { to = [], cc = [] } = JSON.parse(init?.body ?? '{}');
       if (!to.length || [...to, ...cc].some((a) => !/^[^@<>,\s]+@[^@<>,\s]+$/.test(a))) {
         return new Response('Enter one address per entry and at least one in To.', { status: 400 });
       }

@@ -9240,8 +9240,12 @@ reply as edited and skip the comparison at release. A difference writes
 the list with the message id and sender from that read through
 `mecha outbox edit --args-file`, so the CLI stamps the edit as usual.
 
-With a saved list the cards show those addresses immediately and
-`review::approve` passes no pin. A failed read leaves Send available
+With a saved list the cards show those addresses immediately, from the
+draft, and send them back as the pin like any other list a card showed:
+`review::release_command` passes it on and the release compares it with
+the draft's own (`same_addresses`). A card left showing the thread's
+list after another saved the owner's is refused there and sends nothing
+(review of #1109). A failed read leaves Send available
 because the owner already named everyone. A read that finds a different
 message id stops Send and asks for another review. The release checks
 the message again even when the card could not read it.

@@ -374,7 +374,8 @@
   // The press holds the send for HOLD_MS and moves on; `commitHeld` makes
   // it. The button goes through the same hold as ↵ — one way to send.
   // Who the open reply goes to, as `ReplyRecipients` read it. A reply is
-  // sent from here only with that list unless the owner saved one.
+  // sent from here only with the list this card showed: that one, or the
+  // one the owner saved on the draft.
   // The read is kept with the draft it was made for: the next draft opens
   // in the same place, and must not be sendable on the last one's list.
   let heldRead = $state(null);

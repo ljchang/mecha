@@ -166,7 +166,7 @@
         <button class="retry" disabled={saving} onclick={() => (again += 1)}>Try again</button>
       </div>
     {/if}
-    {#if error || note}<div class="rnote bad" role="alert">{error || note}</div>{/if}
+    {#if error}<div class="rnote bad" role="alert">{error}</div>{:else if note}<div class="rnote">{note}</div>{/if}
   </div>
 {/if}
 

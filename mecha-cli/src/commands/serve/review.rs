@@ -1148,25 +1148,23 @@ pub async fn approve(
 }
 
 /// The release a page's approve becomes, or why there is none. A reply
-/// whose recipients mecha can read is held to the list its page showed
-/// unless the owner saved a list on the draft. This is the half of the
-/// rule that does not depend on the page: a page that showed no list, an
-/// old one or one rewritten, is refused here and nothing is sent unheld.
-/// A list sent with anything else is refused too, since nothing would
-/// hold that send to it.
+/// whose recipients mecha can read is held to the list its page showed,
+/// the owner's own list included: the page shows that one from the draft
+/// and sends it back, and the release compares the two
+/// (`outbox::release_args`). So a page still showing the thread's list
+/// after another card saved the owner's cannot send to a list it did not
+/// show (review of #1109). This is the half of the rule that does not
+/// depend on the page: a page that showed no list, an old one or one
+/// rewritten, is refused here and nothing is sent unheld. A list sent
+/// with anything else is refused too, since nothing would hold that send
+/// to it.
 fn release_command(
     id: &str,
     item: &OutboxItem,
     list: Option<Value>,
 ) -> Result<Vec<String>, &'static str> {
     let mut command: Vec<String> = ["outbox", "approve", id, "--yes"].map(String::from).into();
-    let held = held_reply(item);
-    // Only the release can vouch for both stamps. It checks the stored
-    // list and the message it answers in place of comparing a pin.
-    if held && item.args.get("recipients").is_some() {
-        return Ok(command);
-    }
-    match (held, list) {
+    match (held_reply(item), list) {
         (false, None) => {}
         // One token: the value is a flag's and never read as another flag.
         (true, Some(list)) => command.push(format!("--expect-recipients={list}")),
@@ -1424,7 +1422,7 @@ async fn recipient_edit(
     let from = answer["answers"]["from"].as_str().ok_or_else(unreadable)?;
     let set = |list: &[String]| {
         list.iter()
-            .map(|s| s.to_lowercase())
+            .map(|s| s.to_ascii_lowercase())
             .collect::<std::collections::BTreeSet<_>>()
     };
     let mut args = item.args.clone();
@@ -2230,7 +2228,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_reply_with_saved_recipients_goes_without_a_pin() {
+    fn a_reply_with_saved_recipients_is_still_held_to_the_list_its_card_showed() {
         let mut reply = item("d1", "pending", "2026-01-01T00:00:00Z");
         assert!(release_command("d1", &reply, None).is_err());
         let list = json!({"to": ["desk@example.edu"], "cc": []});
@@ -2242,12 +2240,15 @@ mod tests {
             "to": ["other@example.com"], "cc": [],
             "answers": {"id": "m1", "from": "desk@example.edu"}
         });
-        for pin in [None, Some(list)] {
-            assert_eq!(
-                release_command("d1", &reply, pin).unwrap(),
-                ["outbox", "approve", "d1", "--yes"]
-            );
-        }
+        // Review of #1109: the pin was dropped here for such a draft, so a
+        // page that showed the thread's list sent to the owner's. It is
+        // passed on, whichever list it names, for the release to compare;
+        // and a page that showed none still sends nothing.
+        assert_eq!(
+            release_command("d1", &reply, Some(list.clone())).unwrap()[4],
+            format!("--expect-recipients={list}")
+        );
+        assert!(release_command("d1", &reply, None).is_err());
     }
 
     fn thread_list() -> Value {

@@ -797,8 +797,9 @@
     const card = () => entries.find((e) => e.kind === 'draft' && e.id === id);
     entry.busy = true;
     try {
-      // Unless the owner saved a list, a reply goes with the recipients
-      // this card read and is held to them. Without either it cannot go.
+      // A reply goes with the recipients this card showed, the thread's
+      // or the ones the owner saved, and is held to them. A card that
+      // showed neither cannot send it.
       const res = await fetch(`/api/outbox/${id}/approve`, approveRequest(entry.draft.tool, entry.draft.args, entry.recipients));
       if (!res.ok) throw new Error((await res.text()).trim());
       // The card is replaced rather than ticked: it was a question, and a
