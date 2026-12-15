@@ -67,8 +67,11 @@
   const dates = $derived(view === 'day' ? [day] : weekDates(monday));
   // Mecha's own layers (§3.2): due tasks and the scheduled jobs' fires.
   // Each is read apart from the calendars, so one that cannot be read says
-  // so on its own tick and takes nothing else off the page. Tasks are
-  // offered only while their feature shows.
+  // so on its own tick and takes nothing else off the page. The reverse
+  // does not hold: they are drawn on the calendars' grid, so with no
+  // calendar answer at all (the page's "could not be read" state) there
+  // is no grid and they are not shown either. Tasks are offered only
+  // while their feature shows.
   let tasksBoard = $state(null);
   let tasksError = $state('');
   let jobsByMonth = $state({});
@@ -112,8 +115,9 @@
   // job that runs daily would take one in every cell, so the month view
   // leaves the fires out and the tick says so.
   const shown = $derived(answer ? [...eventsOf(answer, hidden), ...(view === 'month' ? own.filter((e) => e.kind !== 'job') : own)] : null);
-  // Read again whenever the calendars are, so a task ticked off or a job
-  // switched off elsewhere does not sit beside events read since.
+  // Read again on the page's timer, on coming back to it, and on Read
+  // again, so a task ticked off or a job switched off elsewhere does not
+  // sit beside events read since. A calendar write does not re-read them.
   function readOwn() {
     if (tasksOn) readTasks();
     readJobs(month);
@@ -574,7 +578,7 @@
       <button class="pg word" onclick={newNow} title="New event">+ New</button>
     {/if}
     {#if answer}
-      <button class="pg" onclick={() => refresh(month)} disabled={refreshing} aria-label="Read again" title="Read again">↻</button>
+      <button class="pg" onclick={() => { refresh(month); readOwn(); }} disabled={refreshing} aria-label="Read again" title="Read again">↻</button>
     {/if}
   </div>
 
@@ -653,7 +657,7 @@
               <input type="checkbox" checked={!calendarView.off[JOBS_LAYER]} onchange={(e) => (calendarView.off[JOBS_LAYER] = !e.currentTarget.checked)} />
               <span class="dot"></span>
               <span class="lname" class:hazardtext={jobsError || jobs.problems}>Scheduled jobs</span>
-              <span class="count">{jobsError ? 'unread' : jobs.problems ? `${jobs.problems} unread` : view === 'month' ? 'day and week' : jobs.dense.length ? `${jobs.dense.length} too often` : ''}</span>
+              <span class="count">{jobsError ? 'unread' : jobs.problems ? `${jobs.problems} unread` : jobs.dense.length ? `${jobs.dense.length} too often` : view === 'month' ? 'day and week' : ''}</span>
             </label>
           </div>
         {/if}

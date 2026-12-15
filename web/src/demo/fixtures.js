@@ -312,11 +312,6 @@ export const mailCalendars = [
   ] },
 ];
 
-// `/api/calendar/events`: the month as `mecha-mail events` gives it, with the
-// zone and read time `serve` adds. The week is the reader's own — the Monday
-// of whichever week `now` falls in — so the page opens on events rather than
-// on a week that passed when this was written. Stamps are UTC instants; in
-// New York the working ones land between 9am and 5pm.
 /** The scheduled jobs' fires this week, for the calendar's jobs layer. */
 export function calendarJobs(now = Date.now()) {
   const today = new Date(now);
@@ -331,6 +326,11 @@ export function calendarJobs(now = Date.now()) {
   };
 }
 
+// `/api/calendar/events`: the month as `mecha-mail events` gives it, with the
+// zone and read time `serve` adds. The week is the reader's own — the Monday
+// of whichever week `now` falls in — so the page opens on events rather than
+// on a week that passed when this was written. Stamps are UTC instants; in
+// New York the working ones land between 9am and 5pm.
 export function calendarMonth(month, now = Date.now()) {
   const today = new Date(now);
   const monday = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - ((today.getUTCDay() + 6) % 7)));

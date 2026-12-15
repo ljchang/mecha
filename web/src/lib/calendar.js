@@ -11,6 +11,8 @@
 // day before in half the world, and the persona week view already paid for
 // that once.
 
+import { CLOSED_STATUSES } from './background.js';
+
 export const DAY_MINUTES = 24 * 60;
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -565,7 +567,7 @@ export function taskEvents(board) {
   const events = [];
   let unread = 0;
   for (const t of board?.items ?? []) {
-    if (!t?.due_at || t.status === 'done' || t.status === 'dropped') continue;
+    if (!t?.due_at || CLOSED_STATUSES.includes(t.status)) continue;
     const due = String(t.due_at).slice(0, 10);
     if (!isDate(due)) {
       unread += 1;

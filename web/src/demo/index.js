@@ -112,8 +112,8 @@ export const ROUTES = [
   ['GET', /^\/api\/mail\/calendars$/, () => fx.mailCalendars],
   // Any month: the demo's events are in the reader's current week.
   ['GET', /^\/api\/calendar\/events$/, (url) => fx.calendarMonth(url.searchParams.get('month') ?? '')],
-  // A tick is drawn by the page at once; the demo has no home to keep it in.
   ['GET', /^\/api\/calendar\/jobs$/, () => fx.calendarJobs()],
+  // A tick is drawn by the page at once; the demo has no home to keep it in.
   ['POST', /^\/api\/calendar\/choice$/, () => ({ choices: [] })],
   // Accepted and not kept: the demo's month is the same on the next read.
   ['POST', /^\/api\/calendar\/event$/, () => ({ op: 'update' })],

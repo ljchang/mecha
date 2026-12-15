@@ -5987,8 +5987,10 @@ and the day, week and month views) are what is built.
   draws nothing, which its tick says; a job file that does not load is
   counted in `problems` and the tick says that too. The month view leaves
   fires out (a daily job would take a line in every cell). Each layer is
-  read apart from the calendars, and again whenever they are (`readOwn`),
-  so one that fails says so on its own tick. `kind` marks the
+  read apart from the calendars, and again on the page's timer, on coming
+  back to it and on *Read again* (`readOwn`), so one that fails says so on
+  its own tick. They are drawn on the calendars' grid: with no calendar
+  answer at all there is no grid, and they are not shown either. `kind` marks the
   row: nothing writes one, it cannot be dragged (no calendar answers
   `can_edit` for it), and its detail links to Tasks or Scheduled jobs.
   The two ticks last for the life of the page (`calendarView.off`).
