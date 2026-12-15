@@ -442,6 +442,18 @@ jobs:
           MECHA_TEST_REQUIRE_BACKENDS: "1"
         run: cargo test --workspace --locked --test sandbox_backends --test mcp_server --test mcp_selected_graph --test run_lifecycle --test serve_lifecycle --test driven_run
 
+      # The browser's jail, with the runner's own Chrome: a page loads
+      # through the proxy, and nothing on the machine is reachable from it.
+      # The first is the library's test (a loopback fixture, admitted by a
+      # test-only constructor); the second is the real `mecha` as the relay
+      # and the real policy.
+      - name: The browser's jail, with skips promoted to failures
+        env:
+          MECHA_TEST_REQUIRE_BACKENDS: "1"
+        run: |
+          cargo test -p mecha-core --locked --lib browser::
+          cargo test -p mecha-cli --locked --test browser_jail
+
       # Code mode's interpreter: the pinned monty worker inside bwrap. The
       # test fetches the worker's wheel itself (`worker::ensure`, sha256-
       # pinned) into a scratch home, so the provisioning path is exercised

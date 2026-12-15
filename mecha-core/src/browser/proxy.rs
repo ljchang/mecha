@@ -86,6 +86,9 @@ pub struct Refusal {
 
 type Resolve = Arc<dyn Fn(String, u16) -> BoxFuture<'static, Vec<SocketAddr>> + Send + Sync>;
 
+#[cfg(test)]
+type Waived = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
 /// Where the browser may connect.
 #[derive(Clone)]
 pub struct Policy {
@@ -95,6 +98,10 @@ pub struct Policy {
     allowed: Vec<String>,
     resolve: Resolve,
     internal: fn(&IpAddr) -> bool,
+    /// Hosts a test serves on loopback and admits by name. Does not exist
+    /// outside this crate's tests.
+    #[cfg(test)]
+    waived: Option<Waived>,
 }
 
 impl Policy {
@@ -119,7 +126,26 @@ impl Policy {
                 })
             }),
             internal: mecha_netguard::is_internal,
+            #[cfg(test)]
+            waived: None,
         }
+    }
+
+    /// For this crate's tests with a real browser: names resolve as the
+    /// test says, and a host `waived` names may be on loopback, where the
+    /// test's fixture is. Every other host meets the real list.
+    #[cfg(test)]
+    pub(crate) fn for_tests(
+        resolve: impl Fn(String, u16) -> Vec<SocketAddr> + Send + Sync + 'static,
+        waived: impl Fn(&str) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        let mut policy = Policy::new(&[], &[]);
+        policy.resolve = Arc::new(move |host, port| {
+            let addrs = resolve(host, port);
+            Box::pin(async move { addrs })
+        });
+        policy.waived = Some(Arc::new(waived));
+        policy
     }
 
     /// The addresses a connection to `host:port` may use, or why not.
@@ -147,7 +173,11 @@ impl Policy {
         }
         // Any, not all: a name with one public answer and one local one is
         // a name that can be steered to the local one.
-        if addrs.iter().any(|a| (self.internal)(&a.ip())) {
+        #[cfg(test)]
+        let waived = self.waived.as_ref().is_some_and(|w| w(&host));
+        #[cfg(not(test))]
+        let waived = false;
+        if !waived && addrs.iter().any(|a| (self.internal)(&a.ip())) {
             return Err(Reason::Internal);
         }
         Ok(addrs)
@@ -157,7 +187,7 @@ impl Policy {
 /// A running proxy. Dropping it, or cancelling the token it was started
 /// with, ends it and every connection it carries.
 pub struct Proxy {
-    addr: SocketAddr,
+    addr: Option<SocketAddr>,
     stop: CancellationToken,
     refusals: Arc<Mutex<Vec<Refusal>>>,
 }
@@ -169,6 +199,28 @@ impl Proxy {
             .await
             .context("binding the browser's proxy")?;
         let addr = listener.local_addr()?;
+        Ok(Self::serve(listener, Some(addr), policy, stop))
+    }
+
+    /// Listen on a socket file, which is how a browser with no network of
+    /// its own reaches this proxy: the file's directory is bound into its
+    /// jail (`chrome.rs`). The file is made here and must not exist.
+    pub async fn start_on_socket(
+        policy: Policy,
+        path: &std::path::Path,
+        stop: CancellationToken,
+    ) -> Result<Self> {
+        let listener = tokio::net::UnixListener::bind(path)
+            .with_context(|| format!("binding the browser's proxy at {}", path.display()))?;
+        Ok(Self::serve(listener, None, policy, stop))
+    }
+
+    fn serve<L: Listen>(
+        listener: L,
+        addr: Option<SocketAddr>,
+        policy: Policy,
+        stop: CancellationToken,
+    ) -> Self {
         let stop = stop.child_token();
         let refusals = Arc::new(Mutex::new(Vec::new()));
         let seats = Arc::new(Semaphore::new(MAX_CONNECTIONS));
@@ -180,9 +232,9 @@ impl Proxy {
                     let accepted = tokio::select! {
                         biased;
                         _ = stop.cancelled() => return,
-                        accepted = listener.accept() => accepted,
+                        accepted = listener.next() => accepted,
                     };
-                    let Ok((mut stream, _)) = accepted else {
+                    let Ok(mut stream) = accepted else {
                         // Usually the process is out of descriptors, and
                         // that does not clear by asking again at once.
                         tokio::time::sleep(ACCEPT_PAUSE).await;
@@ -212,21 +264,42 @@ impl Proxy {
                 }
             }
         });
-        Ok(Proxy {
+        Proxy {
             addr,
             stop,
             refusals,
-        })
+        }
     }
 
-    /// `127.0.0.1:port`, as `--proxy-server` takes it.
-    pub fn addr(&self) -> SocketAddr {
+    /// `127.0.0.1:port`, as `--proxy-server` takes it. `None` for a proxy
+    /// on a socket file.
+    pub fn addr(&self) -> Option<SocketAddr> {
         self.addr
     }
 
     /// What was refused since the last call, oldest first.
     pub fn refusals(&self) -> Vec<Refusal> {
         std::mem::take(&mut *self.refusals.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+}
+
+/// Something connections arrive on: a loopback port, or a socket file.
+trait Listen: Send + 'static {
+    type Stream: AsyncRead + AsyncWrite + Unpin + Send + 'static;
+    fn next(&self) -> impl std::future::Future<Output = std::io::Result<Self::Stream>> + Send;
+}
+
+impl Listen for TcpListener {
+    type Stream = TcpStream;
+    async fn next(&self) -> std::io::Result<TcpStream> {
+        self.accept().await.map(|(stream, _)| stream)
+    }
+}
+
+impl Listen for tokio::net::UnixListener {
+    type Stream = tokio::net::UnixStream;
+    async fn next(&self) -> std::io::Result<tokio::net::UnixStream> {
+        self.accept().await.map(|(stream, _)| stream)
     }
 }
 
@@ -499,7 +572,7 @@ mod tests {
     }
 
     async fn ask(proxy: &Proxy, request: String) -> String {
-        let mut stream = TcpStream::connect(proxy.addr()).await.unwrap();
+        let mut stream = TcpStream::connect(proxy.addr().unwrap()).await.unwrap();
         stream.write_all(request.as_bytes()).await.unwrap();
         let mut reply = Vec::new();
         let _ = tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut reply)).await;
@@ -734,7 +807,7 @@ mod tests {
         let proxy = Proxy::start(policy(&[], mecha_netguard::is_internal), stop.clone())
             .await
             .unwrap();
-        let addr = proxy.addr();
+        let addr = proxy.addr().unwrap();
         stop.cancel();
         tokio::time::sleep(Duration::from_millis(50)).await;
         let mut alive = false;
