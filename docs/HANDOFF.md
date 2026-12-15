@@ -22,6 +22,27 @@ maps which document holds what.
 
 ## Where the work is
 
+**The calendar page (2026-12-15).** Steps 1 to 4 of `CALENDAR-DESIGN.md`
+§7 and two of step 3's three sources are merged and deployed
+(`3d59ed38f`); HISTORY has the entry. Open work:
+- **No write from the page has met a real calendar.** Create, edit,
+  delete, repeat rules, *this and all following* (the cut, the new
+  series, the put-back on failure), guests and drag are tested against
+  fixtures and the providers' documented behaviour only. Graph's
+  `Prefer: outlook.timezone` on a Windows zone name is the least certain.
+  The first real use should be a throwaway event on each account.
+- **Triage's dated threads are not on the page.** The pending layer draws
+  only staged `calendar_create_event` drafts; §3.2 lists dated threads
+  too.
+- **Not built:** step 5 (Prep); drag in the month view and on all-day
+  bars; a dashed pending block in the month view and the phone list (it
+  is an ordinary chip there); the mecha layers' ticks across a reload.
+- **The mecha layers ride on the events read.** With no calendar answer
+  at all, due tasks, jobs and pending drafts are not drawn either; the
+  owner may want them to stand alone.
+- **Google-only gap:** *delete this and all following* leaves an `RDATE`
+  after the cut on the calendar (review of #1069, minor).
+
 **Situated appraisal (2026-12-13).** All five steps of
 `SITUATED-APPRAISAL-DESIGN.md` §9 are merged, deployed and switched on on
 this machine (`[agent] in_run_appraisal = true`,
