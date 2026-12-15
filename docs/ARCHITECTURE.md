@@ -5506,7 +5506,44 @@ recipients by the same rule as Gmail's, read back before it is sent
 (`Exactly`), and its result names who it went to. It is refused when that
 message's recipients did not come back known whole (`recipients_complete`):
 the list decides the send, and the read-back compares with the same list,
-so it could not notice one left off. And merged calendars sort on the
+so it could not notice one left off. **A reply can be held to the list
+its review showed** (`expect_recipients`, `held_to`): the release names
+the addresses the owner approved, the server works the list out again from
+the thread as it is then, and a different list sends nothing and says
+both. It never names a recipient: the list that addresses the send is
+always the one the server worked out. But it is not only a refusal. On
+Outlook a held reply is addressed by mecha's rule, where an unheld reply
+to someone else's message is addressed by Graph, which follows a
+`Reply-To`. **A held reply follows a `Reply-To` too** (the owner's
+ruling, 2026-12-15, "with the card showing that address before Send"):
+it answers the addresses the message asks for (`reply_to_of`), and
+reply-all keeps the other recipients and does not add the sender, who
+stays only if the message also named them among its recipients. Only a held
+reply has had a review show its list, so only it follows one; an unheld
+reply is addressed as before, Gmail's to the sender. The owner's own
+message and `from_only` do not follow it, and one that does not read as
+an address leaves no list. On Outlook the `Reply-To` is Graph's own
+`replyTo` property, the one Graph's reply follows; the header carries
+no completeness guarantee, so reading it would take "dropped" for
+"none". A `Reply-To` that names only the owner reaches nobody, so the
+sender is answered. The server
+cannot tell a release from a model's call, so the harness keeps
+the argument to the release (`effect::release_only_arg`,
+`carried::release_only_refusal`): the tool wrapper refuses it on any call
+without `ToolCtx::outbox_release`, and the loop stages no draft that
+carries it. The server does not list it in the tool's schema, which is
+what a model is shown by every mecha, one too old to refuse the argument
+included; it says it takes it in the entry's `_meta`
+(`mecha-factory.ai/release-only`), so a release can tell a server that
+knows it from an older one that would ignore it
+(`carried::server_takes_release_only`), and that release is refused.
+mecha reads a server's tools once, when it connects, so the refusal
+stands until mecha is restarted too. The review
+asks the same rule through `mecha-mail reply-recipients`, which is a
+command and not a tool. Its answer names a `Reply-To` that points
+elsewhere (`asked_reply_to`) and whether the list follows it
+(`follows_reply_to`), so the review can say where the reply goes and
+why. And merged calendars sort on the
 **raw** provider stamps before zone rendering, because rendered strings
 only sort within one zone.
 

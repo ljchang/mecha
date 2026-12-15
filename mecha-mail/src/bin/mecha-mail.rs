@@ -208,6 +208,24 @@ enum Command {
         #[arg(long)]
         account: Option<String>,
     },
+    /// Who a staged reply would reach, as JSON: `to` and `cc` as
+    /// addresses, the message it answers, and where that message asks for
+    /// replies when that is not its sender. For the web app's review of a
+    /// reply before the owner releases it; no model is in it. The flags
+    /// are the staged reply's own arguments.
+    ReplyRecipients {
+        thread: String,
+        #[arg(long)]
+        account: Option<String>,
+        /// The message answered, by the id a thread read shows. The
+        /// newest when omitted, as the reply itself chooses.
+        #[arg(long)]
+        message: Option<String>,
+        #[arg(long)]
+        reply_all: bool,
+        #[arg(long)]
+        from_only: bool,
+    },
     /// One message's tables as JSON: each table's rows, each row's cells
     /// as text, with who sent it, when, and the SHA-256 of its body. For
     /// the web app's page that marks a mail as a month's card statement;
@@ -373,6 +391,26 @@ async fn run(cli: Cli) -> Result<()> {
                 .await
                 .map_err(anyhow::Error::msg)?;
             println!("{listing}");
+            Ok(())
+        }
+        Some(Command::ReplyRecipients {
+            thread,
+            account,
+            message,
+            reply_all,
+            from_only,
+        }) => {
+            let addressing = MailTools::load()?
+                .reply_addressing(
+                    account.as_deref(),
+                    &thread,
+                    message.as_deref(),
+                    reply_all,
+                    from_only,
+                )
+                .await
+                .map_err(anyhow::Error::msg)?;
+            println!("{addressing}");
             Ok(())
         }
         Some(Command::Tables {

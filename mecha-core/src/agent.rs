@@ -8315,12 +8315,18 @@ impl Agent {
             // Files the draft carries are fixed now, by the harness, from
             // this run's jail (`carried::pin`): what the reviewer is shown is
             // then what leaves. A file that cannot be pinned stages nothing.
-            let pinned = match tool.carried_files_arg() {
+            // And an argument that is the release's alone is not staged:
+            // it would be released as if the owner had said it.
+            let pinned = match tool.release_only_arg() {
+                Some(key) => crate::carried::release_only_at_staging(&staged_args, key),
+                None => Ok(()),
+            }
+            .and_then(|()| match tool.carried_files_arg() {
                 Some(key) => {
                     crate::carried::pin(&mut staged_args, key, &cx.tools, route.store.root())
                 }
                 None => Ok(()),
-            };
+            });
             let staging = pinned.map_err(|why| anyhow::anyhow!(why)).and_then(|()| {
                 route.store.stage(
                     name,
@@ -22682,9 +22688,49 @@ justification = "echo is off on this box"
         fn carried_files_arg(&self) -> Option<&'static str> {
             Some("attachments")
         }
+        fn release_only_arg(&self) -> Option<&'static str> {
+            Some("expect_recipients")
+        }
         async fn call(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput> {
             MustNotRun.call(input, ctx).await
         }
+    }
+
+    /// A run cannot stage a draft that says who the owner approved it for:
+    /// that word is the release's, and staged it would be released as theirs.
+    #[tokio::test]
+    async fn a_draft_is_not_staged_carrying_the_releases_own_argument() {
+        let turns = vec![
+            assistant(
+                vec![Block::ToolUse {
+                    id: "t1".into(),
+                    name: "send_data".into(),
+                    input: json!({
+                        "to": "ines@example.edu",
+                        "body": "hi",
+                        "expect_recipients": {"to": ["ines@example.edu"]},
+                    }),
+                }],
+                StopReason::ToolUse,
+            ),
+            assistant(vec![Block::text("drafted")], StopReason::EndTurn),
+        ];
+        let (mut agent, _) = agent_with(turns, PermissionMode::ReadOnly);
+        agent.registry.insert(Arc::new(SendsFiles));
+        let (route, root) = outbox_route("release-only");
+        agent.set_outbox(Arc::clone(&route));
+        let mut convo = Conversation::from(vec![Message::user("send it")]);
+        agent.run(&mut convo, None).await.unwrap();
+        let Block::ToolResult {
+            is_error, content, ..
+        } = &convo.messages[2].content[0]
+        else {
+            panic!("expected a tool result");
+        };
+        assert!(*is_error, "{content}");
+        assert!(content.contains("never by a call"), "{content}");
+        assert!(route.store.items().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn send_with(files: Value) -> Vec<CompletionResponse> {

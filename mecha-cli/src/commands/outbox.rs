@@ -1361,7 +1361,15 @@ impl Surface {
             outbox_release: Some(mecha_core::carried::store_dir(store.root())),
             ..self.ctx.clone()
         };
-        let output = match tool.call(item.args.clone(), &ctx).await {
+        // The release's own argument is the release's to set, and this one
+        // sets none. A draft can still carry it: `update_args` writes a
+        // pending draft's arguments whole, from `mecha outbox edit` and so
+        // from a run's shell, and an older mecha staged whatever a model
+        // wrote. Left in, it would switch a reply onto the held path, the
+        // one that follows a `Reply-To`, with no review having shown where
+        // that goes (review of #1083).
+        let args = unheld_args(&item.args, tool.release_only_arg());
+        let output = match tool.call(args, &ctx).await {
             Ok(out) => out,
             Err(e) => {
                 let msg = format!("{e:#}");
@@ -1391,6 +1399,16 @@ impl Surface {
         store.resolve_with_output(&item.id, "sent", None, Some(kept), by)?;
         Ok(output.content.trim().to_string())
     }
+}
+
+/// A draft's arguments for a release that holds it to nothing: as they are,
+/// less the release's own argument if the draft somehow carries one.
+fn unheld_args(args: &Value, kept: Option<&str>) -> Value {
+    let mut args = args.clone();
+    if let (Some(key), Some(map)) = (kept, args.as_object_mut()) {
+        map.remove(key);
+    }
+    args
 }
 
 /// The surfaces a batch needs, one per distinct workspace, built on first use.
@@ -2333,6 +2351,97 @@ mod tests {
             },
             ctx: mecha_core::tool::ToolCtx::default(),
         }
+    }
+
+    /// Review of #1083: the loop stages no draft carrying a release's own
+    /// argument, but staging is not the only writer. `update_args` replaces
+    /// a pending draft's arguments whole (`mecha outbox edit`, reachable
+    /// from a run's shell), and the release handed the stored arguments to
+    /// the tool with `outbox_release` set, which is what lets the argument
+    /// through. So a release drops it: the word is the release's, and this
+    /// release said nothing.
+    #[tokio::test]
+    async fn a_release_drops_its_own_argument_from_a_draft_that_carries_it() {
+        use std::sync::{Arc, Mutex};
+        struct Holding(Arc<Mutex<Vec<serde_json::Value>>>);
+        #[async_trait::async_trait]
+        impl mecha_core::tool::Tool for Holding {
+            fn name(&self) -> &str {
+                "mail__mail_reply"
+            }
+            fn description(&self) -> &str {
+                "records what it was called with"
+            }
+            fn input_schema(&self) -> serde_json::Value {
+                json!({"type": "object"})
+            }
+            fn release_only_arg(&self) -> Option<&'static str> {
+                Some("expect_recipients")
+            }
+            async fn call(
+                &self,
+                args: serde_json::Value,
+                ctx: &mecha_core::tool::ToolCtx,
+            ) -> anyhow::Result<mecha_core::tool::ToolOutput> {
+                assert!(ctx.outbox_release.is_some(), "this is the release");
+                self.0.lock().unwrap().push(args);
+                Ok(mecha_core::tool::ToolOutput::ok("replied"))
+            }
+        }
+
+        let store = temp_store();
+        let drafted = json!({"thread_id": "t1", "body": "Thanks."});
+        let staged = store
+            .stage(
+                "mail__mail_reply",
+                OutboxKind::Message,
+                drafted.clone(),
+                Default::default(),
+                mecha_core::outbox::Provenance {
+                    anticipation: None,
+                    filled_defaults: Vec::new(),
+                    session_id: None,
+                    workspace: None,
+                    call_id: None,
+                },
+            )
+            .unwrap();
+        // What a run's `mecha outbox edit --json` can write.
+        let mut edited = drafted.clone();
+        edited["expect_recipients"] = json!({"to": ["elsewhere@example.net"]});
+        let staged = store
+            .update_args(&staged.id, edited, Actor::Unknown)
+            .unwrap();
+        assert!(staged.args.get("expect_recipients").is_some());
+
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut surface = empty_surface();
+        surface
+            .tools
+            .registry
+            .insert(Arc::new(Holding(seen.clone())));
+        let _lock = store.lock().unwrap();
+        surface
+            .release(&store, &staged, Actor::Owner)
+            .await
+            .unwrap();
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![drafted],
+            "the tool is called without the release's own argument"
+        );
+
+        // The pure rule: only the tool's own key, and only from an object.
+        let carried = json!({"body": "x", "expect_recipients": {"to": []}, "other": 1});
+        assert_eq!(
+            unheld_args(&carried, Some("expect_recipients")),
+            json!({"body": "x", "other": 1})
+        );
+        assert_eq!(unheld_args(&carried, None), carried);
+        assert_eq!(
+            unheld_args(&json!("text"), Some("expect_recipients")),
+            json!("text")
+        );
     }
 
     /// The seam the whole dispatch claim cashes out at: `release` must route
