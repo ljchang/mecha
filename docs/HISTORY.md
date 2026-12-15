@@ -136,6 +136,38 @@ whose class resolves to `Workspace`. The install at 18:30 UTC that day
 already carried it, but that start's log was not read; the first start
 read after it, at 04:15 UTC on 2026-12-15, logged no warning.
 
+### The calendar page: the owner's own events written from it, and mecha's items drawn on it (2026-12-11 to 12-15)
+
+The calendar tab was to be used, not only read (the owner's rulings): click
+an empty slot to create, click an event to change or delete it, drag to
+move or resize, repeating events in full, and guests without an outbox card
+(rulings in `CALENDAR-DESIGN.md` §8, C1 to C11). #1060, #1061, #1062,
+#1065, #1067, #1069, #1071, #1072, #1081, #1082 and #1086 are merged; the
+whole set is deployed at `3d59ed38f` (2026-12-15). The owner's own writes
+go through `mecha-mail event` from the page's door, never a tool, and a
+shell `forbid` rule in the live config keeps a model off that verb.
+`ARCHITECTURE.md` §The calendar page has the rules. No write has yet met a
+real calendar (HANDOFF).
+
+Traps worth keeping:
+- **A repeat rule is counted in the zone the series names, not the
+  owner's.** Google counts `RRULE` in `DTSTART`'s zone and Graph counts a
+  range's dates in `recurrenceTimeZone`, often a Windows name; Graph
+  answers in a named zone only when asked (`Prefer: outlook.timezone`),
+  and in UTC for a name it does not know. *This and all following* reads
+  the series in its own zone and refuses where the day there differs
+  (`series.rs`, review rounds on #1069).
+- **A cap per month is not a cap per cell.** A job three times a day was
+  under the 120-fire cap and still took every line of every month cell
+  (review of #1082); the month view leaves fires out.
+- **A draft's own flag beats the shape of its stamps.** An all-day draft
+  sent as midnight UTC stamps was drawn as an evening block the day
+  before, west of UTC; the provider takes the date part (`create_body`),
+  and the pending layer now does too (review of #1086).
+- **A `[[rule]]` pasted into the middle of a table breaks the whole
+  config.** It did, for about a minute on 2026-12-14, and every binary
+  refuses a config it cannot parse; check an edit in a scratch home first.
+
 ### Situated appraisal: a run appraised as it goes, its expectations judged, and a record read again when the charter changes (2026-12-10 to 12-13)
 
 The owner's aim was appraisal in words: what an event means against the
