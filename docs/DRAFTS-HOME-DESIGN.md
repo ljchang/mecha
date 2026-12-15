@@ -190,27 +190,30 @@ approves, and a release approved there is held to them.
   evaluations differ when the thread has moved, or when the draft's own
   arguments were changed in between (`mecha outbox edit --json` replaces
   them whole, `reply_all` and `message_id` among them; the card's Edit
-  changes the body alone). Both are refused, and the refusal's words
-  have to be true of both: it says what the reply was approved to reach
-  and what it would reach now, and does not say the thread moved.
-  (#1083's sentence says "the thread as it is now"; a follow-up rewords
-  it.) The rule answers the sender (and with `from_only`, the sender
-  alone), or the target's recipients when the target is the owner's own
-  message, keeps everyone on for reply-all,
-  and never addresses the owner, with one exception: a note to self, where
-  the owner is the only recipient there is. The card says so when the list
-  is the owner alone, since that is what §1's lost reply looked like.
-  The rule is `unified.rs`, `reply_recipients`, which takes no
-  `from_only`: Outlook's wrapper answers that case before the rule is
-  asked, and Gmail reaches it only after `from_only_refusal` has ruled
-  out reply-all and the own-message case. So the review and the release
-  need one entry for both providers that takes all four inputs, and
-  step 1 adds it (`held_recipients`, #1083): the card's read and the
-  release's comparison both go through it, or the comparison would check
-  one function against another. Gmail's reply always used the rule. Graph
-  addresses an Outlook reply itself, except in the own-message case, where
-  #1057 applies the rule, and when the reply is held, where the list
-  compared is the list sent.
+  changes the body alone). Both are refused, and the refusal's words have
+  to be true of both: it says what the reply was approved to reach and
+  what it would reach now, and does not say the thread moved. (#1083's
+  sentence says "the thread as it is now"; a follow-up rewords it.) The
+  rule answers the sender (and with `from_only`, the sender alone), or the
+  target's recipients when the target is the owner's own message, keeps
+  everyone on for reply-all, and never addresses the owner, with one
+  exception: a note to self, where the owner is the only recipient there
+  is. The card says so when the list is the owner alone, since that is
+  what §1's lost reply looked like. The rule is `unified.rs`,
+  `reply_recipients`, which takes no `from_only`: Outlook's wrapper
+  answers that case before the rule is asked, and Gmail reaches it only
+  after `from_only_refusal` has ruled out reply-all and the own-message
+  case. So the review and the release need one entry for both providers
+  that takes all four inputs, and step 1 adds it (`held_recipients`,
+  #1083): the card's read and the release's comparison both go through it,
+  or the comparison would check one function against another. It does not
+  replace #1057's `outlook_reply_recipients`, which takes the same four
+  inputs and answers a different question for a reply that is not held:
+  must mecha address this one itself, where "no" leaves it to Graph. Both
+  end in `reply_recipients`, so there is still one rule. Gmail's reply
+  always used the rule. Graph addresses an Outlook reply itself, except in
+  the own-message case, where #1057 applies the rule, and when the reply
+  is held, where the list compared is the list sent.
 - **At review, on the web cards:** the reread that exists (§2) names one
   sender. This adds the whole list. The mail server finds the message the
   reply will answer (`reply_target`) and applies the rule to the
@@ -270,21 +273,25 @@ approves, and a release approved there is held to them.
   owner's own act (`Actor::Owner`) and refused under `owner-approved` or
   `unknown`, for §3.6's reason: a run that can reach the command must not
   be able to address a reply.
-- **An owner's list is the pin.** With one set, the release sends to that
-  list and does not compare it with the rule's result, since the owner
-  chose to differ from it. That removes the one check that would notice
-  the thread moving, and `expect_from` does not stand in for it: only a
-  mail rule writes that reliably (`rules.rs`). A model may set it on its
-  own reply (§2), so nothing guarantees one is there. Where one is, it
-  is checked as it is today, before the owner's pin and beside it. So
-  the owner's edit also records the message the card showed it
-  answering (its id and its sender, from the same read that gave the
-  list), and the release refuses when the reply would now answer another
-  message. Without that, a reply would go to the owner's list threaded
-  under a message they never saw, which is §1's failure with the
-  recipients fixed and the target moved. The card can name the
-  recipients without a read, so a failed read does not remove Send from
-  a draft whose list the owner set. The release still has to find the
+- **An owner's list stands in for the pin, and is not one.** The two have
+  opposite trust: the pin is compared and never chooses, so anyone may
+  write one; the owner's list chooses, so only the owner's own act writes
+  it. `approve --expect-recipients` is always the pin, and never names who
+  a reply reaches, whoever passes it. With an owner's list set, the
+  release sends to that list and makes no comparison with the rule's
+  result, since the owner chose to differ from it. That removes the one
+  check that would notice the thread moving, and `expect_from` does not
+  stand in for it: only a mail rule writes that reliably (`rules.rs`). A
+  model may set it on its own reply (§2), so nothing guarantees one is
+  there. Where one is, it is checked as it is today, beside the message
+  the owner's edit records. So the owner's edit also records the message
+  the card showed it answering (its id and its sender, from the same read
+  that gave the list), and the release refuses when the reply would now
+  answer another message. Without that, a reply would go to the owner's
+  list threaded under a message they never saw, which is §1's failure with
+  the recipients fixed and the target moved. The card can name the
+  recipients without a read, so a failed read does not remove Send from a
+  draft whose list the owner set. The release still has to find the
   message it answers, and refuses when it cannot.
 - **Changing the recipients is recorded, and the addresses are not
   mined.** The item records that the owner changed the list. Because the
@@ -341,12 +348,20 @@ approves, and a release approved there is held to them.
   the rule's ledger, which is what `mecha mail rules` shows the owner
   about the rule. A rule's reply reviewed on the card is exactly a draft
   the owner may re-address, and it would be filed as released unchanged.
-  It asks the same method and files it as `Edited`. These nine were
-  found by reading every use of the two helpers, of `edited`, and of an
-  inline comparison of the two argument fields, outside `outbox.rs` and
-  across every crate, the web app and the scripts; the remaining uses of
-  `edited` are the "(edited)" marks on the listings, which the card's
-  recipients mark sits beside. One more is not wired to anything yet and
+  It asks the same method and files it as `Edited`. A tenth is inside
+  `outbox.rs` and asks no helper: `Outbox::record_outcome` admits an
+  owner's report as attributable to mecha only for a model's message
+  with `args == args_before`, compared inline. It is the gate on the
+  record the eighth site later reads, so the two change together, or a
+  stored outcome says something no reader honours. These ten were found
+  by reading every use of the two helpers, of `edited`, and of the two
+  argument fields, in `outbox.rs` and outside it, across every crate,
+  the web app and the scripts. The uses left over are these:
+  the "(edited)" marks on the listings, which the card's recipients
+  mark sits beside; `unedited_defaults`, which asks about one filled
+  key and not the draft; and `drafting_verdict_signs`, where a draft
+  that was only re-addressed signs nothing, which is right, since the
+  model never chose its recipients. One more is not wired to anything yet and
   that search does not find it: `counterfactual::draft_verdict` passes an
   arm whose draft matches what the owner released, by arguments alone.
   Whoever gives it a caller reads the recipients mark there too.
@@ -641,10 +656,10 @@ words, and each is cheap to change before its step is built:
    `/api/outbox/{id}/recipients` (#1083, #1085). `mecha outbox show`
    stays a store read.
 2. **Recipients the owner can edit** (§3.5): the field, its two refusals,
-   the control on the card, the message the edit pins, the nine sites
+   the control on the card, the message the edit records, the ten sites
    that must not call a re-addressed release unchanged (one of them in
    `mecha-mail`), and the two that ask whether it is still the draft
-   that was assessed. One of the nine,
+   that was assessed. One of the ten,
    `appraisal_store::observe`, is edited again in step 6.
 3. **One card, and drafts on the thread in the Mail tab** (§3.2), with the
    outbox's verbs.
