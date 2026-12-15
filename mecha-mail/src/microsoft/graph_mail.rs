@@ -137,12 +137,14 @@ trait DraftReply {
 /// wanted: exactly these, replaced on the draft and read back before it is
 /// sent.
 ///
-/// Two callers. A mail rule's reply answers one sender and never the
-/// message's `replyTo` ([`Exactly::one`]). And a reply to the owner's own
+/// Four callers. A mail rule's reply answers one sender and never the
+/// message's `replyTo` ([`Exactly::one`]). A reply to the owner's own
 /// message goes to that message's recipients: Graph answers a message's
 /// sender, so left to it the reply to a thread whose newest message the
 /// owner wrote is addressed to the owner alone, and reads "sent" (found in
-/// real use, 2026-12-13).
+/// real use, 2026-12-13). A reply to a message whose `Reply-To` points
+/// elsewhere goes where the review said, by mecha's rule. And a held reply
+/// goes to the list the owner approved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Exactly {
     pub to: Vec<String>,

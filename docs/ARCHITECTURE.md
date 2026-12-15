@@ -5500,9 +5500,17 @@ the thread as it is then, and a different list sends nothing and says
 both. It never names a recipient: the list that addresses the send is
 always the one the server worked out. But it is not only a refusal. On
 Outlook a held reply is addressed by mecha's rule, where an unheld reply
-to someone else's message is addressed by Graph and follows a `Reply-To`,
-so setting it can move a reply from a `Reply-To` to the sender. The
-server cannot tell a release from a model's call, so the harness keeps
+to someone else's message is addressed by Graph, so the rule has to
+agree with Graph wherever Graph would decide differently from the
+sender. **The rule follows a `Reply-To`** (the owner's ruling,
+2026-12-15): a reply answers the addresses the message asks for
+(`reply_to_of`), reply-all keeps its other recipients and drops the
+sender, and an Outlook reply that a `Reply-To` decides is addressed by
+mecha rather than left to Graph. The owner's own message and `from_only`
+do not follow it. One that does not read as an address refuses the
+reply on every path, since answering the sender instead would be a
+guess. That also changed an unheld Gmail reply, which until then
+answered the sender. The server cannot tell a release from a model's call, so the harness keeps
 the argument to the release (`effect::release_only_arg`,
 `carried::release_only_refusal`): the tool wrapper refuses it on any call
 without `ToolCtx::outbox_release`, and the loop stages no draft that
@@ -5515,9 +5523,10 @@ knows it from an older one that would ignore it
 mecha reads a server's tools once, when it connects, so the refusal
 stands until mecha is restarted too. The review
 asks the same rule through `mecha-mail reply-recipients`, which is a
-command and not a tool. The rule answers a message's sender and does not
-follow a `Reply-To`; the answer names one that points elsewhere
-(`asked_reply_to`), so the review can say so. And merged calendars sort on the
+command and not a tool. Its answer names a `Reply-To` that points
+elsewhere (`asked_reply_to`) and whether the list follows it
+(`follows_reply_to`), so the review can say where the reply goes and
+why. And merged calendars sort on the
 **raw** provider stamps before zone rendering, because rendered strings
 only sort within one zone.
 
