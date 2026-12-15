@@ -12243,12 +12243,9 @@ sensored line against the owner's setpoint, and it has more readers than the
 brief: `Decision::assess`, whose advice reaches the model only with
 `goal_guidance` and which reads per-commitment guilt for an age kind's line and
 the per-item form of the others, for every line not withdrawn as saturated, the
-doctor's saturation finding, and the owner's charter surfaces. Boredom's notices do reach the model,
-in-run, as a templated line; they are the one sensor here with a consumer.
-An earlier version of this paragraph said all three shipped with no consumer,
-which was false against the tree by the time it was written. `runlog`'s rule
-still holds: build the corpus before anything is built on it, and check the
-labels are not degenerate first. The rung 7 corpus found 119 of 120 sessions
+doctor's saturation finding, and the owner's charter surfaces.
+`runlog`'s rule still holds: build the corpus before anything is built on it,
+and check the labels are not degenerate first. The rung 7 corpus found 119 of 120 sessions
 `Neutral`, which is the finding, not a tuning failure — and
 `docs/APPRAISAL-RESEARCH.md` §1 found the reason narrower than "five
 dimensions nothing measures": the label gates on `controllable`, a paid
@@ -12286,11 +12283,20 @@ whose boredom notice arrived after its eighth and final call: the model had
 never received the warning. The trial explicitly opts in; ordinary runs remain
 unchanged pending behavioral qualification.
 
-**Boredom fires once per rung, never per turn** (`==`, not `>=`). A model is
-measurably likelier to fail a step when its context holds its own earlier
-errors, so nagging about being stuck is a way of making it stick. It keys on the
-call *and* its result — identical arguments with a changing result is polling,
-which must never grade as stuck.
+**Detect stalls silently and keep the readings out of the prompt.**
+After the 2026-11-09 experiment passed 17 of 24 tasks in each arm, the
+owner ruled out notices on 2026-12-14 and kept detection on 2026-12-15.
+
+`Boredom::observe_turn` counts a threshold once per streak (`==`), at most
+one crossing per turn and three per run. It keys on the call *and* its
+result so polling a changing value never counts as stuck.
+`RunStats::boredom_rungs` records the count and highest rung. Disabled and
+older runs have no reading and stay out of `Corpus::boredom_rate`.
+`boredom_notices` still counts deliveries, now zero. For a mixed episode
+`appraisal::of_session` cites a positive rung count first, then a positive
+legacy notice count, for at most one stall error. Keep the old stem in
+`agent::is_harness_voice` to protect owner attribution and the exact text
+in `Rung::notice` for `memory_session::inline_notes`.
 
 **Boredom serves exploration and must never hinder work** (the owner's rule,
 2026-11-08). So only a declared read (`Effect::Read`, `ReadThatRecords`) is
@@ -12318,13 +12324,11 @@ most model-side failures. It counts turns that bring the shape back on a
 target the streak had not seen, so an unchanged call (a poll, or the first
 key's stuck repeat) never adds to it. Unlike the loop guard it counts calls the
 *machine* refused (`ToolCallTrace::blocked`: policy, hook, interlock, phase
-gate), and says so in its own words (`Rung::Rewording`, no delegate offered: a
-child inherits the policy). **A person's `Decision::Deny` never enters the
+gate) as `Rung::Rewording`. **A person's `Decision::Deny` never enters the
 shape key** — the interactive approvers word every decline alike, so three
 declined calls would share a shape, and naming the owner's corrections as
-rewording would score their steering against the run through
-`boredom_notices` (review of #762). The refusal result is never edited, so
-`"Blocked by policy:"` stays `Blocked` for the miner and the guard.
+rewording would score their steering against the run (review of #762).
+The refusal result is never edited, so `"Blocked by policy:"` stays `Blocked` for the miner and the guard.
 
 **The closure follow-up gate is `done`-only and reads the derived label
 beside one typed predicate.** `dropped` is the owner declining the work, so
@@ -14868,14 +14872,8 @@ The things that decide the design:
   prompts it will ever send. Gradeable via `expect.stop_cause: "loop"`; no shipped case asserts
   it, because a case cannot reliably make a model loop, and a case that
   asserts an outcome it may never exercise is worse than no case.
-  **It is the last rung of a ladder now, not the only one** — `boredom.rs`
-  (`[agent] boredom`, `GOAL-SYSTEM-DESIGN.md` §9.1) names an approach that has
-  stopped teaching a run anything, three identical outcomes in, while there is
-  still something to do about it; the guard remains the backstop that ends the
-  run. Boredom only speaks, so it costs nothing and is ungated; and it is
-  bounded hard — once per rung, once per turn, three times per run — because a
-  model is measurably likelier to fail a step when its context holds its own
-  earlier errors, which makes nagging a stuck run a way of keeping it stuck.
+  The guard operates independently of `[agent] boredom`, which only
+  records repeated outcomes (see the goal system above).
 - **One loop the guard watches without a compaction: the same call refused
   the same way in seven consecutive turns** (`LoopGuard::REFUSED_REPEATS`,
   one past boredom's last rung), under the same switch and the same
@@ -14886,15 +14884,12 @@ The things that decide the design:
   `image_generate` forty times a run, twice, holding the GPU while another
   chat drew. At three it would also have stopped two mail runs that
   recovered on the next turn, after boredom's first notice named the
-  repeat. So both of boredom's notices reach the model before the stop, and
-  persona chats now carry boredom from the base config rather than
-  switching it off. **The persona door ends it at three**
+  repeat. **The persona door ends it at three**
   (`Agent::with_refused_repeats`, held to `LoopGuard::FEWEST_REPEATS`): the
   notices did not turn its runs around. On 2026-11-10 one refused picture
   call was resent 31 times across three runs, each stopped at the seventh
   with both notices read, 25 of the calls byte-identical to the one before.
-  At three the stop arrives with boredom's first notice and before its
-  second; one retry is still allowed, since a second identical failure is
+  One retry is still allowed, since a second identical failure is
   what a server mid-restart looks like. The count keys on the error's text,
   which an outage repeats as exactly as a deterministic refusal does, so
   **a persona's `Loop` can mean the image server was down for three tries,

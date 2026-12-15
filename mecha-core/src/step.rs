@@ -497,7 +497,7 @@ pub(crate) fn ellipsize(s: &str, max: usize) -> String {
 // *same* run before it wastes more turns on a bad decomposition — so this
 // has no CLI surface of its own. `agent.rs`'s loop calls `escalate` directly,
 // the same way it already calls the compaction summariser, and folds the
-// verdict into the turn the way `boredom.rs`'s notices already do.
+// verdict into the message carrying the tool results.
 //
 // **What this may see, and what it may never say back.** The step's own
 // text (and its siblings') is this same model's own prior plan output —

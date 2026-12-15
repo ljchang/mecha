@@ -267,9 +267,7 @@ impl Tool for Subagent {
         &self.profile.description
     }
 
-    /// The property boredom's rung 3 is looking for: a context that has talked
-    /// itself into a corner cannot reason its way out of one, and this is the
-    /// only tool that hands a piece of work to a conversation with none of it.
+    /// A child runs in its own conversation, so live replay must exclude it.
     fn runs_a_fresh_conversation(&self) -> bool {
         true
     }

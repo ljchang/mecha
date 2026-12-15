@@ -2287,6 +2287,8 @@ pub(crate) fn is_harness_voice(text: &str) -> bool {
         || text == crate::planning::CRITERION_OBSERVATION
         || text == "A declared plan check was not run; completion remains unverified."
         || text == "The declared plan check did not establish completion. Review its result before claiming the step is verified."
+        // Old recordings carry this notice beside tool results. Keep it
+        // out of owner steering even though the loop no longer sends it.
         || text.starts_with(crate::boredom::NOTICE_STEM)
         // A trigger's last answer, carried into its next run: the harness's
         // block holding the model's earlier words, never the owner's.
@@ -2537,8 +2539,8 @@ pub fn owner_text(message: &Message) -> String {
 /// **A door may end it sooner** (`Agent::with_refused_repeats`), and the
 /// persona door does, at [`Self::FEWEST_REPEATS`]: its runs are measured not
 /// to recover (31 resends across three runs, 2026-11-10, each stopped at the
-/// seventh with both notices read), so there the stop comes with boredom's
-/// first notice and before its second. The count keys on the error's text,
+/// seventh with both notices read), so there the stop comes at the first
+/// threshold. The count keys on the error's text,
 /// which a server that is down also repeats byte for byte, so a persona's
 /// `Loop` can mean an outage that outlasted one retry, not only a stuck
 /// model.
@@ -2560,11 +2562,8 @@ impl LoopGuard {
     const WINDOW: usize = 3;
 
     /// Consecutive turns one identical call may come back with one identical
-    /// error before the run ends: one past boredom's last rung, so both of
-    /// its notices — change the approach (at three), then say what is
-    /// blocking it (at six) — reach the model before anything stops it. Tied
-    /// to boredom's constant so the ladder cannot lose a rung to a later edit
-    /// (review of #448: at five, the second notice was unreachable).
+    /// error before the run ends. Keep the original threshold one past
+    /// the last detected rung (review of #448).
     const REFUSED_REPEATS: u32 = crate::boredom::STILL_STUCK + 1;
 
     fn new(enabled: bool) -> Self {
@@ -2746,18 +2745,10 @@ pub struct RunOutcome {
     /// no outcome to be recorded on — the count on a row that exists is always
     /// of overflows the run survived.
     pub context_overflows: u32,
-    /// Times this run was told an approach had stopped teaching it anything
-    /// (`docs/GOAL-SYSTEM-DESIGN.md` §9.1).
-    ///
-    /// Here so the mechanism is falsifiable. Every threshold in `boredom.rs`
-    /// is a number chosen from argument rather than from measurement, and a
-    /// detector nobody can count fires either constantly or never with no way
-    /// to tell which — the silent failure this project keeps naming. The
-    /// notice is in the transcript verbatim, so this could in principle be
-    /// recovered by matching prose; that is what `is_context_overflow` has to
-    /// do because no backend gives it a code, and it is not something to
-    /// choose when the count is right here.
+    /// Notices sent. Always zero since detection became silent.
     pub boredom_notices: u32,
+    /// Crossings observed this run, absent when detection was disabled.
+    pub boredom_rungs: Option<crate::boredom::Rungs>,
     /// How many step-escalation candidates (`docs/GOAL-SYSTEM-DESIGN.md`
     /// §5.5) actually spent a quarantined call this run — `todo` may flag
     /// more, but `MAX_STEP_ESCALATIONS_PER_RUN` and `stopping_now` both
@@ -2769,7 +2760,7 @@ pub struct RunOutcome {
     /// mean, floor of 6 calls — argued, not measured). Without a counter
     /// recorded per run, that measurement can never be taken from the store:
     /// `mecha sessions health` cannot say whether the mechanism ever fired,
-    /// and `candidate.rs`'s gate has no metric to move. `boredom_notices`
+    /// and `candidate.rs`'s gate has no metric to move. `boredom_rungs`
     /// just above is the same argument already accepted for a sibling
     /// mechanism.
     pub step_escalations_attempted: u32,
@@ -3010,8 +3001,8 @@ impl Agent {
 
     /// End a run once one identical call has failed identically in this
     /// many consecutive turns, in place of the default seven
-    /// (`LoopGuard::REFUSED_REPEATS`), which waits for both of boredom's
-    /// notices. For a door whose runs are measured not to recover: a persona
+    /// (`LoopGuard::REFUSED_REPEATS`). For a door whose runs are measured
+    /// not to recover: a persona
     /// chat resent one refused picture call 31 times across three runs, each
     /// stopped at the seventh with both notices read (2026-11-10). Held to
     /// the guard's floor (`LoopGuard::ending_after`).
@@ -3738,34 +3729,6 @@ impl Agent {
         Ok(outcome)
     }
 
-    /// What a run that has stopped making progress can actually reach.
-    ///
-    /// Read off the *available* surface rather than the registry, so a run
-    /// narrowed by a loaded skill is never pointed at a tool it cannot
-    /// dispatch — the level-3 skill bug, which was a name in a prompt for a
-    /// call that could only fail. Deterministic because the registry is a
-    /// `BTreeMap`: naming a different delegate from one run to the next would
-    /// be arbitrary where it looks like a decision.
-    ///
-    /// `available_names()` covers a skill's restriction but not
-    /// `RunContext::withheld` — the *other* way a name can be registered and
-    /// still undispatchable (`agent.rs`'s own dispatch is
-    /// `available(name).filter(|_| !cx.is_withheld(name))`), so this filters
-    /// on the same denylist to keep the two spellings of "reachable" in
-    /// agreement.
-    fn escapes(&self, cx: &RunContext) -> crate::boredom::Escapes {
-        crate::boredom::Escapes {
-            delegate: self
-                .registry
-                .available_names(&cx.tools)
-                .into_iter()
-                .filter(|name| !cx.is_withheld(name))
-                .filter_map(|name| self.registry.get(name))
-                .find(|tool| tool.runs_a_fresh_conversation())
-                .map(|tool| tool.name().to_string()),
-        }
-    }
-
     /// What this run's requests look like apart from their messages.
     ///
     /// Read once per run rather than per turn: the surface *can* move mid-run
@@ -3830,7 +3793,7 @@ impl Agent {
         let mut loop_guard = LoopGuard::new(self.cfg.loop_guard).ending_after(self.refused_repeats);
         let mut boredom = crate::boredom::Boredom::new(self.cfg.boredom);
         // See `MAX_STEP_ESCALATIONS_PER_RUN`. Both carried into `RunOutcome`
-        // via `emit_done`, on `boredom_notices`'s own argument: a mechanism
+        // via `emit_done`, on `boredom_rungs`'s own argument: a mechanism
         // whose thresholds are argued rather than measured needs a count in
         // the store or the measurement that would justify its defaults can
         // never be taken.
@@ -3917,7 +3880,7 @@ impl Agent {
                     &events,
                     &mut outcome,
                     *context_overflows,
-                    boredom.notices(),
+                    boredom.rungs(),
                     step_escalations_used,
                     step_escalations_revised,
                     sensors_of(cx),
@@ -4317,6 +4280,7 @@ impl Agent {
                     resume_cache: None,
                     context_overflows: 0,
                     boredom_notices: 0,
+                    boredom_rungs: None,
                     step_escalations_attempted: 0,
                     step_escalations_revised: 0,
                     step_nulls: 0,
@@ -4350,7 +4314,7 @@ impl Agent {
                     &events,
                     &mut outcome,
                     *context_overflows,
-                    boredom.notices(),
+                    boredom.rungs(),
                     step_escalations_used,
                     step_escalations_revised,
                     sensors_of(cx),
@@ -4660,7 +4624,7 @@ impl Agent {
                         &events,
                         &mut outcome,
                         *context_overflows,
-                        boredom.notices(),
+                        boredom.rungs(),
                         step_escalations_used,
                         step_escalations_revised,
                         sensors_of(cx),
@@ -4916,7 +4880,7 @@ impl Agent {
                             &events,
                             &mut outcome,
                             *context_overflows,
-                            boredom.notices(),
+                            boredom.rungs(),
                             step_escalations_used,
                             step_escalations_revised,
                             sensors_of(cx),
@@ -5003,20 +4967,10 @@ impl Agent {
                         );
                         loop_detected = true;
                     }
-                    // Between "proceeding" and the guard's "dead": an approach
-                    // that has stopped teaching the run anything, named while
-                    // there is still something to do about it.
-                    //
-                    // Unlike the guard, boredom's shape key counts what the
-                    // *machine* refused (`ToolCallTrace::blocked`): a policy
-                    // block reworded turn after turn is the model not learning
-                    // from it, and naming that is all this does. **A person's
-                    // `Deny` is left out entirely** — it is a correction, the
-                    // interactive approvers word every one alike, and a notice
-                    // telling the model to stop asking would turn the owner's
-                    // steering into a `boredom_notices` count appraisal scores
-                    // against the run (review of #762). The refusal itself is
-                    // never touched.
+                    // The shape key counts repeated machine refusals.
+                    // A person's Deny is a correction. Approvers word
+                    // declines alike, so including them would score owner
+                    // steering against the run (review of #762).
                     let this_turn = &trace[traced.min(trace.len())..];
                     let declined_by_person: std::collections::HashSet<(&str, String)> = this_turn
                         .iter()
@@ -5028,7 +4982,7 @@ impl Agent {
                         .filter(|t| t.denied && t.blocked)
                         .map(|t| (t.name.as_str(), t.input.to_string()))
                         .collect();
-                    let bored = boredom.observe_turn(outcomes.iter().map(
+                    if let Some((rung, tool)) = boredom.observe_turn(outcomes.iter().map(
                         |&(name, input, content, is_error)| {
                             let call = (name, input.to_string());
                             // A write is keyed whole, a read by its target:
@@ -5059,7 +5013,9 @@ impl Agent {
                                 ),
                             }
                         },
-                    ));
+                    )) {
+                        tracing::debug!(%tool, ?rung, "an approach has stopped moving");
+                    }
 
                     // A failed call, and a host that asked to be searched
                     // when one fails: the harness's own call, through the one
@@ -5521,14 +5477,6 @@ impl Agent {
                             }
                         }
                     }
-                    // Folded into the message carrying the results, which is
-                    // the same slot steering uses and for the same reason:
-                    // two user messages in a row are invalid, and there is no
-                    // legal slot between a `tool_use` and its result.
-                    if let Some((rung, tool)) = bored {
-                        tracing::debug!(%tool, ?rung, "an approach has stopped moving");
-                        append_user_text(messages, rung.notice(&tool, &self.escapes(cx)));
-                    }
                     // `compact_requested`'s exact shape, one door over: `todo`
                     // cannot rewrite the transcript or reach a provider, so
                     // what it can do is ask, and the loop is what acts — a
@@ -5649,7 +5597,7 @@ impl Agent {
                         &events,
                         &mut outcome,
                         *context_overflows,
-                        boredom.notices(),
+                        boredom.rungs(),
                         step_escalations_used,
                         step_escalations_revised,
                         sensors_of(cx),
@@ -6345,6 +6293,7 @@ impl Agent {
             resume_cache: None,
             context_overflows: 0,
             boredom_notices: 0,
+            boredom_rungs: None,
             step_escalations_attempted: 0,
             step_escalations_revised: 0,
             step_nulls: 0,
@@ -6496,6 +6445,7 @@ impl Agent {
             resume_cache: None,
             context_overflows: 0,
             boredom_notices: 0,
+            boredom_rungs: None,
             step_escalations_attempted: 0,
             step_escalations_revised: 0,
             step_nulls: 0,
@@ -8779,13 +8729,13 @@ fn emit_done(
     events: &Option<UnboundedSender<AgentEvent>>,
     outcome: &mut RunOutcome,
     context_overflows: u32,
-    boredom_notices: u32,
+    boredom_rungs: Option<crate::boredom::Rungs>,
     step_escalations_attempted: u32,
     step_escalations_revised: u32,
     sensors: Sensors,
 ) {
     outcome.context_overflows = context_overflows;
-    outcome.boredom_notices = boredom_notices;
+    outcome.boredom_rungs = boredom_rungs;
     outcome.step_escalations_attempted = step_escalations_attempted;
     outcome.step_escalations_revised = step_escalations_revised;
     (
@@ -16989,6 +16939,7 @@ justification = "echo is off on this box"
             duration_secs: None,
             context_overflows: 0,
             boredom_notices: 0,
+            boredom_rungs: None,
             step_escalations_attempted: 0,
             step_escalations_revised: 0,
             step_nulls: 0,
@@ -17185,72 +17136,56 @@ justification = "echo is off on this box"
 
     // --- boredom ---
 
-    /// Between "proceeding" and the loop guard's "dead". The guard is dormant
-    /// until a compaction and its response is to end the run; this speaks
-    /// while there is still something to do about it.
-    #[tokio::test]
-    async fn an_approach_that_stops_teaching_the_run_anything_is_named_once() {
-        let same = || {
-            assistant(
-                vec![Block::ToolUse {
-                    id: "e".into(),
-                    name: "echo".into(),
-                    input: json!({"value": "the same answer"}),
-                }],
-                StopReason::ToolUse,
-            )
-        };
-        let (agent, _) = agent_with_tools(
-            vec![
-                same(),
-                same(),
-                same(),
-                same(),
-                assistant(vec![Block::text("done")], StopReason::EndTurn),
-            ],
-            vec![Arc::new(EchoTool)],
-            PermissionMode::Allow,
-        );
-
-        let mut convo = Conversation::user("go");
-        agent.run(&mut convo, None).await.unwrap();
-
-        let notices: Vec<&Message> = convo
+    fn assert_boredom(convo: &Conversation, outcome: &RunOutcome, count: u32, highest: Option<u8>) {
+        assert_eq!(outcome.boredom_notices, 0);
+        assert!(convo
             .messages
             .iter()
-            .filter(|m| m.text().contains("returned exactly the same thing"))
-            .collect();
+            .all(|m| !m.text().contains(crate::boredom::NOTICE_STEM)));
         assert_eq!(
-            notices.len(),
-            1,
-            "a rung is crossed once — a notice every turn is the shape eviction exists to remove"
+            outcome.boredom_rungs,
+            Some(crate::boredom::Rungs { count, highest })
         );
+    }
 
-        // Folded into the message carrying the tool results, not appended as a
-        // message of its own: two user messages in a row are invalid, and
-        // there is no legal slot between a `tool_use` and its result.
-        assert_eq!(notices[0].role, Role::User);
-        assert!(
-            notices[0]
-                .content
-                .iter()
-                .any(|b| matches!(b, Block::ToolResult { .. })),
-            "the notice rode on the results message"
-        );
-
-        // The second turn's results message is clean: two identical outcomes
-        // is a retry, which is how work gets done.
-        let second_results = convo
-            .messages
-            .iter()
-            .filter(|m| {
-                m.content
-                    .iter()
-                    .any(|b| matches!(b, Block::ToolResult { .. }))
+    fn repeated_echo() -> Vec<CompletionResponse> {
+        let mut turns: Vec<_> = (0..7)
+            .map(|i| {
+                assistant(
+                    vec![Block::ToolUse {
+                        id: format!("e{i}"),
+                        name: "echo".into(),
+                        input: json!({"value": "the same answer"}),
+                    }],
+                    StopReason::ToolUse,
+                )
             })
-            .nth(1)
-            .unwrap();
-        assert!(!second_results.text().contains("same thing"));
+            .collect();
+        turns.push(assistant(vec![Block::text("done")], StopReason::EndTurn));
+        turns
+    }
+
+    #[tokio::test]
+    async fn boredom_records_both_rungs_without_telling_the_run() {
+        let (mut agent, provider) = agent_with(repeated_echo(), PermissionMode::Allow);
+        agent.cfg.max_turns = 10;
+        let mut convo = Conversation::user("go");
+        let outcome = agent.run(&mut convo, None).await.unwrap();
+        assert_eq!(outcome.tool_calls.len(), 7);
+        let quiet = |m: &Message| !m.text().contains(crate::boredom::NOTICE_STEM);
+        assert_boredom(&convo, &outcome, 2, Some(3));
+        assert!(provider
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|r| r.messages.iter().all(quiet)));
+        let stats = crate::session::RunStats::from(&outcome);
+        assert_eq!(stats.boredom_notices, Some(0));
+        assert_eq!(
+            serde_json::to_value(stats).unwrap()["boredom_rungs"],
+            json!({"count": 2, "highest": 3})
+        );
     }
 
     /// The identical call, over and over, with the answer changing under it —
@@ -17303,14 +17238,8 @@ justification = "echo is off on this box"
         agent.cfg.max_turns = 10;
 
         let mut convo = Conversation::user("watch it");
-        agent.run(&mut convo, None).await.unwrap();
-        assert!(
-            convo
-                .messages
-                .iter()
-                .all(|m| !m.text().contains("same thing")),
-            "six identical calls with six different answers is watching, not repeating"
-        );
+        let outcome = agent.run(&mut convo, None).await.unwrap();
+        assert_boredom(&convo, &outcome, 0, None);
     }
 
     /// A file edited in six different places answers `edited <path>` six
@@ -17338,20 +17267,14 @@ justification = "echo is off on this box"
         agent.cfg.max_turns = 10;
 
         let mut convo = Conversation::user("refactor it");
-        agent.run(&mut convo, None).await.unwrap();
-        assert!(
-            convo
-                .messages
-                .iter()
-                .all(|m| !m.text().contains(crate::boredom::NOTICE_STEM)),
-            "six different edits are six pieces of work"
-        );
+        let outcome = agent.run(&mut convo, None).await.unwrap();
+        assert_boredom(&convo, &outcome, 0, None);
     }
 
     /// The other half, so the fix above cannot pass by never firing: the same
     /// edit, word for word, three turns running is still a repeat.
     #[tokio::test]
-    async fn the_same_edit_three_times_is_still_named() {
+    async fn the_same_edit_three_times_is_still_detected() {
         let same = |i: usize| {
             assistant(
                 vec![Block::ToolUse {
@@ -17369,11 +17292,8 @@ justification = "echo is off on this box"
         agent.cfg.max_turns = 10;
 
         let mut convo = Conversation::user("edit it");
-        agent.run(&mut convo, None).await.unwrap();
-        assert!(convo
-            .messages
-            .iter()
-            .any(|m| m.text().contains(crate::boredom::NOTICE_STEM)));
+        let outcome = agent.run(&mut convo, None).await.unwrap();
+        assert_boredom(&convo, &outcome, 1, Some(1));
     }
 
     /// The half of the rule that kept the old behaviour: two *declared reads*
@@ -17404,11 +17324,8 @@ justification = "echo is off on this box"
         agent.cfg.max_turns = 10;
 
         let mut convo = Conversation::user("read it");
-        agent.run(&mut convo, None).await.unwrap();
-        assert!(convo
-            .messages
-            .iter()
-            .any(|m| m.text().contains(crate::boredom::NOTICE_STEM)));
+        let outcome = agent.run(&mut convo, None).await.unwrap();
+        assert_boredom(&convo, &outcome, 1, Some(1));
     }
 
     /// A declared read that answers the same bytes whichever tool asked.
@@ -17441,7 +17358,7 @@ justification = "echo is off on this box"
     /// three guesses were three keys and the shape key saw one target, so
     /// nothing fired (review of #857, pass 2).
     #[tokio::test]
-    async fn different_guesses_failing_on_one_file_are_still_named() {
+    async fn different_guesses_failing_on_one_file_are_still_detected() {
         let guess = |i: usize| {
             assistant(
                 vec![Block::ToolUse {
@@ -17459,11 +17376,8 @@ justification = "echo is off on this box"
         agent.cfg.max_turns = 10;
 
         let mut convo = Conversation::user("edit it");
-        agent.run(&mut convo, None).await.unwrap();
-        assert!(convo
-            .messages
-            .iter()
-            .any(|m| m.text().contains(crate::boredom::NOTICE_STEM)));
+        let outcome = agent.run(&mut convo, None).await.unwrap();
+        assert_boredom(&convo, &outcome, 1, Some(1));
     }
 
     /// `fs_edit` when `old` is not in the file: a workspace write that errors
@@ -17514,35 +17428,20 @@ justification = "echo is off on this box"
     }
 
     #[tokio::test]
-    async fn switching_boredom_off_leaves_the_transcript_alone() {
-        let same = || {
-            assistant(
-                vec![Block::ToolUse {
-                    id: "e".into(),
-                    name: "echo".into(),
-                    input: json!({"value": "x"}),
-                }],
-                StopReason::ToolUse,
-            )
-        };
-        let (mut agent, _) = agent_with_tools(
-            vec![
-                same(),
-                same(),
-                same(),
-                assistant(vec![Block::text("done")], StopReason::EndTurn),
-            ],
-            vec![Arc::new(EchoTool)],
-            PermissionMode::Allow,
-        );
+    async fn switching_boredom_off_leaves_no_reading() {
+        let (mut agent, _) = agent_with(repeated_echo(), PermissionMode::Allow);
+        agent.cfg.max_turns = 10;
         agent.cfg.boredom = false;
-
         let mut convo = Conversation::user("go");
-        agent.run(&mut convo, None).await.unwrap();
+        let outcome = agent.run(&mut convo, None).await.unwrap();
+        assert_eq!(outcome.tool_calls.len(), 7);
+        let stats = crate::session::RunStats::from(&outcome);
+        assert_eq!(stats.boredom_rungs, None);
+        assert_eq!(stats.boredom_notices, Some(0));
         assert!(convo
             .messages
             .iter()
-            .all(|m| !m.text().contains("same thing")));
+            .all(|m| !m.text().contains(crate::boredom::NOTICE_STEM)));
     }
 
     /// Every results message in a run, with the text riding beside it.
@@ -17571,10 +17470,10 @@ justification = "echo is off on this box"
 
     /// The corpus's commonest model-side loop (2026-10-30): `fs_list` on one
     /// path outside the workspace after another. Every call is a new target,
-    /// so the exact key never matched and the run was told nothing. Fails on
+    /// so the exact key alone would miss the stall. Fails on
     /// the old loop, which had no shape key.
     #[tokio::test]
-    async fn guessing_paths_outside_the_jail_is_named_once_and_the_error_kept() {
+    async fn guessing_paths_outside_the_jail_is_counted_once_and_the_error_kept() {
         let list = |id: &str, path: &str| {
             assistant(
                 vec![Block::ToolUse {
@@ -17597,7 +17496,7 @@ justification = "echo is off on this box"
             PermissionMode::Allow,
         );
         let mut convo = Conversation::user("what is on this machine?");
-        agent.run(&mut convo, None).await.unwrap();
+        let outcome = agent.run(&mut convo, None).await.unwrap();
 
         let turns = results_messages(&convo);
         assert_eq!(turns.len(), 4);
@@ -17607,25 +17506,14 @@ justification = "echo is off on this box"
                 "the jail's own error reaches the model untouched: {results:?}"
             );
         }
-        let named: Vec<usize> = (0..turns.len())
-            .filter(|&i| turns[i].1.starts_with(crate::boredom::NOTICE_STEM))
-            .collect();
-        assert_eq!(named, vec![2], "named on the third guess, and only then");
-        assert!(
-            turns[2].1.contains("`fs_list`") && turns[2].1.contains("on 3 different arguments")
-        );
-        assert!(
-            is_harness_voice(&turns[2].1),
-            "never mined as the owner speaking"
-        );
+        assert_boredom(&convo, &outcome, 1, Some(1));
     }
 
-    /// A `forbid` rule refusing one reworded command after another. The
-    /// notice is added beside the refusal, never in place of it: the result
+    /// A `forbid` rule refusing one reworded command after another. The result
     /// still opens `Blocked by policy:`, so it is still never mined as a
     /// correction and still never counted by the loop guard.
     #[tokio::test]
-    async fn a_refusal_reworded_is_named_and_stays_a_refusal() {
+    async fn a_refusal_reworded_is_counted_and_stays_a_refusal() {
         let ran = Arc::new(Mutex::new(Vec::new()));
         let (agent, _) = agent_with_tools(
             vec![
@@ -17660,17 +17548,7 @@ justification = "echo is off on this box"
         for (results, _) in &turns {
             assert!(results[0].starts_with("Blocked by policy:"), "{results:?}");
         }
-        assert!(!turns[1].1.starts_with(crate::boredom::NOTICE_STEM));
-        let notice = &turns[2].1;
-        assert!(notice.starts_with(crate::boredom::NOTICE_STEM), "{notice}");
-        assert!(
-            notice.contains("refused for 3 different calls") && notice.contains("tell the user"),
-            "{notice}"
-        );
-        assert_eq!(
-            outcome.boredom_notices, 1,
-            "the machine's refusal is counted"
-        );
+        assert_boredom(&convo, &outcome, 1, Some(1));
     }
 
     /// The owner declining three different calls is three corrections, not a
@@ -17717,7 +17595,7 @@ justification = "echo is off on this box"
                 "a person's correction was named as rewording: {text}"
             );
         }
-        assert_eq!(outcome.boredom_notices, 0);
+        assert_boredom(&convo, &outcome, 0, None);
         assert!(
             outcome.tool_calls.iter().all(|t| t.denied && !t.blocked),
             "a person's Deny is denied and never blocked"
@@ -17940,14 +17818,10 @@ justification = "echo is off on this box"
         );
     }
 
-    /// `escapes()` reads `available_names()`, which excludes a tool a loaded
-    /// skill narrowed away but not one `RunContext::withheld` denylists —
-    /// the *other* way a registered tool can be undispatchable. A boredom
-    /// notice naming a withheld delegate would spend a turn on a call that
-    /// can only fail: the reachable-surface bug this method's own doc names,
-    /// arriving through the interlock instead of a skill.
+    /// Reaching the former delegation threshold cannot advertise a
+    /// delegate, even if the registry contains one.
     #[tokio::test]
-    async fn a_notice_never_names_a_withheld_delegate() {
+    async fn boredom_never_suggests_a_delegate() {
         struct FakeDelegate;
         #[async_trait]
         impl Tool for FakeDelegate {
@@ -17971,26 +17845,22 @@ justification = "echo is off on this box"
             }
         }
 
-        let (agent, _) =
-            agent_with_tools(vec![], vec![Arc::new(FakeDelegate)], PermissionMode::Allow);
-        let cx = || {
-            RunContext::new(
-                ToolCtx::default().with_workspace(std::env::temp_dir()),
-                Arc::new(ModeApprover {
-                    mode: PermissionMode::Allow,
-                }),
-            )
-        };
-
-        let reachable = agent.escapes(&cx());
-        assert_eq!(reachable.delegate, Some("researcher".to_string()));
-
-        let withheld = cx().withholding(["researcher".to_string()]);
-        let unreachable = agent.escapes(&withheld);
-        assert_eq!(
-            unreachable.delegate, None,
-            "a withheld delegate must not be offered as an escape"
-        );
+        for withheld in [false, true] {
+            let (mut agent, _) = agent_with(repeated_echo(), PermissionMode::Allow);
+            agent.cfg.max_turns = 10;
+            agent.registry_mut().insert(Arc::new(FakeDelegate));
+            let mut cx = agent.context().as_ref().clone();
+            if withheld {
+                cx = cx.withholding(["researcher".to_string()]);
+            }
+            let mut convo = Conversation::user("go");
+            let outcome = agent.run_in(&cx, &mut convo, None).await.unwrap();
+            assert_boredom(&convo, &outcome, 2, Some(3));
+            assert!(convo
+                .messages
+                .iter()
+                .all(|m| !m.text().contains("researcher")));
+        }
     }
 
     // --- step escalation (§5.5's model half) ---
@@ -21069,8 +20939,8 @@ justification = "echo is off on this box"
 
     /// The loop the first persona chats hit (2026-09-30): one refused call,
     /// resent unchanged until `max_turns`. With no compaction, the guard's
-    /// count of identical refusals ends the run as a loop — after boredom's
-    /// two notices have both reached the model — and the run still answers,
+    /// count of identical refusals ends the run as a loop — after both
+    /// thresholds have been crossed — and the run still answers,
     /// through the tool-less final turn every ceiling takes.
     #[tokio::test]
     async fn one_call_refused_identically_turn_after_turn_stops_the_run() {
@@ -21088,16 +20958,7 @@ justification = "echo is off on this box"
         assert_eq!(outcome.stop_cause, StopCause::Loop);
         assert_eq!(outcome.tool_calls.len(), n);
         assert_eq!(outcome.text, "I couldn't draw it.");
-        // Both rungs spoke before the stop: the ladder is intact.
-        let notices = convo
-            .messages
-            .iter()
-            .flat_map(|m| &m.content)
-            .filter(|b| {
-                matches!(b, Block::Text { text } if text.starts_with(crate::boredom::NOTICE_STEM))
-            })
-            .count();
-        assert_eq!(notices, 2, "a boredom notice did not reach the model");
+        assert_boredom(&convo, &outcome, 2, Some(3));
     }
 
     /// One short of the count is still the model's to work out: the two mail

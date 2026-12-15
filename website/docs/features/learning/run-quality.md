@@ -45,7 +45,8 @@ trigger ran unattended.
 | `blocked_sends` | sends the trifecta interlock refused |
 | `compactions` | summaries taken |
 | `context_overflows` | prompts refused as too large that the run recovered from |
-| `boredom_notices` | times the harness told the run an approach had stopped teaching it anything |
+| `boredom_rungs` | number of thresholds crossed (`count`) and highest rung reached (`highest`), absent on older runs and when detection is off |
+| `boredom_notices` | notices sent to the model, always zero on new runs |
 | `step_escalations_attempted`, `step_escalations_revised` | ambiguous completed steps sent to a quarantined call, and how many came back `revise_plan` |
 | `step_completions`, `step_measured`, `step_nulls`, `step_reopens` | plan steps completed, those whose span could be measured, those completed with no call behind them, and completed steps set back to in progress |
 | `goal_anchor`, `goal_plan_writes`, `goal_drift_writes`, `goal_unnamed_writes` | the goal the owner confirmed, and plan writes judged against it |

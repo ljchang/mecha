@@ -234,7 +234,7 @@ change the server's `-c` or `-np`, change `context_window` to match. See
 | `compact_keep_recent` | integer | `6` | Turns kept verbatim after a compaction. |
 | `loop_guard` | bool | `true` | Stop a run that repeats an identical tool call with an identical result right after a compaction, or that gets the same error from the same call seven turns running. |
 | `compact_validate` | bool | `true` | Check each summary against the transcript it replaces before installing it, and regenerate once with the omissions named. |
-| `boredom` | bool | `true` | Notify a run when an approach stops producing useful new evidence. |
+| `boredom` | bool | `true` | Silently count repeated outcomes and failures for session health and appraisal. |
 | `step_escalation` | bool | `false` | Spend a quarantined model call on an ambiguous completed plan step. |
 | `predictive_compaction` | bool | `true` | Trigger compaction from the forecast of the next request as well as the last reported size. Disabling this leaves output budgeting and headroom forecasts active. |
 | `carried_state` | bool | `true` | Preserve tool-owned plan state verbatim across compaction. |

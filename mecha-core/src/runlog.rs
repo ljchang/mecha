@@ -440,31 +440,17 @@ impl Corpus {
         Self::share_positive(self.rows.iter().filter_map(|r| r.stats.context_overflows))
     }
 
-    /// Share of runs the harness told at least once that an approach had
-    /// stopped teaching them anything, over the rows that could have reported
-    /// it (`GOAL-SYSTEM-DESIGN.md` §9.1).
-    ///
-    /// The number every threshold in `boredom.rs` is answerable against, and
-    /// it is a rate rather than a total on purpose: what the constants get
-    /// wrong is *how often* a run is spoken to, and a total over a corpus of
-    /// unknown size answers that only if you already know the size.
-    ///
-    /// `None` over no sensed rows, like every rate here — a corpus written
-    /// before the detector existed and one where nothing ever got stuck are
-    /// opposite findings.
-    ///
-    /// **The counter's definition changed with #857 (2026-11-08)**, and no
-    /// row says which one it was written under: before it, successful edits
-    /// to one file shared a key and a refactor read as a loop (15 of 16
-    /// driven-pilot trials were told they were stuck); after it, a write is
-    /// keyed whole. So this rate falls at that binary's install for a reason
-    /// that is not runs getting less stuck. Compare it only within one side,
-    /// split on `started_at` at the first install of a binary built from
-    /// #857's merge — `docs/HISTORY.md` records that install when the deploy
-    /// lands, and the merge commit's own date is a lower bound before then.
-    /// `appraisal`'s `boredom_notices` error moves the same way.
+    /// One count per measured run. Legacy rows only recorded delivery,
+    /// and zero notices cannot distinguish disabled detection from no stall.
+    pub fn boredom_counts(&self) -> impl Iterator<Item = u32> + '_ {
+        self.rows
+            .iter()
+            .filter_map(|r| r.stats.boredom_rungs.map(|rungs| rungs.count))
+    }
+
+    /// Share of measured runs that crossed at least one rung.
     pub fn boredom_rate(&self) -> Option<f64> {
-        Self::share_positive(self.rows.iter().filter_map(|r| r.stats.boredom_notices))
+        Self::share_positive(self.boredom_counts())
     }
 
     /// The share of runs in which a plan step completed with no call
@@ -1415,6 +1401,7 @@ mod tests {
             resume_cache: None,
             context_overflows: None,
             boredom_notices: None,
+            boredom_rungs: None,
             step_escalations_attempted: None,
             step_escalations_revised: None,
             step_nulls: None,
@@ -1787,7 +1774,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// `boredom_notices` is the same shape as `context_overflows` — an
+    /// `boredom_rungs` is the same shape as `context_overflows` — an
     /// `Option` because a run written before the sensor existed must not
     /// read as a run it definitely fired zero times in.
     #[test]
@@ -1795,7 +1782,11 @@ mod tests {
         let dir = tmpdir();
         let sensed = |n: u32| {
             let mut st = stats(4, 0, false, StopCause::Completed);
-            st.boredom_notices = Some(n);
+            st.boredom_notices = Some(0);
+            st.boredom_rungs = Some(crate::boredom::Rungs {
+                count: n,
+                highest: (n > 0).then_some(1),
+            });
             st
         };
         session_with(
@@ -1805,16 +1796,23 @@ mod tests {
             vec![
                 // Written before the field existed: knows nothing.
                 stats(4, 0, false, StopCause::Completed),
+                RunStats {
+                    boredom_notices: Some(2),
+                    ..Default::default()
+                },
+                RunStats {
+                    boredom_notices: Some(0),
+                    ..Default::default()
+                },
                 sensed(0),
                 sensed(1),
             ],
         );
 
         let corpus = Corpus::scan(&dir, &Scan::default()).unwrap();
-        assert_eq!(corpus.len(), 3, "all three rows are in the corpus");
-        // One of the two sensed rows was told at least once. Reading the
-        // unsensed row as a quiet one would give 1/3 here, which is the
-        // same dilution `overflow_rate` exists to avoid.
+        assert_eq!(corpus.len(), 5);
+        assert_eq!(corpus.boredom_counts().count(), 2);
+        // The legacy and disabled rows contribute to neither count.
         assert_eq!(corpus.boredom_rate(), Some(0.5));
 
         let _ = std::fs::remove_dir_all(&dir);
