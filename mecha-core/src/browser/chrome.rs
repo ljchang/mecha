@@ -570,7 +570,7 @@ pub fn run_inside() -> Result<i32> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde_json::Value;
     use std::net::SocketAddr;
@@ -680,10 +680,10 @@ mod tests {
     }
 
     /// A launcher whose helper is this test binary, or `None` where this
-    /// machine has no browser or no `bwrap`. With
+    /// machine has no browser or no working `bwrap`. With
     /// `MECHA_TEST_REQUIRE_BACKENDS=1` a missing one is a failure, because
     /// in CI a skipped test reads exactly like a passing one.
-    fn real_launcher() -> Option<Launcher> {
+    pub(crate) fn real_launcher() -> Option<Launcher> {
         let require = std::env::var("MECHA_TEST_REQUIRE_BACKENDS").as_deref() == Ok("1");
         match Launcher::find().and_then(|l| l.preflight().map(|()| l)) {
             Ok(found) => Some(Launcher {

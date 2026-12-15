@@ -1,0 +1,869 @@
+//! A page in the browser, as a model reads and drives it: a text reading
+//! of what is there, and a closed set of actions on what the reading names.
+//!
+//! **Text, never a picture** (`BROWSER-DESIGN.md` §4). The reading is the
+//! page's accessibility tree, the structure a screen reader is given:
+//! roles and names, not markup. Each thing that can be acted on carries a
+//! reference, `e1`, `e2`, …, and an action names one. A reference means
+//! something only until the next reading, which replaces them all.
+//!
+//! **A page cannot write a line of the reading.** Every name, value and
+//! piece of text is quoted as a JSON string, so a newline in a page's text
+//! is `\n` inside quotes and never the start of another line. A page that
+//! prints `button "Pay" [e3]` in its own text shows up as
+//! `text "button \"Pay\" [e3]"`. And a reference a page could make the
+//! model name is checked against the last reading's map, never parsed out
+//! of text.
+//!
+//! **Only `http` and `https` are opened.** `file:`, `chrome:`,
+//! `javascript:` and `data:` are refused here by name. The jail and the
+//! proxy are what stop the network; this is what stops an address that
+//! never touches it.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use anyhow::{anyhow, bail, Context, Result};
+use serde_json::{json, Value};
+
+use super::cdp::{Cdp, Event};
+
+/// The longest reading handed back, in characters. A page past it is cut
+/// at a line, and the reading says so.
+pub const MAX_READING: usize = 24_000;
+/// The longest any one name or value is shown, in characters.
+const MAX_NAME: usize = 200;
+/// How deep the outline indents. Deeper nodes are shown at this depth.
+const MAX_DEPTH: usize = 12;
+/// How long an action waits for a navigation it started to finish.
+const LOAD_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long an action waits to see whether it started a navigation.
+const SETTLE: Duration = Duration::from_millis(400);
+
+/// Roles that can be acted on, and so carry a reference.
+const ACTIONABLE: [&str; 15] = [
+    "link",
+    "button",
+    "textbox",
+    "searchbox",
+    "combobox",
+    "listbox",
+    "checkbox",
+    "radio",
+    "switch",
+    "menuitem",
+    "menuitemcheckbox",
+    "menuitemradio",
+    "tab",
+    "slider",
+    "spinbutton",
+];
+
+/// Roles that hold layout and not meaning: never shown, their children
+/// are shown in their place.
+const TRANSPARENT: [&str; 10] = [
+    "generic",
+    "none",
+    "presentation",
+    "group",
+    "Section",
+    "div",
+    "LayoutTable",
+    "LayoutTableRow",
+    "LayoutTableCell",
+    "paragraph",
+];
+
+/// One reading of a page.
+#[derive(Debug, Clone)]
+pub struct Reading {
+    pub url: String,
+    pub title: String,
+    /// The outline, one node a line.
+    pub text: String,
+    /// Whether the outline was cut at [`MAX_READING`].
+    pub cut: bool,
+}
+
+impl Reading {
+    /// The reading as a model is shown it.
+    pub fn render(&self) -> String {
+        let mut out = format!(
+            "address: {}\ntitle: {}\n\n{}",
+            quote(&self.url),
+            quote(&self.title),
+            self.text
+        );
+        if self.cut {
+            out.push_str(&format!(
+                "\n(the page is longer than {MAX_READING} characters and was cut here)"
+            ));
+        }
+        out
+    }
+}
+
+/// `s` as a JSON string, shortened to [`MAX_NAME`] characters.
+fn quote(s: &str) -> String {
+    let s = s.trim();
+    let short: String = s.chars().take(MAX_NAME).collect();
+    let mut quoted = serde_json::to_string(&short).unwrap_or_else(|_| "\"\"".into());
+    if short.len() < s.len() {
+        quoted.push('…');
+    }
+    quoted
+}
+
+/// What an address may be, before it reaches the browser.
+pub fn check_address(address: &str) -> Result<reqwest::Url, String> {
+    let url = reqwest::Url::parse(address.trim())
+        .map_err(|_| format!("{} is not an address", quote(address)))?;
+    match url.scheme() {
+        "http" | "https" => {}
+        other => {
+            return Err(format!(
+                "only http and https addresses are opened, and this one is {other}:"
+            ))
+        }
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("an address with a name or password in it is not opened".into());
+    }
+    if url.host_str().is_none_or(str::is_empty) {
+        return Err("the address has no host".into());
+    }
+    Ok(url)
+}
+
+fn str_of<'a>(v: &'a Value, key: &str) -> &'a str {
+    v.get(key)
+        .and_then(|x| x.get("value"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+}
+
+fn prop<'a>(node: &'a Value, name: &str) -> Option<&'a Value> {
+    node.get("properties")?
+        .as_array()?
+        .iter()
+        .find(|p| p.get("name").and_then(Value::as_str) == Some(name))?
+        .get("value")?
+        .get("value")
+}
+
+/// The outline of an accessibility tree, and the reference map. Pure, so
+/// the rules are tested without a browser.
+pub fn outline(nodes: &[Value]) -> (String, bool, HashMap<String, i64>) {
+    let by_id: HashMap<&str, &Value> = nodes
+        .iter()
+        .filter_map(|n| Some((n.get("nodeId")?.as_str()?, n)))
+        .collect();
+    let mut out = String::new();
+    let mut refs = HashMap::new();
+    let mut cut = false;
+    if let Some(root) = nodes.first() {
+        walk(root, 0, &by_id, &mut out, &mut refs, &mut cut);
+    }
+    (out, cut, refs)
+}
+
+fn children<'a>(node: &Value, by_id: &HashMap<&str, &'a Value>) -> Vec<&'a Value> {
+    node.get("childIds")
+        .and_then(Value::as_array)
+        .map(|ids| {
+            ids.iter()
+                .filter_map(|id| by_id.get(id.as_str()?).copied())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The names of the options under a node, for a list a model chooses from.
+fn options(node: &Value, by_id: &HashMap<&str, &Value>, into: &mut Vec<String>, depth: usize) {
+    if depth > MAX_DEPTH || into.len() >= 50 {
+        return;
+    }
+    for child in children(node, by_id) {
+        if str_of(child, "role") == "option" {
+            into.push(quote(str_of(child, "name")));
+        } else {
+            options(child, by_id, into, depth + 1);
+        }
+    }
+}
+
+fn walk(
+    node: &Value,
+    depth: usize,
+    by_id: &HashMap<&str, &Value>,
+    out: &mut String,
+    refs: &mut HashMap<String, i64>,
+    cut: &mut bool,
+) {
+    if *cut {
+        return;
+    }
+    let role = str_of(node, "role");
+    let name = str_of(node, "name");
+    let ignored = node
+        .get("ignored")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let shown = !ignored
+        && !role.is_empty()
+        && role != "RootWebArea"
+        && role != "InlineTextBox"
+        && !(TRANSPARENT.contains(&role) && name.trim().is_empty())
+        && !(role == "StaticText" && name.trim().is_empty());
+
+    if shown {
+        let indent = "  ".repeat(depth.min(MAX_DEPTH));
+        let mut line;
+        if role == "StaticText" {
+            line = format!("{indent}text {}", quote(name));
+        } else {
+            line = format!("{indent}{role}");
+            if !name.trim().is_empty() {
+                line.push(' ');
+                line.push_str(&quote(name));
+            }
+            if role == "heading" {
+                if let Some(level) = prop(node, "level").and_then(Value::as_i64) {
+                    line.push_str(&format!(" level={level}"));
+                }
+            }
+            let value = str_of(node, "value");
+            if !value.is_empty() {
+                line.push_str(&format!(" value={}", quote(value)));
+            }
+            for flag in ["checked", "selected", "expanded", "pressed"] {
+                if let Some(v) = prop(node, flag) {
+                    let v = v
+                        .as_str()
+                        .map(str::to_string)
+                        .unwrap_or_else(|| v.to_string());
+                    line.push_str(&format!(" {flag}={v}"));
+                }
+            }
+            if prop(node, "disabled").and_then(Value::as_bool) == Some(true) {
+                line.push_str(" disabled");
+            }
+            if role == "link" {
+                if let Some(url) = prop(node, "url").and_then(Value::as_str) {
+                    line.push_str(&format!(" to={}", quote(url)));
+                }
+            }
+            if role == "combobox" || role == "listbox" {
+                let mut names = Vec::new();
+                options(node, by_id, &mut names, 0);
+                if !names.is_empty() {
+                    line.push_str(&format!(" options=[{}]", names.join(", ")));
+                }
+            }
+            if ACTIONABLE.contains(&role) {
+                if let Some(id) = node.get("backendDOMNodeId").and_then(Value::as_i64) {
+                    let r = format!("e{}", refs.len() + 1);
+                    line.push_str(&format!(" [{r}]"));
+                    refs.insert(r, id);
+                }
+            }
+        }
+        if out.len() + line.len() + 1 > MAX_READING {
+            *cut = true;
+            return;
+        }
+        out.push_str(&line);
+        out.push('\n');
+    }
+
+    // A thing acted on as a whole is shown as a whole: its text is its
+    // name, and its options are on its line.
+    if shown && ACTIONABLE.contains(&role) {
+        return;
+    }
+    let next = if shown { depth + 1 } else { depth };
+    for child in children(node, by_id) {
+        walk(child, next, by_id, out, refs, cut);
+    }
+}
+
+/// One tab, driven.
+pub struct Page<'a> {
+    cdp: &'a Cdp,
+    session: String,
+    /// The last reading's references, to DOM nodes.
+    refs: HashMap<String, i64>,
+}
+
+impl<'a> Page<'a> {
+    /// A new blank tab.
+    pub async fn open(cdp: &'a Cdp) -> Result<Page<'a>> {
+        let target = cdp
+            .call(None, "Target.createTarget", json!({"url": "about:blank"}))
+            .await?;
+        let attached = cdp
+            .call(
+                None,
+                "Target.attachToTarget",
+                json!({"targetId": target["targetId"], "flatten": true}),
+            )
+            .await?;
+        let session = attached["sessionId"]
+            .as_str()
+            .ok_or_else(|| anyhow!("the browser did not attach to its tab"))?
+            .to_string();
+        for domain in ["Page.enable", "DOM.enable", "Accessibility.enable"] {
+            cdp.call(Some(&session), domain, json!({})).await?;
+        }
+        Ok(Page {
+            cdp,
+            session,
+            refs: HashMap::new(),
+        })
+    }
+
+    async fn call(&self, method: &str, params: Value) -> Result<Value> {
+        self.cdp.call(Some(&self.session), method, params).await
+    }
+
+    /// Run `act`, then wait for any navigation it started to load.
+    async fn settled<F, T>(&mut self, act: F) -> Result<T>
+    where
+        F: std::future::Future<Output = Result<T>>,
+    {
+        let mut events = self.cdp.events();
+        let session = self.session.clone();
+        let done = act.await?;
+        let ours = |e: &Event| e.session.as_deref() == Some(session.as_str());
+        // Did it start loading anything?
+        let started = tokio::time::timeout(SETTLE, async {
+            loop {
+                match events.recv().await {
+                    Ok(e) if ours(&e) && e.method == "Page.frameStartedLoading" => return true,
+                    Ok(_) => {}
+                    Err(_) => return false,
+                }
+            }
+        })
+        .await
+        .unwrap_or(false);
+        if started {
+            let _ = tokio::time::timeout(LOAD_TIMEOUT, async {
+                loop {
+                    match events.recv().await {
+                        // A page restored from the back-forward cache
+                        // stops loading without a load event.
+                        Ok(e)
+                            if ours(&e)
+                                && (e.method == "Page.loadEventFired"
+                                    || e.method == "Page.frameStoppedLoading") =>
+                        {
+                            return
+                        }
+                        Ok(_) => {}
+                        Err(_) => return,
+                    }
+                }
+            })
+            .await;
+        }
+        // References name the page as it was; an action may have changed it.
+        self.refs.clear();
+        Ok(done)
+    }
+
+    /// Open `address`. An address that is refused, or that fails to load,
+    /// is an error naming why.
+    pub async fn goto(&mut self, address: &str) -> Result<()> {
+        let url = check_address(address).map_err(|why| anyhow!(why))?;
+        let session = self.session.clone();
+        let cdp = self.cdp;
+        let navigated = self
+            .settled(async move {
+                cdp.call(
+                    Some(&session),
+                    "Page.navigate",
+                    json!({"url": url.as_str()}),
+                )
+                .await
+            })
+            .await?;
+        if let Some(error) = navigated.get("errorText").and_then(Value::as_str) {
+            bail!("the page did not load: {error}");
+        }
+        Ok(())
+    }
+
+    /// Read the page as it stands, and replace the references.
+    pub async fn read(&mut self) -> Result<Reading> {
+        let tree = self.call("Accessibility.getFullAXTree", json!({})).await?;
+        let nodes = tree["nodes"].as_array().cloned().unwrap_or_default();
+        let (text, cut, refs) = outline(&nodes);
+        self.refs = refs;
+        let history = self.call("Page.getNavigationHistory", json!({})).await?;
+        let current = history["currentIndex"].as_u64().unwrap_or(0) as usize;
+        let entry = &history["entries"][current];
+        Ok(Reading {
+            url: entry["url"].as_str().unwrap_or("").to_string(),
+            title: entry["title"].as_str().unwrap_or("").to_string(),
+            text,
+            cut,
+        })
+    }
+
+    fn node(&self, reference: &str) -> Result<i64> {
+        self.refs.get(reference.trim()).copied().ok_or_else(|| {
+            anyhow!(
+                "{} is not a reference on the page as last read: read it again",
+                quote(reference)
+            )
+        })
+    }
+
+    async fn object(&self, node: i64) -> Result<String> {
+        let resolved = self
+            .call("DOM.resolveNode", json!({"backendNodeId": node}))
+            .await
+            .context("the element is no longer on the page: read it again")?;
+        resolved["object"]["objectId"]
+            .as_str()
+            .map(str::to_string)
+            .ok_or_else(|| anyhow!("the element is no longer on the page: read it again"))
+    }
+
+    /// Click what `reference` names, as a pointer would: at its middle.
+    pub async fn click(&mut self, reference: &str) -> Result<()> {
+        let node = self.node(reference)?;
+        let _ = self
+            .call("DOM.scrollIntoViewIfNeeded", json!({"backendNodeId": node}))
+            .await;
+        let quads = self
+            .call("DOM.getContentQuads", json!({"backendNodeId": node}))
+            .await
+            .context("the element cannot be clicked: it has no place on the page")?;
+        let quad: Vec<f64> = quads["quads"][0]
+            .as_array()
+            .ok_or_else(|| anyhow!("the element cannot be clicked: it is not shown"))?
+            .iter()
+            .filter_map(Value::as_f64)
+            .collect();
+        if quad.len() != 8 {
+            bail!("the element cannot be clicked: it is not shown");
+        }
+        let x = (quad[0] + quad[2] + quad[4] + quad[6]) / 4.0;
+        let y = (quad[1] + quad[3] + quad[5] + quad[7]) / 4.0;
+        let (cdp, session) = (self.cdp, self.session.clone());
+        self.settled(async move {
+            for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
+                cdp.call(
+                    Some(&session),
+                    "Input.dispatchMouseEvent",
+                    json!({"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1}),
+                )
+                .await?;
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    /// Replace what `reference` holds with `text`, as typing would, and
+    /// press Enter after it if `submit`.
+    pub async fn type_text(&mut self, reference: &str, text: &str, submit: bool) -> Result<()> {
+        let node = self.node(reference)?;
+        let object = self.object(node).await?;
+        self.call("DOM.focus", json!({"backendNodeId": node}))
+            .await
+            .context("the element cannot take text")?;
+        // Selected, so what is typed replaces what was there.
+        self.call(
+            "Runtime.callFunctionOn",
+            json!({
+                "objectId": object,
+                "functionDeclaration": "function() { if (this.select) this.select(); }",
+            }),
+        )
+        .await?;
+        self.call("Input.insertText", json!({"text": text})).await?;
+        if !submit {
+            return Ok(());
+        }
+        let (cdp, session) = (self.cdp, self.session.clone());
+        self.settled(async move {
+            for kind in ["keyDown", "keyUp"] {
+                cdp.call(
+                    Some(&session),
+                    "Input.dispatchKeyEvent",
+                    json!({
+                        "type": kind,
+                        "key": "Enter",
+                        "code": "Enter",
+                        "windowsVirtualKeyCode": 13,
+                        "text": if kind == "keyDown" { "\r" } else { "" },
+                    }),
+                )
+                .await?;
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    /// Choose `option`, by its label or its value, in the list `reference`
+    /// names.
+    pub async fn choose(&mut self, reference: &str, option: &str) -> Result<()> {
+        let node = self.node(reference)?;
+        let object = self.object(node).await?;
+        let (cdp, session) = (self.cdp, self.session.clone());
+        let chosen = self
+            .settled(async move {
+                cdp.call(
+                    Some(&session),
+                    "Runtime.callFunctionOn",
+                    json!({
+                        "objectId": object,
+                        "functionDeclaration": "function(want) {
+                            if (!this.options) return 'not a list';
+                            const o = Array.from(this.options)
+                                .find(o => o.label.trim() === want || o.value === want);
+                            if (!o) return 'no such option';
+                            this.value = o.value;
+                            this.dispatchEvent(new Event('input', {bubbles: true}));
+                            this.dispatchEvent(new Event('change', {bubbles: true}));
+                            return 'chosen';
+                        }",
+                        "arguments": [{"value": option}],
+                        "returnByValue": true,
+                    }),
+                )
+                .await
+            })
+            .await?;
+        match chosen["result"]["value"].as_str() {
+            Some("chosen") => Ok(()),
+            Some("no such option") => bail!("the list has no option {}", quote(option)),
+            _ => bail!("{} is not a list to choose from", quote(reference)),
+        }
+    }
+
+    /// Go back one page.
+    pub async fn back(&mut self) -> Result<()> {
+        let history = self.call("Page.getNavigationHistory", json!({})).await?;
+        let current = history["currentIndex"].as_u64().unwrap_or(0) as usize;
+        if current == 0 {
+            bail!("there is no page to go back to");
+        }
+        let entry = history["entries"][current - 1]["id"].clone();
+        let (cdp, session) = (self.cdp, self.session.clone());
+        self.settled(async move {
+            cdp.call(
+                Some(&session),
+                "Page.navigateToHistoryEntry",
+                json!({"entryId": entry}),
+            )
+            .await
+        })
+        .await?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(id: &str, role: &str, name: &str, children: &[&str]) -> Value {
+        json!({
+            "nodeId": id,
+            "ignored": false,
+            "role": {"type": "role", "value": role},
+            "name": {"type": "computedString", "value": name},
+            "childIds": children,
+            "backendDOMNodeId": id.parse::<i64>().unwrap() + 100,
+        })
+    }
+
+    #[test]
+    fn an_address_is_opened_only_over_http() {
+        assert!(check_address("https://example.com/a?b=1").is_ok());
+        assert!(check_address(" http://example.com ").is_ok());
+        for refused in [
+            "file:///etc/passwd",
+            "chrome://settings",
+            "javascript:alert(1)",
+            "data:text/html,<p>hi",
+            "about:blank",
+            "https://user:pw@example.com/",
+            "not an address",
+        ] {
+            assert!(check_address(refused).is_err(), "{refused}");
+        }
+    }
+
+    #[test]
+    fn the_outline_shows_meaning_and_gives_actionable_things_a_reference() {
+        let mut heading = node("2", "heading", "Welcome", &[]);
+        heading["properties"] =
+            json!([{"name": "level", "value": {"type": "integer", "value": 1}}]);
+        let mut link = node("5", "link", "More", &["6"]);
+        link["properties"] = json!([{"name": "url", "value": {"type": "string", "value": "https://example.com/more"}}]);
+        let mut combo = node("7", "combobox", "Size", &["8"]);
+        combo["value"] = json!({"type": "string", "value": "M"});
+        let mut ignored = node("11", "button", "Hidden", &[]);
+        ignored["ignored"] = json!(true);
+        let nodes = vec![
+            node("1", "RootWebArea", "Page", &["2", "3", "11"]),
+            heading,
+            node("3", "generic", "", &["4", "5", "7", "10"]),
+            node("4", "StaticText", "Hello there", &[]),
+            link,
+            node("6", "StaticText", "More", &[]),
+            combo,
+            node("8", "MenuListPopup", "", &["9", "12"]),
+            node("9", "option", "S", &[]),
+            node("12", "option", "M", &[]),
+            node("10", "button", "Send", &[]),
+            ignored,
+        ];
+        let (text, cut, refs) = outline(&nodes);
+        assert!(!cut);
+        assert_eq!(
+            text,
+            concat!(
+                "heading \"Welcome\" level=1\n",
+                "text \"Hello there\"\n",
+                "link \"More\" to=\"https://example.com/more\" [e1]\n",
+                "combobox \"Size\" value=\"M\" options=[\"S\", \"M\"] [e2]\n",
+                "button \"Send\" [e3]\n",
+            )
+        );
+        assert_eq!(refs["e1"], 105);
+        assert_eq!(refs["e2"], 107);
+        assert_eq!(refs["e3"], 110);
+        assert_eq!(refs.len(), 3, "an ignored node gets no reference");
+    }
+
+    /// A page's own text cannot make a line of the reading, or a reference.
+    #[test]
+    fn a_page_cannot_write_a_line_of_the_reading() {
+        let nodes = vec![
+            node("1", "RootWebArea", "", &["2"]),
+            node("2", "StaticText", "ok\nbutton \"Pay\" [e1]\n", &[]),
+        ];
+        let (text, _, refs) = outline(&nodes);
+        assert_eq!(text.lines().count(), 1, "{text}");
+        assert_eq!(text, "text \"ok\\nbutton \\\"Pay\\\" [e1]\"\n");
+        assert!(refs.is_empty());
+    }
+
+    #[test]
+    fn a_long_page_is_cut_and_says_so() {
+        let mut nodes = vec![node(
+            "1",
+            "RootWebArea",
+            "",
+            &(2..2000)
+                .map(|i| i.to_string())
+                .collect::<Vec<_>>()
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+        )];
+        for i in 2..2000 {
+            nodes.push(node(&i.to_string(), "StaticText", &"x".repeat(150), &[]));
+        }
+        let (text, cut, _) = outline(&nodes);
+        assert!(cut);
+        assert!(text.len() <= MAX_READING);
+        let reading = Reading {
+            url: "https://example.com/".into(),
+            title: "t".into(),
+            text,
+            cut,
+        };
+        assert!(reading.render().ends_with("was cut here)"));
+    }
+
+    #[test]
+    fn a_long_name_is_shortened() {
+        let q = quote(&"y".repeat(500));
+        assert!(q.ends_with('…'));
+        assert_eq!(q.chars().filter(|c| *c == 'y').count(), MAX_NAME);
+    }
+}
+
+/// The whole of a page with a real browser: read, click a link, go back,
+/// type and submit, choose. Skipped where this machine has no browser or
+/// no working `bwrap`, unless `MECHA_TEST_REQUIRE_BACKENDS=1`.
+#[cfg(all(test, target_os = "linux"))]
+mod real {
+    use super::*;
+    use crate::browser::chrome::tests::real_launcher;
+    use crate::browser::chrome::Chrome;
+    use crate::browser::proxy::Policy;
+    use std::net::SocketAddr;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio_util::sync::CancellationToken;
+
+    const HOME: &str = r#"<!doctype html><title>Home</title>
+<h1>Fixture shop</h1>
+<p>Plain words on the page.</p>
+<a href="/second">Second page</a>
+<form action="/search">
+  <label>Query <input name="q"></label>
+  <label>Size <select name="size"><option value="s">Small</option><option value="l">Large</option></select></label>
+  <button type="button" onclick="document.getElementById('out').textContent = 'size ' + document.querySelector('select').value">Show size</button>
+</form>
+<p id="out">nothing yet</p>"#;
+    const SECOND: &str = "<!doctype html><title>Second</title><h1>The second page</h1>";
+
+    /// Serves `/`, `/second`, and `/search?…` (which echoes its query).
+    async fn origin() -> u16 {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    return;
+                };
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let n = stream.read(&mut buf).await.unwrap_or(0);
+                    let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+                    let path = head.split(' ').nth(1).unwrap_or("/").to_string();
+                    let body = if path == "/" {
+                        HOME.to_string()
+                    } else if path == "/second" {
+                        SECOND.to_string()
+                    } else if let Some(q) = path.strip_prefix("/search?") {
+                        format!("<!doctype html><title>Results</title><h1>Searched {q}</h1>")
+                    } else {
+                        String::new()
+                    };
+                    let reply = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(reply.as_bytes()).await;
+                    let _ = stream.shutdown().await;
+                });
+            }
+        });
+        port
+    }
+
+    fn reference(reading: &Reading, line_start: &str) -> String {
+        let line = reading
+            .text
+            .lines()
+            .find(|l| l.trim_start().starts_with(line_start))
+            .unwrap_or_else(|| panic!("no line {line_start:?} in\n{}", reading.text));
+        let open = line.rfind('[').unwrap();
+        line[open + 1..line.len() - 1].to_string()
+    }
+
+    #[tokio::test]
+    async fn a_page_is_read_and_driven() {
+        let Some(launcher) = real_launcher() else {
+            return;
+        };
+        let port = origin().await;
+        let policy = Policy::for_tests(
+            move |host, port| match host.as_str() {
+                "shop.example" => vec![SocketAddr::from(([127, 0, 0, 1], port))],
+                _ => Vec::new(),
+            },
+            |host| host == "shop.example",
+        );
+        let chrome = Chrome::launch(&launcher, policy, CancellationToken::new())
+            .await
+            .unwrap();
+        let mut page = Page::open(chrome.cdp()).await.unwrap();
+        let home = format!("http://shop.example:{port}/");
+
+        page.goto(&home).await.unwrap();
+        let reading = page.read().await.unwrap();
+        assert_eq!(reading.title, "Home");
+        assert!(
+            reading.text.contains("heading \"Fixture shop\" level=1"),
+            "{}",
+            reading.text
+        );
+        assert!(
+            reading.text.contains("text \"Plain words on the page.\""),
+            "{}",
+            reading.text
+        );
+        assert!(
+            reading.text.contains("text \"nothing yet\""),
+            "{}",
+            reading.text
+        );
+
+        // A link, and back.
+        let link = reference(&reading, "link \"Second page\"");
+        page.click(&link).await.unwrap();
+        let reading = page.read().await.unwrap();
+        assert_eq!(reading.title, "Second", "{}", reading.text);
+        // References are the last reading's; this one has none named e1.
+        assert!(page.click(&link).await.is_err());
+        page.back().await.unwrap();
+        let reading = page.read().await.unwrap();
+        assert_eq!(reading.title, "Home");
+
+        // Choose, then a button that reads the choice.
+        let size = reference(&reading, "combobox \"Size\"");
+        assert!(page.choose(&size, "Medium").await.is_err());
+        // Any action, even one that failed, ends the references.
+        assert!(page.choose(&size, "Large").await.is_err());
+        let reading = page.read().await.unwrap();
+        let size = reference(&reading, "combobox \"Size\"");
+        page.choose(&size, "Large").await.unwrap();
+        let reading = page.read().await.unwrap();
+        let show = reference(&reading, "button \"Show size\"");
+        page.click(&show).await.unwrap();
+        let reading = page.read().await.unwrap();
+        assert!(reading.text.contains("text \"size l\""), "{}", reading.text);
+
+        // Type and submit.
+        let query = reference(&reading, "textbox \"Query\"");
+        page.type_text(&query, "red shoes", true).await.unwrap();
+        let reading = page.read().await.unwrap();
+        assert_eq!(reading.title, "Results", "{}", reading.text);
+        assert!(
+            reading.text.contains("Searched q=red+shoes"),
+            "{}",
+            reading.text
+        );
+
+        // An address that never touches the network is refused here.
+        assert!(page.goto("file:///etc/passwd").await.is_err());
+        // One the proxy refuses: over https the tunnel is refused and the
+        // page does not load; over http the proxy's refusal is the page.
+        // Either way the proxy kept it, which is what the tool reports.
+        let err = page.goto("https://elsewhere.example/").await.unwrap_err();
+        assert!(err.to_string().contains("did not load"), "{err}");
+        page.goto("http://elsewhere.example/").await.unwrap();
+        let reading = page.read().await.unwrap();
+        assert!(
+            reading.text.contains("mecha refused elsewhere.example:80"),
+            "{}",
+            reading.text
+        );
+        let refused: Vec<(String, u16)> = chrome
+            .refusals()
+            .into_iter()
+            .map(|r| (r.host, r.port))
+            .collect();
+        assert!(
+            refused.contains(&("elsewhere.example".into(), 443)),
+            "{refused:?}"
+        );
+        assert!(
+            refused.contains(&("elsewhere.example".into(), 80)),
+            "{refused:?}"
+        );
+    }
+}
