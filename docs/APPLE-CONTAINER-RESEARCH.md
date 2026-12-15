@@ -630,6 +630,12 @@ container run $F --read-only mecha-monty:1.4.0 -c 'print(21 * 2)'; echo "exit=$?
 container run $F --read-only --memory 64M --cpus 1 mecha-monty:1.4.0 -c 'print(1)'; echo "exit=$?"   # the smallest VM that boots
 ```
 
+*Measured in part, 2026-12-15* (container 1.7.1, default kernel, for
+`BROWSER-DESIGN.md` §12.2 item 6): not the scratch monty image, but a
+Debian image with Chromium, under `$F --read-only --tmpfs /tmp`, booted
+and ran. That image has `/etc` in it; the scratch image's case, #1737's,
+is still open.
+
 **M-C5: the memory ceiling holds.** Expect a kill (137) or `MemoryError`,
 and never `536870912`.
 
@@ -657,6 +663,15 @@ for cid in (1, 2):
         s = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM); s.settimeout(2)
         print(cid, port, s.connect_ex((cid, port))); s.close()'
 ```
+
+*Measured 2026-12-15* (container 1.7.1, default kernel 6.18.56, for
+`BROWSER-DESIGN.md` §12.2 items 1 and 2): only `lo`, and the Mac's LAN,
+tailnet and gateway addresses *Network unreachable* (reachable with the
+default network, the control). A guest process **can open** an
+`AF_VSOCK` socket. Every connect was reset (`ECONNRESET`): CIDs 0, 1, 2
+and `VMADDR_CID_ANY` on 79 ports, and 99,999 host (CID 2) ports with the
+VM's stdio live. So nothing listened, but the socket is not denied; the
+browser denies it with a seccomp filter of its own.
 
 **M-C8: the environment.** The pool's launcher runs with an empty
 environment. Expect the CLI to work under `env -i`, and the guest to show
