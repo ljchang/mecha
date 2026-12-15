@@ -451,7 +451,7 @@ jobs:
         env:
           MECHA_TEST_REQUIRE_BACKENDS: "1"
         run: |
-          cargo test -p mecha-core --locked --lib browser::
+          cargo test -p mecha-core --locked --lib -- browser:: tool::browse
           cargo test -p mecha-cli --locked --test browser_jail
 
       # Code mode's interpreter: the pinned monty worker inside bwrap. The
