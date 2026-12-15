@@ -324,7 +324,7 @@ The costs:
 
 | | Start per worker | Worker isolation | Memory cap per worker | Kill contract | New code |
 |---|---|---|---|---|---|
-| A, VM per worker | ~0.7 s [M3] | full | yes | needs a reaper unless M-C9 says otherwise | launcher, reaper, image builder |
+| A, VM per worker | ~0.7 s [M3] | full | yes | needs a reaper: M-C9, measured in part (§8), shows a killed client leaves its VM running | launcher, reaper, image builder |
 | B, shared VM + `exec` | ~60–90 ms [M3] | none between workers | no, shared | needs a reaper; plus #2439 | as A, plus VM lifecycle |
 | C, pool in VM | one VM per pool | Linux-grade | yes, in-guest cgroups | native | a protocol and a second binary |
 | D, Swift helper | ~0.7 s [I] | full | yes | plausibly native [I] | a Swift build |
@@ -785,7 +785,8 @@ container kill ac-host ac-sleep ac-mem ac-busy ac-idle 2>/dev/null; container de
 ```
 
 **What decides it:**
-- M-C9 decides whether option A needs a reaper.
+- M-C9 decided that option A needs a reaper (measured in part, §8: a
+  killed client leaves its VM running).
 - M-C1, M-C2 and M-C13 decide whether the cost is acceptable beside
   bwrap's 4 ms.
 - M-C5, M-C7 and M-C8 decide whether the isolation table in §4 holds as
