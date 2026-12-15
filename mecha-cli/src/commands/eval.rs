@@ -1639,6 +1639,8 @@ mod tests {
             ("the compact tool", opts.no_compact_tool),
             // This machine's readings: a scorecard must not carry them.
             ("system_read", opts.no_system_read),
+            // The live web, on the day it ran: a scorecard must not read it.
+            ("browse", opts.no_browse),
             // Programs over tool results: a scorecard says so when it has them.
             ("the code tool", opts.no_code_tool),
             // The functions this machine's sessions left: not the model's.
@@ -2002,12 +2004,13 @@ mod tests {
                 Lever::PastAppraisals,
                 Lever::SuccessExamples,
                 Lever::SystemRead,
+                Lever::Browse,
                 Lever::CodeTool,
                 Lever::CodeLibrary,
                 Lever::InRunAppraisal
             ],
             "messaging, step escalation, goal guidance, the brief's delivery, past \
-             appraisals, success examples, system_read and code (their feature switches) \
+             appraisals, success examples, system_read, browse and code (their feature switches) \
              ship off, the code library with code, and the in-run appraiser"
         );
     }

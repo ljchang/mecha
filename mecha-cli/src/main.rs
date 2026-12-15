@@ -192,6 +192,11 @@ pub struct GlobalOpts {
     #[arg(long, global = true)]
     pub no_system_read: bool,
 
+    /// Don't register `browse`, the web browser for the model. `mecha eval`
+    /// forces it: what it reads is the live web, on the day it ran.
+    #[arg(long, global = true)]
+    pub no_browse: bool,
+
     /// Don't apply `[[grant]]` or register `request_access`: jail the run
     /// to its workspace alone. `mecha eval` forces it.
     #[arg(long, global = true)]

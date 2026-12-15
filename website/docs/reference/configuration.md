@@ -527,6 +527,7 @@ setup` asks about it. `mecha features enable <id>` writes `true` in place; a
 # frontdoor = false  # inbound requests, polls and publishing
 # messages = false   # messages between sessions on this machine
 # system = false     # the assistant reads this machine's state (system_read)
+# browser = false    # the assistant browses the web, signed in nowhere (browse)
 # code = false       # programs over tool results (code)
 # memory = false     # the assistant's own encrypted memory of its runs
 # corrections = false  # drafts you changed or rejected, steers and next messages read as corrections, recalled on a like ask
@@ -543,6 +544,17 @@ themselves, are kept in `~/.mecha/imagelearn/`; never from an incognito chat.
 Off, the cards show no thumbs, Regenerate is as it was, and nothing is
 recorded. Its settings are
 [`[image_learning]`](#image_learning).
+
+`browser` defaults off, and works on Linux only for now. On, a
+conversation is offered `browse`: a separate run that drives a web browser
+for one task and answers in prose. The browser is signed in nowhere, gets a
+new profile for every task, and runs in a jail with no network of its own:
+its one way out is a proxy that refuses any address on this machine or its
+local networks, whatever a page asks. It needs Chrome or Chromium and
+`bubblewrap`. Like `http_fetch`, it is refused in a conversation that
+already holds your private data and outside content. `[security]
+blocked_domains` and `allowed_domains` apply to it. `mecha eval` throws it
+off (`--no-browse`). The design is `docs/BROWSER-DESIGN.md`.
 
 `github` defaults off. Its repository list is `~/.mecha/github/repos.toml`,
 never this file or a project's, so a cloned repository cannot add itself to

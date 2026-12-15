@@ -283,9 +283,9 @@ replay_run.rs  the driver behind that, shared with the validation probes
 work.rs      ~/.mecha/work/<producer>/ — a run's workspace, and its retention
 workspace_files.rs descriptor-relative upload and download I/O in a session jail
 batch.rs     bounded-concurrency fan-out over many prompts
-browser/     a browser a model drives, in steps: so far Chrome in a jail with no network,
-             driven over a pipe, a page read as quoted text with references, its one
-             way out a proxy that vets every connection
+browser/     Chrome in a jail with no network, driven over a pipe, a page read as quoted
+             text with references, its one way out a proxy that vets every connection;
+             `tool/browse.rs` is `browse`, a fresh driver run per call
 eval.rs      case types, graders, the LLM judge
 experiment.rs a designed comparison over a chosen set of runs: the manifest
              written before the run, one trial per arm × task × seed, an
@@ -566,7 +566,7 @@ the model server, the security model), the full text with its measurements is
 there: interruption and steering · provider notes · the local model server ·
 the chat model catalog · images ·
 the security model in full · the vault · code mode's interpreter · the front door ·
-web search · mecha-mail ·
+web search · the browser · mecha-mail ·
 documents · the task board · the unified queue (`/queues`) · skills ·
 mecha-slack · the remote control · hooks · the outbox · the work directory ·
 triggers · the HUD · system state · the run-quality corpus (the gate, diagnosis) ·

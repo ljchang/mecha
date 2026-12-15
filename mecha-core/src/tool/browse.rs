@@ -158,8 +158,9 @@ fn refused(refusals: &[Refusal]) -> String {
 
 #[async_trait]
 impl Tool for BrowserTool {
+    // A literal, so the replay inventory can name it (`replay_run`).
     fn name(&self) -> &str {
-        BROWSER
+        "browser"
     }
 
     fn description(&self) -> &str {

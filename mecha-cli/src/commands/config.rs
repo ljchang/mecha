@@ -337,6 +337,7 @@ pub const FEATURES_STARTER: &str = r#"
 # frontdoor = false  # inbound requests, polls and publishing
 # messages = false   # messages between sessions on this machine
 # system = false     # the assistant reads this machine's state (system_read)
+# browser = false    # the assistant browses the web, signed in nowhere (browse)
 # code = false       # programs over tool results (code)
 # memory = false     # the assistant's own encrypted memory of its runs
 # corrections = false  # drafts you changed or rejected, steers and next messages read as corrections, recalled on a like ask

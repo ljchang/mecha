@@ -227,6 +227,7 @@ const NON_COMMAND_BUILTINS: &[&str] = &[
     "http_fetch",
     "web_search",
     "web_open",
+    "browse",
     "image_generate",
     "image_view",
     "video_generate",
