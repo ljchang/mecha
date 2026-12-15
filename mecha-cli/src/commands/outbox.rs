@@ -1383,7 +1383,10 @@ impl Surface {
         // not keep the argument for a release would ignore it and send
         // unheld, so that is refused here, before anything is dispatched.
         // With no list, a value the draft itself carries is dropped: the
-        // word is the release's, and this release said nothing.
+        // word is the release's, and this release said nothing. A draft can
+        // carry one, since `update_args` writes a pending draft's arguments
+        // whole (`mecha outbox edit`, so a run's shell) and an older mecha
+        // staged whatever a model wrote (review of #1083).
         let args = match held {
             None => unheld_args(&item.args, tool.release_only_arg()),
             Some(list) => match held_args(&item.args, list, tool.release_only_arg()) {
@@ -2445,6 +2448,97 @@ mod tests {
             },
             ctx: mecha_core::tool::ToolCtx::default(),
         }
+    }
+
+    /// Review of #1083: the loop stages no draft carrying a release's own
+    /// argument, but staging is not the only writer. `update_args` replaces
+    /// a pending draft's arguments whole (`mecha outbox edit`, reachable
+    /// from a run's shell), and the release handed the stored arguments to
+    /// the tool with `outbox_release` set, which is what lets the argument
+    /// through. So a release drops it: the word is the release's, and this
+    /// release said nothing.
+    #[tokio::test]
+    async fn a_release_drops_its_own_argument_from_a_draft_that_carries_it() {
+        use std::sync::{Arc, Mutex};
+        struct Holding(Arc<Mutex<Vec<serde_json::Value>>>);
+        #[async_trait::async_trait]
+        impl mecha_core::tool::Tool for Holding {
+            fn name(&self) -> &str {
+                "mail__mail_reply"
+            }
+            fn description(&self) -> &str {
+                "records what it was called with"
+            }
+            fn input_schema(&self) -> serde_json::Value {
+                json!({"type": "object"})
+            }
+            fn release_only_arg(&self) -> Option<&'static str> {
+                Some("expect_recipients")
+            }
+            async fn call(
+                &self,
+                args: serde_json::Value,
+                ctx: &mecha_core::tool::ToolCtx,
+            ) -> anyhow::Result<mecha_core::tool::ToolOutput> {
+                assert!(ctx.outbox_release.is_some(), "this is the release");
+                self.0.lock().unwrap().push(args);
+                Ok(mecha_core::tool::ToolOutput::ok("replied"))
+            }
+        }
+
+        let store = temp_store();
+        let drafted = json!({"thread_id": "t1", "body": "Thanks."});
+        let staged = store
+            .stage(
+                "mail__mail_reply",
+                OutboxKind::Message,
+                drafted.clone(),
+                Default::default(),
+                mecha_core::outbox::Provenance {
+                    anticipation: None,
+                    filled_defaults: Vec::new(),
+                    session_id: None,
+                    workspace: None,
+                    call_id: None,
+                },
+            )
+            .unwrap();
+        // What a run's `mecha outbox edit --json` can write.
+        let mut edited = drafted.clone();
+        edited["expect_recipients"] = json!({"to": ["elsewhere@example.net"]});
+        let staged = store
+            .update_args(&staged.id, edited, Actor::Unknown)
+            .unwrap();
+        assert!(staged.args.get("expect_recipients").is_some());
+
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut surface = empty_surface();
+        surface
+            .tools
+            .registry
+            .insert(Arc::new(Holding(seen.clone())));
+        let _lock = store.lock().unwrap();
+        surface
+            .release(&store, &staged, Actor::Owner, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![drafted],
+            "the tool is called without the release's own argument"
+        );
+
+        // The pure rule: only the tool's own key, and only from an object.
+        let carried = json!({"body": "x", "expect_recipients": {"to": []}, "other": 1});
+        assert_eq!(
+            unheld_args(&carried, Some("expect_recipients")),
+            json!({"body": "x", "other": 1})
+        );
+        assert_eq!(unheld_args(&carried, None), carried);
+        assert_eq!(
+            unheld_args(&json!("text"), Some("expect_recipients")),
+            json!("text")
+        );
     }
 
     /// The seam the whole dispatch claim cashes out at: `release` must route
