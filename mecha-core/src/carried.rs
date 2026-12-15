@@ -467,7 +467,7 @@ pub fn server_refusal(args: &Value, key: &str, schema: &Value) -> Option<String>
         format!(
             "the installed mail server does not take `{key}` (it is older than this mecha), \
              so it would send the message without its files. Nothing was sent. Update the \
-             mail server, then release the draft again."
+             mail server and restart mecha, then release the draft again."
         )
     })
 }
@@ -504,7 +504,8 @@ pub fn release_only_refusal(
         format!(
             "the installed mail server does not take `{key}` (it is older than this mecha), \
              so it would send the message without holding it to what was reviewed. Nothing \
-             was sent. Update the mail server, then release the draft again."
+             was sent. Update the mail server and restart mecha, then release the draft \
+             again."
         )
     })
 }
