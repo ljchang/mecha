@@ -700,7 +700,7 @@ later could come back. Projections are validated against a schema, name
 their revision dependencies, and are invalidated when one changes.
 
 **The corpus may be too small.** The handoff notes recorded eight placed
-in-run records from four sessions on 12-13, two of them real, and the
+in-run records from four sessions on 12-13, two of those sessions real, and the
 fixtures cover three service pairs for one arrangement and two for the
 other. That shows the fixtures exist, not that real work repeats. Step 3
 answers it, and a thin answer changes the plan: more recording first,

@@ -180,7 +180,8 @@ have any failed call.
 
 Uses the pattern language's extractor. For each eligible session
 with shapes known, `tool::pattern::extract` over its server-named tools,
-with the refusal set of §6: the session's staged calls.
+with the refusal set of §6: the session's staged calls and the calls the
+harness issued itself.
 
 - Sessions showing `Kind::Bracket`, `Kind::Linked`, neither; and sessions
   that could not be asked (shapes unknown).
@@ -216,8 +217,10 @@ The **base rate** is succeeded over scoreable, printed only when
 scoreable is not zero. All seven lines are given three times: all
 eligible sessions; clean only; and **independent**: clean, not a
 session that received a delivery, and counted once per origin group
-(the group's earliest clean session that has a point, chosen on having
-failed and never on how the retry went). The third is the unit
+(the group's earliest clean session whose point is scoreable, or failing
+that its earliest with any point; chosen on there being a next batch to
+read and never on how the retry went, so no group with something to
+score is lost to an earlier session that stopped at its failure). The third is the unit
 every threshold in §8 uses.
 
 ### 7.4 Usable outcomes
@@ -291,9 +294,10 @@ against it.
 **Deliveries are recognised in every build.** `agent::is_recall_delivery`
 matches the memory store's two delivery stems only under the
 `memory-prototype` feature, and a census that could not see them would
-count the sessions that got them as independent. So the census also
-matches how those two stems begin, restated in it, with a test under
-the feature that the real stems still begin that way.
+count the sessions that got them as independent. So the two
+stems are defined outside the feature (`tool::transcripts`, re-exported
+by the memory store that writes them), and the census matches those
+same constants in every build. Nothing is restated.
 
 **The census must be the build that wrote the records.** Check 2 counts
 a record kind this build cannot name as `torn`, so an older binary
