@@ -295,6 +295,16 @@ approves, and a release approved there is held to them.
   is "not the owner's own". The episode has to say what happened: the
   owner changed who it went to and sent it. So the outcome for a
   re-addressed release is a word of its own, not `SentEdited` reused.
+  A seventh asks neither helper. `appraisal_store::observe` works the
+  owner's act out inline, from `edited` and who released, so a
+  re-addressed draft falls through to `ReleasedUnchanged` and an in-run
+  appraisal that expected the draft to go as written is scored a hit.
+  It reads the recipients mark too. The expectation's words are closed
+  (`ExpectedAct`), and the true one for a draft the owner corrected and
+  then sent is `Edited`. `forecast::observe` uses the same words and
+  records the same one, so the forecast and the expectation cannot
+  disagree about one release: both ask one method on the item whether
+  the owner changed the draft, in its arguments or in its recipients.
   Two more readers compare `args` to ask "is this still the draft that
   was assessed": `ensure_prediction_ready`, on every release, and
   `prediction_resolution`. A re-addressed draft is not the draft that was
@@ -556,9 +566,10 @@ words, and each is cheap to change before its step is built:
    cards as they are today. First, because it is the one that stops a
    wrong send.
 2. **Recipients the owner can edit** (§3.5): the field, its two refusals,
-   the control on the card, the message the edit pins, the six readers
+   the control on the card, the message the edit pins, the seven readers
    that must not call a re-addressed release unchanged, and the two that
-   ask whether it is still the draft that was assessed.
+   ask whether it is still the draft that was assessed. One of the seven,
+   `appraisal_store::observe`, is edited again in step 6.
 3. **One card, and drafts on the thread in the Mail tab** (§3.2), with the
    outbox's verbs.
 4. **The outbox page moves into Mail** as its Drafts list, with the tab's
