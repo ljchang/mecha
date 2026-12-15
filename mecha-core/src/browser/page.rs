@@ -30,8 +30,7 @@ use tokio::sync::broadcast::error::RecvError;
 
 use super::cdp::{Cdp, Event};
 
-/// The longest reading handed back, in characters. A page past it is cut
-/// at a line, and the reading says so.
+/// The outline's byte budget. Lines that do not fit are skipped whole.
 pub const MAX_READING: usize = 24_000;
 /// The longest any one name or value is shown, in characters.
 const MAX_NAME: usize = 200;
@@ -182,11 +181,7 @@ pub fn outline(nodes: &[Value]) -> (String, bool, HashMap<String, i64>) {
                 continue;
             }
         }
-        let Some(next) = visit(node, depth, &by_id, &mut out, &mut refs) else {
-            cut = true;
-            break;
-        };
-        if let Some(next) = next {
+        if let Some(next) = visit(node, depth, &by_id, &mut out, &mut refs, &mut cut) {
             let kids = children(node, &by_id);
             stack.extend(kids.into_iter().rev().map(|child| (child, next)));
         }
@@ -229,15 +224,15 @@ fn options(node: &Value, by_id: &HashMap<&str, &Value>) -> Vec<String> {
     names
 }
 
-/// Write `node`'s line, if it has one. `None` is the reading full; `Some`
-/// says at what depth its children are shown, or that they are not.
+/// Write `node`'s line if it fits. Return the depth for its children, if shown.
 fn visit(
     node: &Value,
     depth: usize,
     by_id: &HashMap<&str, &Value>,
     out: &mut String,
     refs: &mut HashMap<String, i64>,
-) -> Option<Option<usize>> {
+    cut: &mut bool,
+) -> Option<usize> {
     let role = str_of(node, "role");
     let name = str_of(node, "name");
     let ignored = node
@@ -321,7 +316,10 @@ fn visit(
             line.push_str(&format!(" [{r}]"));
         }
         if out.len() + line.len() + 1 > MAX_READING {
-            return None;
+            // One select's quoted options can exceed the entire budget.
+            // Later lines may still fit, including children of a skipped heading.
+            *cut = true;
+            return (!ACTIONABLE.contains(&role)).then_some(depth);
         }
         if let Some((r, id)) = reference {
             refs.insert(r, id);
@@ -333,9 +331,9 @@ fn visit(
     // A thing acted on as a whole is shown as a whole: its text is its
     // name, and its options are on its line.
     if shown && ACTIONABLE.contains(&role) {
-        return Some(None);
+        return None;
     }
-    Some(Some(if shown { depth + 1 } else { depth }))
+    Some(if shown { depth + 1 } else { depth })
 }
 
 /// One tab, driven.
@@ -908,6 +906,29 @@ mod tests {
             load_timed_out: false,
         };
         assert!(reading.render().ends_with("was cut here)"));
+    }
+
+    #[test]
+    fn an_oversized_select_does_not_hide_the_rest_of_the_page() {
+        let ids: Vec<String> = (6..56).map(|i| i.to_string()).collect();
+        let kids: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let mut nodes = vec![
+            node("1", "RootWebArea", "", &["2", "3", "4", "5"]),
+            node("2", "StaticText", "Before", &[]),
+            node("3", "combobox", "Size", &kids),
+            node("4", "StaticText", "After", &[]),
+            node("5", "button", "Send", &[]),
+        ];
+        let name = "界".repeat(200);
+        nodes.extend(ids.iter().map(|id| node(id, "option", &name, &[])));
+
+        let (text, cut, refs) = outline(&nodes);
+        assert!(cut);
+        assert_eq!(
+            text,
+            "text \"Before\"\ntext \"After\"\nbutton \"Send\" [e1]\n"
+        );
+        assert_eq!(refs, HashMap::from([("e1".to_string(), 105)]));
     }
 
     #[test]
