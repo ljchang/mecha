@@ -94,6 +94,95 @@ mod call_record {
     }
 
     #[tokio::test]
+    async fn blocked_by_identifies_each_guard_and_accounts_for_blocked_sends() {
+        // Phase and leak policy are fixed for a run. Replay the same batch
+        // under each, including the headless escalation paths.
+        for (policy, leak, send) in [
+            (TrifectaPolicy::Block, false, "interlock"),
+            (TrifectaPolicy::Block, true, "leak_guard"),
+            (TrifectaPolicy::Ask, false, "interlock"),
+            (TrifectaPolicy::Ask, true, "leak_guard"),
+            (TrifectaPolicy::Allow, true, "leak_guard"),
+        ] {
+            let (mut agent, _) = agent_with_tools(
+                vec![
+                    assistant(
+                        vec![
+                            call("a", "send", json!({})),
+                            call("b", "read_private", json!({})),
+                            call("c", "echo", json!({})),
+                            call("d", "fetch_page", json!({})),
+                            call("e", "read", json!({"mode":"guard"})),
+                            call("f", "write", json!({})),
+                        ],
+                        StopReason::ToolUse,
+                    ),
+                    done(),
+                ],
+                vec![
+                    Arc::new(SendTool),
+                    Arc::new(PrivateTool),
+                    Arc::new(EchoTool),
+                    Arc::new(UntrustedTool),
+                    Arc::new(Fixture("read")),
+                    Arc::new(Fixture("write")),
+                ],
+                PermissionMode::Allow,
+            );
+            agent.ctx_mut().security.trifecta = policy;
+            agent.ctx_mut().security.block_sends_after_private = leak;
+            agent.set_approver(Arc::new(Decline));
+            agent.set_policy(rules(
+                "[[rule]]\ntool = \"read_private\"\ndecision = \"forbid\"",
+            ));
+            agent.set_hooks(hooked("exit 2", vec!["echo".into()]));
+            let mut cx = (**agent.context())
+                .clone()
+                .withholding(["fetch_page".into()]);
+            if leak {
+                cx.phase = Phase::Plan;
+            }
+            let mut convo = Conversation::user("test");
+            convo.taint = Taint {
+                private: true,
+                untrusted: true,
+            };
+            let outcome = agent.run_in(&cx, &mut convo, None).await.unwrap();
+            let mut stats = crate::session::RunStats::default();
+            stats.absorb(&outcome);
+            let s = session();
+            s.record_run(&[], &convo).unwrap();
+            let calls = rows(&s);
+            let expected = [
+                Some(send),
+                Some("policy"),
+                Some("hook"),
+                Some("restriction"),
+                Some("tool_flag"),
+                leak.then_some("phase_gate"),
+            ];
+            assert_eq!(calls.len(), expected.len());
+            for (row, guard) in calls.iter().zip(expected) {
+                assert_eq!(row["blocked_by"], json!(guard), "{}", row["name"]);
+                assert_eq!(
+                    row["disposition"],
+                    if guard.is_some() { "blocked" } else { "denied" }
+                );
+            }
+            let counted = calls
+                .iter()
+                .filter(|row| {
+                    matches!(
+                        row["blocked_by"].as_str(),
+                        Some("interlock" | "leak_guard" | "escalated_forbid")
+                    )
+                })
+                .count();
+            assert_eq!(counted, stats.blocked_sends as usize);
+        }
+    }
+
+    #[tokio::test]
     async fn occurrence_identity_and_gate_decisions_survive_reused_ids() {
         let (mut agent, provider) = agent_with_tools(
             vec![
@@ -148,6 +237,19 @@ mod call_record {
             assert!(!row.to_string().contains("private"));
         }
         assert_eq!(calls[0]["effect"], "workspace");
+        assert_eq!(calls[1]["blocked_by"], "policy");
+        let mut legacy = calls[1].clone();
+        legacy.as_object_mut().unwrap().remove("blocked_by");
+        let mut future = legacy.clone();
+        future["blocked_by"] = json!("future_guard");
+        for (row, expected) in [(legacy, None), (future, Some(BlockedBy::Unknown))] {
+            let Record::Call { call, .. } = serde_json::from_value(row).unwrap() else {
+                panic!("lost the call");
+            };
+            assert_eq!(call.version, 1);
+            assert!(matches!(call.disposition, Disposition::Blocked));
+            assert_eq!(call.blocked_by, expected);
+        }
         assert_eq!(calls[2]["effect"], "read");
         assert_eq!(calls[3]["effect"], "staged");
         let seen = provider.seen.lock().unwrap();
@@ -242,6 +344,7 @@ mod call_record {
         assert!(calls[0]["schema_hash"].is_null());
         assert_eq!(calls[1]["disposition"], "malformed_input");
         assert_eq!(calls[2]["disposition"], "staging_failed");
+        assert!(calls.iter().all(|row| row["blocked_by"].is_null()));
         let text = std::fs::read_to_string(&s.path).unwrap();
         let old = text
             .lines()

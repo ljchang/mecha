@@ -10181,10 +10181,16 @@ no run, and a job accepted for later delivery has no final result here.
 The same error flag can mean an owner denial, a policy block or a tool
 failure. `Agent::dispatch` stamps completion within each batch before
 the join restores issue order. The effect uses the live outbox route.
+New blocked rows name the deciding guard in `blocked_by`, which older
+version-1 rows may lack. `blocked_sends` counts `interlock`, `leak_guard`
+and `escalated_forbid` (a rule preempted a required send escalation).
 The schema hash fingerprints the single offered tool, when present.
 Input hashes cover canonical parsed JSON before defaults or pinning.
 Output hashes cover UTF-8 text before capping and wrapping, including
 the gate's own notices. A missing output differs from an empty one.
+A call the loop never reached is `discarded`, and one whose tool ran
+and said its server was never asked is `not_dispatched`: a reader counting
+sends needs them apart (review of #1103).
 Neither a hash nor a successful return proves that a mutation happened.
 
 **Write each call once after the run's message transitions and before

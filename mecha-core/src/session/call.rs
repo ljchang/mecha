@@ -19,11 +19,40 @@ pub enum Disposition {
     MalformedInput,
     UnknownTool,
     StagingFailed,
+    /// The tool ran and reported that its server was never asked
+    /// (`ToolOutput::not_dispatched`).
     NotDispatched,
+    /// The model asked for it and the loop never reached it: a closing
+    /// turn dropped the call, or the run ended first. Nothing ran.
+    Discarded,
     /// Handed to the host's queue; its result arrives after this run.
     Pending,
     /// No result came back in time. It may or may not have run.
     Unsettled,
+    #[serde(other)]
+    Unknown,
+}
+
+/// The guard that refused a call. A send keeps its original guard when
+/// escalation ends in a machine refusal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockedBy {
+    Interlock,
+    LeakGuard,
+    /// A forbid rule preempted an already required send escalation.
+    EscalatedForbid,
+    Policy,
+    AccessEscalation,
+    Hook,
+    PhaseGate,
+    Restriction,
+    TaskBatch,
+    SandboxChanged,
+    PictureAlreadyStarted,
+    QueueBusy,
+    StoppedWhileWaiting,
+    ToolFlag,
     #[serde(other)]
     Unknown,
 }
@@ -40,8 +69,11 @@ pub struct Call {
     pub schema_hash: Option<String>,
     pub effect: EffectClass,
     pub disposition: Disposition,
+    /// Absent on earlier version-1 rows, even for blocked calls.
+    #[serde(default)]
+    pub blocked_by: Option<BlockedBy>,
     pub is_error: bool,
-    #[serde(deserialize_with = "failure_kind")]
+    #[serde(default, deserialize_with = "failure_kind")]
     pub failure_kind: Option<ToolFailureKind>,
     pub not_dispatched: bool,
     pub input_sha256: String,
@@ -62,24 +94,36 @@ impl Call {
         &mut self,
         order: usize,
         disposition: Disposition,
+        blocked_by: Option<BlockedBy>,
         content: &str,
         is_error: bool,
     ) {
+        debug_assert_eq!(
+            matches!(disposition, Disposition::Blocked),
+            blocked_by.is_some()
+        );
         self.completion_order = order;
         self.disposition = disposition;
+        self.blocked_by = blocked_by;
         self.is_error = is_error;
         self.output_bytes = Some(content.len());
         self.output_sha256 = Some(sha256_hex(content.as_bytes()));
     }
 
+    pub(crate) fn blocked(&mut self, order: usize, guard: BlockedBy, content: &str) {
+        self.settle(order, Disposition::Blocked, Some(guard), content, true);
+    }
+
     pub(crate) fn pending(&mut self, order: usize) {
         self.completion_order = order;
         self.disposition = Disposition::Pending;
+        self.blocked_by = None;
         self.is_error = false;
     }
 
     pub(crate) fn unsettled(&mut self) {
         self.disposition = Disposition::Unsettled;
+        self.blocked_by = None;
         self.is_error = true;
     }
 
@@ -96,7 +140,13 @@ impl Call {
         } else {
             Disposition::Ran
         };
-        self.settle(order, disposition, &out.content, out.is_error);
+        self.settle(
+            order,
+            disposition,
+            out.refusal.then_some(BlockedBy::ToolFlag),
+            &out.content,
+            out.is_error,
+        );
         self.failure_kind = out.failure_kind;
         self.not_dispatched = out.not_dispatched;
     }
@@ -140,7 +190,8 @@ impl RunCalls {
                 input_sha256: sha256_hex(bytes.as_bytes()),
                 // A closing turn can discard tool uses without producing
                 // any output. An absent result differs from an empty one.
-                disposition: Disposition::NotDispatched,
+                disposition: Disposition::Discarded,
+                blocked_by: None,
                 is_error: true,
                 failure_kind: None,
                 not_dispatched: false,
@@ -223,5 +274,51 @@ mod tests {
         assert!(rows[0].output_sha256.is_none() && !rows[0].is_error);
         assert!(matches!(rows[1].disposition, Disposition::Unsettled));
         assert!(rows[1].output_sha256.is_none() && rows[1].is_error);
+    }
+
+    /// Two things used to share one word (review of #1103): a call the
+    /// loop never reached, and a tool that ran and said its server was
+    /// never asked. A reader counting sends needs them apart.
+    #[test]
+    fn a_call_the_loop_never_reached_is_not_one_the_tool_reported_unsent() {
+        let mut convo = Conversation::user("test");
+        let input = serde_json::json!({});
+        let rows = convo.calls.issue(
+            [("a", "one", &input), ("b", "two", &input)],
+            true,
+            &[],
+            |_| EffectClass::Undeclared,
+        );
+        let mut unsent = crate::tool::ToolOutput::ok("not sent");
+        unsent.is_error = true;
+        unsent.not_dispatched = true;
+        rows[1].as_mut().unwrap().executed(0, &unsent);
+        let rows: Vec<_> = convo.calls.iter().collect();
+        assert!(matches!(rows[0].disposition, Disposition::Discarded));
+        assert!(rows[0].output_sha256.is_none());
+        assert!(matches!(rows[1].disposition, Disposition::NotDispatched));
+        assert!(rows[1].not_dispatched && rows[1].output_sha256.is_some());
+        // The harness's own calls are marked, so a reader can leave them out.
+        assert!(rows.iter().all(|r| r.harness));
+    }
+
+    /// `deserialize_with` alone makes the key required. A row written
+    /// without it, or with a kind this build does not know, still loads.
+    #[test]
+    fn a_row_without_a_failure_kind_or_with_an_unknown_one_loads() {
+        let mut convo = Conversation::user("test");
+        let input = serde_json::json!({});
+        convo.calls.issue([("a", "one", &input)], false, &[], |_| {
+            EffectClass::Undeclared
+        });
+        let mut row = serde_json::to_value(convo.calls.iter().next().unwrap()).unwrap();
+        row.as_object_mut().unwrap().remove("failure_kind");
+        let loaded: super::Call = serde_json::from_value(row.clone()).unwrap();
+        assert!(loaded.failure_kind.is_none());
+        row["failure_kind"] = serde_json::json!("a_kind_from_the_future");
+        row["disposition"] = serde_json::json!("a_disposition_from_the_future");
+        let loaded: super::Call = serde_json::from_value(row).unwrap();
+        assert!(loaded.failure_kind.is_none());
+        assert!(matches!(loaded.disposition, Disposition::Unknown));
     }
 }

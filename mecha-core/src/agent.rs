@@ -15,7 +15,7 @@ pub use completion::{
 use crate::config::{AgentConfig, TrifectaPolicy};
 use crate::message::*;
 use crate::provider::{Provider, StreamEvent};
-use crate::session::call::{Call, Disposition, RunCalls};
+use crate::session::call::{BlockedBy, Call, Disposition, RunCalls};
 use crate::tool::{Approver, Decision, DenialCause, Egress, Registry, ToolCtx, ToolOutput};
 use anyhow::{Context, Result};
 use serde_json::Value;
@@ -6890,7 +6890,7 @@ impl Agent {
                             .map(|(i, (id, _, _))| {
                                 let content = format!("Task batch refused: {error}");
                                 if let Some(Some(row)) = records.get_mut(i) {
-                                    row.settle(i, Disposition::Blocked, &content, true);
+                                    row.blocked(i, BlockedBy::TaskBatch, &content);
                                 }
                                 Block::ToolResult {
                                     tool_use_id: id.clone(),
@@ -6961,7 +6961,7 @@ impl Agent {
         for (i, call) in calls.iter().enumerate() {
             let (id, name, input) = call;
             let grants_at_check = cx.tools.grants.frozen();
-            let (content, disposition, is_error) = match self
+            let (content, disposition, blocked_by, is_error) = match self
                 .check(
                     cx,
                     call,
@@ -6980,26 +6980,20 @@ impl Agent {
                     judged_with.push((i, grants_at_check));
                     continue;
                 }
-                Checked::Refused(content) => {
-                    // Every refusal in `check` traces itself first. One
-                    // that did not is recorded as unknown, never guessed:
-                    // the split between the owner's "no" and the machine's
-                    // is the reason this record exists.
-                    let disposition = match trace.last() {
-                        Some(t) if t.name == *name && t.unknown => Disposition::UnknownTool,
-                        Some(t) if t.name == *name && t.denied && !t.blocked => Disposition::Denied,
-                        Some(t) if t.name == *name && t.denied => Disposition::Blocked,
-                        _ => Disposition::Unknown,
-                    };
-                    (content, disposition, true)
+                Checked::Blocked(content, guard) => {
+                    (content, Disposition::Blocked, Some(guard), true)
                 }
-                Checked::Malformed(content) => (content, Disposition::MalformedInput, true),
-                Checked::StagingFailed(content) => (content, Disposition::StagingFailed, true),
-                Checked::Staged(content) => (content, Disposition::Staged, false),
+                Checked::Denied(content) => (content, Disposition::Denied, None, true),
+                Checked::UnknownTool(content) => (content, Disposition::UnknownTool, None, true),
+                Checked::Malformed(content) => (content, Disposition::MalformedInput, None, true),
+                Checked::StagingFailed(content) => {
+                    (content, Disposition::StagingFailed, None, true)
+                }
+                Checked::Staged(content) => (content, Disposition::Staged, None, false),
             };
             denied_this_turn += u32::from(is_error);
             if let Some(Some(row)) = records.get_mut(i) {
-                row.settle(next(), disposition, &content, is_error);
+                row.settle(next(), disposition, blocked_by, &content, is_error);
             }
             results[i] = Some(Block::ToolResult {
                 tool_use_id: id.clone(),
@@ -7061,7 +7055,7 @@ impl Agent {
             denied_this_turn += 1;
             let content = format!("Blocked by policy: {reason}");
             if let Some(Some(row)) = records.get_mut(*i) {
-                row.settle(next(), Disposition::Blocked, &content, true);
+                row.blocked(next(), BlockedBy::SandboxChanged, &content);
             }
             results[*i] = Some(Block::ToolResult {
                 tool_use_id: id.clone(),
@@ -7249,6 +7243,8 @@ impl Agent {
             if let Some(closing) = out.closes.take() {
                 run_pictures.closed_by = Some(*closing);
             }
+            // Dispatch can synthesize a refusal in place of the tool's result.
+            let mut refusal = None;
             if let Some(job) = out.deferred.take() {
                 job.set_terms(terms.clone());
                 // **A sender is never deferred.** The interlock cleared this
@@ -7272,6 +7268,7 @@ impl Agent {
                     Some(_) if defer && run_pictures.started.contains(&name) => {
                         run_pictures.repeated = true;
                         run_pictures.note_repeat(&name);
+                        refusal = Some(BlockedBy::PictureAlreadyStarted);
                         ToolOutput::refusal(format!(
                             "Not run: `{name}` was already started in this run, and its result \
                              is on its way. Answer the owner now."
@@ -7311,6 +7308,7 @@ impl Agent {
                             // and a retry of it is the loop (review of #596,
                             // pass 3).
                             Err(crate::jobs::Busy) => {
+                                refusal = Some(BlockedBy::QueueBusy);
                                 run_pictures.note_busy(&job);
                                 if run_pictures.started.contains(&name) {
                                     run_pictures.repeated = true;
@@ -7353,6 +7351,7 @@ impl Agent {
                         if waited && sink.stops() == stops {
                             crate::jobs::run_inline(&job, cx.cancel.as_ref()).await
                         } else {
+                            refusal = Some(BlockedBy::StoppedWhileWaiting);
                             ToolOutput::refusal(
                                 "Nothing was drawn: stopped while it waited for the picture \
                                  before it.",
@@ -7363,7 +7362,12 @@ impl Agent {
                 };
             }
             if let Some(Some(row)) = records.get_mut(i) {
-                row.executed(order.unwrap_or_else(next), &out);
+                let order = order.unwrap_or_else(next);
+                if let Some(guard) = refusal {
+                    row.blocked(order, guard, &out.content);
+                } else {
+                    row.executed(order, &out);
+                }
             }
             provenance.insert(id.clone(), out.external);
             // What a program read (§7): a `code` call's own host calls, or a
@@ -7596,7 +7600,9 @@ impl Agent {
             .await;
         let tool = match checked {
             Checked::Cleared(tool) => tool,
-            Checked::Refused(content)
+            Checked::Blocked(content, _)
+            | Checked::Denied(content)
+            | Checked::UnknownTool(content)
             | Checked::Malformed(content)
             | Checked::StagingFailed(content) => return Gated::Refused(content),
             Checked::Staged(content) => return Gated::Staged(content),
@@ -7965,7 +7971,7 @@ impl Agent {
                 in_program: false,
                 program: None,
             });
-            return Checked::Refused(content);
+            return Checked::Blocked(content, BlockedBy::PictureAlreadyStarted);
         }
 
         // Filtering the advertised list is not enough on its own: the
@@ -8004,7 +8010,7 @@ impl Agent {
                         content: content.clone(),
                     },
                 );
-                return Checked::Refused(content);
+                return Checked::Blocked(content, BlockedBy::PhaseGate);
             }
         }
 
@@ -8068,7 +8074,11 @@ impl Agent {
                 in_program: false,
                 program: None,
             });
-            return Checked::Refused(content);
+            return if withheld {
+                Checked::Blocked(content, BlockedBy::Restriction)
+            } else {
+                Checked::UnknownTool(content)
+            };
         };
 
         // Arguments that never parsed are not a call: running the tool on
@@ -8147,7 +8157,15 @@ impl Agent {
         // read exactly what would leave. The item records this
         // conversation's taint so the review can say "possibly an
         // attacker's words" out loud.
+        let mut send_cause = None;
         if !routed && (injection_risk || leak_risk) {
+            // The leak guard remains binding when both risks are present.
+            let cause = if leak_risk {
+                DenialCause::Leak
+            } else {
+                DenialCause::Injection
+            };
+            send_cause = Some(cause);
             match cx.tools.security.trifecta {
                 TrifectaPolicy::Block => {
                     // **The binding control explains, and remedies.**
@@ -8266,16 +8284,10 @@ impl Agent {
                     // The cause, not just the fact: a remedy phrased
                     // against the interlock is false when the leak guard
                     // is what fired. See `DenialCause`.
-                    let cause = if leak_risk {
-                        DenialCause::Leak
-                    } else {
-                        DenialCause::Injection
-                    };
                     let reason = match tool.denial_remedy(cause) {
                         Some(remedy) => format!("{reason} {remedy}"),
                         None => reason,
                     };
-                    *blocked_sends += 1;
                     tracing::warn!(tool = %name, "blocked outbound call: trifecta armed");
                     emit(
                         events,
@@ -8295,7 +8307,7 @@ impl Agent {
                         in_program: false,
                         program: None,
                     });
-                    return Checked::Refused(reason);
+                    return Checked::blocked_send(reason, cause, false, blocked_sends);
                 }
                 // Escalate to a human even for a tool that would normally
                 // pass unapproved.
@@ -8345,7 +8357,7 @@ impl Agent {
         // Remembered apart from the interlock's: `blocked_sends` counts
         // the sends the harness refused, and a jail request nobody was
         // there to answer is not one.
-        let send_escalation = escalation.is_some();
+        let send_escalation = escalation.as_ref().and(send_cause);
         // The grant a yes creates, when the question is a file tool's
         // "may I reach this folder" (`ToolCtx::ask_for_path`): added below,
         // on `Allow` only, before the call runs.
@@ -8411,7 +8423,7 @@ impl Agent {
                     in_program: false,
                     program: None,
                 });
-                return Checked::Refused(format!("Blocked by a hook: {reason}"));
+                return Checked::Blocked(format!("Blocked by a hook: {reason}"), BlockedBy::Hook);
             }
         }
 
@@ -8707,7 +8719,7 @@ impl Agent {
             (None, Some(RuleDecision::Allow) | None) if refuse && !tool.read_only() => {
                 would_ask(&format!("`{name}` is not read-only, so it needs approval"))
             }
-            (Some(why), _) if send_escalation => {
+            (Some(why), _) if send_escalation.is_some() => {
                 Some(cx.approver.escalate(tool.as_ref(), shown, why).await)
             }
             // The tool's own question — a grant — through its own door,
@@ -8749,14 +8761,6 @@ impl Agent {
                 }
             };
             if let Some((content, reason)) = refusal {
-                // An escalation that ends `Blocked` is a send the harness
-                // refused — on every headless surface `ask` ends exactly
-                // so — and `RunStats`/`runlog` read `blocked_sends` as the
-                // whole count of those. A person's `Deny` is not counted:
-                // that is a correction, and the trace's `denied` has it.
-                if send_escalation && matches!(decision, Decision::Blocked(_)) {
-                    *blocked_sends += 1;
-                }
                 emit(
                     events,
                     AgentEvent::ToolDenied {
@@ -8775,7 +8779,19 @@ impl Agent {
                     in_program: false,
                     program: None,
                 });
-                return Checked::Refused(content);
+                if matches!(decision, Decision::Deny(_)) {
+                    return Checked::Denied(content);
+                }
+                let forbidden = rule == Some(RuleDecision::Forbid);
+                if let Some(cause) = send_escalation {
+                    return Checked::blocked_send(content, cause, forbidden, blocked_sends);
+                }
+                let guard = if escalation.is_some() && !forbidden {
+                    BlockedBy::AccessEscalation
+                } else {
+                    BlockedBy::Policy
+                };
+                return Checked::Blocked(content, guard);
             }
         }
 
@@ -8837,17 +8853,35 @@ pub(crate) enum Asking {
 
 /// What [`Agent::check`] made of one call.
 enum Checked {
-    /// Settled without running — a refusal, an unknown or withheld tool,
-    /// arguments that never parsed, a staging failure: an error result,
-    /// counted in the turn's `Work::denied`.
-    Refused(String),
-    // Neither of these is a denial in the run's trace.
+    /// Machine and human refusals are distinct even when the text agrees.
+    Blocked(String, BlockedBy),
+    Denied(String),
+    // None of these is a denial in the run's trace.
+    UnknownTool(String),
     Malformed(String),
     StagingFailed(String),
     /// Staged in the outbox: the notice is not an error, and nothing ran.
     Staged(String),
     /// Through every check: the tool to run.
     Cleared(Arc<dyn crate::tool::Tool>),
+}
+
+impl Checked {
+    fn blocked_send(
+        content: String,
+        cause: DenialCause,
+        forbidden: bool,
+        blocked_sends: &mut u32,
+    ) -> Self {
+        // A rule that preempts a send escalation still counts in RunStats.
+        let guard = match (forbidden, cause) {
+            (true, _) => BlockedBy::EscalatedForbid,
+            (false, DenialCause::Injection) => BlockedBy::Interlock,
+            (false, DenialCause::Leak) => BlockedBy::LeakGuard,
+        };
+        *blocked_sends += 1;
+        Self::Blocked(content, guard)
+    }
 }
 
 /// What [`Agent::gate`] did with one call.
@@ -12274,6 +12308,10 @@ mod tests {
             assert_eq!(seen[2].tool_choice, crate::message::ToolChoice::None);
         }
         assert!(result_of(&convo, "d2").starts_with("Not run:"));
+        assert_eq!(
+            convo.calls.iter().nth(1).unwrap().blocked_by,
+            Some(BlockedBy::PictureAlreadyStarted)
+        );
         assert_eq!(outcome.text, "Here it comes.");
         go.notify_one();
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
@@ -12383,6 +12421,10 @@ mod tests {
         }
         let mut convo = Conversation::user("draw it again");
         let outcome = agent.run_in(&cx, &mut convo, None).await.unwrap();
+        assert_eq!(
+            convo.calls.iter().next().unwrap().blocked_by,
+            Some(BlockedBy::QueueBusy)
+        );
         {
             let seen = provider.seen.lock().unwrap();
             assert_eq!(seen.len(), 2);
@@ -12882,6 +12924,10 @@ mod tests {
         let mut convo = Conversation::user("draw two");
         let outcome = agent.run_in(&cx, &mut convo, None).await.unwrap();
         let (a, b) = (result_of(&convo, "d1"), result_of(&convo, "d2"));
+        assert_eq!(
+            convo.calls.iter().nth(1).unwrap().blocked_by,
+            Some(BlockedBy::PictureAlreadyStarted)
+        );
         let mut both = [a, b];
         both.sort();
         assert_eq!(
@@ -15324,6 +15370,10 @@ justification = "echo is off on this box"
         assert!(result.starts_with("Blocked by policy:"), "{result}");
         assert!(convo.grants.is_empty(), "a flag widened the jail");
         assert_eq!(outcome.blocked_sends, 0, "a jail request is not a send");
+        assert_eq!(
+            convo.calls.iter().next().unwrap().blocked_by,
+            Some(BlockedBy::AccessEscalation)
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -24619,6 +24669,10 @@ match = ["cargo publish"]
             shell_ran.lock().unwrap().is_empty(),
             "the shell ran under the new grant"
         );
+        assert_eq!(
+            convo.calls.iter().next().unwrap().blocked_by,
+            Some(BlockedBy::SandboxChanged)
+        );
         assert_eq!(reach_ran.lock().unwrap().len(), 1, "the granted call ran");
         let refused = convo.messages[2].content.iter().find_map(|b| match b {
             Block::ToolResult {
@@ -25232,6 +25286,10 @@ justification = "this box never sends from an armed conversation"
             .expect("the forbid lands as a tool result");
         assert!(refusal.starts_with("Blocked by policy:"), "{refusal}");
         assert!(refusal.contains("never sends from an armed"), "{refusal}");
+        assert_eq!(
+            convo.calls.iter().last().unwrap().blocked_by,
+            Some(BlockedBy::EscalatedForbid)
+        );
         assert_eq!(
             outcome.blocked_sends, 1,
             "a forbidden send under an escalation is a send the harness refused"
