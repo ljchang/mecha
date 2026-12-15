@@ -995,7 +995,7 @@ async fn main() {
     // read. Outside the jail it refuses, because nothing told it what to do.
     #[cfg(target_os = "linux")]
     if std::env::args().nth(1).as_deref() == Some(mecha_core::browser::chrome::INSIDE_COMMAND) {
-        match mecha_core::browser::chrome::run_inside() {
+        match mecha_core::browser::chrome::run_inside().await {
             Ok(code) => std::process::exit(code),
             Err(e) => {
                 eprintln!("mecha: {e:#}");

@@ -2,28 +2,22 @@
 //!
 //! **In a jail with no network of its own.** The browser is real Chrome,
 //! inside `bwrap --unshare-all`: no route to anything, this machine's
-//! loopback included. Its one way out is a socket file bound into the
-//! jail, on which the vetting proxy listens outside ([`super::proxy`]). A
-//! small relay inside the jail gives Chrome the loopback port its
-//! `--proxy-server` flag needs and carries each connection to that socket.
-//! So what stands between a hostile page and the model server on this
-//! machine is not a flag Chrome was started with. The flags are still set
-//! (Chrome resolves nothing, proxies loopback, and has WebRTC's direct
-//! routes and QUIC off); they are what makes pages work through the proxy,
-//! and the second layer if the first is ever loosened.
+//! loopback included. The inside relay gives Chrome a loopback proxy and
+//! carries each connection over stdio to the vetting proxy outside.
+//! Even a page that gets past Chrome's flags has no other route out.
 //!
 //! **`--no-sandbox`, inside the jail.** Chrome's own sandbox wants user
 //! namespaces, which AppArmor refuses a nested process on this kind of
 //! machine, and `hud::render` met the same thing. The jail is the boundary:
 //! a renderer that is broken out of finds a filesystem with nothing of the
-//! owner's in it and a network with one socket.
+//! owner's in it and only the relay on its loopback.
 //!
 //! **Nothing of the profile outlives the run.** The profile is in the
 //! jail's own tmpfs, which goes when the process does. There is no
 //! directory to forget to delete.
 //!
-//! **Driven over a pipe** ([`super::cdp`]): descriptors 3 and 4, made here
-//! and inherited through `bwrap` and the relay to Chrome.
+//! The inside program alone sets up Chrome's debugging descriptors. It
+//! runs unchanged behind either bwrap or the future Linux VM.
 
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -38,6 +32,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::cdp::Cdp;
 use super::proxy::{Policy, Proxy, Refusal};
+use super::relay::Driver;
 
 /// A browser to use instead of the first one found.
 pub const BROWSER_ENV: &str = "MECHA_BROWSER";
@@ -50,12 +45,6 @@ pub const INSIDE_COMMAND: &str = "browser-inside";
 /// The loopback port inside the jail. It is the jail's own loopback, so it
 /// collides with nothing outside.
 const RELAY_PORT: u16 = 3128;
-/// Where the directory holding the proxy's socket appears inside the jail.
-const SOCK_DIR: &str = "/run/mecha-browser";
-const SOCK_NAME: &str = "proxy.sock";
-/// Under the scratch directory: the socket's directory, bound writable,
-/// and the policy's, bound read-only.
-const SOCK_SUBDIR: &str = "sock";
 const POLICY_SUBDIR: &str = "policy";
 /// Where Chrome and Chromium each read managed policy.
 const POLICY_DIRS: [&str; 3] = [
@@ -201,12 +190,9 @@ impl Launcher {
 /// What the relay inside the jail needs to know.
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
 struct Inside {
-    /// The proxy's socket, as the jail sees it.
-    sock: String,
     /// The browser, as the jail sees it.
     browser: String,
     args: Vec<String>,
-    port: u16,
 }
 
 /// Chrome's flags. Pure, so a test can read them.
@@ -265,8 +251,8 @@ fn browser_inside(browser: &Path) -> String {
 }
 
 /// `bwrap`'s arguments. Pure, so a test can read what the jail is given:
-/// the system read-only, the browser's own directory, this binary, one
-/// directory holding one socket, and nothing of the owner's.
+/// the system read-only, the browser's own directory, this binary,
+/// managed policy and nothing of the owner's.
 fn jail_args(launcher: &Launcher, scratch: &Path, inside: &Inside) -> Result<Vec<String>> {
     let s = |p: &Path| p.to_string_lossy().into_owned();
     let mut a: Vec<String> = [
@@ -355,11 +341,6 @@ fn jail_args(launcher: &Launcher, scratch: &Path, inside: &Inside) -> Result<Vec
         "--ro-bind".into(),
         s(&launcher.helper),
         "/mecha".into(),
-        // Writable, because connecting to a socket is a write to it. The
-        // directory holds the socket and nothing else.
-        "--bind".into(),
-        s(&scratch.join(SOCK_SUBDIR)),
-        SOCK_DIR.into(),
         "--setenv".into(),
         "PATH".into(),
         "/usr/bin:/bin".into(),
@@ -416,10 +397,8 @@ fn nonblocking(fd: &OwnedFd) -> io::Result<()> {
 /// three.
 pub struct Chrome {
     cdp: Arc<Cdp>,
-    proxy: Proxy,
-    // Held for `kill_on_drop`: killing `bwrap` ends its namespace, and
-    // with it the relay and every process of the browser.
-    _child: tokio::process::Child,
+    proxy: Arc<Proxy>,
+    wall: tokio::task::JoinHandle<()>,
     scratch: PathBuf,
 }
 
@@ -449,64 +428,50 @@ impl Chrome {
         stop: CancellationToken,
         scratch: &Path,
     ) -> Result<Chrome> {
-        let sock_dir = scratch.join(SOCK_SUBDIR);
         let policy_dir = scratch.join(POLICY_SUBDIR);
-        crate::create_private_dir(&sock_dir)?;
         crate::create_private_dir(&policy_dir)?;
         std::fs::write(
             policy_dir.join("mecha.json"),
             serde_json::to_vec_pretty(&self::policy())?,
         )
         .context("writing the browser's policy")?;
-        let proxy = Proxy::start_on_socket(policy, &sock_dir.join(SOCK_NAME), stop).await?;
+        let stop = stop.child_token();
+        let proxy = Arc::new(Proxy::new(policy, stop.clone()));
         let inside = Inside {
-            sock: format!("{SOCK_DIR}/{SOCK_NAME}"),
             browser: browser_inside(&launcher.browser),
             args: browser_args(RELAY_PORT),
-            port: RELAY_PORT,
         };
 
-        // Ours to write and the browser's to read (3), and the reverse (4).
-        let (calls_read, calls_write) = pipe().context("making the browser's pipe")?;
-        let (replies_read, replies_write) = pipe().context("making the browser's pipe")?;
-        let (theirs_in, theirs_out) = (calls_read.as_raw_fd(), replies_write.as_raw_fd());
-
-        let mut command = tokio::process::Command::new(&launcher.bwrap);
-        command
+        let mut child = tokio::process::Command::new(&launcher.bwrap)
             .args(jail_args(launcher, scratch, &inside)?)
             .env_clear()
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .kill_on_drop(true);
-        // SAFETY: only `dup2`, which is async-signal-safe, between fork and
-        // exec. Both sources are at or above 20, so neither is its own
-        // target, and `dup2` clears close-on-exec on 3 and 4.
-        unsafe {
-            command.pre_exec(move || {
-                if libc::dup2(theirs_in, 3) < 0 || libc::dup2(theirs_out, 4) < 0 {
-                    return Err(io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-        let child = command
+            .kill_on_drop(true)
             .spawn()
             .with_context(|| format!("starting {}", launcher.bwrap.display()))?;
-        // The child has its copies; these would otherwise hold the pipe
-        // open after it is gone.
-        drop((calls_read, replies_write));
-
-        nonblocking(&calls_write)?;
-        nonblocking(&replies_read)?;
-        let to = tokio::net::unix::pipe::Sender::from_owned_fd(calls_write)
-            .context("the browser's pipe")?;
-        let from = tokio::net::unix::pipe::Receiver::from_owned_fd(replies_read)
-            .context("the browser's pipe")?;
+        let from = child.stdout.take().context("browser relay stdout")?;
+        let to = child.stdin.take().context("browser relay stdin")?;
+        #[cfg(test)]
+        let from = tests::after_test_banner(launcher, from).await?;
+        let handler = proxy.clone();
+        let (driver, cdp) = Driver::outside(from, to, move |stream| handler.serve(stream)).await?;
+        let wall = tokio::spawn(async move {
+            tokio::select! {
+                _ = stop.cancelled() => {}
+                _ = driver.run() => {}
+            }
+            stop.cancel();
+            // Also kill an otherwise live wall on malformed input or pipe
+            // failure. kill_on_drop covers cancellation of this task.
+            let _ = child.kill().await;
+        });
+        let (from, to) = tokio::io::split(cdp);
         let chrome = Chrome {
             cdp: Arc::new(Cdp::over(from, to)),
             proxy,
-            _child: child,
+            wall,
             scratch: scratch.to_path_buf(),
         };
         // Asked, not assumed: a browser that did not start says nothing,
@@ -536,7 +501,84 @@ impl Chrome {
 
 impl Drop for Chrome {
     fn drop(&mut self) {
+        self.wall.abort();
         let _ = std::fs::remove_dir_all(&self.scratch);
+    }
+}
+
+/// The VM has no network, but vsock would still reach its host. Apply the
+/// same restriction on Linux, before spawning Chrome. TSYNC includes any
+/// threads Tokio already started. A positive return names a thread that
+/// could not be synchronized and is also a failure.
+fn install_filter() -> Result<()> {
+    use libc::{sock_filter, sock_fprog};
+    let arch = if cfg!(target_arch = "x86_64") {
+        0xc000_003e // AUDIT_ARCH_X86_64
+    } else if cfg!(all(target_arch = "aarch64", target_endian = "little")) {
+        0xc000_00b7 // AUDIT_ARCH_AARCH64
+    } else {
+        bail!("unsupported audit architecture for the browser seccomp filter");
+    };
+    let load = |offset| sock_filter {
+        code: (libc::BPF_LD | libc::BPF_W | libc::BPF_ABS) as u16,
+        jt: 0,
+        jf: 0,
+        k: offset,
+    };
+    let equal = |value, yes, no| sock_filter {
+        code: (libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K) as u16,
+        jt: yes,
+        jf: no,
+        k: value,
+    };
+    let ret = |action| sock_filter {
+        code: (libc::BPF_RET | libc::BPF_K) as u16,
+        jt: 0,
+        jf: 0,
+        k: action,
+    };
+    let mut instructions = [
+        load(4), // seccomp_data.arch
+        equal(arch, 1, 0),
+        ret(libc::SECCOMP_RET_KILL_PROCESS),
+        load(0), // seccomp_data.nr
+        // x32 shares the x86_64 audit architecture and sets bit 30.
+        sock_filter {
+            code: (libc::BPF_ALU | libc::BPF_AND | libc::BPF_K) as u16,
+            jt: 0,
+            jf: 0,
+            k: if cfg!(target_arch = "x86_64") {
+                !0x4000_0000
+            } else {
+                u32::MAX
+            },
+        },
+        equal(libc::SYS_socket as u32, 0, 2),
+        load(16), // low word of seccomp_data.args[0], the int domain
+        equal(libc::AF_VSOCK as u32, 1, 0),
+        ret(libc::SECCOMP_RET_ALLOW),
+        ret(libc::SECCOMP_RET_ERRNO | libc::EPERM as u32),
+    ];
+    let program = sock_fprog {
+        len: instructions.len() as u16,
+        filter: instructions.as_mut_ptr(),
+    };
+    // SAFETY: prctl takes integer arguments here. The kernel copies the
+    // program and its live array during the synchronous seccomp syscall.
+    unsafe {
+        if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
+            return Err(io::Error::last_os_error()).context("PR_SET_NO_NEW_PRIVS");
+        }
+        match libc::syscall(
+            libc::SYS_seccomp,
+            libc::SECCOMP_SET_MODE_FILTER,
+            libc::SECCOMP_FILTER_FLAG_TSYNC,
+            &program,
+        ) {
+            0 => Ok(()),
+            -1 => Err(io::Error::last_os_error()).context("installing browser seccomp"),
+            tid => bail!("browser seccomp failed to synchronize thread {tid}"),
+        }
     }
 }
 
@@ -544,66 +586,84 @@ impl Drop for Chrome {
 /// [`Chrome::launch`] builds, and only there: it is told what to do by
 /// [`INSIDE_ENV`], which nothing but the jail's arguments sets. Returns the
 /// browser's exit code.
-pub fn run_inside() -> Result<i32> {
-    use std::io::{Read, Write};
-    use std::net::{Shutdown, TcpListener};
-    use std::os::unix::net::UnixStream;
+pub async fn run_inside() -> Result<i32> {
+    use std::os::fd::AsFd;
+    use tokio::net::unix::pipe::{Receiver, Sender};
 
     let told = std::env::var(INSIDE_ENV)
         .with_context(|| format!("{INSIDE_ENV} is not set: this runs only inside the jail"))?;
     let inside: Inside = serde_json::from_str(&told).context("reading the jail's instructions")?;
-    // Not the machine's loopback: outside a jail this would be a port any
-    // local process could send through the proxy.
-    if !Path::new(&inside.sock).starts_with(SOCK_DIR) {
-        bail!("not inside the browser's jail");
-    }
-
-    let listener = TcpListener::bind(("127.0.0.1", inside.port))
+    install_filter().context("installing the browser AF_VSOCK seccomp filter")?;
+    let stdin = io::stdin().as_fd().try_clone_to_owned()?;
+    let stdout = io::stdout().as_fd().try_clone_to_owned()?;
+    nonblocking(&stdin)?;
+    nonblocking(&stdout)?;
+    let (driver, cdp, mut opener) = Driver::inside(
+        Receiver::from_owned_fd(stdin)?,
+        Sender::from_owned_fd(stdout)?,
+    )
+    .await?;
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", RELAY_PORT))
+        .await
         .context("binding the relay inside the jail")?;
-    let sock = inside.sock.clone();
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let Ok(down) = stream else {
-                std::thread::sleep(std::time::Duration::from_millis(200));
-                continue;
-            };
-            let Ok(up) = UnixStream::connect(&sock) else {
-                continue;
-            };
-            let (Ok(mut down_r), Ok(mut up_r)) = (down.try_clone(), up.try_clone()) else {
-                continue;
-            };
-            let (mut down_w, mut up_w) = (down, up);
-            std::thread::spawn(move || {
-                let mut buf = [0u8; 16 * 1024];
-                while let Ok(n) = down_r.read(&mut buf) {
-                    if n == 0 || up_w.write_all(&buf[..n]).is_err() {
-                        break;
-                    }
-                }
-                let _ = up_w.shutdown(Shutdown::Write);
-            });
-            std::thread::spawn(move || {
-                let mut buf = [0u8; 16 * 1024];
-                while let Ok(n) = up_r.read(&mut buf) {
-                    if n == 0 || down_w.write_all(&buf[..n]).is_err() {
-                        break;
-                    }
-                }
-                let _ = down_w.shutdown(Shutdown::Write);
-            });
-        }
-    });
 
-    // Descriptors 3 and 4 are inherited as they are.
-    let status = std::process::Command::new(&inside.browser)
+    // Ours to write and the browser's to read (3), and the reverse (4).
+    let (calls_read, calls_write) = pipe().context("making the browser's pipe")?;
+    let (replies_read, replies_write) = pipe().context("making the browser's pipe")?;
+    let (theirs_in, theirs_out) = (calls_read.as_raw_fd(), replies_write.as_raw_fd());
+
+    let mut command = tokio::process::Command::new(&inside.browser);
+    command
         .args(&inside.args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status()
+        .kill_on_drop(true);
+    // SAFETY: only `dup2`, which is async-signal-safe, between fork and
+    // exec. Both sources are at or above 20, so neither is its own
+    // target, and `dup2` clears close-on-exec on 3 and 4.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::dup2(theirs_in, 3) < 0 || libc::dup2(theirs_out, 4) < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut child = command
+        .spawn()
         .with_context(|| format!("starting {}", inside.browser))?;
-    Ok(status.code().unwrap_or(1))
+    // The child has its copies; these would otherwise hold the pipe
+    // open after it is gone.
+    drop((calls_read, replies_write));
+
+    nonblocking(&calls_write)?;
+    nonblocking(&replies_read)?;
+    let to =
+        tokio::net::unix::pipe::Sender::from_owned_fd(calls_write).context("the browser's pipe")?;
+    let from = tokio::net::unix::pipe::Receiver::from_owned_fd(replies_read)
+        .context("the browser's pipe")?;
+
+    let (mut calls, mut replies) = tokio::io::split(cdp);
+    let (mut from, mut to) = (from, to);
+    let connections = async {
+        loop {
+            let (mut socket, _) = listener.accept().await?;
+            let mut stream = opener.open()?;
+            tokio::spawn(async move {
+                let _ = tokio::io::copy_bidirectional(&mut socket, &mut stream).await;
+            });
+        }
+    };
+    // EOF on either debugging pipe means there is no browser left to
+    // drive. Do not wait for the other direction, even if it is blocked.
+    tokio::select! {
+        status = child.wait() => Ok(status?.code().unwrap_or(1)),
+        result = driver.run() => { result?; bail!("browser relay stopped") }
+        result = connections => result,
+        result = tokio::io::copy(&mut calls, &mut to) => { result?; bail!("browser CDP input closed") }
+        result = tokio::io::copy(&mut from, &mut replies) => { result?; bail!("browser CDP output closed") }
+    }
 }
 
 #[cfg(test)]
@@ -644,14 +704,12 @@ pub(crate) mod tests {
     }
 
     /// The jail is given no network, no environment, and nothing of the
-    /// owner's but this binary, read-only, and the one socket directory.
+    /// owner's but this binary, read-only, and the managed policy.
     #[test]
     fn the_jail_holds_nothing_of_the_owners() {
         let inside = Inside {
-            sock: format!("{SOCK_DIR}/{SOCK_NAME}"),
             browser: "/browser/chrome".into(),
             args: browser_args(RELAY_PORT),
-            port: RELAY_PORT,
         };
         let scratch = Path::new("/tmp/scratch-1");
         let args = jail_args(&launcher(), scratch, &inside).unwrap();
@@ -670,11 +728,7 @@ pub(crate) mod tests {
             .filter(|(flag, _)| *flag == "--bind")
             .map(|(_, src)| *src)
             .collect();
-        assert_eq!(
-            writable,
-            ["/tmp/scratch-1/sock"],
-            "one writable bind: the socket's directory"
-        );
+        assert!(writable.is_empty(), "writable binds: {writable:?}");
         // The policy is read-only, at every place a browser looks.
         for dir in POLICY_DIRS {
             let at = args.iter().position(|a| a == dir).unwrap();
@@ -726,28 +780,84 @@ pub(crate) mod tests {
         assert!(err.to_string().contains("inside the mecha home"), "{err}");
     }
 
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    #[test]
+    fn seccomp_changes_vsock_to_eperm_in_a_child() {
+        const CHILD: &str = "MECHA_TEST_BROWSER_SECCOMP_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "browser::chrome::tests::seccomp_changes_vsock_to_eperm_in_a_child",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                out.status.success() && stderr.contains("filtered vsock denied"),
+                "{stderr}"
+            );
+            return;
+        }
+
+        fn probe(domain: i32) -> Option<i32> {
+            // SAFETY: socket takes three integers and returns an owned fd
+            // on success. Capture errno immediately on failure.
+            let fd = unsafe { libc::socket(domain, libc::SOCK_STREAM, 0) };
+            if fd == -1 {
+                return io::Error::last_os_error().raw_os_error();
+            }
+            // SAFETY: the successful socket is owned here.
+            drop(unsafe { OwnedFd::from_raw_fd(fd) });
+            None
+        }
+        let before = probe(libc::AF_VSOCK);
+        install_filter().unwrap();
+        assert_eq!(probe(libc::AF_VSOCK), Some(libc::EPERM));
+        assert_eq!(probe(libc::AF_UNIX), None);
+        eprintln!("filtered vsock denied");
+        assert_ne!(before, Some(libc::EPERM), "the host already denies vsock");
+    }
+
     #[test]
     fn a_pipe_is_clear_of_the_descriptors_the_browser_reads() {
         let (read, write) = pipe().unwrap();
         assert!(read.as_raw_fd() >= 20 && write.as_raw_fd() >= 20);
     }
 
-    #[test]
-    fn the_relay_refuses_to_run_outside_the_jail() {
+    #[tokio::test]
+    async fn the_relay_refuses_to_run_outside_the_jail() {
         // No instructions at all, which is every run but the jail's.
         if std::env::var_os(INSIDE_ENV).is_none() {
-            assert!(run_inside().is_err());
+            assert!(run_inside().await.is_err());
         }
     }
 
     /// Not a test: the relay, when this test binary is the jail's helper.
     /// Outside the jail the variable is unset and this returns at once.
-    #[test]
-    fn inside_the_jail() {
+    #[tokio::test]
+    async fn inside_the_jail() {
         if std::env::var_os(INSIDE_ENV).is_some() {
-            let code = run_inside().unwrap_or(1);
+            let code = run_inside().await.unwrap_or(1);
             std::process::exit(code);
         }
+    }
+
+    // Only libtest prints a banner before entering the helper. Consume
+    // exactly its --quiet prefix here, never in the protocol decoder.
+    pub(super) async fn after_test_banner(
+        launcher: &Launcher,
+        mut from: tokio::process::ChildStdout,
+    ) -> Result<tokio::process::ChildStdout> {
+        if launcher.helper_args.iter().any(|arg| arg == "--quiet") {
+            const BANNER: &[u8] = b"\nrunning 1 test\n";
+            let mut bytes = [0; BANNER.len()];
+            tokio::time::timeout(Duration::from_secs(10), from.read_exact(&mut bytes)).await??;
+            anyhow::ensure!(bytes == BANNER, "unexpected libtest banner: {bytes:?}");
+        }
+        Ok(from)
     }
 
     /// A launcher whose helper is this test binary, or `None` where this
@@ -761,7 +871,7 @@ pub(crate) mod tests {
                 helper_args: [
                     "--exact",
                     "browser::chrome::tests::inside_the_jail",
-                    "--nocapture",
+                    "--quiet",
                     "--test-threads=1",
                 ]
                 .iter()

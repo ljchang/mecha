@@ -25,10 +25,12 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use futures::future::BoxFuture;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+#[cfg(test)]
+use tokio::net::TcpListener;
+use tokio::net::TcpStream;
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
@@ -41,8 +43,6 @@ const HEAD_TIMEOUT: Duration = Duration::from_secs(15);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Connections carried at once. A page opens a handful per host.
 const MAX_CONNECTIONS: usize = 96;
-/// How long the accept loop waits after a failed accept.
-const ACCEPT_PAUSE: Duration = Duration::from_millis(200);
 /// Refusals kept for the tool to report. The oldest are dropped.
 const MAX_REFUSALS: usize = 64;
 
@@ -213,119 +213,75 @@ impl Policy {
 /// A running proxy. Dropping it, or cancelling the token it was started
 /// with, ends it and every connection it carries.
 pub struct Proxy {
-    addr: Option<SocketAddr>,
+    policy: Policy,
+    seats: Arc<Semaphore>,
     stop: CancellationToken,
     refusals: Arc<Mutex<Vec<Refusal>>>,
+    #[cfg(test)]
+    addr: Option<SocketAddr>,
 }
 
 impl Proxy {
-    /// Listen on a loopback port the system picks.
-    pub async fn start(policy: Policy, stop: CancellationToken) -> Result<Self> {
-        let listener = TcpListener::bind(("127.0.0.1", 0))
-            .await
-            .context("binding the browser's proxy")?;
-        let addr = listener.local_addr()?;
-        Ok(Self::serve(listener, Some(addr), policy, stop))
-    }
-
-    /// Listen on a socket file, which is how a browser with no network of
-    /// its own reaches this proxy: the file's directory is bound into its
-    /// jail (`chrome.rs`). The file is made here and must not exist.
-    pub async fn start_on_socket(
-        policy: Policy,
-        path: &std::path::Path,
-        stop: CancellationToken,
-    ) -> Result<Self> {
-        let listener = tokio::net::UnixListener::bind(path)
-            .with_context(|| format!("binding the browser's proxy at {}", path.display()))?;
-        Ok(Self::serve(listener, None, policy, stop))
-    }
-
-    fn serve<L: Listen>(
-        listener: L,
-        addr: Option<SocketAddr>,
-        policy: Policy,
-        stop: CancellationToken,
-    ) -> Self {
-        let stop = stop.child_token();
-        let refusals = Arc::new(Mutex::new(Vec::new()));
-        let seats = Arc::new(Semaphore::new(MAX_CONNECTIONS));
-        tokio::spawn({
-            let stop = stop.clone();
-            let refusals = Arc::clone(&refusals);
-            async move {
-                loop {
-                    let accepted = tokio::select! {
-                        biased;
-                        _ = stop.cancelled() => return,
-                        accepted = listener.next() => accepted,
-                    };
-                    let Ok(mut stream) = accepted else {
-                        // Usually the process is out of descriptors, and
-                        // that does not clear by asking again at once.
-                        tokio::time::sleep(ACCEPT_PAUSE).await;
-                        continue;
-                    };
-                    // Over the limit a connection is closed, not queued: a
-                    // page holding ninety-six open is not owed a
-                    // ninety-seventh. It is said, as every refusal is.
-                    let Ok(seat) = Arc::clone(&seats).try_acquire_owned() else {
-                        let refusals = Arc::clone(&refusals);
-                        tokio::spawn(async move {
-                            refuse(&mut stream, &refusals, "(not read)", 0, Reason::Busy).await;
-                        });
-                        continue;
-                    };
-                    let policy = policy.clone();
-                    let refusals = Arc::clone(&refusals);
-                    let stop = stop.clone();
-                    tokio::spawn(async move {
-                        let _seat = seat;
-                        tokio::select! {
-                            biased;
-                            _ = stop.cancelled() => {}
-                            _ = carry(stream, &policy, &refusals) => {}
-                        }
-                    });
-                }
-            }
-        });
-        Proxy {
-            addr,
-            stop,
-            refusals,
+    pub fn new(policy: Policy, stop: CancellationToken) -> Self {
+        Self {
+            policy,
+            seats: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
+            stop: stop.child_token(),
+            refusals: Arc::default(),
+            #[cfg(test)]
+            addr: None,
         }
     }
 
-    /// `127.0.0.1:port`, as `--proxy-server` takes it. `None` for a proxy
-    /// on a socket file.
-    pub fn addr(&self) -> Option<SocketAddr> {
-        self.addr
+    /// Hand off immediately. Neither DNS nor a stalled client may hold
+    /// up the reader that delivers CDP and the other connections.
+    pub fn serve<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(&self, mut stream: S) {
+        let seat = self.seats.clone().try_acquire_owned();
+        let policy = self.policy.clone();
+        let refusals = self.refusals.clone();
+        let stop = self.stop.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                biased;
+                _ = stop.cancelled() => {}
+                _ = async {
+                    let Ok(_seat) = seat else {
+                        refuse(&mut stream, &refusals, "(not read)", 0, Reason::Busy).await;
+                        return;
+                    };
+                    carry(stream, &policy, &refusals).await;
+                } => {}
+            }
+        });
+    }
+
+    // Only the direct HTTP tests need a real listening socket.
+    #[cfg(test)]
+    async fn start(policy: Policy, stop: CancellationToken) -> std::io::Result<Arc<Self>> {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+        let mut proxy = Self::new(policy, stop);
+        proxy.addr = Some(listener.local_addr()?);
+        let proxy = Arc::new(proxy);
+        let weak = Arc::downgrade(&proxy);
+        let stop = proxy.stop.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = stop.cancelled() => return,
+                    accepted = listener.accept() => {
+                        let (Ok((stream, _)), Some(proxy)) = (accepted, weak.upgrade()) else { return };
+                        proxy.serve(stream);
+                    }
+                }
+            }
+        });
+        Ok(proxy)
     }
 
     /// What was refused since the last call, oldest first.
     pub fn refusals(&self) -> Vec<Refusal> {
         std::mem::take(&mut *self.refusals.lock().unwrap_or_else(|e| e.into_inner()))
-    }
-}
-
-/// Something connections arrive on: a loopback port, or a socket file.
-trait Listen: Send + 'static {
-    type Stream: AsyncRead + AsyncWrite + Unpin + Send + 'static;
-    fn next(&self) -> impl std::future::Future<Output = std::io::Result<Self::Stream>> + Send;
-}
-
-impl Listen for TcpListener {
-    type Stream = TcpStream;
-    async fn next(&self) -> std::io::Result<TcpStream> {
-        self.accept().await.map(|(stream, _)| stream)
-    }
-}
-
-impl Listen for tokio::net::UnixListener {
-    type Stream = tokio::net::UnixStream;
-    async fn next(&self) -> std::io::Result<tokio::net::UnixStream> {
-        self.accept().await.map(|(stream, _)| stream)
     }
 }
 
@@ -542,6 +498,7 @@ where
                 b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
             )
             .await;
+        let _ = stream.shutdown().await;
         return;
     };
     let opened = match ask {
@@ -609,7 +566,7 @@ mod tests {
     }
 
     async fn ask(proxy: &Proxy, request: String) -> String {
-        let mut stream = TcpStream::connect(proxy.addr().unwrap()).await.unwrap();
+        let mut stream = TcpStream::connect(proxy.addr.unwrap()).await.unwrap();
         stream.write_all(request.as_bytes()).await.unwrap();
         let mut reply = Vec::new();
         let _ = tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut reply)).await;
@@ -861,7 +818,7 @@ mod tests {
         .await
         .unwrap();
         let body = vec![b'x'; 256 * 1024];
-        let stream = TcpStream::connect(proxy.addr().unwrap()).await.unwrap();
+        let stream = TcpStream::connect(proxy.addr.unwrap()).await.unwrap();
         let (mut read, mut write) = stream.into_split();
         let head = format!(
             "POST http://local.example/form HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
@@ -901,7 +858,7 @@ mod tests {
         let proxy = Proxy::start(policy(&[], mecha_netguard::is_internal), stop.clone())
             .await
             .unwrap();
-        let addr = proxy.addr().unwrap();
+        let addr = proxy.addr.unwrap();
         stop.cancel();
         tokio::time::sleep(Duration::from_millis(50)).await;
         let mut alive = false;

@@ -3,8 +3,8 @@
 //!
 //! **A pipe, never a port** (`BROWSER-DESIGN.md` §3). A debugging port on
 //! loopback is unauthenticated: any local process can attach to it and own
-//! the session. A pipe is two descriptors this process made and handed to
-//! the one child it started.
+//! the session. The inside relay alone hands descriptors 3 and 4 to
+//! Chrome. The outside speaks the same bytes on relay stream 1.
 //!
 //! This file knows nothing about pages. It sends a call, matches the reply
 //! by id, and hands on what the browser says unasked. Everything it reads
@@ -39,14 +39,20 @@ pub struct Event {
     pub session: Option<String>,
 }
 
-type Waiting = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>;
+#[derive(Default)]
+struct Calls {
+    pending: HashMap<u64, oneshot::Sender<Result<Value, String>>>,
+    closed: Option<String>,
+}
+
+type Waiting = Arc<Mutex<Calls>>;
 
 /// One connection to one browser.
 pub struct Cdp {
     send: mpsc::Sender<Vec<u8>>,
     waiting: Waiting,
     next: AtomicU64,
-    events: broadcast::Sender<Event>,
+    events: broadcast::WeakSender<Event>,
 }
 
 impl Cdp {
@@ -60,22 +66,30 @@ impl Cdp {
         let (events, _) = broadcast::channel(EVENTS);
         let (send, mut outbox) = mpsc::channel::<Vec<u8>>(64);
 
-        tokio::spawn(async move {
-            while let Some(message) = outbox.recv().await {
-                if to.write_all(&message).await.is_err() || to.flush().await.is_err() {
-                    return;
-                }
-            }
-        });
-
+        let subscriptions = events.downgrade();
         tokio::spawn({
             let waiting = Arc::clone(&waiting);
-            let events = events.clone();
             async move {
-                let why = read_all(&mut from, &waiting, &events).await;
-                // Whoever is still waiting is told why no reply is coming.
-                let mut waiting = waiting.lock().unwrap_or_else(|e| e.into_inner());
-                for (_, reply) in waiting.drain() {
+                let write = async {
+                    while let Some(message) = outbox.recv().await {
+                        if let Err(e) = to.write_all(&message).await {
+                            return format!("browser write failed: {e}");
+                        }
+                        if let Err(e) = to.flush().await {
+                            return format!("browser flush failed: {e}");
+                        }
+                    }
+                    "the browser closed".into()
+                };
+                let why = tokio::select! {
+                    why = read_all(&mut from, &waiting, &events) => why,
+                    why = write => why,
+                };
+                // Registering a call and recording the terminal error share
+                // one lock, so a call racing pipe death cannot miss it.
+                let mut calls = waiting.lock().unwrap_or_else(|e| e.into_inner());
+                calls.closed = Some(why.clone());
+                for (_, reply) in calls.pending.drain() {
                     let _ = reply.send(Err(why.clone()));
                 }
             }
@@ -85,7 +99,7 @@ impl Cdp {
             send,
             waiting,
             next: AtomicU64::new(1),
-            events,
+            events: subscriptions,
         }
     }
 
@@ -100,19 +114,27 @@ impl Cdp {
         let mut bytes = serde_json::to_vec(&message)?;
         bytes.push(0);
         let (reply, answered) = oneshot::channel();
-        self.waiting
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(id, reply);
+        {
+            let mut calls = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(why) = &calls.closed {
+                bail!("{method}: {why}");
+            }
+            calls.pending.insert(id, reply);
+        }
         let forget = || {
             self.waiting
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
+                .pending
                 .remove(&id);
         };
         if self.send.send(bytes).await.is_err() {
             forget();
-            bail!("the browser is gone");
+            let calls = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
+            bail!(
+                "{method}: {}",
+                calls.closed.as_deref().unwrap_or("the browser is gone")
+            );
         }
         match tokio::time::timeout(CALL_TIMEOUT, answered).await {
             Ok(Ok(Ok(result))) => Ok(result),
@@ -127,7 +149,9 @@ impl Cdp {
 
     /// What the browser says unasked, from now on.
     pub fn events(&self) -> broadcast::Receiver<Event> {
-        self.events.subscribe()
+        self.events
+            .upgrade()
+            .map_or_else(|| broadcast::channel(1).1, |events| events.subscribe())
     }
 }
 
@@ -158,7 +182,8 @@ async fn read_all<R: AsyncRead + Unpin>(
             return "the browser sent a message over the size limit".into();
         }
         match from.read(&mut chunk).await {
-            Ok(0) | Err(_) => return "the browser closed".into(),
+            Ok(0) => return "the browser closed".into(),
+            Err(e) => return format!("browser read failed: {e}"),
             Ok(n) => buf.extend_from_slice(&chunk[..n]),
         }
     }
@@ -169,6 +194,7 @@ fn route(mut value: Value, waiting: &Waiting, events: &broadcast::Sender<Event>)
         let reply = waiting
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .pending
             .remove(&id);
         let Some(reply) = reply else { return };
         let answer = match value.get("error") {
