@@ -2392,10 +2392,16 @@ pub(crate) fn reply_addressing_of(
     }
     let held = held_recipients(target, self_address, reply_all, from_only)?;
     let reply_to = asked_reply_to(target);
-    // The list goes where the message asked, unless the reply answers
-    // the sender alone or the message is the owner's own.
-    let follows_reply_to =
-        !reply_to.is_empty() && !from_only && !is_own_message(target, self_address);
+    // Read off the list that was built, not the header: a Reply-To that
+    // names only the owner falls back to the sender, and the review must
+    // not say the reply follows it (review of #1083).
+    let follows_reply_to = !from_only
+        && !is_own_message(target, self_address)
+        && held.to.iter().any(|t| {
+            reply_to
+                .iter()
+                .any(|a| a.trim().eq_ignore_ascii_case(t.trim()))
+        });
     Ok(json!({
         "account": account,
         "to": held.to,
@@ -5928,6 +5934,13 @@ mod tests {
         // as "the sender again".
         asks.reply_to = Some("undisclosed-recipients:;".into());
         assert_eq!(asked_reply_to(&asks), vec!["undisclosed-recipients:;"]);
+        // A Reply-To naming only the owner falls back to the sender, and
+        // the review does not say the reply follows it.
+        asks.reply_to = Some("owner@example.edu".into());
+        let back = reply_addressing_of("work", &asks, me, false, false).unwrap();
+        assert_eq!(back["to"], json!(["priya@x.edu"]));
+        assert_eq!(back["follows_reply_to"], json!(false));
+        asks.reply_to = Some("undisclosed-recipients:;".into());
         // And the review gives no list for it: there is nowhere to send.
         assert!(reply_addressing_of("work", &asks, me, false, false).is_err());
 
