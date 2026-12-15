@@ -383,7 +383,11 @@
     if (typeof pending !== 'string') pending = null;
     if (!detail || busy || detail.delivery_uncertain || sending.has(detail.id)) return;
     if (!sendable) {
-      say('Who this reply goes to has not been read yet, so it cannot be sent.');
+      say(
+        heldNow?.status === 'error'
+          ? 'Who this reply goes to could not be read, so it cannot be sent. Try again on the card.'
+          : 'Who this reply goes to has not been read yet, so it cannot be sent.',
+      );
       return;
     }
     if (tooSoon(openedAt)) {
