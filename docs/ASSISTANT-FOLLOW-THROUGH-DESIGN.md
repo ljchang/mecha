@@ -462,7 +462,7 @@ delivered through its `notify` command to a published page outside the app.
 | J1 | **A scheduled job may draft messages.** Its sends stage to the Outbox, as a trigger's already do. |
 | J2 | **A model-proposed job asks in ask mode and is accepted in the chat's auto mode.** First built on the reading that auto accepts only a proposal whose conversation read no outside content (2026-12-06). **The owner ruled otherwise on 2026-12-07**: auto accepts a proposal made after reading outside content too, or it could not complete work that starts from an email. Such a job carries its proposal's taint into every run (§Step 4, *Auto*). |
 | J3 | **The morning briefing lives in the web app.** No published copy. |
-| J4 | **Jobs live in Tasks**, as a fourth sub-tab — To do · Review · Outbox · Jobs — on the recommendation, to be iterated once used: Jobs is what is set up (absorbing Running now), Review is what came back. |
+| J4 | **Jobs live in Tasks**, as a fourth sub-tab — To do · Review · Outbox · Jobs — on the recommendation, to be iterated once used: Jobs is what is set up (absorbing Running now), Review is what came back. The Outbox sub-tab named here is overruled by `DRAFTS-HOME-DESIGN.md` §3.4 (D4): it moves into Mail; this row is still what is built. |
 | J5 | **Order:** results in Review, then the Jobs tab and its form, then the hand-off buttons, then proposed jobs. |
 
 ### Step 1: what a job came back with, in Review

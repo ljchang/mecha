@@ -6630,7 +6630,10 @@ because two copies of that rule is two places for a hardcoded `graph__` to
 creep back in.
 
 **On the web, the board and the review queues are one tab: To do · Review ·
-Outbox** (owner's ruling, 2026-12-01; `web/src/lib/Work.svelte`). The split is
+Outbox** (owner's ruling, 2026-12-01; `web/src/lib/Work.svelte`). The
+Outbox part is overruled by `DRAFTS-HOME-DESIGN.md` §3.4, ruling D4,
+2026-12-14: the outbox page moves into the Mail tab. This text is still
+what is built, and changes when that is. The split is
 by who acts next. *To do* is the owner's own tasks; *Review* is what mecha
 needs a verdict on — agent jobs, run questions, the graph queue, the front
 door, proposals, and what is running; *Outbox* is what is ready to send. A
