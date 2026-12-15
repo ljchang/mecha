@@ -1173,10 +1173,7 @@ warning before it happens.
 library synthesizes the addressing: answer the sender, or the
 recipients when you are replying to your own message; keep everyone on
 reply-all; drop the user's own address, which is known from the credential
-store; and add `Re:` only if the subject does not already carry it. A
-reply you send from its review card goes where the message asks for
-replies (its Reply-To) when that is not the sender, on either provider,
-and the card says so before you press Send.
+store; and add `Re:` only if the subject does not already carry it.
 
 **Merged calendars sort on the raw provider stamps**, before any zone rendering,
 because rendered strings only sort within one zone. Rendering happens afterwards
