@@ -1621,7 +1621,7 @@ mod tests {
         let target = crate::unified::reply_target(&emails, None).unwrap();
         assert_eq!(target.provider_id, "newer");
         let (to, _, _) =
-            crate::unified::gmail_reply_fields(target, Some("owner@example.com"), false).unwrap();
+            crate::unified::gmail_reply_fields(target, Some("owner@example.com"), false);
         assert_eq!(to, "newer@example.edu");
         assert_eq!(
             crate::unified::reply_target(&emails, Some("older"))

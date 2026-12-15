@@ -1197,7 +1197,7 @@ fn quoted_local_sender_keeps_display_and_reply_but_cannot_authorize_rules() {
         assert_eq!(email.from_address, address);
         assert_eq!(email.to_addresses, [address]);
         let (to, _, _) =
-            crate::unified::gmail_reply_fields(&email, Some("owner@example.edu"), false).unwrap();
+            crate::unified::gmail_reply_fields(&email, Some("owner@example.edu"), false);
         assert_eq!(to, address);
         assert!(candidate(
             "campus",
