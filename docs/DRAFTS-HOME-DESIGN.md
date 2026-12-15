@@ -383,18 +383,29 @@ approves, and a release approved there is held to them.
   `WritingTally::of` and `distill.rs` already match every word, so they
   are build errors as they stand. Every reader that asks only `edited`
   or the two fields is told the truth either way.
-- **The addresses are never mined.** `mecha reflect` mines
-  `diff(args_before, args)` as the owner's rewriting, through
-  `carried::without_files` already, so that a file's path or hash never
-  becomes text in a learned rule. The recipients key is left out by a
-  function of its own, applied beside that one, and
-  `OutboxItem::mineable_as_writing` uses both, so a reworded and
-  re-addressed draft is mined for its wording alone and a draft that was
-  only re-addressed is not mined. `without_files` itself is unchanged,
-  because `distill.rs` also uses it alone, to say "the owner changed the
-  files it carries"; a draft whose files and recipients both changed
-  stays out of that arm. A new mail and a forward already carry `to` and
-  `cc` in their arguments, and their Edit is unchanged.
+- **A reply's owner-set list never becomes text for a model or the
+  graph.** Five places render a draft's arguments as text, and each
+  would carry the list: in `mecha reflect`, `outbox_intervention`'s
+  `context`, its `text` (the diff of `args_before` and `args`) and its
+  `aftermath` (the whole edited `args`), and `rejection_intervention`'s
+  `context`, reached by a draft the owner re-addressed and then
+  rejected with a reason; and in `distill.rs`, the sent arm that writes
+  that diff into an episode staged to the knowledge graph, which is
+  where a draft both reworded and re-addressed lands once it is past
+  the files arm. All five go through `carried::without_files` today so
+  that a file's path or hash never becomes such text, and the same
+  reason applies to an address. So the key is not left out at one site:
+  one function gives a draft's arguments as words, with the pins and
+  the recipients key both gone, and those five and
+  `OutboxItem::mineable_as_writing` call it. A reworded and re-addressed
+  draft is then mined and distilled for its wording alone, and one only
+  re-addressed is not mined. `without_files` itself stays, for the one
+  use that is a comparison and not text: `distill.rs`'s "the owner
+  changed the files it carries" arm. This is about a reply's list only.
+  A new mail and a forward carry `to` and `cc` in their arguments as
+  the tool's own fields, their Edit is unchanged, and an owner's
+  correction to one is mined today and still is; that is out of scope
+  here.
 - **The pin travels beside the arguments, not in them.** It is the
   release's own input (`mecha outbox approve --expect-recipients`), handed
   to the send and never stored in the draft or anywhere on the item. It
@@ -695,11 +706,13 @@ words, and each is cheap to change before its step is built:
    re-addressed, with its arm in `distill.rs`, `act_of` and the
    appraisal's drafting verdict, their wildcards removed, and in
    `drafting_verdict_signs` and `success::derive`'s `sent_unchanged`;
-   and the miner leaving the key out. A test
+   and the one function every text of a draft goes through, in
+   `mecha reflect` and `distill.rs`, leaving the key out. A test
    per reader named in §3.5 shows a re-addressed draft read as changed,
    so that the reason for the choice is measured and not only argued,
-   and one shows a draft both reworded and re-addressed mined for its
-   wording with no address in the mined text.
+   and one shows a draft both reworded and re-addressed with no
+   address in any text `mecha reflect` builds from it or in the episode
+   `distill.rs` writes.
 3. **One card, and drafts on the thread in the Mail tab** (§3.2), with the
    outbox's verbs.
 4. **The outbox page moves into Mail** as its Drafts list, with the tab's
