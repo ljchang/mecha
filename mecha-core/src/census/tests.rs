@@ -244,7 +244,8 @@ fn strict_records_marks_and_population() {
     for (i, extra) in [
         "\n",
         "{\"record\":\"future\"}\n",
-        "{\"record\":\"title\",\"title\":\"x\",\"lost\":3}\n",
+        // An unknown field is fatal only where content is rebuilt.
+        "{\"record\":\"extend\",\"index\":0,\"blocks\":[],\"lost\":3}\n",
         "{\"record\":\"title\",\"title\":\"x\",\"title\":\"x\"}\n",
         "bad\n",
     ]
@@ -891,4 +892,37 @@ fn the_prompt_key_is_the_owners_words_and_never_the_harness_text() {
         .unwrap()
         .origin_groups;
     assert_eq!((groups.total, groups.one, groups.two), (3, 2, 1));
+}
+
+#[test]
+fn an_outcome_from_before_a_later_counter_is_old_and_never_torn() {
+    let f = Fixture::new();
+    let path = f.save(&session("old"));
+    let text = fs::read_to_string(&path).unwrap();
+    let mut dropped = 0;
+    let lines: Vec<String> = text
+        .lines()
+        .map(|line| {
+            let mut v: serde_json::Value = serde_json::from_str(line).unwrap();
+            if v["record"] == "outcome" {
+                // A row written before these counters existed.
+                for key in ["blocked_sends", "tool_staged", "usage_complete"] {
+                    dropped += usize::from(v.as_object_mut().unwrap().remove(key).is_some());
+                }
+            }
+            v.to_string()
+        })
+        .collect();
+    assert_eq!(dropped, 3, "the fixture no longer writes these keys");
+    fs::write(&path, lines.join("\n") + "\n").unwrap();
+    // A message that lost a field is still torn: its content is rebuilt.
+    let path = f.save(&session("lossy"));
+    let text = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        text.replacen("\"role\":\"user\"", "\"role\":\"user\",\"future\":1", 1),
+    )
+    .unwrap();
+    let m = f.report().measures.unwrap();
+    assert_eq!((m.eligible, m.excluded.torn), (1, 1));
 }

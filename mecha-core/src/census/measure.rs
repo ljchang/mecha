@@ -44,10 +44,6 @@ struct Traffic {
     draft: bool,
 }
 
-/// The outbox's notice for a staged call. Nothing ran: it is no tool's
-/// answer, so it is neither a finished call nor a success.
-const STAGED: &str = "Drafted, not sent:";
-
 type Walked = (Traffic, Option<Point>, crate::tool::episodes::Refused);
 
 fn calls(messages: &[Message], drafts: Option<&BTreeSet<String>>) -> Walked {
@@ -89,7 +85,7 @@ fn calls(messages: &[Message], drafts: Option<&BTreeSet<String>>) -> Walked {
                     {
                         continue;
                     }
-                    if content.starts_with(STAGED) {
+                    if content.starts_with(crate::agent::STAGED_STEM) {
                         // Handed to the extractor as refused, so no
                         // arrangement role binds to a draft.
                         staged.insert((name.to_owned(), input.to_string()));
@@ -436,6 +432,11 @@ pub(super) fn groups(
     let Some(carries) = &stores.carries else {
         return (None, 0);
     };
+    // Without the memory store's stems a delivery cannot be recognised,
+    // and a session that got one would be counted as independent.
+    if !super::SEES_MEMORY_DELIVERIES {
+        return (None, 0);
+    }
     let groups = components(&rows, carries);
     let mut out = Independence::default();
     let mut train = BTreeSet::new();

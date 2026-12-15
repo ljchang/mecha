@@ -19,6 +19,11 @@ mod tests;
 
 const VERSION: u8 = 1;
 
+/// `agent::is_recall_delivery` matches the memory store's delivery stems
+/// only under this feature. A build without it gives no independence
+/// counts. Tests author their own deliveries, so they always see them.
+const SEES_MEMORY_DELIVERIES: bool = cfg!(any(test, feature = "memory-prototype"));
+
 pub struct Paths {
     pub sessions: PathBuf,
     pub surfaces: PathBuf,
@@ -80,6 +85,8 @@ pub enum Reading {
 pub struct Report {
     pub contract_version: u8,
     pub copied_no_content: bool,
+    /// False on a build without `memory-prototype`: no independence counts.
+    pub sees_memory_deliveries: bool,
     pub unavailable: BTreeSet<Store>,
     pub population: Option<Population>,
     pub measures: Option<Measures>,
@@ -286,6 +293,7 @@ pub fn count(paths: &Paths, now: DateTime<Utc>) -> Report {
     let mut report = Report {
         contract_version: VERSION,
         copied_no_content: true,
+        sees_memory_deliveries: SEES_MEMORY_DELIVERIES,
         unavailable: BTreeSet::new(),
         population: None,
         measures: None,
@@ -405,19 +413,15 @@ impl fmt::Display for Report {
             self.contract_version
         )?;
         let value = serde_json::to_value(self).map_err(|_| fmt::Error)?;
-        for key in [
-            "reading",
-            "unavailable",
-            "new_clean_scoreable_per_month",
-            "population",
-            "measures",
-        ] {
-            if key == "new_clean_scoreable_per_month"
-                && self.new_clean_scoreable_per_month.is_none()
+        // Every field but the two the header printed, in declaration
+        // order, so a field added to `Report` reaches this view too.
+        for (key, v) in value.as_object().ok_or(fmt::Error)? {
+            if matches!(key.as_str(), "contract_version" | "copied_no_content")
+                || (key == "new_clean_scoreable_per_month" && v.is_null())
             {
                 continue;
             }
-            show(f, key, &value[key], 0)?;
+            show(f, key, v, 0)?;
         }
         writeln!(f, "Independence counts are upper bounds. Reworded requests and quoted results can hide shared origins.")
     }

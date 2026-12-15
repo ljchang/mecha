@@ -280,6 +280,16 @@ fn strict(line: &str) -> Option<Record> {
     // Going through text again preserves the writer's f32 spelling.
     let crate::mismatch::UniqueValue(raw) = serde_json::from_str(line).ok()?;
     let record: Record = serde_json::from_value(raw.clone()).ok()?;
+    // Exact only where the census rebuilds content: a dropped field there
+    // could move a result to another batch. An outcome written before a
+    // later `RunStats` counter re-encodes with the counter added, and an
+    // old row is not a torn one.
+    if !matches!(
+        record,
+        Record::Message(_) | Record::Extend { .. } | Record::LateResult { .. }
+    ) {
+        return Some(record);
+    }
     let encoded: serde_json::Value =
         serde_json::from_str(&serde_json::to_string(&record).ok()?).ok()?;
     (encoded == raw).then_some(record)
