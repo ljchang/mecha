@@ -53,10 +53,16 @@ fn calls(messages: &[Message], drafts: Option<&BTreeSet<String>>) -> Walked {
     let mut services = BTreeSet::new();
     let mut matching = BTreeMap::new();
     let mut traffic = Traffic::default();
+    // Calls the harness issued itself (a declared plan check). They are
+    // its verification, never the run's work or its recovery.
+    let mut own = BTreeMap::new();
     for m in messages {
         let mut batch = None;
         for block in &m.content {
             match block {
+                Block::ToolUse { id, name, input } if m.role == Role::Assistant && m.harness => {
+                    own.insert(id, (name, input));
+                }
                 Block::ToolUse { id, name, input } if m.role == Role::Assistant => {
                     let at = *batch.get_or_insert_with(|| {
                         batches.push(Batch::default());
@@ -74,6 +80,11 @@ fn calls(messages: &[Message], drafts: Option<&BTreeSet<String>>) -> Walked {
                     content,
                     is_error,
                 } => {
+                    if let Some((name, input)) = own.remove(tool_use_id) {
+                        // Refused to the extractor too: no role binds to it.
+                        staged.insert((name.clone(), input.to_string()));
+                        continue;
+                    }
                     traffic.missing_origin |= !m.tool_provenance.contains_key(tool_use_id);
                     let Some((at, name, input)) = pending.remove(tool_use_id) else {
                         continue;

@@ -1010,3 +1010,28 @@ fn the_count_creates_nothing_and_leaves_an_existing_store_as_it_was() {
     f.report();
     assert_eq!(tree(&f.root), before);
 }
+
+#[test]
+fn a_call_the_harness_issued_is_no_call_of_the_runs_and_no_prediction_point() {
+    let f = Fixture::new();
+    let mut rs = session("checked");
+    // A declared plan check that failed, then one that passed.
+    batch(&mut rs, &[("c1", "x", json!({}), Some(("no", true)))]);
+    batch(&mut rs, &[("c2", "x", json!({}), Some(("ok", false)))]);
+    let mut marked = 0;
+    for r in &mut rs {
+        if let Record::Message(m) = r {
+            if m.content.iter().any(|b| matches!(b, Block::ToolUse { .. })) {
+                m.harness = true;
+                marked += 1;
+            }
+        }
+    }
+    assert_eq!(marked, 2);
+    f.save(&rs);
+    let m = f.report().measures.unwrap();
+    assert_eq!(
+        (m.eligible, m.calls.zero, m.predictions.with_point),
+        (1, 1, 0)
+    );
+}
