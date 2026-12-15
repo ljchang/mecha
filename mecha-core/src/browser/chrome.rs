@@ -510,6 +510,11 @@ impl Drop for Chrome {
 /// same restriction on Linux, before spawning Chrome. TSYNC includes any
 /// threads Tokio already started. A positive return names a thread that
 /// could not be synchronized and is also a failure.
+///
+/// `io_uring_setup` is refused too: since Linux 5.19 `IORING_OP_SOCKET`
+/// makes a socket inside the kernel without the `socket` syscall this
+/// filter reads, so a filter that allowed io_uring would deny vsock only to
+/// a caller that did not know the other door. The browser does not use it.
 fn install_filter() -> Result<()> {
     use libc::{sock_filter, sock_fprog};
     let arch = if cfg!(target_arch = "x86_64") {
@@ -553,6 +558,8 @@ fn install_filter() -> Result<()> {
                 u32::MAX
             },
         },
+        // io_uring makes sockets without passing through `socket`.
+        equal(libc::SYS_io_uring_setup as u32, 4, 0),
         equal(libc::SYS_socket as u32, 0, 2),
         load(16), // low word of seccomp_data.args[0], the int domain
         equal(libc::AF_VSOCK as u32, 1, 0),
@@ -813,12 +820,36 @@ pub(crate) mod tests {
             drop(unsafe { OwnedFd::from_raw_fd(fd) });
             None
         }
+        fn ring() -> Option<i32> {
+            // io_uring_params is 120 bytes; zeroed asks for nothing special.
+            let mut params = [0u8; 120];
+            // SAFETY: io_uring_setup reads and writes the params buffer we
+            // own for the duration of the call, and returns an fd we own.
+            let fd = unsafe { libc::syscall(libc::SYS_io_uring_setup, 1u32, params.as_mut_ptr()) };
+            if fd < 0 {
+                return io::Error::last_os_error().raw_os_error();
+            }
+            // SAFETY: the successful ring is owned here.
+            drop(unsafe { OwnedFd::from_raw_fd(fd as i32) });
+            None
+        }
         let before = probe(libc::AF_VSOCK);
+        let ring_before = ring();
         install_filter().unwrap();
         assert_eq!(probe(libc::AF_VSOCK), Some(libc::EPERM));
+        assert_eq!(
+            ring(),
+            Some(libc::EPERM),
+            "io_uring would make sockets past the filter"
+        );
         assert_eq!(probe(libc::AF_UNIX), None);
         eprintln!("filtered vsock denied");
         assert_ne!(before, Some(libc::EPERM), "the host already denies vsock");
+        // Where the host allows io_uring, the filter is what refuses it. A
+        // host that disables it (kernel.io_uring_disabled) leaves no control.
+        if ring_before.is_none() {
+            eprintln!("io_uring control: allowed before the filter");
+        }
     }
 
     #[test]
