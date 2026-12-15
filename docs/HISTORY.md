@@ -43,8 +43,9 @@ day.
 
 What neither fixed is the larger gap: the review never showed who a
 reply would reach, so the owner approved a thread the run had read and
-the reply went to a different message. `DRAFTS-HOME-DESIGN.md` (#1058,
-open) is the design, with the owner's rulings, and its first step is the
+the reply went to a different message. The design is the document #1058
+adds (`DRAFTS-HOME-DESIGN.md`, open on 2026-12-15), with the owner's
+rulings, and its first step is the
 recipients named on the review and held at release (#1083 and #1085,
 open). The lesson is older than this incident: a "sent" with no
 recipient on it is a report the owner cannot check, and only reading the
