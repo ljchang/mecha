@@ -140,14 +140,20 @@ async fn read_all<R: AsyncRead + Unpin>(
 ) -> String {
     let mut buf: Vec<u8> = Vec::with_capacity(64 * 1024);
     let mut chunk = vec![0u8; 64 * 1024];
+    // How far `buf` is known to hold no NUL, so a long message is scanned
+    // once and not from its start on every read.
+    let mut scanned = 0;
     loop {
-        while let Some(end) = buf.iter().position(|b| *b == 0) {
+        while let Some(at) = buf[scanned..].iter().position(|b| *b == 0) {
+            let end = scanned + at;
+            scanned = 0;
             let message: Vec<u8> = buf.drain(..=end).collect();
             let Ok(value) = serde_json::from_slice::<Value>(&message[..end]) else {
                 return "the browser sent something that is not a message".into();
             };
             route(value, waiting, events);
         }
+        scanned = buf.len();
         if buf.len() > MAX_MESSAGE {
             return "the browser sent a message over the size limit".into();
         }
