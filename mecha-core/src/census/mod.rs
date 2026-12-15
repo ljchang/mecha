@@ -19,10 +19,19 @@ mod tests;
 
 const VERSION: u8 = 1;
 
-/// `agent::is_recall_delivery` matches the memory store's delivery stems
-/// only under this feature. A build without it gives no independence
-/// counts. Tests author their own deliveries, so they always see them.
-const SEES_MEMORY_DELIVERIES: bool = cfg!(any(test, feature = "memory-prototype"));
+/// How the memory store's two deliveries begin. `agent::is_recall_delivery`
+/// matches them only under `memory-prototype`, and a census that could not
+/// see them would count the sessions that got them as independent. They
+/// are restated so every build recognises them; a test under the feature
+/// holds them to the real stems.
+const MEMORY_DELIVERIES: [&str; 2] = [
+    "The harness searched your memory of earlier work",
+    "A call just failed. The harness searched your memory of earlier work",
+];
+
+fn is_delivery(text: &str) -> bool {
+    crate::agent::is_recall_delivery(text) || MEMORY_DELIVERIES.iter().any(|s| text.starts_with(s))
+}
 
 pub struct Paths {
     pub sessions: PathBuf,
@@ -85,8 +94,6 @@ pub enum Reading {
 pub struct Report {
     pub contract_version: u8,
     pub copied_no_content: bool,
-    /// False on a build without `memory-prototype`: no independence counts.
-    pub sees_memory_deliveries: bool,
     pub unavailable: BTreeSet<Store>,
     pub population: Option<Population>,
     pub measures: Option<Measures>,
@@ -154,7 +161,12 @@ pub struct Exclusions {
     /// An outcome from before `RunStats::ended_at`. Apart from `live`:
     /// an old row with no end time is not a session being written.
     pub untimed: usize,
+    /// A live run marker names the session.
     pub live: usize,
+    /// Ended less than a day ago. Waiting fixes this; nothing is in flight.
+    pub quiet_period: usize,
+    /// The file changed length under the read: a concurrency fault.
+    pub grew_while_read: usize,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -293,7 +305,6 @@ pub fn count(paths: &Paths, now: DateTime<Utc>) -> Report {
     let mut report = Report {
         contract_version: VERSION,
         copied_no_content: true,
-        sees_memory_deliveries: SEES_MEMORY_DELIVERIES,
         unavailable: BTreeSet::new(),
         population: None,
         measures: None,

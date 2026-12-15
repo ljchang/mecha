@@ -259,6 +259,10 @@ type Listing = (Vec<(SessionMeta, PathBuf)>, usize);
 
 pub(super) fn listing(paths: &Paths) -> Option<Listing> {
     let dir = &paths.sessions;
+    // No sessions directory is a home that has run nothing: zero, not unknown.
+    if absent(dir) {
+        return Some((Vec::new(), 0));
+    }
     // The ordinary listing follows links. Refuse a redirected input before
     // it can read a header or mark from a different store.
     for entry in directory(dir).ok()? {
@@ -280,10 +284,8 @@ fn strict(line: &str) -> Option<Record> {
     // Going through text again preserves the writer's f32 spelling.
     let crate::mismatch::UniqueValue(raw) = serde_json::from_str(line).ok()?;
     let record: Record = serde_json::from_value(raw.clone()).ok()?;
-    // Exact only where the census rebuilds content: a dropped field there
-    // could move a result to another batch. An outcome written before a
-    // later `RunStats` counter re-encodes with the counter added, and an
-    // old row is not a torn one.
+    // Held to "nothing read was dropped" only where the census rebuilds
+    // content: a lost field there could move a result to another batch.
     if !matches!(
         record,
         Record::Message(_) | Record::Extend { .. } | Record::LateResult { .. }
@@ -292,7 +294,24 @@ fn strict(line: &str) -> Option<Record> {
     }
     let encoded: serde_json::Value =
         serde_json::from_str(&serde_json::to_string(&record).ok()?).ok()?;
-    (encoded == raw).then_some(record)
+    kept(&raw, &encoded).then_some(record)
+}
+
+/// Does everything on the line survive re-encoding? A key the line lacks
+/// and the type now defaults is no loss: a row written before a later
+/// field existed is an old row, not a torn one. Byte equality charged
+/// exactly those rows.
+fn kept(raw: &serde_json::Value, encoded: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match (raw, encoded) {
+        (Value::Object(r), Value::Object(e)) => r
+            .iter()
+            .all(|(k, v)| e.get(k).is_some_and(|other| kept(v, other))),
+        (Value::Array(r), Value::Array(e)) => {
+            r.len() == e.len() && r.iter().zip(e).all(|(a, b)| kept(a, b))
+        }
+        _ => raw == encoded,
+    }
 }
 
 /// Seam for design step 1. Version 1 has no per-call execution records.
@@ -481,23 +500,24 @@ pub(super) fn session(
     let Some(ended) = trace.ended else {
         return reject(&mut e.untimed);
     };
-    if now - ended < chrono::Duration::hours(24) {
-        return reject(&mut e.live);
-    }
     if stores.writing_at_start.contains(&meta.id) {
         return reject(&mut e.live);
+    }
+    if now - ended < chrono::Duration::hours(24) {
+        return reject(&mut e.quiet_period);
     }
     let sample = measure::Sample::new(meta, ended, &trace, taint, stores);
     // No counter changes until the whole row, including matching, is done.
     let tasks = writers(&stores.paths.task_markers).map_err(|_| Store::TaskMarkers)?;
     let triggers = writers(&stores.paths.trigger_markers).map_err(|_| Store::TriggerMarkers)?;
-    if tasks.contains(&meta.id)
-        || triggers.contains(&meta.id)
-        || !path
-            .symlink_metadata()
-            .is_ok_and(|m| m.is_file() && m.len() == before.len())
-    {
+    if tasks.contains(&meta.id) || triggers.contains(&meta.id) {
         return reject(&mut e.live);
+    }
+    if !path
+        .symlink_metadata()
+        .is_ok_and(|m| m.is_file() && m.len() == before.len())
+    {
+        return reject(&mut e.grew_while_read);
     }
     Ok(Some(sample.record(trace, taint, measures)))
 }

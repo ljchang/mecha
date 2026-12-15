@@ -184,9 +184,9 @@ impl Sample {
             _ => None,
         };
         let delivery = t.messages.iter().filter(|m| m.role == Role::User).any(|m| {
-            m.content.iter().any(
-                |b| matches!(b, Block::Text { text } if crate::agent::is_recall_delivery(text)),
-            )
+            m.content
+                .iter()
+                .any(|b| matches!(b, Block::Text { text } if super::is_delivery(text)))
         });
         let clean = crate::learning::classify_origin(Some(taint)) == crate::learning::Origin::Clean;
         Self {
@@ -432,11 +432,6 @@ pub(super) fn groups(
     let Some(carries) = &stores.carries else {
         return (None, 0);
     };
-    // Without the memory store's stems a delivery cannot be recognised,
-    // and a session that got one would be counted as independent.
-    if !super::SEES_MEMORY_DELIVERIES {
-        return (None, 0);
-    }
     let groups = components(&rows, carries);
     let mut out = Independence::default();
     let mut train = BTreeSet::new();

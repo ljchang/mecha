@@ -202,11 +202,14 @@ fn first_failure_partitions_admission() {
     assert_eq!(m.eligible, 1);
     assert_eq!(report.population.unwrap().admitted, 12);
     let exclusions = serde_json::to_value(&m.excluded).unwrap();
-    assert_eq!(exclusions.as_object().unwrap().len(), 11);
-    assert!(
-        exclusions.as_object().unwrap().values().all(|n| n == 1),
-        "{exclusions}"
-    );
+    assert_eq!(exclusions.as_object().unwrap().len(), 13);
+    // A live writer and a file that grew need a marker and a race; the
+    // marker is `markers_questions_and_late_results`'s.
+    for (reason, n) in exclusions.as_object().unwrap() {
+        let expected = u64::from(!matches!(reason.as_str(), "live" | "grew_while_read"));
+        assert_eq!(n.as_u64(), Some(expected), "{reason}");
+    }
+    assert_eq!(m.excluded.quiet_period, 1);
     // Missing kind precedes missing outcome. A second outcome precedes a clear.
     let mut both = session("both");
     meta(&mut both).kind = None;
@@ -925,4 +928,49 @@ fn an_outcome_from_before_a_later_counter_is_old_and_never_torn() {
     .unwrap();
     let m = f.report().measures.unwrap();
     assert_eq!((m.eligible, m.excluded.torn), (1, 1));
+}
+
+#[test]
+fn an_old_message_row_is_kept_and_a_message_with_an_unknown_field_is_torn() {
+    let f = Fixture::new();
+    let mut rs = session("old-message");
+    batch(&mut rs, &[("a", "x", json!({}), Some(("ok", false)))]);
+    let path = f.save(&rs);
+    let text = fs::read_to_string(&path).unwrap();
+    // A tool result written before `is_error` was always spelled out.
+    assert!(text.contains(",\"is_error\":false"));
+    fs::write(&path, text.replace(",\"is_error\":false", "")).unwrap();
+    let m = f.report().measures.unwrap();
+    assert_eq!((m.eligible, m.excluded.torn, m.calls.one_to_two), (1, 0, 1));
+}
+
+#[test]
+fn a_home_with_no_sessions_directory_has_a_population_of_zero() {
+    let f = Fixture::new();
+    fs::remove_dir(&f.paths.sessions).unwrap();
+    let report = f.report();
+    assert!(report.unavailable.is_empty());
+    assert_eq!(report.population.unwrap().listed, 0);
+}
+
+#[cfg(feature = "memory-prototype")]
+#[test]
+fn the_restated_memory_stems_are_how_the_real_ones_begin() {
+    for (real, restated) in [
+        crate::memory_session::DELIVERY_STEM,
+        crate::memory_session::ERROR_STEM,
+    ]
+    .into_iter()
+    .zip(MEMORY_DELIVERIES)
+    {
+        assert!(real.starts_with(restated), "{real}");
+    }
+}
+
+#[test]
+fn a_memory_delivery_is_recognised_in_a_build_without_the_feature() {
+    for stem in MEMORY_DELIVERIES {
+        assert!(is_delivery(&format!("{stem} for this task.")));
+    }
+    assert!(!is_delivery("file the orchard report"));
 }
