@@ -136,7 +136,11 @@ the page for the thing it acts on.
   drafts for `/review`, to keep the harness's cards out, and its own
   comment says a person's `mecha mail compose` is still theirs to
   release from there. So that filter names the owner's word beside the
-  model's, by decision and not by inheritance. `forecast.rs` records an
+  model's, by decision and not by inheritance. What that keeps is
+  today's behaviour, weighed and not only carried: `/review auto`
+  releases what that filter lists, so mail the owner composed at the
+  terminal during a run still goes with it, as their own. `forecast.rs`
+  records an
   anticipation only for a model's draft and records none for the
   owner's own mail, which is right: there is no drafting to forecast.
   `OutboxItem::rejection` answers only for a model's message, and the
@@ -302,30 +306,33 @@ approves, and a release approved there is held to them.
   with an empty To.
 - **The owner's list is in the draft's arguments, and only the owner's
   edit writes it** (the owner, 2026-12-15: "I want it fixed properly").
-  It is one key in `args`, `recipients`
-  (`{"to": [..], "cc": [..], "answers": {"id": .., "from": ..}}`, the
-  last being the message the card showed it answering, below), so
-  a draft the owner re-addressed differs from what the model drafted in
-  the one place every reader already looks: `args` against
-  `args_before`. The reply tools' schemas do not list it, so no model
-  is shown it. What keeps a model from addressing a reply with it is the
-  release: a `recipients` a model staged is in `args` and `args_before`
-  alike, so the draft is unedited, `edited_by()` is nobody, and the
-  release honours the key only when the edit that wrote it was the
-  owner's own (`edited_by() == Some(Actor::Owner)`) and the release
-  itself is stamped `Actor::Owner`. `mecha outbox edit` can reach `args`
-  from a run's shell, and that edit folds the stamp down
-  (`Actor::least`), so it fails the same test, for §3.6's reason: a run
-  that can reach the command must not be able to address a reply. The
-  test is not `OutboxItem::owners_edit`, which also asks `resolved_by`:
-  that is written only after the send, so on a pending draft it is
-  always false and would refuse every list the owner set. A draft that
-  fails the test is refused whole, not sent to the rule's list, since
-  what the card showed is then not what would go. So that a model cannot
-  stage a reply the owner can only reject, step 2 also refuses the key
-  at staging, as #1083 refuses `expect_recipients` there
-  (`release_only_at_staging`, which then takes more than one name); a
-  draft staged before that is the one case left to reject by hand.
+  It is one key in `args`, `recipients` (`{"to": [..], "cc": [..],
+  "answers": {"id": .., "from": ..}}`, the last being the message the
+  card showed it answering, below), so a draft the owner re-addressed
+  differs from what the model drafted in the one place every reader
+  already looks: `args` against `args_before`. The reply tools' schemas
+  do not list it, so no model is shown it. What keeps a model from
+  addressing a reply with it is the release, which honours the key only
+  when three things hold: the key is not in `args_before` as it stands
+  in `args`, so an edit put it there and the draft was not staged with
+  it; the draft's edits were the owner's own (`edited_by() ==
+  Some(Actor::Owner)`); and the release itself is stamped
+  `Actor::Owner`. The first is needed beside the stamps: a model that
+  staged the key has it in both, and the owner then fixing a word in the
+  body would stamp the draft as the owner's edit without the owner
+  having typed a recipient. `mecha outbox edit` can reach `args` from a
+  run's shell, and that edit folds the stamp down (`Actor::least`), so
+  it fails the same test, for §3.6's reason: a run that can reach the
+  command must not be able to address a reply. The test is not
+  `OutboxItem::owners_edit`, which also asks `resolved_by`: that is
+  written only after the send, so on a pending draft it is always false
+  and would refuse every list the owner set. A draft that fails the test
+  is refused whole, not sent to the rule's list, since what the card
+  showed is then not what would go. So that a model cannot stage a reply
+  the owner can only reject, step 2 also refuses the key at staging, as
+  #1083 refuses `expect_recipients` there (`release_only_at_staging`,
+  which then takes more than one name); a draft staged before that is
+  the one case left to reject by hand.
 - **The card writes the list only when the owner changed it.** A card
   that saved the list it was showing would put the key on every web
   release: each would read as edited (`OutboxItem::edited`), none would
@@ -663,8 +670,9 @@ and `rejection` reads that field first: a replaced item yields a new
 every surface shows. (`rejection` answers only for a message a model
 wrote. That is every draft this rule can match: the match is on a mail
 tool's thread or recipients, so it is a message, and a chat's own. A
-draft the compose form stages is the harness's after step 5, and the
-match leaves it out, so it is never closed without a word.) The new
+draft the compose form stages is the owner's after step 5 (§3.2) and
+has no drafting chat at all, so nothing can pair with it and it is
+never closed without a word.) The new
 `Actor` word also has to be placed in
 `Actor::least` (`closure.rs`), which spells out every pair so that a new
 one is a build error and not a silent default. So does the new
@@ -759,7 +767,8 @@ words, and each is cheap to change before its step is built:
    stays a store read.
 2. **Recipients the owner can edit** (§3.5): the `recipients` key in
    `args`, release-only as `expect_recipients` is; the release's refusal
-   of a key no owner's edit wrote; the control on the card; the message
+   of a key no owner's edit wrote (absent from `args_before`, and both
+   stamps the owner's); the control on the card; the message
    the edit records; `writing_outcome`'s word for a draft only
    re-addressed, with its arm in `distill.rs`, `act_of` and the
    appraisal's drafting verdict, their wildcards removed, and in
