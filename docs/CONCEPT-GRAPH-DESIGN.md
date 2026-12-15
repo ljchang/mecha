@@ -623,8 +623,22 @@ is accepted for such a delivery, and the experiment counts interlock
 refusals after a delivery in both arms so a refused retry is never read
 as the concept failing. A structural delivery that names only this
 run's own tools and closed-vocabulary relations between roles carries
-nothing from an earlier session and arms neither axis. The first
-experiment delivers that form.
+no value from an earlier session, and the first experiment delivers
+that form without arming either axis.
+
+That is a relaxation, and it is stated as one. The tool that delivers
+today, `concept_recall`, declares `private` and `untrusted`
+unconditionally (`tool::concepts`, its `capabilities`); only whether a
+result counts as outside content varies. And "no value" is not "no
+information": which admitted concept fires is itself chosen from the
+owner's recorded sessions. The channel that leaves is bounded: one
+choice among the admitted set per delivery, at most two deliveries a
+run, drawn from clean episodes, with no byte from any earlier session.
+Clean means free of untrusted content, not of private content, so the
+bound is on size and not on origin. It is accepted for the experiment
+because the alternative is a delivery that removes the retry it exists
+for, and it is to be looked at again when step 8 turns this paragraph
+into code.
 
 **`untrusted`.** A structural concept's delivery
 does **not** arm `untrusted`: §7.1 admits only clean, complete coverage
@@ -668,10 +682,13 @@ Steps 0 and 2 touch no records. Steps 3 and 5 read the owner's sessions,
 so they are not free of risk as v1 claimed: they copy no content and
 write counts and identifiers only. Reading the owner's sessions is its
 own consent, separate from rule 5, which is about admission. That
-consent is given: ruling 2 names the census, and ruling 5 ("fine to use
-existing data") is read here as covering step 5's manifest, which reads
-the same sessions, holds identifiers only, and is protected and
-forgettable from its first write. No step stops to ask again.
+consent is given for the census: ruling 2 names it. For step 5's
+manifest it is the author's reading and not a ruling: ruling 5 ("fine
+to use existing data") answered which unit is an episode, and the
+manifest goes one step past a count by writing session identifiers,
+protected and forgettable from its first write. The owner has been told
+of this reading in the pull request; step 5 proceeds on it unless they
+say otherwise, and no step stops to ask.
 
 **Forgetting comes before the first write (step 4).** In order: extend
 the store's identity check (`sql::check_identity`) for the new record
@@ -742,11 +759,12 @@ at fitting human behaviour, not at making an agent better. None was run
 on agent traces. They shape what to try; the build order's measurements
 decide.
 
-## 17. Handoff for the two approved steps
+## 17. What step 0 was built to, and the contract for step 1
 
-From Codex's third pass. Step 1 may be built before step 0; the two are
-independent, and step 1's acceptance is recording fidelity, not anything
-about concepts.
+From Codex's third pass. The two steps are independent, and step 1's
+acceptance is recording fidelity, not anything about concepts. Step 0
+is built (`tool::pattern`); its part below is kept as the record of
+what it was built to.
 
 ### Step 0: fixtures and the pattern language
 
