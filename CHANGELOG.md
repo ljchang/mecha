@@ -334,7 +334,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
-The owner's rulings of 2026-12-14 on which self-learning mechanisms stay.
+The owner's rulings of 2026-12-14 and 2026-12-15 on learning and appraisal.
 Records these wrote still load.
 
 - **`mecha harness`, all of it**: `ruminate`, `list`, `show`, `accept`,
@@ -412,6 +412,11 @@ Records these wrote still load.
   stored manifest is still read and switches nothing, so its arms hash as
   they did. A trial home's config no longer writes either key. A recorded
   session that holds either section still arms taint when it is resumed.
+- **Appraisal labels, valence totals and appraisal lessons.** `sessions
+  appraise` reports evidence by channel and owner act. Task closures still
+  flag unfinished work. The TUI, web chat and Slack no longer show a
+  run-end appraisal, and voice no longer adjusts the next reply from it.
+  Older records still load. Learning rules and reflections are unchanged.
 
 ### Fixed
 

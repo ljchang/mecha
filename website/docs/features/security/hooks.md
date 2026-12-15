@@ -47,7 +47,7 @@ recorded event. The `record` is the line written to
 `~/.mecha/closures/closures.jsonl`:
 
 ```json
-{"event": "task_closed", "record": {"id": "close-…", "task": "task-1a2b3c4d", "from": "next", "to": "done", "move": "close", "actor": "owner", "surface": "web", "sessions": ["20260924T…"], "at": "2026-09-24T…", "readout": "Pride · +1.0 (1 positive, 0 negative signals)", "follow_up_staged": false}}
+{"event": "task_closed", "record": {"id": "close-…", "task": "task-1a2b3c4d", "from": "next", "to": "done", "move": "close", "actor": "owner", "surface": "web", "sessions": ["20260924T…"], "at": "2026-09-24T…", "readout": "1 positive, 0 negative", "follow_up_staged": false}}
 ```
 
 ```json

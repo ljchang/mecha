@@ -510,17 +510,6 @@ struct App {
     /// on modal actions, and on the idle tick — never per frame, because the
     /// count is a directory read.
     outbox_pending: usize,
-    /// §6.2's readout — how the *live* session's last finished run appraised,
-    /// via `appraisal::live`. Set in `finish_run` beside `usage`; `None`
-    /// before the first run and whenever the label is `Neutral`, which is
-    /// what "show nothing" on the status strip keys off (§16 leaves "what to
-    /// show on neutral" open; resolved here the conservative way).
-    affect: Option<mecha_core::appraisal::Affect>,
-    /// The dimensional half of the same readout — the signed magnitudes
-    /// the record carries, shown as a number on this surface by the owner's
-    /// ruling (`docs/APPRAISAL-RESEARCH.md` §3.1: a number on the TUI, a
-    /// bar on the web). `None` when silent, same rule as `affect`.
-    valence: Option<mecha_core::appraisal::Valence>,
     /// Detached work whose outcome should be reported without a reopen: a
     /// release, an extraction, a triage run. Polled from the tick — while any
     /// are live the idle tick tightens to a second — and a resolved watch
@@ -674,56 +663,6 @@ impl App {
             spans.push(Span::styled(
                 format!(" outbox {} ", self.outbox_pending),
                 Style::new().fg(Color::Black).bg(Color::Yellow),
-            ));
-        }
-
-        // §6.2's readout. `None` covers both "no run has finished yet" and
-        // "the last one was `Neutral`" — the overwhelming common case per
-        // the rung 7 corpus — so the badge only ever appears when there is
-        // something to say. One colour for every reachable label today:
-        // only four exist, and none of them argues for a finer split
-        // without a corpus to measure one from (rung 6's own precedent for
-        // its own thresholds).
-        // The badge is the number first and the word second: the valence
-        // is signed on every run the record has anything to say about,
-        // where the label needs a probe to say a word (`appraisal.rs`'s
-        // module note, *The label is not the readout*). Both `None`: no
-        // badge, and that absence is the common case on purpose.
-        let mut badge = String::new();
-        if let Some(affect) = self.affect {
-            // `wire()`, not `{:?}` — the divergence `Affect::wire()` exists
-            // to prevent (its own doc comment). Identical for all ten
-            // current variants; a future two-word one would make this badge
-            // and the web page's tint disagree silently.
-            badge.push_str(&affect.wire());
-        }
-        if let Some(valence) = self.valence {
-            if !badge.is_empty() {
-                badge.push(' ');
-            }
-            badge.push_str(&valence.compact());
-        }
-        if !badge.is_empty() {
-            // Amber on a negative reading, the muted default otherwise: a
-            // run that only went well is worth a glance, not a hazard tick.
-            // A label is negative unless it is one of the two positive
-            // words — neither reachable today, and the sentence above would
-            // be false the day one is (found on review).
-            let negative = self.valence.is_some_and(|v| v.negatives > 0)
-                || self.affect.is_some_and(|a| {
-                    !matches!(
-                        a,
-                        mecha_core::appraisal::Affect::Pride
-                            | mecha_core::appraisal::Affect::Excitement
-                    )
-                });
-            spans.push(Span::styled(
-                format!(" {badge} "),
-                if negative {
-                    Style::new().fg(Color::Black).bg(Color::Yellow)
-                } else {
-                    Style::new().fg(Color::Black).bg(Color::Gray)
-                },
             ));
         }
 
@@ -972,8 +911,6 @@ pub async fn execute(global: &GlobalOpts, resume: Option<String>, no_session: bo
         pending_trigger_edit: None,
         pending_outbox_edit: None,
         outbox_pending: outbox_pending_count(),
-        affect: None,
-        valence: None,
         review: command::ReviewMode::default(),
         watches: Vec::new(),
         shell_tx,
@@ -1544,38 +1481,6 @@ fn finish_run(
                 s.record_outcome(&outcome)?;
                 s.append(&Record::Taint(app.convo.taint))?;
             }
-
-            // §6.2's readout: how this session's just-finished run
-            // appraises, right now — a different question from a
-            // task's goal-closure appraisal (`mecha tasks set`), which
-            // reads a finished session back off disk, possibly from
-            // another process. `Neutral` (the overwhelming common case)
-            // clears the badge rather than showing one. No drafts here
-            // (`appraisal::live`'s own doc comment) — found on review, a
-            // draft resolved on an earlier or later turn than this one
-            // has nothing to do with how *this* run went.
-            //
-            // Outside the `session` block above on purpose: `live` is a
-            // pure function of the outcome and the conversation, both in
-            // hand regardless of whether a transcript is being written, and
-            // the only thing the session contributed was an id stamped on a
-            // record that is immediately discarded. A `--no-session` run
-            // used to silently lose its badge to that accidental coupling.
-            //
-            // `persisted.len()`, not `app.convo.messages.len()`: `live`
-            // needs where *this run's own* messages start, and
-            // `persisted` is exactly that boundary — the conversation as
-            // it stood right after the triggering user turn was
-            // appended, before this run added anything of its own.
-            let readout = mecha_core::appraisal::live_readout(
-                session.map(|s| s.meta.id.as_str()).unwrap_or("unsaved"),
-                &outcome,
-                &app.convo,
-                persisted.len(),
-            );
-            app.affect =
-                (readout.label != mecha_core::appraisal::Affect::Neutral).then_some(readout.label);
-            app.valence = (!readout.valence.is_silent()).then_some(readout.valence);
         }
         Err(e) => {
             app.transcript.push(Entry::Error(format!("error: {e:#}")));
@@ -1604,13 +1509,6 @@ fn finish_run(
                 }
                 let _ = s.append(&Record::Taint(app.convo.taint));
             }
-            // A run with no `RunOutcome` has nothing to appraise — leaving
-            // the previous run's badge up would read as *this* run's mood,
-            // which is exactly the web page's own `sawAffectThisRun` rule
-            // applied here: silence (or a failure) means neutral, not "no
-            // update".
-            app.affect = None;
-            app.valence = None;
         }
     }
 
@@ -3628,12 +3526,6 @@ fn run_command(
             }
             app.usage = Usage::default();
             app.prompt_tokens = 0;
-            // Same rule, one field over: `affect` describes the *last run
-            // of the conversation just discarded*, and leaving it up would
-            // read as this brand-new conversation's own mood until the
-            // next run finishes.
-            app.affect = None;
-            app.valence = None;
             // Whatever the tools were holding for it goes too, for the same
             // reason the taint does. A `skill` narrowing that survived a clear
             // would constrain a task nobody had started yet.
@@ -10559,8 +10451,6 @@ mod tests {
             pending_trigger_edit: None,
             pending_outbox_edit: None,
             outbox_pending: 0,
-            affect: None,
-            valence: None,
             review: command::ReviewMode::default(),
             watches: Vec::new(),
             shell_tx,
@@ -10929,43 +10819,6 @@ mod tests {
         app.outbox_pending = 3;
         let badged = frame_text(&mut app, 110, 12, None);
         assert!(badged.contains("outbox 3"), "{badged}");
-    }
-
-    /// §6.2: `None` — no run yet, or the last one was `Neutral` — clears the
-    /// badge entirely, which is what "show nothing" on neutral means in
-    /// practice.
-    #[test]
-    fn the_affect_badge_appears_only_when_the_label_is_not_neutral() {
-        let mut app = test_app();
-        let clear = frame_text(&mut app, 110, 12, None);
-        assert!(!clear.contains("anger"), "{clear}");
-
-        app.affect = Some(mecha_core::appraisal::Affect::Anger);
-        let badged = frame_text(&mut app, 110, 12, None);
-        assert!(badged.contains("anger"), "{badged}");
-    }
-
-    /// The owner's ruling for this surface: a number. A run with a signed
-    /// reading and no label shows the reading alone; with both, the word
-    /// then the number.
-    #[test]
-    fn the_valence_badge_is_a_number_and_shows_without_a_label() {
-        let mut app = test_app();
-        app.valence = Some(mecha_core::appraisal::Valence {
-            positive: 1.0,
-            negative: 0.5,
-            positives: 1,
-            negatives: 1,
-            visible: false,
-            partial: false,
-        });
-        let badged = frame_text(&mut app, 110, 12, None);
-        assert!(badged.contains("+1.0 \u{2212}0.5"), "{badged}");
-        assert!(!badged.contains("neutral"), "{badged}");
-
-        app.affect = Some(mecha_core::appraisal::Affect::Anger);
-        let both = frame_text(&mut app, 110, 12, None);
-        assert!(both.contains("anger +1.0 \u{2212}0.5"), "{both}");
     }
 
     fn pending_row(id: &str) -> outbox::OutboxRow {

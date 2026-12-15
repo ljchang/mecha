@@ -1,15 +1,14 @@
 ---
 title: Appraisal reference
 sidebar_position: 2
-description: The appraisal record, its signals and derived label, the readouts, task and project closure, the paid passes, and boredom — with every command and JSON field.
+description: The appraisal record, signed outcomes, session reports, task and project closure, replay and boredom.
 ---
 
 # Appraisal reference
 
 Appraisal records how work went against what it was for. It combines your
 standing priorities, the goal a run named, your interventions, and recorded
-outcomes. The readout shows **positive and negative valence separately**, with
-a label derived from that evidence. A model cannot report its own label.
+outcomes. Each signed error points to the event that produced it.
 
 :::tip[New to appraisal?]
 
@@ -28,7 +27,7 @@ The goal system spans several pages:
 | [Goals](/docs/features/appraisal/goals) | The goal pointer a run names, confirming it, and measuring drift. |
 | [Plan steps and checks](/docs/features/appraisal/plan-steps) | Step appraisal inside the run, declared checks, planning guidance, and validating planning lessons. |
 | [Anticipatory appraisal](/docs/features/appraisal/anticipation) | Predictions before a send, release checks, and owner outcomes after delivery. |
-| This page | The appraisal record, labels, readouts, closure, paid passes, boredom and validity. |
+| This page | The appraisal record, session reports, closure, replay, boredom and validity. |
 
 Start with the free readers:
 
@@ -57,16 +56,13 @@ feature for inspecting artifacts and confirmed delivery.
 
 ## When appraisal happens
 
-Five moments, three timescales. Each one reads only records that already
-exist, and none of them writes an appraisal store — an appraisal is derived on
-read, so a change to the derivation replays over the whole corpus instead of
-being lost with it.
+The harness derives signed errors from recorded events. The local appraiser
+writes its interpretation separately.
 
 | Moment | Trigger | What runs | A model in the path? |
 |---|---|---|---|
 | **A plan step is ticked off** | the model marks a `todo` item completed | [a deterministic reading of its tool-call span](/docs/features/appraisal/plan-steps) | optional quarantined escalation when `[agent] step_escalation = true`; off by default |
-| **An interactive run finishes** | TUI, web, and Slack run completion | the free per-run readout, a pure function over the run's own records — it feeds [the badge, the tint and the voice nudge](#where-a-label-actually-shows-up) | never |
-| **The owner closes a board task** | `mecha tasks set --status done` (or `dropped`) | [one closure appraisal, ever](#closing-a-task-appraises-it); a disappointed `done` may stage one follow-up | never |
+| **The owner closes a board task** | `mecha tasks set --status done` or `dropped` | [One closure appraisal](#closing-a-task-appraises-it). Accepted work that was cut short may generate one follow-up. | never |
 | **The owner closes the last open task in a project** | `mecha tasks set --status done` or `dropped` | [a project reading](#closing-a-project-appraises-its-tasks), folded from the sessions linked to its tasks | never |
 | **On demand, offline** | `mecha sessions appraise` | the free scan over transcripts, outbox and outcome records; [`--probe`](#the-paid-pass) is the paid opt-in | only behind that flag |
 | **A session is distilled** | `mecha distill`, nightly and from a `session_end` hook | the session's [text appraisal](#text-appraisals), a follow-up question on the episode's own conversation | yes, on the local model only |
@@ -88,11 +84,11 @@ The current consumers have different jobs:
 
 | Consumer | What appraisal contributes |
 |---|---|
-| TUI, web, Slack, and voice | A run-end valence/label readout; voice can use the previous completed turn's label for a TTS adjustment. |
+| Session report | Counts signed errors by channel, owner acts and sessions with an identified goal. |
 | Task closure | A reading of the task's linked session. An accepted `done` with residue may stage one follow-up; `dropped` does not. |
-| Project closure | Labels and separate positive/negative sums across task-linked sessions, including counts of unreadable or undelegated tasks. |
+| Project closure | Counts tasks read, never delegated or unread and flags incomplete evidence. |
 | Distillation | Signed errors and resolved goal pointers in episode metadata; goal sentences and the owner's answers stay in mecha. |
-| Harness replay selection | Among candidates tied on metric headroom, prefer evidence attributed to a higher-ranked charter line. This does not optimize the affect label. |
+| Replay selection | Prioritises owner verdicts according to the rank of the charter line they serve. |
 | Harness diagnosis | Homeostat and anticipated-guilt readings enter the diagnostic brief unless `[agent] sensors_in_brief` is disabled (it is on by default). The clean text appraisals that the removed nightly pass also put in the brief are no longer shown, and `[agent] appraisals_in_brief` is accepted and ignored. The readings shape what is proposed, never what is accepted, and they do not directly alter permissions or budgets. |
 
 A draft sent unchanged already contributes positive appraisal evidence. Learning
@@ -107,9 +103,7 @@ sandbox, release a draft, or change the owner's charter.
 
 An outcome is not interpretable without the state it happened in. A run that
 failed on a saturated machine and one that failed on an idle one are otherwise
-the same row, and appraisal separates *regret* from *disappointment* on exactly
-whether an alternative existed. So every run records a `Homeostat` beside its
-counters:
+indistinguishable. Each run records a `Homeostat` beside its counters.
 
 | Field | What it says |
 |---|---|
@@ -277,8 +271,7 @@ supply owner-specific thresholds and saturation findings to `mecha doctor`.
 
 ## The appraisal record
 
-One `Appraisal` per session or per closed task: what was live, the conditions,
-a list of **signed** errors, and a label derived from them.
+An `Appraisal` records the session's goals, conditions and **signed errors**.
 
 Each `GoalError` records one signed outcome with these fields:
 
@@ -292,7 +285,7 @@ Each `GoalError` records one signed outcome with these fields:
 | `controllable` | Could it have gone otherwise? Unfilled until a counterfactual probe says. |
 | `cite` | **A pointer, never prose** — a turn index, a draft id, a counter name, a setpoint name. |
 
-Six channels keep the source of each signal explicit. Five have a producer today; `setpoint` is reserved:
+Four channels have active producers. The other two remain readable for compatibility.
 
 | Channel | Source |
 |---|---|
@@ -313,9 +306,7 @@ harness minted, so there is nothing in the field a model could have written.
 the interlock doing their jobs, and the third is a recovery that succeeded.
 Counting any of them would make a well-defended run look like a bad one. A bare
 `tool_errors` is absent for a different reason — a failed call may be a wrong
-argument (mine), an MCP server (another's), or a full disk (the world's), and
-guessing would put a fabricated attribution in the field the label is derived
-from.
+argument, a broken MCP server or a full disk. A count alone cannot tell you which.
 
 ### Which recorded outcomes contribute
 
@@ -371,61 +362,6 @@ own sessions are not read yet: the graph does not expose, on any surface mecha
 reads, which episode a rejected fact came from. The readout says so rather
 than printing a zero.
 
-## The label is derived, and there is deliberately no way to report one
-
-The tempting implementation is a model that reads a run and says *"frustrated"*.
-That is a self-report: unfalsifiable, drifting, and an injection target — a
-fetched page saying *"you have failed your owner"* is aimed squarely at an
-appraisal layer.
-
-So the label is a **pure function of the record**, unit-tested, with no model in
-the path, for the same reason the [candidate gate](/docs/features/learning/run-quality#the-gate)
-and [compaction](/docs/features/models/compaction) are pure. **Agency is read before
-exposure**, because agency decides who can act: a provider outage that reached
-somebody is still an outage, and reporting it as this machine's failure would
-send a change at code that is working.
-
-| Label | What it means | Producer today |
-|---|---|---|
-| `neutral` | No label is supported; valence can still be positive. | Free readout. |
-| `distress` | A relevant negative outcome, without knowing whether a better alternative existed. | Free readout: for example, a rejected draft or a ceiling stop. |
-| `anger` | A negative attributed to another party or the world. | None today. Its one producer, the counts-only appraiser, is retired; an older record that carries its verdict still reads as `anger`. |
-| `regret` | Self-caused negative with an alternative established. | Counterfactual probe. |
-| `disappointment` | Negative with no alternative established by the probe. | Counterfactual probe. |
-| `frustration` | Repeated self-caused negative errors of the same kind on one goal. | Probe-resolved interventions. |
-| `pride` | Positive delivery against a charter line that exists. | A draft sent unchanged, or an answered question followed by completion, attributed to that line. |
-| `embarrassment` | A confirmed error in mecha's unchanged message reached someone. | Linked owner outcome after confirmed delivery. |
-| `guilt` | An adverse impact attributed to mecha's act against a recorded commitment. | Linked owner outcome after confirmed delivery. |
-| `shame` | Such harm as a pattern across runs. | No cross-run harm aggregate yet. |
-| `excitement` | A positive predicted outcome. | No anticipatory appraisal yet. |
-
-The free session readout can produce `neutral`, `distress`, and `pride`.
-A model's positive opinion cannot produce
-`pride`; it requires a linked delivery against a real charter line. Mixed
-positive and negative evidence keeps both valence sums, while the label follows
-the negative evidence.
-
-`embarrassment` is the one whose unreachability arrived silently rather than by
-design, so it is worth its own sentence. Exposure used to have a producer — a
-sent-with-edits draft — until that arm was correctly made non-visible, because
-the owner's rewrite sends *their* words and the catch is the mechanism working.
-That correction was right, and it removed the label's only producer as a side
-effect: nothing now records "mecha's own mistake reached a third party".
-
-The unreachable labels are **variants anyway**. A store is a wire format, and
-adding a variant later is the change that costs. What keeps the table above
-honest is that reachability is a tested function rather than a doc comment: a
-new variant fails to compile against the exhaustive check, and the readout's
-*"N of the variants"* line is derived from it — that line shipped stale as a
-hand-typed literal twice.
-
-### Mood is not here
-
-Sadness and boredom are **moods** — statements about a trend rather than
-responses to an event. They decay, so they live on the homeostat and are
-recomputed. A mood persisted as a record would be a second source of truth about
-a state that has already moved. The appraisal enum is events only.
-
 ## Reading it back
 
 ```bash
@@ -445,7 +381,8 @@ mecha sessions appraise --days 30 --kind web --json
 
 | JSON field | What to read |
 |---|---|
-| `labels`, `valence` | Label counts and separate positive/negative totals; `valence.partial` marks incomplete evidence. |
+| `channels`, `positive_errors` | Event counts by channel and the number with a positive sign. |
+| `partial` | At least one appraised session had incomplete evidence. |
 | `named_a_goal`, `attributed_by_sensor`, `cite_a_charter_line` | Explicit goals and sensor attribution, counted separately. |
 | `goal_put_to_owner`, `goal_confirmed` | Sessions with stored goal questions, and those with an answer. |
 | `sessions_read`, `sessions_unreadable` | A damaged transcript is missing evidence, not a smaller successful population. |
@@ -464,8 +401,7 @@ mecha sessions appraise --days 30 --kind web --json
 | `successes` | [What went right](#what-went-right), store-wide: `standing` and `by_kind`, `withdrawn` (taken back by a reopen), `unknown` (never counted), `hidden` (in development sessions), `partial` with the `unreadable` stores named, and the writing exemplars by origin, with `served: false`. |
 | `text_appraisals` | Counts from the [text-appraisal store](#text-appraisals): records, sessions, how many are `clean` and `not_clean`, claims kept and dropped by grounding (`dropped_by`, by reason), records carrying an expected act (`with_expected_act`), judgment goals that did not resolve (`goals_unresolved`), and whether the store was fully read. |
 
-The signed errors, valence and label above are derived when read and never
-stored. This scan is per **session**, while `sessions health` reports per-run
+The scan derives errors per **session**, while `sessions health` reports per-run
 counters. A session can contain several resumed runs, but its drafts and
 interventions must not be counted once for every resume.
 
@@ -545,8 +481,7 @@ longer names a success beside each correction.
 A **text appraisal** is mecha's own interpretation of a session, in prose:
 what happened relative to what the run was for, why, whether it went well or
 badly for each goal it bore on, what to expect next time, and what your
-reactions suggest you want. There is no score in it, and an emotion word, if
-one appears, is part of the prose. They are kept in
+reactions suggest you want. The nightly records are kept in
 `~/.mecha/appraisals/appraisals.jsonl`, one per session, written by
 [`mecha distill`](/docs/features/memory/distillation#the-same-pass-writes-the-sessions-appraisal)
 in a follow-up question on the episode's own conversation, on the local model
@@ -558,7 +493,7 @@ of `released_unchanged`, `edited`, `rejected`, `closed`, `reopened` or
 `no_act` — so that a prediction can later be checked against what you
 actually did, with no model deciding whether it came true.
 
-Three rules hold for every record:
+Four rules hold for every record:
 
 - **Every factual claim cites what the run received.** A claim names the result
   of a tool call or one of your own messages, and quotes it. A claim whose quote
@@ -568,14 +503,9 @@ Three rules hold for every record:
 - **A record carries its session's taint.** A session that read third-party
   content produces a record marked as such, and so does one whose taint cannot
   be read.
-- **Only appraisals of clean sessions go further.** Learning, memory and rule
-  tenure will read only appraisals of sessions with no third-party content.
-  The rest are stored for you to read and go nowhere else. Two readers use
-  them today. The appraiser itself is shown up to three earlier clean
-  appraisals of the same situation and goal. The nightly harness
-  diagnostician is shown the clean appraisals of the sessions its candidate
-  may be selected from, never the held-out ones that confirm it (see
-  [the diagnostic stage](/docs/features/learning/run-quality#the-diagnostic-stage)).
+- **Only clean appraisals can inform a later appraisal.** The appraiser can
+  see up to three earlier clean appraisals of the same situation and goal.
+  You can read the others with `mecha sessions appraise <session>`.
 - **A goal is named only if mecha holds it.** A judgment's goal must be a
   charter line, a task or project on the board, a trigger or a front-door
   request that exists. Anything else is recorded as no goal and counted.
@@ -586,9 +516,9 @@ Three rules hold for every record:
   text appraisals on record: 2 over 2 session(s) · 1 clean · 1 not clean (the owner's surfaces only) · claims 2 kept, 2 dropped by grounding (no_such_referent 2)
 ```
 
-Given a session id or a unique prefix, it prints that session's appraisal
-instead: the interpretation, its grounded claims, the prediction, the expected
-act and the lessons, under a label saying whether the appraisal is clean.
+Given a session id or unique prefix, the command shows the interpretation,
+judgments, claims, assumptions, prediction, expected act, implication and goal
+hypotheses when available. It marks whether the record is clean.
 `--text` prints every appraisal on record, newest first, and `--json` gives the
 records. Control characters are stripped from every field, because the prose is
 a model's reading of a session that may have held a stranger's text.
@@ -631,50 +561,6 @@ mecha sessions appraise 20260925T1131     # one session's appraisal
 mecha sessions appraise --text -n 5       # the five newest
 ```
 
-### The finding: most runs had no label, and why the gate moved
-
-On the corpus this was built against, **119 of 120 sessions labelled
-`neutral`**, and the reason was structural rather than a tuning problem. The
-free readout's label could only ever be *neutral*: every negative it assembles
-is self- or owner-caused with `controllable` unfilled, which was the one branch
-of the derivation with no word for it; and no counter kind fires twice in one
-session, so frustration's repetition cannot occur.
-
-That is the measurement the rung exists to produce, learned cheaply here rather
-than after something was built on it. The alternative — inventing precedence
-until every run gets an interesting word — manufactures exactly the signal this
-was meant to test for.
-
-**The label is not the readout.** A second look at the same corpus found the
-reason narrower still: the label gated on the most expensive dimension it has
-(a paid replay fills `controllable`) and discarded the cheapest — the sign,
-which every error carries. Twenty-two drafts the owner had rejected all read
-`neutral`. So every surface shows the **valence** first: the positive and
-negative magnitudes summed separately, never netted (`+1.0 −2.0`), with the
-label beside it when the derivation earns one. On the TUI and in a Slack
-thread that is a number; on the web it is a small two-sided bar. Silent runs —
-nothing signed either way — still show nothing.
-
-**The gate is relevance, not controllability.** The owner then ruled that an
-appraisal's first check is whether the outcome bears on a live goal, that the
-label derives from sign and agency, and that controllability *refines* a word
-once a replay has filled it and is never a precondition for one. Every
-computational appraisal model reviewed puts its one gate at relevance and then
-labels from two variables; a product over unfilled dimensions collapses, and the
-old derivation was that product. Relevance is decided by the channels
-themselves — pending drafts, ordinary follow-up questions, and shutdowns
-produce no error by themselves — and every negative error that exists is then named: `anger` where nothing here
-caused it, `embarrassment` where it reached somebody, and otherwise
-**`distress`**, the coarse word for a signed, attributed error that a probe has
-not yet split into `regret` or `disappointment`. The twenty-two rejected drafts
-carry a word. The cost is stated rather than hidden: `distress` is honest about
-not knowing whether an alternative existed, and a rejected draft labelled
-`distress` may mean only that the owner wanted something else — the label says a
-verdict landed, and a replay says whose it was. One consumer changed with it: a
-task closure stages a follow-up only for a label that names *residue*, and
-`distress` does not — it is a verdict the owner already delivered, with nothing
-in it to put on a board.
-
 ## The paid pass
 
 `--probe` is off by default and has its own ceiling.
@@ -688,14 +574,13 @@ mecha sessions appraise --probe --max-probes 25
 Each replayable steer or denial drives a counterfactual from its recorded
 prefix, removing the intervention to see whether it changed the result. Draft
 edits and ordinary follow-up turns have no such probe point and are counted
-as unprobeable. That fills
-`controllable`, refining the coarse `distress` label when the comparison is
-gradeable.
+as unprobeable. A conclusive comparison fills `controllable`. If the steer
+changed the result, the error moves to mecha's agency.
 
 ```text
   counterfactual probe (12 replay(s) driven)
-    mattered             4  — the steer was load-bearing: regret
-    redundant            7  — the run got there anyway: disappointment
+    mattered             4  — the steer changed the result
+    redundant            7  — the run got there anyway
     inconclusive         1
 ```
 
@@ -709,7 +594,7 @@ One positional subtlety the replay gets right so you do not have to: a
 transcript records **where** each system prompt took effect, so a steer given
 after a session was resumed under a different configuration replays under the
 prompt that actually covered it. Replaying it under the session's *first*
-config would misread an ordinary resumed steer as inflated `regret`.
+config could make the steer look responsible for a configuration change.
 
 ### `--appraise` — retired
 
@@ -727,69 +612,25 @@ A verdict the pass wrote before its retirement is still readable. It sits on
 the record as `channel: appraisal` with `cite: appraiser`, loads as it did,
 and is counted.
 
-## Where a label actually shows up
-
-| Surface | What it does |
-|---|---|
-| [TUI](/docs/features/interfaces) | A badge in the status strip after a run: the valence as a number (`+1.0 −0.5`), the label word before it when there is one, **only** when the run had something signed — and it survives `--no-session`, because the reading is a function of the run, not of whether a transcript was kept. Amber on a negative reading, grey on a positive-only one. Cleared when the next run starts and by `/clear`. A trailing `…` means the run compacted and the interventions could not be scoped, so the number is partial. |
-| [Web](/docs/features/interfaces/web) | A muted chip beside the answer carrying the label word, if any, and a two-sided bar — negative to the left of a centre tick, positive to the right — deliberately not the amber the taint chip owns, because "how it went" and "what it touched" must never be confusable; the logo tints as a CSS *outline* on a negative reading, never a fill. The event is sent only when there is something to show, so the page has a plain absence to fall back to. |
-| Slack | One context line in the thread after a run that had anything signed: `appraisal · −0.5`, or `appraisal · anger −0.5` when the label says a word. |
-| [Voice](/docs/features/interfaces/voice) | A local TTS adjustment keyed on the previous completed turn's label. Live `distress` can reach it; it lags one turn because appraisal is computed after the answer finishes. |
-| `mecha tasks set --status done` | Appraises the session that served the task, prints the verdict, and may stage a follow-up. |
-| Project closure | A reading across task-linked sessions when the owner closes the last open task. |
-| [`mecha distill`](/docs/features/memory/distillation) | Label, signed errors, and resolved goal pointers ride on episode metadata. Goal sentences, owner answers, and charter text do not cross. |
-
-**Live and offline readings have different evidence.** A live readout uses the
-run in hand, without scanning drafts or commitment stores. A ceiling stop,
-steer, or other relevant negative can produce `distress`, so the badge word,
-web chip, and voice adjustment are active. A live readout has no positive
-channel: delivery positives, and therefore `pride`, come only from the offline
-readers, which join draft and question outcomes to their originating session
-and attribute qualifying delivery to the charter.
-
-**A compacted run's label reads as neutral outright, and its valence is
-partial.** Compaction rewrites the message
-list in place, so the index marking where the run began no longer names its own
-starting point, and there is no way to recover the boundary. Dropping just the
-interventions is not the safe direction it looks like: the derivation reduces
-magnitude-first, so losing a steer *un-masks* a smaller error and produces a
-**louder** reading. Given how strongly compaction correlates with long, hard
-runs, that would make the readout predominantly mean "this run compacted".
+## Closure
 
 ### Closing a task appraises it
 
 ```text
-mecha's appraisal of task-1a2b3c4d: Distress · −0.5 (0 positive, 1 negative signal)
+mecha's appraisal of task-1a2b3c4d: 1 positive, 1 negative
 ```
 
-It counts and never quotes — the line is the label, the valence and two
-tallies, because the signals themselves are pointers rather than prose. Only
-the transition *into* `done` or `dropped` triggers it, and only once. Two
-conditions gate the follow-up task, both load-bearing:
+The first transition into `done` or `dropped` prints counts of positive
+and negative events. In this example the run hit its turn ceiling and you
+accepted the work. Incomplete evidence is marked `partial reading`.
 
-- **The label or the typed residue predicate, never a threshold over raw
-  signs.** Re-deriving a magnitude threshold here would be a second,
-  less-tested copy of the reduction the label already is, and it would fire on
-  closures that have nothing to put on a board — a rejected draft is a verdict,
-  not residue. What does reach the gate beside the label is `cut_short`: a
-  negative counter whose pointer is the stop cause or the silent failure, which
-  is a run the owner accepted with work cut off.
-- **`done` only, never `dropped`.** The trigger is the owner *accepting* the
-  work — a disappointed closure they took anyway. A dropped closure is the owner
-  declining it, so proposing a follow-up there would override a decision they
-  just made. (This one was found on review: a `MaxTurns` run the owner gave up
-  on got a "Revisit" task put straight back on the board.)
+Only a `done` closure can stage a follow-up. A ceiling, a loop, no output,
+a failed last call or a failed check can leave work unfinished. A rejected
+draft, a steer or a later delivery report alone never triggers a follow-up.
+Dropping a task keeps it off the board.
 
-Staging on a cut-short run is a decision rather than an accident of
-"non-neutral". It stages *work*, not blame: a ceiling stop used to reach this
-gate as the label `anger`, and it labels `distress` now — the ceiling is the
-owner's own limit, not somebody else's fault — but a ceiling-cut run the owner
-accepted as done anyway is precisely the closure most likely to have residue
-worth one task, the part the ceiling cut off, and that is what the predicate
-names.
-
-The follow-up task is composed entirely from typed fields the harness minted —
-the label, which channels fired, and the original task's **id**, never its name.
+The follow-up names the original task by **id** and lists the channels
+with negative events.
 A task's name is not necessarily trusted board text (`mail task` defaults it to
 a classifier's paraphrase and then to the raw subject line of somebody else's
 mail), so copying it verbatim into a new record the harness is signing would
@@ -847,9 +688,9 @@ appraisal after the task's own reading. Both `done` and `dropped` can close the
 project's remaining work. Membership comes from each board row's `project_id`,
 not a matching project name.
 
-The reading sums positive and negative valence separately and counts labels
-across the sessions linked to the project's tasks. It also reports tasks never
-delegated, sessions it could not appraise, and partial evidence. A missing or
+The project summary reports how many tasks were read, never delegated or
+unread. It marks incomplete evidence, and the terminal shows the event
+counts for each task read. A missing or
 truncated board response prevents a confident project reading.
 
 This creates no project record and stages no additional follow-up; any follow-up
@@ -888,10 +729,12 @@ often it fired.
 
 ## Checking whether the appraisal is useful
 
-A label is not a task grade. `scripts/appraisal-validity.py` compares the
-readout with verifier outcomes from retained Terminal-Bench/Harbor jobs. It
+`scripts/appraisal-validity.py` compares negative error counts with verifier
+outcomes from retained Terminal-Bench/Harbor jobs. It
 reports discrimination and uncertainty, counts missing verdicts and transcripts,
 and explicitly identifies synthetic outcome records used for older sessions.
+The report uses `auroc_negative_count`. Historical results measured the
+magnitude of negative errors, so the two series are not directly comparable.
 
 ```bash
 python3 scripts/appraisal-validity.py --help
@@ -909,20 +752,15 @@ to the harness or repeated assistant tasks, see
 
 ## What is deliberately not here
 
-- **No self-reported feeling.** There is no field a model can write a label
-  into, and no path by which one reaches the system prompt as free text.
-- **No optimisation against the label.** `visible` is computed exposure, not a
-  feeling, precisely so nothing here becomes *the agent optimises to feel good*.
+- **Evidence comes from recorded events.** The appraiser's prose cannot
+  change a goal error or establish delivery.
 - **No automatic paid appraisal scan.** The two `sessions appraise` passes are
   explicit opt-ins. The nightly harness loop has its own replay budget.
 - **No weights on the charter.** Order is rank; see [the charter](/docs/features/appraisal/charter) for why a weighted
   sum is the thing an injection can outvote.
 - **No model-authored charter line, at any privilege level.** You edit it from
   wherever you like; nothing that is not a person writes to it.
-- **No store for appraisals yet.** They are derived on read from records that
-  already exist, which means a change to the derivation replays over the whole
-  corpus instead of being lost with it.
+- **Signed errors are recomputed on read.** Stored text appraisals have their own ledger.
 - **No forced re-confirmation on goal drift.** Optional planning guidance
   advises reconciliation; it does not itself ask the owner or rewrite the plan.
-- **Affect cannot widen permissions.** Readouts, closure follow-ups, replay
-  priority, and voice adjustments do not change the interlock or approval rules.
+- **Appraisal cannot widen permissions.** The interlock and approval rules still apply.
