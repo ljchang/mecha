@@ -2,7 +2,7 @@
 
 **2026-12-14.** What is being designed: a model in mecha drives a web
 browser, on any site, signed out or signed in as the owner. Nothing here
-is built. The owner ruled on all six decisions the day it was written
+is built. The owner ruled on every decision the day it was written
 (§0); §10 is the order.
 
 The owner's words (2026-12-14): "I want to allow general browsing I think.
@@ -119,9 +119,10 @@ owner from a bad page is the jail and the proxy.
 
 ## 4. What the model sees and does
 
-**One tool, a closed set of actions**: open an address, read the page,
-click, type, choose, go back, download, ask for a sign-in fill. One tool
-and not eight, because the tool list is the front of the cached prefix.
+**Inside a driver, one tool with a closed set of actions**: open an
+address, read the page, click, type, choose, go back, download, ask for a
+sign-in fill. One tool and not eight, because the tool list is the front
+of the cached prefix.
 
 **The page comes back as text, never a picture.** A reading of the page's
 structure, each thing that can be acted on carrying a short reference the
@@ -134,16 +135,27 @@ session's is private too. So a conversation that browses is tainted as one
 that fetched. The open browser needs no new rule of the interlock; a site
 session needs one, and §8 states it.
 
-**A driver, not the chat, does the clicking.** `browse { task, site? }`
-starts a child run (`Subagent`) whose only tool is the browser: no mail,
-no graph, no `http_fetch`, no shell, **and no file reader**. A download is
-written into the run's folder by the browser tool and named in its result;
-the driver cannot read it back. That is a rule and not a saving. `fs_read`
-declares `private_data`, and the loop forecasts a call's taint from the
-declared reach of the tool being called (`Agent::turn_taint`), so a driver
-holding any private reader beside a `Chosen` browser would be refused its
-first page in a conversation holding nothing. Two reasons for the child
-run, and the second is the security one. Page readings are large and
+**A driver, not the chat, does the clicking, and there are two
+drivers, so two tools.** `browse { task }` starts a child run (`Subagent`)
+holding the open browser; `browse_site { site, task }` starts one holding
+that site's session. They are two tools because a child run's reach is
+fixed when it is built, as the union over its registry
+(`Subagent::new`), and the interlock reads a tool's declared reach and
+never its input. One `browse` with an optional `site` would declare the
+union of both, private data included, and the open browser would be
+forecast as arming a leg it never touches.
+
+Each driver's only tool is its browser: no mail, no graph, no
+`http_fetch`, no shell, **and no file reader**. A download is written into
+the run's folder by the browser tool and named in its result; the driver
+cannot read it back. That is a rule and not a saving: `fs_read` declares
+`private_data`, so a driver holding it would make the parent's `browse`
+declare private data too, and the parent's forecast of that call
+(`Agent::turn_taint`, which folds the reach of the tools a batch calls)
+would refuse it from any conversation that already holds outside
+content. What holds the rule is a test that names each driver's whole
+registry (§8.1). Two reasons for the child run, and the second is the
+security one. Page readings are large and
 stay in the child's context. And whatever a page talks the driver into,
 the driver holds nothing but that browser. The child inherits the parent's
 taint and returns its own (`TRIFECTA.md` channel 4); what it hands back is
@@ -155,16 +167,23 @@ This is the owner's "resilient to different ways to login". A recipe
 breaks when a sign-in page moves a button. A model reads the page as it
 is today.
 
-- **The owner enrols a site**: its hosts, and which vault entry signs in
-  to it. Enrolling is an approval with the passkey, as installing a
-  recipe is (V8). A model cannot add a site or a host.
+- **The owner enrols a site**: its hosts, which vault entry signs in to
+  it, and how a signed-in page shows the account (the mark, and the
+  account name it must show). Enrolling is an approval with the passkey,
+  as installing a recipe is (V8). A model cannot add a site or a host.
 - **A sign-in page is read by a pass that cannot act, and filled by the
   service.** The driver never reads a sign-in page. When a site session
-  lands on one, the service hands the page's reading to a quarantined pass
-  (`quarantine.rs`: no tools, no history) whose whole answer is typed:
+  lands on one, the service hands the page's reading out through a call
+  that is in no model's registry, and mecha runs a quarantined pass over
+  it (`quarantine.rs`: no tools, no history) whose whole answer is typed:
   which field is the name, which the password, which a code, which
-  control submits, or "this is not a sign-in page". Nothing is filled yet,
-  so that pass reads no secret. The service then fills and submits. This
+  control submits, or "this is not a sign-in page". The typed answer goes
+  back the same way. The pass runs on mecha's side because the vault
+  cannot run one: it has no provider and no edge to `mecha-core`
+  (`mecha-vault/tests/no_edge.rs`), and giving it one would widen the
+  thing §3 of the vault keeps small. This is the shape of rung 3's
+  hand-off (`VAULT-DESIGN.md` §6). Nothing is filled yet, so that pass
+  reads no secret. The service then fills and submits. This
   is what keeps "resilient to different ways to login": a model reads the
   page as it is today, and the model that reads it can do nothing.
 - **The fill happens only on a page whose origin is one of the entry's
@@ -196,7 +215,10 @@ is today.
   own passkey, is the owner's for now** (V10, which said "at first"), by
   live view. V10's revisit is not this design's to make.
 - **A sign-in that lands in another account ends signed out**, as the
-  vault's does.
+  vault's does: the page must show the enrolled account name by the
+  enrolled mark. Being signed in is not being signed in as the owner, and
+  this is the check that catches a stranger's account reached through a
+  real message from the real site (the vault's §6).
 
 ## 6. Acting as the owner
 
@@ -287,8 +309,10 @@ says can make it send any, and its answer comes back as outside content.
 rule of the interlock.** Its pages are private and from outside, so its
 run is armed from the first page, and the interlock keys on a tool's
 class: an armed run is refused every `Chosen` tool
-(`Taint::trifecta_armed` beside `Egress::Chosen` in the loop), and the
-leak guard refuses any sender once a run holds private data. The site's
+(`Taint::trifecta_armed` beside `Egress::Chosen` in the loop), and
+where the owner has turned it on (`block_sends_after_private`, off by
+default) the leak guard refuses any sender once a run holds private
+data. The site's
 browser names an address, so it is `Chosen` (`EGRESS-DESIGN.md` D9: a
 host list does not make a tool blind).
 
@@ -298,7 +322,7 @@ taint to arrive: it forecasts each call from the declared reach of the
 tool being called (`Agent::turn_taint`), and a tool that declares private
 data, outside content and a chosen destination arms the gate against
 itself. That refusal lands in two places. Inside the driver, on the
-site's browser. And in the parent, on `browse { site }` itself, because
+site's browser. And in the parent, on `browse_site` itself, because
 a child run's tool declares what its registry can reach
 (`Subagent::new`), which is all three. `invoice_fetch` met the same
 forecast and left it by earning `Blind` (`VAULT-DESIGN.md` §7: its schema
@@ -310,14 +334,14 @@ exemption is made at both of those dispatches, in code:
 
 - *Inside the driver*, the interlock and the leak guard pass the site's
   browser, which is the only tool there.
-- *In the parent*, a `browse { site }` call is gated on what the
+- *In the parent*, a `browse_site` call is gated on what the
   conversation already holds and on what any other call in the same
   batch would add, and not on its own declared reach. A parent holding
   private data is refused, which is the first fact below enforced where
   the call is made. A parent holding only outside content dispatches,
   as it would for the open browser. Once the driver answers, the parent
   holds both legs, and every `Chosen` tool is refused to it from then
-  on: a second `browse { site }`, and the open browser, included.
+  on: a second `browse_site`, and the open browser, included.
 
 It is an exemption, stated as one, and it is earned by three facts the
 harness constructs and no config can claim:
@@ -363,10 +387,20 @@ write waits in Needs you, and the run ends `needs-you`.
   through that the site treats as a write, the interlock is not behind
   it.
 - **It trusts the driver's registry too.** "No other sender to refuse"
-  is a property of how that one profile is built (§3, §4), and a later
-  change that adds a tool to it would not be stopped by the interlock.
-  The registry is asserted by a test that names its whole contents, for
-  both drivers.
+  is a property of how that one profile is built (§3, §4). A tool added to
+  the site driver would not be stopped inside it, because the exemption
+  passes what is there; a private reader added to the open driver would
+  be caught only in the parent, by its derived reach. So the rule is held
+  by a test that names each driver's whole registry, and not by the
+  interlock.
+- **A download comes back by a path that marks nothing outside.** The
+  driver cannot read it, but the parent can, and `fs_read` does not mark
+  its result as from outside. By then the parent already holds outside
+  content from the driver's answer, so nothing is laundered today; it is
+  the same gap `http_fetch`'s saved files have.
+- **A site session keeps the vault's download rule in step 4**: PDF only,
+  and no upload. A wider download is its own decision, with the owner,
+  and is not implied by this design.
 - **A `GET` with a side effect.** Some sites act on a `GET` (a one-click
   unsubscribe, a share link). The request rule passes it.
 - **The body pattern of an allowed `POST`** is only as tight as it was
@@ -401,10 +435,10 @@ change will propose again.
 
 | # | Step | Gate |
 |---|---|---|
-| 1 | The open browser: the tool, the driver, the proxy, behind a feature that is off by default. | A request to loopback, a private address and a tailnet address is refused, by name and by number; a data channel to an unlisted address gets nothing out; no file of the profile outlives the run; an armed conversation is refused the tool; a download over the cap is refused. A fixed set of tasks on fixture pages and a few public sites is run with the local model and the pass rate is reported, whatever it is. |
+| 1 | The open browser: the tool, the driver, the proxy, behind a feature that is off by default. | A request to loopback, a private address and a tailnet address is refused, by name and by number; a data channel to an unlisted address gets nothing out; no file of the profile outlives the run; an armed conversation is refused the tool; a download over the cap is refused. `browse` and `browse_site` are two tools, and a test names each driver's whole registry. A fixed set of tasks on fixture pages and a few public sites is run with the local model and the pass rate is reported, whatever it is. |
 | 2 | The live view and the step record on a run card. | The view opens for a running browse and closes at its end; pause and take over work; a failed step's screenshot is on the card. |
 | 3 | A staged browse from a private conversation (BR4). | The owner sees the whole task; nothing runs before release; the run holds no private tool. A job accepted by a chat's auto setting is refused the browser in each of its three shapes: proposed after outside content, beside private data alone, and after both. |
-| 4 | Site sessions, read-only. Needs the vault's step 2. | The vault's step 2 gate, with a model driving: a canary password is in no transcript or page reading, on a page that echoes it plainly and on one that echoes it re-encoded; no model is handed a document that received a fill; from a conversation holding nothing the first `browse { site }` call dispatches and the driver's first page is read, from one holding private data it is refused, and after one answer a second is refused; the site-bound exemption is refused to a run that holds any second tool; a fill on a look-alike origin is refused; a site enrolled without a sender, link host and path goes to the owner when a sign-in asks for an emailed value, and one enrolled with them is refused a message that fails any of rung 3's seven bounds; every non-`GET` is refused and named; a navigation off the site is refused. |
+| 4 | Site sessions, read-only. Needs the vault's step 2. | The vault's step 2 gate, with a model driving: a canary password is in no transcript or page reading, on a page that echoes it plainly and on one that echoes it re-encoded; no model is handed a document that received a fill; from a conversation holding nothing the first `browse_site` call dispatches and the driver's first page is read, from one holding private data it is refused, and after one answer a second is refused; the site-bound exemption is refused to a run that holds any second tool; a fill on a look-alike origin is refused; a sign-in that lands in an account other than the enrolled one ends signed out; the quarantined sign-in pass runs in mecha and the vault gains no provider edge; a site enrolled without a sender, link host and path goes to the owner when a sign-in asks for an emailed value, and one enrolled with them is refused a message that fails any of rung 3's seven bounds; every non-`GET` is refused and named; a navigation off the site is refused. |
 | 5 | Held writes and allowed kinds (§6). | A held request shows its whole body; approving sends one request; an allowed kind added without the passkey is refused. |
 
 A new feature starts at `ARCHITECTURE.md` §Features, *Adding a feature*.

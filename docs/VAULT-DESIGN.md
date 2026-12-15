@@ -211,7 +211,7 @@ same checks.
 
 **And on every hop, the first included, the vault resolves the name
 itself, refuses it when any answer is a loopback, private, link-local or
-tailnet address (`pdf::is_internal`), and connects only to the addresses
+tailnet address (`mecha_netguard::is_internal`), and connects only to the addresses
 it vetted**, so the name is never resolved a second time between the check
 and the connection. This is the route that carries the key, and the only
 one step 1 builds. Without it an entry's own host, answering with an
@@ -560,7 +560,7 @@ browser doing one thing.
   has no address to go to. `--proxy-bypass-list=<-loopback>` sends loopback
   addresses to the proxy too. **And a name is not a destination**: the
   proxy resolves a listed host itself, refuses it when any answer is a
-  loopback, private, link-local or tailnet address (`pdf::is_internal`),
+  loopback, private, link-local or tailnet address (`mecha_netguard::is_internal`),
   and connects only to the addresses it vetted. Otherwise a vendor's own
   host name, answering with an address on this machine or its tailnet, is
   on the list by name and on a local service in fact. This is the whole of
