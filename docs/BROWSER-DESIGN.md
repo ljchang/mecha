@@ -12,6 +12,8 @@ will be a critical feature and requires careful thought for security", and
 that a browser driven by a hosted assistant is something the owner already
 uses routinely, so "this will be a heavily used feature eventually".
 
+## 0. Rulings
+
 | # | Ruling |
 |---|---|
 | BR0 | **mecha gets general, model-driven browsing.** Read as: the direction, with the shape still to be ruled (§9). It reopens `VAULT-DESIGN.md` V4, whose reading was "per-vendor recipes, not a free-driving browser agent", and that file's §10, which left this to "its own design". This is that design. |
@@ -157,12 +159,21 @@ is today.
   and is not the guard.** A site can echo what was typed re-encoded, one
   character a tag, or split across nodes, and a string match sees none of
   those. The guard is the rule above: no model is handed the document.
-- **A code from a stored seed** is filled the same way (V6). **An emailed
-  link or code** stays the harness's job under rung 3's seven bounds
-  (`VAULT-DESIGN.md` §6); the driver waits for it and never reads the
+- **A code from a stored seed** is filled the same way (V6).
+- **An emailed link or code needs more than a site's hosts.** Rung 3 of
+  `VAULT-DESIGN.md` §6 has seven bounds and four are read off a recipe:
+  the sender the message must come from, the host and the path a link
+  must have, and the pattern a code must match. A site enrolled here has
+  no recipe. So enrolment may state those four, as part of what the
+  passkey approved, and a site that states them gets rung 3 with all
+  seven bounds. **A site that does not state them has no rung 3**: a
+  sign-in that asks for an emailed value goes to the owner by live view.
+  A link bound to nothing but "a message arrived" is the forged-message
+  attack that section describes. Either way the driver never reads the
   mail.
 - **A site that signs in through a Google account, or asks for the site's
-  own passkey, is still the owner's** (V10), by live view.
+  own passkey, is the owner's for now** (V10, which said "at first"), by
+  live view. V10's revisit is not this design's to make.
 - **A sign-in that lands in another account ends signed out**, as the
   vault's does.
 
@@ -230,10 +241,17 @@ weaken the interlock:
 2. **The owner's own words start a clean run.** A browse the owner typed
    as such, or the prompt of a schedule the owner wrote, is not a model's
    text. The run starts with a fresh conversation and the open browser,
-   and no private tools. **A schedule a conversation proposed is not
-   this**: under a chat's auto setting nobody read its prompt, it carries
-   `Trigger::prompt_taint`, and its runs start tainted, so it is refused
-   the browser as any tainted run is.
+   and no private tools. **A schedule nobody read is not this, and the
+   test is who accepted it, not what taint came with it.** A job a
+   conversation proposed and a chat's auto setting accepted
+   (`Trigger::accepted_by` is `Auto`, or a value this build cannot name)
+   is refused both browsers outright. Its taint cannot be the test:
+   a prompt written after outside content carries that one leg and is
+   not armed, and a prompt written beside private data alone carries
+   nothing at all (`JobProposal::carried_taint`; `TRIFECTA.md` names it
+   as the auto path's residue), so by taint that job would start clean
+   and browse. A schedule the owner wrote, or accepted by hand after
+   reading its prompt, browses.
 3. **A browse a model proposes from a private conversation is staged.**
    The owner sees the whole task text (`EGRESS-DESIGN.md` D8: an
    escalation shows the whole payload) and releases it; it then runs as
@@ -335,8 +353,8 @@ change will propose again.
 |---|---|---|
 | 1 | The open browser: the tool, the driver, the proxy, behind a feature that is off by default. | A request to loopback, a private address and a tailnet address is refused, by name and by number; a data channel to an unlisted address gets nothing out; no file of the profile outlives the run; an armed conversation is refused the tool; a download over the cap is refused. A fixed set of tasks on fixture pages and a few public sites is run with the local model and the pass rate is reported, whatever it is. |
 | 2 | The live view and the step record on a run card. | The view opens for a running browse and closes at its end; pause and take over work; a failed step's screenshot is on the card. |
-| 3 | A staged browse from a private conversation (BR4). | The owner sees the whole task; nothing runs before release; the run holds no private tool. |
-| 4 | Site sessions, read-only. Needs the vault's step 2. | The vault's step 2 gate, with a model driving: a canary password is in no transcript or page reading, on a page that echoes it plainly and on one that echoes it re-encoded; no model is handed a document that received a fill; the site-bound exemption is refused to a run that holds any second tool or started with private data; a fill on a look-alike origin is refused; every non-`GET` is refused and named; a navigation off the site is refused. |
+| 3 | A staged browse from a private conversation (BR4). | The owner sees the whole task; nothing runs before release; the run holds no private tool. A job accepted by a chat's auto setting is refused the browser in each of its three shapes: proposed after outside content, beside private data alone, and after both. |
+| 4 | Site sessions, read-only. Needs the vault's step 2. | The vault's step 2 gate, with a model driving: a canary password is in no transcript or page reading, on a page that echoes it plainly and on one that echoes it re-encoded; no model is handed a document that received a fill; the site-bound exemption is refused to a run that holds any second tool or started with private data; a fill on a look-alike origin is refused; a site enrolled without a sender, link host and path goes to the owner when a sign-in asks for an emailed value, and one enrolled with them is refused a message that fails any of rung 3's seven bounds; every non-`GET` is refused and named; a navigation off the site is refused. |
 | 5 | Held writes and allowed kinds (§6). | A held request shows its whole body; approving sends one request; an allowed kind added without the passkey is refused. |
 
 A new feature starts at `ARCHITECTURE.md` §Features, *Adding a feature*.
