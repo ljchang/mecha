@@ -250,18 +250,21 @@ them after.
 |---|---|
 | **Enough to build the miner** | Counting independent scoreable points (§7.3), which are at most one per origin group: at least 30 on the test side, with at least 5 succeeded and at least 5 not; and at least 90 on the train side. The two are sized to bind together under §7.6's 60 / 20 / 20 cut |
 | **Thin: record more first** | Anything less. The report then also gives the monthly rate of new clean scoreable points over the last three calendar months, in the same unit, so "how long until enough" has an estimate |
-| **Inconclusive** | More than a tenth of listed files are unreadable or `torn`, or a store an outcome join needs could not be read. Nothing is concluded either way |
+| **Inconclusive** | More than a tenth of the `.jsonl` files found (those listed plus those with no readable header) have no readable header or are `torn`, or a store an outcome join needs could not be read. Nothing is concluded either way |
 
 **What "enough" licenses.** Building the miner, and nothing about what
-it will find. With 30 held-out points and a rate near one half, a 95%
-interval is about 18 points either side, before any correction for
-testing several candidates. So step 6's declared effect size (design §8
-item 4) cannot honestly be smaller than that at this corpus size: a
-concept must move the forecast by roughly twenty points to be told from
-noise, and anything less is reported inconclusive, which is a result.
-The bar is set where mining becomes worth trying, on the judgement that
-waiting for a corpus that resolves small effects means months of
-recording first.
+it will find. Thirty held-out points estimate the base rate itself only
+to within about 18 points either side. That is not the interval a
+concept is tested against: the design's score (§7.2) is a paired
+comparison over the same points, where a pattern that abstains differs
+from the base rate by exactly zero, so what it can resolve depends on
+how many points a pattern matches and how right it is there. Declaring
+the smallest effect worth having is step 5's job (design §8 item 4),
+and it is to be written as a power calculation on those paired
+differences, with the match rate as its own parameter and the
+correction for several candidates applied. The bar here is set where
+mining becomes worth trying; a miner that then finds nothing it can
+tell from noise reports inconclusive, which is a result.
 
 **The census must be the build that wrote the records.** Check 2 counts
 a record kind this build cannot name as `torn`, so an older binary

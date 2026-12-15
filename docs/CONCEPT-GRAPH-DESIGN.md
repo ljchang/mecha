@@ -428,6 +428,12 @@ episode raises its priority for alignment.
 
 v1's test could pass without measuring anything. The contract:
 
+0. **Clean episodes only, for anything that can be delivered.** Rule 7
+   passes every consulted source's restrictions on, counterexamples
+   included, and §7.1 delivers only on complete clean coverage. So the
+   episodes a deliverable concept is mined, weighed and tested on are
+   the clean ones; untrusted episodes are counted (the census reports
+   them) and train nothing that reaches a run.
 1. **A frozen split manifest**, written before mining: train,
    validation and test; sorted, and grouped so that related sessions,
    repeats of one task, and a concept's own descendants never sit on
@@ -628,7 +634,7 @@ any supporting run's was, or when a record could not be read).
 | 0 | Authored fixture traces, positive and negative, for both existing arrangements and a few new ones. The canonical encoding (§5.5) and pattern language (§7) | The language reproduces both existing extractors exactly: the same answer on every fixture |
 | 1 | The per-call execution record (§4) | New runs record effect, disposition and digests; compatibility tests pass for every existing reader |
 | 2 | Freeze, in writing: which sessions are eligible, how they are grouped, and what the census measures: `CONCEPT-CENSUS-DESIGN.md` | Done before any record is read |
-| 3 | The walker and a **census**: counts only, read-only, bounded, over completed sessions the existing readers already admit (`runlog::Scan::admits` and the narrower transcript rules), no session with an active writer, with the owner's go-ahead | A report: eligible sessions, repeated arrangements across services, usable outcomes, clean support, eligible prediction points, independent held-out matches |
+| 3 | The walker and a **census** (`CONCEPT-CENSUS-DESIGN.md`; its arrangement counts use step 0's extractor, so it is built on #1102): counts only, read-only, bounded, over completed sessions the existing readers already admit (`runlog::Scan::admits` and the narrower transcript rules), no session with an active writer, with the owner's go-ahead | A report: eligible sessions, repeated arrangements across services, usable outcomes, clean support, eligible prediction points, independent held-out matches |
 | 4 | Forgetting: suppression, dependency registration and deletion tests | See below. Covers nodes, manifest rows, indexes, queued work, weights, learned types, prediction records, shadow logs and the stable identifiers kept for graph entities (§5.1). Built before anything that names a session is written |
 | 5 | The evaluation contract (§8), the split manifest, then projection into the memory store | Frozen before any mining. The manifest names session identifiers, so it is protected and forgettable from its first write |
 | 6 | The miner over the pattern language | On fixtures it finds the authored patterns and none of the negatives. On real records: at least one concept passes held-out prediction at the declared effect size, or the result is reported inconclusive against step 3's counts |
