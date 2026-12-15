@@ -499,15 +499,16 @@ line says the draft was replaced by a newer one.
 The sixth is the one the rule hits hardest. `appraisal_store::observe`
 files a model's draft rejected by anyone but the owner as an act it
 cannot read, and an unread act at or before the first readable one makes
-the whole observation `Unknown`. The close is written in the same write
-as the owner's release of the newer draft, so the two carry one time and
-every replacement would discard the act that caused it: the owner's
-release, for the staging session's expectation. That is every time, not
-a matter of a window. So this reader skips the harness's close. Its own
-comment says why a non-owner act is not skipped in general: a run could
-resolve its own draft and turn the owner's silence into "no act". That
-does not apply here, because the stamp is written only inside the
-owner's own release, which no run can make.
+the whole observation `Unknown`. The close is written with the owner's
+release of the newer draft, a moment apart at most, so a close stamped
+first would discard the act that caused it: the owner's release, for
+the staging session's expectation. Which of the two is stamped first is
+the store's order of writes and nothing the rule should lean on. So
+this reader skips the harness's close. Its own comment says why a
+non-owner act is not skipped in general: a run could resolve its own
+draft and turn the owner's silence into "no act". That does not apply
+here, because the stamp is written only inside the owner's own release,
+which no run can make.
 
 One more to check in that step: `frontdoor.rs` sends a request back to be
 triaged again when its newest draft is `rejected`, and picks the newest by
@@ -609,7 +610,10 @@ words, and each is cheap to change before its step is built:
 
 1. **Recipients on the review and held at release** (§3.5), on both web
    cards as they are today. First, because it is the one that stops a
-   wrong send.
+   wrong send. The card reaches the rule through a command and a route,
+   never a tool: `mecha-mail reply-recipients`, behind the server's
+   `/api/outbox/{id}/recipients` (#1083, #1085). `mecha outbox show`
+   stays a store read.
 2. **Recipients the owner can edit** (§3.5): the field, its two refusals,
    the control on the card, the message the edit pins, the nine sites
    that must not call a re-addressed release unchanged (one of them in
