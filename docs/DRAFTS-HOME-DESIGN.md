@@ -118,7 +118,7 @@ the page for the thing it acts on.
   outbox's hold does not: a page closed or reloaded inside the hold
   sends nothing and stages nothing, so the mail is gone with no record.
   Step 5 keeps the form's text in the page until the send has staged,
-  so a reload offers it back. A release that
+  so a reload offers it back; a closed tab still loses it. A release that
   fails leaves the mail in the Drafts list with the reason on it.
   The form's "write it for me" fills the subject and the body from a
   quarantined pass and never the recipients (`Mail.svelte` and
@@ -254,6 +254,18 @@ approves, and a release approved there is held to them.
   release reading the same short list, which is the one error the
   comparison cannot see. Outlook already refuses this for the owner's
   own message; `held_recipients` refuses it on both providers.
+- **A reply goes where the message asks for replies** (D9). Where the
+  answered message has a `Reply-To` that is not its sender, the rule
+  answers that address, as every mail client does and as Graph does for
+  an Outlook reply it addresses itself, so a held reply reaches the same
+  people as the same reply unheld. Reply-all keeps the message's other
+  recipients and not its sender. The owner's own message still goes to
+  its recipients, and `from_only` still answers the sender alone. A
+  `Reply-To` that does not read as an address leaves no list: the card
+  offers no Send and the release refuses, since answering the sender
+  instead would be a guess. The card says when the reply goes to a
+  `Reply-To` and not the sender (`follows_reply_to`, beside the
+  addresses the message asked for). Built in #1083.
 - **The pin never chooses a recipient.** The reply tools have no recipient
   field today, so a model cannot name who a reply reaches, and that stays.
   Unless the owner changes them (below), recipients come from mecha's rule
@@ -264,10 +276,16 @@ approves, and a release approved there is held to them.
   Cc on the web card are editable. The owner's list replaces the rule's
   result: the reply stays in its thread and goes to exactly that list. On
   Outlook that is the same draft path as above, and on Gmail the reply's
-  own headers.
+  own headers. A list with no To is refused: the card does not save it,
+  and a release given one refuses with words of its own on both
+  providers. Today Outlook's `recipients_refusal` would refuse it as a
+  mismatch, which is not what happened, and Gmail would send a reply
+  with an empty To.
 - **The owner's list is in the draft's arguments, and only the owner's
   edit writes it** (the owner, 2026-12-15: "I want it fixed properly").
-  It is one key in `args`, `recipients` (`{"to": [..], "cc": [..]}`), so
+  It is one key in `args`, `recipients`
+  (`{"to": [..], "cc": [..], "answers": {"id": .., "from": ..}}`, the
+  last being the message the card showed it answering, below), so
   a draft the owner re-addressed differs from what the model drafted in
   the one place every reader already looks: `args` against
   `args_before`. The reply tools' schemas do not list it, as they do not
@@ -298,7 +316,9 @@ approves, and a release approved there is held to them.
   there. Where one is, it is checked as it is today, beside the message
   the owner's edit records. So the owner's edit also records the message
   the card showed it answering (its id and its sender, from the same read
-  that gave the list), and the release refuses when the reply would now
+  that gave the list), inside the same `recipients` value so that the one
+  exclusion below covers it and no sender's address reaches the miner,
+  and the release refuses when the reply would now
   answer another message. Without that, a reply would go to the owner's
   list threaded under a message they never saw, which is §1's failure with
   the recipients fixed and the target moved. The card can name the
@@ -554,7 +574,9 @@ and `rejection` reads that field first: a replaced item yields a new
 `Rejection` case whose word is "replaced by a newer draft". That is what
 every surface shows. (`rejection` answers only for a message a model
 wrote. That is every draft this rule can match: the match is on a mail
-tool's thread or recipients, so it is a message, and a chat's own.) The new
+tool's thread or recipients, so it is a message, and a chat's own. A
+draft the compose form stages is the harness's after step 5, and the
+match leaves it out, so it is never closed without a word.) The new
 `Actor` word also has to be placed in
 `Actor::least` (`closure.rs`), which spells out every pair so that a new
 one is a build error and not a silent default. So does the new
@@ -614,8 +636,9 @@ is on.
 | D6 | What happens to the drafts waiting today? | The owner clears them by hand, for now. |
 | D7 | Does a staged event's ghost open its review card on the calendar, with Send inside it? | Yes, after mail (§3.3). |
 | D8 | (2026-12-15) Ten readers misread a re-addressed draft as unchanged: fix each, or change how the owner's list is kept? | "I want it fixed properly" (§3.5). |
+| D9 | (2026-12-15) Should a held reply go to a message's `Reply-To` when it has one, with the card showing that address before Send? | "Reply-to" (§3.5). |
 
-Six readings of these rulings are this document's and not the owner's
+Seven readings of these rulings are this document's and not the owner's
 words, and each is cheap to change before its step is built:
 
 - D2 is applied to the compose form, which the owner has read. A reply a
@@ -632,6 +655,10 @@ words, and each is cheap to change before its step is built:
   that every reader, including one not written yet, sees a re-addressed
   draft as changed without a fix of its own; the learning miner alone
   leaves it out (§3.5).
+- D9 was asked of a held Outlook reply and is applied to every reply,
+  held or not, on both providers, since the point is that holding a
+  reply does not change who it reaches. An unheld Gmail reply answered
+  the sender until #1083 and now follows a `Reply-To` too.
 
 ## 6. Build steps, each its own pull request
 
@@ -649,7 +676,9 @@ words, and each is cheap to change before its step is built:
    appraisal's drafting verdict, their wildcards removed, and in
    `drafting_verdict_signs`; and the miner leaving the key out. A test
    per reader named in §3.5 shows a re-addressed draft read as changed,
-   so that the reason for the choice is measured and not only argued.
+   so that the reason for the choice is measured and not only argued,
+   and one shows a draft both reworded and re-addressed mined for its
+   wording with no address in the mined text.
 3. **One card, and drafts on the thread in the Mail tab** (§3.2), with the
    outbox's verbs.
 4. **The outbox page moves into Mail** as its Drafts list, with the tab's
