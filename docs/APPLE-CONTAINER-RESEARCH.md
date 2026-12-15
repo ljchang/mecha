@@ -71,7 +71,8 @@ So the recommendation is the third option in the brief:
 - **`container` is an opt-in "strong" backend** on Apple silicon and
   macOS 26+, one VM per worker.
 - **It is built only after §8's measurements**, M-C9 (what a SIGKILLed
-  client leaves running) before any other.
+  client leaves running) before any other. M-C9 is measured in part (§8):
+  a killed client leaves its VM running, so the reaper is needed.
 - **The memory gap does not wait on it.** Monty's own heap limit is the
   first wall on every platform today, and a Seatbelt worker should say
   plainly that it has no second one.
@@ -666,6 +667,11 @@ env -i "$(command -v container)" run $F alpine:3.22 env; echo "exit=$?"
 FOO_SECRET=leak SSH_AUTH_SOCK=/tmp/x container run $F alpine:3.22 env | grep -E 'FOO_SECRET|SSH_AUTH' || echo none-leaked
 ```
 
+*Measured 2026-12-15* (container 1.7.1, macOS 27.2.1, Apple silicon, for
+`BROWSER-DESIGN.md` §12): both as expected. Under `env -i` the guest's
+environment is `PATH` and `HOME=/` alone, exit 0; neither variable reached
+the guest (`none-leaked`).
+
 **M-C9 (decisive): what a SIGKILLed client leaves running.** (a) Run a
 busy worker, as the pool would kill it. (b) Run an idle `subprocess`
 worker whose stdin closes with the kill. In (b) the client is killed
@@ -686,6 +692,13 @@ print(subprocess.run(["container","list","--all","--format","json"], capture_out
 container exec -i ac-host /w/monty -c 'while True: pass' & p=$!
 sleep 5; kill -9 $p; sleep 10; container exec ac-host ps -o pid,stat,time,args
 ```
+
+*Measured in part, 2026-12-15* (container 1.7.1, for `BROWSER-DESIGN.md`
+§12), in a shape between (a) and (b): `container run -i --rm --network none
+alpine:3 sleep 300` with stdin from `/dev/null`, the client SIGKILLed after
+4 s. **The VM was still running 5 s and 25 s later**, so a killed client
+orphans its VM and a reaper is needed. Busy (a), (b) with a pipe closed
+after the kill, and (c) were not run, and the 60 s reading was not taken.
 
 **M-C10: the `exec -i` descriptor leak** (#2439). The pipe count should
 not climb by 50.
