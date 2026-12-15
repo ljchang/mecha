@@ -132,6 +132,10 @@ more than 5 sessions.
 
 ## 6. Definitions the measures share
 
+- **Staged call.** A result beginning `Drafted, not sent:` is the
+  outbox's notice, not a tool's answer: nothing ran. It is neither a
+  finished call nor a success, and it is handed to `pattern::extract`
+  as a refused call so no arrangement role binds to a draft.
 - **Finished call.** A `Block::ToolUse` paired with its `Block::ToolResult`
   by id, in result order, **whatever the tool and whether or not its
   shape is known**. The census does this pairing itself for §7.1, §7.3
@@ -144,8 +148,8 @@ more than 5 sessions.
   results that begin `Blocked by` or `Denied by the user`, which the
   harness wrote and no tool did. The live
   refusal trace (`tool::episodes::refused_by_harness`) does not exist for
-  a past run, so staged calls are not removed; this is the documented
-  no-trace behaviour of `pattern::calls`.
+  a past run, so the census rebuilds what it can of it from the notices
+  above.
 - **Batch.** The tool uses of one assistant message. A batch is
   **settled** when every one of them has a result.
 - **Service.** For a tool whose name contains `__`, the text before the
@@ -196,8 +200,9 @@ holding a finished call with `is_error`.
 | Sessions with a point | |
 | Terminal | The point is the last batch: nothing follows to score |
 | Unsettled first | An earlier batch was missing a result |
+| Unsettled next | The batch after the point is missing a result: whether the retry worked is unknown, and unknown is not a failure |
 | Several failed tools | The point's batch has failures of more than one tool |
-| Scoreable | A point with a next batch and exactly one failed tool |
+| Scoreable | A point with a settled next batch and exactly one failed tool |
 | Retried | Scoreable, and the next batch calls the failed tool |
 | Succeeded | Retried, and one of those calls did not fail |
 
@@ -232,7 +237,13 @@ the `private` bit. (Unknown is already out at check 9.)
 
 ### 7.6 Held-out support
 
-The real split manifest is step 5 and is not written here. To estimate
+The real split manifest is step 5 and is not written here. The cut is by
+time on purpose: a concept mined on earlier work is tested on later
+work, which is the claim delivery makes, and no later session can leak
+into training. It is a harder and different test from a seeded uniform
+draw (`sample.rs`): the newest fifth is where new tools and a changed
+harness live. Step 5's manifest is cut the same way, so the census
+estimates the sides the miner will actually get. To estimate
 what it would hold, origin groups are ordered by their earliest session
 and cut 60 / 20 / 20 by count into train, validation and test, in
 memory. Reported per side: origin groups; independent scoreable points
@@ -249,8 +260,8 @@ them after.
 | Reading | Condition |
 |---|---|
 | **Enough to build the miner** | Counting independent scoreable points (§7.3), which are at most one per origin group: at least 30 on the test side, with at least 5 succeeded and at least 5 not; and at least 90 on the train side. The two are sized to bind together under §7.6's 60 / 20 / 20 cut |
-| **Thin: record more first** | Anything less. The report then also gives the monthly rate of new clean scoreable points over the last three calendar months, in the same unit, so "how long until enough" has an estimate |
-| **Inconclusive** | More than a tenth of the `.jsonl` files found (those listed plus those with no readable header) have no readable header or are `torn`, or a store an outcome join needs could not be read. Nothing is concluded either way |
+| **Thin: record more first** | Anything less. The report then also gives the monthly rate of new independent scoreable points over the last three complete calendar months, each origin group dated by the end of the session that supplies its point, so "how long until enough" has an estimate |
+| **Inconclusive** | More than a tenth of the `.jsonl` files found (those listed plus those with no readable header) have no readable header; or more than a tenth of admitted sessions are `torn` (tornness is only asked of admitted sessions, so it has its own denominator); or a store an outcome join needs could not be read. Nothing is concluded either way |
 
 **What "enough" licenses.** Building the miner, and nothing about what
 it will find. Thirty held-out points estimate the base rate itself only

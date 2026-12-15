@@ -435,7 +435,9 @@ v1's test could pass without measuring anything. The contract:
    the clean ones; untrusted episodes are counted (the census reports
    them) and train nothing that reaches a run.
 1. **A frozen split manifest**, written before mining: train,
-   validation and test; sorted, and grouped so that related sessions,
+   validation and test; cut by time over origin groups, earliest to
+   train and latest to test (`CONCEPT-CENSUS-DESIGN.md` §7.6 says why),
+   and grouped so that related sessions,
    repeats of one task, and a concept's own descendants never sit on
    more than one side. Mining reads training outcomes only.
 2. **Prefix only.** A concept is matched against the part of an episode
@@ -444,8 +446,11 @@ v1's test could pass without measuring anything. The contract:
 3. **The prediction record is persisted before outcomes are revealed.**
 4. **Declared in advance:** minimum support, independent held-out
    matches required, the baseline, the smallest improvement worth
-   having, how uncertainty is stated, and the correction for testing
-   many candidates at once.
+   having, how uncertainty is stated, the correction for testing
+   many candidates at once, and the shadow rate: how often a shadow
+   match must line up with what later happened, over how many matches,
+   before code admits a concept (§9). That number stands where the
+   owner's verdict would, so it is fixed before any shadow log is read.
 5. **Inconclusive is a result.** No matches, uniform or missing
    outcomes, an empty comparison, or all positives from one task family:
    each is reported as inconclusive and nothing is admitted.
@@ -638,8 +643,8 @@ any supporting run's was, or when a record could not be read).
 | 4 | Forgetting: suppression, dependency registration and deletion tests | See below. Covers nodes, manifest rows, indexes, queued work, weights, learned types, prediction records, shadow logs and the stable identifiers kept for graph entities (§5.1). Built before anything that names a session is written |
 | 5 | The evaluation contract (§8), the split manifest, then projection into the memory store | Frozen before any mining. The manifest names session identifiers, so it is protected and forgettable from its first write |
 | 6 | The miner over the pattern language | On fixtures it finds the authored patterns and none of the negatives. On real records: at least one concept passes held-out prediction at the declared effect size, or the result is reported inconclusive against step 3's counts |
-| 7 | A shadow reader: lookups logged, nothing shown. Only for concepts that passed step 6. With it, `CLAUDE.md`'s "a lane must not promote itself" gains its second written exception (ruling 1), in the same change | Shadow matches line up with what later happened at a stated rate |
-| 8 | The first delivery experiment, after a failed result | Paired on/off, with lookalike tasks where the concept should not fire |
+| 7 | A shadow reader: lookups logged, nothing shown. Only for concepts that passed step 6 | Shadow matches line up with what later happened at a stated rate |
+| 8 | The admission rule of §9 (shadow rate met, clean sources), the brake and the list the owner can read and revoke; then the first delivery experiment, after a failed result. This is the step where a lane admits itself, so `CLAUDE.md`'s "a lane must not promote itself" gains its second written exception here, in the same change, saying what makes it one: ruling 1, a measured gate (held-out prediction, then shadow at the declared rate) and a reversible demotion | Paired on/off, with lookalike tasks where the concept should not fire |
 | 9 | Labels, word search, the single query interface | Parity with the tools it wraps |
 | 10 | Proposed edges; reinterpretation; organising structure (§10) | Each its own measure |
 
