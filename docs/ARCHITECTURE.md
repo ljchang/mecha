@@ -5510,9 +5510,10 @@ reply has had a review show its list, so only it follows one; an unheld
 reply is addressed as before, Gmail's to the sender. The owner's own
 message and `from_only` do not follow it, and one that does not read as
 an address leaves no list. On Outlook the `Reply-To` is Graph's own
-`replyTo` property, the one Graph's reply follows; the header is absent
-for mail from inside the organisation and carries no completeness
-guarantee, so reading it would take "dropped" for "none". The server
+`replyTo` property, the one Graph's reply follows; the header carries
+no completeness guarantee, so reading it would take "dropped" for
+"none". A `Reply-To` that names only the owner reaches nobody, so the
+sender is answered. The server
 cannot tell a release from a model's call, so the harness keeps
 the argument to the release (`effect::release_only_arg`,
 `carried::release_only_refusal`): the tool wrapper refuses it on any call

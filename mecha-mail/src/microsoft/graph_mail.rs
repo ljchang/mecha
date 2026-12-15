@@ -1953,9 +1953,9 @@ fn recipients(list: &str) -> Vec<Value> {
 /// Where an Outlook message asks for replies: Graph's own `replyTo`, which
 /// is what Graph's reply follows and comes back with every read that
 /// selects it, empty when there is none. `internetMessageHeaders` carries
-/// no completeness guarantee and is absent for mail from inside the
-/// organisation, so reading the header there would take "dropped" for
-/// "none", and a held reply would answer the sender where Graph would not.
+/// no completeness guarantee (`headers_complete` is `None` for that
+/// reason), so reading the header would take "dropped" for "none", and a
+/// held reply would answer the sender where Graph would not.
 /// The header is the fallback only for a read that did not return the
 /// property at all.
 fn outlook_reply_to(msg: &Value, headers: Option<&[Value]>) -> Option<String> {
@@ -3637,8 +3637,8 @@ mod tests {
         assert_eq!(calls(&kept).last().unwrap(), "delete draft-1");
     }
 
-    /// Review of #1083: `internetMessageHeaders` is absent for mail from
-    /// inside the organisation and carries no completeness guarantee, so a
+    /// Review of #1083: `internetMessageHeaders` carries no completeness
+    /// guarantee, so a
     /// `Reply-To` read only from it took "dropped" for "none", and a held
     /// reply answered the sender where Graph's own reply would not. Graph's
     /// `replyTo` decides; the header is read only when the property did

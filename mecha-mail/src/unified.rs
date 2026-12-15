@@ -2217,7 +2217,13 @@ fn addressed(
         }
     };
     if !own_message {
-        if asked.is_empty() {
+        // Decided before the other recipients are added: a `Reply-To`
+        // that names only the owner asked for replies at nobody a reply
+        // can reach, so the sender is answered. Left to the empty-list
+        // fallback below, a reply-all would have filled the list with the
+        // other recipients first and dropped the sender (review of #1083).
+        let reachable = asked.iter().any(|a| !a.trim().is_empty() && !is_self(a));
+        if !reachable {
             push(&mut to, &target.from_address);
         }
         for a in asked {
@@ -6014,6 +6020,27 @@ mod tests {
         assert_eq!(
             held_recipients(&mine, me, false, false),
             Ok(Exactly::one("priya@x.edu"))
+        );
+
+        // A Reply-To that names only the owner reaches nobody, so the
+        // sender is answered, and a reply-all keeps them with the others.
+        let mut me_only = asks.clone();
+        me_only.reply_to = Some("Owner@Example.edu".into());
+        assert_eq!(
+            held_recipients(&me_only, me, false, false),
+            Ok(Exactly::one("priya@x.edu"))
+        );
+        assert_eq!(
+            held_recipients(&me_only, me, true, false),
+            Ok(Exactly {
+                to: vec!["priya@x.edu".into(), "bob@y.com".into()],
+                cc: vec!["chair@x.edu".into()],
+            })
+        );
+        assert_eq!(
+            held_recipients(&me_only, me, true, false).map(|h| (h.to, h.cc)),
+            Ok(reply_recipients(&me_only, me, true)),
+            "the same people as the reply unheld"
         );
 
         // Unreadable: no held list, and still answerable to the sender alone.
