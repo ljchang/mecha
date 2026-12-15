@@ -62,6 +62,9 @@ more reliably, safely and autonomously with it than without.
 ## 2. What exists today
 
 More than v1 said. The design extends these; it does not start a store.
+The memory store and everything written to it are behind the
+`memory-prototype` build feature: present in the installed build, not
+in a default one.
 
 | Piece | Where | What it does |
 |---|---|---|
@@ -496,7 +499,9 @@ never happens. So **admission is computed, with no owner gate**:
   concept is looked up and logged, never shown, until its shadow matches
   line up with what later happened at a declared rate.
 - **Then code admits it** as provisional, if every source is authorised
-  and clean (§7.1).
+  and clean (§7.1). Admission says the concept predicts. Whether
+  delivering it helps is a separate test, the paired on/off trial of §8
+  item 9, and the first delivery is that experiment (step 8).
 - **Independence is by origin, decided by code.** Two runs of one task,
   a retry, or anything a concept's own delivery produced are one origin.
   A run that followed a delivered concept never corroborates it.
@@ -592,8 +597,17 @@ Limits: one or two items; nothing twice in a run; provisional marked as
 such; framed as a hypothesis that verifies nothing; the tool surface the
 same in both arms of any comparison; the delivery wording registered so
 it is not recaptured as the owner's speech or as independent evidence;
-and the conversation's taint updated, since a delivery quotes what
-earlier runs read.
+and the conversation's taint updated, by axis. A delivery arms
+`private`, as the situation brief does (`fold_situation_brief`): it is
+drawn from the owner's earlier runs. A structural concept's delivery
+does **not** arm `untrusted`: §7.1 admits only clean, complete coverage
+and the harness renders it from verified bindings, so no outside byte
+is in it. That matters because the first moment is after a failed
+call: arming `untrusted` there would have the interlock refuse the very
+retry the delivery is for, in any conversation already holding private
+data, and would end learning for the session. The existing prose
+deliveries keep their own rule (`tool::concepts`: outside content when
+any supporting run's was, or when a record could not be read).
 
 ## 12. How the rest of the harness uses it
 
@@ -618,7 +632,7 @@ earlier runs read.
 | 4 | Forgetting: suppression, dependency registration and deletion tests | See below. Covers nodes, manifest rows, indexes, queued work, weights, learned types, prediction records, shadow logs and the stable identifiers kept for graph entities (§5.1). Built before anything that names a session is written |
 | 5 | The evaluation contract (§8), the split manifest, then projection into the memory store | Frozen before any mining. The manifest names session identifiers, so it is protected and forgettable from its first write |
 | 6 | The miner over the pattern language | On fixtures it finds the authored patterns and none of the negatives. On real records: at least one concept passes held-out prediction at the declared effect size, or the result is reported inconclusive against step 3's counts |
-| 7 | A shadow reader: lookups logged, nothing shown. Only for concepts that passed step 6 | Shadow matches line up with what later happened at a stated rate |
+| 7 | A shadow reader: lookups logged, nothing shown. Only for concepts that passed step 6. With it, `CLAUDE.md`'s "a lane must not promote itself" gains its second written exception (ruling 1), in the same change | Shadow matches line up with what later happened at a stated rate |
 | 8 | The first delivery experiment, after a failed result | Paired on/off, with lookalike tasks where the concept should not fire |
 | 9 | Labels, word search, the single query interface | Parity with the tools it wraps |
 | 10 | Proposed edges; reinterpretation; organising structure (§10) | Each its own measure |

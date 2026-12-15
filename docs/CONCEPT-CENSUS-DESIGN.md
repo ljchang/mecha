@@ -18,7 +18,7 @@ no content, names no session, and writes nothing to the home.
 
 | It | Rule |
 |---|---|
-| Reads | Session files in `Session::default_dir()`, through `Session::list_counting`; the tool surfaces a session cites (`surface::SurfaceStore::load`); for eligibility (checks 7 and 10) and grouping, the question store, the run markers and the trigger ledger; for outcome joins, the outbox, the expectation verdicts and the closure ledger |
+| Reads | Session files in `Session::default_dir()`, through `Session::list_counting`; the tool surfaces a session cites (`surface::SurfaceStore::load`); for eligibility (checks 7 and 11) and grouping, the question store, the run markers and the trigger ledger; for outcome joins, the outbox, the expectation verdicts and the closure ledger |
 | Never reads | Persona chats (`persona::Store::sessions_dir`, a different directory), experiment trial homes, the memory store, the knowledge graph, mail, anything over a network |
 | Asks | No model and no server |
 | Writes | A report to standard output, and the same as JSON on request. Nothing under the mecha home, no ledger, no cache |
@@ -66,7 +66,8 @@ funnel's rows are disjoint and sum to the admitted population.
 | 7 | `parked` | The outcome's `stop_cause` is not `StopCause::Parked`, and no `questions::Question` naming this session `is_open()` | Outcome; question store |
 | 8 | `owed` | No tool result still beginning `imagegen::BEING_MADE` without a `Record::LateResult` for it, and no `Record::PendingNote` after the outcome (`Transcript::pending_notes`) | Records |
 | 9 | `uncovered` | A `Record::Taint` checkpoint covers the last message: `TaintTimeline::covering(last)` is `Some` | Unknown provenance is never clean, and a session with unknown provenance cannot be placed in §7.5 |
-| 10 | `live` | No live run marker names the session, asked through the readers that cannot hide a store they could not read: `RunMarkers::live_names` with `peek_checked` for task runs, and `LiveNames::unreadable` of zero (an unreadable marker is counted there and not returned as a name, so a non-zero count stops the census); `trigger`'s `live_writer_checked`. Not `RunMarkers::live_writer_of`, which answers "no writer" for a marker directory it failed to read; the outcome's `RunStats::ended_at` is recorded and at least 24 hours before the census started; and the file's length is the same after reading as before | Interactive surfaces write no marker, which is why the quiet period exists. A marker store that cannot be read stops the census |
+| 10 | `untimed` | The outcome's `RunStats::ended_at` is recorded. Outcomes written before the field have none, and without it the quiet period of check 11 cannot be asked. Its own row because "an old row has no end time" and "a run is in flight" are opposite findings | Outcome |
+| 11 | `live` | No live run marker names the session, asked through the readers that cannot hide a store they could not read: `RunMarkers::live_names` with `peek_checked` for task runs, and `LiveNames::unreadable` of zero (an unreadable marker is counted there and not returned as a name, so a non-zero count stops the census); `trigger`'s `live_writer_checked`. Not `RunMarkers::live_writer_of`, which answers "no writer" for a marker directory it failed to read; the outcome's `RunStats::ended_at` is at least 24 hours before the census started; and the file's length is the same after reading as before | Interactive surfaces write no marker, which is why the quiet period exists. A marker store that cannot be read stops the census |
 
 Deliberately **not** exclusions, each reported as a column over eligible
 sessions instead:
@@ -250,6 +251,22 @@ them after.
 | **Enough to build the miner** | Counting independent scoreable points (§7.3), which are at most one per origin group: at least 30 on the test side, with at least 5 succeeded and at least 5 not; and at least 90 on the train side. The two are sized to bind together under §7.6's 60 / 20 / 20 cut |
 | **Thin: record more first** | Anything less. The report then also gives the monthly rate of new clean scoreable points over the last three calendar months, in the same unit, so "how long until enough" has an estimate |
 | **Inconclusive** | More than a tenth of listed files are unreadable or `torn`, or a store an outcome join needs could not be read. Nothing is concluded either way |
+
+**What "enough" licenses.** Building the miner, and nothing about what
+it will find. With 30 held-out points and a rate near one half, a 95%
+interval is about 18 points either side, before any correction for
+testing several candidates. So step 6's declared effect size (design §8
+item 4) cannot honestly be smaller than that at this corpus size: a
+concept must move the forecast by roughly twenty points to be told from
+noise, and anything less is reported inconclusive, which is a result.
+The bar is set where mining becomes worth trying, on the judgement that
+waiting for a corpus that resolves small effects means months of
+recording first.
+
+**The census must be the build that wrote the records.** Check 2 counts
+a record kind this build cannot name as `torn`, so an older binary
+reading newer sessions fails toward inconclusive. Run it from the
+installed build, and ask the binary, not its date.
 
 Arrangement counts do not gate the miner: two hand-written arrangements
 are a floor on what the language can find, not a forecast of what
