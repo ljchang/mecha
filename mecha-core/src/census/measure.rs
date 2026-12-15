@@ -27,6 +27,9 @@ fn point(batches: &[Batch<'_>]) -> Option<Point> {
         terminal: next.is_none(),
         unsettled_first: batches[..at].iter().any(|b| b.outstanding != 0),
         several: failed.len() > 1,
+        // The retry was issued and its result never landed. Whether it
+        // worked is unknown, and unknown is not a failure.
+        unsettled_next: next.is_some_and(|b| b.outstanding != 0),
         retried: retry.is_some_and(|b| !failed.is_disjoint(&b.issued)),
         succeeded: retry.is_some_and(|b| !failed.is_disjoint(&b.passed)),
     })
@@ -41,7 +44,14 @@ struct Traffic {
     draft: bool,
 }
 
-fn calls(messages: &[Message], drafts: Option<&BTreeSet<String>>) -> (Traffic, Option<Point>) {
+/// The outbox's notice for a staged call. Nothing ran: it is no tool's
+/// answer, so it is neither a finished call nor a success.
+const STAGED: &str = "Drafted, not sent:";
+
+type Walked = (Traffic, Option<Point>, crate::tool::episodes::Refused);
+
+fn calls(messages: &[Message], drafts: Option<&BTreeSet<String>>) -> Walked {
+    let mut staged = crate::tool::episodes::Refused::new();
     let mut batches = Vec::<Batch>::new();
     let mut pending = BTreeMap::new();
     let mut services = BTreeSet::new();
@@ -51,14 +61,14 @@ fn calls(messages: &[Message], drafts: Option<&BTreeSet<String>>) -> (Traffic, O
         let mut batch = None;
         for block in &m.content {
             match block {
-                Block::ToolUse { id, name, .. } if m.role == Role::Assistant => {
+                Block::ToolUse { id, name, input } if m.role == Role::Assistant => {
                     let at = *batch.get_or_insert_with(|| {
                         batches.push(Batch::default());
                         batches.len() - 1
                     });
                     batches[at].issued.insert(name);
                     batches[at].outstanding += 1;
-                    pending.insert(id, (at, name.as_str()));
+                    pending.insert(id, (at, name.as_str(), input));
                     if drafts.is_some_and(|ids| ids.contains(id)) {
                         *matching.entry(id).or_insert(0usize) += 1;
                     }
@@ -69,7 +79,7 @@ fn calls(messages: &[Message], drafts: Option<&BTreeSet<String>>) -> (Traffic, O
                     is_error,
                 } => {
                     traffic.missing_origin |= !m.tool_provenance.contains_key(tool_use_id);
-                    let Some((at, name)) = pending.remove(tool_use_id) else {
+                    let Some((at, name, input)) = pending.remove(tool_use_id) else {
                         continue;
                     };
                     let batch = &mut batches[at];
@@ -77,6 +87,12 @@ fn calls(messages: &[Message], drafts: Option<&BTreeSet<String>>) -> (Traffic, O
                     if content.starts_with("Blocked by")
                         || content.starts_with("Denied by the user")
                     {
+                        continue;
+                    }
+                    if content.starts_with(STAGED) {
+                        // Handed to the extractor as refused, so no
+                        // arrangement role binds to a draft.
+                        staged.insert((name.to_owned(), input.to_string()));
                         continue;
                     }
                     traffic.finished += 1;
@@ -95,7 +111,7 @@ fn calls(messages: &[Message], drafts: Option<&BTreeSet<String>>) -> (Traffic, O
     traffic.services = services.len();
     // A provider can reuse an id. The outbox cannot locate one call then.
     traffic.draft = matching.values().any(|&n| n == 1);
-    (traffic, point(&batches))
+    (traffic, point(&batches), staged)
 }
 
 fn shapes(stores: &Stores<'_>, hash: Option<&str>) -> Option<Vec<ToolShape>> {
@@ -139,10 +155,10 @@ impl Sample {
         stores: &Stores<'_>,
     ) -> Self {
         let drafts = stores.drafts.as_ref().and_then(|d| d.calls.get(&meta.id));
-        let (traffic, point) = calls(&t.messages, drafts);
+        let (traffic, point, staged) = calls(&t.messages, drafts);
         let shapes = shapes(stores, t.hash.as_deref());
         let arrangement = shapes.as_ref().and_then(|shapes| {
-            let p = pattern::extract(&meta.id, &t.messages, shapes, &Default::default())?;
+            let p = pattern::extract(&meta.id, &t.messages, shapes, &staged)?;
             let services = [Some(&p.change), Some(&p.enabler), p.closer.as_ref()]
                 .into_iter()
                 .flatten()
@@ -299,6 +315,7 @@ impl Predictions {
         self.terminal += usize::from(p.terminal);
         self.unsettled_first += usize::from(p.unsettled_first);
         self.several_failed_tools += usize::from(p.several);
+        self.unsettled_next += usize::from(p.unsettled_next);
         if p.scoreable() {
             self.scoreable += 1;
             self.retried += usize::from(p.retried);
@@ -465,12 +482,14 @@ pub(super) fn groups(
     (Some(out), recent)
 }
 
-pub(super) fn reading(m: &Measures, skipped: usize, total: usize) -> Reading {
+/// `skipped` of `total` files found had no readable header. Tornness is
+/// only asked of admitted sessions, so it has its own denominator.
+pub(super) fn reading(m: &Measures, skipped: usize, total: usize, admitted: usize) -> Reading {
     let Some(support) = &m.independence_upper_bound else {
         return Reading::Inconclusive;
     };
     let test = &support.test;
-    if skipped + m.excluded.torn > total / 10 || m.outcomes.any.is_none() {
+    if skipped > total / 10 || m.excluded.torn > admitted / 10 || m.outcomes.any.is_none() {
         Reading::Inconclusive
     } else if support.train.clean_scoreable >= 90
         && test.clean_scoreable >= 30

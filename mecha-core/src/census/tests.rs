@@ -413,8 +413,26 @@ fn points_are_settled_and_scored_by_distinct_tool_in_the_next_batch() {
     );
     f.save(&denied);
     f.save(&retry("failed", false));
+    // A retry whose result never landed is unknown, never a failed retry.
+    let mut hanging = session("hanging");
+    batch(&mut hanging, &[("a", "x", json!({}), Some(("fail", true)))]);
+    batch(&mut hanging, &[("b", "x", json!({}), None)]);
+    f.save(&hanging);
+    // A staged draft ran nothing: not a call, and not a success.
+    let mut drafted = session("drafted");
+    batch(
+        &mut drafted,
+        &[(
+            "a",
+            "x",
+            json!({}),
+            Some(("Drafted, not sent: staged", false)),
+        )],
+    );
+    f.save(&drafted);
     let m = f.report().measures.unwrap();
     let p = m.predictions;
+    assert_eq!(p.unsettled_next, 1);
     assert_eq!(
         (
             p.with_point,
@@ -422,7 +440,7 @@ fn points_are_settled_and_scored_by_distinct_tool_in_the_next_batch() {
             p.unsettled_first,
             p.several_failed_tools
         ),
-        (5, 1, 1, 1)
+        (6, 1, 1, 1)
     );
     assert_eq!(
         (p.scoreable, p.retried, p.succeeded, p.base_rate),
@@ -435,9 +453,9 @@ fn points_are_settled_and_scored_by_distinct_tool_in_the_next_batch() {
             m.calls.three_to_nine,
             m.calls.any_failed
         ),
-        (1, 3, 2, 5)
+        (2, 4, 2, 6)
     );
-    assert_eq!((m.calls.zero_services, m.calls.one_service), (1, 5));
+    assert_eq!((m.calls.zero_services, m.calls.one_service), (2, 6));
 }
 
 #[test]
@@ -651,6 +669,7 @@ fn missing_stores_are_unknown_and_marker_failures_stop_the_walk() {
     fs::write(&f.paths.closures, "bad").unwrap();
     fs::write(&f.paths.trigger_ledger, "bad").unwrap();
     fs::remove_dir(&f.paths.surfaces).unwrap();
+    fs::write(&f.paths.surfaces, "bad").unwrap();
     fs::write(f.paths.appraisals.join("verdicts.jsonl"), "bad").unwrap();
     fs::write(f.paths.outbox.join("broken.json"), "bad").unwrap();
     let report = f.report();
@@ -676,7 +695,7 @@ fn missing_stores_are_unknown_and_marker_failures_stop_the_walk() {
             && m.outcomes.resolved_draft.is_none()
             && m.outcomes.expectation.is_none()
     );
-    assert!(!f.paths.surfaces.exists());
+    assert!(f.paths.surfaces.is_file());
     fs::write(f.paths.task_markers.join("bad.running"), "bad").unwrap();
     assert!(f.report().measures.is_none());
     fs::write(f.paths.questions.join("bad.json"), "bad").unwrap();
@@ -719,12 +738,12 @@ fn reading_boundaries_and_calendar_months() {
     assert_eq!(report.reading, Reading::ThinRecordMoreFirst);
     assert_eq!(report.new_clean_scoreable_per_month, Some(166. / 3.));
     let mut m = report.measures.unwrap();
-    let decide = |m: &Measures| measure::reading(m, 1, 10);
+    let decide = |m: &Measures| measure::reading(m, 1, 10, 9);
     let s = m.independence_upper_bound.as_mut().unwrap();
     s.test.clean_scoreable = 30;
     s.test.succeeded = 25;
     assert_eq!(decide(&m), Reading::EnoughToBuildTheMiner);
-    assert_eq!(measure::reading(&m, 1, 9), Reading::Inconclusive);
+    assert_eq!(measure::reading(&m, 1, 9, 9), Reading::Inconclusive);
     m.independence_upper_bound.as_mut().unwrap().test.succeeded += 1;
     assert_eq!(decide(&m), Reading::ThinRecordMoreFirst);
     let s = m.independence_upper_bound.as_mut().unwrap();
@@ -812,7 +831,12 @@ fn missing_outcome_alone_overrides_thin_and_new_words_fail_closed() {
     for path in [&f.paths.closures, &f.paths.trigger_ledger] {
         fs::remove_file(path).unwrap();
     }
-    for path in [&f.paths.questions, &f.paths.outbox, &f.paths.task_markers] {
+    for path in [
+        &f.paths.questions,
+        &f.paths.outbox,
+        &f.paths.task_markers,
+        &f.paths.surfaces,
+    ] {
         fs::remove_dir(path).unwrap();
     }
     let report = f.report();

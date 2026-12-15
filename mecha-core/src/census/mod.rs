@@ -182,6 +182,7 @@ pub struct Predictions {
     pub terminal: usize,
     pub unsettled_first: usize,
     pub several_failed_tools: usize,
+    pub unsettled_next: usize,
     pub scoreable: usize,
     pub retried: usize,
     pub succeeded: usize,
@@ -267,6 +268,7 @@ struct Arrangement {
 struct Point {
     unsettled_first: bool,
     several: bool,
+    unsettled_next: bool,
     terminal: bool,
     retried: bool,
     succeeded: bool,
@@ -274,7 +276,7 @@ struct Point {
 
 impl Point {
     fn scoreable(&self) -> bool {
-        !self.terminal && !self.several
+        !self.terminal && !self.several && !self.unsettled_next
     }
 }
 
@@ -325,6 +327,7 @@ pub fn count(paths: &Paths, now: DateTime<Utc>) -> Report {
         true
     });
     let total = population.listed;
+    let admitted = population.admitted;
     report.population = Some(population);
     let Some(stores) = stores else { return report };
     let mut measures = stores.measures();
@@ -341,7 +344,7 @@ pub fn count(paths: &Paths, now: DateTime<Utc>) -> Report {
     }
     let (independence, recent) = measure::groups(rows, &stores, now);
     measures.independence_upper_bound = independence;
-    report.reading = measure::reading(&measures, skipped, total);
+    report.reading = measure::reading(&measures, skipped, total, admitted);
     if report.reading == Reading::ThinRecordMoreFirst {
         report.new_clean_scoreable_per_month = Some(recent as f64 / 3.);
     }

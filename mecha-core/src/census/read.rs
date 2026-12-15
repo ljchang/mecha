@@ -199,8 +199,18 @@ impl<'a> Stores<'a> {
         );
         let stores = Self {
             paths,
-            surfaces: check(unavailable, Store::Surfaces, directory(&paths.surfaces))
-                .map(|_| SurfaceStore::read_only(&paths.surfaces)),
+            // Absent is empty here too: no surface loads, so every session
+            // is counted as one that could not be asked.
+            surfaces: check(
+                unavailable,
+                Store::Surfaces,
+                if absent(&paths.surfaces) {
+                    Ok(())
+                } else {
+                    directory(&paths.surfaces).map(|_| ())
+                },
+            )
+            .map(|_| SurfaceStore::read_only(&paths.surfaces)),
             carries: check(
                 unavailable,
                 Store::TriggerLedger,
