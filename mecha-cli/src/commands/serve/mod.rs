@@ -1013,6 +1013,13 @@ fn api() -> gate::Owned {
         .at("/api/outbox", Owner::Core, get(review::list))
         .at("/api/outbox/{id}", Owner::Core, get(review::detail))
         .at("/api/outbox/{id}/file", Owner::Core, get(review::file))
+        // The mail program answers this one, so it is the mail feature's:
+        // with mail off the gate says so, and not "install mecha-mail".
+        .at(
+            "/api/outbox/{id}/recipients",
+            Owner::Of(Feature::Mail),
+            get(review::recipients),
+        )
         .at(
             "/api/outbox/{id}/approve",
             Owner::Core,

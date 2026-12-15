@@ -9192,6 +9192,33 @@ not be read is `null`, said in words, never shown as a chat with no drafts.
 The live event still draws the card first; the read that follows replaces
 it by id.
 
+**A reply released from the web is held to the recipients its review
+showed** (`DRAFTS-HOME-DESIGN.md` §3.5). Both web cards read who the reply
+would reach (`ReplyRecipients.svelte`, `GET /api/outbox/{id}/recipients`,
+a route of the mail feature, which asks `mecha-mail reply-recipients` with
+the draft's own arguments),
+show the addresses in full as text, and send them with the approve.
+`review::approve` passes them to `mecha outbox approve
+--expect-recipients`, and the release hands them to the tool beside the
+draft's arguments and never in them (`held_args`): in `args` every held
+release would read as the owner's edit. The mail server works the list
+out again at the send and refuses when it differs (§mecha-mail). Three
+refusals keep this from degrading silently. The page offers no Send for a
+reply whose recipients it could not read. The route refuses a reply that
+arrives without a list, since a page that showed none is how a reply
+reached its own writer (2026-12-13). And the release refuses a tool that
+does not keep the argument for a release (`Tool::release_only_arg`),
+because any other would drop it and send unheld; a mail server too old to
+take it is refused by the tool wrapper, which read the server's own word
+for it (§mecha-mail). A release that holds nothing drops a list the draft itself
+carries. The route knows a held reply by its tool's name
+(`review::held_reply`: a `mail_reply` on a thread), and the release by
+mecha's own table, which speaks only for the operator's mail server. So
+another server's tool of that name would be shown a list read from the
+owner's mailbox and then refused at release, sendable from the terminal
+alone. The terminal, the TUI, Slack and the call make no live read and
+release as they did.
+
 In a call the same offer has to be spoken and answered aloud, which is a
 different problem, because the answer arrives as *text in the model's own
 medium*. Four decisions carry it (`voice/confirm.rs`,

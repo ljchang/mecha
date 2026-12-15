@@ -143,6 +143,13 @@ pub enum Cmd {
         /// default.
         #[arg(long, short = 'y')]
         yes: bool,
+        /// Hold a reply to the recipients its review showed, as JSON:
+        /// `{"to": [..], "cc": [..]}`. The send is refused when the thread
+        /// now gives another list. One draft only. A review that read the
+        /// recipients passes this; without it a reply goes as the thread
+        /// stands at the send.
+        #[arg(long, value_name = "JSON")]
+        expect_recipients: Option<String>,
     },
     /// Record the observed outcome of an uncertain delivery. Does not resend.
     Reconcile {
@@ -242,8 +249,21 @@ pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
             result.map(|_| ())
         }
         Cmd::Review { selection } => review(global, &store, &selection, acting_actor()).await,
-        Cmd::Approve { selection, yes } => {
-            send(global, &store, &selection, yes, acting_actor()).await
+        Cmd::Approve {
+            selection,
+            yes,
+            expect_recipients,
+        } => {
+            let held = expect_recipients.as_deref().map(held_list).transpose()?;
+            send(
+                global,
+                &store,
+                &selection,
+                yes,
+                acting_actor(),
+                held.as_ref(),
+            )
+            .await
         }
         Cmd::Reconcile {
             id,
@@ -1332,7 +1352,13 @@ impl Surface {
     /// **The caller must hold the store lock**, because the pending check is
     /// [`claim_for_release`] and it has to happen inside that lock. `by` is
     /// who is releasing ([`acting_actor`]), stamped on the resolved item.
-    async fn release(&self, store: &OutboxStore, item: &OutboxItem, by: Actor) -> Result<String> {
+    async fn release(
+        &self,
+        store: &OutboxStore,
+        item: &OutboxItem,
+        by: Actor,
+        held: Option<&Value>,
+    ) -> Result<String> {
         let item = &claim_for_release(store, item)?;
         let Some(tool) = self.tools.registry.get(&item.tool) else {
             // Recorded like every other release failure: this one dies before
@@ -1351,6 +1377,27 @@ impl Surface {
             store.record_error(&item.id, &msg)?;
             bail!("{msg}");
         };
+        // The list this release is held to rides beside the draft's
+        // arguments and is never written into them: in `args` it would make
+        // an unchanged release read as the owner's edit. A tool that does
+        // not keep the argument for a release would ignore it and send
+        // unheld, so that is refused here, before anything is dispatched.
+        // With no list, a value the draft itself carries is dropped: the
+        // word is the release's, and this release said nothing. A draft can
+        // carry one, since `update_args` writes a pending draft's arguments
+        // whole (`mecha outbox edit`, so a run's shell) and an older mecha
+        // staged whatever a model wrote (review of #1083).
+        let args = match held {
+            None => unheld_args(&item.args, tool.release_only_arg()),
+            Some(list) => match held_args(&item.args, list, tool.release_only_arg()) {
+                Ok(args) => args,
+                Err(why) => {
+                    let msg = format!("`{}` {why}", item.tool);
+                    store.record_error(&item.id, &msg)?;
+                    bail!("{msg}");
+                }
+            },
+        };
         // Durable before dispatch. A crash, timeout or lost acknowledgement
         // must leave uncertainty, never a pending draft that retries blindly.
         store.begin_delivery(&item.id)?;
@@ -1361,14 +1408,6 @@ impl Surface {
             outbox_release: Some(mecha_core::carried::store_dir(store.root())),
             ..self.ctx.clone()
         };
-        // The release's own argument is the release's to set, and this one
-        // sets none. A draft can still carry it: `update_args` writes a
-        // pending draft's arguments whole, from `mecha outbox edit` and so
-        // from a run's shell, and an older mecha staged whatever a model
-        // wrote. Left in, it would switch a reply onto the held path, the
-        // one that follows a `Reply-To`, with no review having shown where
-        // that goes (review of #1083).
-        let args = unheld_args(&item.args, tool.release_only_arg());
         let output = match tool.call(args, &ctx).await {
             Ok(out) => out,
             Err(e) => {
@@ -1399,6 +1438,56 @@ impl Surface {
         store.resolve_with_output(&item.id, "sent", None, Some(kept), by)?;
         Ok(output.content.trim().to_string())
     }
+}
+
+/// The argument a held release adds to a reply ([`held_args`]).
+const HELD: &str = "expect_recipients";
+
+/// `--expect-recipients`, checked for shape before anything is sent: an
+/// object with a `to` that names someone. The mail server checks it again;
+/// this is so a malformed flag fails as a flag and not as a send.
+fn held_list(raw: &str) -> Result<Value> {
+    let list: Value = serde_json::from_str(raw)
+        .map_err(|e| anyhow::anyhow!("--expect-recipients is not JSON: {e}"))?;
+    let addresses = |field: &str| -> Option<usize> {
+        match list.get(field) {
+            None | Some(Value::Null) => Some(0),
+            Some(Value::Array(a)) => a
+                .iter()
+                .all(|v| v.as_str().is_some_and(|s| !s.trim().is_empty()))
+                .then_some(a.len()),
+            Some(_) => None,
+        }
+    };
+    match (list.is_object(), addresses("to"), addresses("cc")) {
+        (true, Some(to), Some(_)) if to > 0 => Ok(list),
+        _ => bail!(
+            "--expect-recipients must be {{\"to\": [addresses], \"cc\": [addresses]}} with at least one `to`"
+        ),
+    }
+}
+
+/// A draft's arguments with the list its release is held to. `Err` when the
+/// tool does not keep that argument for a release (`Tool::release_only_arg`,
+/// from mecha's own table): any other tool would drop the list and send to
+/// whoever the thread gives, which is the send the list is there to stop.
+/// A mail server too old to take it is refused by the tool itself, which
+/// read the server's word for it (`carried::release_only_refusal`). A list the
+/// draft already carries is replaced: the one compared is the one the
+/// review showed.
+fn held_args(args: &Value, list: &Value, kept: Option<&str>) -> Result<Value, String> {
+    if kept != Some(HELD) {
+        return Err(format!(
+            "cannot be held to the recipients this review showed: it is not a reply mecha \
+             holds with `{HELD}`. Nothing was sent."
+        ));
+    }
+    let mut args = args.clone();
+    let Some(map) = args.as_object_mut() else {
+        return Err("has arguments that are not an object. Nothing was sent.".into());
+    };
+    map.insert(HELD.to_string(), list.clone());
+    Ok(args)
 }
 
 /// A draft's arguments for a release that holds it to nothing: as they are,
@@ -1491,6 +1580,7 @@ async fn send(
     selection: &Selection,
     yes: bool,
     by: Actor,
+    held: Option<&Value>,
 ) -> Result<()> {
     // Held across the whole batch, execution included: two concurrent `send`s
     // of the same item must not both pass the pending check and double-send.
@@ -1502,6 +1592,13 @@ async fn send(
         if item.status != "pending" {
             bail!("outbox item {} is {}, not pending", item.id, item.status);
         }
+    }
+    // One list is one draft's: the review that read it was of one reply.
+    if held.is_some() && items.len() != 1 {
+        bail!(
+            "--expect-recipients holds one draft to its recipients, and {} were selected",
+            items.len()
+        );
     }
     let tainted: Vec<&OutboxItem> = items.iter().filter(|i| i.taint.trifecta_armed()).collect();
 
@@ -1547,7 +1644,7 @@ async fn send(
     let (mut sent, mut failed) = (0usize, 0usize);
     for item in &items {
         let release = match surfaces.for_item(global, item).await {
-            Ok(surface) => surface.release(store, item, by).await,
+            Ok(surface) => surface.release(store, item, by, held).await,
             // A surface that cannot be built is a failure of this item's
             // release, so it is recorded like one — and only this item's:
             // the next draft may name a workspace that builds fine.
@@ -1656,7 +1753,7 @@ async fn review(
                     let release = match surfaces.for_item(global, &current).await {
                         Ok(surface) => {
                             let _lock = store.lock()?;
-                            surface.release(store, &current, by).await
+                            surface.release(store, &current, by, None).await
                         }
                         Err(e) => match store.lock() {
                             Ok(lock) => Err(record_release_failure(store, &lock, &current.id, e)),
@@ -2422,7 +2519,7 @@ mod tests {
             .insert(Arc::new(Holding(seen.clone())));
         let _lock = store.lock().unwrap();
         surface
-            .release(&store, &staged, Actor::Owner)
+            .release(&store, &staged, Actor::Owner, None)
             .await
             .unwrap();
         assert_eq!(
@@ -2509,7 +2606,7 @@ mod tests {
             let _lock = store.lock().unwrap();
 
             let err = surface
-                .release(&store, &staged, Actor::Owner)
+                .release(&store, &staged, Actor::Owner, None)
                 .await
                 .unwrap_err()
                 .to_string();
@@ -2530,6 +2627,147 @@ mod tests {
                 );
                 assert!(after.ensure_delivery_ready().is_err());
             }
+        }
+    }
+
+    /// A release held to a list hands it to the tool beside the draft's own
+    /// arguments, and the draft is not changed by it: in `args` every held
+    /// release would read as the owner's edit. A tool that does not keep
+    /// the argument for a release would drop it and send unheld, so it is
+    /// never called.
+    #[tokio::test]
+    async fn a_held_release_hands_the_list_to_the_tool_and_never_to_one_that_would_drop_it() {
+        use std::sync::{Arc, Mutex};
+        struct Reply {
+            declares: bool,
+            got: Arc<Mutex<Vec<serde_json::Value>>>,
+        }
+        #[async_trait::async_trait]
+        impl mecha_core::tool::Tool for Reply {
+            fn name(&self) -> &str {
+                "mail__mail_reply"
+            }
+            fn description(&self) -> &str {
+                "replies"
+            }
+            fn input_schema(&self) -> serde_json::Value {
+                json!({"type": "object", "properties": {"thread_id": {"type": "string"}}})
+            }
+            fn release_only_arg(&self) -> Option<&'static str> {
+                self.declares.then_some("expect_recipients")
+            }
+            async fn call(
+                &self,
+                args: serde_json::Value,
+                _: &mecha_core::tool::ToolCtx,
+            ) -> anyhow::Result<mecha_core::tool::ToolOutput> {
+                self.got.lock().unwrap().push(args);
+                Ok(mecha_core::tool::ToolOutput::ok("replied"))
+            }
+        }
+        let list = json!({"to": ["priya@example.edu"], "cc": []});
+        // A draft that already carries a list: the release's replaces it.
+        let drafted = json!({"thread_id": "t1", "expect_recipients": {"to": ["x@example.com"]}});
+
+        for declares in [true, false] {
+            let store = temp_store();
+            let staged = store
+                .stage(
+                    "mail__mail_reply",
+                    OutboxKind::Message,
+                    drafted.clone(),
+                    Default::default(),
+                    mecha_core::outbox::Provenance {
+                        anticipation: None,
+                        filled_defaults: Vec::new(),
+                        session_id: None,
+                        workspace: None,
+                        call_id: None,
+                    },
+                )
+                .unwrap();
+            let got = Arc::new(Mutex::new(Vec::new()));
+            let mut surface = empty_surface();
+            surface.tools.registry.insert(Arc::new(Reply {
+                declares,
+                got: got.clone(),
+            }));
+            let _lock = store.lock().unwrap();
+            let released = surface
+                .release(&store, &staged, Actor::Owner, Some(&list))
+                .await;
+            let after = store.item(&staged.id).unwrap();
+            let got = got.lock().unwrap();
+            assert_eq!(after.args, drafted, "the draft itself is not rewritten");
+            assert!(!after.edited(), "and a held release is not an edit");
+            if declares {
+                released.unwrap();
+                assert_eq!(after.status, "sent");
+                assert_eq!(got.len(), 1);
+                assert_eq!(got[0]["expect_recipients"], list);
+                assert_eq!(got[0]["thread_id"], "t1");
+            } else {
+                let err = released.unwrap_err().to_string();
+                assert!(err.contains("Nothing was sent"), "{err}");
+                assert!(got.is_empty(), "the tool was never called");
+                assert_eq!(after.status, "pending");
+                assert!(!after.delivery_uncertain(), "no send was begun");
+                assert!(after
+                    .error
+                    .as_deref()
+                    .is_some_and(|e| e.contains("cannot be held")));
+            }
+        }
+
+        // With no list, the draft's arguments go as they are, less a list
+        // the draft itself carried: that word is the release's alone.
+        let store = temp_store();
+        let staged = store
+            .stage(
+                "mail__mail_reply",
+                OutboxKind::Message,
+                drafted.clone(),
+                Default::default(),
+                mecha_core::outbox::Provenance {
+                    anticipation: None,
+                    filled_defaults: Vec::new(),
+                    session_id: None,
+                    workspace: None,
+                    call_id: None,
+                },
+            )
+            .unwrap();
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let mut surface = empty_surface();
+        surface.tools.registry.insert(Arc::new(Reply {
+            declares: true,
+            got: got.clone(),
+        }));
+        let _lock = store.lock().unwrap();
+        surface
+            .release(&store, &staged, Actor::Owner, None)
+            .await
+            .unwrap();
+        assert_eq!(got.lock().unwrap()[0], json!({"thread_id": "t1"}));
+        assert_eq!(store.item(&staged.id).unwrap().args, drafted);
+    }
+
+    /// The flag is checked as a flag: a list that names nobody, or is not a
+    /// list, fails before any draft is touched.
+    #[test]
+    fn the_held_list_flag_is_checked_for_shape() {
+        assert!(held_list(r#"{"to": ["priya@example.edu"], "cc": []}"#).is_ok());
+        assert!(held_list(r#"{"to": ["priya@example.edu"]}"#).is_ok());
+        for bad in [
+            "priya@example.edu",
+            r#""priya@example.edu""#,
+            r#"{"to": []}"#,
+            r#"{"cc": ["priya@example.edu"]}"#,
+            r#"{"to": "priya@example.edu"}"#,
+            r#"{"to": [" "]}"#,
+            r#"{"to": ["priya@example.edu"], "cc": "x"}"#,
+        ] {
+            assert!(held_list(bad).is_err(), "{bad}");
         }
     }
 
@@ -2596,7 +2834,7 @@ mod tests {
         assert!(surface.ctx.outbox_release.is_none());
         let _lock = store.lock().unwrap();
         surface
-            .release(&store, &staged, Actor::Owner)
+            .release(&store, &staged, Actor::Owner, None)
             .await
             .unwrap();
         let sent = tool.0.lock().unwrap().clone().expect("the send ran");
@@ -2741,7 +2979,7 @@ mod tests {
             .unwrap();
 
         let err = empty_surface()
-            .release(&store, &staged, Actor::Owner)
+            .release(&store, &staged, Actor::Owner, None)
             .await
             .unwrap_err()
             .to_string();

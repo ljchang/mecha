@@ -1722,7 +1722,7 @@ impl OutboxStore {
 /// The shape of a store-minted id (`Session::new_id`: a timestamp, a hyphen,
 /// a uuid fragment). Checked before an id from the outside is joined onto the
 /// store root — nothing with a separator or a dot can name a file elsewhere.
-fn is_item_id(id: &str) -> bool {
+pub fn is_item_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 80
         && id
