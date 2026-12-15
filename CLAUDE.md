@@ -180,6 +180,8 @@ mail_triage.rs the front door's shape one directory over: a typed verdict per
 mail_write.rs a new email from the owner's instruction: a quarantined pass into the
              compose form; it stages nothing
 tool/        Tool trait, Registry, Approver, builtin.rs
+tool/pattern.rs bounded arrangements of finished calls, their canonical bytes and
+             bindings, checked against tool::concepts and unused by runs
 tool/code.rs `code`: a model's program over read-only tool results, as text it may print and
              typed local passes; built last, its reach the run's registry ∩ read effects
 interpreter/ the monty worker a program runs in: a process per program under bwrap or

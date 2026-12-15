@@ -13347,6 +13347,23 @@ into the ordinary web chat only, in `serve/chat.rs`'s turn task.
   file or a line that cannot be read.
 
 
+## Tool call patterns
+
+`tool::pattern` matches only the supplied prefix. Keep selection order in
+the identity. Bracket commits to the chosen tool's first success even if
+that leaves no enabler. An error must precede that success and have as many
+arguments as the widest success in the thread. Review of #877 caught a
+later refusal being quoted as its cause. Linked searches for the earliest
+second success that has both a qualifying first and a witness, which may
+lie between them.
+
+Version 1 numbers roles by binding order within each alternative. Only
+explicit aliases reuse a tool. Unknown syntax or a forward reference
+invalidates the whole pattern, since dropping one rule can promote another.
+Keep `concepts::extract` independent as the oracle. Compare the entire
+record, since the same bindings can still quote a different read or lose
+its outside origin.
+
 ## Recall
 
 `[features] recall`, off unless the owner turns it on: what the owner's
