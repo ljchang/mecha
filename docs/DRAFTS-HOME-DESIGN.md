@@ -313,6 +313,13 @@ approves, and a release approved there is held to them.
   is "not the owner's own". The episode has to say what happened: the
   owner changed who it went to and sent it. So the outcome for a
   re-addressed release is a word of its own, not `SentEdited` reused.
+  The word is only for a draft whose sole correction was its recipients.
+  One the owner both reworded and re-addressed stays `SentEdited`: its
+  wording change is a real correction, and `OutboxItem::mineable_as_writing`
+  (inside `outbox.rs`, the gate on what `mecha reflect` mines) asks for
+  exactly that word by `==`, where nothing fails to build if another
+  word arrives. With `SentEdited` kept, that gate is right untouched,
+  and the recipients mark is read beside the word wherever both matter.
   A seventh asks neither helper. `appraisal_store::observe` works the
   owner's act out inline, from `edited` and who released, so a
   re-addressed draft falls through to `ReleasedUnchanged` and an in-run
@@ -408,17 +415,20 @@ the result line. It is #1083 and #1085.
 ### 3.6 A new draft replaces the one it revises
 
 When a chat stages a draft through the same tool, to the same thread and
-answering the same message (or, for a new mail, the same recipients and
-subject), while an earlier one from that same chat is still waiting, the
-earlier one is the **older version** of a pair. The match is by tool, not
+answering the same message (or, for a new mail, the same sending
+account, recipients and subject), while an earlier one from that same
+chat is still waiting, the earlier one is the **older version** of a
+pair. The match is by tool, not
 by the page's kind: a reply and a forward on one thread are both "mail" to
 `kindOf`, and they are different acts to different people. The same is
 true of two replies that answer different messages on one thread: §3.5's
 rule reads To and Cc from the message answered, so their recipients can
 share nobody. So a reply matches on its `message_id` too, and two that
 name none match, since both then answer the newest; so do `reply_all`
-and `from_only`, which change the list the same way. The surfaces that
-list drafts show the pair together, newest first.
+and `from_only`, which change the list the same way. A new mail matches
+on its `account` for the same reason, and two that name none match:
+which mailbox a mail leaves from is part of what the act is. The
+surfaces that list drafts show the pair together, newest first.
 
 **The release is where it is enforced.** Staging takes no lock, so that the
 agent loop never waits on a review session (`outbox.rs`), and that stays.
