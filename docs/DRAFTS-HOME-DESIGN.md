@@ -187,9 +187,16 @@ approves, and a release approved there is held to them.
 - **The rule for who a reply reaches is mecha's own.** Its inputs are the
   thread, the message answered, `reply_all` and `from_only`, all read from
   the item's arguments at review and again at release, so the two
-  evaluations can differ only when the thread has. It answers the sender
-  (and with `from_only`, the sender alone), or the target's recipients when
-  the target is the owner's own message, keeps everyone on for reply-all,
+  evaluations differ when the thread has moved, or when the draft's own
+  arguments were changed in between (`mecha outbox edit --json` replaces
+  them whole, `reply_all` and `message_id` among them; the card's Edit
+  changes the body alone). Both are refused, and the refusal's words
+  have to be true of both: it says what the reply was approved to reach
+  and what it would reach now, and does not say the thread moved.
+  (#1083's sentence says "the thread as it is now"; a follow-up rewords
+  it.) The rule answers the sender (and with `from_only`, the sender
+  alone), or the target's recipients when the target is the owner's own
+  message, keeps everyone on for reply-all,
   and never addresses the owner, with one exception: a note to self, where
   the owner is the only recipient there is. The card says so when the list
   is the owner alone, since that is what §1's lost reply looked like.
@@ -216,8 +223,8 @@ approves, and a release approved there is held to them.
 - **At release:** mecha applies the same rule again to the thread as it is
   then, and compares the result with the list the card showed (the pin).
   If they differ, nothing is sent and the refusal names both lists. If they
-  agree, the reply goes to exactly that list. Graph does not take a list
-  with a reply: its `reply` takes a body and addresses it itself. So on
+  agree, the reply goes to exactly that list. Graph's own reply call
+  does not take a list: it takes a body and addresses it itself. So on
   Outlook the check is mecha's, on the draft path
   (`microsoft/graph_mail.rs`, `reply_to_only`): create the reply as a
   draft, set its recipients, read them back, refuse through
@@ -231,6 +238,15 @@ approves, and a release approved there is held to them.
   the pinned reply is refused and the refusal says so, on both providers.
   Outlook's read-back would catch an unreadable draft; Gmail has no
   read-back, so the rule is stated here and not left to that.
+- **A read that comes back short is a failed read.** Where the rule
+  reads the answered message's own To and Cc (reply-all, or the owner's
+  own message) and they did not come back whole
+  (`Email::recipients_complete`), there is no list: the card shows none
+  and offers no Send, and the release refuses. Otherwise the short list
+  would be shown as the whole one, approved, and then matched by a
+  release reading the same short list, which is the one error the
+  comparison cannot see. Outlook already refuses this for the owner's
+  own message; `held_recipients` refuses it on both providers.
 - **The pin never chooses a recipient.** The reply tools have no recipient
   field today, so a model cannot name who a reply reaches, and that stays.
   Unless the owner changes them (below), recipients come from mecha's rule
