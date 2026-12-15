@@ -301,7 +301,13 @@ open has shipped and is in HISTORY (#902 to #914). Open work:
   - **The end-to-end run, which starts with the owner.** Mark a statement
     mail in the web reader (or run `mecha-vault need` for a month), then
     ask a chat for that month. Nothing of that has run; the fetch that
-    worked was the owner's own command, outside any chat.
+    worked was the owner's own command, outside any chat. The gate is
+    more than the invoice arriving; `VAULT-DESIGN.md` §9's table has all
+    of it. Among it: the invoice matches its charge to the cent, a
+    canary token appears in no transcript, log or session record, and
+    with `block_sends_after_private` on the call is refused and says
+    why. The canary became checkable only once a real token was in the
+    vault.
   - **A paged list cannot be finished.** The first vendor's definition
     asked for pages, and the fetch failed after the first page, "there is
     no list where it says". The entry's use count read two, so the first
