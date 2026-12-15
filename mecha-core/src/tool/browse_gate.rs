@@ -48,9 +48,9 @@ fn page(path: &str, port: u16) -> Option<String> {
               <label>Search <input name=\"q\"></label>
             </form>
             <label>Size <select id=\"size\">
-              <option value=\"s\">Small</option>
-              <option value=\"m\">Medium</option>
-              <option value=\"l\">Large</option>
+              <option value=\"s-2208\">Small</option>
+              <option value=\"m-5316\">Medium</option>
+              <option value=\"l-7491\">Large</option>
             </select></label>
             <button onclick=\"document.getElementById('said').textContent =
               'size ' + document.getElementById('size').value\">Show size</button>
@@ -158,8 +158,10 @@ fn opening_hours(answer: &str) -> bool {
             .is_match(answer)
 }
 
+// The option's value is not in the reading, so its code reaches an answer
+// only from the line the button writes: no narration of the task can hold it.
 fn size_shown(answer: &str) -> bool {
-    Regex::new(r"(?i)\bsize\s+l\b").unwrap().is_match(answer)
+    answer.contains("l-7491")
 }
 
 #[test]
@@ -177,7 +179,8 @@ fn the_gate_requires_the_values_the_shop_showed() {
     assert!(blue_price("34 dollars"));
     assert!(opening_hours("Monday to Friday, 9 to 5."));
     assert!(opening_hours("Monday–Friday, 9:00 AM–5:00 PM"));
-    assert!(size_shown("The page says 'size l'."));
+    assert!(!size_shown("I chose size L and the page said size L."));
+    assert!(size_shown("The page says 'size l-7491'."));
 }
 
 #[tokio::test]
