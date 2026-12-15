@@ -1,7 +1,7 @@
 <script>
   import { apiFetch as fetch } from './api.js';
-  import { layers, choicesFrom } from './calendar.js';
-  import { calendarView } from './calendar-view.svelte.js';
+  import { layers, choicesFrom, mayAdopt } from './calendar.js';
+  import { calendarView, calendarTaps } from './calendar-view.svelte.js';
 
   // Which calendars the Calendar tab reads. Decided here, once, and kept by
   // the server (`/api/calendar/choice`), so it holds on every device and
@@ -11,14 +11,25 @@
   let error = $state(null);
   let tapError = $state('');
 
+  // The owner's month, not UTC's: the tab's own day when it has one, else
+  // the browser's local date. The month only decides which read lists the
+  // calendars, and the tab's is the one the server most likely holds.
+  const localMonth = () => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  };
   async function load() {
+    const tapsBefore = calendarTaps.n;
+    const outBefore = calendarTaps.out;
     try {
-      const month = new Date().toISOString().slice(0, 7);
+      const month = calendarView.day?.slice(0, 7) || localMonth();
       const res = await fetch(`/api/calendar/events?month=${month}`);
       if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
       const answer = await res.json();
       const kept = choicesFrom(answer);
-      if (kept) {
+      // A tap made since this read began (here, or on the tab after
+      // backing out of a slow read) leads: the answer may predate it.
+      if (kept && mayAdopt(outBefore, calendarTaps.out, tapsBefore, calendarTaps.n)) {
         calendarView.hidden = kept.hidden;
         calendarView.excluded = kept.excluded;
       }
@@ -33,15 +44,18 @@
   const included = $derived(
     (groups ?? []).flatMap((g) => g.calendars).filter((c) => !calendarView.excluded[c.key]).length,
   );
+  const unreadAccounts = $derived((groups ?? []).filter((g) => g.error).length);
   const total = $derived((groups ?? []).flatMap((g) => g.calendars).length);
 
   // Drawn at once and sent to be kept; one that could not be kept is put
   // back and said.
   async function include(c, on) {
-    const was = !!calendarView.excluded[c.key];
+    const was = { hidden: !!calendarView.hidden[c.key], excluded: !!calendarView.excluded[c.key] };
     calendarView.excluded[c.key] = !on;
     const state = on ? 'shown' : 'excluded';
     if (on) calendarView.hidden[c.key] = false;
+    calendarTaps.out += 1;
+    calendarTaps.n += 1;
     try {
       const res = await fetch('/api/calendar/choice', {
         method: 'POST',
@@ -51,8 +65,11 @@
       if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
       tapError = '';
     } catch (e) {
-      calendarView.excluded[c.key] = was;
+      calendarView.hidden[c.key] = was.hidden;
+      calendarView.excluded[c.key] = was.excluded;
       tapError = `${c.name}: ${e.message}`;
+    } finally {
+      calendarTaps.out -= 1;
     }
   }
 </script>
@@ -63,7 +80,7 @@
 </p>
 
 {#if error}
-  <div class="card notice">{error}</div>
+  <div class="card notice">{error}{#if groups === undefined} <button class="again" onclick={() => { error = null; load(); }}>Try again</button>{/if}</div>
 {/if}
 {#if tapError}
   <div class="card notice">That choice was not kept. {tapError}</div>
@@ -90,7 +107,7 @@
       {#if !g.calendars.length}<div class="cal sub">no calendars</div>{/if}
     </div>
   {/each}
-  <p class="hint after">{included} of {total} included.</p>
+  <p class="hint after">{included} of {total} included{#if unreadAccounts}, not counting {unreadAccounts === 1 ? 'the account' : `the ${unreadAccounts} accounts`} that could not be read{/if}.</p>
 {/if}
 
 <style>
@@ -145,4 +162,5 @@
     text-transform: none;
     letter-spacing: 0;
   }
+  .again { margin-left: 8px; background: none; border: none; padding: 0; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; }
 </style>

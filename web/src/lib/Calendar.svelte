@@ -7,7 +7,7 @@
   // that could not be read is named, and is never drawn as an empty week.
   import { untrack } from 'svelte';
   import { apiFetch as fetch } from './api.js';
-  import { calendarView } from './calendar-view.svelte.js';
+  import { calendarView, calendarTaps } from './calendar-view.svelte.js';
   import {
     weekStart, weekDates, weekday, addMonths, nowIn, layers, eventsOf, placeDays, placeMonth, clock, choicesFrom, mayAdopt,
     dayLabel, whenLine, asOf, ageSeconds, troubles, layerHues, DAY_NAMES, MIN_DRAWN, VIEWS, viewOf, monthOf, pageBy, rangeLabel,
@@ -179,17 +179,15 @@
   // the choices unless a tap was out when its read began or is now, or one
   // was made in between: the page's own taps lead, so a slow answer never
   // undoes one, and a choice made in another tab is learned at the next read.
-  let tapsOut = 0;
-  let taps = 0;
 
   async function read(m, refresh = false) {
-    const tapsBefore = taps;
-    const outBefore = tapsOut;
+    const tapsBefore = calendarTaps.n;
+    const outBefore = calendarTaps.out;
     const res = await fetch(`/api/calendar/events?month=${m}${refresh ? '&refresh=1' : ''}`);
     if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
     const answer = await res.json();
     const kept = choicesFrom(answer);
-    if (kept && mayAdopt(outBefore, tapsOut, tapsBefore, taps)) {
+    if (kept && mayAdopt(outBefore, calendarTaps.out, tapsBefore, calendarTaps.n)) {
       calendarView.hidden = kept.hidden;
       calendarView.excluded = kept.excluded;
     }
@@ -391,8 +389,8 @@
     const was = { hidden: !!calendarView.hidden[c.key], excluded: !!calendarView.excluded[c.key] };
     calendarView.hidden[c.key] = state === 'hidden';
     calendarView.excluded[c.key] = state === 'excluded';
-    tapsOut += 1;
-    taps += 1;
+    calendarTaps.out += 1;
+    calendarTaps.n += 1;
     try {
       const res = await fetch('/api/calendar/choice', {
         method: 'POST',
@@ -406,7 +404,7 @@
       calendarView.excluded[c.key] = was.excluded;
       tapError = `${c.name}: ${e.message}`;
     } finally {
-      tapsOut -= 1;
+      calendarTaps.out -= 1;
     }
   }
 
