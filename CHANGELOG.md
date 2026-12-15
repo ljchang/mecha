@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`mecha sessions calls`** shows tool call outcomes by issuer and effect,
+  plan forecast misses and which signals preceded each run ending, with
+  `--json` for the same counts and denominators.
 - **Session files record what happened to each tool call.** You can tell
   which calls ran, which went to the outbox, which you declined and which
   the harness blocked. Each entry includes the order calls finished and

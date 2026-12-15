@@ -5,6 +5,55 @@ use anyhow::{Context, Result};
 use mecha_core::message::{Block, Role};
 use mecha_core::session::Session;
 
+mod calls;
+
+#[derive(clap::Args, Debug)]
+pub struct CorpusArgs {
+    /// Only sessions started in the last N days.
+    #[arg(long)]
+    days: Option<i64>,
+
+    /// Stop after this many sessions, newest first.
+    #[arg(long, short = 'n')]
+    limit: Option<usize>,
+
+    /// Only sessions opened through this surface: run, chat, tui, web,
+    /// voice, task, trigger, frontdoor, mail, slack or test. A transcript
+    /// from before kinds were recorded matches no filter.
+    #[arg(long)]
+    kind: Option<mecha_core::session::SessionKind>,
+
+    /// Read smoke-test sessions (`MECHA_SESSION_KIND=test`) too. Off by
+    /// default: a test run in a corpus readout is contamination, not
+    /// evidence. `--kind test` implies it.
+    #[arg(long)]
+    include_tests: bool,
+
+    /// Emit JSON instead of a table.
+    #[arg(long)]
+    json: bool,
+}
+
+impl CorpusArgs {
+    fn scan(&self) -> Result<mecha_core::runlog::Scan> {
+        let since = self
+            .days
+            .map(|d| {
+                chrono::Duration::try_days(d)
+                    .and_then(|duration| chrono::Utc::now().checked_sub_signed(duration))
+                    .context("--days outside the supported range")
+            })
+            .transpose()?;
+        Ok(mecha_core::runlog::Scan {
+            max_sessions: self.limit,
+            since,
+            kind: self.kind,
+            include_tests: self.include_tests,
+            ..Default::default()
+        })
+    }
+}
+
 #[derive(clap::Subcommand, Debug)]
 pub enum Args {
     /// List saved sessions, newest first.
@@ -44,31 +93,10 @@ pub enum Args {
 
     /// How past runs went, as distinct from what they cost: stop causes,
     /// tool reliability, and how often a run finished over a failure.
-    Health {
-        /// Only sessions started in the last N days.
-        #[arg(long)]
-        days: Option<i64>,
+    Health(CorpusArgs),
 
-        /// Stop after this many sessions, newest first.
-        #[arg(long, short = 'n')]
-        limit: Option<usize>,
-
-        /// Only sessions opened through this surface: run, chat, tui, web,
-        /// voice, task, trigger, frontdoor, mail, slack or test. A transcript
-        /// from before kinds were recorded matches no filter.
-        #[arg(long)]
-        kind: Option<mecha_core::session::SessionKind>,
-
-        /// Read smoke-test sessions (`MECHA_SESSION_KIND=test`) too. Off by
-        /// default: a test run in a corpus readout is contamination, not
-        /// evidence. `--kind test` implies it.
-        #[arg(long)]
-        include_tests: bool,
-
-        /// Emit JSON instead of a table.
-        #[arg(long)]
-        json: bool,
-    },
+    /// Compare recorded tool calls and plan checks with how runs ended.
+    Calls(CorpusArgs),
 
     /// How past runs went against what they were *for* — the signed record,
     /// and the label derived from it.
@@ -347,13 +375,8 @@ pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
     let dir = Session::default_dir()?;
 
     match args {
-        Args::Health {
-            days,
-            limit,
-            json,
-            kind,
-            include_tests,
-        } => health(&dir, days, limit, json, kind, include_tests)?,
+        Args::Health(args) => health(&dir, args)?,
+        Args::Calls(args) => calls::show(&dir, args)?,
 
         Args::Appraise {
             session: Some(_),
@@ -2796,35 +2819,10 @@ const DRIVEN_HIDDEN: &str =
 /// answers whether they *worked*, and the two have different audiences and
 /// different units. Every rate here prints `—` where its denominator is zero,
 /// because no evidence is not a clean record.
-fn health(
-    dir: &std::path::Path,
-    days: Option<i64>,
-    limit: Option<usize>,
-    json: bool,
-    kind: Option<mecha_core::session::SessionKind>,
-    include_tests: bool,
-) -> Result<()> {
-    use mecha_core::runlog::{Corpus, Scan};
-
-    let since = days.map(|d| chrono::Utc::now() - chrono::Duration::days(d));
-    let corpus = Corpus::scan(
-        dir,
-        &Scan {
-            max_sessions: limit,
-            since,
-            // Every workspace: this is a listing of the store, not a
-            // measurement scoped to one job.
-            workspace: None,
-            kind,
-            include_tests,
-            // Experiment sessions belong to their trial home's readers (D13).
-            include_experiments: mecha_core::experiment::in_experiment_home(),
-            // Driven runs only when asked for by name (`--kind driven`).
-            include_driven: false,
-        },
-    )?;
-
-    if json {
+fn health(dir: &std::path::Path, args: CorpusArgs) -> Result<()> {
+    let corpus = mecha_core::runlog::Corpus::scan(dir, &args.scan()?)?;
+    let days = args.days;
+    if args.json {
         println!("{}", serde_json::to_string_pretty(&as_json(&corpus))?);
         return Ok(());
     }
