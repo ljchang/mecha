@@ -625,6 +625,15 @@ export function editBody(form, was = null) {
   const before = was ? stamps(was) : {};
   if (!was || !!was.all_day !== times.all_day || before.start_time !== times.start_time || before.end_time !== times.end_time) Object.assign(body, times);
   if (Object.keys(body).length === 4) return { same: true };
+  // How far a change to one of a series reaches. From this one on, the
+  // day and the kind stay: the series' rule names both (the server
+  // refuses the same, after reading the series).
+  if (form.scope === 'following') {
+    if (was && (form.date !== was.date || !!form.all_day !== !!was.all_day)) {
+      return { error: 'A change to this and all following keeps its day and stays all-day or timed. Move the day on this one only.' };
+    }
+    body.scope = 'following';
+  }
   return { body };
 }
 
@@ -655,8 +664,11 @@ function repeatOf(form) {
   return { repeat: { every, until } };
 }
 
-/** What deleting `event` sends. */
-export const deleteBody = (event) => ({ op: 'delete', account: event.account, calendar_id: event.calendar_id, event_id: event.event_id });
+/** What deleting `event` sends; `following` for it and every one after. */
+export const deleteBody = (event, following = false) => ({
+  op: 'delete', account: event.account, calendar_id: event.calendar_id, event_id: event.event_id,
+  ...(following ? { scope: 'following' } : {}),
+});
 
 /** How long a save or a delete waits before it is sent, so it can be taken
  *  back: the same delay the triage surfaces hold an action for. */

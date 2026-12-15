@@ -6020,7 +6020,23 @@ and the day, week and month views) are what is built.
   on 29 February. An occurrence of a series (`series_id`) is
   changed or deleted by its own id, which both providers keep as an
   exception and which leaves the rest of the series alone; the page says
-  "this one only". Changing a series from an occurrence on is not built.
+  "this one only". *This and all following* (`scope: "following"`) is
+  `mecha_mail::series`: the occurrence and its master are read from the
+  provider, so nothing about the series is taken on the page's word, and
+  what cannot be done is refused before a write (a series that ends after
+  a count, a change that moves the day or turns all-day into timed). The
+  series is cut short before the occurrence and, for a change, a new one
+  is made from it on with the master's own fields and guests; if that is
+  refused the old rule is put back, and the answer says which happened
+  (`series::half_done`): both outcomes are answered as the change they
+  are, with a `warning`, so each is recorded (`put_back` or `ended_only`)
+  and the page reads again. A Google series' new times are said in the
+  master's own zone, where its rule is counted. A Graph series counts its days
+  in its own `recurrenceTimeZone`, so the cut is made on the occurrence's
+  day there (`series::graph_range_day`), not the owner's; for a zone only
+  Outlook can name, the master is read once more in it and the wall time
+  it keeps places the occurrence, in either season. The first
+  occurrence is the whole series. The record gains `scope` for these.
 - **The tab rides the `mail` feature** (`VIEW_FEATURE.calendar`), with the
   route under `Owner::Of(Feature::Mail)`.
 

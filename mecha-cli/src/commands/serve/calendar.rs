@@ -584,7 +584,7 @@ const EDIT_MAX: usize = 64 * 1024;
 
 /// One line of `EDITS_FILE` for a write the provider accepted.
 fn edit_record(at: DateTime<Utc>, request: &Value, answer: &Value) -> Value {
-    json!({
+    let mut record = json!({
         "at": stamp(at),
         "op": request["op"],
         "account": request["account"],
@@ -595,7 +595,22 @@ fn edit_record(at: DateTime<Utc>, request: &Value, answer: &Value) -> Value {
             None => answer["event"]["event_id"].clone(),
         },
         "notify": request["notify"].as_bool().unwrap_or(true),
-    })
+    });
+    // How far it reached, when it was more than the one event.
+    if request["scope"] == "following" {
+        record["scope"] = json!("following");
+    }
+    // The new series was not made (`mecha_mail::series::half_done`): the
+    // old one was put back as it was, or is ended with nothing in its
+    // place, which is the one write most worth finding.
+    if answer["warning"].is_string() {
+        let mark = match answer["put_back"].as_bool() {
+            Some(true) => "put_back",
+            _ => "ended_only",
+        };
+        record[mark] = json!(true);
+    }
+    record
 }
 
 fn append_edit(path: &std::path::Path, record: &Value) -> std::io::Result<()> {
@@ -884,6 +899,24 @@ mod tests {
             edit_record(at, &gone, &json!({"op": "delete"}))["event_id"],
             "e9"
         );
+        // How far it reached, and whether a series was ended with nothing
+        // made in its place, are on the line; a one-event edit has neither.
+        assert!(edit_record(at, &gone, &json!({})).get("scope").is_none());
+        let mut onward = gone.clone();
+        onward["scope"] = json!("following");
+        let half = edit_record(at, &onward, &json!({"op": "update", "warning": "gone"}));
+        assert_eq!(half["scope"], "following");
+        assert_eq!(half["ended_only"], true);
+        let back = edit_record(
+            at,
+            &onward,
+            &json!({"op": "update", "warning": "put back", "put_back": true}),
+        );
+        assert_eq!(back["put_back"], true);
+        assert!(back.get("ended_only").is_none());
+        assert!(edit_record(at, &onward, &json!({}))
+            .get("ended_only")
+            .is_none());
 
         let dir = std::env::temp_dir().join(format!("mecha-cal-edits-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();

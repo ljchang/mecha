@@ -329,7 +329,7 @@ export function calendarMonth(month, now = Date.now()) {
   const allDay = (event_id, title, from, to, more = {}) => ev(event_id, title, day(from), day(to), { is_all_day: true, ...more });
   const events = {
     'owner@work.example.edu': [
-      ev('w1', 'Lab meeting', at(0, '15:00'), at(0, '16:00'), { location: 'Room 214', attendees: ['amara.osei@lab.example.edu', 'wen.li@lab.example.edu'], organizer: 'owner@work.example.edu' }),
+      ev('w1', 'Lab meeting', at(0, '15:00'), at(0, '16:00'), { location: 'Room 214', attendees: ['amara.osei@lab.example.edu', 'wen.li@lab.example.edu'], organizer: 'owner@work.example.edu', series_id: 'w1-series' }),
       ev('w2', 'Wen: thesis outline', at(1, '14:30'), at(1, '15:15'), { attendees: ['wen.li@lab.example.edu'] }),
       ev('w3', 'Faculty meeting', at(2, '17:00'), at(2, '18:30'), { location: 'Barnett Hall', organizer: 'hbarnett@fairhaven.example.edu', description: 'Agenda: hiring plan, then the spring teaching schedule.' }),
       ev('w4', 'Reviewer call', at(2, '18:00'), at(2, '18:45'), { attendees: ['editor@jac.example.org'], organizer: 'editor@jac.example.org' }),

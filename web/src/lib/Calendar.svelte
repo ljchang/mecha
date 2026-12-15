@@ -152,7 +152,7 @@
     if (!draft) return;
     formWas = { ...draft };
     formError = '';
-    form = { ...draft, guests: ev.attendees?.length ?? 0, quiet: !!calendarOf(ev)?.quiet, notes_locked: !calendarOf(ev)?.notes, one_of_many: !!ev.series_id };
+    form = { ...draft, guests: ev.attendees?.length ?? 0, quiet: !!calendarOf(ev)?.quiet, notes_locked: !calendarOf(ev)?.notes, one_of_many: !!ev.series_id, scope: 'one' };
     picked = null;
   }
   // A click on an empty part of a day's column starts an event there.
@@ -168,13 +168,16 @@
     form = null;
     if (out.same) return;
     const act = out.body.op !== 'create' ? 'Changing' : out.body.repeat ? 'Adding a repeating' : 'Adding';
-    hold(out.body, `${act} “${title.trim()}”${one_of_many ? ', this one only' : ''}`, guests, quiet);
+    hold(out.body, `${act} “${title.trim()}”${reach(one_of_many, out.body.scope === 'following')}`, guests, quiet);
   }
+  // How far an act on one of a series reaches, as the held bar says it.
+  const reach = (oneOfMany, following) => (!oneOfMany ? '' : following ? ', this and all following' : ', this one only');
   // An occurrence of a series is deleted by its own id, which leaves the
-  // rest of the series as it was.
-  function remove(ev) {
+  // rest of the series as it was; from this one on, the series is ended
+  // before it.
+  function remove(ev, following = false) {
     picked = null;
-    hold(deleteBody(ev), `Deleting “${ev.title || 'untitled'}”${ev.series_id ? ', this one only' : ''}. It cannot be brought back once this closes`, ev.attendees?.length ?? 0, !!calendarOf(ev)?.quiet);
+    hold(deleteBody(ev, following), `Deleting “${ev.title || 'untitled'}”${reach(!!ev.series_id, following)}. It cannot be brought back once this closes`, ev.attendees?.length ?? 0, !!calendarOf(ev)?.quiet);
   }
 
   function hold(body, label, guests, quiet) {
@@ -202,7 +205,8 @@
       });
       if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
       const done = await res.json();
-      writeError = done.record_error ? `The change was made, but could not be recorded: ${done.record_error}` : '';
+      // A change that went half way is said first: it is the bigger news.
+      writeError = done.warning ? `${h.label.split('.')[0]}: ${done.warning}.` : done.record_error ? `The change was made, but could not be recorded: ${done.record_error}` : '';
     } catch (e) {
       if (!leaving) writeError = `${h.label.split('.')[0]} did not go through: ${e.message}`;
       return;
@@ -657,14 +661,15 @@
       {#if link(picked)}<a class="dlink" href={link(picked)} target="_blank" rel="noopener noreferrer">Open in {picked.account}'s calendar</a>{/if}
       {#if calendarOf(picked)?.can_edit}
         {#if picked.series_id}
-          <div class="dline muted">This event repeats. Edit and Delete here change this one only; the whole series is changed in {picked.account}'s calendar for now.</div>
+          <div class="dline muted">This event repeats. A change or a delete is for this one, or for this and all following.</div>
         {/if}
         {#if !draftOf(picked, zone)}
           <div class="dline muted">Its times could not be read, so it cannot be changed here.</div>
         {:else}
           <div class="dacts">
-            <button class="pg word" onclick={() => openEdit(picked)}>{picked.series_id ? 'Edit this one' : 'Edit'}</button>
+            <button class="pg word" onclick={() => openEdit(picked)}>Edit</button>
             <button class="pg word danger" onclick={() => remove(picked)}>{picked.series_id ? 'Delete this one' : 'Delete'}</button>
+            {#if picked.series_id}<button class="pg word danger" onclick={() => remove(picked, true)}>Delete this and all following</button>{/if}
           </div>
         {/if}
       {/if}
@@ -674,7 +679,7 @@
   {#if form}
     <form class="detail form" aria-label={form.op === 'create' ? 'New event' : 'Change event'} onsubmit={(e) => { e.preventDefault(); save(); }}>
       <div class="dtop">
-        <span class="dtitle">{form.op === 'create' ? 'New event' : form.one_of_many ? 'Change this one' : 'Change event'}</span>
+        <span class="dtitle">{form.op === 'create' ? 'New event' : 'Change event'}</span>
         <button type="button" class="pg" onclick={() => (form = null)} aria-label="Close">×</button>
       </div>
       <input class="fin" bind:this={titleField} bind:value={form.title} placeholder="Title" aria-label="Title" maxlength="300" />
@@ -710,6 +715,16 @@
           </label>
           <div class="dline muted">{form.until ? '' : 'With no last day it repeats for good. '}Later, each one is changed or deleted on its own here.</div>
         {/if}
+      {/if}
+      {#if form.one_of_many}
+        <fieldset class="fscope">
+          <legend>This event repeats. Change</legend>
+          <label class="fcheck"><input type="radio" bind:group={form.scope} value="one" /> Only this one</label>
+          <label class="fcheck"><input type="radio" bind:group={form.scope} value="following" /> This and all following</label>
+          {#if form.scope === 'following'}
+            <div class="dline muted">The series ends before this one and a new one starts here with the change. One-off changes to later ones are not carried over{form.guests ? ', and guests are invited again' : ''}.</div>
+          {/if}
+        </fieldset>
       {/if}
       <input class="fin" bind:value={form.location} placeholder="Location" aria-label="Location" maxlength="500" />
       {#if form.notes_locked}
@@ -869,6 +884,9 @@
   .fin:focus { outline: 1px solid var(--accent-400); }
   .frow { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--text-muted); }
   .frow2 { display: flex; gap: 8px; }
+  .fscope { border: 1px solid var(--accent-900); border-radius: var(--radius-chip); padding: 6px 8px; margin: 0; display: flex; flex-direction: column; gap: 4px; }
+  .fscope legend { font-size: 11px; color: var(--text-muted); padding: 0 4px; }
+  .dacts { flex-wrap: wrap; }
   .fcheck { display: flex; align-items: center; gap: 6px; font-size: 13px; }
   .inline { background: none; border: none; color: var(--accent-400); font: inherit; cursor: pointer; text-decoration: underline; padding: 0; }
   .held { position: absolute; left: 50%; transform: translateX(-50%); bottom: 20px; width: min(560px, calc(100% - 40px)); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: var(--surface); border: 1px solid var(--accent-700); border-radius: var(--radius); padding: 10px 12px; font-size: 13px; z-index: 6; box-shadow: 0 8px 30px rgb(0 0 0 / 0.45); overflow: hidden; }
