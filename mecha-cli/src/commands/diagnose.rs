@@ -10,14 +10,13 @@
 //! **This verb does not measure, and does not apply.** Running the arms costs
 //! a real model run per case per arm, so making that automatic would put an
 //! hour of inference behind a command whose output is a suggestion. The
-//! measurement is one line away and the human decides to spend it. The
-//! nightly counterpart is `mecha harness ruminate`, which runs the same pass
-//! through the same functions below and *does* measure — by counterfactual
-//! replay, against the candidate gate, with the judgement recorded.
+//! measurement is one line away and the human decides to spend it.
 
 use crate::{setup, GlobalOpts};
 use anyhow::{Context, Result};
-use mecha_core::diagnose::{diagnose_system, lifted, parse_proposal, Evidence, Proposal};
+use mecha_core::diagnose::{
+    diagnose_system, lifted, parse_proposal, Evidence, Proposal, DIAGNOSE_INSTRUCTION,
+};
 use mecha_core::message::Block;
 use mecha_core::runlog::{Corpus, Scan};
 use mecha_core::session::Session;
@@ -138,12 +137,8 @@ pub fn corpus_slice(
             since,
             workspace: workspace.clone(),
             // A diagnosis over smoke tests would send a change at code that
-            // was only ever exercised by a test. The same admission is
-            // applied to the measurement half's episode draw
-            // (`harness_probe`'s `Scan::admits`), so both halves of one
-            // night see one population; the surface filter is not exposed
-            // on either, because a candidate is measured against every
-            // surface it will run in.
+            // was only ever exercised by a test. The surface filter is not
+            // exposed, because a change runs in every surface.
             kind: None,
             include_tests: false,
             // Experiment sessions belong to their trial home's readers (D13).
@@ -276,14 +271,8 @@ fn excluded_marks(corpus: &Corpus) -> String {
 
 /// Build the evidence brief for one model's slice: counters, plus doctor's
 /// own findings about runs and triggers — machine-authored text, the only
-/// prose in the brief — plus whatever history the caller wants the
-/// diagnostician to not re-derive.
-pub fn evidence_for(
-    model: &str,
-    slice: &Corpus,
-    history: &[mecha_core::harness::HarnessCandidate],
-    cfg: &mecha_core::config::Config,
-) -> Evidence {
+/// prose in the brief.
+pub fn evidence_for(model: &str, slice: &Corpus, cfg: &mecha_core::config::Config) -> Evidence {
     let mut evidence = Evidence::of(model, slice);
     if let Ok(home) = mecha_core::work::mecha_home() {
         for finding in mecha_core::doctor::examine(&home, chrono::Utc::now())
@@ -295,14 +284,6 @@ pub fn evidence_for(
                 .push(format!("{} — {}", finding.summary, finding.detail));
         }
     }
-    // Grouped against this brief's own counters: a no-headroom rejection is
-    // held exactly while the metric it predicted is still at zero here.
-    let headroom: Vec<(mecha_core::candidate::Metric, bool)> = evidence
-        .metrics
-        .iter()
-        .map(|(m, _, with)| (*m, *with > 0))
-        .collect();
-    evidence.history = history_lines(history, |m| headroom.iter().any(|(k, has)| *k == m && *has));
     evidence.compact_at_fraction = compact_at_fraction(slice);
     // The stage lever: a trial home whose config withholds the sensors gets
     // a brief without them. The config is the caller's, loaded with `?`, so
@@ -471,27 +452,13 @@ pub enum DiagnosisOutcome {
     Quoted {
         run: String,
     },
-    /// Refused: the brief showed episodes and the proposal did not cite a
-    /// moment in one of them (P9) — refused before any measurement is paid
-    /// for, and never recorded, like a quoted one.
-    Uncited {
-        why: String,
-    },
     Proposal(Proposal),
 }
 
 /// The diagnostician's narrowed options: read-only, no outbox, no learned
-/// rules, no past appraisals, no success examples, global config only.
+/// rules, global config only.
 ///
 /// A function so the narrowing is testable without a provider.
-/// `no_past_appraisals` is the holdout half of row 2f (R38): the brief carries
-/// the draw's remainder only, and `goal_context` is a second reader of the
-/// same store with no holdout filter, so it is off here as `no_learned_rules`
-/// is — "the confirming slice is one its author never read about" holds for
-/// the run, not only for the brief (found on review of #329).
-/// `no_success_examples` is the same argument one store over (2e-4b-1): a
-/// success example names a session and its tool sequence, read through
-/// `goal_context` with no holdout filter, and a held-out episode can be one.
 fn diagnostician_opts(
     global: &GlobalOpts,
     system: String,
@@ -503,8 +470,6 @@ fn diagnostician_opts(
         system: Some(system),
         no_outbox: true,
         no_learned_rules: true,
-        no_past_appraisals: true,
-        no_success_examples: true,
         // Its run reads other sessions' records: not a run to appraise.
         no_in_run_appraisal: true,
         global_config_only: true,
@@ -629,31 +594,19 @@ pub async fn run_diagnostician(global: &GlobalOpts, evidence: &Evidence) -> Resu
     } else {
         "The provider adapter ignores effort. Do not propose effort changes: they cannot affect a run."
     };
-    // Through `Evidence::conversation`, which opens it carrying private data
-    // when a clean appraisal rides in the brief (row 2f): the interlock knows
-    // only what the conversation's taint tells it.
-    let mut convo = evidence.conversation(&format!("{}\n{applicability}", evidence.instruction()));
+    let mut convo = evidence.conversation(&format!("{DIAGNOSE_INSTRUCTION}\n{applicability}"));
     let outcome = prepared.agent.run(&mut convo, None).await?;
 
-    let Some(mut proposal) = parse_proposal(&outcome.text) else {
+    let Some(proposal) = parse_proposal(&outcome.text) else {
         return Ok(Diagnosis {
             reply: outcome.text,
             outcome: DiagnosisOutcome::NoProposal,
         });
     };
-    // `check_citation` also drops a citation when the brief showed nothing
-    // to cite.
-    if let Err(why) = evidence.check_citation(&mut proposal) {
-        return Ok(Diagnosis {
-            reply: outcome.text,
-            outcome: DiagnosisOutcome::Uncited { why },
-        });
-    }
 
     // What it read, so a lifted sentence can be caught. Every tool result in
     // the conversation — the source it opened, the pages it fetched, the
-    // searches it ran — and, through `lifted`, the appraisals its brief
-    // carried (row 2f): one check over one list of sources.
+    // searches it ran.
     // And what any program it ran read (`CODE-MODE-DESIGN.md` §7): a handle's
     // bytes never enter a result, but a program can `peek` them into one, or
     // lift them a pass at a time. A child's too, `trusted_output` or not:
@@ -674,7 +627,7 @@ pub async fn run_diagnostician(global: &GlobalOpts, evidence: &Evidence) -> Resu
         .map(String::as_str)
         .chain(convo.program_calls.iter().filter_map(|p| p.text()))
         .collect();
-    let quoted = lifted(&proposal, &refs, evidence);
+    let quoted = lifted(&proposal, &refs);
 
     Ok(Diagnosis {
         reply: outcome.text,
@@ -718,11 +671,8 @@ pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
             .unwrap_or_default()
     );
 
-    // The interactive verb shows history too: a person about to spend a
-    // measurement deserves to know what already failed one.
-    let history = harness_history().unwrap_or_default();
     let cfg = mecha_core::config::Config::load_global()?;
-    let evidence = evidence_for(&model, &slice, &history, &cfg);
+    let evidence = evidence_for(&model, &slice, &cfg);
 
     if args.dry_run {
         println!("{}", evidence.brief());
@@ -748,10 +698,6 @@ pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
                  sentence in the prompt prefix is the longest-lived thing in this system."
             );
         }
-        DiagnosisOutcome::Uncited { why } => {
-            println!("── proposal ──");
-            println!("REFUSED: {why}");
-        }
         DiagnosisOutcome::Proposal(proposal) => {
             println!("── proposal ──");
             println!("class:     {:?}", proposal.class);
@@ -771,108 +717,14 @@ pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
                 shell_quote(&proposal.change)
             );
             println!(
-                "\nthat runs the case set twice and judges the difference against a holdout — \
-                 or `mecha harness ruminate` measures it against replayed sessions overnight. \
-                 Until one of them does, this is a guess: automated failure attribution is \
+                "\nthat runs the case set twice and judges the difference against a holdout. \
+                 Until it does, this is a guess: automated failure attribution is \
                  right about which step failed roughly one time in seven, which is exactly why \
                  nothing here is applied."
             );
         }
     }
     Ok(())
-}
-
-/// Every earlier candidate, oldest first, for the brief. Best-effort: a
-/// missing store is an empty history, not an error.
-pub fn harness_history() -> Result<Vec<mecha_core::harness::HarnessCandidate>> {
-    mecha_core::harness::HarnessStore::open_default()?.all()
-}
-
-/// The brief's history: **one entry per change**, newest 20 changes.
-///
-/// One line per *record* made the brief contradict itself once a retry was
-/// honoured — the same change under "you may propose one again" from its
-/// old record and under "waiting on a person" from the new one, while the
-/// re-derivation check refused it (found on review of #717). So a change
-/// shows the record that decides it, by the same
-/// [`HarnessCandidate::forbids_retry`] the check reads: the newest record
-/// that forbids a retry if any does, else the newest record.
-///
-/// The reason rides on the line as context, bounded — never the
-/// instruction: what may be done with the change comes from the verdict.
-///
-/// [`HarnessCandidate::forbids_retry`]: mecha_core::harness::HarnessCandidate::forbids_retry
-pub fn history_lines(
-    all: &[mecha_core::harness::HarnessCandidate],
-    has_headroom: impl Fn(mecha_core::candidate::Metric) -> bool,
-) -> Vec<mecha_core::diagnose::PastCandidate> {
-    const REASON_CHARS: usize = 160;
-    // Newest first, so the first record seen of a change is its newest.
-    let mut order: Vec<String> = Vec::new();
-    let mut decides: std::collections::HashMap<String, &mecha_core::harness::HarnessCandidate> =
-        std::collections::HashMap::new();
-    for c in all.iter().rev() {
-        let key = mecha_core::harness::canonical_change(&c.change);
-        let forbids = c.forbids_retry(has_headroom(c.metric));
-        match decides.get(&key) {
-            None => {
-                order.push(key.clone());
-                decides.insert(key, c);
-            }
-            Some(kept) if forbids && !kept.forbids_retry(has_headroom(kept.metric)) => {
-                decides.insert(key, c);
-            }
-            Some(_) => {}
-        }
-    }
-    // A setting held by a record keeps its newest holder in the brief, and no
-    // other value of it is shown as one to propose: the check refuses them
-    // ([`mecha_core::harness::setting_holders`]), so a line under "you may
-    // propose one again" would be the brief inviting what the loop refuses.
-    let holders = mecha_core::harness::setting_holders(all);
-    order.retain(|key| {
-        let c = decides[key];
-        let held_elsewhere = mecha_core::harness::setting_of(&c.change)
-            .and_then(|s| holders.iter().find(|h| h.held_setting() == Some(s)))
-            .is_some_and(|h| {
-                mecha_core::harness::canonical_change(&h.change)
-                    != mecha_core::harness::canonical_change(&c.change)
-            });
-        !(held_elsewhere && c.history_verdict().may_repropose())
-    });
-    order.truncate(20);
-    // The holders survive the window: truncated out, the instruction not to
-    // propose another value would vanish while the check still refused one.
-    // At most one per setting in the closed set, so it stays bounded.
-    for key in holders
-        .iter()
-        .map(|h| mecha_core::harness::canonical_change(&h.change))
-    {
-        if !order.contains(&key) && decides.contains_key(&key) {
-            order.push(key);
-        }
-    }
-    order.reverse();
-    order
-        .iter()
-        .map(|key| {
-            let c = decides[key];
-            let line = match c.reason.as_deref() {
-                Some(why) => {
-                    let mut short: String = why.chars().take(REASON_CHARS).collect();
-                    if why.chars().count() > REASON_CHARS {
-                        short.push('…');
-                    }
-                    format!("{key} ({:?}) — {short}", c.class)
-                }
-                None => format!("{key} ({:?})", c.class),
-            };
-            mecha_core::diagnose::PastCandidate {
-                verdict: c.history_verdict(),
-                line,
-            }
-        })
-        .collect()
 }
 
 /// Single-quote a value for a shell, so a printed command cannot become a
@@ -893,204 +745,13 @@ pub fn shell_quote(value: &str) -> String {
 mod tests {
     use super::*;
 
-    fn record(
-        id: &str,
-        change: &str,
-        status: &str,
-        rejection: Option<mecha_core::harness::Rejection>,
-    ) -> mecha_core::harness::HarnessCandidate {
-        mecha_core::harness::HarnessCandidate {
-            id: id.into(),
-            created_at: "2026-10-19T00:00:00Z".into(),
-            class: mecha_core::candidate::ChangeClass::Config,
-            change: change.into(),
-            metric: mecha_core::candidate::Metric::Turns,
-            rationale: String::new(),
-            evidence: String::new(),
-            model: None,
-            status: status.into(),
-            measurement: None,
-            resolved_at: None,
-            reason: None,
-            rejection,
-            cites: None,
-            shown: None,
-        }
-    }
-
-    /// One entry per change, chosen by the predicate the re-derivation check
-    /// reads — so a change retried after an "unmeasured" verdict shows once,
-    /// under what now decides it, and the brief never invites what the loop
-    /// then refuses. Fails on one-line-per-record, which listed it twice.
+    /// The diagnostician's run is narrowed: no learned rules, no outbox,
+    /// read-only, the global config only.
     #[test]
-    fn the_history_shows_each_change_once_by_the_record_that_decides_it() {
-        use mecha_core::harness::{HistoryVerdict as V, Rejection, STATUS_REJECTED, STATUS_STAGED};
-        let on_file = [
-            record(
-                "hc-1",
-                "effort=high",
-                STATUS_REJECTED,
-                Some(Rejection::Unmeasured),
-            ),
-            record("hc-2", "effort = high", STATUS_STAGED, None),
-            record(
-                "hc-3",
-                "max_turns=3",
-                STATUS_REJECTED,
-                Some(Rejection::Harmful),
-            ),
-            record(
-                "hc-4",
-                "max_turns=3",
-                STATUS_REJECTED,
-                Some(Rejection::Unmeasured),
-            ),
-            record(
-                "hc-5",
-                "compact_at_tokens=16384",
-                STATUS_REJECTED,
-                Some(Rejection::NoHeadroom),
-            ),
-        ];
-        let lines = history_lines(&on_file, |_| false);
-        let verdicts: Vec<(&str, V)> = lines
-            .iter()
-            .map(|l| (l.line.split(' ').next().unwrap(), l.verdict))
-            .collect();
-        assert_eq!(
-            verdicts,
-            vec![
-                ("effort=high", V::Staged),
-                ("max_turns=3", V::OwnerHarmful),
-                ("compact_at_tokens=16384", V::NoHeadroom),
-            ],
-            "one per change, oldest change first; a newer retry does not undo a harmful verdict"
-        );
-        // Each shown record is the one that forbids, where one does — the
-        // same answer `forbidding_prior` reaches.
-        assert!(on_file[1].forbids_retry(false) && on_file[2].forbids_retry(false));
-        assert!(on_file[4].forbids_retry(false));
-        // With headroom, the no-headroom record stops forbidding, and the
-        // brief still shows it under the group that says so.
-        assert!(!on_file[4].forbids_retry(true));
-    }
-
-    fn holds_against(on_file: &[mecha_core::harness::HarnessCandidate], change: &str) -> bool {
-        let want = mecha_core::harness::setting_of(change);
-        mecha_core::harness::setting_holders(on_file)
-            .iter()
-            .any(|h| h.held_setting() == want)
-    }
-
-    /// The brief and the check read one predicate (review of the setting
-    /// hold): a value of a held setting is not shown under "you may propose
-    /// one again", the holder survives the newest-20 window, and a record
-    /// that holds nothing at another value (accepted, harmed, unparseable)
-    /// does not hide it.
-    #[test]
-    fn a_held_setting_is_shown_once_and_never_as_proposable() {
-        use mecha_core::harness::HistoryVerdict as V;
-        use mecha_core::harness::{Rejection, STATUS_ACCEPTED, STATUS_REJECTED, STATUS_STAGED};
-        let on_file = vec![
-            // The holder, oldest: twenty newer changes would push it out.
-            record("hc-1", "max_turns=20", STATUS_STAGED, None),
-            // Another value, which the brief would invite back on its own.
-            record(
-                "hc-2",
-                "max_turns=25",
-                STATUS_REJECTED,
-                Some(Rejection::Unmeasured),
-            ),
-        ];
-        let lines = history_lines(&on_file, |_| true);
-        assert_eq!(
-            lines.iter().map(|l| l.verdict).collect::<Vec<_>>(),
-            vec![V::Staged],
-            "25 is not shown as proposable while 20 holds the setting"
-        );
-        assert!(!on_file[1].forbids_retry(true), "not vacuous: it would be");
-        assert!(
-            holds_against(&on_file, "max_turns=25"),
-            "the holder is what the check refuses 25 on"
-        );
-
-        // The holder survives twenty newer distinct changes.
-        let mut crowded = vec![on_file[0].clone()];
-        for i in 0..21 {
-            crowded.push(record(
-                &format!("hc-n{i}"),
-                &format!("compact_at_tokens={}", 20_000 + i),
-                STATUS_REJECTED,
-                Some(Rejection::Harmful),
-            ));
-        }
-        let lines = history_lines(&crowded, |_| true);
-        assert!(
-            lines.iter().any(|l| l.line.starts_with("max_turns=20")),
-            "the holder is kept past the window"
-        );
-
-        // Holds nothing: accepted, harmed, an unparseable value, another class.
-        for (change, status, rejection) in [
-            ("max_turns=20", STATUS_ACCEPTED, None),
-            ("max_turns=20", STATUS_REJECTED, Some(Rejection::Harmful)),
-            ("max_turns=abc", STATUS_STAGED, None),
-        ] {
-            let c = record("hc-x", change, status, rejection);
-            assert!(c.held_setting().is_none(), "{change} {status}");
-            assert!(
-                !holds_against(std::slice::from_ref(&c), "max_turns=25"),
-                "{change} {status}"
-            );
-        }
-        // A categorical setting holds nothing at other values.
-        let kind = record("hc-z", "effort=medium", STATUS_STAGED, None);
-        assert!(kind.held_setting().is_none());
-        assert!(!holds_against(std::slice::from_ref(&kind), "effort=high"));
-        let mut arch = record("hc-y", "max_turns=20", STATUS_STAGED, None);
-        arch.class = mecha_core::candidate::ChangeClass::Architecture;
-        assert!(!holds_against(std::slice::from_ref(&arch), "max_turns=25"));
-
-        // Released once the setting has moved on: a later accepted record.
-        let moved = vec![
-            record("hc-1", "max_turns=20", STATUS_STAGED, None),
-            record("hc-2", "max_turns=40", STATUS_ACCEPTED, None),
-        ];
-        assert!(!holds_against(&moved, "max_turns=25"));
-        let after = vec![
-            record("hc-2", "max_turns=40", STATUS_ACCEPTED, None),
-            record("hc-3", "max_turns=20", STATUS_STAGED, None),
-        ];
-        assert!(
-            holds_against(&after, "max_turns=25"),
-            "a hold made after it still holds"
-        );
-        // An accepted record that never parsed moved nothing.
-        let bogus = vec![
-            record("hc-1", "max_turns=20", STATUS_STAGED, None),
-            record("hc-2", "max_turns=abc", STATUS_ACCEPTED, None),
-        ];
-        assert!(holds_against(&bogus, "max_turns=25"));
-    }
-
-    /// Found on review of #329: the diagnostician's run is narrowed off past
-    /// appraisals as well as learned rules, so `goal_context` — a second
-    /// reader of the appraisal store with no holdout filter — cannot hand it
-    /// a held-out episode's appraisal on a night whose owner turned
-    /// `[agent] past_appraisals` on — nor, since 2e-4b-1, a held-out
-    /// session's tool sequence as a success example. And the other
-    /// narrowings stay.
-    #[test]
-    fn the_diagnostician_reads_no_past_appraisals_through_goal_context() {
+    fn the_diagnostician_run_is_narrowed() {
         let global = GlobalOpts::default();
-        assert!(
-            !global.no_past_appraisals,
-            "not vacuous: the default reads them"
-        );
+        assert!(!global.no_learned_rules, "not vacuous");
         let opts = diagnostician_opts(&global, "sys".into(), None);
-        assert!(opts.no_past_appraisals);
-        assert!(!global.no_success_examples, "not vacuous either");
-        assert!(opts.no_success_examples);
         assert!(opts.no_learned_rules && opts.no_outbox && opts.read_only);
         assert!(opts.global_config_only && !opts.yes);
         assert_eq!(opts.system.as_deref(), Some("sys"));

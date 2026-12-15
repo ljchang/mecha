@@ -158,8 +158,8 @@ async fn recorded(args: &[&str], name: String) -> Response {
     }
 }
 
-/// POST /api/model/cancel — `mecha model cancel-switch`: withdraw the switch
-/// that is waiting, and the model that is loaded stays.
+/// POST /api/model/cancel asks waiting switches to withdraw and clears
+/// orphans. A load already under way finishes.
 pub async fn cancel(State(state): St) -> Response {
     super::review::verb(&state, &["model", "cancel-switch"]).await
 }

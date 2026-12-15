@@ -37,7 +37,7 @@ const GRAPH: &str = "https://graph.microsoft.com/v1.0";
 /// actually runs on. A rule that is inert on the mailbox it was written for is
 /// worse than no rule, because the config reads as though it were working.
 const SELECT: &str = "id,conversationId,internetMessageId,subject,bodyPreview,body,from,\
-toRecipients,ccRecipients,bccRecipients,receivedDateTime,isRead,isDraft,parentFolderId,hasAttachments,flag,\
+toRecipients,ccRecipients,bccRecipients,replyTo,receivedDateTime,isRead,isDraft,parentFolderId,hasAttachments,flag,\
 internetMessageHeaders";
 
 /// Successful and failed message mutations. For read-state verbs, `moved`
@@ -137,12 +137,13 @@ trait DraftReply {
 /// wanted: exactly these, replaced on the draft and read back before it is
 /// sent.
 ///
-/// Two callers. A mail rule's reply answers one sender and never the
-/// message's `replyTo` ([`Exactly::one`]). And a reply to the owner's own
+/// Three callers. A mail rule's reply answers one sender and never the
+/// message's `replyTo` ([`Exactly::one`]). A reply to the owner's own
 /// message goes to that message's recipients: Graph answers a message's
 /// sender, so left to it the reply to a thread whose newest message the
 /// owner wrote is addressed to the owner alone, and reads "sent" (found in
-/// real use, 2026-12-13).
+/// real use, 2026-12-13). And a held reply goes to the list the owner
+/// approved, which follows a `Reply-To` that points elsewhere.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Exactly {
     pub to: Vec<String>,
@@ -1223,9 +1224,11 @@ impl OutlookProvider {
     /// Reply to a message, in its conversation. Graph sets `In-Reply-To`,
     /// `References`, and `conversationId` itself — which is the whole reason
     /// this is a separate operation from [`Self::send_email`].
-    /// `only`: address exactly these recipients, never the message's
-    /// `replyTo` — through a draft whose recipients are replaced and read
-    /// back before it is sent ([`reply_to_only`]).
+    /// `only`: address exactly these recipients and nobody else, whatever
+    /// Graph would have chosen. That is the message's `replyTo` for a held
+    /// reply that follows one, and never for a rule's reply to one sender.
+    /// It goes through a draft whose recipients are replaced and read back
+    /// before it is sent ([`reply_to_only`]).
     pub async fn reply(
         &self,
         message_id: &str,
@@ -1947,6 +1950,40 @@ fn recipients(list: &str) -> Vec<Value> {
         .collect()
 }
 
+/// Where an Outlook message asks for replies: Graph's own `replyTo`, which
+/// is what Graph's reply follows and comes back with every read that
+/// selects it, empty when there is none. `internetMessageHeaders` carries
+/// no completeness guarantee (`headers_complete` is `None` for that
+/// reason), so reading the header would take "dropped" for "none", and a
+/// held reply would answer the sender where Graph would not.
+/// The header is the fallback only for a read that did not return the
+/// property at all.
+fn outlook_reply_to(msg: &Value, headers: Option<&[Value]>) -> Option<String> {
+    match msg["replyTo"].as_array() {
+        Some(list) => {
+            let addresses: Vec<&str> = list
+                .iter()
+                .filter_map(|r| r["emailAddress"]["address"].as_str())
+                .map(str::trim)
+                .filter(|a| !a.is_empty())
+                .collect();
+            if addresses.len() == list.len() {
+                (!addresses.is_empty()).then(|| addresses.join(", "))
+            } else {
+                // An entry with no address: say what came, so it reads as
+                // a request the rule cannot follow, never as none.
+                Some(
+                    list.iter()
+                        .map(|r| r["emailAddress"].to_string())
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                )
+            }
+        }
+        None => first_header(headers, "reply-to"),
+    }
+}
+
 pub(crate) fn parse_outlook_message(msg: &Value) -> Email {
     let provider_id = msg["id"].as_str().unwrap_or_default().to_string();
 
@@ -2039,7 +2076,7 @@ pub(crate) fn parse_outlook_message(msg: &Value) -> Email {
         auto_submitted: first_header(headers, "auto-submitted"),
         precedence: first_header(headers, "precedence"),
         list_id: first_header(headers, "list-id"),
-        reply_to: first_header(headers, "reply-to"),
+        reply_to: outlook_reply_to(msg, headers),
         headers: crate::types::header_values(headers),
         authentication_results: authentication_results(headers),
         // internetMessageHeaders exposes no completeness guarantee or
@@ -3598,6 +3635,42 @@ mod tests {
             .await
             .is_err());
         assert_eq!(calls(&kept).last().unwrap(), "delete draft-1");
+    }
+
+    /// Review of #1083: `internetMessageHeaders` carries no completeness
+    /// guarantee, so a
+    /// `Reply-To` read only from it took "dropped" for "none", and a held
+    /// reply answered the sender where Graph's own reply would not. Graph's
+    /// `replyTo` decides; the header is read only when the property did
+    /// not come back at all.
+    #[test]
+    fn an_outlook_reply_to_is_graphs_own_field_not_the_header() {
+        let header = json!([{"name": "Reply-To", "value": "header@example.org"}]);
+        let internal = parse_outlook_message(&json!({
+            "replyTo": [{"emailAddress": {"name": "Desk", "address": "desk@example.org"}}]
+        }));
+        assert_eq!(internal.reply_to.as_deref(), Some("desk@example.org"));
+        let two = parse_outlook_message(&json!({"replyTo": [
+            {"emailAddress": {"address": "a@example.org"}},
+            {"emailAddress": {"address": "b@example.org"}}
+        ]}));
+        assert_eq!(
+            two.reply_to.as_deref(),
+            Some("a@example.org, b@example.org")
+        );
+        // The property says none: a header beside it does not overrule it.
+        let none = parse_outlook_message(&json!({
+            "replyTo": [], "internetMessageHeaders": header.clone()
+        }));
+        assert_eq!(none.reply_to, None);
+        // An entry with no address is a request, never none.
+        let odd = parse_outlook_message(&json!({"replyTo": [{"emailAddress": {"name": "Desk"}}]}));
+        assert!(odd.reply_to.is_some());
+        assert!(crate::unified::reply_to_of(&odd).is_err());
+        // No property at all: the header is all there is.
+        let old = parse_outlook_message(&json!({"internetMessageHeaders": header}));
+        assert_eq!(old.reply_to.as_deref(), Some("header@example.org"));
+        assert!(SELECT.split(',').any(|f| f.trim() == "replyTo"));
     }
 
     #[test]

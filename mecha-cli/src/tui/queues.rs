@@ -1376,7 +1376,7 @@ mod tests {
     fn a_queue_shows_how_long_its_oldest_item_has_waited() {
         let mut a = row("outbox drafts", 6, "mecha outbox");
         a.oldest = Some("5d".into());
-        let b = row("harness changes", 0, "mecha harness list"); // oldest: None
+        let b = row("rule proposals", 0, "mecha proposals"); // oldest: None
         let m = QueuesModal::new(vec![a, b]);
         let text: String = m
             .queue_lines()
@@ -1411,7 +1411,6 @@ mod tests {
         for (name, graph, verb) in [
             ("graph entities", true, "proposals"),
             ("rule proposals", false, "proposals"),
-            ("harness changes", false, "harness"),
             ("follow-ups", false, "followups"),
             ("proposed jobs", false, "proposed-jobs"),
         ] {

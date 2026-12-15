@@ -112,6 +112,7 @@ export const ROUTES = [
   ['GET', /^\/api\/mail\/calendars$/, () => fx.mailCalendars],
   // Any month: the demo's events are in the reader's current week.
   ['GET', /^\/api\/calendar\/events$/, (url) => fx.calendarMonth(url.searchParams.get('month') ?? '')],
+  ['GET', /^\/api\/calendar\/jobs$/, () => fx.calendarJobs()],
   // A tick is drawn by the page at once; the demo has no home to keep it in.
   ['POST', /^\/api\/calendar\/choice$/, () => ({ choices: [] })],
   // Accepted and not kept: the demo's month is the same on the next read.
@@ -166,6 +167,20 @@ export const ROUTES = [
   // A draft's carried file: built into a URL and fetched by the viewer, so
   // `check-demo`'s scanner does not see it. Named here by hand.
   ['GET', /^\/api\/outbox\/[^/]+\/file$/, () => new Response('the demo keeps no files', { status: 404 })],
+  // Who a staged reply goes to, as `mecha-mail reply-recipients` answers:
+  // the sender of the message it answers, here the editor who asked.
+  [
+    'GET',
+    /^\/api\/outbox\/[^/]+\/recipients$/,
+    () => ({
+      account: 'work',
+      to: ['editor@jac.example.org'],
+      cc: [],
+      answers: { id: 'demo-message', from: 'editor@jac.example.org', own: false },
+      reply_to: [],
+      follows_reply_to: false,
+    }),
+  ],
   ['GET', /^\/api\/outbox\/([^/]+)$/, (_url, [id]) => fx.outboxDetail[id] ?? fx.outboxDetail['ob-4417']],
 
   ['GET', /^\/api\/queue$/, () => fx.queue],

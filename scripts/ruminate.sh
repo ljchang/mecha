@@ -13,7 +13,7 @@
 # right after `validate`, ahead of every paid pass, because it reads only
 # validate's rows, and again after `learn`, which can re-widen a rule the
 # first scan narrowed (owner, 2026-09-27). `validate --unprocessed-only`
-# and `sessions compare` run BEFORE `learn`, because learn marks reflections
+# runs BEFORE `learn`, because learn marks reflections
 # processed and derives rules from the same steers — measuring afterwards
 # would grade the rules on their own training data. Tonight's fresh
 # reflections are unseen by the current rules by construction, and learn's
@@ -95,19 +95,6 @@ echo "── rumination start $(date -Is) ──"
 # check it is resolving, and it creates the directory on the way past. Done
 # here rather than with `WorkingDirectory=` in the unit so the script is
 # correct however it is launched — by hand, by cron, or by the timer.
-#
-# **Standing here is still right, and it is no longer the same thing as being
-# unable to read the source.** This comment used to end "a checkout would be
-# the wrong answer either way: it would put a project's `mecha.toml` in front
-# of an unattended run" — true of the *config* root and not of the *jail* root,
-# and conflating the two left the diagnostician jailed in an empty directory
-# while its prompt told it to read the documentation. Config is discovered from
-# the cwd and the jail is rooted at the workspace, so the fix was to keep
-# standing outside a checkout and point at one: set `[harness] source_dir` in
-# `~/.mecha/config.toml` and `mecha harness ruminate` reads the source
-# read-only with `global_config_only` pinned, so no project layer rides in.
-# Unset, it says it is blind rather than pretending otherwise. See
-# `docs/SELF-IMPROVEMENT-RESEARCH.md` §14.1.
 if ! cd "$("$MECHA" work path ruminate)"; then
     echo "cannot resolve the ruminate work directory; deferring the whole night"
     exit 0
@@ -140,8 +127,8 @@ echo "  harmful must leave the prompt without waiting for anyone, and it is the 
 echo "  brake on rules that now go live when they are derived)"
 # Right after validate, ahead of every paid pass (owner, 2026-09-27): it is
 # a deterministic scan of the rows validate just wrote and takes nothing
-# from compare or learn, so a rule measured harmful leaves the prompt before
-# compare or `learn --auto` spends any wall clock — neither has a bound that
+# from learn, so a rule measured harmful leaves the prompt before
+# `learn --auto` spends any wall clock — it has no bound that
 # would otherwise keep the brake on time.
 #
 # Given the same pin as validate: retirement counts only the rows measured
@@ -152,46 +139,6 @@ echo "  brake on rules that now go live when they are derived)"
 # probes — which can convict on another night's evidence; it retires
 # nothing only when that model has no rows (found on review of #346).
 "$MECHA" rules propose-retirements ${PIN[@]+"${PIN[@]}"} --apply
-
-# `sessions compare` runs BEFORE `learn`, for validate's reason (owner,
-# 2026-09-26): its `Rules` arm is the rules deployed now, and its points are
-# the same steers and denials `learn` is about to consume — after learn it
-# would grade tonight's sweep's rules on their own training data. That is
-# all the position buys, and it is NOT a hold-out: `validate`'s comes from
-# `--unprocessed-only`, and this pass has no such filter: it draws the last
-# MECHA_COMPARE_DAYS of the corpus, while consolidation is live
-# (`learn-live.sh` learns from a session minutes after it closes) — and a
-# bounded window makes that overlap more complete, not less, since every
-# point in it was one live learning had a chance at. So most drawn points already meet a `Rules` arm
-# learned from them; the `Rules` arm reads as "the deployed rules at points
-# they may have been learned from", never as a held-out measurement (found
-# on review). It writes no rule.
-#
-# **It is bounded by the clock and by the corpus** (owner, 2026-09-27).
-# Turn-bounded is not wall-clock-bounded: eight points of up to three arms
-# each, with a seat wait per point, and this script is not `set -e`, so a
-# slow pass is not skipped, it delays everything after it — `learn`, the
-# harness, the morning's readouts. (The retirement brake no longer waits on
-# it: it runs right after validate.) So `timeout` caps this pass's share
-# (MECHA_COMPARE_TIMEOUT, default 30m). A pass cut short writes what it
-# compared, and a seat it held is reclaimed by the next caller's liveness
-# check (`permit.rs`). And `--days` bounds the read (MECHA_COMPARE_DAYS,
-# default 30): without it every transcript was read each night, and an
-# owner-bound point, never driven so never stored, was re-planned forever.
-#
-# It never drives an owner-bound check point here (owner, 2026-09-26): one is
-# posed as an artifact probe, which executes its task, and this line throws
-# none of the levers (hooks, outbox, messages) that would let it run
-# unattended. The tally names them "owner-bound, not driven", apart from
-# "unavailable" — a decision, not an absence of data.
-echo "· compare (point-wise comparison at recorded decision points, decided by the"
-echo "  owner's recorded verdict, before the sweep's learn; not a hold-out — live"
-echo "  learning has already consumed most points; what it separates, tomorrow's"
-echo "  distill writes into the session's appraisal as the losing arm)"
-timeout "${MECHA_COMPARE_TIMEOUT:-30m}" \
-    "$MECHA" sessions compare ${PIN[@]+"${PIN[@]}"} --days "${MECHA_COMPARE_DAYS:-30}"
-rc=$?
-[ "$rc" -eq 124 ] && echo "  compare stopped at its ${MECHA_COMPARE_TIMEOUT:-30m} cap; what it compared is kept"
 
 echo "· learn (sweep: live consolidation runs per session, this catches the remainder;"
 echo "  --auto measures the candidate and applies it, or refuses it, without staging)"
@@ -212,16 +159,7 @@ echo "  is re-narrowed tonight, not tomorrow)"
 echo "· work clean (retention on generated output; a published bundle's source is never removed)"
 "$MECHA" work clean
 
-echo "· harness (diagnose one change from the run corpus, measure it by counterfactual"
-echo "  replay of recent sessions, and dispose through the candidate gate — a measured,"
-echo "  holdout-confirmed config win auto-applies to the override layer, reversibly;"
-echo "  prose, architecture and anything unmeasurable stages for review)"
-"$MECHA" harness ruminate ${PIN[@]+"${PIN[@]}"} --sessions 16
-
 echo "· proposals awaiting review"
 "$MECHA" proposals
-
-echo "· harness candidates awaiting review"
-"$MECHA" harness list
 
 echo "── rumination done $(date -Is) ──"

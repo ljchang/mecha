@@ -400,10 +400,8 @@ self-assessment is primed to agree with.
 
 ### 6. Picking which past run to replay tonight
 
-The nightly [harness self-improvement loop](/docs/features/learning/run-quality)
-re-runs recorded sessions to test proposed configuration changes, and the
-nightly learner and validator work through past corrections. Each has a
-limited budget, and all three spend it in one order, the **replay priority**:
+The nightly learner and validator work through past corrections. Each has a
+limited budget, and both spend it in one order, the **replay priority**:
 
 - **What you said about the run.** Only your own acts count: a steer, a
   denial, a draft you rejected or edited or sent unchanged, a task you
@@ -415,14 +413,13 @@ limited budget, and all three spend it in one order, the **replay priority**:
   outranks a one-off with the same verdict.
 - **How recent it is.** Priority halves every two weeks.
 
-Some sessions have been replayed on three nights with nothing learned from
-them. They go to the back. A factor mecha cannot read, such as a score file
+A factor mecha cannot read, such as a score file
 with a torn line, is reported. That session ranks below every session whose
 priority is fully known, and above every session with nothing to learn from.
 
-The sessions that *confirm* a change are drawn at random before any of this
-is read, so the ranking can choose what is examined but never what counts
-as proof.
+The corrections `mecha learn --holdout` sets aside for `mecha validate` are
+chosen by their ids before any of this is read, so the ranking can choose
+what is examined but never what counts as proof.
 
 **Without appraisal:** the budget goes wherever a cost counter is highest.
 That can be a noisy run nobody cared about, while the draft you rejected

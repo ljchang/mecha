@@ -77,12 +77,6 @@ export const summary = {
       opens: 'mecha proposals',
     },
     {
-      queue: 'harness changes',
-      depth: 0,
-      detail: 'nothing accepted since Tuesday',
-      opens: 'mecha harness list',
-    },
-    {
       queue: 'image candidates',
       depth: 1,
       detail: '1 character(s), 0 style(s) proposed by a model',
@@ -318,6 +312,20 @@ export const mailCalendars = [
   ] },
 ];
 
+/** The scheduled jobs' fires this week, for the calendar's jobs layer. */
+export function calendarJobs(now = Date.now()) {
+  const today = new Date(now);
+  const monday = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - ((today.getUTCDay() + 6) % 7));
+  const at = (i, h, m) => new Date(monday + i * 86400000 + (h * 60 + m) * 60000).toISOString().replace('.000Z', 'Z');
+  return {
+    problems: 0,
+    jobs: [
+      { name: 'morning-brief', description: 'Morning brief', dense: false, fires: [0, 1, 2, 3, 4].map((i) => at(i, 12, 30)) },
+      { name: 'inbox-sweep', description: null, dense: true, fires: [] },
+    ],
+  };
+}
+
 // `/api/calendar/events`: the month as `mecha-mail events` gives it, with the
 // zone and read time `serve` adds. The week is the reader's own — the Monday
 // of whichever week `now` falls in — so the page opens on events rather than
@@ -335,7 +343,7 @@ export function calendarMonth(month, now = Date.now()) {
   const allDay = (event_id, title, from, to, more = {}) => ev(event_id, title, day(from), day(to), { is_all_day: true, ...more });
   const events = {
     'owner@work.example.edu': [
-      ev('w1', 'Lab meeting', at(0, '15:00'), at(0, '16:00'), { location: 'Room 214', attendees: ['amara.osei@lab.example.edu', 'wen.li@lab.example.edu'], organizer: 'owner@work.example.edu' }),
+      ev('w1', 'Lab meeting', at(0, '15:00'), at(0, '16:00'), { location: 'Room 214', attendees: ['amara.osei@lab.example.edu', 'wen.li@lab.example.edu'], organizer: 'owner@work.example.edu', series_id: 'w1-series' }),
       ev('w2', 'Wen: thesis outline', at(1, '14:30'), at(1, '15:15'), { attendees: ['wen.li@lab.example.edu'] }),
       ev('w3', 'Faculty meeting', at(2, '17:00'), at(2, '18:30'), { location: 'Barnett Hall', organizer: 'hbarnett@fairhaven.example.edu', description: 'Agenda: hiring plan, then the spring teaching schedule.' }),
       ev('w4', 'Reviewer call', at(2, '18:00'), at(2, '18:45'), { attendees: ['editor@jac.example.org'], organizer: 'editor@jac.example.org' }),
@@ -360,6 +368,7 @@ export function calendarMonth(month, now = Date.now()) {
     time_min: `${month}-01T05:00:00Z`,
     time_max: `${month}-28T05:00:00Z`,
     read_at: new Date(now - 40000).toISOString(),
+    choices: [],
     accounts: mailCalendars.map((a) => ({
       account: a.account,
       calendars: a.calendars.map((c) => ({
@@ -451,6 +460,7 @@ const draftHold = {
   edited: false,
   account: 'personal',
   start_time: '2026-11-12T15:00:00+02:00',
+  end_time: '2026-11-12T16:30:00+02:00',
   timezone: 'Africa/Johannesburg',
   all_day: false,
 };
@@ -1788,14 +1798,6 @@ export const timeline = {
 // `opens` line that names a command that does not exist teaches a docs
 // reader a verb that will fail.
 export const proposalStores = [
-  {
-    store: 'harness',
-    label: 'harness candidates',
-    depth: 0,
-    detail: 'nothing accepted since Tuesday',
-    oldest: null,
-    opens: 'mecha harness list',
-  },
   {
     store: 'rules',
     label: 'rule proposals',

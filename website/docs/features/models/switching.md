@@ -134,7 +134,7 @@ for all of them.**
   turn or each fire. They rebuild their agent only when the loaded model
   changed.
 - **A one-shot command reads the router once, when it starts.** `mecha run`,
-  `batch`, the nightly `learn` / `validate` / `harness ruminate` passes: each
+  `batch`, the nightly `learn` / `validate` passes: each
   is one model from start to finish.
 - **A named provider is a pin, and never moves.** `--provider`, `--model`, a
   trigger's `provider`, an experiment arm. In router mode a pin is also a
@@ -190,13 +190,13 @@ waiting for 2 run(s) to finish: web chat, trigger morning-brief (--now stops the
   being refused. The chip's **switch now** works this way, so it can hurry a
   switch started from a terminal.
 - **Ctrl-C cancels the switch**, and the loaded model stays.
-- **`mecha model cancel-switch` withdraws a stuck switch**: one whose
-  `mecha model use` is gone, or whose file can't be read. Every run on that
-  router would otherwise wait for it.
+- **`mecha model cancel-switch` asks waiting switches on every router to
+  stop.** A load already under way finishes before waiting runs start.
+  Check `mecha model list` to see which model is loaded. The command also
+  clears files left by switchers that have exited, even unreadable ones.
 
 Only one switch can be pending on a router at a time. A second
-`mecha model use` is refused and names the first. `cancel-switch` withdraws
-every pending switch, on every router.
+`mecha model use` is refused and names the first.
 
 **One way to wedge it:** a run whose agent starts another run through
 `shell` — a chat turn that calls `mecha run …`, say. With a switch pending,

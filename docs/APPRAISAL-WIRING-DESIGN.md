@@ -354,24 +354,24 @@ with a `mecha exp` arm against EXPERIMENT-DESIGN §15's appraisal-off preset
 | **2b-1** | **Anticipation's predictions scored.** Every `Prediction` an `Outcome` resolves is a calibration point per kind; coverage is reported, never a calibration figure while outcomes are absent; a delivery positive only after `outbox reconcile`. | X5 | 1d | a fixture store with resolved and unresolved predictions reports coverage per kind and no rate over nothing — *built; see X5* |
 | **2b-2** | **The appraisal's own prediction scored** once the owner's act on the appraised session's output arrives, or R37's window closes; a miss is a surprise, recorded for 2e-6's priority. The structural scorer is R33 (the owner's ruling of 2026-09-25): the record's `expected_act` (R16's closed set, added by 2a-2) against the owner's recorded act on the appraised session's output, with "no act" resolved by R37's window; the prose prediction is never scored. | X5 | 2a-2, 2b-1 | a fixture pair of sessions scores a hit and a miss on `expected_act` against the recorded act; a model never decides a score (R27); "no act" resolves only after R37's window — *built; see X5* |
 | **2c-1** | **The goal joins `Situation`** as a recorded and scope key — recording, matching, replay and validation in one change; an absent goal never widens a scope. *Built as 2c-1 (2026-09-25): the key is the whole `GoalRef` the front-end handed `prepare`, recorded as `RunConfig::rules_goal`.* | M1 | 1a | the scope-key tests cover the goal on every door; a rule mined with no goal still matches as before |
-| **2c-2** | **Past clean appraisals retrieved.** `goal_context` serves up to three clean appraisals of the same situation and goal, on demand, never pushed — through `Clean` only. Measured against a control at matched budget, since retrieved memory can cost more than it returns. *Built as 2c-2 (2026-09-25): `Lever::PastAppraisals`, shipping off; the measured run is owed.* | I2 | 2a-2, 2c-1 | a clean appraisal of a matching session is served and a tainted one never is; the lever's arm runs against the control |
-| **2d-1** | **Point-wise comparison at informative decision points.** At a steer, a denial, a failed check, an edited or rejected draft, a surprise: `probe::drive_arm` runs K policies a short horizon from the point, and the owner's recorded verdict decides (new: a branch's draft against the released text). Each writes a 1g `Comparison` of a new kind. Points drawn uniformly until 2e-6 ranks them — *ranked since 2e-6 for `sessions compare` only; a harness candidate's points stay uniform (R39)*. **Built as 2d-1** — `mecha sessions compare`; see O1 for what was built and what it left. | O1, R26, R27 | 1g | fixture points of each kind leave comparisons a second read returns; a point whose verdict no structural validator can pose is inconclusive, never judged |
-| **2d-2** | **The acceptance combination** (R26): a harness candidate is accepted when the point-wise comparison decides for it and the whole-session numeric comparison shows no regression, `WORK_FLOOR` intact. **Built as 2d-2**, with R36's completion: point-wise against rejects, and point-wise undecided leaves the numeric verdict unchanged. | O1, R26 | 2d-1 | a candidate that wins point-wise and regresses the floor is rejected; one that wins point-wise and holds is accepted |
-| **2d-3** | **The losing arm teaches.** A comparison's confirmed losing outcome is written into that session's appraisal as counterfactual reflection — a new pointer kind naming the comparison, which 2a-1's `Pointer::Unread` already round-trips. | O3 | 2a-2, 2d-1 | a decided comparison's loser appears on the session's appraisal, pointing at its comparison; an undecided one writes nothing — *built; see O3* |
-| **2e-1** | **The reflector's lessons against the appraisal's**, on the same interventions, by the validation probes already built — shadow, measurement only. R25's gate for 2a-4. **Built as 2e-1** — `mecha learn --compare-sources`; see L2 for what was built and what it left. | L2, R25 | 2a-2 | a report per intervention region: validation rate of each source's lessons, with the counts beneath it — *built; the measurement on real sessions is owed, and it is R25's gate: 2a-4 waits on the appraisal being no worse than the reflector's by R44's rule, on the paired verdicts, never by the rates* |
+| **2c-2** | **Past clean appraisals retrieved.** `goal_context` serves up to three clean appraisals of the same situation and goal, on demand, never pushed — through `Clean` only. Measured against a control at matched budget, since retrieved memory can cost more than it returns. *Built as 2c-2 (2026-09-25): `Lever::PastAppraisals`, shipping off; the measured run is owed.* *Removed on 2026-12-14 (the lever keeps its name; rows on disk still load).* | I2 | 2a-2, 2c-1 | a clean appraisal of a matching session is served and a tainted one never is; the lever's arm runs against the control |
+| **2d-1** | **Point-wise comparison at informative decision points.** At a steer, a denial, a failed check, an edited or rejected draft, a surprise: `probe::drive_arm` runs K policies a short horizon from the point, and the owner's recorded verdict decides (new: a branch's draft against the released text). Each writes a 1g `Comparison` of a new kind. Points drawn uniformly until 2e-6 ranks them — *ranked since 2e-6 for `sessions compare` only; a harness candidate's points stay uniform (R39)*. **Built as 2d-1** — `mecha sessions compare`, removed on 2026-12-14 (rows on disk still load); see O1 for what was built and what it left. | O1, R26, R27 | 1g | fixture points of each kind leave comparisons a second read returns; a point whose verdict no structural validator can pose is inconclusive, never judged |
+| **2d-2** | **The acceptance combination** (R26): a harness candidate is accepted when the point-wise comparison decides for it and the whole-session numeric comparison shows no regression, `WORK_FLOOR` intact. **Built as 2d-2**, with R36's completion: point-wise against rejects, and point-wise undecided leaves the numeric verdict unchanged. *Removed on 2026-12-14 with `mecha harness` and the point-wise pass.* | O1, R26 | 2d-1 | a candidate that wins point-wise and regresses the floor is rejected; one that wins point-wise and holds is accepted |
+| **2d-3** | **The losing arm teaches.** A comparison's confirmed losing outcome is written into that session's appraisal as counterfactual reflection — a new pointer kind naming the comparison, which 2a-1's `Pointer::Unread` already round-trips. | O3 | 2a-2, 2d-1 | a decided comparison's loser appears on the session's appraisal, pointing at its comparison; an undecided one writes nothing — *built; see O3; removed on 2026-12-14 (the file is left on disk)* |
+| **2e-1** | **The reflector's lessons against the appraisal's**, on the same interventions, by the validation probes already built — shadow, measurement only. R25's gate for 2a-4. **Built as 2e-1** — `mecha learn --compare-sources`, removed on 2026-12-14 (rows on disk still load); see L2 for what was built and what it left. | L2, R25 | 2a-2 | a report per intervention region: validation rate of each source's lessons, with the counts beneath it — *built; the measurement on real sessions is owed, and it is R25's gate: 2a-4 waits on the appraisal being no worse than the reflector's by R44's rule, on the paired verdicts, never by the rates* |
 | **2e-2** | **`learn` fed clean appraisals** — lessons and interpretations as material, successes included, through `Clean` only; a stage lever with `stages_off` against reflector-only learning. | L2, R19 | 2e-1 | a tainted appraisal's lesson never reaches a batch (a test on the type); the lever's arm runs |
 | **2e-3** | **Attribute a correction by what the run was given** — mecha-graph's D3 contract ported: data error, behaviour error or gap from `grounding::calls`; a behaviour rule mined only from a behaviour error; a gap a retrieval target. | L7, here §5 | 1d | fixture corrections of each class are routed to their class; no behaviour rule is mined from a data error or a gap — *built; see L7* |
 | **2e-4** | **Learn from what went right**: owner-verified positives (sent unchanged, answered, `done` and not reopened) as writing exemplars, planning success examples and contrast evidence; a staged skill draft after k successes in one region, proposed only. *Split in three under R40 (the owner, 2026-09-26):* | L2 | 1d | a draft sent unchanged is mined as an exemplar; a success the owner later reopens is withdrawn; no skill is written without the owner |
 | **2e-4a** | **The success set, derived; writing exemplars, in shadow.** `success.rs` derives the owner-verified successes at read time from the stores that own each act — a model's message draft sent unchanged, a `done` closure no recorded reopen undoes, a workflow close not reopened, an answered question whose session then completed — with no success store, so a reopen withdraws by construction. An exemplar is the sent draft verbatim, with its tool, its situation and an `Origin` from the staging taint; no model call. Read by the owner alone (`mecha sessions successes`, and a count in `sessions appraise`); nothing serves an exemplar to a run. | L2, R40 | 1d | a draft sent unchanged is derived as an exemplar and nothing else is; a success the owner later reopens is withdrawn — *built; see L2* |
-| **2e-4b** | **Planning success examples and contrast evidence** from the standing set: a success example for `planning::examples` whose step is the verified session's tool sequence (R40); a correction in a region that also holds a verified success reflected with the success beside it. Changes what a run and the reflector see, so shadow first and then a lever. *Split in two for review (2026-09-26): the planning half first, since it changes only what `goal_context` can serve; the reflector half waits on a shape question:* | L2, R40 | 2e-4a | a reopened task's session supplies no example; a correction beside a verified success in its region reaches the reflector with it, one outside the region without |
-| **2e-4b-1** | **Planning success examples.** `planning::success_examples`: a standing success toward a goal lends each clean, admitted, scoped session it names, with the session's tool sequence as the step (R40), toward the success's goal, served by `goal_context` only in a run whose situation every run of the session scopes onto, ahead of declared-check examples and in their own shape, behind `Lever::SuccessExamples` (ships off). `sessions successes --examples` is the shadow readout. | L2, R40 | 2e-4a | a reopened task's session supplies no example; with the lever off the answer is unchanged — *built; see L2* |
-| **2e-4b-2** | **Contrast evidence for the reflector**: a correction in a region that also holds a verified success reflected with the success beside it, behind a stage lever that ships off. *Ruled R43 (the owner, 2026-09-27): the region is the loader's match — the correction's scope `matches` one of the success session's run records (2e-5c's precedent); the lever may add one sentence to `REFLECTOR_SYSTEM` and one block to the correction's message, and off the prompt is byte-identical.* | L2, R40, R43 | 2e-4a | a correction beside a verified success in its region reaches the reflector with it, one outside the region without — *built; see L2* |
+| **2e-4b** | **Planning success examples and contrast evidence** from the standing set: a success example for `planning::examples` whose step is the verified session's tool sequence (R40); a correction in a region that also holds a verified success reflected with the success beside it. Changes what a run and the reflector see, so shadow first and then a lever. *Split in two for review (2026-09-26): the planning half first, since it changes only what `goal_context` can serve; the reflector half waits on a shape question:* | L2, R40 | 2e-4a | a reopened task's session supplies no example; a correction beside a verified success in its region reaches the reflector with it, one outside the region without — *both slices removed on 2026-12-14* |
+| **2e-4b-1** | **Planning success examples.** `planning::success_examples`: a standing success toward a goal lends each clean, admitted, scoped session it names, with the session's tool sequence as the step (R40), toward the success's goal, served by `goal_context` only in a run whose situation every run of the session scopes onto, ahead of declared-check examples and in their own shape, behind `Lever::SuccessExamples` (ships off). `sessions successes --examples` is the shadow readout. | L2, R40 | 2e-4a | a reopened task's session supplies no example; with the lever off the answer is unchanged — *built; see L2; removed on 2026-12-14 (the lever keeps its name; rows on disk still load)* |
+| **2e-4b-2** | **Contrast evidence for the reflector**: a correction in a region that also holds a verified success reflected with the success beside it, behind a stage lever that ships off. *Ruled R43 (the owner, 2026-09-27): the region is the loader's match — the correction's scope `matches` one of the success session's run records (2e-5c's precedent); the lever may add one sentence to `REFLECTOR_SYSTEM` and one block to the correction's message, and off the prompt is byte-identical.* | L2, R40, R43 | 2e-4a | a correction beside a verified success in its region reaches the reflector with it, one outside the region without — *built; see L2; removed on 2026-12-14 (the stage keeps its name; rows on disk still load)* |
 | **2e-4c** | **A staged skill draft** after k verified successes in one region with a shared tool sequence, proposed only. *Deferred by R40 until the success set has been read on real data; k is unset.* | L2, R40 | 2e-4a | no skill is written without the owner |
 | **2e-5** | **Goal-stamped reflections and per-line tenure**: the anchor as the second source of `Reflexion::goals`; tenure by the Wilson lower bound of the owner-accept rate on the line's owner-verdict channels (`ladder.rs` ported); dormancy for a region that stops recurring (`decay.rs`). Appraisal-weighted tenure only behind R20's guard — the owner's verdict overrides, grounded claims from clean runs only — and as a measured lever against owner-only tenure, with a revert, before it is on. *Split in three for review (2026-09-26), the owner-verdict half only; the appraisal-weighted half stays deferred behind R20 and 2a-2:* | L3, R20, here §5 | 1a, 1d; the appraisal-weighted half 2a-2 | a rule's tenure moves on owner verdicts by the bound, not a streak; an owner verdict overrides an appraisal's bad; the lever reverts |
 | **2e-5a** | **The anchor as the second source of `Reflexion::goals`**: where no plan or question in force names a goal at the intervention, the anchor in force there (`Transcript::anchor_covering`: the anchor the run holding the message ended on, none where a question answered later in that run could have moved it) — never the session's last, never backfilled, and not the situation's goal key. | L3 | 1a | a correction in an anchored run that planned nothing is stamped with its run's anchor and `goal_lessons` serves its rule toward it — *built; see L3* |
 | **2e-5b** | **Tenure by the Wilson lower bound** of the owner-accept rate over the owner's verdicts on the runs that carried the rule (`RunConfig::rule_ids`; `GoalError::is_owner_verdict`, never a counter or a model's account), `ladder.rs` ported under R41: z = 1.96, no bound under 20 verdicts, tenured at 0.65. Beside retirement: a tenured rule leaves probation and is shown tenured; nothing leaves the prompt on the bound, and retirement stays on measured regressions. | L3, R41, here §5 | 1d | a rule's tenure moves on owner verdicts by the bound, not a streak; an unread session makes it unknown — *built; see L3* |
 | **2e-5c** | **A quiet region, reported** (`decay.rs`'s rule, as a report under R41): `mecha rules` names an active rule no admitted run in 2e-6's recurrence window matched. Nothing evicted, no slot changes, nothing stops loading. | L3, R41, here §5 | 2e-6 | a rule older than the window that no run matched reads QUIET and still loads — *built; see L3* |
-| **2e-6** | **Replay priority is gain × need**: \|signed error\| on owner-verdict channels × charter rank × how often the `Situation` region recurs (the Selector's demand term) × age decay; the hopeless demoted; the holdout still drawn uniformly first; the same order for `learn`'s batches and the validation budget; 2b-2's misses raise it. | L1, here §5 | 1g; 2b-2 for the surprise term | the uniform holdout is unchanged by the ranking; a recurring region outranks a one-off of equal error — *built under R39; see L1: the Selector's `ln(1 + touches)` ported as the need term, over runs matched in the region* |
+| **2e-6** | **Replay priority is gain × need**: \|signed error\| on owner-verdict channels × charter rank × how often the `Situation` region recurs (the Selector's demand term) × age decay; the hopeless demoted; the holdout still drawn uniformly first; the same order for `learn`'s batches and the validation budget; 2b-2's misses raise it. | L1, here §5 | 1g; 2b-2 for the surprise term | the uniform holdout is unchanged by the ranking; a recurring region outranks a one-off of equal error — *built under R39; see L1: the Selector's `ln(1 + touches)` ported as the need term, over runs matched in the region; the demotion of the hopeless and the harness selection were removed on 2026-12-14 with `mecha harness`, and the order still ranks `learn`'s batches and the validation budget* |
 | **2f** | **The diagnostician reads clean appraisals** of the episodes its draw selected, beside its counters, through `Clean` only; `carries_over` covers their text as a source; `candidate::judge` still decides. *Built as 2f, under R38: the draw's first phase (pool and uniform holdout) precedes the diagnosis, and the appraisals are the remainder's, never the holdout's.* | L8, R38 | 2a-2 | a tainted appraisal never reaches `diagnose::Evidence`; a proposal lifting a run of words from an appraisal is refused — *built; see L8* |
 
 **Parallel now**, on phase 1 alone: 2a-1, 2b-1, 2c-1, 2d-1, 2e-3, 2e-4,
@@ -526,7 +526,7 @@ widening.
 | R34 | 2 | A rule scoped to a goal that closes keeps its scope (`task:<uid>`) and widens only on evidence, by §17.4's restatement; such rules are made **visible**, not left silent | **ruled 2026-09-25; built as #317** — `mecha rules list` counts and marks them `LOADS NOWHERE`, `mecha learn` repeats the count each pass, an unreadable board is its own finding |
 | R37 | 2 | An appraisal's expected owner act of "no act" becomes the act that happened once **the output's store patience** has elapsed, counted from **the appraised session's end**: the patience is `doctor::Patience::for_store`'s (the charter line watching that store, else the doctor's constant); an output with no store (a chat answer) resolves at the doctor's constant; an owner act that arrives before the window closes is the act; an unreadable act store or patience is unknown and never resolves to no act. **Refined 2026-09-25:** a task's output uses the task's due date — the window runs from the session's end to the board row's `due_at` (the end of that day in the owner's zone), an owner closure by then is the act, an undated task keeps the constant, a `due_at` already past at the session's end falls back to the constant, and an unreadable board or unparseable `due_at` is unknown; workflow outputs keep the constant for now; "the doctor's constant" is confirmed as the outbox's 48h | **ruled 2026-09-25**; built as 2b-2 |
 | R38 | 2 | Which episodes the diagnostician's appraisals come from (2f): the nightly's draw is split in two, on one seed. The candidate id — the seed — is minted before the diagnosis, and the eligible pool and its uniform holdout are drawn then, since neither reads the metric; the diagnostician reads the clean appraisals of **the pool minus the holdout**, and **never the holdout**; after the proposal the selection is ranked by headroom from that same remainder, exactly as before, so `judge_drawn` and `combine` get the inputs they got. Accepted costs: a pool walk every night (no model call) and a candidate id minted and discarded on nights with no candidate. `mecha diagnose` run by hand has no draw and carries no appraisals. A brief carrying one opens the diagnostician's conversation **private**, fail-closed, and the thinner research on those nights (after the first fetch, blind `web_search` only) is accepted | **ruled 2026-09-25/26** (the owner, on 2f's shape question); built as 2f |
-| R39 | 2 | How 2e-6's replay priority enters the two draws that feed a gate. **The harness selection**: headroom on the predicted metric above zero is the gate — an episode that can only tie comes after every one that can discriminate — and within each part the order is the priority, then the charter rank, then the id. **Point-wise points**: `mecha sessions compare` ranks its uniform draw by the priority of each point's session; `compare_candidate` inside `harness measure` stays uniform, because its held-out points are R36's confirming sample (never shown to the proposer) and ranking them would bias the verdict (GOAL-SYSTEM-DESIGN §8.1) | **ruled 2026-09-26** (the owner, on 2e-6's two shape questions); built as 2e-6 |
+| R39 | 2 | How 2e-6's replay priority enters the two draws that feed a gate. **The harness selection**: headroom on the predicted metric above zero is the gate — an episode that can only tie comes after every one that can discriminate — and within each part the order is the priority, then the charter rank, then the id. **Point-wise points**: `mecha sessions compare` ranks its uniform draw by the priority of each point's session; `compare_candidate` inside `harness measure` stays uniform, because its held-out points are R36's confirming sample (never shown to the proposer) and ranking them would bias the verdict (GOAL-SYSTEM-DESIGN §8.1) | **ruled 2026-09-26** (the owner, on 2e-6's two shape questions); built as 2e-6; both draws were removed on 2026-12-14 with `mecha harness` and `mecha sessions compare` |
 | R40 | 2 | Row 2e-4's shape. **The success set is derived at read time** (`success.rs`) from the stores that own each act — a model's message draft sent unchanged, a standing `done` closure with no `undoes` reopen, a workflow closed and not reopened, a question answered whose session completed — with **no new success store**, so a reopen withdraws a success by construction (1d's "read from the store that owns it"). **An exemplar is the sent draft's own text, verbatim**, with its tool, situation and an `Origin` from the staging taint, and no model call; built **in shadow**, served to no run — the lever that serves exemplars to drafting runs is deferred, and must arm `private_data` as the brief does (R35). **2e-4c (staged skill drafts) is deferred** until the success set has been read on real data; k stays unset. The planning success example's step source is the implementer's to choose and justify (2e-4b): the verified session's tool sequence, since few runs write plan steps | **ruled 2026-09-26** (the owner, on 2e-4's shape questions); 2e-4a built |
 | R41 | 2 | 2e-5's owner-verdict half (2e-5b, 2e-5c). **Tenure** sits **beside** retirement, not replacing it: the Wilson lower bound of the owner-accept rate gates release from probation and a "tenured" status, and retirement stays on measured regressions (3 attributed, 2 on probation); nothing leaves the prompt on the bound. **Verdicts** counted toward a rule are the S3 and outbox owner verdicts from runs whose `RunConfig::rule_ids` carried it, each rule its own rate, never a model's account and never counters. **Thresholds** are `ladder.rs`'s: z = 1.96; no bound below 20 verdicts (`None`, "not enough verdicts", never a rate); tenured at a lower bound of 0.65, the ladder's 0.85 and 0.15 floors carried only where they map cleanly (neither does; L3 says why). **Dormancy** is report only: rules whose region has been quiet over 2e-6's `Recurrence` window are named in `mecha rules`; nothing is evicted, no slot changes, nothing stops loading, and ARCHITECTURE's "Acceptance is not tenure" stands as written. Numbered R41 because R40 is taken by the 2e-4 lane (#336, merged 2026-09-26) | **ruled 2026-09-26 (the owner)**; built as 2e-5b and 2e-5c |
 | R42 | 3 | Row 3a-2's shape: a re-delegated task's previous attempts in the situation brief. **(a) Whose words ride:** a reopen's `reason` is quoted verbatim only when its closure record's actor is `Owner`, marked as the owner's words, one line with newlines stripped and length-capped; under `OwnerApproved` or an unknown actor the reopen is still said, as a fixed phrase and the closure id, and its text is not repeated. **(b) Finding them:** a bounded walk, no new index — newest first over the session headers, kind `task` only, a full read of those alone, keeping the ones whose anchors name `task:<id>`, never the run's own session; it stops at 3 attempts or 90 days back, and a file it cannot read or a window it cut makes the field a floor ("at least"). **(c) What an attempt says:** two lines kept apart — the owner's acts, from the stores `appraisal::of_session` reads, by the pointers its errors cite and never their valence; and how the run ended, labelled as the harness's record, never a verdict. **(d) An outbox rejection reason** rides as the typed word "draft rejected" and the item id, never its text, until outbox resolves carry an actor (a separate lane); once they do, an `Owner`-stamped rejection reason can ride on (a)'s rule. (The stamp landed as #343, `OutboxItem::rejection`; quoting an `Owner`-stamped reason in the brief is a follow-up change, and 3a-2 renders the word and the id. **The act's hand as well** (the owner, 2026-09-27): "the owner rejected" / "the owner edited" only when the reject is stamped `owner` or the edit is `owners_edit`; otherwise the act and id are said apart, as not recorded as the owner's.) M5's `goal_context` half is left to 2c-2, which already serves it on demand. Numbered R42, the next free number after R41. **Its reading** (the owner, 2026-09-27, on review of #344): a walk that stopped at its designed bound (`ATTEMPTS_MAX`, `WINDOW_DAYS`) still says "at least" in the words, but does not make the field `Unread` in `sessions health`; only a file that could not be read, a kind this build cannot name, or a store read short does, following the commitments cap's precedent, so `Unread` keeps meaning something failed | **ruled 2026-09-27 (the owner)**, reading added the same day; built as 3a-2 |
@@ -1304,7 +1304,7 @@ written.
     2e, 2f);
   - the web session view shows no appraisal;
   - sessions distilled before this build are never appraised (no backfill;
-    since built as `mecha distill --backfill-appraisals`, #388, 2026-09-29);
+    since built as `mecha distill --backfill-appraisals`, #388, 2026-09-29; removed 2026-12-14);
   - an appraisal whose follow-up failed is not retried once the session is
     in the distill ledger. Since #388, the backfill retries one whose
     session 2e-1 still waits on. Any other failed follow-up is still never
@@ -1450,7 +1450,8 @@ which is how interpretation accumulates rather than restarting every run.
 Measured against a control at matched budget, because retrieved memory can
 cost more than it returns (arXiv 2606.15017).
 
-> **Built as 2c-2 (2026-09-25).** Behind `Lever::PastAppraisals` (`[agent]
+> **Built as 2c-2 (2026-09-25), removed on 2026-12-14 (rows on disk still
+> load).** Behind `Lever::PastAppraisals` (`[agent]
 > past_appraisals`), **off by default** per §1 decision 7 — the lever
 > stage; on-by-default waits for the arms. `goal_context` serves up to three
 > `Clean` appraisals keyed exactly as the run record keys the run (tools
@@ -1512,8 +1513,8 @@ point-wise comparison decides for it, and the numeric comparison shows no
 regression with `WORK_FLOOR` intact — the new evidence decides, the old
 guards against a candidate that wins a verdict by doing less.
 
-**Built as 2d-1** (`mecha sessions compare`; ARCHITECTURE "Point-wise
-comparison at decision points" holds the invariants). Six point kinds, each
+**Built as 2d-1** (`mecha sessions compare`, removed on 2026-12-14 with its
+ARCHITECTURE section; rows on disk still load). Six point kinds, each
 its own comparison `Kind`, found from records only: steer and denial
 (validators unchanged), an edited and a rejected draft (the new structural
 draft validator: an arm passes only by drafting the owner's released words,
@@ -1532,14 +1533,16 @@ O3, since built), ranked points (2e-6, since built under R39 — for
 `sessions compare`; a candidate's points stay uniform), surprise sources
 beyond forecast misses (2b-1's resolved predictions, 2b-2's scored appraisal
 predictions). The nightly wiring is made (owner, 2026-09-26):
-`scripts/ruminate.sh` runs `mecha sessions compare` **before `learn`**, for
+`scripts/ruminate.sh` ran `mecha sessions compare` (until 2026-12-14)
+**before `learn`**, for
 validate's reason (owner, 2026-09-26): its `Rules` arm is the deployed rule
 set and its points are the steers `learn` consumes, so after learn it would
 grade the sweep's new rules on their own training data. That is all the
 position buys, and it is **not a hold-out** (found on review): `validate`'s
 hold-out is `--unprocessed-only`, while `sessions compare` draws the last
 30 days of the corpus (`--days`, `MECHA_COMPARE_DAYS`, capped in wall clock
-by `MECHA_COMPARE_TIMEOUT`; owner, 2026-09-27) and live consolidation
+by `MECHA_COMPARE_TIMEOUT`, both gone with the command on 2026-12-14; owner,
+2026-09-27) and live consolidation
 (`learn-live.sh`) has usually learned from a point's steer within minutes of
 its session closing — a bounded window makes that overlap more complete, not
 less — so its `Rules` arm mostly measures the deployed rules at points they
@@ -1552,7 +1555,7 @@ those points as *owner-bound, not driven*, apart from `unavailable`, and
 "none in the corpus" and "refused by the pass" stay two different numbers.
 
 **R36 completes the combination** (ruled 2026-09-25, built as 2d-2 in
-`candidate::combine`): point-wise for and no numeric regression accepts;
+`candidate::combine`, removed on 2026-12-14): point-wise for and no numeric regression accepts;
 point-wise against rejects; point-wise undecided leaves today's numeric
 verdict unchanged and records it as numeric only — so a config candidate
 whose effect the short horizon cannot see (`max_turns`, `compact_at_tokens`)
@@ -1570,8 +1573,8 @@ written into that session's appraisal (I1) as counterfactual reflection. This
 is §5.3's self-authored steer with the replay's verdict attached, and the
 "keep the reflection" half of rollback-and-reflect (arXiv 2609.18304).
 
-*Built as 2d-3* (ARCHITECTURE "The losing arm teaches" holds the
-invariants). `AppraisalStore::teach`, run by `mecha distill` on every
+*Built as 2d-3*, removed on 2026-12-14 with its ARCHITECTURE section (the
+file is left on disk). `AppraisalStore::teach`, run by `mecha distill` on every
 writing pass with no model call, writes each decided point-wise comparison's
 losing arm as an `appraisal_store::Counterfactual`:
 
@@ -1662,7 +1665,8 @@ the planning examples and exemplars drawn from them with it.
 - **Left:** 2e-4c, deferred by R40. (2e-4b-2, contrast evidence, is built
   below under R43.)
 
-*2e-4b-1 built — planning success examples, behind a lever that ships off*
+*2e-4b-1 built — planning success examples, behind a lever that ships off;
+removed on 2026-12-14 (rows on disk still load)*
 (`planning::success_examples`, under R40; ARCHITECTURE's *Planning examples
 from what went right* holds the invariants).
 
@@ -1686,7 +1690,7 @@ from what went right* holds the invariants).
   sessions successes --examples`. The measured arm is owed.
 
 *2e-4b-2 built — contrast evidence for the reflector, behind a stage lever
-that ships off* (`success::ContrastPool`, `learning::Reflector::
+that ships off; removed on 2026-12-14 (rows on disk still load)* (`success::ContrastPool`, `learning::Reflector::
 reflect_beside`, under R43; ARCHITECTURE's *Contrast evidence beside a
 correction* holds the invariants).
 
@@ -1709,7 +1713,7 @@ correction* holds the invariants).
   situation names the drafting tool alone).
 
 *2e-1 built — the reflector's lessons against the appraisal's, in shadow*
-(`mecha learn --compare-sources`; ARCHITECTURE's *The reflector's lessons
+(`mecha learn --compare-sources`, removed 2026-12-14 with its ARCHITECTURE section; ARCHITECTURE's *The reflector's lessons
 against the appraisal's* holds the invariants). This is **R25's gate for
 2a-4**: the reflector folds into the appraisal only once this report shows
 the appraisal's lessons validating no worse than the reflector's over the
@@ -1751,7 +1755,7 @@ same decided interventions.
   sessions) all came from sessions distilled before the appraisal leg
   shipped on 2026-09-26, and distill never revisits a session. So every one
   was excluded as `NoAppraisal`: an ordering gap, not only the clean rate.
-  `mecha distill --backfill-appraisals` appraises exactly those sessions,
+  `mecha distill --backfill-appraisals` (removed 2026-12-14) appraised exactly those sessions,
   chosen by the pass's own predicate, and writes rows that predict nothing
   (ARCHITECTURE.md, the appraisal section). What "no worse" requires was
   ruled on 2026-09-29 (R44).
@@ -1822,7 +1826,8 @@ behaviour error* holds the invariants). **What was ported from D3**
 `reflect` already stamps `Reflexion::goals` — from the planning metadata at
 the intervention message — and they are empty only because no run plans.
 Add the conversation's anchor (S1) as the second source, so `goal_lessons`
-and `goal_context` stop returning empty. Then build §17.2's per-charter-line
+and `goal_context` stop returning empty (goal lessons were removed from
+`goal_context` on 2026-12-14; the stamp is still written). Then build §17.2's per-charter-line
 aggregate, with a rule's tenure measured on its line's owner-verdict
 channels only — S3 and the outbox verdicts, never counters — and decided by
 the **Wilson lower bound** of the owner-accept rate, ported from
@@ -1885,7 +1890,8 @@ any candidate winning are demoted — §9.2's "skip the hopeless". The holdout i
 drawn uniformly first, exactly as now. The same priority orders `learn`'s
 batches and the validation budget, so regret is reflected on first.
 
-*2e-6 built, under R39* (the owner's ruling on its two shape questions;
+*2e-6 built, under R39; the hopeless rule, the harness selection and 2d-1's
+points below were removed on 2026-12-14* (the owner's ruling on its two shape questions;
 `mecha_core::replay_priority`; ARCHITECTURE "Replay priority" holds the
 invariants). Per recorded session:
 
@@ -1909,19 +1915,21 @@ invariants). Per recorded session:
 - **Unknown is never zero and never a free pass.** A factor that cannot be
   read is named; such an episode ranks after every fully known positive
   priority and before every known zero, fewer unknowns first.
-- **The hopeless**: in a measured selection slice on 3 distinct nights
+- **The hopeless** (removed on 2026-12-14 with `mecha harness`): in a
+  measured selection slice on 3 distinct nights
   since anything last won on it (a candidate that selected it accepted, by
   the gate or the owner; or a comparison preferring a candidate arm on its
   session) — ranked last.
 - **In the harness selection headroom gates and the priority orders**
-  (R39): an episode with no headroom on the predicted metric can only tie,
+  (R39; removed on 2026-12-14): an episode with no headroom on the predicted metric can only tie,
   so every episode with headroom ranks first; within each part, the
   priority, then §11.1's charter rank, then the id. The holdout is drawn first from ids alone and
   is unchanged (`the_uniform_holdout_is_unchanged_by_the_ranking`).
 - **`learn`'s batches** rank by their best session's priority before the
   one-proposal-per-domain brake; **`validate --cover`** spends its per-pair
   budget in the same order. One function, `replay_priority::order_by_priority`.
-- **2d-1's points** (R39): `mecha sessions compare` ranks its uniform draw
+- **2d-1's points** (R39; removed on 2026-12-14): `mecha sessions compare`
+  ranked its uniform draw
   by each point's session's priority, the seed deciding among equals
   (`pointwise::draw_ranked`); `compare_candidate` keeps the uniform draw,
   since its points are R36's confirming sample

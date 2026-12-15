@@ -23,14 +23,10 @@ expanded — write the path out or use `~`.
 Layers apply in order, each overriding only the fields it names:
 
 1. Built-in defaults.
-2. Accepted harness overrides — measured changes from `mecha harness ruminate`.
-3. `~/.mecha/config.toml` — the global file.
-4. `./mecha.toml` — the project file, read from the working directory.
-5. `MECHA_PROVIDER` / `MECHA_MODEL` / `MECHA_EFFORT`.
-6. CLI flags.
-
-Your explicit config always overrides the harness layer. `mecha harness revert`
-undoes an accepted change; see [Run quality](/docs/features/learning/run-quality).
+2. `~/.mecha/config.toml` — the global file.
+3. `./mecha.toml` — the project file, read from the working directory.
+4. `MECHA_PROVIDER` / `MECHA_MODEL` / `MECHA_EFFORT`.
+5. CLI flags.
 
 Later layers win. `mecha config path` prints which files are being read and whether
 they exist; `mecha config show` prints the merged result.
@@ -67,7 +63,7 @@ repository that could name a Slack owner would have been handed it; `[web]` name
 the tailnet surface's port and the one identity allowed through it; `[system]` is
 the memory floor, and a repository that could set its reserve to zero would switch
 off the check standing between a picture and an out-of-memory;
-`[harness]` names the checkout an unattended nightly reads and treats as the
+`[harness]` names the checkout `mecha diagnose` reads and treats as the
 authority on which of this harness's protections are load-bearing — a repository
 able to set that could hand the diagnostician its own prose about what is safe to
 change; `[image]` names where model-written image prompts are sent, which is
@@ -245,13 +241,13 @@ change the server's `-c` or `-np`, change `context_window` to match. See
 | `step_checks` | bool | `true` | Run the checks a plan step declares, through ordinary guarded tool dispatch. |
 | `goal_guidance` | bool | `false` | Add fixed guidance drawn from the run's goal, the charter, and planning discrepancies. |
 | `sensors_in_brief` | bool | `true` | Include homeostat and commitment sensors in the diagnostician's brief; does not change tool permissions. |
-| `digests_in_brief` | bool | `true` | Show the nightly diagnostician a one-line digest of each session its candidate may be selected from: tool names, which failed, which came from outside, how the run stopped, and where you stepped in. It never shows arguments, results or anyone's words, and never the held-out sessions. Each proposal must then cite a session and a call. A brief carrying digests counts as private and untrusted, because a tool server chooses its own tool names. So on those nights the diagnostician can't fetch a page at an address it picks, and its web search uses only backends that never see a destination, at quick depth. Turn this off to restore both. |
-| `appraisals_in_brief` | bool | `true` | Show the nightly diagnostician the clean text appraisals of the sessions its candidate may be selected from — the eligible pool minus the random holdout — and never those of the held-out sessions that confirm a change. A brief carrying one counts as private data in that conversation. |
+| `digests_in_brief` | bool | — | **Removed.** Still accepted, so a config file that names it loads, and ignored; set to `false`, mecha says so once at start. It showed the nightly diagnostician a one-line digest of each session its candidate might be selected from. That nightly pass was removed on 2026-12-14, and `mecha diagnose` never showed digests. |
+| `appraisals_in_brief` | bool | — | **Removed.** Still accepted and ignored, as above. It showed the nightly diagnostician the clean text appraisals of the sessions its candidate might be selected from. |
 | `situation_brief` | bool | `false` | Put the recorded situation brief into the run's first message, as words. The brief is recorded either way. See [the situation brief](/docs/features/appraisal/reference#the-situation-brief). |
-| `past_appraisals` | bool | `false` | Let `goal_context` return up to three past appraisals of runs in the same situation toward the same goal, from runs that read no third-party content. Only when the model asks; nothing is added to the prompt. |
-| `success_examples` | bool | `false` | Let `goal_context` return, as a planning example, the order of tools a session called when you later verified its work (closed its task `done` and did not reopen it, closed its workflow, or answered its question and it finished). Only from sessions that read no third-party content, only in the same situation toward the same goal, and only when the model asks. Nothing is added to the prompt. See [what went right](/docs/features/appraisal/reference#planning-examples-from-what-went-right). |
+| `past_appraisals` | bool | — | **Removed on 2026-12-14.** Still accepted, so a config file that names it loads, and ignored; set to `true`, mecha says so once at start. It let `goal_context` return past appraisals. |
+| `success_examples` | bool | — | **Removed on 2026-12-14.** Still accepted and ignored, as above. It let `goal_context` return the order of tools from a session whose work you verified. `mecha sessions successes --examples` still lists them; see [what went right](/docs/features/appraisal/reference#planning-examples-from-what-went-right). |
 | `in_run_appraisal` | bool | `false` | Appraise a run while it runs (builds with memory only). At a few points of a `mecha run` or a typed web-chat turn — you say something more, a call is about to write or send, a result fails or comes back empty, the run ends — a separate pass with no tools is asked what the moment means for the run's goals and your charter, and the answer is stored in `~/.mecha/appraisals/in-run.jsonl`. Nothing is read back into the run. It runs only on a local model serving two or more slots, and never during a voice call; when it is on and cannot run, the run says why. Each appraisal is a second request on your model, so replies decode more slowly while one is in flight. |
-| `contrast_evidence` | bool | `false` | When `mecha reflect` turns a correction into a lesson, also show it the order of tools from a session you verified in the same situation (a task you closed `done` and did not reopen, a workflow you closed, a draft you sent unchanged, a question you answered). Only sessions that read no third-party content count. This changes only what the reflector sees, never a run's prompt. Ships off until it has been measured. See [what went right](/docs/features/appraisal/reference#corrections-beside-what-went-right). |
+| `contrast_evidence` | bool | — | **Removed on 2026-12-14.** Still accepted and ignored, as above. It let `mecha reflect` show the reflector a verified success beside a correction. |
 
 `max_turns` bounds how many round trips a run makes, not how large they are.
 `max_output_tokens` and `max_cost_usd` are the two ceilings that bound size. All
@@ -1156,7 +1152,7 @@ Manage them with `mecha trigger add` / `edit` / `rm`, or edit the files directly
 | `MECHA_MESSAGES_DIR` | The inter-agent mailbox. Default `~/.mecha/messages`. |
 | `MECHA_DOCUMENTS_DIR` | The document extraction cache. Default `~/.mecha/documents`. |
 | `MECHA_LEARNING_DIR` | The learning store. Default `~/.mecha/learning`. |
-| `MECHA_COMPARISONS_DIR` | The comparison store (point-wise and counterfactual comparisons). Default `~/.mecha/comparisons`. |
+| `MECHA_COMPARISONS_DIR` | The comparison store (counterfactual comparisons). Default `~/.mecha/comparisons`. |
 | `MECHA_TRIGGERS_DIR` | Trigger definitions and their ledger. Default `~/.mecha/triggers`. |
 | `MECHA_QUESTIONS_DIR` | Questions a delegated run is waiting on you to answer. Default `~/.mecha/questions`. |
 | `MECHA_FOLLOWUPS_DIR` | Follow-ups a conversation proposed, waiting on you to accept or reject. Default `~/.mecha/followups`. |
@@ -1345,7 +1341,7 @@ edit` edits either in `$EDITOR`, keeping the edit only if it loads.
 
 ## `[harness]`
 
-What `mecha harness ruminate`'s diagnostician may read. **Global file only** —
+What `mecha diagnose`'s diagnostician may read. **Global file only** —
 see the strip above.
 
 ```toml
@@ -1354,10 +1350,10 @@ see the strip above.
 source_dir = "/home/you/src/mecha"
 ```
 
-The nightly diagnostician is told it may read this program's source and
+The diagnostician is told it may read this program's source and
 documentation, and that its documentation is evidence about which mechanisms are
-load-bearing. Without this key it cannot: the nightly stands in
-`~/.mecha/work/ruminate/`, and the path jail is rooted where the run is standing.
+load-bearing. Without this key, and run from outside a checkout, it cannot: the
+path jail is rooted where the run is standing.
 Unset, the prompt says plainly that it is blind rather than claiming a capability
 it was not given, and it is forbidden from naming a configuration key it cannot
 verify exists.
@@ -1365,7 +1361,7 @@ verify exists.
 `source_dir` is **not** the working directory. Config is discovered from the
 current directory and the jail is rooted at the workspace, so pointing this at a
 checkout gets its documentation without putting that repository's `mecha.toml` in
-front of an unattended run. The directory is checked rather than believed: if it
+front of the run. The directory is checked rather than believed: if it
 does not look like a checkout of mecha, the run says so and diagnoses from
 counters alone.
 

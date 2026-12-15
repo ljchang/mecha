@@ -306,12 +306,8 @@ visible instead of silent. `mecha doctor` reads those
 [populations](/docs/features/learning/run-quality), `mecha diagnose` proposes one change
 with a falsifiable prediction, and `mecha eval --ab-config` is a measurement
 that could refute it — paired by case, confirmed on a holdout, and rejected
-outright if the gain was bought by attempting less work. `mecha harness
-ruminate` is the nightly pass: it diagnoses, records the candidate, measures it
-by replaying recent sessions under each arm, and disposes of it — and a config
-change that survives the gate applies itself to a **revertible override layer**. Nothing outside that
-closed set of run options does, no model sits in the gate, and a change that
-would widen mecha's own confinement is never even measured.
+outright if the gain was bought by attempting less work. No model sits in the
+gate, and nothing applies a change for you.
 
 **It records what work serves and how it went.** Your
 [charter](/docs/features/appraisal/charter) ranks standing priorities. A run can put

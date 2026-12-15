@@ -14,13 +14,10 @@ a project file can change one setting without restating everything above it.
 In order, later winning:
 
 1. Built-in defaults.
-2. Accepted harness overrides from measured self-improvement.
-3. `~/.mecha/config.toml` — the global file.
-4. `./mecha.toml` — project-local, read from the working directory.
-5. `MECHA_PROVIDER`, `MECHA_MODEL`, `MECHA_EFFORT`.
-6. CLI flags.
-
-Your explicit configuration always wins over the harness override layer.
+2. `~/.mecha/config.toml` — the global file.
+3. `./mecha.toml` — project-local, read from the working directory.
+4. `MECHA_PROVIDER`, `MECHA_MODEL`, `MECHA_EFFORT`.
+5. CLI flags.
 
 ```bash
 mecha config init              # write a starter ~/.mecha/config.toml

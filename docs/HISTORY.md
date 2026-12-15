@@ -80,6 +80,38 @@ first pinned the message but not the list the owner had looked at, which
 also comes of the vault's approved vendors and the month's other marks.
 Both are the same shape: the thing confirmed was not the thing reviewed.
 
+### The calendar page: the owner's own events written from it, and mecha's items drawn on it (2026-12-11 to 12-15)
+
+The calendar tab was to be used, not only read (the owner's rulings): click
+an empty slot to create, click an event to change or delete it, drag to
+move or resize, repeating events in full, and guests without an outbox card
+(rulings in `CALENDAR-DESIGN.md` §8, C1 to C11). #1060, #1061, #1062,
+#1065, #1067, #1069, #1071, #1072, #1081, #1082 and #1086 are merged; the
+whole set is deployed at `3d59ed38f` (2026-12-15). The owner's own writes
+go through `mecha-mail event` from the page's door, never a tool, and a
+shell `forbid` rule in the live config keeps a model off that verb.
+`ARCHITECTURE.md` §The calendar page has the rules. No write has yet met a
+real calendar (HANDOFF).
+
+Traps worth keeping:
+- **A repeat rule is counted in the zone the series names, not the
+  owner's.** Google counts `RRULE` in `DTSTART`'s zone and Graph counts a
+  range's dates in `recurrenceTimeZone`, often a Windows name; Graph
+  answers in a named zone only when asked (`Prefer: outlook.timezone`),
+  and in UTC for a name it does not know. *This and all following* reads
+  the series in its own zone and refuses where the day there differs
+  (`series.rs`, review rounds on #1069).
+- **A cap per month is not a cap per cell.** A job three times a day was
+  under the 120-fire cap and still took every line of every month cell
+  (review of #1082); the month view leaves fires out.
+- **A draft's own flag beats the shape of its stamps.** An all-day draft
+  sent as midnight UTC stamps was drawn as an evening block the day
+  before, west of UTC; the provider takes the date part (`create_body`),
+  and the pending layer now does too (review of #1086).
+- **A `[[rule]]` pasted into the middle of a table breaks the whole
+  config.** It did, for about a minute on 2026-12-14, and every binary
+  refuses a config it cannot parse; check an edit in a scratch home first.
+
 ### Situated appraisal: a run appraised as it goes, its expectations judged, and a record read again when the charter changes (2026-12-10 to 12-13)
 
 The owner's aim was appraisal in words: what an event means against the
@@ -188,6 +220,25 @@ own character and 955 with another. At 0.35 (`replay_judge::IDENTITY_MATCH`)
 955; lower gains nothing. The design's §6.2 has the table. Whether the
 judge and the bank take different thresholds is not ruled.
 
+The judges then left `persona` for one core module (#1055, merged
+`631753a2a`, 2026-12-14). `picture_judges` holds the questions, the code
+that asks them (it was in the CLI crate), the closed list calibration
+walks (`Judge::ALL`) and the three face-match thresholds
+(`picture_judges::threshold`, where `IDENTITY_MATCH` now is). The
+instruments stay where they were (`face`, `face_id`, `camera`,
+`imagegen`), and so do the layout thresholds a draw reads. No wire name
+changed, so a reading kept before the move is read as before.
+
+SAM's count went on that list the same day (#1056, merged `7eccd66c6`).
+`ImageGenerate::count_people` counts a picture already drawn, and `mecha
+imagelearn calibrate` makes the count for every rated picture that has
+none, without asking the vision model again (`picture_judges::count`).
+On the same 102 pictures, all counted, `people_counted` caught 19 of 21
+`extra_person` pictures and flagged 6 of 68 liked ones and 2 of the 13
+faulted for something else. It is the one judge that clears the proposed
+bar, which is still not ruled, and the table still gates nothing. Both
+were deployed 2026-12-14 with main `06e9952c1`.
+
 Traps worth keeping:
 - **A stop rule keyed on one kind of silence misses the other.** The run
   stopped after three pictures in a row the judge could not be reached
@@ -236,6 +287,17 @@ Traps worth keeping:
   18 were one chat whose pictures hold more people than its scene lists,
   and 5 a cast member drawn twice. 26 pictures were 10 seeds and three
   chats, which is not a rate.
+- **A gauge that asks "has it loaded anything" breaks when a second
+  thing can load.** The image server's memory charge read ComfyUI's stats
+  as "the image model is loaded", which held while only a picture job
+  could load SAM. A count outside a job can leave SAM as all a server has
+  loaded, and the next picture would have been charged a reload where it
+  needed the whole cold load. The held-model record now carries a mark
+  for that (`imagegen::SEGMENTER_ALONE`; `SEGMENTATION-DESIGN.md` §3).
+  Review then found the mark was written over when a draw started, so a
+  first picture that failed left the server reading as loaded; a failed
+  draw puts it back (`ComfyUi::run`). Before a resource gets a second
+  user, find every reader that assumed one.
 - **Labelling a pull request `ready` straight after a push re-runs the
   old head's checks and cancels the new head's** (#1009). Re-run the
   head's own run by id.

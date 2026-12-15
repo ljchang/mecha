@@ -1,10 +1,10 @@
 //! `mecha review` — one place to see everything waiting on a human, and to
 //! decide the knowledge graph's half of it.
 //!
-//! Five stores accumulate work for the owner and each grew its own verb:
-//! `mecha outbox`, `mecha frontdoor`, `mecha proposals`, `mecha harness`, and
+//! Four stores accumulate work for the owner and each grew its own verb:
+//! `mecha outbox`, `mecha frontdoor`, `mecha proposals`, and
 //! — in another repository entirely — the graph's merge queue. Knowing what is
-//! waiting meant remembering five commands, which is how a queue reaches 6,434
+//! waiting meant remembering four commands, which is how a queue reaches 6,434
 //! items without anybody deciding to let it.
 //!
 //! This is the aggregator, and it is doctor's shape rather than a sixth store:
@@ -36,7 +36,7 @@
 //! dependency on `mecha-graph` being installed. Optional is load-bearing —
 //! every verb here degrades to a named error rather than a failure, and
 //! `queues` still reports the four mecha-owned stores when the graph binary is
-//! missing. A summary that vanished because one of five stores was unreachable
+//! missing. A summary that vanished because one of four stores was unreachable
 //! would be worse than one that says so.
 
 use anyhow::{bail, Context, Result};
@@ -476,7 +476,7 @@ pub(crate) const GRAPH_LIST_LIMIT: usize = 500;
 /// each — three copies of "list, show, accept, reject" would be three things
 /// to keep correct, which is how `/queues` came to say "no modal for that one
 /// yet" beside a count of 28, and how the web home came to print
-/// `mecha harness list` on a card it could not open.
+/// a list command on a card it could not open.
 pub(crate) fn review_source(queue: &str) -> Option<ReviewSource> {
     let owned = |label: &str, verb: &[&str], graph: bool| {
         let v: Vec<String> = verb.iter().map(|s| s.to_string()).collect();
@@ -511,7 +511,6 @@ pub(crate) fn review_source(queue: &str) -> Option<ReviewSource> {
             s
         }),
         "rule proposals" => owned("rule proposals", &["proposals"], false),
-        "harness changes" => owned("harness candidates", &["harness"], false),
         "follow-ups" => owned("proposed follow-ups", &["followups"], false),
         "proposed jobs" => owned("proposed jobs", &["proposed-jobs"], false),
         // The surfaced-verdict queue rides the same generic level with
@@ -979,42 +978,6 @@ fn collect_queues() -> Vec<Queue> {
         depth,
         detail,
         opens: "mecha proposals",
-        oldest,
-    });
-
-    // The other half of the self-improvement loop. Rule proposals come out of
-    // `mecha learn`; these come out of `mecha harness ruminate` — a
-    // diagnostician's proposed change to the harness itself, each carrying a
-    // falsifiable prediction and a measurement it did not run.
-    //
-    // Called out separately rather than summed with rule proposals because
-    // they are decided on different evidence and one of them is not decided
-    // on evidence at all: `Security` and `Architecture` reach a person however
-    // well they scored, so a count that blurred the two would hide the ones a
-    // score can never clear.
-    let (depth, detail, oldest) =
-        match mecha_core::harness::HarnessStore::open_default().and_then(|s| s.all()) {
-            Ok(cs) => {
-                let pending: Vec<_> = cs.iter().filter(|c| c.pending()).collect();
-                let measured = pending.iter().filter(|c| c.measurement.is_some()).count();
-                let d = if pending.is_empty() {
-                    format!("{} resolved", cs.len())
-                } else {
-                    format!(
-                        "{measured} already measured; {} awaiting a run",
-                        pending.len() - measured
-                    )
-                };
-                let oldest = oldest_age(pending.iter().map(|c| c.created_at.as_str()));
-                (Some(pending.len()), d, oldest)
-            }
-            Err(e) => (None, format!("{e:#}"), None),
-        };
-    out.push(Queue {
-        name: "harness changes",
-        depth,
-        detail,
-        opens: "mecha harness list",
         oldest,
     });
 

@@ -43,17 +43,12 @@
 //! successes`). Serving them to drafting runs is a later lever, and it must
 //! arm `private_data` as the brief does (R35) — an exemplar is sent mail.
 //!
-//! **Planning success examples ride on it too, behind a lever that ships
-//! off** (row 2e-4b-1): a standing success toward a goal lends each of its
-//! clean, scoped sessions to `planning::success_examples`, whose step is the
-//! session's tool sequence (R40) — read from the transcript when a run is built,
-//! never copied into a store, and re-checked against the closure and workflow
-//! stores at every run start, so a reopen withdraws the example with the success.
-//!
-//! What this leaves for later rows: contrast evidence for the reflector
-//! (2e-4b-2, waiting on what "the same region" means between a correction
-//! and a success), and staged skill drafts (2e-4c, deferred by R40 until
-//! this set has been read on real data).
+//! **Planning success examples ride on it too, for the readout only** (row
+//! 2e-4b-1): a standing success toward a goal lends each of its clean,
+//! scoped sessions to `planning::success_examples`, whose step is the
+//! session's tool sequence (R40) — read from the transcript when the readout
+//! asks, never copied into a store. Nothing serves one to a run: the lever
+//! that did was removed on 2026-12-14.
 
 use crate::closure::{Actor, Move, Transition};
 use crate::goal::GoalRef;
@@ -87,22 +82,6 @@ impl Act {
             Act::TaskDone { .. } => "task_done",
             Act::WorkflowClosed { .. } => "workflow_closed",
             Act::QuestionAnswered { .. } => "question_answered",
-        }
-    }
-
-    /// The act in words, as a later run (`goal_context`, 2e-4b-1) and the
-    /// reflector (contrast evidence, 2e-4b-2) are told it. Fixed text, one
-    /// spelling for both readers.
-    pub fn in_words(&self) -> &'static str {
-        match self {
-            Act::TaskDone { .. } => "the owner closed this task done and has not reopened it",
-            Act::WorkflowClosed { .. } => {
-                "the owner closed this workflow after its verification passed and has not reopened it"
-            }
-            Act::QuestionAnswered { .. } => {
-                "the owner answered this session's question and the session then completed"
-            }
-            Act::SentUnchanged { .. } => "the owner sent this session's draft as it was written",
         }
     }
 
@@ -232,127 +211,6 @@ impl<'a> Sources<'a> {
             workflows_unreadable: stores.workflows_unreadable,
             questions: &stores.questions,
             questions_unreadable: stores.questions_unreadable,
-        }
-    }
-}
-
-/// A verified success shown to the reflector beside a correction in its
-/// region (row 2e-4b-2, R43): the owner's act and the success session's
-/// tool sequence. Registry names and a fixed phrase — nothing a model wrote,
-/// and only from a session whose recorded taint is clean to its end
-/// (`planning::success_traces`).
-#[derive(Debug, Clone, PartialEq)]
-pub struct Contrast {
-    pub act: Act,
-    pub session: String,
-    pub sequence: String,
-}
-
-/// The successes a reflect pass may set beside its corrections: every clean,
-/// scoped trace the standing set lends, newest first, read once per pass.
-#[derive(Debug, Clone, Default)]
-pub struct ContrastPool {
-    traces: Vec<crate::planning::SuccessTrace>,
-}
-
-impl ContrastPool {
-    pub fn of(traces: crate::planning::SuccessTraces) -> ContrastPool {
-        ContrastPool {
-            traces: traces.traces,
-        }
-    }
-
-    /// The pool from the default owning stores and the session store at
-    /// `dir`. A session store that cannot be listed lends nothing — a
-    /// correction is then reflected alone, as it was before the lever.
-    pub fn at(dir: &Path) -> ContrastPool {
-        let owned = Owned::load();
-        match SessionIndex::load(dir, false) {
-            Ok(index) => ContrastPool::of(crate::planning::success_traces(
-                &derive(&owned.sources(), &index),
-                &index,
-                false,
-            )),
-            Err(_) => ContrastPool::default(),
-        }
-    }
-
-    /// The newest verified success in the correction's region (R43, the
-    /// owner's ruling): one of whose run records the correction's scope
-    /// `matches` — every tool in the correction's window is in that run's
-    /// registry, and workspace, surface and goal agree wherever the
-    /// correction names them. The loader's own match (2e-5c's precedent):
-    /// the region is where a rule learned from the correction would load.
-    /// Never a success that names the correction's own session — not only
-    /// the trace from that session: a success verified work across
-    /// sessions, and whichever of them the correction was in, the success is
-    /// its outcome, not a contrast to it (found on review of #345). `None`
-    /// for a correction whose situation is unknown.
-    pub fn beside(&self, correction: Option<&Situation>, session: &str) -> Option<Contrast> {
-        let scope = correction?.scope();
-        self.traces
-            .iter()
-            .find(|t| {
-                !t.named.iter().any(|s| s == session)
-                    && t.scopes.iter().any(|run| scope.matches(run))
-            })
-            .map(|t| Contrast {
-                act: t.act.clone(),
-                session: t.session.clone(),
-                sequence: t.sequence.clone(),
-            })
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.traces.is_empty()
-    }
-}
-
-/// The four owning stores, read from the mecha home on the terms
-/// `appraisal::Stores::load` reads them — without the front door, the
-/// learning store and the charter, which no success is derived from. What a
-/// run start reads when `[agent] success_examples` is on, so it pays for
-/// these four and nothing else.
-#[derive(Debug, Clone, Default)]
-pub struct Owned {
-    pub drafts: Vec<OutboxItem>,
-    pub outbox_unreadable: bool,
-    pub closures: Vec<Transition>,
-    pub closures_unreadable: bool,
-    pub workflows: Vec<Workflow>,
-    pub workflows_unreadable: bool,
-    pub questions: Vec<Question>,
-    pub questions_unreadable: bool,
-}
-
-impl Owned {
-    pub fn load() -> Owned {
-        let (drafts, outbox_unreadable) = crate::appraisal::load_drafts();
-        let (closures, closures_unreadable) = crate::appraisal::load_closures();
-        let (workflows, workflows_unreadable) = crate::appraisal::load_workflows();
-        let (questions, questions_unreadable) = crate::appraisal::load_questions();
-        Owned {
-            drafts,
-            outbox_unreadable,
-            closures,
-            closures_unreadable,
-            workflows,
-            workflows_unreadable,
-            questions,
-            questions_unreadable,
-        }
-    }
-
-    pub fn sources(&self) -> Sources<'_> {
-        Sources {
-            drafts: &self.drafts,
-            outbox_unreadable: self.outbox_unreadable,
-            closures: &self.closures,
-            closures_unreadable: self.closures_unreadable,
-            workflows: &self.workflows,
-            workflows_unreadable: self.workflows_unreadable,
-            questions: &self.questions,
-            questions_unreadable: self.questions_unreadable,
         }
     }
 }

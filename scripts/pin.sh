@@ -38,8 +38,8 @@ scheduled_pin() {
     # box that fallback is the pin that loads a model over the owner's pick,
     # and a silent one reads like a decision (found on review of #346).
     #
-    # Stdout alone is parsed: `config show` warns on stderr (an unreadable
-    # harness override, `MECHA_LOG=debug`) while printing a good config, and
+    # Stdout alone is parsed: `config show` warns on stderr (under
+    # `MECHA_LOG=debug`) while printing a good config, and
     # mixing that in reads a router box as unreadable — the load this exists
     # to report (found on review of #360). Stderr is read only on failure, to
     # say why.

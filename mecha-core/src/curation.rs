@@ -1,11 +1,10 @@
-//! The owner's verdicts on what a learner produced — a rule, a reflection, a
-//! harness candidate — recorded against that product and **never a run's
+//! The owner's verdicts on what a learner produced — a rule, a reflection —
+//! recorded against that product and **never a run's
 //! score** (`docs/APPRAISAL-WIRING-DESIGN.md` S3a, rulings R16f–h).
 //!
 //! Retiring or restoring a learned rule is a verdict on the rule (its
 //! tenure, L3); dropping or editing a reflection is a verdict on the
-//! reflector; accepting, rejecting or reverting a harness candidate is
-//! credit for that change and the diagnosis behind it (L6). None of them
+//! reflector. None of them
 //! says anything about how a *run* went, so nothing here is ever an
 //! [`crate::appraisal::GoalError`]: `appraisal::of_session` takes no input
 //! from this module, which is the structural half of "never a run's score".
@@ -15,11 +14,10 @@
 //! (`dropped_at`, `edited_at`), so [`Tally::of`] reads them there. Two acts
 //! left no trace an appraisal could read: `mecha rules restore` clears
 //! `retired_at` (the restore itself was only a git commit message), and an
-//! owner's retire, accept or reject writes the same field a machine does —
-//! the retirement scan retires, the rumination gate accepts and rejects.
+//! owner's retire writes the same field a machine does —
+//! the retirement scan retires.
 //! So the owner's verbs, and only those, append one line here, in the store
-//! that owns the target: `learning/curation.jsonl` for rules,
-//! `learning/harness/curation.jsonl` for candidates. The line is the owner's act; a
+//! that owns the target: `learning/curation.jsonl` for rules. The line is the owner's act; a
 //! machine's decision on the same record never writes one, which is how the
 //! two are told apart.
 //!
@@ -41,7 +39,9 @@ pub enum Target {
     Rule(String),
     /// A reflection, by `Reflexion::id`.
     Reflexion(String),
-    /// A harness candidate, by `HarnessCandidate::id`.
+    /// A harness candidate, by its id. Nothing writes one since the
+    /// `mecha harness` command was removed; the kind stays for the rows
+    /// already in a ledger.
     Candidate(String),
     /// A target kind from a newer build.
     #[serde(other)]
@@ -152,8 +152,6 @@ pub struct Tally {
     pub rules: Option<RuleTally>,
     /// Owner drop/edit of reflections (R16g), read off the reflections.
     pub reflections: Option<ReflectionTally>,
-    /// Owner accept/reject/revert of harness candidates (R16h).
-    pub harness: Option<HarnessTally>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -168,23 +166,15 @@ pub struct ReflectionTally {
     pub edited: usize,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
-pub struct HarnessTally {
-    pub accepted: usize,
-    pub rejected: usize,
-    pub reverted: usize,
-}
-
 impl Tally {
-    /// Pure over what the three stores returned. `rules` and `harness` are
-    /// the two ledgers (`None` = unreadable or short); `reflections` is the
+    /// Pure over what the two stores returned. `rules` is
+    /// the ledger (`None` = unreadable or short); `reflections` is the
     /// reflection store (`None` = unreadable or short). A verdict whose
     /// target is not the ledger's own kind is not counted there — a ledger
     /// row is about the store that holds it.
     pub fn of(
         rules: Option<&[Verdict]>,
         reflections: Option<&[crate::learning::Reflexion]>,
-        harness: Option<&[Verdict]>,
     ) -> Tally {
         let rules = rules.map(|vs| {
             let mut t = RuleTally::default();
@@ -201,26 +191,7 @@ impl Tally {
             dropped: rs.iter().filter(|r| r.dropped_at.is_some()).count(),
             edited: rs.iter().filter(|r| r.edited_at.is_some()).count(),
         });
-        let harness = harness.map(|vs| {
-            let mut t = HarnessTally::default();
-            for v in vs
-                .iter()
-                .filter(|v| matches!(v.target, Target::Candidate(_)))
-            {
-                match v.act {
-                    Act::Accepted => t.accepted += 1,
-                    Act::Rejected => t.rejected += 1,
-                    Act::Reverted => t.reverted += 1,
-                    _ => {}
-                }
-            }
-            t
-        });
-        Tally {
-            rules,
-            reflections,
-            harness,
-        }
+        Tally { rules, reflections }
     }
 
     /// The owner's standing verdicts on one rule, oldest first — what L3's
@@ -234,7 +205,7 @@ impl Tally {
     }
 }
 
-/// Read both ledgers and the reflection store from their default homes —
+/// Read the ledger and the reflection store from their default homes —
 /// best-effort, like every appraisal reader: a store that has never existed
 /// reads empty, one that cannot be fully read reads `None`.
 pub fn load_default() -> Tally {
@@ -252,14 +223,7 @@ pub fn load_default() -> Tally {
             _ => None,
         },
     };
-    let harness = match crate::harness::HarnessStore::default_root() {
-        Ok(root) => match read_counting(&root) {
-            Ok((vs, 0)) => Some(vs),
-            _ => None,
-        },
-        Err(_) => None,
-    };
-    Tally::of(rules.as_deref(), reflections.as_deref(), harness.as_deref())
+    Tally::of(rules.as_deref(), reflections.as_deref())
 }
 
 #[cfg(test)]
@@ -312,12 +276,7 @@ mod tests {
             // A candidate verdict in the learning ledger is not a rule's.
             Verdict::now(Target::Candidate("c1".into()), Act::Accepted, None),
         ];
-        let harness = vec![
-            Verdict::now(Target::Candidate("c1".into()), Act::Accepted, None),
-            Verdict::now(Target::Candidate("c1".into()), Act::Reverted, None),
-            Verdict::now(Target::Candidate("c2".into()), Act::Rejected, None),
-        ];
-        let t = Tally::of(Some(&rules), None, Some(&harness));
+        let t = Tally::of(Some(&rules), None);
         assert_eq!(
             t.rules,
             Some(RuleTally {
@@ -326,13 +285,5 @@ mod tests {
             })
         );
         assert_eq!(t.reflections, None, "unreadable is unknown, never zero");
-        assert_eq!(
-            t.harness,
-            Some(HarnessTally {
-                accepted: 1,
-                rejected: 1,
-                reverted: 1
-            })
-        );
     }
 }
