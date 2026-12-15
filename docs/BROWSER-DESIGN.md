@@ -108,6 +108,14 @@ unshared, and its one route out is a socket file to the proxy, bound
 into the jail. A flag that a later Chrome renames or ignores then costs
 pages that fail to load, not a page that reaches this machine.
 
+**The browser tool is `Chosen` whatever its jail.** `shell` narrows its
+class to `None` when its sandbox has no network
+(`Sandbox::can_reach_network`), because that confinement removes the
+route out. This jail keeps one on purpose, the proxy's socket, and it
+reaches the whole public web. So the browser's class is never derived
+from a sandbox's network setting, and a test asserts `Chosen` with the
+jail's own configuration.
+
 **The browser asks the network for what a page asks, and nothing else.**
 Left alone, Chrome makes requests of its own to its maker: to the default
 search engine, for feature checks, and for Safe Browsing's real-time
@@ -126,9 +134,13 @@ of the cached prefix.
 
 **The page comes back as text, never a picture.** A reading of the page's
 structure, each thing that can be acted on carrying a short reference the
-next action names. Images are user turns only (`Block::Image`), and a tool
-result that carried one would break that. Screenshots exist, for the owner
-(§7).
+next action names. A tool can hand back an image today
+(`ToolOutput::with_image`, as `image_view` does), and the loop then marks
+the conversation as holding private data, because a picture is captured
+rather than composed. A screenshot handed to a driver would arm the
+private leg from the tool's own result, and in the open browser that is
+the leg it exists to keep out. Screenshots exist, for the owner (§7), and
+are never shown to a model.
 
 **Every result is from outside** (`ToolOutput::from_outside`), and a site
 session's is private too. So a conversation that browses is tainted as one
@@ -254,7 +266,8 @@ live view (§7).
 
 This is the owner's "help with debugging", and it is where this meets
 `AUTOPILOT-DESIGN.md`, the design for the page that shows unattended
-runs. It is not on main yet; it arrives with the run conclusion change.
+runs. It is not on main yet; it arrives with #1079, the run conclusion
+change.
 
 - **A run card shows the browser while it runs**: the page, the address,
   the last action. The owner can pause, take the controls, and hand them
@@ -275,9 +288,11 @@ runs. It is not on main yet; it arrives with the run conclusion change.
 **The open browser is `http_fetch` with a page in it**: `Chosen`, and
 refused once a conversation holds both private data and outside content.
 A personal assistant's conversations hold private data most of the time,
-and the first page read arms the second leg, so without more the open
-browser would be refused after one page in most chats. That refusal is
-correct. The fix is to choose *where the browsing run starts*, not to
+and a browse is outside content, so without more the open browser would
+be refused its first call in most chats: the loop forecasts a call from
+the declared reach of the tool being called (`Agent::turn_taint`), and a
+conversation holding private data is armed by the call itself, before
+any page is read. That refusal is correct. The fix is to choose *where the browsing run starts*, not to
 weaken the interlock:
 
 1. **A conversation with no private data browses directly.**
@@ -285,10 +300,13 @@ weaken the interlock:
    as such, or the prompt of a schedule the owner wrote, is not a model's
    text. The run starts with a fresh conversation and the open browser,
    and no private tools. **A schedule nobody read is not this, and the
-   test is who accepted it, not what taint came with it.** A job a
-   conversation proposed and a chat's auto setting accepted
-   (`Trigger::accepted_by` is `Auto`, or a value this build cannot name)
-   is refused both browsers outright. Its taint cannot be the test:
+   test is who accepted it, not what taint came with it.** A job browses
+   only where it names no proposal (the owner wrote it), or where
+   `Trigger::accepted_by` is `Owner`. Everything else is refused both
+   browsers outright: accepted by a chat's auto setting, a word this
+   build cannot name, and a job that names a proposal with no recorded
+   acceptance at all (a record from before the field, or a trigger file
+   with the line dropped). Unknown is never clean. Its taint cannot be the test:
    a prompt written after outside content carries that one leg and is
    not armed, and a prompt written beside private data alone carries
    nothing at all (`JobProposal::carried_taint`; `TRIFECTA.md` names it
@@ -437,7 +455,7 @@ change will propose again.
 |---|---|---|
 | 1 | The open browser: the tool, the driver, the proxy, behind a feature that is off by default. | A request to loopback, a private address and a tailnet address is refused, by name and by number; a data channel to an unlisted address gets nothing out; no file of the profile outlives the run; an armed conversation is refused the tool; a download over the cap is refused. `browse` and `browse_site` are two tools, and a test names each driver's whole registry. A fixed set of tasks on fixture pages and a few public sites is run with the local model and the pass rate is reported, whatever it is. |
 | 2 | The live view and the step record on a run card. | The view opens for a running browse and closes at its end; pause and take over work; a failed step's screenshot is on the card. |
-| 3 | A staged browse from a private conversation (BR4). | The owner sees the whole task; nothing runs before release; the run holds no private tool. A job accepted by a chat's auto setting is refused the browser in each of its three shapes: proposed after outside content, beside private data alone, and after both. |
+| 3 | A staged browse from a private conversation (BR4). | The owner sees the whole task; nothing runs before release; the run holds no private tool. A job accepted by a chat's auto setting is refused the browser in each of its three shapes: proposed after outside content, beside private data alone, and after both; and so is a job that names a proposal with no recorded acceptance. |
 | 4 | Site sessions, read-only. Needs the vault's step 2. | The vault's step 2 gate, with a model driving: a canary password is in no transcript or page reading, on a page that echoes it plainly and on one that echoes it re-encoded; no model is handed a document that received a fill; from a conversation holding nothing the first `browse_site` call dispatches and the driver's first page is read, from one holding private data it is refused, and after one answer a second is refused; the site-bound exemption is refused to a run that holds any second tool; a fill on a look-alike origin is refused; a sign-in that lands in an account other than the enrolled one ends signed out; the quarantined sign-in pass runs in mecha and the vault gains no provider edge; a site enrolled without a sender, link host and path goes to the owner when a sign-in asks for an emailed value, and one enrolled with them is refused a message that fails any of rung 3's seven bounds; every non-`GET` is refused and named; a navigation off the site is refused. |
 | 5 | Held writes and allowed kinds (§6). | A held request shows its whole body; approving sends one request; an allowed kind added without the passkey is refused. |
 
