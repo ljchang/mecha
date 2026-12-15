@@ -805,8 +805,11 @@ container kill ac-host ac-sleep ac-mem ac-busy ac-idle 2>/dev/null; container de
 - M-C1, M-C2 and M-C13 decide whether the cost is acceptable beside
   bwrap's 4 ms.
 - M-C5 decides whether the isolation table in §4 holds as written. M-C7
-  and M-C8 are measured (§8): vsock is open to a guest process, and the
-  CLI works under an empty environment with nothing of the host's leaking.
+  and M-C8 are measured (§8). M-C7 answered against §4: vsock is open to
+  a guest process, so option A owes a seccomp filter of its own, as the
+  browser installs one (`BROWSER-DESIGN.md` §12.3); nothing here builds it
+  yet. M-C8: the CLI works under an empty environment, nothing of the
+  host's leaking.
 - M-C12 decides whether `mecha serve` can drive it at all.
 
 ---
