@@ -200,22 +200,27 @@ left". Two things are open:
   default of 8 GiB, where the production presets set 16,384. Whether that
   is enough for two 262,144 slots is not measured.
 
-**A reply's review does not say who it reaches (2026-12-15).** An Outlook
-reply the owner approved went to the owner (HISTORY, the 2026-12-13 to
-12-14 entry). #1057 fixed that case and #1059 made a chat say what
-became of its drafts; neither shows the recipients before approval.
-Open work, none of it merged:
-- **The design**, with the owner's rulings D1 to D7: #1058 adds
-  `DRAFTS-HOME-DESIGN.md`, whose §6 is the build order, seven steps.
-- **Step 1**, the recipients named on the review and held at release:
-  #1083 (the mail server and core) and #1085 (the web cards, stacked on
-  #1083, and citing #1058's document). Both reviewed clean and green on
-  2026-12-15; the owner merges, #1083 first. Installing #1083 needs
-  `mecha-mail` with or before `mecha`, and a restart of every unit that
-  runs mecha, since mecha reads a server's tools once, at connect.
-- **Asked of the owner, unanswered:** whether a held Outlook reply
-  follows a `Reply-To` or answers the sender, and whether `from_only`,
-  which already lets a model answer the sender alone, is fenced too.
+**A reply's review names who it reaches: merged, not installed
+(2026-12-15).** An Outlook reply the owner approved went to the owner
+(HISTORY, the 2026-12-13 to 12-14 entry). #1057 fixed that case and
+#1059 made a chat say what became of its drafts; neither showed the
+recipients before approval. `DRAFTS-HOME-DESIGN.md` is the design, with
+the owner's rulings D1 to D9 (#1058, merged `9f2f9f8e2`); its §6 is the
+build order, seven steps.
+- **Step 1 is merged**: the recipients named on the web cards and the
+  release held to them (#1083, merged `548274772`, the mail server and
+  core; #1085, merged `fd55578aa`, the cards). A held reply follows a
+  `Reply-To` (D9) and the card says so. **It is not installed.** The
+  install needs `mecha-mail` with or before `mecha`, a restart of every
+  unit that runs mecha, since mecha reads a server's tools once, at
+  connect, and the web app rebuilt. No test ran against a real mailbox:
+  the first reply sent from a card after the install is the measure,
+  on both providers.
+- **Steps 2 to 7 are open**, all ruled. Step 2 is next: the owner's
+  recipient list on the card, kept in the draft's arguments (D8).
+- **Not held, by design so far**: a reply released from the terminal,
+  the TUI, Slack or a call carries no list. And the hold is over who
+  receives a reply, not which message it answers.
 
 **Mail forwarding (2026-12-10).** `mail_forward` is merged and deployed
 (#973, main `d56a5acaf`); HISTORY has the entry. Deployed 13:13Z 2026-12-10:

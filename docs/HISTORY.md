@@ -43,10 +43,11 @@ staged it (`chat-drafts.js`). Both were installed at 18:30 UTC on
 
 What neither fixed is the larger gap: the review never showed who a
 reply would reach, so the owner approved a thread the run had read and
-the reply went to a different message. The design is the document #1058
-adds (`DRAFTS-HOME-DESIGN.md`, open on 2026-12-15), with the owner's
+the reply went to a different message. The design is
+`DRAFTS-HOME-DESIGN.md` (#1058, merged 2026-12-15), with the owner's
 rulings, and its first step is the recipients named on the review and
-held at release (#1083 and #1085, open). The lesson is older than this
+held at release (#1083 and #1085, merged the same day and not yet
+installed; HANDOFF has what is open). The lesson is older than this
 incident: a "sent" with no recipient on it is a report the owner cannot
 check, and only reading the artifact back found it.
 
