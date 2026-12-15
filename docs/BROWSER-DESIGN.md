@@ -30,8 +30,8 @@ options and a recommendation. The owner's words are quoted.
 | BR5 | **Unattended runs may browse**: the open browser for owner-written schedules, site sessions read-only, writes wait (§8). "go with recs". Refined 2026-12-15, "go with your recs": a schedule that carries its last answer may not browse, and the owner is told when it is written or edited (§8 item 2); step 6 later lets a browse-only schedule carry. |
 | BR6 | **The open browser's live view needs no passkey**; a site session's keeps it (V16). "go with recs". |
 
-The rulings from the macOS work, BRM1 and BRM2 (2026-12-15), are in §12, beside the
-measurements they rest on.
+The rulings from the macOS work, BRM1 and BRM2 (2026-12-15), are in §12,
+beside the measurements they rest on.
 
 ## 1. What changes, and what must not
 
