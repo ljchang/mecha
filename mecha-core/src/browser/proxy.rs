@@ -104,11 +104,18 @@ impl Policy {
         let lower = |list: &[String]| -> Vec<String> {
             list.iter()
                 .map(|d| d.trim().trim_matches('.').to_ascii_lowercase())
-                .filter(|d| !d.is_empty())
                 .collect()
         };
         Policy {
-            blocked: lower(blocked),
+            // An empty entry would match nothing here, and is dropped.
+            blocked: lower(blocked)
+                .into_iter()
+                .filter(|d| !d.is_empty())
+                .collect(),
+            // Kept, empty or not: an allowlist the owner wrote stays one, and
+            // an entry that lowers to nothing admits nothing. Dropped, a list
+            // of only such entries would be empty, and an empty list admits
+            // everything. `http_fetch` takes the same input the same way.
             allowed: lower(allowed),
             resolve: Arc::new(|host, port| {
                 Box::pin(async move {
@@ -631,6 +638,17 @@ mod tests {
             Err(Reason::Blocked)
         );
         assert!(blocking.vet("notads.example", 443).await.is_ok());
+
+        // An allowlist the owner wrote is one even when no entry survives
+        // lowering: it admits nothing, never everything.
+        for degenerate in [".", "", " "] {
+            let written = Policy::new(&[], &[degenerate.into()]);
+            assert_eq!(
+                written.vet("docs.example", 443).await,
+                Err(Reason::NotAllowed),
+                "{degenerate:?}"
+            );
+        }
 
         let mut allowing = policy(names, mecha_netguard::is_internal);
         allowing.allowed = vec!["docs.example".into()];
