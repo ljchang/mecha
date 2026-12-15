@@ -227,7 +227,7 @@ impl ProbePrep {
     /// answering it with the rules removed replays a **weaker agent than the
     /// one that ran**, which diverges more readily and would bias every
     /// verdict toward `Mattered`. That infers a correction out of an artifact of
-    /// the harness, in the field a label is derived from.
+    /// the harness.
     pub fn system_as_recorded(&self) -> String {
         self.recorded_system.clone()
     }

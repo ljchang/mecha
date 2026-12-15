@@ -12194,10 +12194,11 @@ rewording would score their steering against the run through
 `boredom_notices` (review of #762). The refusal result is never edited, so
 `"Blocked by policy:"` stays `Blocked` for the miner and the guard.
 
-**Stage a follow-up only for `done` work with evidence of unfinished work.**
-A stop or failed check (`Appraisal::cut_short`) or an independently measured
-controllable error can warrant a revisit, while a rejected draft, a delivery
-report or a dropped task alone would put the owner's decision back on the board.
+**Stage a follow-up only for `done` work that was cut short.**
+A stop or failed check (`Appraisal::cut_short`) can warrant a revisit, while
+a rejected draft, a delivery report or a dropped task alone would put the
+owner's decision back on the board. Nothing else is read: the closure
+appraisal is built fresh, and no field on it says more about unfinished work.
 
 **The project is the tier above the task, and it closes when its last task
 does.** The join is made where both ids are already in hand — the board row

@@ -413,10 +413,14 @@ Records these wrote still load.
   they did. A trial home's config no longer writes either key. A recorded
   session that holds either section still arms taint when it is resumed.
 - **Appraisal labels, valence totals and appraisal lessons.** `sessions
-  appraise` reports evidence by channel and owner act. Task closures still
-  flag unfinished work. The TUI, web chat and Slack no longer show a
-  run-end appraisal, and voice no longer adjusts the next reply from it.
-  Older records still load. Learning rules and reflections are unchanged.
+  appraise` reports evidence by channel and owner act. A task closed as
+  done still stages a follow-up when its run was cut short, and for
+  nothing else. The TUI, web chat and Slack no longer show a run-end
+  appraisal, and voice no longer adjusts the next reply from it. The
+  `task_closed` hook's `readout` string is now counts only (`1 positive,
+  0 negative`), so a hook that parsed the old label or total needs the
+  same edit. Older records still load. Learning rules and reflections are
+  unchanged.
 
 ### Fixed
 

@@ -1606,16 +1606,13 @@ fn appraise_project(
     Some(line)
 }
 
-/// Only accepted work can need a follow-up. A rejection, steer or later
-/// delivery report alone does not establish that work remains.
+/// Only accepted work that was cut short can need a follow-up. A rejection,
+/// steer or later delivery report alone does not establish that work
+/// remains. Nothing else is read here: a closure appraisal is built fresh,
+/// so `controllable` is never filled on it (only `sessions appraise --probe`
+/// writes that field).
 fn worth_a_follow_up(new_status: &str, a: &mecha_core::appraisal::Appraisal) -> bool {
-    new_status == "done"
-        && (a.cut_short()
-            || a.errors.iter().any(|e| {
-                e.sign < 0.0
-                    && e.controllable == Some(true)
-                    && !matches!(e.cite, mecha_core::appraisal::Cite::Outcome { .. })
-            }))
+    new_status == "done" && a.cut_short()
 }
 
 /// Is `id` exactly one ordinary path component — never a root, a `..`,
@@ -4985,20 +4982,6 @@ mod tests {
             },
         });
         assert!(!worth_a_follow_up("done", &a));
-        a.errors.push(GoalError {
-            related: Vec::new(),
-            goal: None,
-            channel: Channel::Counter,
-            sign: -0.5,
-            agency: Agency::Own,
-            visible: false,
-            controllable: Some(true),
-            cite: Cite::Counter("measured".into()),
-        });
-        assert!(
-            worth_a_follow_up("done", &a),
-            "independent measured residue still counts"
-        );
     }
 
     /// Locks the exact shape `stage_follow_up`'s retry match keys off,
