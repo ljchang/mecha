@@ -134,13 +134,15 @@ of the cached prefix.
 
 **The page comes back as text, never a picture.** A reading of the page's
 structure, each thing that can be acted on carrying a short reference the
-next action names. A tool can hand back an image today
-(`ToolOutput::with_image`, as `image_view` does), and the loop then marks
-the conversation as holding private data, because a picture is captured
-rather than composed. A screenshot handed to a driver would arm the
-private leg from the tool's own result, and in the open browser that is
-the leg it exists to keep out. Screenshots exist, for the owner (§7), and
-are never shown to a model.
+next action names. A screenshot handed to a driver is a picture of
+whatever the page drew, and nothing in it can be quoted or bounded the
+way a reading is: every name and every text in a reading is a quoted
+string, so a page cannot write a line of it. The loop does mark a
+tool-returned image (`ToolOutput::with_image`) as private, but only for
+a model that can see images: a local model without vision never gets the
+picture, so nothing arms, and that mark is no backstop for the open
+browser. The rule is the text-only reading itself. Screenshots exist, for
+the owner (§7), and are never shown to a model.
 
 **Every result is from outside** (`ToolOutput::from_outside`), and a site
 session's is private too. So a conversation that browses is tainted as one
@@ -364,9 +366,12 @@ exemption is made at both of those dispatches, in code:
 It is an exemption, stated as one, and it is earned by three facts the
 harness constructs and no config can claim:
 
-- *It starts with no private data.* The three starts above apply, so its
-  task is the owner's words or a text the owner released. The only
-  private data it ever holds is what that site showed it.
+- *It starts with no private data.* The parent gating above refuses a
+  parent that holds any, so the task cannot carry it. The only private
+  data it ever holds is what that site showed it. The task is not always
+  the owner's words: a parent holding only outside content may dispatch,
+  and its task is then a model's text written after reading a page. §8.1
+  names that case.
 - *It holds one tool.* The site's browser, which writes downloads to the
   run's folder itself (§4). No other sender exists in its registry to
   refuse, and no reader of anything but that site.
@@ -401,6 +406,13 @@ write waits in Needs you, and the run ends `needs-you`.
   that did it. Holding every `POST` in a signed-out browser would hold
   most of the web, so step 1 does not; the step record (§7) shows what
   was submitted.
+- **A site session's task can be written by a page.** A parent that has
+  read outside content and nothing private may still call
+  `browse_site`, and the task it writes is the model's, after that page.
+  The driver can only read that one site, and its answer arms the parent
+  with both legs, so nothing leaves. But the page chose what was read in
+  the owner's account, and the answer can be false or can spend the
+  run's budget, as in the first item above.
 - **The site-bound exemption trusts the request rule.** If a read slips
   through that the site treats as a write, the interlock is not behind
   it.
@@ -424,7 +436,9 @@ write waits in Needs you, and the run ends `needs-you`.
 - **The body pattern of an allowed `POST`** is only as tight as it was
   written.
 - **Approval fatigue.** A held write the owner approves without reading
-  is no guard. The count of holds per site is worth showing.
+  is no guard. Step 5 shows the count of holds per site, per week, on
+  the site's enrolment row in the vault's settings page, where the owner
+  decides whether a kind should be allowed instead.
 - **The site sees the query.** A search typed on a site goes to that
   site, which already holds the account.
 - **Sites that refuse an automated browser.** Many will. Nothing here
@@ -456,8 +470,8 @@ change will propose again.
 | 1 | The open browser: the tool, the driver, the proxy, behind a feature that is off by default. | A request to loopback, a private address and a tailnet address is refused, by name and by number; a data channel to an unlisted address gets nothing out; no file of the profile outlives the run; an armed conversation is refused the tool; a download over the cap is refused. `browse` and `browse_site` are two tools, and a test names each driver's whole registry. A fixed set of tasks on fixture pages and a few public sites is run with the local model and the pass rate is reported, whatever it is. |
 | 2 | The live view and the step record on a run card. | The view opens for a running browse and closes at its end; pause and take over work; a failed step's screenshot is on the card. |
 | 3 | A staged browse from a private conversation (BR4). | The owner sees the whole task; nothing runs before release; the run holds no private tool. A job accepted by a chat's auto setting is refused the browser in each of its three shapes: proposed after outside content, beside private data alone, and after both; and so is a job that names a proposal with no recorded acceptance. |
-| 4 | Site sessions, read-only. Needs the vault's step 2. | The vault's step 2 gate, with a model driving: a canary password is in no transcript or page reading, on a page that echoes it plainly and on one that echoes it re-encoded; no model is handed a document that received a fill; from a conversation holding nothing the first `browse_site` call dispatches and the driver's first page is read, from one holding private data it is refused, and after one answer a second is refused; the site-bound exemption is refused to a run that holds any second tool; a fill on a look-alike origin is refused; a sign-in that lands in an account other than the enrolled one ends signed out; the quarantined sign-in pass runs in mecha and the vault gains no provider edge; a site enrolled without a sender, link host and path goes to the owner when a sign-in asks for an emailed value, and one enrolled with them is refused a message that fails any of rung 3's seven bounds; every non-`GET` is refused and named; a navigation off the site is refused. |
-| 5 | Held writes and allowed kinds (§6). | A held request shows its whole body; approving sends one request; an allowed kind added without the passkey is refused. |
+| 4 | Site sessions, read-only. Needs the vault's step 2 (fill) and step 3 (the emailed link and code, rung 3). | The vault's step 2 and step 3 gates, with a model driving: a canary password is in no transcript or page reading, on a page that echoes it plainly and on one that echoes it re-encoded; no model is handed a document that received a fill; from a conversation holding nothing the first `browse_site` call dispatches and the driver's first page is read, from one holding private data it is refused, and after one answer a second is refused; the site-bound exemption is refused to a run that holds any second tool; a fill on a look-alike origin is refused; a sign-in that lands in an account other than the enrolled one ends signed out; the quarantined sign-in pass runs in mecha and the vault gains no provider edge; a site enrolled without a sender, link host and path goes to the owner when a sign-in asks for an emailed value, and one enrolled with them is refused a message that fails any of rung 3's seven bounds; every non-`GET` is refused and named; a navigation off the site is refused. |
+| 5 | Held writes and allowed kinds (§6). | A held request shows its whole body; approving sends one request; an allowed kind added without the passkey is refused; the count of holds per site per week is on the site's enrolment row. |
 
 A new feature starts at `ARCHITECTURE.md` §Features, *Adding a feature*.
 
