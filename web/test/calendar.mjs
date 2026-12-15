@@ -454,7 +454,9 @@ assert.equal(layerHues(null).size, 0);
   const jobs = jobEvents({ jobs: [
     { name: 'brief', description: 'Morning brief', dense: false, fires: ['2031-05-06T11:30:00Z', '2031-05-07T11:30:00Z'] },
     { name: 'sweep', description: null, dense: true, fires: [] },
-  ] });
+  ], problems: 2 });
+  assert.equal(jobs.problems, 2);
+  assert.equal(jobEvents(null).problems, 0);
   assert.equal(jobs.events.length, 2);
   assert.deepEqual(jobs.dense, ['sweep']);
   assert.equal(jobs.events[0].title, 'Morning brief');

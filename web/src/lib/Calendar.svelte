@@ -108,7 +108,16 @@
     const m = month;
     untrack(() => readJobs(m));
   });
-  const shown = $derived(answer ? [...eventsOf(answer, hidden), ...own] : null);
+  // A job's fires are moments, and the month's cells hold three lines: a
+  // job that runs daily would take one in every cell, so the month view
+  // leaves the fires out and the tick says so.
+  const shown = $derived(answer ? [...eventsOf(answer, hidden), ...(view === 'month' ? own.filter((e) => e.kind !== 'job') : own)] : null);
+  // Read again whenever the calendars are, so a task ticked off or a job
+  // switched off elsewhere does not sit beside events read since.
+  function readOwn() {
+    if (tasksOn) readTasks();
+    readJobs(month);
+  }
   const week = $derived(shown && view !== 'month' ? placeDays(shown, dates, zone) : null);
   const monthly = $derived(shown && view === 'month' ? placeMonth(shown, month, zone) : null);
   const unplaced = $derived(week?.unplaced ?? monthly?.unplaced ?? []);
@@ -461,11 +470,17 @@
 
   $effect(() => {
     const again = setInterval(() => {
-      if (document.visibilityState === 'visible') refresh(month);
+      if (document.visibilityState === 'visible') {
+        refresh(month);
+        readOwn();
+      }
     }, REFRESH_EVERY);
     const tick = setInterval(() => minute++, 60_000);
     const seen = () => {
-      if (document.visibilityState === 'visible' && answers[month] && ageSeconds(answers[month]) > STALE_AFTER) refresh(month);
+      if (document.visibilityState === 'visible' && answers[month] && ageSeconds(answers[month]) > STALE_AFTER) {
+        refresh(month);
+        readOwn();
+      }
     };
     document.addEventListener('visibilitychange', seen);
     return () => {
@@ -631,14 +646,14 @@
                 <input type="checkbox" checked={!calendarView.off[TASKS_LAYER]} onchange={(e) => (calendarView.off[TASKS_LAYER] = !e.currentTarget.checked)} />
                 <span class="dot"></span>
                 <span class="lname" class:hazardtext={tasksError}>Due tasks</span>
-                <span class="count">{tasksError ? 'unread' : tasks.unread ? `${tasks.unread} undated` : ''}</span>
+                <span class="count">{tasksError ? 'unread' : tasks.unread ? `${tasks.unread} date${tasks.unread === 1 ? '' : 's'} not read` : ''}</span>
               </label>
             {/if}
-            <label class="layer" style={tint(JOBS_LAYER)} title={jobsError ? `Could not be read: ${jobsError}` : jobs.dense.length ? `Not drawn, as they run too often: ${jobs.dense.join(', ')}` : 'When each scheduled job runs'}>
+            <label class="layer" style={tint(JOBS_LAYER)} title={jobsError ? `Could not be read: ${jobsError}` : jobs.problems ? `${jobs.problems} job file${jobs.problems === 1 ? '' : 's'} could not be read; Scheduled jobs names them` : jobs.dense.length ? `Not drawn, as they run too often: ${jobs.dense.join(', ')}` : view === 'month' ? 'Drawn in the day and the week, not in the month' : 'When each scheduled job runs'}>
               <input type="checkbox" checked={!calendarView.off[JOBS_LAYER]} onchange={(e) => (calendarView.off[JOBS_LAYER] = !e.currentTarget.checked)} />
               <span class="dot"></span>
-              <span class="lname" class:hazardtext={jobsError}>Scheduled jobs</span>
-              <span class="count">{jobsError ? 'unread' : jobs.dense.length ? `${jobs.dense.length} too often` : ''}</span>
+              <span class="lname" class:hazardtext={jobsError || jobs.problems}>Scheduled jobs</span>
+              <span class="count">{jobsError ? 'unread' : jobs.problems ? `${jobs.problems} unread` : view === 'month' ? 'day and week' : jobs.dense.length ? `${jobs.dense.length} too often` : ''}</span>
             </label>
           </div>
         {/if}

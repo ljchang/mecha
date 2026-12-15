@@ -82,7 +82,8 @@ Records these wrote still load.
 - **Due tasks and scheduled jobs on the calendar tab.** Two layers under
   **mecha** in the calendar list: an open task with a due date shows in
   the all-day strip on that day, and each scheduled job shows as a thin
-  marker at the times it runs. Clicking one says what it is and links to
+  marker at the times it runs (in the day and the week; the month leaves
+  them out). Clicking one says what it is and links to
   Tasks or Scheduled jobs; neither can be edited or dragged here. A job
   that runs more than 120 times in the month is not drawn, and its tick
   says so. The two ticks are remembered until the page is reloaded.

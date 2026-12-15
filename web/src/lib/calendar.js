@@ -583,7 +583,9 @@ export function taskEvents(board) {
 
 /**
  * Each scheduled job's fires in the month (`/api/calendar/jobs`), as times
- * with no length. `dense` names the jobs that fire too often to draw.
+ * with no length. `dense` names the jobs that fire too often to draw, and
+ * `problems` counts the job files that did not load: a layer missing one is
+ * partly unread, not empty.
  */
 export function jobEvents(answer) {
   const events = [];
@@ -599,7 +601,7 @@ export function jobEvents(answer) {
       });
     }
   }
-  return { events, dense };
+  return { events, dense, problems: Number(answer?.problems) || 0 };
 }
 
 // ---------------------------------------------------------------- edits

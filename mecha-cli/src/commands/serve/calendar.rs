@@ -446,11 +446,15 @@ fn fires_in(
 /// The month's scheduled jobs, from the trigger store: each enabled job's
 /// name, its one line, and its fires in the month's window. Never a
 /// prompt. A job file that does not load is counted in `problems`.
-fn read_job_fires(min: DateTime<Utc>, max: DateTime<Utc>, fallback: Tz) -> Result<Value, String> {
+fn read_job_fires(
+    root: &std::path::Path,
+    min: DateTime<Utc>,
+    max: DateTime<Utc>,
+    fallback: Tz,
+) -> Result<Value, String> {
     use mecha_core::trigger::TriggerStore;
-    let root = TriggerStore::default_root().map_err(|e| format!("{e:#}"))?;
     // No store is no jobs; opening it here would create it.
-    let Some(store) = TriggerStore::existing_at(&root) else {
+    let Some(store) = TriggerStore::existing_at(root) else {
         return Ok(json!({ "jobs": [], "problems": 0 }));
     };
     let (triggers, problems) = store.list().map_err(|e| format!("{e:#}"))?;
@@ -490,7 +494,9 @@ pub async fn job_fires(State(_state): St, Query(q): Query<JobsQuery>) -> Respons
     let read = tokio::task::spawn_blocking(move || {
         let tz = config_tz();
         let (min, max) = month_window(&month, tz).ok_or(None)?;
-        read_job_fires(min, max, tz).map_err(Some)
+        let root = mecha_core::trigger::TriggerStore::default_root()
+            .map_err(|e| Some(format!("{e:#}")))?;
+        read_job_fires(&root, min, max, tz).map_err(Some)
     });
     match read.await {
         Ok(Ok(body)) => Json(body).into_response(),
@@ -819,6 +825,57 @@ pub(super) fn age_all(secs: i64) {
 mod tests {
     use super::*;
     use chrono_tz::America::New_York;
+
+    #[test]
+    fn the_jobs_read_keeps_enabled_jobs_and_counts_a_file_that_does_not_load() {
+        use mecha_core::trigger::{Trigger, TriggerStore};
+        let utc = |s: &str| s.parse::<DateTime<Utc>>().unwrap();
+        let (min, max) = (utc("2031-05-05T04:00:00Z"), utc("2031-05-08T04:00:00Z"));
+        let dir = std::env::temp_dir().join(format!("mecha-cal-jobs-{}", uuid::Uuid::new_v4()));
+        let root = dir.join("triggers");
+        // No store is no jobs, and the read does not make one.
+        let none = read_job_fires(&root, min, max, New_York).unwrap();
+        assert_eq!(none, json!({ "jobs": [], "problems": 0 }));
+        assert!(!root.exists());
+
+        let store = TriggerStore::open(&root).unwrap();
+        let job = |name: &str, cron: &str| {
+            Trigger::new(
+                name,
+                mecha_core::cron::Schedule::parse(cron).unwrap(),
+                "a prompt nobody is shown",
+            )
+        };
+        let mut brief = job("brief", "30 7 * * *");
+        brief.description = Some("Morning brief".into());
+        store.save(&brief).unwrap();
+        let mut off = job("off", "0 9 * * *");
+        off.enabled = false;
+        store.save(&off).unwrap();
+        store.save(&job("sweep", "* * * * *")).unwrap();
+        std::fs::write(root.join("broken.toml"), "schedule = [").unwrap();
+
+        let read = read_job_fires(&root, min, max, New_York).unwrap();
+        assert_eq!(read["problems"], 1);
+        let jobs = read["jobs"].as_array().unwrap();
+        let names: Vec<&str> = jobs.iter().map(|j| j["name"].as_str().unwrap()).collect();
+        assert_eq!(
+            names,
+            ["brief", "sweep"],
+            "a job that is off has no fires to draw"
+        );
+        assert_eq!(jobs[0]["description"], "Morning brief");
+        assert_eq!(jobs[0]["dense"], false);
+        assert_eq!(jobs[0]["fires"].as_array().unwrap().len(), 3);
+        assert_eq!(jobs[0]["fires"][0], "2031-05-05T11:30:00Z");
+        assert_eq!(jobs[1]["dense"], true);
+        assert_eq!(jobs[1]["fires"].as_array().unwrap().len(), 0);
+        assert!(
+            !read.to_string().contains("nobody is shown"),
+            "never a prompt"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_jobs_fires_are_the_windows_own_and_a_dense_job_has_none() {
