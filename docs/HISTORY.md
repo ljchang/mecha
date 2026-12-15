@@ -14,7 +14,7 @@ still worth knowing about, because the next person will otherwise re-derive it.
 
 ## What shipped, and when
 
-### A reply that went to the owner, and a chat that could not say what became of its drafts (2026-12-13 to 12-14)
+### A reply that went to the owner, and a chat that could not say what became of its drafts (2026-12-13 to 12-15)
 
 An Outlook reply the owner approved from a chat was delivered to the
 owner and to nobody else, and the outbox recorded it as sent. It went

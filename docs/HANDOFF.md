@@ -202,14 +202,15 @@ left". Two things are open:
 
 **A reply's review names who it reaches: merged, not installed
 (2026-12-15).** An Outlook reply the owner approved went to the owner
-(HISTORY, the 2026-12-13 to 12-14 entry). #1057 fixed that case and
+(HISTORY, the 2026-12-13 to 12-15 entry). #1057 fixed that case and
 #1059 made a chat say what became of its drafts; neither showed the
 recipients before approval. `DRAFTS-HOME-DESIGN.md` is the design, with
 the owner's rulings D1 to D9 (#1058, merged `9f2f9f8e2`); its §6 is the
 build order, seven steps.
 - **Step 1 is merged**: the recipients named on the web cards and the
   release held to them (#1083, merged `548274772`, the mail server and
-  core; #1085, merged `fd55578aa`, the cards). A held reply follows a
+  core; #1085, merged `fd55578aa`, the cards, their route, and
+  `mecha outbox approve --expect-recipients`). A held reply follows a
   `Reply-To` (D9) and the card says so. **It is not installed.** The
   install needs `mecha-mail` with or before `mecha`, a restart of every
   unit that runs mecha, since mecha reads a server's tools once, at
@@ -218,9 +219,12 @@ build order, seven steps.
   on both providers.
 - **Steps 2 to 7 are open**, all ruled. Step 2 is next: the owner's
   recipient list on the card, kept in the draft's arguments (D8).
-- **Not held, by design so far**: a reply released from the terminal,
-  the TUI, Slack or a call carries no list. And the hold is over who
-  receives a reply, not which message it answers.
+- **Held only where a surface reads the list**: the web cards read a
+  reply's recipients and pass them. The terminal can hold too, by
+  `mecha outbox approve --expect-recipients`, but nothing reads the
+  list for it; the TUI, Slack and a call release a reply with no list.
+  And the hold is over who receives a reply, not which message it
+  answers.
 
 **Mail forwarding (2026-12-10).** `mail_forward` is merged and deployed
 (#973, main `d56a5acaf`); HISTORY has the entry. Deployed 13:13Z 2026-12-10:
