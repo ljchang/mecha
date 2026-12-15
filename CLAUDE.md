@@ -135,6 +135,10 @@ report is hearsay like any other.
 - **Its sandbox has no network and cannot nest namespaces**: it cannot push,
   and tests that need `bwrap` or a real browser may not run inside it — rerun
   those outside before you push.
+- **It keeps `.git` read-only even under `--add-dir`**, so a checkout or
+  merge in the worktree is refused; on 2026-12-15 it committed from a
+  temporary worktree of its own and left the last branch to fast-forward.
+  Expect that, or do the branch moves yourself and give it one branch to edit.
 - A Codex CLI older than 0.177 does not offer the model
   (`npm install -g @openai/codex@latest`).
 
