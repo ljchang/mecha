@@ -270,11 +270,6 @@ impl ProbePrep {
             ProbeMethod::Trace { point, .. } => match &point.kind {
                 ProbeKind::Steer => Validator::StructuralSteer,
                 ProbeKind::Denial { .. } => Validator::StructuralDenial,
-                ProbeKind::Draft { owner, .. } => match owner {
-                    mecha_core::counterfactual::OwnerAct::Released(_) => Validator::ReleasedDraft,
-                    mecha_core::counterfactual::OwnerAct::Rejected => Validator::RejectedDraft,
-                },
-                ProbeKind::Repeat { .. } => Validator::StructuralRepeat,
             },
             ProbeMethod::Followup { .. } => Validator::Judge,
             ProbeMethod::Artifact { .. } => Validator::ArtifactGold,
@@ -562,12 +557,6 @@ fn finish_prep(
                     .checked_sub(1)
                     .and_then(|i| trajectory.calls.get(i))
                     .and_then(|c| CallClass::of(&c.name, &c.input, &recorded_specs)),
-                // The staging call, or the repeat, as the run recorded it.
-                mecha_core::counterfactual::ProbeKind::Draft { .. }
-                | mecha_core::counterfactual::ProbeKind::Repeat { .. } => trajectory
-                    .calls
-                    .get(point.call_index)
-                    .and_then(|c| CallClass::of(&c.name, &c.input, &recorded_specs)),
             };
             (Some(point.call_index), call)
         }
@@ -609,9 +598,8 @@ fn prepare_mismatch(sessions_dir: &Path, r: &Reflexion) -> Result<Result<ProbePr
 }
 
 /// The artifact-task probe's preparation for a mismatch reflection: the
-/// step must name a mismatch that appears
-/// exactly once in a clean stretch of a fresh single-run recording that
-/// carries the owner's bound artifact case.
+/// step must name a mismatch that appears exactly once in a clean stretch of
+/// a fresh single-run recording that carries the owner's bound artifact case.
 fn artifact_prep(
     path: &Path,
     expected: &mecha_core::planning::StepFeedback,

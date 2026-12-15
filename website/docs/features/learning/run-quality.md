@@ -178,7 +178,7 @@ attribution measures at 53.5% for naming the responsible agent and 14.2% for
 pinpointing the failing step — some methods below random. A diagnostician will
 usually be wrong. Every proposal therefore carries a falsifiable prediction and
 nothing is accepted until a measurement it did not run confirms it, so a bad
-diagnosis costs one replay. That property does not hold at the accept gate,
+diagnosis costs one measurement. That property does not hold at the accept gate,
 which is why there is no model there.
 
 Two rules are structural rather than instructed:
@@ -223,9 +223,13 @@ is a named failure mode. A block missing its class or metric parses as
 
 ## The gate
 
-`candidate.rs` decides what happens to a proposed change. It is **pure** for the
+`candidate.rs` judges a measured change. Two commands run it:
+`mecha eval --ab-config` and `--ab-rules` over eval cases, and `mecha exp`
+over an experiment's trials. Each prints the verdict and stops there. No
+command applies one: `mecha harness`, which did, was removed on 2026-12-14.
+It is **pure** for the
 same reason [`compact.rs`](/docs/features/models/compaction) is: getting it wrong is silent — a
-rule that scores well ships and rides in every future prompt — so it is
+change that scores well gets adopted on its number — so it is
 unit-tested rather than trialled.
 
 It takes two arms' worth of outcomes and the prediction that was made *before*
@@ -252,14 +256,12 @@ Seven decisions carry it:
   is a multiple-comparisons trap that looks *better* the more it overfits. The
   split is seeded and the seed recorded with the holdout's episodes: a split
   nobody can redraw is a holdout nobody can check.
-- **The confirming slice is drawn first, at random; the rest is drawn by
-  priority.** The holdout is taken uniformly from the eligible sessions before
-  anything is ranked. The selection then takes, from what remains, the
-  sessions that have room to improve on the predicted metric, and orders them
-  by [replay priority](/docs/features/appraisal#6-picking-which-past-run-to-replay-tonight).
-  That priority is your verdicts on the run, weighted by your charter, times
-  how often its situation recurs, fading with age. The priority chooses
-  what is examined. It never touches the slice that confirms.
+- **The confirming slice is drawn at random.** The holdout is taken
+  uniformly, by a recorded seed, and nothing ranks it. The nightly loop that
+  chose its selection sessions by
+  [replay priority](/docs/features/appraisal#6-picking-which-past-run-to-replay-tonight)
+  was removed with `mecha harness`; the learner and the validator still spend
+  their budgets in that order.
 - **The work guardrail outranks the score.** A change that improves its metric
   while tool calls fall below 75% of the baseline is rejected, not ranked.
   "Fewer errors" is trivially achieved by attempting less — the null run, and
@@ -279,11 +281,10 @@ Seven decisions carry it:
   repetition (pass^k), not a p-value over one sample. The raw win/loss/tie
   counts ride on the judgement so a human sees what it was decided from.
 - **Two currencies, one gate.** The same judgement grades anything that can name
-  an episode and produce a cost: replayed sessions on their outcome counters
-  (did the *harness* go better) and eval cases on whether the case **passed**.
-  The second is the content-sensitive arm a prose change needs, because replay
-  holds tool results fixed and cannot see a change in what the model said. One
-  gate, so the holdout and the guardrails cannot drift apart between them.
+  an episode and produce a cost: an experiment's trials on their outcome
+  counters (did the *harness* go better) and eval cases on whether the case
+  **passed**. The second is the content-sensitive arm a prose change needs.
+  One gate, so the holdout and the guardrails cannot drift apart between them.
 - **`architecture` and `security` changes reach a person however well they
   scored.** The standing recommendation is that `security` is never proposed at
   all — a loop that can argue for widening its own confinement will eventually
@@ -291,7 +292,10 @@ Seven decisions carry it:
 
 The verdict is one of three: **accept** (measurement carried it), **propose**
 (measured well, but the class requires a person or the evidence is thin), or
-**reject** (measured badly, or a guardrail moved).
+**reject** (measured badly, or a guardrail moved). `mecha eval --ab-config`
+prints them as `BETTER`, `READ IT` and `NO`, and `mecha exp` as `ACCEPT`,
+`PROPOSE` and `REJECT`. An accept is a line of output. Adopting the change
+is yours to do.
 
 ## Measuring a config change
 
