@@ -372,9 +372,11 @@
   // The read is kept with the draft it was made for: the next draft opens
   // in the same place, and must not be sendable on the last one's list.
   let heldRead = $state(null);
-  // Bumped by a send that failed, so the reply on screen by then is read
-  // again. With one draft waiting that is the one that failed, reopened
-  // with the same arguments, which nothing else would read again.
+  // Bumped by a send that failed, so a reply on screen by then is read
+  // again. On this page the failed draft is reopened, which reads it
+  // again by itself (its id is in the read's key), so this is spare: it
+  // matters only if a later path reopens the same draft in place, as the
+  // chat's card does.
   let heldStamp = $state(0);
   const heldNow = $derived(heldRead && heldRead.id === detail?.id ? heldRead.read : null);
   const sendable = $derived(!!detail && mayRelease(detail.tool, detail.args, heldNow));
@@ -1084,7 +1086,7 @@
                 <span class="hint grow">Markdown — **bold**, [link](https://…), lists.{#if wide} <kbd>⌘/ctrl ↵</kbd> saves and sends.{/if}</span>
                 <button class="btn" onclick={() => (mode = 'read')}>Cancel{#if wide}<kbd>esc</kbd>{/if}</button>
                 <button class="btn" disabled={busy} onclick={() => saveProse()}>Save</button>
-                <button class="btn primary" disabled={busy} onclick={() => saveProse(true)}>{busy ? 'sending…' : `Save & ${approveLabel.toLowerCase()}`}</button>
+                <button class="btn primary" disabled={busy || !sendable} onclick={() => saveProse(true)}>{busy ? 'sending…' : `Save & ${approveLabel.toLowerCase()}`}</button>
               </div>
             {:else if detail.body}
               <div class="lbody"><MailBody text={detail.body} revealLinks /></div>
@@ -1186,7 +1188,7 @@
             <div class="btnrow">
               <button class="btn" onclick={() => (mode = 'read')}>Cancel{#if wide}<kbd>esc</kbd>{/if}</button>
               <button class="btn" disabled={busy} onclick={() => saveProse()}>Save</button>
-              <button class="btn primary" disabled={busy} onclick={() => saveProse(true)}>{busy ? 'sending…' : `Save & ${approveLabel.toLowerCase()}`}</button>
+              <button class="btn primary" disabled={busy || !sendable} onclick={() => saveProse(true)}>{busy ? 'sending…' : `Save & ${approveLabel.toLowerCase()}`}</button>
             </div>
           {:else if detail.body}
             <div class="card pad"><MailBody text={detail.body} revealLinks /></div>
