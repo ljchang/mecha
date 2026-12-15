@@ -125,7 +125,12 @@ the page for the thing it acts on.
   is the signal that a model drafted well (`owners_unchanged_release`).
   Mail the owner typed is not that. The one press stages it as not a
   model's (`stage_by_harness`, the author the poll's pick card uses, or a
-  word of its own), so it signs nothing for drafting. That holds when
+  word of its own), so it signs nothing for drafting. This is wrong
+  today and not only under D2: the two-press form and the terminal's
+  `mecha mail compose` stage the same way, and an owner's release of
+  either already reads as a model's draft sent unchanged. So the change
+  is in the command, covers the form and the terminal alike, and does not
+  wait for the one press: it can land ahead of step 5. That holds when
   "write it for me" filled the body too: the form does not keep what the
   pass wrote apart from what the owner then changed, so it cannot say the
   draft went unchanged.
@@ -249,11 +254,18 @@ approves, and a release approved there is held to them.
   be able to address a reply.
 - **An owner's list is the pin.** With one set, the release sends to that
   list and does not compare it with the rule's result, since the owner
-  chose to differ from it. `expect_from` still holds: the reply still
-  answers the message the owner saw. The card can name the recipients
-  without a read, so a failed read does not remove Send from a draft whose
-  list the owner set. The release still has to find the message it
-  answers, and refuses when it cannot.
+  chose to differ from it. That removes the one check that would notice
+  the thread moving, and `expect_from` does not stand in for it: only a
+  mail rule writes that (`rules.rs`), so a reply a chat drafted carries
+  none. So the owner's edit also records the message the card showed it
+  answering (its id and its sender, from the same read that gave the
+  list), and the release refuses when the reply would now answer another
+  message. Without that, a reply would go to the owner's list threaded
+  under a message they never saw, which is §1's failure with the
+  recipients fixed and the target moved. The card can name the
+  recipients without a read, so a failed read does not remove Send from
+  a draft whose list the owner set. The release still has to find the
+  message it answers, and refuses when it cannot.
 - **Changing the recipients is recorded, and the addresses are not
   mined.** The item records that the owner changed the list. Because the
   list is outside `args`, `OutboxItem::edited` and `mecha reflect` do not
@@ -374,7 +386,11 @@ The match is computed by `mecha outbox approve`, under the store's lock:
   the newer one named. The owner can still send the older one by saying so
   explicitly: an option on `approve` that is honoured only on the owner's
   own release, and refused under `owner-approved` or `unknown`, for the
-  same reason as the bullet above.
+  same reason as the bullet above. On the web that option is a control
+  on the older card where the pair is listed ("send this earlier version
+  instead"), which makes the owner's own release. Without it a run that
+  staged a revision would have made the owner's pending act harder: the
+  version they had already read could then be sent only from a terminal.
 
 Every surface releases through `approve`, so this holds for the terminal,
 Slack and the call as well as the web page. A rule applied only where
@@ -521,9 +537,9 @@ words, and each is cheap to change before its step is built:
    cards as they are today. First, because it is the one that stops a
    wrong send.
 2. **Recipients the owner can edit** (§3.5): the field, its two refusals,
-   the control on the card, the six readers that must not call a
-   re-addressed release unchanged, and the two that ask whether it is
-   still the draft that was assessed.
+   the control on the card, the message the edit pins, the six readers
+   that must not call a re-addressed release unchanged, and the two that
+   ask whether it is still the draft that was assessed.
 3. **One card, and drafts on the thread in the Mail tab** (§3.2), with the
    outbox's verbs.
 4. **The outbox page moves into Mail** as its Drafts list, with the tab's
@@ -532,12 +548,15 @@ words, and each is cheap to change before its step is built:
    tab is an optional feature's, so this step walks `ARCHITECTURE.md`
    §Features, *Adding a feature* for the moved view (#654 missed one
    entry there, and a deep link with the feature off showed a raw error).
-5. **Send on the compose form sends** (§3.2), through the hold, staged as
-   not a model's draft, with a test that the release is stamped the
-   owner's, that it signs nothing for drafting, and that nothing a model
-   wrote reaches the recipients.
+5. **Send on the compose form sends** (§3.2), through the hold, with a
+   test that the release is stamped the owner's and that nothing a model
+   wrote reaches the recipients. Its first part is separate and can land
+   before the rest: `mecha mail compose` stages the owner's own mail as
+   not a model's draft, for the form and the terminal, with a test that
+   its release signs nothing for drafting.
 6. **Replacement** (§3.6): the rule in `approve`, the harness's stamp, the
-   paired listing, the "an earlier version went" line, and the four
-   readers that count any rejection as a decision.
+   paired listing with its "send this earlier version instead", the "an
+   earlier version went" line, and the four readers that count any
+   rejection as a decision.
 7. **The review card opened from the calendar's ghost** (§3.3), with the
    calendar's own next step.
