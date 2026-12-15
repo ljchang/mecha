@@ -304,7 +304,7 @@ A small graph of roles and entity types with some positions left open.
 Per completed episode, with no model, by a **chronological record
 walker** that keeps call ids, batches, original results, errors, rewrite
 lineage and late settlement, and records what it could not read. Nested
-program reads come from `tool::code_record::ProgramCall`, leaving out
+program reads come from `tool::code::record::ProgramCall`, leaving out
 the internals of trusted-output child calls as `grounding::walk` does.
 
 It writes the observed edges of §5.2 and nothing that needs reading

@@ -18,7 +18,7 @@ no content, names no session, and writes nothing to the home.
 
 | It | Rule |
 |---|---|
-| Reads | Session files in `Session::default_dir()`, through `Session::list_counting`; the tool surfaces a session cites (`surface::SurfaceStore::load`); and, for outcome joins only, the outbox, the expectation verdicts, the closure ledger, the question store, the trigger ledger and the run markers |
+| Reads | Session files in `Session::default_dir()`, through `Session::list_counting`; the tool surfaces a session cites (`surface::SurfaceStore::load`); for eligibility (checks 7 and 10) and grouping, the question store, the run markers and the trigger ledger; for outcome joins, the outbox, the expectation verdicts and the closure ledger |
 | Never reads | Persona chats (`persona::Store::sessions_dir`, a different directory), experiment trial homes, the memory store, the knowledge graph, mail, anything over a network |
 | Asks | No model and no server |
 | Writes | A report to standard output, and the same as JSON on request. Nothing under the mecha home, no ledger, no cache |
@@ -66,7 +66,7 @@ funnel's rows are disjoint and sum to the admitted population.
 | 7 | `parked` | The outcome's `stop_cause` is not `StopCause::Parked`, and no `questions::Question` naming this session `is_open()` | Outcome; question store |
 | 8 | `owed` | No tool result still beginning `imagegen::BEING_MADE` without a `Record::LateResult` for it, and no `Record::PendingNote` after the outcome (`Transcript::pending_notes`) | Records |
 | 9 | `uncovered` | A `Record::Taint` checkpoint covers the last message: `TaintTimeline::covering(last)` is `Some` | Unknown provenance is never clean, and a session with unknown provenance cannot be placed in §7.5 |
-| 10 | `live` | No live run marker names the session (`runmarker::RunMarkers::live_writer_of` for task runs, `trigger`'s `live_writer_checked`); the outcome's `RunStats::ended_at` is recorded and at least 24 hours before the census started; and the file's length is the same after reading as before | Interactive surfaces write no marker, which is why the quiet period exists. A marker store that cannot be read stops the census |
+| 10 | `live` | No live run marker names the session, asked through the readers that cannot hide a store they could not read: `RunMarkers::live_names` with `peek_checked` for task runs, `trigger`'s `live_writer_checked`. Not `RunMarkers::live_writer_of`, which answers "no writer" for a marker directory it failed to read; the outcome's `RunStats::ended_at` is recorded and at least 24 hours before the census started; and the file's length is the same after reading as before | Interactive surfaces write no marker, which is why the quiet period exists. A marker store that cannot be read stops the census |
 
 Deliberately **not** exclusions, each reported as a column over eligible
 sessions instead:
@@ -110,7 +110,7 @@ when any key below matches; groups are the connected components.
 | Trigger hand-over | `trigger::RunRecord::carried_from` | A run handed another session's final answer |
 | Thread | For `Mail` and `Slack` sessions, the header title, which carries the thread handle | Several drafts or replies on one thread |
 | Opening prompt | SHA-256 of the first user message's text with whitespace collapsed, compared in memory and never written | The same request asked twice by any surface |
-| Delivery | Any user message holding text that `agent::is_recall_delivery` recognises | Handled differently: see below |
+| Delivery | Any user message holding text that `agent::is_recall_delivery` recognises (private today; step 3 exposes it) | Handled differently: see below |
 
 A session that **received a delivery** from an earlier run is not
 independent of whatever was delivered, and the record does not say which
@@ -130,7 +130,10 @@ more than 5 sessions.
 ## 6. Definitions the measures share
 
 - **Finished call.** A `Block::ToolUse` paired with its `Block::ToolResult`
-  by id, in result order, as `tool::pattern::calls` pairs them, less
+  by id, in result order, as `tool::pattern::calls` pairs them
+  (`tool::pattern` is design step 0, added by #1102 and not on `main`
+  yet; its `calls` and `extract` are public and reproduce the private
+  ones in `tool::concepts` on every fixture), less
   results that begin `Blocked by` or `Denied by the user`. The live
   refusal trace (`tool::episodes::refused_by_harness`) does not exist for
   a past run, so staged calls are not removed; this is the documented
@@ -156,7 +159,8 @@ have any failed call.
 
 ### 7.2 Arrangements
 
-Requires the pattern language (design step 0). For each eligible session
+Uses the pattern language's extractor, so the census is built on top
+of #1102. For each eligible session
 with shapes known, `tool::pattern::extract` over its server-named tools,
 with an empty refusal set.
 
@@ -191,8 +195,10 @@ holding a finished call with `is_error`.
 
 The **base rate** is succeeded over scoreable, printed only when
 scoreable is not zero. All seven lines are given three times: all
-eligible sessions; clean only; clean and counted once per origin group
-(the earliest session of each group).
+eligible sessions; clean only; and **independent**: clean, not a
+session that received a delivery, and counted once per origin group
+(the group's earliest session that has a point). The third is the unit
+every threshold in §8 uses.
 
 ### 7.4 Usable outcomes
 
@@ -220,8 +226,8 @@ the `private` bit. (Unknown is already out at check 9.)
 The real split manifest is step 5 and is not written here. To estimate
 what it would hold, origin groups are ordered by their earliest session
 and cut 60 / 20 / 20 by count into train, validation and test, in
-memory. Reported per side: origin groups; clean scoreable prediction
-points counted once per group; succeeded among them; and, for
+memory. Reported per side: origin groups; independent scoreable points
+(§7.3's third unit, so at most one per group); succeeded among them; and, for
 arrangements, how many keys have clean support on the train side **and**
 the test side.
 
@@ -233,8 +239,8 @@ them after.
 
 | Reading | Condition |
 |---|---|
-| **Enough to build the miner** | On the test side: at least 30 clean scoreable points from at least 20 origin groups, with at least 5 succeeded and at least 5 not. On the train side: at least 100 clean scoreable points |
-| **Thin: record more first** | Anything less. The report then also gives the monthly rate of new clean scoreable points over the last three calendar months, so "how long until enough" has an estimate |
+| **Enough to build the miner** | Counting independent scoreable points (§7.3), which are at most one per origin group: at least 30 on the test side, with at least 5 succeeded and at least 5 not; and at least 100 on the train side |
+| **Thin: record more first** | Anything less. The report then also gives the monthly rate of new clean scoreable points over the last three calendar months, in the same unit, so "how long until enough" has an estimate |
 | **Inconclusive** | More than a tenth of listed files are unreadable or `torn`, or a store an outcome join needs could not be read. Nothing is concluded either way |
 
 Arrangement counts do not gate the miner: two hand-written arrangements
