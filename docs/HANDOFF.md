@@ -125,18 +125,17 @@ so). Open work:
   (it asks and counts only what is new), above all once there are marks
   of `not_them`, `not_asked` or `clothes`, of which there is 1. The
   readings on this machine, the 102 counts included, were made from
-  branch builds before each merge, in `~/.mecha/imagelearn/judged/`.
-- **Merged, not deployed: the judges' move and SAM's count** (#1055,
-  #1056; main `7eccd66c6`, 2026-12-14). The installed build (main
-  `83288ac39`) reads the same readings file and passes over the count it
-  does not know. At the deploy, install and restart `mecha-serve` before
-  counting on an image server that has drawn nothing: an older serve's
-  idle unload writes over the mark that keeps the next picture's memory
-  charge whole (`SEGMENTATION-DESIGN.md` §3, "A count outside a picture
-  job"). That path was not run live, since the server here read as
-  loaded; unit tests cover it. Small and owed: no test drives the count
-  pass through the command itself, and a count has no cancel, as an
-  upscale has none.
+  branch builds before each merge, in `~/.mecha/imagelearn/judged/`; the
+  installed build reads them and gives the same table (checked
+  2026-12-14).
+- **Deployed 2026-12-14: the judges' move and SAM's count** (#1055,
+  #1056; installed with main `06e9952c1`, and `mecha-serve` restarted
+  before any count, which is the order `SEGMENTATION-DESIGN.md` §3 asks
+  for). The installed build gives the table with the `people_counted` row
+  from the readings already kept. Not run live: the mark for a server
+  that has loaded SAM alone, since the server here read as loaded; unit
+  tests cover it. Small and owed: no test drives the count pass through
+  the command itself, and a count has no cancel, as an upscale has none.
 - **Measured, not ruled: the face-match threshold** (2026-12-14, the
   design's §6.2). At 0.35 (`picture_judges::threshold::IDENTITY_MATCH`) no
   picture passes as another library character (0 of 955 pairs), which is
