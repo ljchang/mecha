@@ -256,8 +256,10 @@ approves, and a release approved there is held to them.
   list and does not compare it with the rule's result, since the owner
   chose to differ from it. That removes the one check that would notice
   the thread moving, and `expect_from` does not stand in for it: only a
-  mail rule writes that (`rules.rs`), so a reply a chat drafted carries
-  none. So the owner's edit also records the message the card showed it
+  mail rule writes that reliably (`rules.rs`). A model may set it on its
+  own reply (§2), so nothing guarantees one is there. Where one is, it
+  is checked as it is today, before the owner's pin and beside it. So
+  the owner's edit also records the message the card showed it
   answering (its id and its sender, from the same read that gave the
   list), and the release refuses when the reply would now answer another
   message. Without that, a reply would go to the owner's list threaded
