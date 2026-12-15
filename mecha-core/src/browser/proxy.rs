@@ -41,6 +41,8 @@ const HEAD_TIMEOUT: Duration = Duration::from_secs(15);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Connections carried at once. A page opens a handful per host.
 const MAX_CONNECTIONS: usize = 96;
+/// How long the accept loop waits after a failed accept.
+const ACCEPT_PAUSE: Duration = Duration::from_millis(200);
 /// Refusals kept for the tool to report. The oldest are dropped.
 const MAX_REFUSALS: usize = 64;
 
@@ -57,6 +59,8 @@ pub enum Reason {
     Unresolved,
     /// Not a request a browser's proxy is asked to carry.
     Malformed,
+    /// The proxy was already carrying as many connections as it will.
+    Busy,
 }
 
 impl Reason {
@@ -67,6 +71,7 @@ impl Reason {
             Reason::Internal => "it resolves to an address on this machine or its own networks",
             Reason::Unresolved => "the name did not resolve",
             Reason::Malformed => "the request was not one a browser sends its proxy",
+            Reason::Busy => "the proxy was carrying as many connections as it will",
         }
     }
 }
@@ -98,7 +103,7 @@ impl Policy {
     pub fn new(blocked: &[String], allowed: &[String]) -> Self {
         let lower = |list: &[String]| -> Vec<String> {
             list.iter()
-                .map(|d| d.trim().trim_start_matches('.').to_ascii_lowercase())
+                .map(|d| d.trim().trim_matches('.').to_ascii_lowercase())
                 .filter(|d| !d.is_empty())
                 .collect()
         };
@@ -119,7 +124,10 @@ impl Policy {
 
     /// The addresses a connection to `host:port` may use, or why not.
     async fn vet(&self, host: &str, port: u16) -> Result<Vec<SocketAddr>, Reason> {
-        let host = host.to_ascii_lowercase();
+        // A trailing dot is the same name to a resolver and a different
+        // string to a suffix match, so `ads.example.` would walk past a
+        // blocked `ads.example`.
+        let host = host.trim_end_matches('.').to_ascii_lowercase();
         let under = |list: &[String]| {
             list.iter()
                 .any(|d| host == *d || host.ends_with(&format!(".{d}")))
@@ -174,10 +182,20 @@ impl Proxy {
                         _ = stop.cancelled() => return,
                         accepted = listener.accept() => accepted,
                     };
-                    let Ok((stream, _)) = accepted else { continue };
+                    let Ok((mut stream, _)) = accepted else {
+                        // Usually the process is out of descriptors, and
+                        // that does not clear by asking again at once.
+                        tokio::time::sleep(ACCEPT_PAUSE).await;
+                        continue;
+                    };
                     // Over the limit a connection is closed, not queued: a
-                    // page holding ninety-six open is not owed a ninety-seventh.
+                    // page holding ninety-six open is not owed a
+                    // ninety-seventh. It is said, as every refusal is.
                     let Ok(seat) = Arc::clone(&seats).try_acquire_owned() else {
+                        let refusals = Arc::clone(&refusals);
+                        tokio::spawn(async move {
+                            refuse(&mut stream, &refusals, "(not read)", 0, Reason::Busy).await;
+                        });
                         continue;
                     };
                     let policy = policy.clone();
@@ -265,7 +283,13 @@ fn split_authority(authority: &str) -> Option<(String, u16)> {
 
 fn parse(head: &[u8]) -> Option<Ask> {
     let text = std::str::from_utf8(head).ok()?;
+    // A bare line feed or carriage return inside a line is a second header
+    // to most servers and one line to the split below, which is how a
+    // `Proxy-` header would ride past the strip. Refused whole.
     let mut lines = text.split("\r\n");
+    if lines.clone().any(|line| line.contains(['\n', '\r'])) {
+        return None;
+    }
     let mut first = lines.next()?.split(' ');
     let (method, target, version) = (first.next()?, first.next()?, first.next()?);
     if first.next().is_some() || !version.starts_with("HTTP/1.") {
@@ -336,10 +360,10 @@ async fn refuse<S: AsyncWrite + Unpin>(
         });
     }
     let body = format!("mecha refused {host}:{port}: {}\n", reason.describe());
-    let status = if reason == Reason::Malformed {
-        "400 Bad Request"
-    } else {
-        "403 Forbidden"
+    let status = match reason {
+        Reason::Malformed => "400 Bad Request",
+        Reason::Busy => "503 Service Unavailable",
+        _ => "403 Forbidden",
     };
     let reply = format!(
         "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -498,6 +522,8 @@ mod tests {
             b"CONNECT example.com HTTP/1.1\r\n\r\n",
             b"CONNECT example.com:443 HTTP/2\r\n\r\n",
             b"\xff\xfe\r\n\r\n",
+            // A bare line feed would carry a second header past the strip.
+            b"GET http://example.com/ HTTP/1.1\r\nX: y\nProxy-Authorization: s\r\n\r\n",
         ] {
             assert_eq!(parse(bad), None, "{}", String::from_utf8_lossy(bad));
         }
@@ -552,6 +578,15 @@ mod tests {
         let mut blocking = policy(names, mecha_netguard::is_internal);
         blocking.blocked = vec!["ads.example".into()];
         assert_eq!(blocking.vet("ADS.example", 443).await, Err(Reason::Blocked));
+        // The same name with its root dot is the same name.
+        assert_eq!(
+            blocking.vet("ads.example.", 443).await,
+            Err(Reason::Blocked)
+        );
+        assert_eq!(
+            Policy::new(&["Ads.Example.".into()], &[]).blocked,
+            ["ads.example"]
+        );
         assert_eq!(
             blocking.vet("x.ads.example", 443).await,
             Err(Reason::Blocked)
