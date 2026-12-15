@@ -5500,17 +5500,19 @@ the thread as it is then, and a different list sends nothing and says
 both. It never names a recipient: the list that addresses the send is
 always the one the server worked out. But it is not only a refusal. On
 Outlook a held reply is addressed by mecha's rule, where an unheld reply
-to someone else's message is addressed by Graph, so the rule has to
-agree with Graph wherever Graph would decide differently from the
-sender. **The rule follows a `Reply-To`** (the owner's ruling,
-2026-12-15): a reply answers the addresses the message asks for
-(`reply_to_of`), reply-all keeps its other recipients and drops the
-sender, and an Outlook reply that a `Reply-To` decides is addressed by
-mecha rather than left to Graph. The owner's own message and `from_only`
-do not follow it. One that does not read as an address refuses the
-reply on every path, since answering the sender instead would be a
-guess. That also changed an unheld Gmail reply, which until then
-answered the sender. The server cannot tell a release from a model's call, so the harness keeps
+to someone else's message is addressed by Graph, which follows a
+`Reply-To`. **A held reply follows a `Reply-To` too** (the owner's
+ruling, 2026-12-15, "with the card showing that address before Send"):
+it answers the addresses the message asks for (`reply_to_of`), and
+reply-all keeps the other recipients and drops the sender. Only a held
+reply has had a review show its list, so only it follows one; an unheld
+reply is addressed as before, Gmail's to the sender. The owner's own
+message and `from_only` do not follow it, and one that does not read as
+an address leaves no list. On Outlook the `Reply-To` is Graph's own
+`replyTo` property, the one Graph's reply follows; the header is absent
+for mail from inside the organisation and carries no completeness
+guarantee, so reading it would take "dropped" for "none". The server
+cannot tell a release from a model's call, so the harness keeps
 the argument to the release (`effect::release_only_arg`,
 `carried::release_only_refusal`): the tool wrapper refuses it on any call
 without `ToolCtx::outbox_release`, and the loop stages no draft that
