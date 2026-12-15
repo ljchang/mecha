@@ -129,9 +129,21 @@ the page for the thing it acts on.
   so the draft is always "sent unchanged". `mecha mail compose` stages as
   a model's draft today (`Author::Model`), and an unchanged release of one
   is the signal that a model drafted well (`owners_unchanged_release`).
-  Mail the owner typed is not that. The one press stages it as not a
-  model's (`stage_by_harness`, the author the poll's pick card uses, or a
-  word of its own), so it signs nothing for drafting. This is wrong
+  Mail the owner typed is not that. It is staged under an author of its
+  own, the owner's, a fourth `Author` word, so it signs nothing for
+  drafting. Not the harness's (`stage_by_harness`, the author the poll's
+  pick card uses): `review_policy::staged_since` lists only a model's
+  drafts for `/review`, to keep the harness's cards out, and its own
+  comment says a person's `mecha mail compose` is still theirs to
+  release from there. So that filter names the owner's word beside the
+  model's, by decision and not by inheritance. `forecast.rs` records an
+  anticipation only for a model's draft and records none for the
+  owner's own mail, which is right: there is no drafting to forecast.
+  `OutboxItem::rejection` answers only for a model's message, and the
+  owner rejecting their own typed mail is no correction of one. A
+  binary from before the word reads it as `Author::Unknown`, which is
+  never a model's and is left out of `/review`'s list, the safe
+  direction. This is wrong
   today and not only under D2: the two-press form and the terminal's
   `mecha mail compose` stage the same way, and an owner's release of
   either already reads as a model's draft sent unchanged. So the change
@@ -188,36 +200,37 @@ staged event gets one on the calendar (§3.3). Three things follow:
 The web review of a reply names its real recipients before the owner
 approves, and a release approved there is held to them.
 
-- **The rule for who a reply reaches is mecha's own.** Its inputs are the
-  thread, the message answered, `reply_all` and `from_only`, all read from
-  the item's arguments at review and again at release, so the two
-  evaluations differ when the thread has moved, or when the draft's own
-  arguments were changed in between (`mecha outbox edit --json` replaces
-  them whole, `reply_all` and `message_id` among them; the card's Edit
-  changes the body alone). Both are refused, and the refusal's words have
-  to be true of both: it says what the reply was approved to reach and
-  what it would reach now, and does not say the thread moved. (#1083's
-  sentence says "the thread as it is now"; a follow-up rewords it.) The
-  rule answers the sender (and with `from_only`, the sender alone), or the
-  target's recipients when the target is the owner's own message, keeps
-  everyone on for reply-all, and never addresses the owner, with one
-  exception: a note to self, where the owner is the only recipient there
-  is. The card says so when the list is the owner alone, since that is
-  what §1's lost reply looked like. The rule is `unified.rs`,
-  `reply_recipients`, which takes no `from_only`: Outlook's wrapper
-  answers that case before the rule is asked, and Gmail reaches it only
-  after `from_only_refusal` has ruled out reply-all and the own-message
-  case. So the review and the release need one entry for both providers
-  that takes all four inputs, and step 1 adds it (`held_recipients`,
-  #1083): the card's read and the release's comparison both go through it,
-  or the comparison would check one function against another. It does not
-  replace #1057's `outlook_reply_recipients`, which takes the same four
-  inputs and answers a different question for a reply that is not held:
-  must mecha address this one itself, where "no" leaves it to Graph. Both
-  end in `reply_recipients`, so there is still one rule. Gmail's reply
-  always used the rule. Graph addresses an Outlook reply itself, except in
-  the own-message case, where #1057 applies the rule, and when the reply
-  is held, where the list compared is the list sent.
+- **The rule for who a reply reaches is mecha's own.** Its inputs are
+  the thread, the message answered, `reply_all` and `from_only`, all
+  read from the item's arguments at review and again at release, so the
+  two evaluations differ when the thread has moved, or when the draft's
+  own arguments were changed in between (`mecha outbox edit --json`
+  replaces them whole, `reply_all` and `message_id` among them; the
+  card's Edit changes the body alone). Both are refused, and the
+  refusal's words have to be true of both: it says what the reply was
+  approved to reach and what it would reach now, and does not say the
+  thread moved. (#1083's sentence says "the thread as it is now"; a
+  follow-up rewords it.) The rule answers the sender (and with
+  `from_only`, the sender alone), or the target's To when the target is
+  the owner's own message (its Cc only on reply-all), keeps everyone on
+  for reply-all, and never addresses the owner, with one exception: a
+  note to self, where the owner is the only recipient there is. The card
+  says so when the list is the owner alone, since that is what §1's lost
+  reply looked like. The rule is `unified.rs`, `reply_recipients`, which
+  takes no `from_only`: Outlook's wrapper answers that case before the
+  rule is asked, and Gmail reaches it only after `from_only_refusal` has
+  ruled out reply-all and the own-message case. So the review and the
+  release need one entry for both providers that takes all four inputs,
+  and step 1 adds it (`held_recipients`, #1083): the card's read and the
+  release's comparison both go through it, or the comparison would check
+  one function against another. It does not replace #1057's
+  `outlook_reply_recipients`, which takes the same four inputs and
+  answers a different question for a reply that is not held: must mecha
+  address this one itself, where "no" leaves it to Graph. Both end in
+  `reply_recipients`, so there is still one rule. Gmail's reply always
+  used the rule. Graph addresses an Outlook reply itself, except in the
+  own-message case, where #1057 applies the rule, and when the reply is
+  held, where the list compared is the list sent.
 - **At review, on the web cards:** the reread that exists (§2) names one
   sender. This adds the whole list. The mail server finds the message the
   reply will answer (`reply_target`) and applies the rule to the
@@ -267,8 +280,8 @@ approves, and a release approved there is held to them.
   Send and the release refuses, since answering the sender instead would
   be a guess. The card says when the reply goes to a `Reply-To` and not
   the sender (`follows_reply_to`). On Outlook the address is Graph's own
-  `replyTo` property, not the header, which is absent for mail from
-  inside the organisation. #1083 and #1085 build it.
+  `replyTo` property, not the header, which carries no completeness
+  guarantee. #1083 and #1085 build it.
 - **The pin never chooses a recipient.** The reply tools have no recipient
   field today, so a model cannot name who a reply reaches, and that stays.
   Unless the owner changes them (below), recipients come from mecha's rule
@@ -352,16 +365,18 @@ approves, and a release approved there is held to them.
   `OutboxStore::record_outcome`, and `mecha-mail`'s `rules.rs`
   (`Mailbox::staged_fate`, the mail rules' ledger), with
   `ensure_prediction_ready` and `prediction_resolution` asking the same
-  of a forecast. (`comparison.rs` names a released-draft validator in a
-  comment on `Validator::ReleasedDraft`; no such function exists and
-  nothing writes that variant, so there is no reader there to fix.) Each
-  asks through `edited`, `owners_edit`, the two fields directly, or
-  `writing_outcome` (below), so with the list in `args` each is told the
-  draft changed with no change of its own, and so is a reader not
-  written yet. That is the reason for the choice: the record says what
-  happened, and no reader has to know about recipients to read it truly.
-  The protection from replacement (§3.6) reads `edited` too, and needs
-  nothing more.
+  of a forecast (the first of them refuses the release of a guided draft
+  that changed since it was assessed, as it does for a reworded one,
+  with words that do not mention recipients). (`comparison.rs` names a
+  released-draft validator in a comment on `Validator::ReleasedDraft`;
+  no such function exists and nothing writes that variant, so there is
+  no reader there to fix.) Each asks through `edited`, `owners_edit`,
+  the two fields directly, or `writing_outcome` (below), so with the
+  list in `args` each is told the draft changed with no change of its
+  own, and so is a reader not written yet. That is the reason for the
+  choice: the record says what happened, and no reader has to know about
+  recipients to read it truly. The protection from replacement (§3.6)
+  reads `edited` too, and needs nothing more.
 - **One word for the outcome, and each reader of it named.**
   `OutboxItem::writing_outcome` says `SentEdited` for a draft whose
   arguments changed. A draft whose only change was its recipients gets a
@@ -617,7 +632,12 @@ which no run can make.
 One more to check in that step: `frontdoor.rs` sends a request back to be
 triaged again when its newest draft is `rejected`, and picks the newest by
 id. A replaced draft is older than its replacement, so the order saves
-it, except for two drafts staged in the same second. `followup::measure`
+it, except for two drafts staged in the same second: ids resolve to the
+second, and a replaced draft carries no reason, so on that tie the
+request would go back to triage as "the draft was rejected" when its
+replacement was sent. The id order is not leaned on: step 6 has
+`frontdoor::reconcile` leave out any draft whose replaced-by field is
+set before it picks the newest. `followup::measure`
 files a resolution that is not the owner's as unknown, which is correct
 but not wanted here: a follow-up whose draft was replaced and whose
 replacement the owner released would read unknown for the close and
@@ -759,9 +779,10 @@ words, and each is cheap to change before its step is built:
 5. **Send on the compose form sends** (§3.2), through the hold, with a
    test that the release is stamped the owner's and that nothing a model
    wrote reaches the recipients. Its first part is separate and can land
-   before the rest: `mecha mail compose` stages the owner's own mail as
-   not a model's draft, for the form and the terminal, with a test that
-   its release signs nothing for drafting.
+   before the rest: `mecha mail compose` stages the owner's own mail
+   under the owner's `Author` word, for the form and the terminal, with
+   `review_policy::staged_since` naming that word, and a test that its
+   release signs nothing for drafting and that `/review` still lists it.
 6. **Replacement** (§3.6): the rule in `approve`, the harness's stamp, the
    paired listing with its "send this earlier version instead", the "an
    earlier version went" line, the six readers that count any
