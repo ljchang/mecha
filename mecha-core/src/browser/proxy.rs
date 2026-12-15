@@ -797,7 +797,9 @@ mod tests {
         );
         // Ended by a close, not a reset: what already arrived stays readable
         // after a reset on this machine's loopback, so the close is what is
-        // measured.
+        // measured. Linux only, where the browser runs (macOS resets a socket
+        // closed with unread bytes behind it; the refusal above still arrives).
+        #[cfg(target_os = "linux")]
         assert!(
             matches!(read_back, Ok(Ok(_))),
             "the connection was reset: {read_back:?}"
