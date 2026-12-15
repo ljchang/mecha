@@ -44,7 +44,7 @@ pub enum Conclusion {
     /// It parked a question or staged something for the owner's approval.
     NeedsYou,
     /// It finished, and the harness refused something it needed: a send the
-    /// leak guard or the interlock blocked, or every call it made.
+    /// leak guard or the interlock blocked, or all of two or more calls.
     Blocked,
     /// It produced no answer: an error, or turns with no content at all.
     Failed,
@@ -154,9 +154,9 @@ impl Facts {
         // as blocked every day for behaving correctly (the same reason
         // `tool_errors` leaves denials out). Two things are a block: a send
         // that was refused, which is the run trying to reach someone and
-        // not reaching them, and a run in which nothing it called was let
-        // through.
-        let all_refused = self.tool_calls > 0 && self.refused == Some(self.tool_calls);
+        // not reaching them, and a run that made at least two calls and
+        // had every one refused.
+        let all_refused = self.tool_calls >= 2 && self.refused == Some(self.tool_calls);
         if self.blocked_sends > 0 || all_refused {
             return Conclusion::Blocked;
         }
@@ -332,9 +332,30 @@ mod tests {
     }
 
     #[test]
+    fn all_refused_requires_at_least_two_calls_and_no_exceptions() {
+        for (tool_calls, refused, expected) in [
+            (0, 0, Conclusion::Done),
+            (1, 1, Conclusion::Done),
+            (2, 2, Conclusion::Blocked),
+            (2, 1, Conclusion::Done),
+        ] {
+            let facts = Facts {
+                tool_calls,
+                refused: Some(refused),
+                ..completed()
+            };
+            assert_eq!(
+                facts.conclusion(),
+                expected,
+                "{refused} of {tool_calls} refused"
+            );
+        }
+    }
+
+    #[test]
     fn a_refused_send_or_a_run_refused_everything_is_blocked() {
         let send = Facts {
-            tool_calls: 6,
+            tool_calls: 1,
             blocked_sends: 1,
             ..completed()
         };
