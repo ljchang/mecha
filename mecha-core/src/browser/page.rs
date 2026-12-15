@@ -21,6 +21,7 @@
 //! never touches it.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -214,7 +215,9 @@ fn walk(
         && role != "RootWebArea"
         && role != "InlineTextBox"
         && !(TRANSPARENT.contains(&role) && name.trim().is_empty())
-        && !(role == "StaticText" && name.trim().is_empty());
+        // Nothing to say and nothing to act on: an unnamed `strong`, an
+        // unlabelled picture. Its children are shown in its place.
+        && !(name.trim().is_empty() && !ACTIONABLE.contains(&role));
 
     if shown {
         let indent = "  ".repeat(depth.min(MAX_DEPTH));
@@ -288,16 +291,16 @@ fn walk(
 }
 
 /// One tab, driven.
-pub struct Page<'a> {
-    cdp: &'a Cdp,
+pub struct Page {
+    cdp: Arc<Cdp>,
     session: String,
     /// The last reading's references, to DOM nodes.
     refs: HashMap<String, i64>,
 }
 
-impl<'a> Page<'a> {
+impl Page {
     /// A new blank tab.
-    pub async fn open(cdp: &'a Cdp) -> Result<Page<'a>> {
+    pub async fn open(cdp: Arc<Cdp>) -> Result<Page> {
         let target = cdp
             .call(None, "Target.createTarget", json!({"url": "about:blank"}))
             .await?;
@@ -377,7 +380,7 @@ impl<'a> Page<'a> {
     pub async fn goto(&mut self, address: &str) -> Result<()> {
         let url = check_address(address).map_err(|why| anyhow!(why))?;
         let session = self.session.clone();
-        let cdp = self.cdp;
+        let cdp = Arc::clone(&self.cdp);
         let navigated = self
             .settled(async move {
                 cdp.call(
@@ -452,7 +455,7 @@ impl<'a> Page<'a> {
         }
         let x = (quad[0] + quad[2] + quad[4] + quad[6]) / 4.0;
         let y = (quad[1] + quad[3] + quad[5] + quad[7]) / 4.0;
-        let (cdp, session) = (self.cdp, self.session.clone());
+        let (cdp, session) = (Arc::clone(&self.cdp), self.session.clone());
         self.settled(async move {
             for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
                 cdp.call(
@@ -488,7 +491,7 @@ impl<'a> Page<'a> {
         if !submit {
             return Ok(());
         }
-        let (cdp, session) = (self.cdp, self.session.clone());
+        let (cdp, session) = (Arc::clone(&self.cdp), self.session.clone());
         self.settled(async move {
             for kind in ["keyDown", "keyUp"] {
                 cdp.call(
@@ -514,7 +517,7 @@ impl<'a> Page<'a> {
     pub async fn choose(&mut self, reference: &str, option: &str) -> Result<()> {
         let node = self.node(reference)?;
         let object = self.object(node).await?;
-        let (cdp, session) = (self.cdp, self.session.clone());
+        let (cdp, session) = (Arc::clone(&self.cdp), self.session.clone());
         let chosen = self
             .settled(async move {
                 cdp.call(
@@ -554,7 +557,7 @@ impl<'a> Page<'a> {
             bail!("there is no page to go back to");
         }
         let entry = history["entries"][current - 1]["id"].clone();
-        let (cdp, session) = (self.cdp, self.session.clone());
+        let (cdp, session) = (Arc::clone(&self.cdp), self.session.clone());
         self.settled(async move {
             cdp.call(
                 Some(&session),
@@ -780,7 +783,7 @@ mod real {
         let chrome = Chrome::launch(&launcher, policy, CancellationToken::new())
             .await
             .unwrap();
-        let mut page = Page::open(chrome.cdp()).await.unwrap();
+        let mut page = Page::open(chrome.cdp_handle()).await.unwrap();
         let home = format!("http://shop.example:{port}/");
 
         page.goto(&home).await.unwrap();
