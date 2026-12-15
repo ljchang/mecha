@@ -83,7 +83,7 @@ So the recommendation is the third option in the brief:
 
 | | Finding | Mark |
 |---|---|---|
-| Latest release | **1.6.1, 2026-10-23.** 1.6.0 was 2026-10-20 and 1.5.0 2026-09-29 | [V] releases API |
+| Latest release | **1.6.1, 2026-10-23** when this was written. 1.6.0 was 2026-10-20 and 1.5.0 2026-09-29. The measurements added 2026-12-15 (M-C8, M-C9) were on 1.7.1, released 2026-11-06 | [V] releases API |
 | First 1.0 | **1.0.0, 2026-06-09**, a year after 0.1.0 (2025-06-09). 0.12.3 (2026-04-30) was the last 0.x | [V] |
 | Versioning | "Its release versions are product versions, not semantic versions." The CLI "generally" keeps compatibility within a major release, but "breaking changes may occur occasionally". `cluster` is experimental | [V] README at 1.6.1 |
 | Breaking changes since 1.0 | ⌨️ CLI breaks in 1.3.0 (`--scheme auto` removed) and 1.5.0 (`k8s start` removed). 👩‍💻 API breaks in 1.4.1 (`system status` shape; JSON no longer escapes `/`). 1.0.0 itself reshaped the `ls`/`inspect` JSON of containers, images, networks and volumes | [V] release notes |
