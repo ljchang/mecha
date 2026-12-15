@@ -585,7 +585,7 @@ nothing.
 ### 12.2 What was measured in the VM
 
 `container` 1.7.1 (Homebrew), its default kernel 6.18.56 (not the pinned
-one §12.3 uses, so items 2, 6 and 7, which depend on the kernel, are
+one §12.3 uses, so items 1, 2, 6 and 7, which depend on the kernel, are
 re-run by step 7's gate under the pin), Debian stable's `chromium`
 (Google ships no Linux Chrome for arm64). `APPLE-CONTAINER-RESEARCH.md` is
 the reference for `container` itself: start-up (§2), what it isolates (§4)
@@ -612,7 +612,9 @@ check has a control.
    `/Volumes`, no shared folder. (Step 7's gate adds the control: a `-v`
    share is read.)
 4. **The pipe is clean.** 3 MB of random bytes through `container run -i …
-   cat` came back identical, in 0.58 s including the VM's start.
+   cat` came back identical, in 0.58 s including the VM's start (faster
+   than research §2's ~0.7 s for a bare boot, which was other hardware
+   and an earlier version; item 5's 1.6 s includes Chromium's start).
 5. **Pages load over the pipe.** A relay inside the VM listens on its own
    loopback, port 3128, for `--proxy-server`, and multiplexes each
    connection over standard input and output. On the Mac, the other end
@@ -731,10 +733,11 @@ what narrow the first step; nothing here removes the second.
   does not end it (M-C9, §12.4), so each VM is started with `--name
   mecha-browser-<run id>` and labels naming its owner (`--label
   mecha.browser.pid=<pid>` and `mecha.browser.started=<process start
-  time>`, so a reused pid is not mistaken for the owner), stopped by name
-  at the run's end whatever happened to the client, and swept when mecha
-  starts and before each browse's own VM boots. The sweep stops a VM
-  whose owning process is gone: `process_alive` (`kill(pid, 0)`, as
+  time>`, so a reused pid is not mistaken for the owner), stopped and
+  deleted by name at the run's end (`--rm` is the client's job, and M-C9's
+  killed client never does it) whatever happened to the client, and swept when mecha
+  starts and before each browse's own VM boots. The sweep stops and deletes a
+  VM whose owning process is gone: `process_alive` (`kill(pid, 0)`, as
   `permit.rs` and `jobs.rs` sweep), and then the process's start time,
   read from the kernel, compared with the label, so a reused pid does not
   keep an orphan alive. A VM whose owner labels, or whose owner's start
@@ -744,9 +747,12 @@ what narrow the first step; nothing here removes the second.
   `runmarker`, which records only triggers and delegated tasks. A VM
   whose owner is alive belongs to a run in flight and is not touched;
   that is not a VM outliving its run. The sweep finds VMs by their labels
-  in `container list --format json`, which rests on M-C15 (labels
+  in `container list --all --format json` (stopped ones too, which a
+  killed client leaves undeleted), which rests on M-C15 (labels
   queryable there, research §3). A reaper that cannot run (the label query
-  fails) refuses the start, never leaks VMs (research §3's rule).
+  fails) refuses the start, never leaks VMs (research §3's rule), and
+  because the sweep runs before each browse, a query that fails then
+  refuses that browse, not just mecha's first start.
   Research §2: the VM is `--memory` plus 128 MiB, and pages freed in the
   guest are not returned to the host until it stops, which per-run VMs
   settle.
@@ -789,6 +795,7 @@ what narrow the first step; nothing here removes the second.
   its length is set from M-C2.
 - **Image upkeep.** A pinned Chromium needs rebuilding for security fixes;
   the `update` skill gains the step.
+- **CPU**: M-C6 (the `--cpus` ceiling holds); §12.3 sets `--cpus` from it.
 - **Memory per run**: M-C5 (whether the guest's OOM killer enforces
   `--memory`) and M-C13 (host memory per VM, idle and at peak). A browser
   leans on both harder than a monty worker: Chromium is large and a browse

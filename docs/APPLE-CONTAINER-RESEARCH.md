@@ -201,7 +201,8 @@ the container keeps running. `container run` has the same shape [I]:
   spinning in a loop, which is exactly the one the pool is killing, would
   not.
 
-**M-C9 measures this, and it gates every option below.**
+**M-C9 measures this, and it gates every option below.** Measured in
+part (§8): a killed client leaves its VM running.
 
 ### Option A: one VM per worker
 
@@ -236,7 +237,8 @@ below).
 - **Isolation is the best of the three.** Each worker has its own kernel
   and memory ceiling, nothing shared between workers, and no virtiofs share
   at all, because the binary is in the image.
-- **Kill.** If M-C9 shows the VM orphaned, closing it needs a reaper.
+- **Kill.** M-C9 showed the VM orphaned (in part, §8), so closing it
+  needs a reaper.
   - Each launcher writes its container ID to a file named by its pid
     (`--cidfile`; `exec` keeps the pid). The pid is the one the pool will
     kill.
