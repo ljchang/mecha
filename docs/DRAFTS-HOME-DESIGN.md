@@ -426,7 +426,7 @@ stamped as the
 harness's act (a new `Actor` word, which an older binary reads as
 `unknown`, and `unknown` already signs nothing).
 
-**Four readers do not, and step 6 has to change them.** None is a build
+**Five readers do not, and step 6 has to change them.** None is a build
 error. `workflow.rs`, `actions_resolved` reads the bare status and counts
 any `rejected` as the owner having disposed of the item, so a replaced
 draft would mark a workflow's actions resolved when the owner never looked.
@@ -443,12 +443,28 @@ by not counting it, the second and fourth by saying it was replaced. The
 front door already keeps the rows it closes with nobody deciding out of
 that count (`backlog.rs`, `frontdoor_given_up`).
 
+The fifth is the one the rule hits hardest. `appraisal_store::observe`
+files a model's draft rejected by anyone but the owner as an act it
+cannot read, and an unread act at or before the first readable one makes
+the whole observation `Unknown`. The close is written in the same write
+as the owner's release of the newer draft, so the two carry one time and
+every replacement would discard the act that caused it: the owner's
+release, for the staging session's expectation. That is every time, not
+a matter of a window. So this reader skips the harness's close. Its own
+comment says why a non-owner act is not skipped in general: a run could
+resolve its own draft and turn the owner's silence into "no act". That
+does not apply here, because the stamp is written only inside the
+owner's own release, which no run can make.
+
 One more to check in that step: `frontdoor.rs` sends a request back to be
 triaged again when its newest draft is `rejected`, and picks the newest by
 id. A replaced draft is older than its replacement, so the order saves
 it, except for two drafts staged in the same second. `followup::measure`
-needs nothing: it already files a resolution that is not the owner's as
-unknown.
+files a resolution that is not the owner's as unknown, which is correct
+but not wanted here: a follow-up whose draft was replaced and whose
+replacement the owner released would read unknown for the close and
+released for the send. Step 6 has it skip the harness's close for the
+same reason as the fifth reader, so the owner's release is what counts.
 
 **Why it was closed is a typed word, not a reason.** A reason on a
 rejection that is not the owner's is never shown: `Rejection::word` is
@@ -475,7 +491,8 @@ exactly as it would have been with no replacement: the window closed and
 the owner had not acted, which was already true before the harness closed
 anything. So the harness's close is never scored as an act of the owner's,
 and a draft left for weeks counts the same whether or not a newer version
-later replaces it.
+later replaces it. The staging session's expectation is not lost with
+it: that reader skips the close, as above, and sees the owner's release.
 
 When the earlier one was **already sent**, nothing is closed. The new
 card says an earlier version went, when, and to whom, so the owner knows a
@@ -558,7 +575,7 @@ words, and each is cheap to change before its step is built:
    its release signs nothing for drafting.
 6. **Replacement** (§3.6): the rule in `approve`, the harness's stamp, the
    paired listing with its "send this earlier version instead", the "an
-   earlier version went" line, and the four readers that count any
-   rejection as a decision.
+   earlier version went" line, the five readers that count any
+   rejection as a decision, and the follow-up measure.
 7. **The review card opened from the calendar's ghost** (§3.3), with the
    calendar's own next step.
