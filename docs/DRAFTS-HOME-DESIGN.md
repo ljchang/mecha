@@ -349,35 +349,37 @@ approves, and a release approved there is held to them.
   The protection from replacement (§3.6) reads `edited` too, and needs
   nothing more.
 - **One word for the outcome, and each reader of it named.**
-  `OutboxItem::writing_outcome` says `SentEdited` for a
-  draft whose arguments changed. A draft whose only change was its
-  recipients gets a word of its own, because the model's writing went as
-  written and the owner changed who it went to, which is not a
-  correction of the drafting: `writing_outcome` compares the two with
-  the recipients key left out. That word is the one place a reader has
-  to know about recipients, and several readers would not be told of it,
-  so step 2 changes them. `brief/attempts.rs`, `act_of`, and the
-  drafting verdict in `appraisal.rs` both match `(writing_outcome(),
-  status)` behind a wildcard arm: `act_of`'s is `return None`, so a
-  re-addressed draft the owner released would be reported to a later run
-  as no act at all, and the verdict's skips it by luck rather than by an
-  arm. Both lose the wildcard, so the new word and any later one is a
-  build error there, and each gets its arm: released, for `act_of`; no
-  drafting verdict, for the appraisal. The third is `attempts.rs`,
-  `Draft::of`, which reads no word at all: a sent draft the owner edited
-  is `Act::Edited` with the changed keys, and `of_drafts` turns that
-  into "not good enough" with the fields named. Unchanged, the next run
-  would be told its draft was not good enough and that `recipients` was
-  what it got wrong, which is the reading the new word exists to
-  prevent. `Draft::of` asks the word and files a draft only re-addressed
-  as an act that is not a bad one. `OutboxItem::drafting_verdict_signs`
-  reads `edited` for a sent draft too, but its only caller is the
-  appraisal's match above, whose new arm comes first, so a re-addressed
-  draft never reaches it. It is changed to read the word as defence
-  against a later caller, and has no test, since none could fail on the
-  old behaviour. Two more compare the word by `==`, so the compiler does
-  not find them either: `success::derive`'s `sent_unchanged` filter,
-  which picks the drafts kept as examples of good writing, and
+  `OutboxItem::writing_outcome` says `SentEdited` for a draft whose
+  arguments changed. A draft whose only change was its recipients gets a
+  word of its own, because the model's writing went as written and the
+  owner changed who it went to, which is not a correction of the
+  drafting: `writing_outcome` compares the two with the recipients key
+  left out. That word is the one place a reader has to know about
+  recipients, and several readers would not be told of it, so step 2
+  changes them. `brief/attempts.rs`, `act_of`, and the drafting verdict
+  in `appraisal.rs` both match `(writing_outcome(), status)` behind a
+  wildcard arm: `act_of`'s is `return None`, so a re-addressed draft the
+  owner released would be reported to a later run as no act at all, and
+  the verdict's skips it by luck rather than by an arm. Both name every
+  word in place of the wildcard (the status beside it is text, so a
+  catch-all stays for a draft with no word, `(None, _)`), so the new
+  word and any later one is a build error there, and each gets its arm:
+  released, for `act_of`; no drafting verdict, for the appraisal. The
+  third is `attempts.rs`, `Draft::of`, which reads no word at all: a
+  sent draft the owner edited is `Act::Edited` with the changed keys,
+  and `of_drafts` turns that into "not good enough" with the fields
+  named. Unchanged, the next run would be told its draft was not good
+  enough and that `recipients` was what it got wrong, which is the
+  reading the new word exists to prevent. `Draft::of` asks the word and
+  files a draft only re-addressed as an act that is not a bad one.
+  `OutboxItem::drafting_verdict_signs` reads `edited` for a sent draft
+  too, but its only caller is the appraisal's match above, whose new arm
+  comes first, so a re-addressed draft never reaches it. It is changed
+  to read the word as defence against a later caller, and has no test,
+  since none could fail on the old behaviour. Two more compare the word
+  by `==`, so the compiler does not find them either:
+  `success::derive`'s `sent_unchanged` filter, which picks the drafts
+  kept as examples of good writing, and
   `OutboxItem::owners_unchanged_release`, which `derive` and
   `attempts.rs` (`Draft::of`) gate on. They answer different questions,
   and the document answers both. A draft the owner only re-addressed
@@ -397,24 +399,29 @@ approves, and a release approved there is held to them.
   would carry the list: in `mecha reflect`, `outbox_intervention`'s
   `context`, its `text` (the diff of `args_before` and `args`) and its
   `aftermath` (the whole edited `args`), and `rejection_intervention`'s
-  `context`, reached by a draft the owner re-addressed and then
-  rejected with a reason; and in `distill.rs`, the sent arm that writes
-  that diff into an episode staged to the knowledge graph, which is
-  where a draft both reworded and re-addressed lands once it is past
-  the files arm. All five go through `carried::without_files` today so
-  that a file's path or hash never becomes such text, and the same
-  reason applies to an address. So the key is not left out at one site:
-  one function gives a draft's arguments as words, with the pins and
-  the recipients key both gone, and those five and
-  `OutboxItem::mineable_as_writing` call it. A reworded and re-addressed
-  draft is then mined and distilled for its wording alone, and one only
-  re-addressed is not mined. `without_files` itself stays, for the one
-  use that is a comparison and not text: `distill.rs`'s "the owner
-  changed the files it carries" arm. This is about a reply's list only.
-  A new mail and a forward carry `to` and `cc` in their arguments as
-  the tool's own fields, their Edit is unchanged, and an owner's
-  correction to one is mined today and still is; that is out of scope
-  here.
+  `context`, reached by a draft the owner re-addressed and then rejected
+  with a reason; and in `distill.rs`, the sent arm that writes that diff
+  into an episode staged to the knowledge graph, which is where a draft
+  both reworded and re-addressed lands once it is past the files arm.
+  All five go through `carried::without_files` today so that a file's
+  path or hash never becomes such text, and the same reason applies to
+  an address. So the key is not left out at one site: one function gives
+  a draft's arguments as words, with the pins and the recipients key
+  both gone, and those five and `OutboxItem::mineable_as_writing` call
+  it. A reworded and re-addressed draft is then mined and distilled for
+  its wording alone, and one only re-addressed is not mined. One more
+  use is a comparison and not text: `distill.rs`'s "the owner changed
+  the files it carries" arm, which is taken when the two sides are equal
+  once the files are left out. A reply carries files, so the owner can
+  change its files and its recipients both. Compared with
+  `without_files` alone, that draft fails the guard on its recipients
+  and falls to the diff arm, whose diff has neither in it, so the
+  episode would say the owner edited it and show an empty edit. That
+  comparison uses the one function too: the draft is then filed as a
+  change to its files, which is true. This is about a reply's list only.
+  A new mail and a forward carry `to` and `cc` in their arguments as the
+  tool's own fields, their Edit is unchanged, and an owner's correction
+  to one is mined today and still is; that is out of scope here.
 - **The pin travels beside the arguments, not in them.** It is the
   release's own input (`mecha outbox approve --expect-recipients`), handed
   to the send and never stored in the draft or anywhere on the item. It
