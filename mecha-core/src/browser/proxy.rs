@@ -147,7 +147,8 @@ impl Policy {
     /// For this crate's tests with a real browser: names resolve as the
     /// test says, and a host `waived` names may be on loopback, where the
     /// test's fixture is. Every other host meets the real list.
-    #[cfg(test)]
+    // Only the Linux-only browser tests drive a real proxy this way.
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn for_tests(
         resolve: impl Fn(String, u16) -> Vec<SocketAddr> + Send + Sync + 'static,
         waived: impl Fn(&str) -> bool + Send + Sync + 'static,
@@ -870,7 +871,9 @@ mod tests {
         );
         // Ended by a close, not a reset: what already arrived stays readable
         // after a reset on this machine's loopback, so the close is what is
-        // measured.
+        // measured. Linux only, where the browser runs (macOS resets a socket
+        // closed with unread bytes behind it; the refusal above still arrives).
+        #[cfg(target_os = "linux")]
         assert!(
             matches!(read_back, Ok(Ok(_))),
             "the connection was reset: {read_back:?}"
