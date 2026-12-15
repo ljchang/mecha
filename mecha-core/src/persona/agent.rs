@@ -466,8 +466,6 @@ pub fn agent_config(base: &AgentConfig, system: String) -> AgentConfig {
         predictive_compaction,
         carried_state,
         sensors_in_brief: _,
-        appraisals_in_brief: _,
-        digests_in_brief: _,
         situation_brief: _,
         in_run_appraisal: _,
     } = base.clone();
@@ -503,8 +501,6 @@ pub fn agent_config(base: &AgentConfig, system: String) -> AgentConfig {
         // Read the owner's charter, board, sensors and session corpus.
         goal_guidance: false,
         sensors_in_brief: false,
-        appraisals_in_brief: false,
-        digests_in_brief: false,
         situation_brief: false,
         // An appraisal quotes what the run read, into the assistant's
         // ledger: never a persona chat's words.
@@ -1410,8 +1406,6 @@ mod tests {
             goal_guidance: true,
             situation_brief: true,
             sensors_in_brief: true,
-            appraisals_in_brief: true,
-            digests_in_brief: true,
             boredom: true,
             step_checks: true,
             step_escalation: true,
@@ -1426,8 +1420,6 @@ mod tests {
             !(c.goal_guidance
                 || c.situation_brief
                 || c.sensors_in_brief
-                || c.appraisals_in_brief
-                || c.digests_in_brief
                 || c.step_checks
                 || c.step_escalation)
         );

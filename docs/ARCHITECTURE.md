@@ -309,8 +309,24 @@ The parts that bite hardest:
     instead, so `--now` reaches them.
   - **An unreadable hold is held while its pid lives**, on every router —
     the fail-closed direction, matching an unreadable switch file.
-  - **Dead holders and switchers are swept, never waited for**; an
-    unreadable switch file reads as pending (waiting is recoverable).
+  - **Only the router lock owner may replace or remove a switch file.**
+    `Holds::begin_switch` takes an exclusive `flock` on `switch-<slug>.lock`
+    before publishing the JSON. Never unlink the lock file, or two processes
+    could hold locks on different inodes. `Switching` owns the open file
+    through the load, rollback and `Drop`'s identity check and cleanup.
+    `Holds::withdraw_switch` and `Holds::withdraw_all_switches` remove an
+    orphan under that lock. If it is busy they request withdrawal with a
+    `.withdraw` marker keyed to the switch's pid and start time.
+    `Switching::still_pending` honours it at the next check. Past the last
+    check the switch finishes with its file in place, so runs still wait.
+    On 2026-12-14 an exhaustive model of the file protocol found that
+    unlinking on cancel could admit a run or a second load mid-swap, or let
+    the finishing switch delete its successor's file.
+  - **Sweep dead holders and ignore dead switchers.** `Holds::pending` never
+    unlinks a path it has read because a newer switch could already have
+    replaced the file. An unreadable switch still counts as pending.
+    `Holds::begin_switch` replaces an orphan by atomic rename, even if its
+    pid has been reused, so a waiting run never sees a gap.
   - **"Switch now" cancels, it does not only unload**: a hold's cancel file
     is polled and turned into the run's own cancel (a one-run command gets
     the SIGINT that Ctrl-C would send), because an unloaded model is loaded
@@ -322,18 +338,16 @@ The parts that bite hardest:
     against the one asked for as it writes: one left by a withdrawn or killed
     switcher must not hurry the next switch, and a switch replaced by one to
     another model is never hurried in the first's name.
-    `Switching`'s own drop and `withdraw_switch` remove it; `cancel-switch`
-    sweeps any left over. Its sibling `.past` (`Switching::past_the_wait`),
+    `Switching` removes its own markers on drop. `cancel-switch` sweeps
+    stray markers and old temp files only while it holds the router lock.
+    Its sibling `.past` (`Switching::past_the_wait`),
     written once the router stops refusing the load as busy (`LoadHooks::accepted`),
     is keyed the same way and is why the chip stops offering "switch now"
     once the load is under way. Until then — the wait for runs, and a busy
     spell after it — "switch now" and cancel both still act. `--now` is
-    marked past its wait before its own unload, which cannot be withdrawn. It is a separate file, not
-    a field rewritten into the switch file: a rewrite racing `cancel-switch`
-    could restore a withdrawn switch that the switcher's `still_pending`
-    would then believe. Markers are written through a uniquely named temp
-    file each, so two hurries never race on one. The same lesson as `Switching::still_pending`
-    (review of #350).
+    marked past its wait before its own unload, which cannot be withdrawn.
+    Each marker write uses a unique temp file, so two hurries never race
+    on one (review of #364).
   - **A hold's label is never user content** — `mecha run "<prompt>"` must
     not leave the prompt under `~/.mecha/holds`; only the subcommand name.
 - **Throughput is wall clock.** The server times a request only while it is
@@ -5492,7 +5506,44 @@ recipients by the same rule as Gmail's, read back before it is sent
 (`Exactly`), and its result names who it went to. It is refused when that
 message's recipients did not come back known whole (`recipients_complete`):
 the list decides the send, and the read-back compares with the same list,
-so it could not notice one left off. And merged calendars sort on the
+so it could not notice one left off. **A reply can be held to the list
+its review showed** (`expect_recipients`, `held_to`): the release names
+the addresses the owner approved, the server works the list out again from
+the thread as it is then, and a different list sends nothing and says
+both. It never names a recipient: the list that addresses the send is
+always the one the server worked out. But it is not only a refusal. On
+Outlook a held reply is addressed by mecha's rule, where an unheld reply
+to someone else's message is addressed by Graph, which follows a
+`Reply-To`. **A held reply follows a `Reply-To` too** (the owner's
+ruling, 2026-12-15, "with the card showing that address before Send"):
+it answers the addresses the message asks for (`reply_to_of`), and
+reply-all keeps the other recipients and does not add the sender, who
+stays only if the message also named them among its recipients. Only a held
+reply has had a review show its list, so only it follows one; an unheld
+reply is addressed as before, Gmail's to the sender. The owner's own
+message and `from_only` do not follow it, and one that does not read as
+an address leaves no list. On Outlook the `Reply-To` is Graph's own
+`replyTo` property, the one Graph's reply follows; the header carries
+no completeness guarantee, so reading it would take "dropped" for
+"none". A `Reply-To` that names only the owner reaches nobody, so the
+sender is answered. The server
+cannot tell a release from a model's call, so the harness keeps
+the argument to the release (`effect::release_only_arg`,
+`carried::release_only_refusal`): the tool wrapper refuses it on any call
+without `ToolCtx::outbox_release`, and the loop stages no draft that
+carries it. The server does not list it in the tool's schema, which is
+what a model is shown by every mecha, one too old to refuse the argument
+included; it says it takes it in the entry's `_meta`
+(`mecha-factory.ai/release-only`), so a release can tell a server that
+knows it from an older one that would ignore it
+(`carried::server_takes_release_only`), and that release is refused.
+mecha reads a server's tools once, when it connects, so the refusal
+stands until mecha is restarted too. The review
+asks the same rule through `mecha-mail reply-recipients`, which is a
+command and not a tool. Its answer names a `Reply-To` that points
+elsewhere (`asked_reply_to`) and whether the list follows it
+(`follows_reply_to`), so the review can say where the reply goes and
+why. And merged calendars sort on the
 **raw** provider stamps before zone rendering, because rendered strings
 only sort within one zone.
 
@@ -6616,7 +6667,10 @@ because two copies of that rule is two places for a hardcoded `graph__` to
 creep back in.
 
 **On the web, the board and the review queues are one tab: To do · Review ·
-Outbox** (owner's ruling, 2026-12-01; `web/src/lib/Work.svelte`). The split is
+Outbox** (owner's ruling, 2026-12-01; `web/src/lib/Work.svelte`). The
+Outbox part is overruled by `DRAFTS-HOME-DESIGN.md` §3.4, ruling D4,
+2026-12-14: the outbox page moves into the Mail tab. This text is still
+what is built, and changes when that is. The split is
 by who acts next. *To do* is the owner's own tasks; *Review* is what mecha
 needs a verdict on — agent jobs, run questions, the graph queue, the front
 door, proposals, and what is running; *Outbox* is what is ready to send. A
@@ -9138,6 +9192,33 @@ not be read is `null`, said in words, never shown as a chat with no drafts.
 The live event still draws the card first; the read that follows replaces
 it by id.
 
+**A reply released from the web is held to the recipients its review
+showed** (`DRAFTS-HOME-DESIGN.md` §3.5). Both web cards read who the reply
+would reach (`ReplyRecipients.svelte`, `GET /api/outbox/{id}/recipients`,
+a route of the mail feature, which asks `mecha-mail reply-recipients` with
+the draft's own arguments),
+show the addresses in full as text, and send them with the approve.
+`review::approve` passes them to `mecha outbox approve
+--expect-recipients`, and the release hands them to the tool beside the
+draft's arguments and never in them (`held_args`): in `args` every held
+release would read as the owner's edit. The mail server works the list
+out again at the send and refuses when it differs (§mecha-mail). Three
+refusals keep this from degrading silently. The page offers no Send for a
+reply whose recipients it could not read. The route refuses a reply that
+arrives without a list, since a page that showed none is how a reply
+reached its own writer (2026-12-13). And the release refuses a tool that
+does not keep the argument for a release (`Tool::release_only_arg`),
+because any other would drop it and send unheld; a mail server too old to
+take it is refused by the tool wrapper, which read the server's own word
+for it (§mecha-mail). A release that holds nothing drops a list the draft itself
+carries. The route knows a held reply by its tool's name
+(`review::held_reply`: a `mail_reply` on a thread), and the release by
+mecha's own table, which speaks only for the operator's mail server. So
+another server's tool of that name would be shown a list read from the
+owner's mailbox and then refused at release, sendable from the terminal
+alone. The terminal, the TUI, Slack and the call make no live read and
+release as they did.
+
 In a call the same offer has to be spoken and answered aloud, which is a
 different problem, because the answer arrives as *text in the model's own
 medium*. Four decisions carry it (`voice/confirm.rs`,
@@ -10644,50 +10725,32 @@ Two rules are structural rather than instructed:
   a corpus of them cannot be an injection surface the way tool output would
   be. `frontdoor::Record::for_privileged_run` in a second setting — the safety
   property is a function signature, not a rule someone remembers.
-  **One kind of text is admitted, by type (row 2f, R38): clean appraisals.**
-  `Evidence::with_appraisals` takes a `CleanRead`, the store's clean door,
-  and the episode ids its caller admits. No command passes any since
-  `mecha harness ruminate` was removed (2026-12-14): its nightly draw was
-  the one caller, handing over the pool minus its uniform holdout.
-  - Only a `Clean` becomes an `AppraisalNote`: its fields are private and
-    its one constructor takes `&Clean`.
-  - A note carries the appraiser's words (interpretation, good/bad per goal,
-    lessons). It never carries a claim's quote, which is the appraised run's
-    content, and never a number (R21).
-  - It is bounded: 6 notes, newest first, one per session; interpretation
-    cut at 600 characters, at most 2 lessons of 240, and at most 4 per-goal
-    bearings of 120 (each re-bounded on read: the ledger is a wire format).
-    That is at most about 1,700 characters a note and under 11,000 in all
-    (about 2.8k tokens). A cut is flagged, notes past the cap are counted, and
-    an unreadable store, or unparseable lines of one, are said. Every piece is
-    flattened to one line first, so a note cannot emit a line that reads as
-    the brief's own findings.
-  - **A brief carrying a note opens the conversation `private`**
-    (`Evidence::conversation`), and `Taint::arm_for_content` re-arms it off the
-    transcript by the section's stem (`diagnose::APPRAISAL_STEM`) at every run
-    start, so a caller rendering the brief itself cannot open it clean. Fail-closed: a clean run may have read the
-    owner's files, and its appraisal can say so. In such a run the
-    diagnostician's first fetched page arms the interlock, and it researches
-    on blind `web_search` only (the owner's ruling; `TRIFECTA.md`).
-  - `mecha diagnose` has no draw and carries none.
-    `[agent] appraisals_in_brief` is still a config key and a stage lever,
-    with no stage left that reads it.
-  - **The brief is the only door.** `goal_context` served past appraisals
-    and success examples with no holdout filter until both were removed on
-    2026-12-14; nothing but the brief reads the appraisal store into the
-    diagnostician's run now.
-  - Nothing in a note reaches the gate. `judge_drawn` reads
-    replay pairs, and the class comes from the
-    proposal's own text.
+  **Two inputs were removed with their only caller.** Until 2026-12-14 the
+  nightly's brief could also carry the clean appraisals of the episodes its
+  candidate would be measured on (row 2f, R38) and a closed-set digest of
+  each of those episodes, with a rule that a proposal cite one (P9).
+  `mecha harness ruminate` drew the episodes and was the one caller; `mecha
+  diagnose` never carried either. The builders, the note and digest types
+  and the citation check are gone, and a `cites:` line in a reply is
+  ignored. `[agent] appraisals_in_brief` and `[agent] digests_in_brief` are
+  still accepted in a config file and ignored, and the two stage levers keep
+  their names and switch nothing.
+  - **The two section stems still arm.** `Taint::arm_for_content` reads
+    `diagnose::APPRAISAL_STEM` (`private`) and `diagnose::DIGEST_STEM`
+    (`private` and `untrusted`) off a transcript, as it did. Nothing writes
+    either section now; a diagnostician session recorded while they were
+    written still holds one, and resuming it arms as before.
+  - **Nothing reads the appraisal store into the diagnostician's run now.**
+    `goal_context` served past appraisals and success examples until both
+    were removed on 2026-12-14, and the brief was the other door.
 - **The proposal never quotes its evidence.** The diagnostician may read the
   source, these documents and the web; `carries_over` rejects a proposal that
   reproduces eight consecutive words from anything it read. An instruction
   lifted from a page cannot survive that; a conclusion drawn from one can.
   Eight because shorter runs collide on ordinary technical prose, and a check
   that fires on honest proposals gets turned off and protects nothing.
-  The appraisal notes in the brief are sources too. `diagnose::lifted`
-  checks a proposal against the tool results and the notes as one list,
-  through the same `carries_over`, with no second checker.
+  `diagnose::lifted` checks the rationale and then the change against every
+  tool result of the run.
 - **The class is derived from the change, never taken on trust.** The class is
   what decides whether a human ever sees a proposal — under the nightly loop
   (removed 2026-12-14) `Security` was never
@@ -10737,7 +10800,9 @@ ruminate`, which diagnosed one change, measured it by replay and disposed of
 it through the gate. The owner removed that loop, with its candidate store
 and its override layer. `mecha
 diagnose` still prints a proposal for a person to read, and nothing stores
-or applies one.
+or applies one. An `overrides.toml` the layer left under `learning/harness/`
+is no longer read, and `doctor` says so by path without opening it
+(`check_harness_overrides`).
 
 ### Gossip evidence
 
@@ -11188,15 +11253,15 @@ carries its own count rule.
   `Reflector::reflect_typed` returns `Reflected`: a lesson, `Skipped`
   (`{"skip": true}`), `Unusable` (no JSON, JSON that does not parse,
   `"skip": false` with no lesson, or a skip that carries one), or `NotAsked` (a mismatch whose step is
-  not a learnable failure). `reflect`/`reflect_beside` keep their signature
-  and return the lesson alone. Folded together, the share of skips, which
+  not a learnable failure). `reflect` keeps its signature
+  and returns the lesson alone. Folded together, the share of skips, which
   is P7's measure, could not be read.
 - **Every reply is a row** in `reflector_replies.jsonl`
   (`LearningStore::append_reply`, `ReplyRecord`): trigger, domain, outcome,
   the lesson's id and `error_type`, the model, **the hash of the system
   prompt sent**, so one prompt's skip share and category mix can be read
   apart from another's, and **what the reflector was shown**: the evidence
-  class and whether a contrast success was set beside it. The prompt tells
+  class. The prompt tells
   the reflector to prefer a skip when excerpts are withheld, so a skip share
   is read within an evidence class, never across a mix of them. **No text**:
   `error_type` is the model's own string, so the row keeps it only when it

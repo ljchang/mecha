@@ -117,7 +117,9 @@ not be read says so on its toggle and draws nothing, which is different from
 a layer that is empty.
 
 **A ghost is not an event.** A staged invitation links to its outbox card,
-where it is released. A dated thread links to the thread and offers the hold
+where it is released. (Overruled by `DRAFTS-HOME-DESIGN.md` §3.3, ruling
+D7: the ghost opens the review card in place. This text changes when
+that is built.) A dated thread links to the thread and offers the hold
 the mail desk's `schedule` verb already makes (its `s` key; `g` then `s` is
 the sweep). Neither is draggable.
 

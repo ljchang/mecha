@@ -7,67 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Removed
-
-The owner's rulings of 2026-12-14 on which self-learning mechanisms stay.
-Records these wrote still load.
-
-- **`mecha harness`, all of it**: `ruminate`, `list`, `show`, `accept`,
-  `reject`, `revert`, `overrides`, `null` and `floors`, with the candidate
-  store, the null runs and the override layer. In forty candidates the loop
-  accepted none. `learning/harness/overrides.toml` is no longer applied when
-  config loads. The files under `learning/harness/` are left on disk, and
-  `sessions delete` still scrubs them.
-- The web app's Harness pane under Proposals, the "harness changes" queue,
-  the doctor's stale-candidate check, and the candidate count in the backlog.
-- The `ruminate` stage of a lifetime experiment. `stages_off = ["ruminate"]`
-  and `[schedule] ruminate` are still read, and run nothing, so stored
-  manifests load and their arms hash as they did.
-- Replay priority's "hopeless" tier, which only candidate measurements fed.
-- `mecha diagnose` no longer lists past candidates.
-- `mecha learn --compare-sources` with `--interventions`, `--seed` and
-  `--json`; `mecha distill --backfill-appraisals`; the `lesson_sources` key
-  and lines of `sessions appraise`, and its `curation.harness` tally.
-- **`mecha sessions compare`**, the point-wise comparison of policies at
-  recorded decision points, and its stage in `scripts/ruminate.sh`
-  (`MECHA_COMPARE_TIMEOUT` and `MECHA_COMPARE_DAYS` are no longer read). Of
-  81 comparisons 80 tied, and nothing decided on them. The `point-*` rows in
-  `comparisons/comparisons.jsonl` still load and still count in `sessions
-  appraise`; `validate`, the learn gate and `appraise --probe` write to the
-  store as before.
-- The distill step that wrote a decided comparison's losing arm into its
-  session's appraisal as a counterfactual reflection, with the `losing
-  arms:` line of `mecha distill`, the reflections under `sessions appraise
-  <session>`, and the `counterfactuals` keys of its `--json`. Nothing reads
-  or writes `appraisals/counterfactuals.jsonl` now; the file is left on
-  disk, and `sessions delete` still scrubs it.
-- **Goal lessons in `goal_context`**: the tool no longer returns learned
-  rules re-indexed by goal. Its answer has no `lessons` key, and its
-  description and evidence note no longer mention lessons. It still returns
-  the confirmed goal and up to two plan steps whose declared check passed.
-  A reflection's `goals` stamp is still written, and the appraisal still
-  reads it.
-- **Past appraisals through `goal_context`** (`[agent] past_appraisals`,
-  `--no-past-appraisals`), which shipped off. The lever keeps its name:
-  stored session records and experiment rows that list `past_appraisals` in
-  `levers_off` load as before, and every new run still records it off, so
-  old and new rows compare. A manifest with `levers_on =
-  ["past_appraisals"]` still loads and reports, and is refused when run. A `config.toml` that sets the key
-  still loads; the key is ignored, and `true` is said once at start.
-- **Planning success examples through `goal_context`** (`[agent]
-  success_examples`, `--no-success-examples`), which shipped off. Records,
-  manifests and config files are treated as for past appraisals. `mecha
-  sessions successes --examples` still lists what the success set lends;
-  nothing serves it to a run.
-- **Contrast evidence in `mecha reflect`** (`[agent] contrast_evidence`),
-  which shipped off: the reflector is no longer shown a verified success
-  beside a correction, and `reflect --dry-run` no longer names one. The
-  reflector's prompt is the bytes the off position sent. `stages_off =
-  ["contrast_evidence"]` in a stored manifest is still read and switches
-  nothing, so its arms hash as they did. The config key still loads and is
-  ignored. The reply ledger no longer writes `contrasted`; a row that has
-  it still loads.
-
 ### Added
 
 - **A calendar tab in the web app.** The week across every mail account's
@@ -314,6 +253,13 @@ Records these wrote still load.
   its first writing in the appraisal file are left as they were. Builds
   with `memory-prototype` only; up to 40 records a night, newest first.
 
+- **`mecha doctor` says when an accepted harness override file is still on
+  disk.** The override layer was removed on 2026-12-14, so a
+  `learning/harness/overrides.toml` left by an earlier build is no longer
+  read and the settings in it stopped applying. Doctor names the file, at
+  attention level, and says to move any setting still wanted into
+  `config.toml` and delete it. It does not open the file.
+
 ### Changed
 
 - **`http_fetch` and `web_open` refuse two more kinds of address.** With
@@ -386,8 +332,98 @@ Records these wrote still load.
   compaction. Before, a resumed conversation kept the procedure's text and
   lost the restriction. A skill since disabled or removed is not restored.
 
+### Removed
+
+The owner's rulings of 2026-12-14 on which self-learning mechanisms stay.
+Records these wrote still load.
+
+- **`mecha harness`, all of it**: `ruminate`, `list`, `show`, `accept`,
+  `reject`, `revert`, `overrides`, `null` and `floors`, with the candidate
+  store, the null runs and the override layer. In forty candidates the loop
+  accepted none. `learning/harness/overrides.toml` is no longer applied when
+  config loads. The files under `learning/harness/` are left on disk, and
+  `sessions delete` still scrubs them.
+- The web app's Harness pane under Proposals, the "harness changes" queue,
+  the doctor's stale-candidate check, and the candidate count in the backlog.
+- The `ruminate` stage of a lifetime experiment. `stages_off = ["ruminate"]`
+  and `[schedule] ruminate` are still read, and run nothing, so stored
+  manifests load and their arms hash as they did.
+- Replay priority's "hopeless" tier, which only candidate measurements fed.
+- `mecha diagnose` no longer lists past candidates.
+- `mecha learn --compare-sources` with `--interventions`, `--seed` and
+  `--json`; `mecha distill --backfill-appraisals`; the `lesson_sources` key
+  and lines of `sessions appraise`, and its `curation.harness` tally.
+- **`mecha sessions compare`**, the point-wise comparison of policies at
+  recorded decision points, and its stage in `scripts/ruminate.sh`
+  (`MECHA_COMPARE_TIMEOUT` and `MECHA_COMPARE_DAYS` are no longer read). Of
+  81 comparisons 80 tied, and nothing decided on them. The `point-*` rows in
+  `comparisons/comparisons.jsonl` still load and still count in `sessions
+  appraise`; `validate`, the learn gate and `appraise --probe` write to the
+  store as before.
+- The distill step that wrote a decided comparison's losing arm into its
+  session's appraisal as a counterfactual reflection, with the `losing
+  arms:` line of `mecha distill`, the reflections under `sessions appraise
+  <session>`, and the `counterfactuals` keys of its `--json`. Nothing reads
+  or writes `appraisals/counterfactuals.jsonl` now; the file is left on
+  disk, and `sessions delete` still scrubs it.
+- **Goal lessons in `goal_context`**: the tool no longer returns learned
+  rules re-indexed by goal. Its answer has no `lessons` key, and its
+  description and evidence note no longer mention lessons. It still returns
+  the confirmed goal and up to two plan steps whose declared check passed.
+  A reflection's `goals` stamp is still written, and the appraisal still
+  reads it.
+- **Past appraisals through `goal_context`** (`[agent] past_appraisals`,
+  `--no-past-appraisals`), which shipped off. The lever keeps its name:
+  stored session records and experiment rows that list `past_appraisals` in
+  `levers_off` load as before, and every new run still records it off, so
+  old and new rows compare. A manifest with `levers_on =
+  ["past_appraisals"]` still loads and reports, and is refused when run. A `config.toml` that sets the key
+  still loads; the key is ignored, and `true` is said once at start.
+- **Planning success examples through `goal_context`** (`[agent]
+  success_examples`, `--no-success-examples`), which shipped off. Records,
+  manifests and config files are treated as for past appraisals. `mecha
+  sessions successes --examples` still lists what the success set lends;
+  nothing serves it to a run.
+- **Contrast evidence in `mecha reflect`** (`[agent] contrast_evidence`),
+  which shipped off: the reflector is no longer shown a verified success
+  beside a correction, and `reflect --dry-run` no longer names one. The
+  reflector's prompt is the bytes the off position sent. `stages_off =
+  ["contrast_evidence"]` in a stored manifest is still read and switches
+  nothing, so its arms hash as they did. The config key still loads and is
+  ignored. The reply ledger no longer writes `contrasted`; a row that has
+  it still loads.
+- **The probe kinds only the point-wise pass posed.** `mecha-core`'s
+  `counterfactual` module no longer has the draft and repeat probe kinds
+  (`ProbeKind::Draft`, `ProbeKind::Repeat`), their locators (`locate_staging`,
+  `locate_repeat`, `locate_steer_at`, `locate_denial_at`), `first_repeats`
+  with `FirstRepeat`, `OwnerAct` or `draft_form`. Nothing called them since
+  `sessions compare` went. `mecha validate`, `sessions appraise --probe` and
+  the `learn` gate pose steers and denials as before, and a stored
+  comparison under one of the retired validators still loads.
+- `CleanRead::same_situation_and_goal_ended_by`, which only the backfill
+  pass called.
+- **Appraisals and episode digests in the diagnostician's brief** (`[agent]
+  appraisals_in_brief`, `[agent] digests_in_brief`), with the rule that a
+  proposal cite an episode. Only `mecha harness ruminate` passed either;
+  `mecha diagnose` never did, and its brief, taint and tools are unchanged.
+  A `cites:` line in its reply is ignored. A `config.toml` that sets either
+  key still loads; the key is ignored, and `false` is said once at start.
+  `stages_off = ["appraisals_in_brief"]` or `["digests_in_brief"]` in a
+  stored manifest is still read and switches nothing, so its arms hash as
+  they did. A trial home's config no longer writes either key. A recorded
+  session that holds either section still arms taint when it is resumed.
+
 ### Fixed
 
+- **Cancelling a model switch keeps runs waiting until the switch stops.**
+  `mecha model cancel-switch` asks a waiting switch to withdraw and clears
+  files left by exited switchers. If a load has begun, it finishes before
+  a run or another switch can start on that router.
+- **Five task-release tests in `mecha serve` now move the mecha home before
+  they open a session.** Without it their session records landed in
+  whichever home another test had moved to, and the memory-boundary test
+  that asserts its home stays empty failed when the serve tests ran
+  together.
 - **A nightly appraisal is no longer thrown away for an oddly written
   hypothesis or lesson.** When the model wrote one of its own notes as
   something other than a sentence, `mecha distill` refused the whole

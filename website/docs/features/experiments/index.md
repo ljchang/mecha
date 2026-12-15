@@ -217,8 +217,8 @@ arm moves that knob, because the arm is the treatment.
 **Stage levers** apply to [lifetimes](#lifetimes) only: `reflect`, `learn`,
 `validate`, `retire`, `sensors_in_brief`, `appraisals_in_brief`,
 `digests_in_brief`, `contrast_evidence`, named in `stages_off`.
-(`contrast_evidence` was removed on 2026-12-14; the name is still accepted
-and switches nothing.)
+(`appraisals_in_brief`, `digests_in_brief` and `contrast_evidence` were
+removed; the names are still accepted and switch nothing.)
 
 **The environment.** An arm may name its own
 [environment](#arm-environments), which is how it varies anything the list
@@ -621,13 +621,15 @@ ran under.
 **Stage levers** are a second closed set, beside the per-run levers, and a
 lifetime's arm may name them off in `stages_off`: `reflect`, `learn`,
 `validate`, `retire`, `sensors_in_brief`, `appraisals_in_brief`,
-`digests_in_brief` and `contrast_evidence`. The last four are switches, not
-stages:
-- `[agent] sensors_in_brief` gives the diagnostician's brief the homeostat's
-  and guilt's readings. The brief is the only thing that reads those sensors.
-- `[agent] appraisals_in_brief` and `[agent] digests_in_brief` fed the
-  nightly diagnosis that `mecha harness ruminate` ran. That stage is gone, so
-  no lifetime stage reads either; the names are still accepted.
+`digests_in_brief` and `contrast_evidence`. The last four are not stages:
+- `[agent] sensors_in_brief` is a switch. It gives the diagnostician's brief
+  the homeostat's and guilt's readings. The brief is the only thing that
+  reads those sensors.
+- `appraisals_in_brief` and `digests_in_brief` were switches for two inputs
+  to the nightly diagnosis that `mecha harness ruminate` ran. The inputs were
+  removed with that stage. Either name in `stages_off` is still accepted and
+  switches nothing, and `[agent] appraisals_in_brief` or `[agent]
+  digests_in_brief` in an environment's `config.toml` is read and ignored.
 
 A manifest written before the `ruminate` stage was removed still loads: a
 `ruminate = N` line under `[schedule]` is read and ignored, and `"ruminate"`

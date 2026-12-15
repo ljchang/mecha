@@ -392,6 +392,37 @@ pub fn has_policy_refusal(out: &crate::agent::RunOutcome) -> bool {
         || out.blocked_sends > 0
 }
 
+/// The context an artifact probe runs in: the caller's policy, jailed to the
+/// staged workspace, with everything the recording could not have held taken
+/// off.
+fn probe_context(
+    context: &crate::agent::RunContext,
+    workspace: &std::path::Path,
+) -> crate::agent::RunContext {
+    use std::sync::Arc;
+    let mut cx = context.sandboxed(workspace, Arc::clone(&context.approver));
+    cx.homeostat = None;
+    // No brief either, structurally rather than because the caller's
+    // context happens to hold none: the repeat reproduces a recording made
+    // without one (`validate_transcript`), and its role has no prompt that
+    // would say what the block is.
+    cx.brief = None;
+    // A probe starts with no retrieved evidence: a declared-check example
+    // names a session, and that session could be a held-out one. The
+    // probe's registry admits no `goal_context` today; cleared structurally
+    // anyway, and the next retrieval payload added to `ToolCtx` is cleared
+    // here too.
+    if !cx.tools.goal_examples.is_empty() {
+        let mut tools = (*cx.tools).clone();
+        tools.goal_examples.clear();
+        cx.tools = Arc::new(tools);
+    }
+    cx.outbox = None;
+    cx.mailbox = None;
+    cx.queued_input = None;
+    cx
+}
+
 /// Repeat the registered task with real file tools and independent gold. The
 /// caller retains the normal approver, hooks and command policy; a refused
 /// action is ungraded, never evidence that a rule harmed the task.
@@ -406,16 +437,7 @@ pub async fn drive(
     use crate::agent::{Agent, Conversation, StopCause};
     use std::sync::Arc;
     let ws = case.stage()?;
-    let mut cx = context.sandboxed(&ws.0, Arc::clone(&context.approver));
-    cx.homeostat = None;
-    // No brief either, structurally rather than because the caller's
-    // context happens to hold none: the repeat reproduces a recording made
-    // without one (`validate_transcript`), and its role has no prompt that
-    // would say what the block is.
-    cx.brief = None;
-    cx.outbox = None;
-    cx.mailbox = None;
-    cx.queued_input = None;
+    let cx = probe_context(context, &ws.0);
     let tools = registry(&recorded.tools)?;
     let agent = Agent::new(
         provider,
@@ -642,6 +664,33 @@ mod tests {
                 _ => assert!(matches!(verdict, ProbeVerdict::Inconclusive(_))),
             }
         }
+    }
+    /// A caller whose context holds retrieved evidence must not hand it to
+    /// the probe: the probe's context starts with none.
+    #[test]
+    fn a_probe_inherits_no_retrieved_examples_from_its_caller() {
+        use crate::{agent::RunContext, config::PermissionMode, tool::ModeApprover};
+        let mut tools = ToolCtx::default();
+        tools.goal_examples.push(crate::planning::Example {
+            goal: "task:t1".parse().unwrap(),
+            step: "write the answer".into(),
+            expected: None,
+            source: "session-held-out".into(),
+            owner_act: None,
+        });
+        let caller = RunContext::new(
+            tools,
+            std::sync::Arc::new(ModeApprover {
+                mode: PermissionMode::Allow,
+            }),
+        );
+        let cx = probe_context(&caller, &std::env::temp_dir());
+        assert!(cx.tools.goal_examples.is_empty());
+        assert_eq!(
+            caller.tools.goal_examples.len(),
+            1,
+            "the caller keeps its own"
+        );
     }
     #[test]
     fn corrupt_append_only_contract_remains_ungradeable() {

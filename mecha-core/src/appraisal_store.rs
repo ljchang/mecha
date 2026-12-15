@@ -571,10 +571,11 @@ pub struct Draft {
     pub expected_act: Option<ExpectedAct>,
     /// Written after the fact, for a session distilled before the appraisal
     /// leg existed (ruling 3D→D, 2026-09-28; the pass that wrote these was
-    /// removed on 2026-12-14, and old rows carry the stamp). Set by the producer, never by a model; such a row
-    /// carries no `expected_act`, because the outcome was already known when
-    /// it was written — a prediction then is a postdiction. Nor any prose
-    /// `prediction`, for the same reason: the store drops both.
+    /// removed on 2026-12-14, and old rows carry the stamp). Set by the
+    /// producer, never by a model; such a row carries no `expected_act`,
+    /// because the outcome was already known when it was written — a
+    /// prediction then is a postdiction. Nor any prose `prediction`, for the
+    /// same reason: the store drops both.
     pub backfilled: bool,
     /// The harness did not ask for `expected_act` (ruling 1B,
     /// [`withholds_expectation`]) — set by the producer, never by a model,
@@ -1417,31 +1418,6 @@ impl CleanRead {
         )
     }
 
-    /// [`Self::same_situation_and_goal`], only of sessions that had ended
-    /// by `ended_by` — the earlier appraisals of a session appraised after
-    /// the fact. The cutoff is applied before the
-    /// newest `n` are taken, or the newest would crowd out every earlier
-    /// one (review of #388). `None` — this session's end unknown — shows
-    /// nothing.
-    pub fn same_situation_and_goal_ended_by(
-        &self,
-        evidence: &SessionEvidence,
-        ended_by: Option<DateTime<Utc>>,
-        n: usize,
-    ) -> Vec<&Clean> {
-        let Some(cutoff) = ended_by else {
-            return Vec::new();
-        };
-        newest_keyed(
-            self.appraisals
-                .iter()
-                .filter(|c| c.session_ended_at.unwrap_or(c.at) <= cutoff),
-            evidence.situation.as_ref(),
-            Some(evidence.session_id.as_str()),
-            n,
-        )
-    }
-
     fn keyed_as(&self, here: Option<&Situation>, not: Option<&str>, n: usize) -> Vec<&Clean> {
         newest_keyed(self.appraisals.iter(), here, not, n)
     }
@@ -1469,53 +1445,12 @@ fn newest_keyed<'a>(
         .filter(|c| region_key(c.situation.as_ref()).as_ref() == Some(&here))
         .collect();
     // Newest by the session's end, not the write: a row written after the
-    // fact is an old session's, and must not rank
-    // ahead of recent ones in either door (review of #388). A row from
-    // before the field falls back to its write.
+    // fact is an old session's, and must not rank ahead of recent ones in
+    // either door (review of #388). A row from before the field falls back
+    // to its write.
     out.sort_by_key(|c| std::cmp::Reverse(c.session_ended_at.unwrap_or(c.at)));
     out.truncate(n);
     out
-}
-
-/// A [`CleanRead`] of `rows` through the same admission the store's door
-/// uses ([`Clean::admit`]) — for a test in another module that needs a
-/// `Clean`, which it cannot otherwise build. A tainted row is withheld here
-/// exactly as `AppraisalStore::clean` withholds it.
-#[cfg(test)]
-pub(crate) fn clean_read_of(rows: Vec<TextAppraisal>) -> CleanRead {
-    let mut read = CleanRead::default();
-    for row in rows {
-        match Clean::admit(row) {
-            Some(c) => read.appraisals.push(c),
-            None => read.withheld += 1,
-        }
-    }
-    read
-}
-
-/// A stored appraisal of session `session` in `situation`, clean or
-/// tainted — the shape `AppraisalStore::record` writes, for other modules'
-/// tests.
-#[cfg(test)]
-pub(crate) fn test_row(
-    session: &str,
-    situation: &Situation,
-    clean: bool,
-    at: &str,
-) -> TextAppraisal {
-    serde_json::from_value(serde_json::json!({
-        "id": format!("apr-{session}"),
-        "at": at,
-        "session_id": session,
-        "origin": if clean { "clean" } else { "untrusted" },
-        "taint": {"private": true, "untrusted": !clean},
-        "situation": situation,
-        "model": "local-model",
-        "interpretation": format!("In {session} the owner wanted the date quoted from the mail."),
-        "prediction": "Next time the owner will want the date confirmed.",
-        "lessons": ["Quote the date from the mail when passing it on."],
-    }))
-    .unwrap()
 }
 
 // ─── The store ──────────────────────────────────────────────────────────────
@@ -4486,12 +4421,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// A backfilled session's earlier appraisals are chosen with the cutoff
-    /// applied before the newest are taken: one qualifying older appraisal
-    /// behind three newer ones is still shown, where taking the newest three
-    /// first and filtering after would show nothing (review of #388).
+    /// An old session's appraisal written *last* — as the rows a backfill
+    /// left on disk were — does not rank ahead of recent ones for a new
+    /// session. Newest is by the session's end, not the write (review of
+    /// #388).
     #[test]
-    fn an_earlier_appraisal_is_found_behind_newer_ones_for_a_backfill() {
+    fn an_old_sessions_row_written_last_does_not_rank_ahead_of_recent_ones() {
         let root = temp_root("ended-by");
         let dir = root.join("sessions");
         let store = AppraisalStore::open(root.join("appraisals")).unwrap();
@@ -4507,34 +4442,10 @@ mod tests {
                 .unwrap();
             SessionEvidence::read(&path).unwrap()
         };
-        let older = aged(30);
-        store.record(&older, draft(), "m", &known()).unwrap();
-        for _ in 0..3 {
+        for _ in 0..PAST_SHOWN {
             let newer = SessionEvidence::read(&session(&dir, clean_taint())).unwrap();
             store.record(&newer, draft(), "m", &known()).unwrap();
         }
-        let target = aged(20);
-        let read = store.clean().unwrap();
-        let shown = read.same_situation_and_goal_ended_by(&target, target.ended_at(), PAST_SHOWN);
-        assert_eq!(
-            shown
-                .iter()
-                .map(|c| c.session_id.as_str())
-                .collect::<Vec<_>>(),
-            vec![older.session_id()]
-        );
-        // The order it replaces: the newest three, then the cutoff — empty.
-        let mut capped_first = read.same_situation_and_goal(&target, PAST_SHOWN);
-        capped_first.retain(|c| c.session_ended_at.unwrap_or(c.at) <= target.ended_at().unwrap());
-        assert!(capped_first.is_empty());
-        // An unknown end shows nothing.
-        assert!(read
-            .same_situation_and_goal_ended_by(&target, None, PAST_SHOWN)
-            .is_empty());
-
-        // The converse: an old session's appraisal written *last* — a
-        // backfill — does not rank ahead of recent ones for a new session.
-        // Newest is by the session's end, not the write (review of #388).
         let late = aged(40);
         store.record(&late, draft(), "m", &known()).unwrap();
         let fresh = SessionEvidence::read(&session(&dir, clean_taint())).unwrap();

@@ -1130,7 +1130,7 @@ mod tests {
 mod mail_rules_backlog_tests {
     use super::*;
     #[test]
-    fn the_sixth_store_reaches_depths_items_flows_and_totals_without_writing() {
+    fn the_fifth_store_reaches_depths_items_flows_and_totals_without_writing() {
         let home = crate::work::tests::HomeGuard::new();
         let before = Backlog::survey();
         assert_eq!(before.backlog.mail_rules, Some(Depth::default()));

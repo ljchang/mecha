@@ -1411,7 +1411,9 @@ impl Taint {
     /// 2f): a clean run's appraisal can speak of the owner's files. The
     /// section sits mid-brief, so it is matched anywhere in the text by its
     /// stem (`diagnose::APPRAISAL_STEM`); over-matching a user who types the
-    /// phrase only arms more, which is the safe direction.
+    /// phrase only arms more, which is the safe direction. No brief carries
+    /// the section or the digests below since 2026-12-14; both stems stay
+    /// for the transcripts recorded before.
     pub fn arm_for_content(&mut self, messages: &[Message]) {
         if messages.iter().any(|m| {
             m.content.iter().any(|b| match b {
@@ -8313,12 +8315,18 @@ impl Agent {
             // Files the draft carries are fixed now, by the harness, from
             // this run's jail (`carried::pin`): what the reviewer is shown is
             // then what leaves. A file that cannot be pinned stages nothing.
-            let pinned = match tool.carried_files_arg() {
+            // And an argument that is the release's alone is not staged:
+            // it would be released as if the owner had said it.
+            let pinned = match tool.release_only_arg() {
+                Some(key) => crate::carried::release_only_at_staging(&staged_args, key),
+                None => Ok(()),
+            }
+            .and_then(|()| match tool.carried_files_arg() {
                 Some(key) => {
                     crate::carried::pin(&mut staged_args, key, &cx.tools, route.store.root())
                 }
                 None => Ok(()),
-            };
+            });
             let staging = pinned.map_err(|why| anyhow::anyhow!(why)).and_then(|()| {
                 route.store.stage(
                     name,
@@ -14014,14 +14022,15 @@ justification = "echo is off on this box"
         assert!(send.denied, "the send should be recorded as denied");
     }
 
-    /// Row 2f (R38): a diagnostician's brief carrying a clean appraisal
-    /// opens its conversation private, so once it reads one outside page
-    /// the interlock refuses a model-chosen send — through the loop, not
-    /// only on the flag. Without the appraisal the same script sends, which
-    /// is the non-vacuous half (`SendTool` panics if it runs, so the control
-    /// swaps in one that records the call).
+    /// Row 2f (R38): a transcript holding a diagnostician's brief with its
+    /// appraisal section — no brief carries one since 2026-12-14, and one
+    /// recorded before still does — is private, so once it reads one outside
+    /// page the interlock refuses a model-chosen send — through the loop,
+    /// not only on the flag. Without the section the same script sends,
+    /// which is the non-vacuous half (`SendTool` panics if it runs, so the
+    /// control swaps in one that records the call).
     #[tokio::test]
-    async fn a_diagnostician_brief_carrying_an_appraisal_is_refused_a_send_after_a_fetch() {
+    async fn a_transcript_holding_an_appraisal_section_is_refused_a_send_after_a_fetch() {
         let script = || {
             vec![
                 assistant(
@@ -14043,36 +14052,21 @@ justification = "echo is off on this box"
                 assistant(vec![Block::text("stopped")], StopReason::EndTurn),
             ]
         };
-        let situation = crate::situation::Situation::default();
-        let read = crate::appraisal_store::clean_read_of(vec![crate::appraisal_store::test_row(
-            "s-1",
-            &situation,
-            true,
-            "2026-09-20T00:00:00Z",
-        )]);
-        let briefed = crate::diagnose::Evidence::default().with_appraisals(&read, &["s-1".into()]);
-        assert!(!briefed.appraisals.is_empty());
-
+        // The loop arms it off the transcript at run start (found on review
+        // of #329).
         let (mut agent, _) = agent_with(script(), PermissionMode::Allow);
         agent.registry.insert(Arc::new(UntrustedTool));
         agent.registry.insert(Arc::new(SendTool)); // panics if it ever runs
         agent.ctx_mut().security.trifecta = TrifectaPolicy::Block;
-        let mut convo = briefed.conversation("diagnose");
-        let outcome = agent.run(&mut convo, None).await.unwrap();
-        assert_eq!(outcome.blocked_sends, 1);
-        assert!(outcome.taint.private && outcome.taint.untrusted);
-
-        // And built by hand from the rendered brief — the construction
-        // `run_diagnostician` had before 2f: the loop arms it off the
-        // transcript at run start (found on review of #329).
-        let (mut agent, _) = agent_with(script(), PermissionMode::Allow);
-        agent.registry.insert(Arc::new(UntrustedTool));
-        agent.registry.insert(Arc::new(SendTool)); // panics if it ever runs
-        agent.ctx_mut().security.trifecta = TrifectaPolicy::Block;
-        let mut convo = Conversation::user(format!("{}\n---\ndiagnose", briefed.brief()));
+        let mut convo = Conversation::user(format!(
+            "{}\n{} this change\n---\ndiagnose",
+            crate::diagnose::Evidence::default().brief(),
+            crate::diagnose::APPRAISAL_STEM
+        ));
         assert!(!convo.taint.private);
         let outcome = agent.run(&mut convo, None).await.unwrap();
         assert_eq!(outcome.blocked_sends, 1);
+        assert!(outcome.taint.private && outcome.taint.untrusted);
 
         struct CountingSend(Arc<std::sync::atomic::AtomicUsize>);
         #[async_trait]
@@ -22694,9 +22688,49 @@ justification = "echo is off on this box"
         fn carried_files_arg(&self) -> Option<&'static str> {
             Some("attachments")
         }
+        fn release_only_arg(&self) -> Option<&'static str> {
+            Some("expect_recipients")
+        }
         async fn call(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput> {
             MustNotRun.call(input, ctx).await
         }
+    }
+
+    /// A run cannot stage a draft that says who the owner approved it for:
+    /// that word is the release's, and staged it would be released as theirs.
+    #[tokio::test]
+    async fn a_draft_is_not_staged_carrying_the_releases_own_argument() {
+        let turns = vec![
+            assistant(
+                vec![Block::ToolUse {
+                    id: "t1".into(),
+                    name: "send_data".into(),
+                    input: json!({
+                        "to": "ines@example.edu",
+                        "body": "hi",
+                        "expect_recipients": {"to": ["ines@example.edu"]},
+                    }),
+                }],
+                StopReason::ToolUse,
+            ),
+            assistant(vec![Block::text("drafted")], StopReason::EndTurn),
+        ];
+        let (mut agent, _) = agent_with(turns, PermissionMode::ReadOnly);
+        agent.registry.insert(Arc::new(SendsFiles));
+        let (route, root) = outbox_route("release-only");
+        agent.set_outbox(Arc::clone(&route));
+        let mut convo = Conversation::from(vec![Message::user("send it")]);
+        agent.run(&mut convo, None).await.unwrap();
+        let Block::ToolResult {
+            is_error, content, ..
+        } = &convo.messages[2].content[0]
+        else {
+            panic!("expected a tool result");
+        };
+        assert!(*is_error, "{content}");
+        assert!(content.contains("never by a call"), "{content}");
+        assert!(route.store.items().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn send_with(files: Value) -> Vec<CompletionResponse> {
