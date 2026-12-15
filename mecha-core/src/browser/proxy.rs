@@ -59,6 +59,10 @@ pub enum Reason {
     Unresolved,
     /// Not a request a browser's proxy is asked to carry.
     Malformed,
+    /// A request head longer than the proxy reads.
+    TooLarge,
+    /// The browser took longer than the proxy waits to send a request.
+    Slow,
     /// The proxy was already carrying as many connections as it will.
     Busy,
 }
@@ -71,6 +75,8 @@ impl Reason {
             Reason::Internal => "it resolves to an address on this machine or its own networks",
             Reason::Unresolved => "the name did not resolve",
             Reason::Malformed => "the request was not one a browser sends its proxy",
+            Reason::TooLarge => "the request's head was longer than the proxy reads",
+            Reason::Slow => "the browser was too slow sending its request",
             Reason::Busy => "the proxy was carrying as many connections as it will",
         }
     }
@@ -381,6 +387,8 @@ async fn refuse<S: AsyncWrite + Unpin>(
     let body = format!("mecha refused {host}:{port}: {}\n", reason.describe());
     let status = match reason {
         Reason::Malformed => "400 Bad Request",
+        Reason::TooLarge => "431 Request Header Fields Too Large",
+        Reason::Slow => "408 Request Timeout",
         Reason::Busy => "503 Service Unavailable",
         _ => "403 Forbidden",
     };
@@ -389,6 +397,10 @@ async fn refuse<S: AsyncWrite + Unpin>(
         body.len()
     );
     let _ = stream.write_all(reply.as_bytes()).await;
+    // The write half is closed before the socket is dropped, so the FIN
+    // follows the refusal. Dropped with bytes unread (a refused `POST`'s
+    // body, or a head the `Busy` path never read), the socket then resets,
+    // and that reset arrives after the refusal rather than in its place.
     let _ = stream.shutdown().await;
 }
 
@@ -412,10 +424,15 @@ where
     let (head, rest) = match tokio::time::timeout(HEAD_TIMEOUT, read_head(&mut stream)).await {
         Ok(Ok(read)) => read,
         Ok(Err(false)) => return,
-        // Too long, or too slow. A page with a very large cookie meets the
-        // first, and it is told and kept like any other refusal.
-        Ok(Err(true)) | Err(_) => {
-            refuse(&mut stream, refusals, "(not read)", 0, Reason::Malformed).await;
+        // Too long, or too slow, kept apart: a page with a very large cookie
+        // meets the first, a stalled browser the second, and each is told
+        // and kept like any other refusal.
+        Ok(Err(true)) => {
+            refuse(&mut stream, refusals, "(not read)", 0, Reason::TooLarge).await;
+            return;
+        }
+        Err(_) => {
+            refuse(&mut stream, refusals, "(not read)", 0, Reason::Slow).await;
             return;
         }
     };
@@ -729,20 +746,64 @@ mod tests {
         assert_eq!(refused[3].reason, Reason::Malformed);
         assert!(proxy.refusals().is_empty(), "a refusal is reported once");
 
-        // A head over the limit is answered and kept, not dropped.
-        // Exactly the limit and no blank line, so the proxy has read all
-        // of it when it answers and the reply is not lost to a reset.
+        // A head over the limit is answered and kept, not dropped, as its
+        // own reason. Well over it, so bytes are left unread.
         let mut long = "GET http://example.com/ HTTP/1.1\r\nCookie: ".to_string();
-        long.push_str(&"a".repeat(MAX_HEAD - long.len()));
+        long.push_str(&"a".repeat(2 * MAX_HEAD));
         let reply = ask(&proxy, long).await;
-        assert!(reply.starts_with("HTTP/1.1 400 "), "{reply}");
+        assert!(reply.starts_with("HTTP/1.1 431 "), "{reply}");
         let refused = proxy.refusals();
         assert_eq!(refused.len(), 1);
-        assert_eq!(refused[0].reason, Reason::Malformed);
+        assert_eq!(refused[0].reason, Reason::TooLarge);
 
         // Nothing ever connected to the origin.
         let reached = tokio::time::timeout(Duration::from_millis(200), listener.accept()).await;
         assert!(reached.is_err(), "the refused origin was connected to");
+    }
+
+    /// A refusal outlives the bytes the client was still sending. A refused
+    /// `POST` carries a body the proxy never reads, and a socket dropped
+    /// with bytes unread resets; the refusal's FIN must come first. The
+    /// client here reads late, as a busy browser does.
+    #[tokio::test]
+    async fn a_refusal_is_not_lost_to_the_body_behind_it() {
+        let names: &[(&str, &[&str])] = &[("local.example", &["127.0.0.1"])];
+        let proxy = Proxy::start(
+            policy(names, mecha_netguard::is_internal),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        let body = vec![b'x'; 256 * 1024];
+        let stream = TcpStream::connect(proxy.addr()).await.unwrap();
+        let (mut read, mut write) = stream.into_split();
+        let head = format!(
+            "POST http://local.example/form HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        );
+        let sending = tokio::spawn(async move {
+            let _ = write.write_all(head.as_bytes()).await;
+            let _ = write.write_all(&body).await;
+            write
+        });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let mut reply = Vec::new();
+        let read_back =
+            tokio::time::timeout(Duration::from_secs(5), read.read_to_end(&mut reply)).await;
+        let reply = String::from_utf8_lossy(&reply);
+        assert!(
+            reply.starts_with("HTTP/1.1 403 Forbidden"),
+            "{read_back:?}: {reply:?}"
+        );
+        // Ended by a close, not a reset: what already arrived stays readable
+        // after a reset on this machine's loopback, so the close is what is
+        // measured.
+        assert!(
+            matches!(read_back, Ok(Ok(_))),
+            "the connection was reset: {read_back:?}"
+        );
+        drop(sending.await);
+        assert_eq!(proxy.refusals()[0].reason, Reason::Internal);
     }
 
     /// Ending the run ends the proxy: the port stops answering.
