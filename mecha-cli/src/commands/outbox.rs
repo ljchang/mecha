@@ -1490,12 +1490,43 @@ fn release_args(
                     .into(),
             );
         }
+        // A release that carries a pin was approved on a review that showed
+        // a list. If that was not the owner's own, the page showed one list
+        // and this would send to another, which is what the pin exists to
+        // stop (review of #1107). The pin still names nobody: it is compared
+        // and then dropped, as always.
+        if let Some(pin) = held {
+            if !same_addresses(pin, list) {
+                return Err(
+                    "was reviewed with recipients other than the ones the owner set on it. \
+                     Nothing was sent. Review it again."
+                        .into(),
+                );
+            }
+        }
         return Ok(unheld_args(&item.args, kept));
     }
     match held {
         Some(list) => held_args(&item.args, list, kept),
         None => Ok(unheld_args(&item.args, kept)),
     }
+}
+
+/// Whether two lists name the same To and the same Cc, as sets, case and
+/// surrounding space ignored. A side that is not lists of text is equal to
+/// nothing.
+fn same_addresses(a: &Value, b: &Value) -> bool {
+    let set = |list: &Value, field: &str| match list.get(field) {
+        None | Some(Value::Null) => Some(std::collections::BTreeSet::new()),
+        Some(Value::Array(entries)) => entries
+            .iter()
+            .map(|e| e.as_str().map(|s| s.trim().to_ascii_lowercase()))
+            .collect::<Option<std::collections::BTreeSet<_>>>(),
+        Some(_) => None,
+    };
+    ["to", "cc"]
+        .iter()
+        .all(|field| matches!((set(a, field), set(b, field)), (Some(x), Some(y)) if x == y))
 }
 
 /// A draft's arguments with the list its release is held to. `Err` when the
@@ -2671,16 +2702,36 @@ mod tests {
     async fn readdressed_release_requires_the_owners_edit_and_release() {
         let list = json!({"to":["desk@example.edu"], "cc":["chair@example.com"],
             "answers":{"id":"m1","from":"sender@example.edu"}});
-        let pin = json!({"to":["sender@example.edu"]});
-        for (staged_list, editor, by, refusal) in [
-            (false, Actor::Owner, Actor::Owner, None),
-            (true, Actor::Owner, Actor::Owner, Some("staged")),
-            (false, Actor::OwnerApproved, Actor::Owner, Some("edits")),
-            (false, Actor::Unknown, Actor::Owner, Some("edits")),
+        // The list a review of the draft's own recipients would have shown,
+        // and the one a page that read the thread would have.
+        let same = json!({"to":[" Desk@example.edu "], "cc":["chair@example.com"]});
+        let other = json!({"to":["sender@example.edu"]});
+        for (staged_list, editor, by, pin, refusal) in [
+            (false, Actor::Owner, Actor::Owner, None, None),
+            (false, Actor::Owner, Actor::Owner, Some(&same), None),
+            // Review of #1107: a page that showed the thread's list and
+            // pinned it must not send to the owner's.
+            (
+                false,
+                Actor::Owner,
+                Actor::Owner,
+                Some(&other),
+                Some("reviewed with recipients other"),
+            ),
+            (true, Actor::Owner, Actor::Owner, None, Some("staged")),
+            (
+                false,
+                Actor::OwnerApproved,
+                Actor::Owner,
+                None,
+                Some("edits"),
+            ),
+            (false, Actor::Unknown, Actor::Owner, None, Some("edits")),
             (
                 false,
                 Actor::Owner,
                 Actor::OwnerApproved,
+                None,
                 Some("only the owner"),
             ),
         ] {
@@ -2714,7 +2765,7 @@ mod tests {
                 got: got.clone(),
             }));
             let _lock = store.lock().unwrap();
-            let result = surface.release(&store, &edited, by, Some(&pin)).await;
+            let result = surface.release(&store, &edited, by, pin).await;
             let after = store.item(&edited.id).unwrap();
             let got = got.lock().unwrap();
             if let Some(reason) = refusal {
@@ -2733,6 +2784,48 @@ mod tests {
                 assert_eq!(*got, vec![args]);
             }
         }
+    }
+
+    /// Review of #1107: a tool that does not keep `recipients` for a release
+    /// would be handed the key as an ordinary argument, drop it, and send to
+    /// the rule's list. The owner's list is refused there, and the tool is
+    /// never called.
+    #[tokio::test]
+    async fn readdressed_release_is_refused_by_a_tool_that_would_drop_the_list() {
+        let store = temp_store();
+        let mut args = json!({"thread_id":"t1", "body_markdown":"Thursday works."});
+        let staged = store
+            .stage(
+                "mail__mail_reply",
+                OutboxKind::Message,
+                args.clone(),
+                Default::default(),
+                Default::default(),
+            )
+            .unwrap();
+        args["recipients"] = json!({"to":["desk@example.edu"], "cc":[],
+            "answers":{"id":"m1","from":"sender@example.edu"}});
+        let edited = store.update_args(&staged.id, args, Actor::Owner).unwrap();
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let mut surface = empty_surface();
+        surface.tools.registry.insert(Arc::new(Reply {
+            declares: false,
+            got: got.clone(),
+        }));
+        let _lock = store.lock().unwrap();
+        let why = surface
+            .release(&store, &edited, Actor::Owner, None)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            why.contains("cannot honour") && why.contains("Nothing was sent"),
+            "{why}"
+        );
+        assert!(got.lock().unwrap().is_empty());
+        let after = store.item(&edited.id).unwrap();
+        assert_eq!(after.status, "pending");
+        assert!(after.delivery_attempts.is_empty());
     }
 
     #[tokio::test]

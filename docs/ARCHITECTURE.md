@@ -9239,15 +9239,20 @@ the one in `args_before`, every edit must be stamped `Actor::Owner`
 `Actor::Owner`. Without the comparison a body edit could grant a run's
 staged list the owner's stamp.
 `owners_edit` needs the resolution stamp, which a pending draft lacks.
-Failure refuses the entire send. Success passes only the owner's list in
-place of the pin, even when approval supplied `--expect-recipients`.
+Failure refuses the entire send. Success passes only the owner's list,
+and never a pin. An approval that supplied `--expect-recipients` was made
+on a review that showed a list, so that pin must name the same To and Cc
+as the owner's list (`same_addresses`) or the release is refused: a page
+that showed the thread's list would otherwise send to another (review of
+#1107). A tool that does not keep `recipients` for a release would drop
+the key and send to the rule's list, so the owner's list is refused there.
 
 **Changing only the recipients changes the draft and keeps the writing.**
 `edited`, predictions, outcome attribution and the mail rules' ledger
 compare the full arguments. `writing_outcome` ignores only the reply's
 `recipients` for its second comparison. `SentReaddressed` counts as
 unchanged writing in `WritingTally::of` and `success::derive` checks the
-release stamp for the exemplar. It gives no drafting verdict.
+release stamp and the edit's stamp for the exemplar. It gives no drafting verdict.
 `owners_unchanged_release` still requires `SentUnchanged`.
 `carried::words` removes both file pins and the reply's whole list before
 `mineable_as_writing`, reflection or distillation compares or quotes the

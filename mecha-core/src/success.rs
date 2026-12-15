@@ -395,6 +395,17 @@ pub fn derive(src: &Sources<'_>, facts: &dyn SessionFacts) -> Successes {
         if item.resolved_by() == Actor::OwnerApproved {
             continue;
         }
+        // A re-addressed draft is an edited one, and the same holds of its
+        // edit: the release refuses a list the owner's edit did not write,
+        // and this reader does not rest on that (review of #1107). A stamp
+        // this build cannot read is listed below, as an unread release is.
+        let readdressed =
+            item.writing_outcome() == Some(crate::outbox::WritingOutcome::SentReaddressed);
+        let edit_unread = match item.edited_by() {
+            Some(Actor::Owner) => false,
+            Some(Actor::OwnerApproved) if readdressed => continue,
+            _ => readdressed,
+        };
         let sent_at = item.resolved_at.as_deref().and_then(parse_at);
         let success = Success {
             act: Act::SentUnchanged {
@@ -416,6 +427,13 @@ pub fn derive(src: &Sources<'_>, facts: &dyn SessionFacts) -> Successes {
                 pointer: success.act.pointer(),
                 why: "released by an actor this build cannot read (or before who released it \
                       was recorded)",
+            });
+            continue;
+        }
+        if edit_unread {
+            out.unknown.push(Unknown {
+                pointer: success.act.pointer(),
+                why: "re-addressed by an actor this build cannot read",
             });
             continue;
         }
@@ -659,6 +677,17 @@ mod tests {
         assert_eq!(set.exemplars[0].args, d.args_before);
         d.resolved_by = Some(Actor::OwnerApproved);
         assert!(read(&d).standing.is_empty());
+        // The edit's stamp is asked too: a run's edit is no owner act, and
+        // one this build cannot read is listed and not counted.
+        d.resolved_by = Some(Actor::Owner);
+        d.edited_by = Some(Actor::OwnerApproved);
+        let set = read(&d);
+        assert!(set.standing.is_empty() && set.unknown.is_empty() && set.exemplars.is_empty());
+        d.edited_by = Some(Actor::Unknown);
+        let set = read(&d);
+        assert!(set.exemplars.is_empty());
+        assert_eq!(set.unknown.len(), 1);
+        assert!(set.unknown[0].why.contains("re-addressed"));
     }
 
     /// Row 2e-4's first acceptance: a draft sent unchanged is mined as an
