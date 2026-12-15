@@ -277,13 +277,14 @@ approves, and a release approved there is held to them.
   it, as a pre-written pin is refused for carried files (`carried.rs`,
   `pin`). So a model, a program or a job cannot write it. `mecha outbox
   edit` can reach `args` from a run's shell, so the release honours the
-  key only when the edit that wrote it was the owner's own (`edited_by()
-  == Some(Actor::Owner)`) and the release itself is stamped
-  `Actor::Owner`, and refuses the draft otherwise. Not
-  `OutboxItem::owners_edit`: it also asks `resolved_by`, which is
+  key only when the edit that wrote it was the owner's own and the
+  release itself is stamped `Actor::Owner`, and refuses the draft
+  otherwise, for §3.6's reason: a run that can reach the command must
+  not be able to address a reply. The test is
+  `edited_by() == Some(Actor::Owner)` beside the release's own actor,
+  not `OutboxItem::owners_edit`, which also asks `resolved_by`. That is
   written only after the send, so on a pending draft it is always false
-  and would refuse every list the owner set, for §3.6's reason: a run
-  that can reach the command must not be able to address a reply.
+  and would refuse every list the owner set.
 - **An owner's list stands in for the pin, and is not one.** The two have
   opposite trust: the pin is compared and never chooses, so anyone may
   write one; the owner's list chooses, so only the owner's own act writes
@@ -646,9 +647,9 @@ words, and each is cheap to change before its step is built:
    the edit records; `writing_outcome`'s word for a draft only
    re-addressed, with its arm in `distill.rs`, `act_of` and the
    appraisal's drafting verdict, their wildcards removed, and in
-   `drafting_verdict_signs`; and the miner leaving the key out. A test per reader named in §3.5 shows a re-addressed
-   draft read as changed, so that the reason for the choice is measured
-   and not only argued.
+   `drafting_verdict_signs`; and the miner leaving the key out. A test
+   per reader named in §3.5 shows a re-addressed draft read as changed,
+   so that the reason for the choice is measured and not only argued.
 3. **One card, and drafts on the thread in the Mail tab** (§3.2), with the
    outbox's verbs.
 4. **The outbox page moves into Mail** as its Drafts list, with the tab's
