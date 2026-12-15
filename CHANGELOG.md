@@ -41,6 +41,32 @@ Records these wrote still load.
   <session>`, and the `counterfactuals` keys of its `--json`. Nothing reads
   or writes `appraisals/counterfactuals.jsonl` now; the file is left on
   disk, and `sessions delete` still scrubs it.
+- **Goal lessons in `goal_context`**: the tool no longer returns learned
+  rules re-indexed by goal. Its answer has no `lessons` key, and its
+  description and evidence note no longer mention lessons. It still returns
+  the confirmed goal and up to two plan steps whose declared check passed.
+  A reflection's `goals` stamp is still written, and the appraisal still
+  reads it.
+- **Past appraisals through `goal_context`** (`[agent] past_appraisals`,
+  `--no-past-appraisals`), which shipped off. The lever keeps its name:
+  stored session records and experiment rows that list `past_appraisals` in
+  `levers_off` load as before, and every new run still records it off, so
+  old and new rows compare. A manifest with `levers_on =
+  ["past_appraisals"]` still loads and reports, and is refused when run. A `config.toml` that sets the key
+  still loads; the key is ignored, and `true` is said once at start.
+- **Planning success examples through `goal_context`** (`[agent]
+  success_examples`, `--no-success-examples`), which shipped off. Records,
+  manifests and config files are treated as for past appraisals. `mecha
+  sessions successes --examples` still lists what the success set lends;
+  nothing serves it to a run.
+- **Contrast evidence in `mecha reflect`** (`[agent] contrast_evidence`),
+  which shipped off: the reflector is no longer shown a verified success
+  beside a correction, and `reflect --dry-run` no longer names one. The
+  reflector's prompt is the bytes the off position sent. `stages_off =
+  ["contrast_evidence"]` in a stored manifest is still read and switches
+  nothing, so its arms hash as they did. The config key still loads and is
+  ignored. The reply ledger no longer writes `contrasted`; a row that has
+  it still loads.
 
 ### Added
 

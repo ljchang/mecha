@@ -460,17 +460,9 @@ pub enum DiagnosisOutcome {
 }
 
 /// The diagnostician's narrowed options: read-only, no outbox, no learned
-/// rules, no past appraisals, no success examples, global config only.
+/// rules, global config only.
 ///
 /// A function so the narrowing is testable without a provider.
-/// `no_past_appraisals` is the holdout half of row 2f (R38): the brief carries
-/// the draw's remainder only, and `goal_context` is a second reader of the
-/// same store with no holdout filter, so it is off here as `no_learned_rules`
-/// is — "the confirming slice is one its author never read about" holds for
-/// the run, not only for the brief (found on review of #329).
-/// `no_success_examples` is the same argument one store over (2e-4b-1): a
-/// success example names a session and its tool sequence, read through
-/// `goal_context` with no holdout filter, and a held-out episode can be one.
 fn diagnostician_opts(
     global: &GlobalOpts,
     system: String,
@@ -482,8 +474,6 @@ fn diagnostician_opts(
         system: Some(system),
         no_outbox: true,
         no_learned_rules: true,
-        no_past_appraisals: true,
-        no_success_examples: true,
         // Its run reads other sessions' records: not a run to appraise.
         no_in_run_appraisal: true,
         global_config_only: true,
@@ -775,24 +765,13 @@ pub fn shell_quote(value: &str) -> String {
 mod tests {
     use super::*;
 
-    /// Found on review of #329: the diagnostician's run is narrowed off past
-    /// appraisals as well as learned rules, so `goal_context` — a second
-    /// reader of the appraisal store with no holdout filter — cannot hand it
-    /// a held-out episode's appraisal on a night whose owner turned
-    /// `[agent] past_appraisals` on — nor, since 2e-4b-1, a held-out
-    /// session's tool sequence as a success example. And the other
-    /// narrowings stay.
+    /// The diagnostician's run is narrowed: no learned rules, no outbox,
+    /// read-only, the global config only.
     #[test]
-    fn the_diagnostician_reads_no_past_appraisals_through_goal_context() {
+    fn the_diagnostician_run_is_narrowed() {
         let global = GlobalOpts::default();
-        assert!(
-            !global.no_past_appraisals,
-            "not vacuous: the default reads them"
-        );
+        assert!(!global.no_learned_rules, "not vacuous");
         let opts = diagnostician_opts(&global, "sys".into(), None);
-        assert!(opts.no_past_appraisals);
-        assert!(!global.no_success_examples, "not vacuous either");
-        assert!(opts.no_success_examples);
         assert!(opts.no_learned_rules && opts.no_outbox && opts.read_only);
         assert!(opts.global_config_only && !opts.yes);
         assert_eq!(opts.system.as_deref(), Some("sys"));

@@ -187,8 +187,7 @@ value.
 | `predictive_compaction` | Compaction triggers on the reported size only, never on the forecast. |
 | `carried_state` | Tool state (the plan) does not carry across a compaction. |
 | `situation_brief` | The situation brief is recorded but not put into the run's first message. Ships off, so an arm measuring it names it in `levers_on`. |
-| `past_appraisals` | `goal_context` returns no past appraisal. Ships off, so an arm measuring it names it in `levers_on`; put the appraisals it should find in the environment directory's `appraisals/`. |
-| `success_examples` | `goal_context` returns no planning example drawn from a success you verified. Ships off, so an arm measuring it names it in `levers_on`. The successes come from the trial home's own outbox, task closures, workflows and questions, so a lifetime experiment grows them as its tasks close. |
+| `past_appraisals`, `success_examples` | Removed on 2026-12-14; both are off in every run. A manifest that names one in `levers_off` still loads and its rows compare as before. A manifest that names one in `levers_on` still loads and reports, and is refused when asked to run, because the arm would be a treatment that did nothing. |
 | `in_run_appraisal` | No appraiser is made for the run. Ships off, so an arm measuring it names it in `levers_on`; it then still needs a local model serving two or more slots. It changes nothing the model sees, so what an arm can measure is its cost in time. |
 | `approval_rules` | *Refused in a manifest.* Your `forbid` list stands. |
 
@@ -218,6 +217,8 @@ arm moves that knob, because the arm is the treatment.
 **Stage levers** apply to [lifetimes](#lifetimes) only: `reflect`, `learn`,
 `validate`, `retire`, `sensors_in_brief`, `appraisals_in_brief`,
 `digests_in_brief`, `contrast_evidence`, named in `stages_off`.
+(`contrast_evidence` was removed on 2026-12-14; the name is still accepted
+and switches nothing.)
 
 **The environment.** An arm may name its own
 [environment](#arm-environments), which is how it varies anything the list
@@ -631,11 +632,9 @@ stages:
 A manifest written before the `ruminate` stage was removed still loads: a
 `ruminate = N` line under `[schedule]` is read and ignored, and `"ruminate"`
 in `stages_off` is still accepted and switches nothing.
-`contrast_evidence` is the one that ships **off**: `[agent]
-contrast_evidence` lets `mecha reflect` show a correction a success you
-verified in the same situation. To measure it, give the arm its own
-environment whose `config.toml` turns it on; naming it in `stages_off`
-forces it off whatever the environment says.
+`contrast_evidence` was removed on 2026-12-14 in the same way: `"contrast_evidence"`
+in `stages_off` is still accepted and switches nothing, and `[agent]
+contrast_evidence` in an environment's `config.toml` is read and ignored.
 A `single` manifest refuses them. Stage levers off are part of a row's
 condition hash; an arm with every stage on hashes as its single-trial twin.
 

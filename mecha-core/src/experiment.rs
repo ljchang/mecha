@@ -966,11 +966,11 @@ pub enum StageLever {
     /// `[agent] digests_in_brief` in the trial home's config — the episode
     /// digests and the citation rule in the diagnostician's brief (P9).
     DigestsInBrief,
-    /// `[agent] contrast_evidence` in the trial home's config — a verified
-    /// success set beside a correction in its region, read by the `reflect`
-    /// stage (row 2e-4b-2, R43). **Ships off**, unlike the two above: an
-    /// arm measures it on through its own environment's `config.toml`, and
-    /// `stages_off` names it to force it off whatever that says.
+    /// `[agent] contrast_evidence`, removed with the reflector's contrast
+    /// branch on 2026-12-14. It switches nothing and runs nothing. Still a
+    /// name, and still in `ALL`, for the reason [`StageLever::Ruminate`]
+    /// is: a stored manifest that names it in `stages_off` is parsed again
+    /// on every read, and its arms must keep hashing as they did.
     ContrastEvidence,
     /// Not a lever: the principal's call at a position, on the same ledger
     /// so `stage_health` and the judge's hold read it like a stage — a
@@ -2220,6 +2220,10 @@ impl Arm {
                 lever != Lever::CodeLibrary,
                 "`code_library` cannot be forced on in an experiment: the library is kept in the operator's memory store, and a trial's home has none"
             );
+            // A removed lever is not refused here: this runs on every read
+            // of a stored manifest, and one written before the removal must
+            // still load, report and hash as it did. `child_invocation`
+            // refuses to *run* such an arm.
             on.push(lever);
         }
         Ok(Lever::ALL
@@ -2310,8 +2314,6 @@ fn config_switch(lever: Lever) -> Option<fn(&mut crate::config::Config, bool)> {
         Lever::PredictiveCompaction => Some(|c, on| c.agent.predictive_compaction = on),
         Lever::CarriedState => Some(|c, on| c.agent.carried_state = on),
         Lever::SituationBrief => Some(|c, on| c.agent.situation_brief = on),
-        Lever::PastAppraisals => Some(|c, on| c.agent.past_appraisals = on),
-        Lever::SuccessExamples => Some(|c, on| c.agent.success_examples = on),
         Lever::InRunAppraisal => Some(|c, on| c.agent.in_run_appraisal = on),
         Lever::Messages => Some(|c, on| c.messages.enabled = Some(on)),
         Lever::Mcp
@@ -2326,7 +2328,10 @@ fn config_switch(lever: Lever) -> Option<fn(&mut crate::config::Config, bool)> {
         | Lever::Grants
         | Lever::CodeTool
         | Lever::CodeLibrary
-        | Lever::ApprovalRules => None,
+        | Lever::ApprovalRules
+        // Removed levers: no field, and never forced (refused at load).
+        | Lever::PastAppraisals
+        | Lever::SuccessExamples => None,
     }
 }
 
@@ -3666,6 +3671,14 @@ pub fn child_invocation(
     seed: Option<u64>,
 ) -> Result<ChildInvocation> {
     let levers_off = arm.resolve_levers()?;
+    // A removed lever has no on position: named on, the arm would run as
+    // the control under a different condition hash.
+    for name in &arm.levers_on {
+        anyhow::ensure!(
+            !Lever::parse(name).is_some_and(|l| l.removed()),
+            "`{name}` cannot be turned on in an experiment: it was removed on 2026-12-14 and the arm would be a treatment that did nothing — take it out of `levers_on` (it may stay in `levers_off`)"
+        );
+    }
     let mut config = real.clone();
     // The arm's provider, or the operator's default: the model axis.
     if let Some(p) = &arm.provider {
@@ -3748,8 +3761,8 @@ pub fn child_invocation(
             Lever::PredictiveCompaction => config.agent.predictive_compaction = false,
             Lever::CarriedState => config.agent.carried_state = false,
             Lever::SituationBrief => config.agent.situation_brief = false,
-            Lever::PastAppraisals => config.agent.past_appraisals = false,
-            Lever::SuccessExamples => config.agent.success_examples = false,
+            // Removed levers: nothing to switch, off in every run.
+            Lever::PastAppraisals | Lever::SuccessExamples => {}
             Lever::InRunAppraisal => config.agent.in_run_appraisal = false,
             Lever::Messages => {
                 config.messages.enabled = Some(false);
@@ -3775,9 +3788,9 @@ pub fn child_invocation(
         change.apply_to_agent(&mut config.agent)?;
     }
     // The stage levers that are config switches rather than verbs: they
-    // ride in the trial home's config, where `reflect` (contrast evidence)
-    // reads its own; nothing a lifetime runs reads the three brief switches
-    // since `harness ruminate` was removed.
+    // ride in the trial home's config; nothing a lifetime runs reads the
+    // three brief switches since `harness ruminate` was removed.
+    // `contrast_evidence` is a removed name and switches nothing.
     let stages = arm.resolve_stages()?;
     if stages.contains(&StageLever::SensorsInBrief) {
         config.agent.sensors_in_brief = false;
@@ -3787,9 +3800,6 @@ pub fn child_invocation(
     }
     if stages.contains(&StageLever::DigestsInBrief) {
         config.agent.digests_in_brief = false;
-    }
-    if stages.contains(&StageLever::ContrastEvidence) {
-        config.agent.contrast_evidence = false;
     }
     Ok(ChildInvocation {
         config,
@@ -3827,10 +3837,8 @@ pub fn write_denials(home: &Path, rules: &[crate::tool::DenialRule]) -> Result<(
 const SEEDED_FROM: &str = ".seeded-from";
 
 /// The stores a lever left *on* reads: the learning store (rules and
-/// reflections), the skills directory, the charter, and the appraisal store
-/// `goal_context` serves past clean appraisals from (`Lever::PastAppraisals`,
-/// 2c-2) — without which that lever's arm and its control would be one
-/// condition under two names. A fresh trial home has
+/// reflections), the skills directory, the charter, and the appraisal
+/// store. A fresh trial home has
 /// none, so `full` would have meant "the machine's `[agent]` switches and
 /// nothing else" (found on review). Seeded once, when the arm's home is
 /// first created, from the experiment's environment directory
@@ -4726,8 +4734,6 @@ rationale = "no notice, fewer turns"
         .unwrap();
         std::fs::write(real.join("charter.toml"), b"[[line]]\n").unwrap();
         std::fs::write(real.join("config.toml"), b"default_provider = \"x\"\n").unwrap();
-        // The appraisal store `past_appraisals` reads (2c-2): without it the
-        // lever's arm and the control are one condition.
         std::fs::create_dir_all(real.join("appraisals")).unwrap();
         std::fs::write(real.join("appraisals").join("appraisals.jsonl"), b"{}\n").unwrap();
         let home = root.join("home");
@@ -4946,6 +4952,62 @@ rationale = "no notice, fewer turns"
         assert_eq!(off.resolve_levers().unwrap(), vec![Lever::SystemRead]);
     }
 
+    /// The two levers removed on 2026-12-14 keep their names: a manifest
+    /// that names one off loads and resolves it as it did, so its arm's
+    /// condition hash is the one stored rows carry, and the bare preset
+    /// still lists both. Named on, the arm is refused by name — it would
+    /// be a treatment that did nothing. Fails with the refusal gone, where
+    /// `levers_on = ["past_appraisals"]` loads and runs as the control.
+    #[test]
+    fn a_removed_lever_still_loads_and_is_refused_only_when_run_on() {
+        for name in ["past_appraisals", "success_examples"] {
+            let lever = Lever::parse(name).expect("the name is still a lever");
+            assert!(lever.removed());
+            assert!(Lever::bare(&[]).contains(&lever));
+            assert!(config_switch(lever).is_none(), "no field to force");
+            let off = Arm {
+                levers_off: vec![name.into()],
+                ..Arm::default()
+            };
+            assert_eq!(off.resolve_levers().unwrap(), vec![lever]);
+            let child = child_invocation(&crate::config::Config::default(), &off, None).unwrap();
+            assert!(child.flags.is_empty(), "nothing left to switch");
+            let on = Arm {
+                levers_on: vec![name.into()],
+                ..Arm::default()
+            };
+            // Named on, it still resolves — a stored manifest is read again
+            // on every report — and is refused only when asked to run.
+            assert!(!on.resolve_levers().unwrap().contains(&lever));
+            let Err(why) = child_invocation(&crate::config::Config::default(), &on, None) else {
+                panic!("an arm that names a removed lever on does not run");
+            };
+            let why = why.to_string();
+            assert!(
+                why.contains(name) && why.contains("removed on 2026-12-14"),
+                "{why}"
+            );
+        }
+        let text = r#"
+name = "removed"
+control = "full"
+split_seed = 1
+[tasks]
+cases = "c.jsonl"
+fixture = "w"
+[arms.full]
+preset = "full"
+[arms.treated]
+levers_on = ["past_appraisals"]
+[arms.treated.prediction]
+metric = "failure"
+rationale = "r"
+"#;
+        Manifest::parse(text).expect("a stored manifest that names it on still loads");
+        let stored = text.replace("levers_on", "levers_off");
+        Manifest::parse(&stored).expect("a manifest that names it off still loads");
+    }
+
     /// A lever named on is on in the child's config even where the
     /// operator's config has it off — every config switch, not two. Before,
     /// `step_escalation` (off by default) named in `levers_on` ran as the
@@ -4962,8 +5024,6 @@ rationale = "no notice, fewer turns"
         real.agent.predictive_compaction = false;
         real.agent.carried_state = false;
         real.agent.situation_brief = false;
-        real.agent.past_appraisals = false;
-        real.agent.success_examples = false;
         real.agent.in_run_appraisal = false;
         real.messages.enabled = Some(false);
         let names = [
@@ -4975,8 +5035,6 @@ rationale = "no notice, fewer turns"
             "predictive_compaction",
             "carried_state",
             "situation_brief",
-            "past_appraisals",
-            "success_examples",
             "in_run_appraisal",
             "messages",
         ];
@@ -4994,8 +5052,6 @@ rationale = "no notice, fewer turns"
         assert!(c.agent.predictive_compaction);
         assert!(c.agent.carried_state);
         assert!(c.agent.situation_brief);
-        assert!(c.agent.past_appraisals);
-        assert!(c.agent.success_examples);
         assert!(c.agent.in_run_appraisal);
         assert_eq!(c.messages.enabled, Some(true));
 
@@ -6308,40 +6364,46 @@ rationale = "r"
         );
     }
 
-    /// Row 2e-4b-2's lever (R43) ships off: a child inherits off, an arm
-    /// whose environment turns it on runs it on, and `stages_off` forces it
-    /// off whatever the environment says. A switch, never a verb.
+    /// The removed contrast-evidence stage keeps its name: a stored
+    /// manifest that names it off still loads, its arm keeps the stage in
+    /// its resolved set (so the condition hashes as it did), and it
+    /// switches nothing and runs nothing.
     #[test]
-    fn contrast_evidence_ships_off_and_stages_off_forces_it_off() {
-        let mut real = crate::config::Config::default();
-        let mut arm = Arm::default();
-        assert!(
-            !child_invocation(&real, &arm, None)
-                .unwrap()
-                .config
-                .agent
-                .contrast_evidence,
-            "ships off"
+    fn the_removed_contrast_evidence_stage_keeps_its_name() {
+        assert_eq!(
+            serde_json::from_str::<StageLever>("\"contrast_evidence\"").unwrap(),
+            StageLever::ContrastEvidence
         );
-        real.agent.contrast_evidence = true;
-        assert!(
-            child_invocation(&real, &arm, None)
-                .unwrap()
-                .config
-                .agent
-                .contrast_evidence,
-            "an environment that turns it on is inherited"
-        );
-        arm.stages_off = vec!["contrast_evidence".into()];
-        let child = child_invocation(&real, &arm, None).unwrap();
-        assert!(!child.config.agent.contrast_evidence);
-        assert!(child.config.agent.appraisals_in_brief);
-        assert!(child.flags.is_empty(), "a switch, not a flag");
-        assert_eq!(StageLever::ContrastEvidence.argv(), None);
         assert_eq!(
             StageLever::parse("contrast_evidence"),
             Some(StageLever::ContrastEvidence)
         );
+        assert!(StageLever::ALL.contains(&StageLever::ContrastEvidence));
+        assert_eq!(StageLever::ContrastEvidence.argv(), None);
+        let real = crate::config::Config::default();
+        let arm = Arm {
+            stages_off: vec!["contrast_evidence".into()],
+            ..Arm::default()
+        };
+        assert_eq!(
+            arm.resolve_stages().unwrap(),
+            vec![StageLever::ContrastEvidence]
+        );
+        let child = child_invocation(&real, &arm, None).unwrap();
+        assert!(child.flags.is_empty(), "a name, not a flag");
+        assert_eq!(
+            toml::to_string(&child.config).unwrap(),
+            toml::to_string(
+                &child_invocation(&real, &Arm::default(), None)
+                    .unwrap()
+                    .config
+            )
+            .unwrap(),
+            "and not a switch"
+        );
+        assert!(!Schedule::default()
+            .due_after(10)
+            .contains(&StageLever::ContrastEvidence));
     }
 
     /// The gate over arm sets: each treatment arm paired with the control by

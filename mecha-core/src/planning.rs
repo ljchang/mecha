@@ -319,13 +319,6 @@ impl Decision {
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct Lesson {
-    pub goal: GoalRef,
-    pub text: String,
-    pub source: String,
-}
-
 /// Forward records drop only the unread metadata, never the conversation.
 pub fn de_lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Feedback>, D::Error> {
     let v = serde_json::Value::deserialize(d)?;
@@ -742,167 +735,13 @@ pub struct SuccessExample {
 }
 
 /// The planning examples a success set lends, before any run's situation
-/// is asked — what the owner's readout lists, and what
-/// [`SuccessExamples::for_run`] narrows.
+/// is asked — what the owner's readout lists.
 #[derive(Debug, Clone, Default)]
 pub struct SuccessExamples {
     pub examples: Vec<SuccessExample>,
     /// `(the act's pointer, the session if one, why)` for each standing
     /// success, or session of one, that lent nothing.
     pub withheld: Vec<(String, Option<String>, Withheld)>,
-}
-
-impl SuccessExamples {
-    /// The examples a run in `run`'s situation may be served: those whose
-    /// every run scope matches it (`Situation::matches`, the rules block's
-    /// own match), newest success first.
-    pub fn for_run(&self, run: &crate::situation::Situation) -> Vec<Example> {
-        self.examples
-            .iter()
-            .filter(|e| !e.scopes.is_empty() && e.scopes.iter().all(|s| s.matches(run)))
-            .map(|e| e.example.clone())
-            .collect()
-    }
-}
-
-/// The success examples one run holds: the whole pool, the run's situation
-/// as rendered, and the examples served in it. Kept whole rather than
-/// resolved at build, because the registry the run record names is the one
-/// the run *starts* with — `tasks work` and `questions answer` withhold
-/// `kg_task_update` and insert `ask_user` after `setup::build` — and
-/// `Situation::matches` is a subset test on tools, so keying on the build's
-/// registry both withholds an example the run is in the situation of and
-/// serves one it is not (found on review of #342). The loop re-keys it
-/// with [`Self::for_registry`], beside `PastAppraisals::for_registry`.
-#[derive(Debug, Clone, Default)]
-pub struct ServedSuccesses {
-    pool: SuccessExamples,
-    run: crate::situation::Situation,
-    served: Vec<Example>,
-    /// Re-read the owning stores at each run start ([`Self::select`]).
-    live: bool,
-}
-
-impl ServedSuccesses {
-    /// A pool read from the default stores: every run start re-reads the
-    /// closure and workflow stores and drops what has been taken back
-    /// ([`Self::at_run_start`]).
-    pub fn select(pool: SuccessExamples, run: &crate::situation::Situation) -> ServedSuccesses {
-        ServedSuccesses {
-            live: true,
-            ..Self::fixed(pool, run)
-        }
-    }
-
-    /// A pool that is not re-read at run start — a test's, which must not
-    /// read the operator's stores. Still re-keyed on the registry.
-    pub fn fixed(pool: SuccessExamples, run: &crate::situation::Situation) -> ServedSuccesses {
-        let served = pool.for_run(run);
-        ServedSuccesses {
-            pool,
-            run: run.clone(),
-            served,
-            live: false,
-        }
-    }
-
-    /// Re-key on the registry the run starts with: the same workspace,
-    /// surface and goal, these tools.
-    pub fn for_registry(&mut self, tools: &[String]) {
-        self.run.tools = tools.to_vec();
-        self.served = self.pool.for_run(&self.run);
-    }
-
-    /// What the loop calls at every run start: drop what the owner has
-    /// taken back since the pool was read, from the closure and workflow
-    /// stores as they stand now, then re-key on the registry. The pool is
-    /// read once per `setup::build`, and `chat`, the TUI, `serve` and Slack
-    /// drive many runs off one build — a reopen on Tuesday must withdraw an
-    /// example a process read on Monday, or the answer's "has not reopened
-    /// it" is false (found on review of #342). A success verified since the
-    /// read is missed until the next build — a miss, never a retraction
-    /// ignored.
-    pub fn at_run_start(&mut self, tools: &[String]) {
-        if self.live {
-            let (closures, closures_unreadable) = crate::appraisal::load_closures();
-            let (workflows, workflows_unreadable) = crate::appraisal::load_workflows();
-            self.restand(&crate::success::Sources {
-                closures: &closures,
-                closures_unreadable,
-                workflows: &workflows,
-                workflows_unreadable,
-                ..Default::default()
-            });
-        }
-        self.for_registry(tools);
-    }
-
-    /// Keep only the examples whose act still stands in `now` — derived by
-    /// `success::derive` itself, so withdrawal means here what it means
-    /// everywhere. Only a closure or a workflow close can be taken back; a
-    /// draft sent and a question answered cannot, and stay. A store that
-    /// cannot be read now withdraws every example of its kind: whether the
-    /// act still stands is unknown, and unknown is never served.
-    pub fn restand(&mut self, now: &crate::success::Sources<'_>) {
-        use crate::success::{Act, Seen, SessionFacts};
-        // Placement was settled when the pool was read; this read asks only
-        // whether the act stands.
-        struct Placed;
-        impl SessionFacts for Placed {
-            fn seen(&self, _: &str) -> Seen {
-                Seen::Admitted
-            }
-            fn completed(&self, _: &str) -> Option<bool> {
-                None
-            }
-        }
-        let set = crate::success::derive(now, &Placed);
-        let standing: std::collections::HashSet<String> =
-            set.standing.iter().map(|s| s.act.pointer()).collect();
-        self.pool.examples.retain(|e| match &e.example.owner_act {
-            Some(act @ Act::TaskDone { .. }) => {
-                !now.closures_unreadable && standing.contains(&act.pointer())
-            }
-            Some(act @ Act::WorkflowClosed { .. }) => {
-                !now.workflows_unreadable && standing.contains(&act.pointer())
-            }
-            Some(Act::SentUnchanged { .. } | Act::QuestionAnswered { .. }) => true,
-            None => false,
-        });
-        self.served = self.pool.for_run(&self.run);
-    }
-
-    pub fn served(&self) -> &[Example] {
-        &self.served
-    }
-}
-
-/// A success example toward `goal` whose one run was matched on `tools`
-/// and nothing else — for tests of what serves and re-keys it.
-#[cfg(test)]
-pub(crate) fn test_success(
-    goal: &str,
-    step: &str,
-    session: &str,
-    tools: &[&str],
-) -> SuccessExample {
-    SuccessExample {
-        example: Example {
-            goal: goal.parse().unwrap(),
-            step: step.into(),
-            expected: None,
-            source: session.into(),
-            owner_act: Some(crate::success::Act::TaskDone {
-                task: goal.trim_start_matches("task:").into(),
-                closure: "c1".into(),
-            }),
-        },
-        scopes: vec![crate::situation::Situation::of_run(
-            &tools.iter().map(|t| t.to_string()).collect::<Vec<_>>(),
-            None,
-        )],
-        at: None,
-    }
 }
 
 /// The planning examples a success set lends (row 2e-4b-1, R40). For each
@@ -915,13 +754,12 @@ pub(crate) fn test_success(
 /// success first; a session lends once per goal.
 ///
 /// Read from the transcripts on every call and never stored: the success
-/// set is derived at read time (R40), and so is what it lends. A caller that
-/// holds the result across runs re-checks it ([`ServedSuccesses::at_run_start`]).
+/// set is derived at read time (R40), and so is what it lends.
 pub fn success_examples(
     set: &crate::success::Successes,
     sessions: &crate::success::SessionIndex,
 ) -> SuccessExamples {
-    let lent = success_traces(set, sessions, true);
+    let lent = success_traces(set, sessions);
     SuccessExamples {
         examples: lent
             .traces
@@ -945,18 +783,13 @@ pub fn success_examples(
 }
 
 /// One clean, scoped, verified session's trace: what a success lends,
-/// before it is shaped as a planning example (2e-4b-1) or as contrast
-/// evidence beside a correction (2e-4b-2).
+/// before it is shaped as a planning example (2e-4b-1).
 #[derive(Debug, Clone)]
 pub struct SuccessTrace {
     pub act: crate::success::Act,
     /// The success's goal, where its record names one.
     pub goal: Option<GoalRef>,
     pub session: String,
-    /// Every session the success names, this one among them: a success
-    /// verified work across sessions, and a correction in any of them is
-    /// part of what it verified (found on review of #345).
-    pub named: Vec<String>,
     /// [`tool_sequence`] over every message the session ever held.
     pub sequence: String,
     /// Every run record's situation, as [`SuccessExample::scopes`].
@@ -971,15 +804,11 @@ pub struct SuccessTraces {
     pub withheld: Vec<(String, Option<String>, Withheld)>,
 }
 
-/// The lending [`success_examples`] describes, with the goal optional:
-/// `need_goal` withholds a success toward no goal before any transcript is
-/// read (a planning example is served only toward its goal); without it, a
-/// draft sent unchanged or a goal-less workflow lends too (contrast
-/// evidence, which is matched by region, not goal).
+/// The lending [`success_examples`] describes: a success toward no goal is
+/// withheld before any transcript is read.
 pub fn success_traces(
     set: &crate::success::Successes,
     sessions: &crate::success::SessionIndex,
-    need_goal: bool,
 ) -> SuccessTraces {
     let mut out = SuccessTraces::default();
     let mut standing: Vec<&crate::success::Success> = set.standing.iter().collect();
@@ -990,7 +819,7 @@ pub fn success_traces(
     for success in standing {
         let pointer = success.act.pointer();
         let goal = success.goal.as_ref();
-        if need_goal && goal.is_none() {
+        if goal.is_none() {
             out.withheld.push((pointer, None, Withheld::NoGoal));
             continue;
         }
@@ -1080,7 +909,6 @@ pub fn success_traces(
                 act: success.act.clone(),
                 goal: goal.cloned(),
                 session: id.clone(),
-                named: success.sessions.clone(),
                 sequence: step,
                 scopes,
                 at: success.at,
@@ -1088,18 +916,6 @@ pub fn success_traces(
         }
     }
     out
-}
-
-/// What the success set lends from the default stores: the owning stores
-/// read once (`success::Owned`), the session headers at `dir` under the
-/// corpus's admission, and the set derived from them. A session store that
-/// cannot be listed lends nothing.
-pub fn success_examples_at(dir: &std::path::Path) -> SuccessExamples {
-    let owned = crate::success::Owned::load();
-    match crate::success::SessionIndex::load(dir, false) {
-        Ok(index) => success_examples(&crate::success::derive(&owned.sources(), &index), &index),
-        Err(_) => SuccessExamples::default(),
-    }
 }
 
 #[cfg(test)]
@@ -1193,7 +1009,7 @@ mod success_example_tests {
         closure::Transition,
         message::{Block, Message},
         session::{Record, RunConfig, SessionKind, SessionMeta},
-        situation::{GoalKey, Situation},
+        situation::GoalKey,
         success::{derive, SessionIndex, Sources},
     };
     use serde_json::json;
@@ -1323,17 +1139,6 @@ mod success_example_tests {
         success_examples(&set, &index)
     }
 
-    /// The run a later delegation of the same task is in: its registry, the
-    /// workspace and surface its rules were matched on, and the task.
-    fn run_in(dir: &std::path::Path) -> Situation {
-        let tools: Vec<String> = ["fs_read", "fs_write", "goal_context", "shell", "todo"]
-            .map(String::from)
-            .to_vec();
-        Situation::of_run(&tools, Some(dir))
-            .on(Some(SessionKind::Task))
-            .toward(Some(GoalKey::Named(GoalRef::Task(TASK.into()))))
-    }
-
     /// Row 2e-4b's first acceptance: a task closed `done` lends its
     /// session's tool sequence as a planning example toward the task — and
     /// once the owner reopens it, the same session lends nothing, with no
@@ -1346,9 +1151,8 @@ mod success_example_tests {
         session(dir, "s-dana", Shape::Clean);
 
         let standing = lent(dir, &[close("c1", "s-dana")]);
-        let served = standing.for_run(&run_in(dir));
-        assert_eq!(served.len(), 1, "{standing:?}");
-        let e = &served[0];
+        assert_eq!(standing.examples.len(), 1, "{standing:?}");
+        let e = &standing.examples[0].example;
         assert_eq!(e.step, "fs_read → shell ×2 → fs_write");
         assert_eq!(e.goal, GoalRef::Task(TASK.into()));
         assert_eq!(e.source, "s-dana");
@@ -1359,206 +1163,6 @@ mod success_example_tests {
 
         let withdrawn = lent(dir, &[close("c1", "s-dana"), reopen("r1", "c1")]);
         assert!(withdrawn.examples.is_empty(), "{withdrawn:?}");
-        assert!(withdrawn.for_run(&run_in(dir)).is_empty());
-    }
-
-    /// One build drives many runs in `chat`, the TUI, `serve` and Slack, so
-    /// a reopen after the pool was read must withdraw its example at the
-    /// next run start — and a closure store that cannot be read then
-    /// withdraws every closure's example, since whether it stands is
-    /// unknown; an answered question cannot be taken back and stays (found
-    /// on review of #342: the pool was read once per process).
-    #[test]
-    fn a_reopen_after_the_pool_was_read_withdraws_its_example_at_the_next_run() {
-        let root = crate::mismatch::Workspace::new().unwrap();
-        let dir = root.path();
-        session(dir, "s-dana", Shape::Clean);
-        let mut pool = lent(dir, &[close("c1", "s-dana")]);
-        let mut answered = pool.examples[0].clone();
-        answered.example.source = "s-asked".into();
-        answered.example.owner_act = Some(crate::success::Act::QuestionAnswered {
-            question: "q1".into(),
-        });
-        pool.examples.push(answered);
-        let run = run_in(dir);
-        let sources = |closures: &[Transition], unreadable| {
-            let mut s = ServedSuccesses::fixed(pool.clone(), &run);
-            s.restand(&Sources {
-                closures,
-                closures_unreadable: unreadable,
-                ..Default::default()
-            });
-            s.served()
-                .iter()
-                .map(|e| e.source.clone())
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            sources(&[close("c1", "s-dana")], false),
-            vec!["s-dana", "s-asked"],
-            "not vacuous: still standing, both served"
-        );
-        assert_eq!(
-            sources(&[close("c1", "s-dana"), reopen("r1", "c1")], false),
-            vec!["s-asked"]
-        );
-        assert_eq!(sources(&[close("c1", "s-dana")], true), vec!["s-asked"]);
-    }
-
-    /// A model that records the one request it is sent and has no lesson.
-    #[derive(Clone, Default)]
-    struct Heard(std::sync::Arc<std::sync::Mutex<Option<crate::message::CompletionRequest>>>);
-    #[async_trait::async_trait]
-    impl crate::provider::Provider for Heard {
-        fn local(&self) -> bool {
-            true
-        }
-        fn id(&self) -> &str {
-            "heard"
-        }
-        fn default_model(&self) -> &str {
-            "heard-1"
-        }
-        async fn complete(
-            &self,
-            req: &crate::message::CompletionRequest,
-            _sink: Option<&crate::provider::StreamSink>,
-        ) -> anyhow::Result<crate::message::CompletionResponse> {
-            *self.0.lock().unwrap() = Some(req.clone());
-            Ok(crate::message::CompletionResponse {
-                message: Message::assistant(vec![Block::text(r#"{"skip": true}"#)]),
-                stop_reason: crate::message::StopReason::EndTurn,
-                usage: crate::message::Usage::default(),
-                refusal: None,
-                model: "heard-1".into(),
-                malformed_tool_args: 0,
-            })
-        }
-    }
-
-    /// What the reflector is sent for a steer recorded in `situation`
-    /// within `session`, with contrast evidence on over `pool`.
-    async fn sent(
-        pool: &crate::success::ContrastPool,
-        situation: &Situation,
-        session: &str,
-    ) -> String {
-        let heard = Heard::default();
-        let steer = crate::learning::Intervention {
-            trigger: crate::learning::Trigger::Steer,
-            context: "shell cargo build".into(),
-            text: "Run the tests before the build.".into(),
-            aftermath: "Running the tests first.".into(),
-            at: 3,
-            tools_before: vec!["shell".into()],
-            tools_after: Vec::new(),
-        };
-        let beside = pool.beside(Some(situation), session);
-        crate::learning::Reflector::new(Box::new(heard.clone()), None)
-            .with_contrast(true)
-            .reflect_beside(&steer, beside.as_ref())
-            .await
-            .unwrap();
-        let req = heard.0.lock().unwrap().clone().unwrap();
-        serde_json::to_string(&req.messages).unwrap()
-    }
-
-    /// Row 2e-4b-2's acceptance (R43): a correction beside a verified
-    /// success in its region reaches the reflector with it, one outside the
-    /// region without. The region is the loader's match — the correction's
-    /// scope against the success session's run records. Never the
-    /// correction's own session, and never a tainted session's success.
-    /// Fails on the tree before 2e-4b-2, where no success reached the
-    /// reflector.
-    #[tokio::test]
-    async fn a_correction_in_a_verified_successs_region_is_reflected_beside_it() {
-        let root = crate::mismatch::Workspace::new().unwrap();
-        let dir = root.path();
-        session(dir, "s-dana", Shape::Clean);
-        session(dir, "s-tainted", Shape::Tainted);
-        let index = SessionIndex::load(dir, false).unwrap();
-        let pool = crate::success::ContrastPool::of(success_traces(
-            &derive(
-                &Sources {
-                    closures: &[close("c1", "s-dana"), close("c2", "s-tainted")],
-                    ..Default::default()
-                },
-                &index,
-            ),
-            &index,
-            false,
-        ));
-        let goal = || Some(GoalKey::Named(GoalRef::Task(TASK.into())));
-        let here = Situation::recorded(
-            &["shell".into()],
-            "steer",
-            Some(SessionKind::Task),
-            Some(dir),
-        )
-        .toward(goal());
-
-        let with = sent(&pool, &here, "s-steered").await;
-        assert!(with.contains("a-verified-success-in-this-region"), "{with}");
-        assert!(with.contains("fs_read → shell ×2 → fs_write"));
-
-        // Outside the region: another workspace, another goal, a tool the
-        // success's runs never registered.
-        let elsewhere = crate::mismatch::Workspace::new().unwrap();
-        for outside in [
-            Situation::recorded(
-                &["shell".into()],
-                "steer",
-                Some(SessionKind::Task),
-                Some(elsewhere.path()),
-            )
-            .toward(goal()),
-            here.clone().toward(Some(GoalKey::Named(GoalRef::Task(
-                "task-lakeside-visit".into(),
-            )))),
-            Situation::recorded(
-                &["mail_send".into()],
-                "steer",
-                Some(SessionKind::Task),
-                Some(dir),
-            )
-            .toward(goal()),
-        ] {
-            let without = sent(&pool, &outside, "s-steered").await;
-            assert!(!without.contains("a-verified-success"), "{outside:?}");
-        }
-        // A correction in the success's own session is not contrasted
-        // with its own outcome; the tainted session lent nothing at all.
-        let own = sent(&pool, &here, "s-dana").await;
-        assert!(!own.contains("a-verified-success"));
-        assert!(pool.beside(Some(&here), "s-dana").is_none());
-        // Unknown situation: nothing beside it.
-        assert!(pool.beside(None, "s-steered").is_none());
-
-        // One closure over work done in two sessions: a correction in
-        // either is part of what it verified, so neither session's trace is
-        // set beside it — only a correction from elsewhere gets one (found
-        // on review of #345: the exclusion was per trace).
-        session(dir, "s-pair", Shape::Clean);
-        let index = SessionIndex::load(dir, false).unwrap();
-        let mut both = close("c3", "s-dana");
-        both.sessions.push("s-pair".into());
-        let paired = crate::success::ContrastPool::of(success_traces(
-            &derive(
-                &Sources {
-                    closures: &[both],
-                    ..Default::default()
-                },
-                &index,
-            ),
-            &index,
-            false,
-        ));
-        assert!(
-            paired.beside(Some(&here), "s-steered").is_some(),
-            "not vacuous"
-        );
-        assert!(paired.beside(Some(&here), "s-pair").is_none());
-        assert!(paired.beside(Some(&here), "s-dana").is_none());
     }
 
     /// A compacted session lends its whole trace, not the tail the
@@ -1570,9 +1174,11 @@ mod success_example_tests {
         let dir = root.path();
         session(dir, "s-long", Shape::Compacted);
         let out = lent(dir, &[close("c1", "s-long")]);
-        let served = out.for_run(&run_in(dir));
-        assert_eq!(served.len(), 1, "{:?}", out.withheld);
-        assert_eq!(served[0].step, "fs_read → shell ×2 → fs_write");
+        assert_eq!(out.examples.len(), 1, "{:?}", out.withheld);
+        assert_eq!(
+            out.examples[0].example.step,
+            "fs_read → shell ×2 → fs_write"
+        );
     }
 
     /// Only a clean, admitted, scoped session that called a tool lends one;
@@ -1619,9 +1225,9 @@ mod success_example_tests {
             .iter()
             .any(|(_, s, w)| s.as_deref() == Some("s-smoke") && *w == Withheld::NotAdmitted));
         let served: Vec<String> = out
-            .for_run(&run_in(dir))
-            .into_iter()
-            .map(|e| e.source)
+            .examples
+            .iter()
+            .map(|e| e.example.source.clone())
             .collect();
         assert_eq!(served, vec!["s-real".to_string()]);
 
@@ -1640,44 +1246,6 @@ mod success_example_tests {
         let out = success_examples(&set, &index);
         assert!(out.examples.is_empty());
         assert_eq!(out.withheld[0].2, Withheld::NoGoal);
-    }
-
-    /// A run is in an example's situation only when every run of the
-    /// session was matched where this one is: another workspace, another
-    /// surface or another goal is served nothing, and so is a run whose
-    /// registry lacks a tool the session carried.
-    #[test]
-    fn an_example_is_served_only_in_its_sessions_situation() {
-        let root = crate::mismatch::Workspace::new().unwrap();
-        let dir = root.path();
-        session(dir, "s-dana", Shape::Clean);
-        let out = lent(dir, &[close("c1", "s-dana")]);
-        assert_eq!(out.for_run(&run_in(dir)).len(), 1);
-
-        let elsewhere = crate::mismatch::Workspace::new().unwrap();
-        let other_ws = Situation {
-            workspace: Some(elsewhere.path().into()),
-            ..run_in(dir)
-        };
-        assert!(out.for_run(&other_ws).is_empty(), "another workspace");
-        assert!(
-            out.for_run(&run_in(dir).on(Some(SessionKind::Chat)))
-                .is_empty(),
-            "another surface"
-        );
-        assert!(
-            out.for_run(&run_in(dir).toward(Some(GoalKey::Named(GoalRef::Task(
-                "task-lakeside-visit".into()
-            )))))
-            .is_empty(),
-            "another goal"
-        );
-        assert!(out.for_run(&run_in(dir).toward(None)).is_empty(), "no goal");
-        let narrower = Situation {
-            tools: vec!["fs_read".into()],
-            ..run_in(dir)
-        };
-        assert!(out.for_run(&narrower).is_empty(), "a narrower registry");
     }
 
     /// "Registry names only" is a filter, not a property of a `tool_use`: a

@@ -156,15 +156,15 @@ pub enum Args {
     /// Read-only and free. The drafts sent unchanged are writing exemplars,
     /// and this readout is their only reader: nothing serves one to a run.
     /// A success toward a goal lends its session's tool sequence as a
-    /// planning example, served by `goal_context` only with `[agent]
-    /// success_examples` on; `--examples` lists what it would serve.
+    /// planning example, which `--examples` lists; nothing serves one to a
+    /// run either.
     Successes {
         /// Print each writing exemplar verbatim — the draft as it went out.
         #[arg(long)]
         exemplars: bool,
 
         /// List the planning success examples the set lends — each one's
-        /// goal, session, tool sequence and the situations it is served in —
+        /// goal, session, tool sequence and the situations its runs were in —
         /// and why each success that lends none does not. Reads up to 32
         /// transcripts.
         #[arg(long)]

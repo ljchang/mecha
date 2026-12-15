@@ -9227,8 +9227,7 @@ verdict only when the owner made it** (the owner's ruling, 2026-09-27):
 `resolved_by == owner`, and every reader that counts an unchanged release as
 the owner's +1.0 or as an owner-verified success reads it — the appraisal's
 `edit`-channel sign, `success::derive` (standing successes and writing
-exemplars, and through them `planning::success_examples` and
-`goal_context`) — while 2b-2's observed act reads a non-owner release, a
+exemplars, and through them `planning::success_examples`) — while 2b-2's observed act reads a non-owner release, a
 non-owner reject, and an edit that is not `owners_edit` (below) as an act
 whose author is unknown, never the owner's `released_unchanged`, `rejected`
 or `edited` (review of #352: a run's own act would otherwise be a free hit
@@ -10619,12 +10618,10 @@ Two rules are structural rather than instructed:
   - `mecha diagnose` has no draw and carries none.
     `[agent] appraisals_in_brief` is still a config key and a stage lever,
     with no stage left that reads it.
-  - **The brief is the only door.** The diagnostician's run is narrowed off
-    past appraisals (`no_past_appraisals`, beside `no_learned_rules`), so
-    `goal_context` — a second reader of the store with no holdout filter —
-    cannot serve it a held-out episode's appraisal on demand — and, since
-    2e-4b-1, off success examples (`no_success_examples`), which name a
-    session and its tool sequence and could name a held-out one.
+  - **The brief is the only door.** `goal_context` served past appraisals
+    and success examples with no holdout filter until both were removed on
+    2026-12-14; nothing but the brief reads the appraisal store into the
+    diagnostician's run now.
   - Nothing in a note reaches the gate. `judge_drawn` reads
     replay pairs, and the class comes from the
     proposal's own text.
@@ -11050,31 +11047,25 @@ Decisions, each a bug if undone:
   outbox has written carries it (the field is as old as the store), and
   `reflect`'s edit pass reads the same field on the same terms.
 
-Contrast evidence for the reflector is 2e-4b-2 (below). Left for a later
-row: staged skill drafts (2e-4c, deferred by R40 until this set has been
+Contrast evidence for the reflector (2e-4b-2) was built behind a lever
+that shipped off and removed on 2026-12-14. Left for a later row: staged
+skill drafts (2e-4c, deferred by R40 until this set has been
 read on real data). Skills stay owner-authored: nothing here writes under
 `~/.mecha/skills/`.
 
 ### Planning examples from what went right
 
 `APPRAISAL-WIRING-DESIGN.md` L2, row 2e-4b-1, ruled R40:
-`planning::success_examples`, served by `goal_context` behind
-`Lever::SuccessExamples` (`[agent] success_examples`, `--no-success-examples`),
-which **ships off**. `planning::examples` was gated on a passed declared
-check, which almost never happens; a verified success is the other source.
+`planning::success_examples`. **A readout only since 2026-12-14**: the lever
+that served these through `goal_context` (`[agent] success_examples`, off by
+default) was removed, with agent memory in its place. What a success lends
+is still derived, and `mecha sessions successes --examples` still lists it.
 
-- **Derived from the success set, never stored.** `setup::build` with the
-  lever on reads the four owning stores (`success::Owned`, not the whole
-  `appraisal::Stores`), the session headers and up to 32 transcripts, newest
+- **Derived from the success set, never stored.** The readout reads the
+  owning stores, the session headers and up to 32 transcripts, newest
   success first, at most 64 examples. Only `standing` successes lend, so **a
   reopen withdraws the example by construction**, as it withdraws the
-  success — and since `chat`, the TUI, `serve` and Slack drive many runs off
-  one build, **every run start** re-reads the closure and workflow stores
-  and drops each example whose act no longer stands, by `success::derive`'s
-  own reading (`ServedSuccesses::at_run_start` → `restand`); a store that
-  cannot be read then withdraws every example of its kind, since whether it
-  stands is unknown (found on review of #342). A success verified after the
-  build is missed until the next one — a miss, never a retraction ignored.
+  success.
 - **The step is the session's tool sequence** (R40: 4 of 79 long runs wrote a
   plan): registry names in call order (only calls a registered tool answered,
   `agent::calls_a_tool_answered`), the harness's own calls left out, a
@@ -11096,112 +11087,35 @@ check, which almost never happens; a verified success is the other source.
   run record names the workspace and surface its rules were matched on
   (`planning::examples`' "unscoped" rule), and that called a tool. Every
   refusal is named (`planning::Withheld`) for the owner's readout, never a
-  quiet empty list. A success toward no goal lends none, since an example is
-  served only toward its goal.
-- **Served only in the session's situation.** `SuccessExamples::for_run`
-  keeps an example when **every** run of its session scopes onto the asking
-  run (`Situation::matches`, the rules block's own match), keyed as past
-  appraisals are, on what the run record keeps: `RulesCarried`'s workspace,
-  surface and goal, and **the registry the run starts with**. The whole
-  pool rides in `ToolCtx::success_examples` (`planning::ServedSuccesses`)
-  and the loop re-keys it beside `PastAppraisals::for_registry`, because
-  `tasks work` and `questions answer` withhold `kg_task_update` and insert
-  `ask_user` after `setup::build`, and a subset match on the build's
-  registry both withheld the example a re-delegated question's run is in
-  the situation of and served one it is not (found on review of #342).
-  With learned rules off the record names no workspace, so no success
-  example matches — as with past appraisals. The isolated artifact probe
-  (`mismatch::drive`) clears it beside `goal_appraisals`.
-- **Goal-keyed, and so narrow.** A success is keyed to a board task, and an
-  example serves only a run toward that task: a re-delegation of a task
-  whose question the owner answered, or a run toward a task a workflow
-  closed. A task closed `done` is seldom run toward again, and a reopen
-  withdraws it. This is `planning::examples`' contract (an example serves
-  its goal) and the scope rule "an absent goal never widens"; serving
-  examples across goals by region would be a new shape, not taken here.
-- **Its own shape in the answer.** `goal_context` puts success examples
-  ahead of declared-check ones (an owner's act is the stronger evidence)
-  and renders them as `tools_in_order`, `verified_by` (the act's pointer),
-  the act in words and `SUCCESS_EXAMPLE_LIMIT` — never as a `step`, so a
-  call trace is not read as a plan. A declared-check example renders the
-  bytes it always did, so the lever off is today's answer.
-- **Private, on demand, never the prefix.** `goal_context` is `private`,
-  which is the arming R35 asks of anything serving the owner's work;
-  nothing is pushed, and the tool's description and schema do not move.
-  The diagnostician's run is narrowed off it (`--no-success-examples`), on
-  2f's holdout argument: a success example names a session, and a held-out
-  one could lend it. `mecha eval` forces it off with every lever.
-- **Shadow readout.** `mecha sessions successes --examples` lists each
+  quiet empty list. A success toward no goal lends none.
+- **The readout.** `mecha sessions successes --examples` lists each
   example (goal, session, act, sequence, and the region key of each of its
   runs) and each success or session that lends none, with why
-  (`planning_examples` in `--json`, `served_by_default: false`).
-- **In an experiment**, `levers_on = ["success_examples"]`; nothing is
-  seeded, because the successes are the trial home's own stores, so a
-  single trial's arm equals its control until a lifetime's tasks close.
+  (`planning_examples` in `--json`; `served_by_default` is kept and always
+  `false`).
+- **The lever's name stays.** `Lever::SuccessExamples` is still in the
+  closed set and every run records it off, as a default run always did, so
+  stored records load and condition hashes do not move. `levers_on =
+  ["success_examples"]` is refused at load; `[agent] success_examples` in a
+  config file is read and ignored.
 
 ### Contrast evidence beside a correction
 
-`APPRAISAL-WIRING-DESIGN.md` L2, row 2e-4b-2, ruled R43: `mecha reflect`
-may reflect a correction with a verified success from its region beside it
-(`success::ContrastPool`, `learning::Reflector::reflect_beside`), behind
-`[agent] contrast_evidence` — a **stage** lever
-(`experiment::StageLever::ContrastEvidence`), read by `reflect` and never by
-a run — which **ships off**.
+Removed on 2026-12-14. `mecha reflect` could reflect a steer, denial or
+followup with a verified success from its region beside it
+(`APPRAISAL-WIRING-DESIGN.md` L2, row 2e-4b-2, R43), behind `[agent]
+contrast_evidence`, which shipped off. What is left:
 
-- **The region is the loader's match** (R43, the owner's ruling). A
-  correction's recorded situation (`reflect`'s `recorded_situation`: its
-  tool window, trigger and the covering run record's workspace, surface
-  and goal — the value its reflection is stamped with) is in a success's
-  region when its `scope()` `matches` **one of** the success session's run
-  records: every tool in the window is in that run's registry, and
-  workspace, surface and goal agree wherever the correction names them —
-  where a rule learned from the correction would load (2e-5c's
-  `Recurrence::matching`). Session-to-session `region_key` equality would
-  compare a tool window with a whole registry and never hold. A correction
-  whose situation names no key is standing, and so is in every success's
-  region, as a standing rule loads everywhere.
-- **Which corrections.** A transcript steer, denial or followup — the
-  owner's corrections, reflected in the behaviour frame. A mismatch is the
-  harness's observation in its own frame, and the outbox pass (an edit
-  teaches voice; a rejection's situation names only the drafting tool) is
-  not contrasted in this row. One predicate decides both sides
-  (`learning::contrasted`, by trigger): a rejection shares the behaviour
-  frame but is never handed a success, so its prompt does not gain the
-  sentence either (found on review of #345: matching on the frame string
-  told it of a block it could never see).
-- **Which success.** The newest trace `planning::success_traces` lends
-  (`need_goal: false`, so a draft sent unchanged or a goal-less workflow
-  lends too) from a success that does not name the correction's session: a
-  success verified work that may span sessions, and whichever of them the
-  correction was in, the success is its outcome, not a contrast to it — so
-  the exclusion is by success, not by trace (`SuccessTrace::named`; found
-  on review of #345). The traces are 2e-4b-1's: standing successes only, sessions the
-  corpus admits, **recorded taint clean to the end**, every run scoped, and
-  a tool called; read once per pass, newest first, at most 32 transcripts.
-  One `reflect` pass is one read of the stores, so a reopen withdraws a
-  success from the next pass.
-- **Only clean material reaches the reflector.** The block names the
-  owner's act in fixed words (`success::Act::in_words`, the same phrase
-  `goal_context` serves) and the session's tool sequence — registry names.
-  No record id (a lesson must not memorise one), no argument, no prose.
-  The correction's own evidence and `Origin` are decided as before
-  (`evidence_for`); the contrast changes neither.
-- **The prompt.** Off, the system prompt and the user message are the bytes
-  they were — pinned against the old format copied from the tree before the
-  row (`contrast_prompt`). On, a steer's, denial's or followup's system
-  prompt (`REFLECTOR_SYSTEM`) gains `CONTRAST_SENTENCE` on every call, so
-  the prefix stays stable across the pass's corrections, and a contrasted
-  correction's message gains one `<a-verified-success-in-this-region>`
-  block between the aftermath and the closing question. The writing and
-  mismatch frames never move, and nor does a rejection's.
-- **Shadow.** `mecha reflect --dry-run` reads the pool whatever the lever
-  and names, beside each listed steer, denial or followup, the success it
-  would be shown. A real pass reads nothing with the lever off.
-- **Measuring it.** An arm turns it on through its own environment's
-  `config.toml` (`[agent] contrast_evidence = true`); `stages_off =
-  ["contrast_evidence"]` forces it off whatever the environment says. On
-  only after a measured run (R43). A reflection does not record that it
-  was contrasted; the arm does.
+- **The reflector's prompt is the bytes the lever's off position sent**,
+  pinned against the format copied from the tree before the row
+  (`learning::reflector_prompt`).
+- **The names stay.** `StageLever::ContrastEvidence` is still in `ALL`, so
+  a stored manifest naming it in `stages_off` loads and its arm hashes as
+  it did; it switches and runs nothing, as `StageLever::Ruminate` does.
+  `[agent] contrast_evidence` in a config file is read and ignored, and
+  said once when it is `true`.
+- **The reply ledger** no longer writes `contrasted`; a row that carries it
+  still loads.
 
 ### What never becomes a rule, and every reply counted
 
@@ -12515,16 +12429,20 @@ brief's local instant and its voice seconds still fail the scan. The control
 catches the words and the commitment numbers in either slot too.
 
 **Context retrieval preserves scope and provenance.** `goal_context` is private,
-on demand, and bounded to four active applicable rules and two historical examples.
-Rules join goals through clean source reflections; successful examples require
-recorded clean taint and matching tools/workspace/surface. A startup snapshot
+on demand, and bounded to two historical examples: plan steps whose declared
+check passed. They require recorded clean taint and matching
+tools/workspace/surface. A startup snapshot
 examines at most 32 recent transcripts of at most 2 MB each and keeps 64 examples.
-It does not add unsolicited lesson delivery. Missing context is never a success.
+Missing context is never a success. It served learned-rule text re-indexed by
+goal (`lessons`) until 2026-12-14, when that was removed with the two levers
+below; the answer no longer has the key.
 
 **A reflection serves the plan's goal, else its run's anchor**
 (`APPRAISAL-WIRING-DESIGN.md` L3, built as 2e-5a; `reflect::goals_for`).
-`Reflexion::goals` is what a lesson bears on, and the join `goal_lessons`
-serves through; it had one source, the plan at the intervention, and was
+`Reflexion::goals` is what a lesson bears on — what a signed error that
+cites the reflection is attributed to (`appraisal.rs`), and until 2026-12-14
+the join `goal_context`'s lessons were served through; it had one source,
+the plan at the intervention, and was
 empty on every reflection once the model stopped planning. The second source
 is the anchor in force at the intervention (`Transcript::anchor_covering`),
 taken only where the plan and the question in force name none, since evidence
@@ -12563,41 +12481,19 @@ so lessons appear as anchored runs are corrected. The anchor is the harness's
 seed or the owner's confirmation, never a model's claim, which is why it
 carries `trigger:` and `request:` pointers the plan-named source may not.
 
-**Past clean appraisals are served through `goal_context`, on demand, and
-only behind their lever** (`APPRAISAL-WIRING-DESIGN.md` I2, built as 2c-2).
-`Lever::PastAppraisals` (`[agent] past_appraisals`, `--no-past-appraisals`)
-**ships off**: retrieved memory can cost more than it returns, so it is the
-lever stage of the design's shadow → measure → arm (§1 decision 7), `mecha
-eval` forces it off, and an experiment measures it as `levers_on =
-["past_appraisals"]` against a control; the environment directory's
-`appraisals/` is seeded into each trial home (`experiment::SEEDED`) so the
-two arms are two conditions. On, `setup::build` selects
-`appraisal_store::PastAppraisals` — only `Clean` values, so a tainted run's
-appraisal cannot be held, let alone served — keyed exactly as the run record
-will key this run (the `RulesCarried` it matched: tools, workspace, surface,
-goal; tools alone when the learned-rules lever is off, as the record then
-says). **The tool set is re-selected at run start** against the registry
-the loop carries (`PastAppraisals::for_registry` in `Agent::run_in`),
-because `tasks work` and a question continuation withhold `kg_task_update`
-after the block is rendered and the run record names the registry without
-it; keyed on the build's registry, a delegated task was never served a
-past run of the same task (found building it). The tool serves up to three,
-newest first, only to a request toward the goal they were selected for, as
-bounded prose (interpretation, prediction, three lessons, the count of
-grounded claims) beside `APPRAISAL_LIMIT`, which frames them as a model's
-interpretation of an earlier run — hearsay about the past, never a verified
-fact about this run and never an instruction. **Nothing reaches the
-prefix**: the tool's description and schema are unchanged, the answer with
-the lever off is the bytes it was before, and a test pins the tools and
-system prompt byte-identical on and off. **Taint:** the result is not
-`external` — a clean appraisal is a model's prose over a run that read no
-third-party content — and `goal_context` is already `private`, which is
-what a clean run's appraisal may carry (it may have read the owner's mail;
-R19 lets it reach retrieval; R35's reasoning, harness-delivered private
-words arm private, holds). An unreadable store is said in the answer
-(`past_appraisals_unread`), never served as none. A resumed session that
-was appraised may be served its own earlier appraisal, which is of the same
-situation and goal by construction.
+**Past appraisals through `goal_context` were removed on 2026-12-14**
+(`APPRAISAL-WIRING-DESIGN.md` I2, built as 2c-2, behind `[agent]
+past_appraisals`, which shipped off). Agent memory and the in-run appraiser
+replaced it. `Lever::PastAppraisals` keeps its name: nearly every recorded
+run lists it in `levers_off`, and `session::lenient_levers` reads a list
+holding an unknown name as no list at all. Every run still records it off,
+as a default run always did, so stored rows and condition hashes compare;
+`levers_on = ["past_appraisals"]` still loads, so a stored experiment reads,
+and is refused when asked to run, since the arm would be a treatment that
+did nothing; and the config key is read and ignored. The
+appraiser's own door (`CleanRead::same_situation_and_goal`, below) is
+unchanged, and the environment directory's `appraisals/` is still seeded
+into each trial home (`experiment::SEEDED`).
 
 **A text appraisal is grounded before it is kept, carries its run's taint,
 and only the owner reads a tainted one** (`APPRAISAL-WIRING-DESIGN.md` I1,

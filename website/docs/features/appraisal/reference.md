@@ -228,18 +228,12 @@ that are not spoken into a web chat do not record a brief yet.
 
 ### Past appraisals
 
-With `past_appraisals` on, the `goal_context` tool also returns up to three
-earlier appraisals of runs in the same situation toward the same goal, newest
-first, when the model asks for its goal's context. Only appraisals of runs that
-read no third-party content are ever returned. Each is shown as what it is:
-an interpretation a model wrote after an earlier run, not a fact about this
-one. Nothing is added to the prompt, and the setting ships off while it is
-measured:
-
-```toml
-[agent]
-past_appraisals = true   # off by default
-```
+Removed on 2026-12-14. With `past_appraisals` on, the `goal_context` tool
+returned up to three earlier appraisals of runs in the same situation toward
+the same goal. The setting shipped off, and agent memory and the in-run
+appraiser took its place. `[agent] past_appraisals` in a config file is
+still accepted and does nothing; set to `true`, mecha says so once at
+start.
 
 ### Anticipated guilt, and why it reads only mecha's own stores
 
@@ -517,64 +511,34 @@ as private data, because an exemplar is mail you sent.
 #### Planning examples from what went right
 
 A success toward a goal (a task you closed `done`, a workflow bound to a
-task, a question asked toward one) can also serve as a **planning example**
-for a later run toward the same goal. The example is the order of tools that
-session called, such as `fs_read → shell ×2 → fs_write`. Tool names only: no
-arguments, and nothing the model wrote. Plans are rarely written down, so the
-call trace is what a success leaves behind. A session lends an example only
-when:
+task, a question asked toward one) also lends a **planning example**: the
+order of tools that session called, such as `fs_read → shell ×2 → fs_write`.
+Tool names only: no arguments, and nothing the model wrote. A session lends
+an example only when:
 
 - it read no third-party content (a session whose taint cannot be read
   lends none);
 - every run in it recorded the workspace and surface its rules were matched
-  on;
-- a later run is in the same situation: the same workspace, surface and
-  goal, with every tool it had.
+  on.
 
 When you **reopen** the task, the example is gone with the success.
 
 ```bash
-mecha sessions successes --examples   # what would be served, and why each success lends none
+mecha sessions successes --examples   # each example, and why each success lends none
 ```
 
-`goal_context` returns these examples only when the model asks for its goal's
-context and the setting is on. Each one names the act that verified it and
-says it is a call trace, not a plan. Nothing is added to the prompt, and the
-setting ships off while it is measured:
-
-```toml
-[agent]
-success_examples = true   # off by default
-```
-
-Calling `goal_context` already counts as reading private data, and that
-covers these examples too. `mecha eval` and the nightly diagnostician never
-see them.
+This list is the only place the examples appear. Until 2026-12-14,
+`goal_context` could return them to a run with `success_examples` on. That
+setting shipped off and was removed, with agent memory in its place. `[agent]
+success_examples` in a config file is still accepted and does nothing.
 
 #### Corrections beside what went right
 
-When you correct mecha mid-run, `mecha reflect` turns the correction into a
-lesson. With `contrast_evidence` on, a correction also gets a success you
-verified from the same situation: the same workspace, surface and goal
-wherever the correction names them, and a run that had every tool the
-correction was about. The reflector then sees what worked there beside what
-you asked to change. Each correction gets at most one success, the newest,
-never from its own session, and only from a session that read no
-third-party content. The reflector sees your act in fixed words and the
-order of tools that session called, nothing else.
-
-```bash
-mecha reflect --dry-run   # each correction, and the success it would be shown
-```
-
-```toml
-[agent]
-contrast_evidence = true   # off by default
-```
-
-This changes only what the reflector is shown when it writes a lesson. No
-run's prompt changes. The setting ships off until an experiment has
-measured it.
+Removed on 2026-12-14. With `contrast_evidence` on, `mecha reflect` showed
+the reflector, beside a correction, a success you verified in the same
+situation. The setting shipped off. `[agent] contrast_evidence` in a config
+file is still accepted and does nothing, and `mecha reflect --dry-run` no
+longer names a success beside each correction.
 
 ### Text appraisals
 
