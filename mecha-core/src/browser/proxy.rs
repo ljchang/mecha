@@ -848,7 +848,7 @@ mod tests {
         .await
         .unwrap();
         let body = vec![b'x'; 256 * 1024];
-        let stream = TcpStream::connect(proxy.addr()).await.unwrap();
+        let stream = TcpStream::connect(proxy.addr().unwrap()).await.unwrap();
         let (mut read, mut write) = stream.into_split();
         let head = format!(
             "POST http://local.example/form HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
