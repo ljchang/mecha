@@ -312,11 +312,21 @@ approves, and a release approved there is held to them.
   is the run's own (`Agency::Own`) when `item.args == item.args_before`,
   compared inline. A re-addressed draft passes, and the run would carry
   the whole error for mail the owner had corrected before sending. It
-  asks the same one method. These eight were found by reading every use
-  of the two helpers, of `edited`, and of an inline comparison of the
-  two argument fields outside `outbox.rs`; the remaining uses of
+  asks the same one method. A ninth is in another crate: `mecha-mail`,
+  `rules.rs`, `Mailbox::staged_fate` files a rule's staged reply as
+  `ReleasedUnchanged` unless `edited`, and the engine writes that into
+  the rule's ledger, which is what `mecha mail rules` shows the owner
+  about the rule. A rule's reply reviewed on the card is exactly a draft
+  the owner may re-address, and it would be filed as released unchanged.
+  It asks the same method and files it as `Edited`. These nine were
+  found by reading every use of the two helpers, of `edited`, and of an
+  inline comparison of the two argument fields, outside `outbox.rs` and
+  across every crate, the web app and the scripts; the remaining uses of
   `edited` are the "(edited)" marks on the listings, which the card's
-  recipients mark sits beside.
+  recipients mark sits beside. One more is not wired to anything yet and
+  that search does not find it: `counterfactual::draft_verdict` passes an
+  arm whose draft matches what the owner released, by arguments alone.
+  Whoever gives it a caller reads the recipients mark there too.
   Two more readers compare `args` to ask "is this still the draft that
   was assessed": `ensure_prediction_ready`, on every release, and
   `prediction_resolution`. A re-addressed draft is not the draft that was
@@ -601,9 +611,10 @@ words, and each is cheap to change before its step is built:
    cards as they are today. First, because it is the one that stops a
    wrong send.
 2. **Recipients the owner can edit** (§3.5): the field, its two refusals,
-   the control on the card, the message the edit pins, the eight sites
-   that must not call a re-addressed release unchanged, and the two that
-   ask whether it is still the draft that was assessed. One of the eight,
+   the control on the card, the message the edit pins, the nine sites
+   that must not call a re-addressed release unchanged (one of them in
+   `mecha-mail`), and the two that ask whether it is still the draft
+   that was assessed. One of the nine,
    `appraisal_store::observe`, is edited again in step 6.
 3. **One card, and drafts on the thread in the Mail tab** (§3.2), with the
    outbox's verbs.
