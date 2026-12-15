@@ -1,6 +1,6 @@
 <script>
   import { apiFetch as fetch } from './api.js';
-  import { layers, choicesFrom, mayAdopt } from './calendar.js';
+  import { layers, choicesFrom, mayAdopt, countIncluded } from './calendar.js';
   import { calendarView, calendarTaps } from './calendar-view.svelte.js';
 
   // Which calendars the Calendar tab reads. Decided here, once, and kept by
@@ -10,6 +10,7 @@
   let groups = $state(undefined);
   let error = $state(null);
   let tapError = $state('');
+  let skipError = $state('');
 
   // The owner's month, not UTC's: the tab's own day when it has one, else
   // the browser's local date. The month only decides which read lists the
@@ -34,18 +35,22 @@
         calendarView.excluded = kept.excluded;
       }
       groups = layers(answer);
-      error = kept ? null : 'Your choices could not be read, so what is ticked here may be out of date.';
+      // The two ways a choice is not in force, said where the choice is
+      // made: the list could not be read (so nothing can be kept either),
+      // or the installed reader does not take exclusions.
+      error = answer.choices_error
+        ? `Your calendar choices could not be read, so every calendar is being read and a tick here cannot be kept: ${answer.choices_error}. Mend or remove that file on the machine mecha runs on.`
+        : kept
+          ? null
+          : 'Your choices could not be read, so what is ticked here may be out of date.';
+      skipError = answer.skip_error ? `The calendars you left out are still being read: ${answer.skip_error}.` : '';
     } catch (e) {
       error = String(e?.message ?? e);
     }
   }
   load();
 
-  const included = $derived(
-    (groups ?? []).flatMap((g) => g.calendars).filter((c) => !calendarView.excluded[c.key]).length,
-  );
-  const unreadAccounts = $derived((groups ?? []).filter((g) => g.error).length);
-  const total = $derived((groups ?? []).flatMap((g) => g.calendars).length);
+  const counts = $derived(countIncluded(groups, calendarView.excluded));
 
   // Drawn at once and sent to be kept; one that could not be kept is put
   // back and said.
@@ -82,6 +87,9 @@
 {#if error}
   <div class="card notice">{error}{#if groups === undefined} <button class="again" onclick={() => { error = null; load(); }}>Try again</button>{/if}</div>
 {/if}
+{#if skipError}
+  <div class="card notice">{skipError}</div>
+{/if}
 {#if tapError}
   <div class="card notice">That choice was not kept. {tapError}</div>
 {/if}
@@ -107,7 +115,7 @@
       {#if !g.calendars.length}<div class="cal sub">no calendars</div>{/if}
     </div>
   {/each}
-  <p class="hint after">{included} of {total} included{#if unreadAccounts}, not counting {unreadAccounts === 1 ? 'the account' : `the ${unreadAccounts} accounts`} that could not be read{/if}.</p>
+  <p class="hint after">{counts.included} of {counts.total} included{#if counts.unread}, not counting {counts.unread === 1 ? 'the account' : `the ${counts.unread} accounts`} that could not be read{/if}.</p>
 {/if}
 
 <style>

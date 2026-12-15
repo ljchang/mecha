@@ -528,6 +528,21 @@ export function troubles(answer, now = new Date()) {
 }
 
 /**
+ * What Settings → Calendars counts, over the calendars it lists:
+ * `included` of `total`, and `unread`, the accounts that could not be read
+ * and have no calendars listed (one whose earlier list was carried forward
+ * is listed and counted, so it is not among them).
+ */
+export function countIncluded(groups, excluded = {}) {
+  const all = (groups ?? []).flatMap((g) => g.calendars ?? []);
+  return {
+    included: all.filter((c) => !excluded[c.key]).length,
+    total: all.length,
+    unread: (groups ?? []).filter((g) => g.error && !(g.calendars ?? []).length).length,
+  };
+}
+
+/**
  * A hue per layer, by its place in the answer: the golden angle keeps each
  * new calendar far from the ones before it, so twenty of them stay apart
  * where a hash onto a short palette put three on the same pink. The

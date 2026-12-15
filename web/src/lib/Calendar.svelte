@@ -175,10 +175,7 @@
   let tapError = $state('');
   // Which calendars are included at all is chosen in Settings.
   let { navigate } = $props();
-  // Taps not yet answered, and how many there have been. An answer sets
-  // the choices unless a tap was out when its read began or is now, or one
-  // was made in between: the page's own taps lead, so a slow answer never
-  // undoes one, and a choice made in another tab is learned at the next read.
+  // An answer sets the choices unless a tap leads it (`calendarTaps`).
 
   async function read(m, refresh = false) {
     const tapsBefore = calendarTaps.n;
