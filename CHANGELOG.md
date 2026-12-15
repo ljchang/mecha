@@ -415,6 +415,10 @@ Records these wrote still load.
 
 ### Fixed
 
+- **Cancelling a model switch keeps runs waiting until the switch stops.**
+  `mecha model cancel-switch` asks a waiting switch to withdraw and clears
+  files left by exited switchers. If a load has begun, it finishes before
+  a run or another switch can start on that router.
 - **Five task-release tests in `mecha serve` now move the mecha home before
   they open a session.** Without it their session records landed in
   whichever home another test had moved to, and the memory-boundary test

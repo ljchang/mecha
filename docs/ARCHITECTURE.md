@@ -309,8 +309,24 @@ The parts that bite hardest:
     instead, so `--now` reaches them.
   - **An unreadable hold is held while its pid lives**, on every router —
     the fail-closed direction, matching an unreadable switch file.
-  - **Dead holders and switchers are swept, never waited for**; an
-    unreadable switch file reads as pending (waiting is recoverable).
+  - **Only the router lock owner may replace or remove a switch file.**
+    `Holds::begin_switch` takes an exclusive `flock` on `switch-<slug>.lock`
+    before publishing the JSON. Never unlink the lock file, or two processes
+    could hold locks on different inodes. `Switching` owns the open file
+    through the load, rollback and `Drop`'s identity check and cleanup.
+    `Holds::withdraw_switch` and `Holds::withdraw_all_switches` remove an
+    orphan under that lock. If it is busy they request withdrawal with a
+    `.withdraw` marker keyed to the switch's pid and start time.
+    `Switching::still_pending` honours it at the next check. Past the last
+    check the switch finishes with its file in place, so runs still wait.
+    On 2026-12-14 an exhaustive model of the file protocol found that
+    unlinking on cancel could admit a run or a second load mid-swap, or let
+    the finishing switch delete its successor's file.
+  - **Sweep dead holders and ignore dead switchers.** `Holds::pending` never
+    unlinks a path it has read because a newer switch could already have
+    replaced the file. An unreadable switch still counts as pending.
+    `Holds::begin_switch` replaces an orphan by atomic rename, even if its
+    pid has been reused, so a waiting run never sees a gap.
   - **"Switch now" cancels, it does not only unload**: a hold's cancel file
     is polled and turned into the run's own cancel (a one-run command gets
     the SIGINT that Ctrl-C would send), because an unloaded model is loaded
@@ -322,18 +338,16 @@ The parts that bite hardest:
     against the one asked for as it writes: one left by a withdrawn or killed
     switcher must not hurry the next switch, and a switch replaced by one to
     another model is never hurried in the first's name.
-    `Switching`'s own drop and `withdraw_switch` remove it; `cancel-switch`
-    sweeps any left over. Its sibling `.past` (`Switching::past_the_wait`),
+    `Switching` removes its own markers on drop. `cancel-switch` sweeps
+    stray markers and old temp files only while it holds the router lock.
+    Its sibling `.past` (`Switching::past_the_wait`),
     written once the router stops refusing the load as busy (`LoadHooks::accepted`),
     is keyed the same way and is why the chip stops offering "switch now"
     once the load is under way. Until then — the wait for runs, and a busy
     spell after it — "switch now" and cancel both still act. `--now` is
-    marked past its wait before its own unload, which cannot be withdrawn. It is a separate file, not
-    a field rewritten into the switch file: a rewrite racing `cancel-switch`
-    could restore a withdrawn switch that the switcher's `still_pending`
-    would then believe. Markers are written through a uniquely named temp
-    file each, so two hurries never race on one. The same lesson as `Switching::still_pending`
-    (review of #350).
+    marked past its wait before its own unload, which cannot be withdrawn.
+    Each marker write uses a unique temp file, so two hurries never race
+    on one (review of #364).
   - **A hold's label is never user content** — `mecha run "<prompt>"` must
     not leave the prompt under `~/.mecha/holds`; only the subcommand name.
 - **Throughput is wall clock.** The server times a request only while it is
