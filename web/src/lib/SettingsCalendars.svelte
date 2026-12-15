@@ -170,5 +170,5 @@
     text-transform: none;
     letter-spacing: 0;
   }
-  .again { margin-left: 8px; background: none; border: none; padding: 0; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; }
+  .again { margin-left: 8px; background: none; border: none; padding: 0; color: var(--accent-400); font: inherit; cursor: pointer; text-decoration: underline; }
 </style>

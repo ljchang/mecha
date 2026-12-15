@@ -341,6 +341,7 @@ it is not in the first build.
 | C5 | How the owner's own edit to an event with guests is released | Directly, after the undo window, with the number of people who will be told |
 | C6 | Editing a recurring event | Offers *only this one* and *this and all following* |
 | C10 | Guests on an event the owner makes on the page (2026-12-14) | Added on the form and invited directly, with no outbox card, which was bad to use for one's own event. An invitation a model writes still stages |
+| C11 | Where the calendars on the page are chosen (2026-12-14) | In Settings → Calendars, once; the tab keeps only a tick per calendar to hide or show it, and its **Choose calendars…** link goes to Settings. Amends where C9's choice is made, not what it does. |
 | C7 | The cache | As §4 proposes: in `serve`'s memory, shown stale, refreshed behind |
 | C8 | Where the tab sits in the nav (2026-12-14) | Before Mail |
 | C9 | Which calendars are on the page, and whether a hidden one is remembered (2026-12-14) | Two choices, both kept by the server across reloads and restarts: a calendar is included or not, decided once, and one left out is not read; an included one can be ticked off and on |
