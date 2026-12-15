@@ -2,6 +2,7 @@
 //! Stream 1 carries CDP. Only the inside opens streams (2 and up), each for
 //! one proxy connection. The reader never waits for a stream to drain. A
 //! single writer visits ready streams in turn, one frame per visit.
+//! By design, the session ends when `retired` reaches 1,048,576 stream IDs.
 //!
 //! Stream 0 DATA is reserved for downloads. Version 1 refuses all such
 //! messages. When implemented, refuse an offer over the cap early, but
@@ -157,6 +158,10 @@ fn wake(w: &mut Option<Waker>) {
 }
 
 impl Channel {
+    fn finished(&self) -> bool {
+        self.dropped && self.sent_eof && self.credit.received_eof
+    }
+
     fn wake_both(&mut self) {
         wake(&mut self.reader);
         wake(&mut self.writer);
@@ -172,7 +177,9 @@ impl Channel {
             self.opening = false;
             return Some(empty(OPEN));
         }
-        if self.dropped && !self.closing {
+        // After shutdown, send the reply and EOF first. A peer still
+        // uploading needs RESET since nobody will return its credit.
+        if self.dropped && (!self.closing || (self.sent_eof && !self.credit.received_eof)) {
             return Some(empty(RESET));
         }
         // Only bytes consumed by AsyncRead can be returned. Coalesce tiny
@@ -208,6 +215,9 @@ impl Channel {
 #[derive(Default)]
 struct State {
     live: BTreeMap<u32, Channel>,
+    // A peer RESET frees the slot immediately. Only bytes already delivered
+    // (at most one window per handle) survive until read or dropped.
+    reset_input: HashMap<u32, VecDeque<u8>>,
     // None means peer RESET. Otherwise retain only counters to validate
     // crossing frames. Even after both EOFs a WINDOW may be in flight.
     // Identifiers are never recycled.
@@ -246,6 +256,11 @@ impl State {
         })
     }
 
+    fn retire(&mut self, id: u32) {
+        let c = self.live.remove(&id).unwrap();
+        self.retired.insert(id, Some(c.credit));
+    }
+
     fn next(&mut self) -> Option<Frame> {
         use std::ops::Bound::{Excluded, Unbounded};
         // Round robin, including when the peer chooses sparse stream ids.
@@ -259,10 +274,8 @@ impl State {
                     .find_map(|(&id, c)| c.next(id))
             })?;
         self.last = frame.id;
-        let c = &self.live[&frame.id];
-        if frame.kind == RESET || (c.dropped && c.sent_eof) {
-            let c = self.live.remove(&frame.id).unwrap();
-            self.retired.insert(frame.id, Some(c.credit));
+        if frame.kind == RESET || self.live[&frame.id].finished() {
+            self.retire(frame.id);
         }
         Some(frame)
     }
@@ -303,11 +316,18 @@ impl State {
                 credit.received_eof = true;
                 if let Some(c) = channel {
                     wake(&mut c.reader);
+                    // The peer's EOF can beat a pending RESET after drop.
+                    if c.finished() {
+                        self.retire(id);
+                    }
                 }
             }
             RESET => {
                 if let Some(mut c) = self.live.remove(&id) {
                     c.wake_both();
+                    if !c.dropped && !c.input.is_empty() {
+                        self.reset_input.insert(id, c.input);
+                    }
                 }
                 self.retired.insert(id, None);
             }
@@ -337,12 +357,16 @@ impl AsyncRead for Stream {
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         let mut state = self.shared.state.lock().unwrap();
+        if let Some(input) = state.reset_input.get_mut(&self.id) {
+            read_input(input, buf);
+            if input.is_empty() {
+                state.reset_input.remove(&self.id);
+            }
+            return Poll::Ready(Ok(()));
+        }
         let c = state.get(self.id)?;
         if !c.input.is_empty() && buf.remaining() > 0 {
-            let bytes = c.input.as_slices().0;
-            let n = buf.remaining().min(bytes.len());
-            buf.put_slice(&bytes[..n]);
-            c.input.drain(..n);
+            read_input(&mut c.input, buf);
             self.shared.ready.notify_one();
         } else if !c.credit.received_eof && buf.remaining() > 0 {
             c.reader = Some(cx.waker().clone());
@@ -350,6 +374,13 @@ impl AsyncRead for Stream {
         }
         Poll::Ready(Ok(()))
     }
+}
+
+fn read_input(input: &mut VecDeque<u8>, buf: &mut ReadBuf<'_>) {
+    let bytes = input.as_slices().0;
+    let n = buf.remaining().min(bytes.len());
+    buf.put_slice(&bytes[..n]);
+    input.drain(..n);
 }
 
 impl AsyncWrite for Stream {
@@ -403,11 +434,12 @@ impl Drop for Stream {
         let mut state = self.shared.state.lock().unwrap();
         if let Some(c) = state.live.get_mut(&self.id) {
             c.dropped = true;
-            if c.sent_eof {
-                let c = state.live.remove(&self.id).unwrap();
-                state.retired.insert(self.id, Some(c.credit));
+            if c.finished() {
+                state.retire(self.id);
             }
             self.shared.ready.notify_one();
+        } else {
+            state.reset_input.remove(&self.id);
         }
     }
 }
@@ -686,21 +718,148 @@ mod tests {
         }
     }
 
+    async fn relay(
+        capacity: usize,
+        accept: impl Fn(Stream) + Send + Sync + 'static,
+    ) -> (Opener, Stream, Stream) {
+        let (a, b) = duplex(capacity);
+        let (ar, aw) = split(a);
+        let (br, bw) = split(b);
+        let ((inside, first, open), (outside, second)) =
+            tokio::try_join!(Driver::inside(ar, aw), Driver::outside(br, bw, accept)).unwrap();
+        tokio::spawn(inside.run());
+        tokio::spawn(outside.run());
+        (open, first, second)
+    }
+
+    #[test]
+    fn drop_during_shutdown_drains_output_before_deciding_on_reset() {
+        for peer_eof in [false, true] {
+            let mut state = State::default();
+            state.insert(2, false).unwrap();
+            let c = state.get(2).unwrap();
+            c.output.extend_from_slice(b"reply");
+            c.closing = true;
+            c.dropped = true;
+            assert_eq!(state.next(), Some(frame(2, DATA, b"reply")));
+            assert_eq!(state.next(), Some(frame(2, EOF, &[])));
+            if peer_eof {
+                state.receive(frame(2, EOF, &[])).unwrap();
+            } else {
+                assert_eq!(state.next(), Some(frame(2, RESET, &[])));
+                // In-flight DATA can still cross our RESET.
+                state.receive(frame(2, DATA, b"body")).unwrap();
+            }
+            assert!(state.live.is_empty());
+            assert_eq!(state.next(), None);
+        }
+    }
+
+    #[tokio::test]
+    async fn shutdown_with_unread_body_resets_blocked_write_but_keeps_reply() {
+        timeout(LIMIT, async {
+            let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+            let (mut open, _a, _b) = relay(503, move |s| tx.try_send(s).unwrap()).await;
+            let mut client = open.open().unwrap();
+            let mut peer = rx.recv().await.unwrap();
+            client.write_all(&vec![0; CREDIT]).await.unwrap();
+            client.flush().await.unwrap();
+            let mut write = Box::pin(client.write_u8(1));
+            assert!(futures::poll!(&mut write).is_pending());
+
+            peer.write_all(b"refused").await.unwrap();
+            peer.shutdown().await.unwrap();
+            drop(peer);
+            assert_eq!(write.await.unwrap_err().kind(), ErrorKind::ConnectionReset);
+            assert_eq!(
+                client.flush().await.unwrap_err().kind(),
+                ErrorKind::ConnectionReset
+            );
+            assert_eq!(
+                client.shutdown().await.unwrap_err().kind(),
+                ErrorKind::ConnectionReset
+            );
+
+            // Wait for RESET before reading so it cannot race the assertion.
+            let mut reply = Vec::new();
+            let err = client.read_to_end(&mut reply).await.unwrap_err();
+            assert_eq!(reply, b"refused");
+            assert_eq!(err.kind(), ErrorKind::ConnectionReset);
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn refusals_release_slots_even_while_clients_hold_their_handles() {
+        timeout(LIMIT, async {
+            let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+            let (mut open, _a, _b) = relay(MAX_PAYLOAD, move |s| tx.try_send(s).unwrap()).await;
+            let body = vec![0; CREDIT];
+            let mut held = Vec::new();
+            for _ in 0..200 {
+                let mut client = open.open().unwrap();
+                let mut peer = rx.recv().await.unwrap();
+                client.write_all(&body).await.unwrap();
+                client.flush().await.unwrap();
+                assert!(futures::poll!(Box::pin(client.write_u8(1))).is_pending());
+                peer.write_all(b"no").await.unwrap();
+                peer.shutdown().await.unwrap();
+                drop(peer);
+                // Leave a byte buffered and keep the handle alive. Dropping it
+                // here would let the client abort and hide a leaked slot.
+                assert_eq!(client.read_u8().await.unwrap(), b'n');
+                held.push(client);
+            }
+            open.open().unwrap();
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn refused_post_over_the_relay_returns_403_and_releases_the_slot() {
+        use super::super::proxy::{Policy, Proxy, Reason};
+        use tokio_util::sync::CancellationToken;
+
+        timeout(LIMIT, async {
+            let proxy = Arc::new(Proxy::new(Policy::new(&[], &[]), CancellationToken::new()));
+            let handler = proxy.clone();
+            let (mut open, _a, _b) = relay(503, move |s| handler.serve(s)).await;
+            let mut client = open.open().unwrap();
+            let body = vec![0; 2 * CREDIT];
+            let head = format!(
+                "POST http://127.0.0.1/ HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {}\r\n\r\n",
+                body.len()
+            );
+            client.write_all(head.as_bytes()).await.unwrap();
+            let err = client.write_all(&body).await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ConnectionReset);
+            let mut reply = Vec::new();
+            let err = client.read_to_end(&mut reply).await.unwrap_err();
+            assert!(reply.starts_with(b"HTTP/1.1 403 Forbidden\r\n"));
+            assert_eq!(err.kind(), ErrorKind::ConnectionReset);
+            assert_eq!(proxy.refusals()[0].reason, Reason::Internal);
+            assert!(!open
+                .shared
+                .state
+                .lock()
+                .unwrap()
+                .live
+                .contains_key(&client.id));
+            open.open().unwrap();
+        })
+        .await
+        .unwrap();
+    }
+
     #[tokio::test]
     async fn stalled_stream_does_not_block_cdp_or_other_streams() {
         timeout(LIMIT, async {
             // Even the pipe is much smaller than one frame.
-            let (a, b) = duplex(503);
-            let (ar, aw) = split(a);
-            let (br, bw) = split(b);
             let (tx, mut rx) = tokio::sync::mpsc::channel(4);
-            let ((inside, mut first, mut open), (outside, mut second)) = tokio::try_join!(
-                Driver::inside(ar, aw),
-                Driver::outside(br, bw, move |s| tx.try_send(s).unwrap())
-            )
-            .unwrap();
-            tokio::spawn(inside.run());
-            tokio::spawn(outside.run());
+            let (mut open, mut first, mut second) =
+                relay(503, move |s| tx.try_send(s).unwrap()).await;
             let mut stalled = open.open().unwrap();
             let mut unread = rx.recv().await.unwrap();
             stalled.write_all(&vec![1; 256 * 1024]).await.unwrap();
@@ -799,26 +958,19 @@ mod tests {
         timeout(LIMIT, async {
             let proxy = Arc::new(Proxy::new(Policy::new(&[], &[]), CancellationToken::new()));
             let handler = proxy.clone();
-            let (a, b) = duplex(53);
-            let (ar, aw) = split(a);
-            let (br, bw) = split(b);
-            let ((inside, _a, mut open), (outside, _b)) = tokio::try_join!(
-                Driver::inside(ar, aw),
-                Driver::outside(br, bw, move |s| handler.serve(s))
-            )
-            .unwrap();
-            tokio::spawn(inside.run());
-            tokio::spawn(outside.run());
+            let (mut open, _a, _b) = relay(53, move |s| handler.serve(s)).await;
             let mut request = open.open().unwrap();
             request
                 .write_all(b"CONNECT 127.0.0.1:8080 HTTP/1.1\r\n\r\n")
                 .await
                 .unwrap();
+            // A complete request gets a clean EOF. The POST test above
+            // covers the refusal while the client is still writing.
+            request.shutdown().await.unwrap();
             let mut reply = String::new();
             request.read_to_string(&mut reply).await.unwrap();
             assert!(reply.starts_with("HTTP/1.1 403"), "{reply}");
             assert_eq!(proxy.refusals()[0].reason, Reason::Internal);
-            request.shutdown().await.unwrap();
         })
         .await
         .unwrap();
