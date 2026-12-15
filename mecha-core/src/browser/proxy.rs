@@ -160,7 +160,7 @@ impl Policy {
     }
 
     /// A fixture that also visits public sites must be able to await DNS.
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn for_tests_async<F>(
         resolve: impl Fn(String, u16) -> F + Send + Sync + 'static,
         waived: impl Fn(&str) -> bool + Send + Sync + 'static,
