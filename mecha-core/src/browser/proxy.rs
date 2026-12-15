@@ -250,21 +250,23 @@ enum Ask {
     },
 }
 
-/// Read one request head, up to the blank line. Returns the head and
-/// whatever of the body came with it.
-async fn read_head<S: AsyncRead + Unpin>(stream: &mut S) -> Option<(Vec<u8>, Vec<u8>)> {
+/// Read one request head, up to the blank line. `Ok` is the head and
+/// whatever of the body came with it. `Err(true)` is a head over the limit,
+/// which is answered; `Err(false)` is a client that went away, which has
+/// nobody to answer.
+async fn read_head<S: AsyncRead + Unpin>(stream: &mut S) -> Result<(Vec<u8>, Vec<u8>), bool> {
     let mut buf = Vec::with_capacity(1024);
     let mut chunk = [0u8; 2048];
     loop {
         if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
             let rest = buf.split_off(end + 4);
-            return Some((buf, rest));
+            return Ok((buf, rest));
         }
         if buf.len() >= MAX_HEAD {
-            return None;
+            return Err(true);
         }
         match stream.read(&mut chunk).await {
-            Ok(0) | Err(_) => return None,
+            Ok(0) | Err(_) => return Err(false),
             Ok(n) => buf.extend_from_slice(&chunk[..n]),
         }
     }
@@ -319,13 +321,23 @@ fn parse(head: &[u8]) -> Option<Ask> {
     }
     // One request a connection: the next one could name another host, and
     // this connection is tied to the addresses vetted for this one.
-    let mut out = format!("{method} {path} {version}\r\n");
+    //
+    // `Host` is written from the address that was vetted, never carried
+    // from the client (RFC 9110 §7.2). Carried, a request to an allowed
+    // name could ask the server behind it for any other name it also
+    // serves, and the owner's lists would have vetted the wrong one.
+    let authority = match url.port() {
+        Some(port) => format!("{}:{port}", url.host_str()?),
+        None => url.host_str()?.to_string(),
+    };
+    let mut out = format!("{method} {path} {version}\r\nHost: {authority}\r\n");
     for line in lines {
         if line.is_empty() {
             break;
         }
         let name = line.split(':').next().unwrap_or("").trim();
         if name.eq_ignore_ascii_case("connection")
+            || name.eq_ignore_ascii_case("host")
             || name.to_ascii_lowercase().starts_with("proxy-")
         {
             continue;
@@ -390,9 +402,15 @@ async fn carry<S>(mut stream: S, policy: &Policy, refusals: &Mutex<Vec<Refusal>>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let Ok(Some((head, rest))) = tokio::time::timeout(HEAD_TIMEOUT, read_head(&mut stream)).await
-    else {
-        return;
+    let (head, rest) = match tokio::time::timeout(HEAD_TIMEOUT, read_head(&mut stream)).await {
+        Ok(Ok(read)) => read,
+        Ok(Err(false)) => return,
+        // Too long, or too slow. A page with a very large cookie meets the
+        // first, and it is told and kept like any other refusal.
+        Ok(Err(true)) | Err(_) => {
+            refuse(&mut stream, refusals, "(not read)", 0, Reason::Malformed).await;
+            return;
+        }
     };
     let Some(ask) = parse(&head) else {
         refuse(&mut stream, refusals, "(unreadable)", 0, Reason::Malformed).await;
@@ -514,6 +532,27 @@ mod tests {
             String::from_utf8(head).unwrap(),
             "GET /a?b=1 HTTP/1.1\r\nHost: example.com\r\nAccept: */*\r\nConnection: close\r\n\r\n"
         );
+        // The server is asked for the name that was vetted, whatever the
+        // client's `Host` said, and for one when the client sent none.
+        for (request, want) in [
+            (
+                &b"GET http://example.com/ HTTP/1.1\r\nHost: other.example\r\nhost: third.example\r\n\r\n"[..],
+                "GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n",
+            ),
+            (
+                b"GET http://example.com:8080/ HTTP/1.1\r\n\r\n",
+                "GET / HTTP/1.1\r\nHost: example.com:8080\r\nConnection: close\r\n\r\n",
+            ),
+            (
+                b"GET http://[2001:db8::1]:8080/ HTTP/1.1\r\n\r\n",
+                "GET / HTTP/1.1\r\nHost: [2001:db8::1]:8080\r\nConnection: close\r\n\r\n",
+            ),
+        ] {
+            let Some(Ask::Plain { head, .. }) = parse(request) else {
+                panic!("a plain request");
+            };
+            assert_eq!(String::from_utf8(head).unwrap(), want);
+        }
         // Not the absolute form, not http, a user in the address, no port.
         for bad in [
             &b"GET /a HTTP/1.1\r\n\r\n"[..],
@@ -671,6 +710,17 @@ mod tests {
         assert_eq!(refused[0].reason, Reason::Internal);
         assert_eq!(refused[3].reason, Reason::Malformed);
         assert!(proxy.refusals().is_empty(), "a refusal is reported once");
+
+        // A head over the limit is answered and kept, not dropped.
+        // Exactly the limit and no blank line, so the proxy has read all
+        // of it when it answers and the reply is not lost to a reset.
+        let mut long = "GET http://example.com/ HTTP/1.1\r\nCookie: ".to_string();
+        long.push_str(&"a".repeat(MAX_HEAD - long.len()));
+        let reply = ask(&proxy, long).await;
+        assert!(reply.starts_with("HTTP/1.1 400 "), "{reply}");
+        let refused = proxy.refusals();
+        assert_eq!(refused.len(), 1);
+        assert_eq!(refused[0].reason, Reason::Malformed);
 
         // Nothing ever connected to the origin.
         let reached = tokio::time::timeout(Duration::from_millis(200), listener.accept()).await;
