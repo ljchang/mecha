@@ -439,6 +439,10 @@ mod tests {
             !profile.trusted_output,
             "a driver's answer is never vouched for"
         );
+        assert!(
+            profile.answer_shape.is_none(),
+            "a page can choose even a shaped answer"
+        );
     }
 
     /// `browse`'s reach is derived from the driver's registry: outside
