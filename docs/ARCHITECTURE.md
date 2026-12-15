@@ -5504,7 +5504,8 @@ to someone else's message is addressed by Graph, which follows a
 `Reply-To`. **A held reply follows a `Reply-To` too** (the owner's
 ruling, 2026-12-15, "with the card showing that address before Send"):
 it answers the addresses the message asks for (`reply_to_of`), and
-reply-all keeps the other recipients and drops the sender. Only a held
+reply-all keeps the other recipients and does not add the sender, who
+stays only if the message also named them among its recipients. Only a held
 reply has had a review show its list, so only it follows one; an unheld
 reply is addressed as before, Gmail's to the sender. The owner's own
 message and `from_only` do not follow it, and one that does not read as
