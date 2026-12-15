@@ -13,7 +13,10 @@
     dayLabel, whenLine, asOf, ageSeconds, troubles, layerHues, DAY_NAMES, MIN_DRAWN, VIEWS, viewOf, monthOf, pageBy, rangeLabel,
     draftAt, draftOf, editBody, deleteBody, guestLine, reached, HOLD_MS, REPEATS, shifted, DAY_MINUTES,
     STALE_AFTER, REFRESH_EVERY, SETTLE_MS, mayRefresh,
+    taskEvents, jobEvents, TASKS_LAYER, JOBS_LAYER, MECHA_HUES,
   } from './calendar.js';
+  import { features } from './features.svelte.js';
+  import { isShown } from './features.js';
 
   // Pixels an hour is tall in the grid.
   const HOUR = 48;
@@ -62,7 +65,63 @@
   const groups = $derived(layers(answer));
   // The columns of the hour grid: one day, or the week.
   const dates = $derived(view === 'day' ? [day] : weekDates(monday));
-  const shown = $derived(answer ? eventsOf(answer, hidden) : null);
+  // Mecha's own layers (§3.2): due tasks and the scheduled jobs' fires.
+  // Each is read apart from the calendars, so one that cannot be read says
+  // so on its own tick and takes nothing else off the page. The reverse
+  // does not hold: they are drawn on the calendars' grid, so with no
+  // calendar answer at all (the page's "could not be read" state) there
+  // is no grid and they are not shown either. Tasks are offered only
+  // while their feature shows.
+  let tasksBoard = $state(null);
+  let tasksError = $state('');
+  let jobsByMonth = $state({});
+  let jobsError = $state('');
+  const tasksOn = $derived(isShown(features.rows, 'tasks'));
+  const tasks = $derived(taskEvents(tasksBoard));
+  const jobs = $derived(jobEvents(jobsByMonth[month]));
+  const own = $derived([
+    ...(tasksOn && !calendarView.off[TASKS_LAYER] ? tasks.events : []),
+    ...(!calendarView.off[JOBS_LAYER] ? jobs.events : []),
+  ]);
+  async function readTasks() {
+    try {
+      const res = await fetch('/api/tasks');
+      if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
+      tasksBoard = await res.json();
+      tasksError = '';
+    } catch (e) {
+      tasksError = String(e?.message ?? e);
+    }
+  }
+  async function readJobs(m) {
+    try {
+      const res = await fetch(`/api/calendar/jobs?month=${m}`);
+      if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
+      const body = await res.json();
+      jobsByMonth[m] = body;
+      if (m === month) jobsError = body.error ?? '';
+    } catch (e) {
+      if (m === month) jobsError = String(e?.message ?? e);
+    }
+  }
+  $effect(() => {
+    if (tasksOn) untrack(readTasks);
+  });
+  $effect(() => {
+    const m = month;
+    untrack(() => readJobs(m));
+  });
+  // A job's fires are moments, and the month's cells hold three lines: a
+  // job that runs daily would take one in every cell, so the month view
+  // leaves the fires out and the tick says so.
+  const shown = $derived(answer ? [...eventsOf(answer, hidden), ...(view === 'month' ? own.filter((e) => e.kind !== 'job') : own)] : null);
+  // Read again on the page's timer, on coming back to it, and on Read
+  // again, so a task ticked off or a job switched off elsewhere does not
+  // sit beside events read since. A calendar write does not re-read them.
+  function readOwn() {
+    if (tasksOn) readTasks();
+    readJobs(month);
+  }
   const week = $derived(shown && view !== 'month' ? placeDays(shown, dates, zone) : null);
   const monthly = $derived(shown && view === 'month' ? placeMonth(shown, month, zone) : null);
   const unplaced = $derived(week?.unplaced ?? monthly?.unplaced ?? []);
@@ -90,6 +149,7 @@
   // failed tap's line off the page, nor a tap an unreadable file's.
   let readChoiceError = $state('');
   let tapError = $state('');
+  let { navigate } = $props();
   // Choosing which calendars are included at all, in place of the list.
   let choosing = $state(false);
   // Whether a calendar was put in or left out since choosing began: the
@@ -414,11 +474,17 @@
 
   $effect(() => {
     const again = setInterval(() => {
-      if (document.visibilityState === 'visible') refresh(month);
+      if (document.visibilityState === 'visible') {
+        refresh(month);
+        readOwn();
+      }
     }, REFRESH_EVERY);
     const tick = setInterval(() => minute++, 60_000);
     const seen = () => {
-      if (document.visibilityState === 'visible' && answers[month] && ageSeconds(answers[month]) > STALE_AFTER) refresh(month);
+      if (document.visibilityState === 'visible' && answers[month] && ageSeconds(answers[month]) > STALE_AFTER) {
+        refresh(month);
+        readOwn();
+      }
     };
     document.addEventListener('visibilitychange', seen);
     return () => {
@@ -476,7 +542,7 @@
   }
 
   const hues = $derived(layerHues(answer));
-  const tint = (layer) => `--h: ${hues.get(layer) ?? 258}`;
+  const tint = (layer) => `--h: ${MECHA_HUES[layer] ?? hues.get(layer) ?? 258}`;
   const span = (s) =>
     `top: ${(s.start / 60) * HOUR}px; height: ${(Math.max(s.end - s.start, MIN_DRAWN) / 60) * HOUR - 2}px; left: calc(${(s.col / s.cols) * 100}% + 1px); width: calc(${100 / s.cols}% - 3px);`;
   const stale = (e) => groups.some((g) => g.calendars.some((c) => c.key === e.layer && c.stale_since));
@@ -512,7 +578,7 @@
       <button class="pg word" onclick={newNow} title="New event">+ New</button>
     {/if}
     {#if answer}
-      <button class="pg" onclick={() => refresh(month)} disabled={refreshing} aria-label="Read again" title="Read again">↻</button>
+      <button class="pg" onclick={() => { refresh(month); readOwn(); }} disabled={refreshing} aria-label="Read again" title="Read again">↻</button>
     {/if}
   </div>
 
@@ -576,6 +642,25 @@
             {#if !choosing && g.calendars.length && g.calendars.every((c) => calendarView.excluded[c.key])}<div class="sub">none included</div>{/if}
           </div>
         {/each}
+        {#if !choosing}
+          <div class="group">
+            <div class="acct">mecha</div>
+            {#if tasksOn}
+              <label class="layer" style={tint(TASKS_LAYER)} title={tasksError ? `Could not be read: ${tasksError}` : 'Open tasks with a due date'}>
+                <input type="checkbox" checked={!calendarView.off[TASKS_LAYER]} onchange={(e) => (calendarView.off[TASKS_LAYER] = !e.currentTarget.checked)} />
+                <span class="dot"></span>
+                <span class="lname" class:hazardtext={tasksError}>Due tasks</span>
+                <span class="count">{tasksError ? 'unread' : tasks.unread ? `${tasks.unread} date${tasks.unread === 1 ? '' : 's'} not read` : ''}</span>
+              </label>
+            {/if}
+            <label class="layer" style={tint(JOBS_LAYER)} title={jobsError ? `Could not be read: ${jobsError}` : jobs.problems ? `${jobs.problems} job file${jobs.problems === 1 ? '' : 's'} could not be read; Scheduled jobs names them` : jobs.dense.length ? `Not drawn, as they run too often: ${jobs.dense.join(', ')}` : view === 'month' ? 'Drawn in the day and the week, not in the month' : 'When each scheduled job runs'}>
+              <input type="checkbox" checked={!calendarView.off[JOBS_LAYER]} onchange={(e) => (calendarView.off[JOBS_LAYER] = !e.currentTarget.checked)} />
+              <span class="dot"></span>
+              <span class="lname" class:hazardtext={jobsError || jobs.problems}>Scheduled jobs</span>
+              <span class="count">{jobsError ? 'unread' : jobs.problems ? `${jobs.problems} unread` : jobs.dense.length ? `${jobs.dense.length} too often` : view === 'month' ? 'day and week' : ''}</span>
+            </label>
+          </div>
+        {/if}
         {#if choosing}
           <div class="choose">
             <p class="sub">Tick the calendars to include. The rest are not read, and stay off this page until you tick them here again.</p>
@@ -743,6 +828,15 @@
         <span class="dtitle">{picked.title || 'untitled'}</span>
         <button class="pg" onclick={() => (picked = null)} aria-label="Close">×</button>
       </div>
+      {#if picked.kind === 'task'}
+        <div class="dline">Due {dayLabel(picked.start_time)}{picked.overdue ? ' · overdue' : ''}</div>
+        <div class="dline muted">A task{picked.project ? ` in ${picked.project}` : ''}, not an event.</div>
+        <div class="dacts"><button class="pg word" onclick={() => navigate('tasks')}>Open Tasks</button></div>
+      {:else if picked.kind === 'job'}
+        <div class="dline">Runs {whenLine(picked, zone).replace(/ – .*$/, '')}</div>
+        <div class="dline muted">The scheduled job “{picked.job}”, not an event.</div>
+        <div class="dacts"><button class="pg word" onclick={() => navigate('jobs')}>Open Scheduled jobs</button></div>
+      {:else}
       <div class="dline">{whenLine(picked, zone)}</div>
       <div class="dline muted">{picked.account} · {picked.calendar_name}{#if NOTED.includes(picked.status)} · {picked.status}{/if}</div>
       {#if picked.location}<div class="dline">{picked.location}</div>{/if}
@@ -765,6 +859,7 @@
             {#if picked.series_id}<button class="pg word danger" onclick={() => remove(picked, true)}>Delete this and all following</button>{/if}
           </div>
         {/if}
+      {/if}
       {/if}
     </div>
   {/if}

@@ -11,6 +11,8 @@
 // day before in half the world, and the persona week view already paid for
 // that once.
 
+import { CLOSED_STATUSES } from './background.js';
+
 export const DAY_MINUTES = 24 * 60;
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -539,6 +541,69 @@ export function layerHues(answer) {
     for (const c of a.calendars ?? []) hues.set(layerKey(a.account, c.id), Math.round((258 + i++ * 137.508) % 360));
   }
   return hues;
+}
+
+// ---------------------------------------------------------- mecha's own
+//
+// Due tasks and scheduled jobs beside the provider's events
+// (docs/CALENDAR-DESIGN.md §3.2). Each is given the shape of an event so
+// one placement draws all three views: a task is an all-day row on its due
+// date, a job's fire is a time with no length. Neither is an event: `kind`
+// says which, nothing writes one, and the detail links to its own page.
+
+/** The account name the two layers are grouped under. No mail account is
+ *  called this: `layerKey` of a real one holds its own name. */
+export const MECHA = '\u0000mecha';
+export const TASKS_LAYER = layerKey(MECHA, 'tasks');
+export const JOBS_LAYER = layerKey(MECHA, 'jobs');
+/** Their colours, fixed, so they do not move as calendars come and go. */
+export const MECHA_HUES = { [TASKS_LAYER]: 42, [JOBS_LAYER]: 195 };
+
+/**
+ * Open tasks with a due date (`/api/tasks`), as all-day rows. A closed task
+ * is left out; a due date that is not a date is counted in `unread`.
+ */
+export function taskEvents(board) {
+  const events = [];
+  let unread = 0;
+  for (const t of board?.items ?? []) {
+    if (!t?.due_at || CLOSED_STATUSES.includes(t.status)) continue;
+    const due = String(t.due_at).slice(0, 10);
+    if (!isDate(due)) {
+      unread += 1;
+      continue;
+    }
+    events.push({
+      kind: 'task', event_id: String(t.id), title: t.name ?? '', overdue: !!t.overdue, project: t.project ?? null,
+      start_time: due, end_time: addDays(due, 1), is_all_day: true, status: 'confirmed', attendees: [],
+      account: MECHA, calendar_id: 'tasks', calendar_name: 'Due tasks', layer: TASKS_LAYER,
+      key: `${TASKS_LAYER}\u0000${t.id}`,
+    });
+  }
+  return { events, unread };
+}
+
+/**
+ * Each scheduled job's fires in the month (`/api/calendar/jobs`), as times
+ * with no length. `dense` names the jobs that fire too often to draw, and
+ * `problems` counts the job files that did not load: a layer missing one is
+ * partly unread, not empty.
+ */
+export function jobEvents(answer) {
+  const events = [];
+  const dense = [];
+  for (const j of answer?.jobs ?? []) {
+    if (j.dense) dense.push(j.name);
+    for (const at of j.fires ?? []) {
+      events.push({
+        kind: 'job', event_id: j.name, title: j.description || j.name, job: j.name,
+        start_time: at, end_time: at, is_all_day: false, status: 'confirmed', attendees: [],
+        account: MECHA, calendar_id: 'jobs', calendar_name: 'Scheduled jobs', layer: JOBS_LAYER,
+        key: `${JOBS_LAYER}\u0000${j.name}\u0000${at}`,
+      });
+    }
+  }
+  return { events, dense, problems: Number(answer?.problems) || 0 };
 }
 
 // ---------------------------------------------------------------- edits

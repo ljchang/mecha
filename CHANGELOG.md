@@ -79,6 +79,14 @@ Records these wrote still load.
   events on the page, marked as old. Read-only in this release. Behind it,
   `mecha-mail events --from … --to …` prints every calendar's events in a
   window as JSON. The tab is shown while mail is on.
+- **Due tasks and scheduled jobs on the calendar tab.** Two layers under
+  **mecha** in the calendar list: an open task with a due date shows in
+  the all-day strip on that day, and each scheduled job shows as a thin
+  marker at the times it runs (in the day and the week; the month leaves
+  them out). Clicking one says what it is and links to
+  Tasks or Scheduled jobs; neither can be edited or dragged here. A job
+  that runs more than 120 times in the month is not drawn, and its tick
+  says so. The two ticks are remembered until the page is reloaded.
 - **Drag to move or resize on the calendar tab.** On the day and week
   views, drag an event to another time or day, or pull its lower edge to
   change when it ends. It snaps to a quarter hour and is held for the

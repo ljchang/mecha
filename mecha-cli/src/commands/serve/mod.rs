@@ -1180,6 +1180,11 @@ fn api() -> gate::Owned {
             get(calendar::events),
         )
         .at(
+            "/api/calendar/jobs",
+            Owner::Of(Feature::Mail),
+            get(calendar::job_fires),
+        )
+        .at(
             "/api/calendar/choice",
             Owner::Of(Feature::Mail),
             axum::routing::post(calendar::set_choice),
@@ -2672,6 +2677,7 @@ mod tests {
             ("/api/jobs/delete", Owner::Core),
             ("/api/features", Owner::Core),
             ("/api/calendar/events", Owner::Of(Feature::Mail)),
+            ("/api/calendar/jobs", Owner::Of(Feature::Mail)),
             ("/api/calendar/choice", Owner::Of(Feature::Mail)),
             ("/api/calendar/event", Owner::Of(Feature::Mail)),
         ] {

@@ -435,4 +435,42 @@ assert.equal(layerHues(null).size, 0);
   assert.equal(guestLine(3, false, false), '3 people will be told.');
 }
 
+
+// Mecha's own layers: a due task is an all-day row, a job's fire a moment.
+{
+  const { taskEvents, jobEvents, placeDays, TASKS_LAYER, JOBS_LAYER, layerKey } = await import('../src/lib/calendar.js');
+  const board = { items: [
+    { id: 7, name: 'Send the review', due_at: '2031-05-06', status: 'next', overdue: false },
+    { id: 8, name: 'Closed', due_at: '2031-05-06', status: 'done' },
+    { id: 9, name: 'No date', due_at: null, status: 'inbox' },
+    { id: 10, name: 'Odd date', due_at: 'soon', status: 'next' },
+  ] };
+  const tasks = taskEvents(board);
+  assert.equal(tasks.events.length, 1);
+  assert.equal(tasks.unread, 1);
+  assert.deepEqual([tasks.events[0].start_time, tasks.events[0].end_time, tasks.events[0].is_all_day, tasks.events[0].kind], ['2031-05-06', '2031-05-07', true, 'task']);
+  assert.equal(tasks.events[0].layer, TASKS_LAYER);
+  assert.deepEqual(taskEvents(null), { events: [], unread: 0 });
+  const jobs = jobEvents({ jobs: [
+    { name: 'brief', description: 'Morning brief', dense: false, fires: ['2031-05-06T11:30:00Z', '2031-05-07T11:30:00Z'] },
+    { name: 'sweep', description: null, dense: true, fires: [] },
+  ], problems: 2 });
+  assert.equal(jobs.problems, 2);
+  assert.equal(jobEvents(null).problems, 0);
+  assert.equal(jobs.events.length, 2);
+  assert.deepEqual(jobs.dense, ['sweep']);
+  assert.equal(jobs.events[0].title, 'Morning brief');
+  assert.equal(jobs.events[0].start_time, jobs.events[0].end_time);
+  assert.notEqual(jobs.events[0].key, jobs.events[1].key);
+  // No mail account's layer can be one of these.
+  assert.notEqual(layerKey('mecha', 'tasks'), TASKS_LAYER);
+  assert.notEqual(layerKey('mecha', 'jobs'), JOBS_LAYER);
+  // They are placed as events are: the task in the all-day strip, the fire in its day.
+  const week = placeDays([...tasks.events, ...jobs.events], ['2031-05-05', '2031-05-06', '2031-05-07'], 'America/New_York');
+  assert.equal(week.allDay.length, 1);
+  assert.equal(week.days[1].timed.length, 1);
+  assert.equal(week.days[1].timed[0].start, 7 * 60 + 30);
+  assert.equal(week.unplaced.length, 0);
+}
+
 console.log('ok   calendar');
