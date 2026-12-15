@@ -17,9 +17,9 @@ still worth knowing about, because the next person will otherwise re-derive it.
 ### A reply that went to the owner, and a chat that could not say what became of its drafts (2026-12-14)
 
 An Outlook reply the owner approved from a chat was delivered to the
-owner and to nobody else, and the outbox recorded it as sent. Found on
-2026-12-14 by reading the sent message back, a day after it went. The
-mechanism: `mail_reply` with no `message_id` answers the newest message
+owner and to nobody else, and the outbox recorded it as sent. It went
+at 01:09 UTC on 2026-12-13 and was found by reading the sent message
+back. The mechanism: `mail_reply` with no `message_id` answers the newest message
 in the thread (`reply_target`), and the newest was one the owner had
 sent. Gmail's path built the recipient list itself and already answered
 an own message's recipients; Outlook's handed the addressing to Graph,
@@ -131,8 +131,9 @@ That first start also warned that `vault__invoice_fetch` was a sender
 not routed through the outbox, which it is not: its destination is
 fixed in a definition root placed, and nothing it fetches leaves the
 box. #1053 (merged `5a32daa73`) has `Registry::senders` leave out a tool
-whose class resolves to `Workspace`, and the warning was gone from the
-first start after it was installed.
+whose class resolves to `Workspace`. The install at 18:30 UTC that day
+already carried it, but that start's log was not read; the first start
+read after it, at 04:15 UTC on 2026-12-15, logged no warning.
 
 ### Situated appraisal: a run appraised as it goes, its expectations judged, and a record read again when the charter changes (2026-12-10 to 12-13)
 

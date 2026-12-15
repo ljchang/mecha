@@ -5160,12 +5160,14 @@ feature; the long-running units were restarted at 04:28 UTC that day so
 a chat is offered `vault__invoice_fetch`. Read here on 2026-12-15: the
 installed `mecha` is `0.1.25 (git 3d59ed38f)`, which holds #1053, #1057
 and #1059; `mecha features` reads `invoices` as on; `mecha tools --json`
-lists `vault__invoice_fetch`; and `mecha-serve`'s start at 04:15 UTC
-logged no outbox warning, where its start of 2026-12-14 04:28 UTC logged
+lists `vault__invoice_fetch`; and `mecha-serve`'s start at 04:15 UTC on
+2026-12-15 logged no outbox warning, where its start of 2026-12-14 04:28 UTC logged
 one (the warning #1053 removed). There is still no
-`~/.mecha/statements`. This replaces the entry of 2026-12-14 02:31 UTC,
-which found no vault on the box. Not checked: the statement panel in a
-browser.
+`~/.mecha/statements`. This replaces the vault reading of 2026-12-14
+02:31 UTC, which found no vault on the box; that entry's deploy stands:
+another lane deployed main `c05c2b1f4` at 02:30 UTC that day on the
+owner's word, the build that first held the vault's mecha side. Not
+checked: the statement panel in a browser.
 
 ## What the measurements say
 
