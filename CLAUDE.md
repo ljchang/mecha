@@ -117,30 +117,23 @@ do it instead must be refused and surfaced to the user.
 
 **Hand implementation work to Codex on `gpt-6.3-astra` at effort `high`**
 (the owner's preference since 2026-12-15, to conserve Claude tokens); the
-brief, the verification of its diff and the push stay yours, because Codex's
-report is hearsay like any other.
+brief, the check of its diff and the push stay yours — its final report is
+hearsay like any other, so read the diff, not just the report.
 
-- **Run `codex exec` yourself, in the background, not the `codex-delegate`
-  relay.** The relay cannot add writable directories and its commands stop at
-  ten minutes, while a worktree's git metadata (the main checkout's `.git`),
-  the shared cargo target and the cargo lock all live outside the worktree:
-  `codex exec -C <worktree> -s workspace-write --add-dir <each of those>
-  --ignore-user-config -c 'model="gpt-6.3-astra"'
-  -c 'model_reasoning_effort="high"' -o <report> --json "<brief>"`, then read
-  only the report.
-- **The brief carries the machine's build rules** (the memory gate, `flock -o`
-  on the shared cargo lock, four jobs, offline, `-p <crate>` not the
-  workspace) — Codex knows none of them, and two uncapped builds once
-  OOM-killed the model server.
-- **Its sandbox has no network and cannot nest namespaces**: it cannot push,
-  and tests that need `bwrap` or a real browser may not run inside it — rerun
-  those outside before you push.
-- **It keeps `.git` read-only even under `--add-dir`**, so a checkout or
-  merge in the worktree is refused; on 2026-12-15 it committed from a
-  temporary worktree of its own and left the last branch to fast-forward.
-  Expect that, or do the branch moves yourself and give it one branch to edit.
-- A Codex CLI older than 0.177 does not offer the model
-  (`npm install -g @openai/codex@latest`).
+- **Run `codex exec` yourself in the background, not the `codex-delegate`
+  relay**, which cannot add writable directories and stops at ten minutes:
+  `-s workspace-write`, `--add-dir` for the shared cargo target and the
+  cargo lock's directory, `-c 'model="gpt-6.3-astra"'
+  -c 'model_reasoning_effort="high"'`, and `-o <file>` for its last message.
+  Measured on Codex CLI 0.177.4; 0.154.0 did not offer the model.
+- **Give it one branch and do the branch moves yourself**: it keeps `.git`
+  read-only even under `--add-dir`, so a checkout or merge is refused.
+- **The brief carries the build rules** (`HISTORY.md` 2026-10-03: an
+  uncapped workspace build OOM-killed the model server) — the memory gate,
+  `flock -o` on the shared lock, four jobs, offline, `-p <crate>`.
+- **Its sandbox bounds writes, not reads, and has no network.** It can read
+  `~/.mecha`, so name in the brief what it must not open; it cannot push, and
+  `bwrap` or real-browser tests may not run inside it — rerun those outside.
 
 ## Opening a pull request starts a loop you own
 
