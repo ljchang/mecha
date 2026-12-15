@@ -307,6 +307,16 @@ approves, and a release approved there is held to them.
   records the same one, so the forecast and the expectation cannot
   disagree about one release: both ask one method on the item whether
   the owner changed the draft, in its arguments or in its recipients.
+  An eighth site is in `appraisal.rs` again, ahead of the arm named
+  above: where the owner reported a problem with a sent draft, the error
+  is the run's own (`Agency::Own`) when `item.args == item.args_before`,
+  compared inline. A re-addressed draft passes, and the run would carry
+  the whole error for mail the owner had corrected before sending. It
+  asks the same one method. These eight were found by reading every use
+  of the two helpers, of `edited`, and of an inline comparison of the
+  two argument fields outside `outbox.rs`; the remaining uses of
+  `edited` are the "(edited)" marks on the listings, which the card's
+  recipients mark sits beside.
   Two more readers compare `args` to ask "is this still the draft that
   was assessed": `ensure_prediction_ready`, on every release, and
   `prediction_resolution`. A re-addressed draft is not the draft that was
@@ -455,7 +465,9 @@ is checked. A build from before the word reads it as not resolved, which
 is the safe direction.
 `distill.rs` writes the episode for a rejection that is not the owner's
 and has no reason as "it was rejected", so a replaced draft would enter
-the knowledge graph that way.
+the knowledge graph that way. (Once `rejection` yields the new case,
+below, the draft reaches the arm that prints the case's word instead;
+the episode still needs a sentence of its own.)
 `backlog.rs`, `outbox_depth` counts any `rejected` as the owner having
 given up on a commitment. And `brief/attempts.rs`, `act_of` (the
 `OwnerAct::DraftRejectedNotOwners` case, worded by `act_words`) tells a
@@ -513,8 +525,8 @@ tool's thread or recipients, so it is a message, and a chat's own.) The new
 `Actor` word also has to be placed in
 `Actor::least` (`closure.rs`), which spells out every pair so that a new
 one is a build error and not a silent default. So does the new
-`Rejection` case, where `sessions.rs` matches every case to count
-rejections it cannot attribute.
+`Rejection` case, where `mecha-cli`'s `commands/sessions.rs` matches
+every case to count rejections it cannot attribute.
 
 **What it costs, and what it does not.** `forecast::observe` looks at the
 patience window before it looks at the status. A draft replaced inside the
@@ -589,9 +601,9 @@ words, and each is cheap to change before its step is built:
    cards as they are today. First, because it is the one that stops a
    wrong send.
 2. **Recipients the owner can edit** (§3.5): the field, its two refusals,
-   the control on the card, the message the edit pins, the seven readers
+   the control on the card, the message the edit pins, the eight sites
    that must not call a re-addressed release unchanged, and the two that
-   ask whether it is still the draft that was assessed. One of the seven,
+   ask whether it is still the draft that was assessed. One of the eight,
    `appraisal_store::observe`, is edited again in step 6.
 3. **One card, and drafts on the thread in the Mail tab** (§3.2), with the
    outbox's verbs.
