@@ -18,7 +18,9 @@
 //! the driver's registry. `Subagent::new` derives `browse`'s reach from that
 //! registry, so a private tool added there would make `browse` declare
 //! private data and the interlock would refuse it from most chats; the test
-//! that names the driver's whole registry is what keeps one out.
+//! that keeps one out builds the driver the way a run does and names its
+//! whole registry (`setup::tests::the_browse_driver_holds_the_browser_and_nothing_else`
+//! in `mecha-cli`, which registers the tool).
 //!
 //! **Every reading is from outside** (`ToolOutput::from_outside`), and so is
 //! a proxy refusal, which names a host a page chose.
@@ -44,8 +46,17 @@ pub const BROWSER: &str = "browser";
 /// The tool a conversation calls.
 pub const BROWSE: &str = "browse";
 /// How many browsers may run at once, across every conversation in this
-/// process. A browser is a few hundred megabytes.
+/// process, however many agents it builds (each web chat builds its own). A
+/// browser is a few hundred megabytes.
 pub const MAX_BROWSERS: usize = 2;
+
+/// The seats [`MAX_BROWSERS`] counts: one set for the process, not one per
+/// [`Browse`].
+fn seats() -> Arc<Semaphore> {
+    static SEATS: std::sync::LazyLock<Arc<Semaphore>> =
+        std::sync::LazyLock::new(|| Arc::new(Semaphore::new(MAX_BROWSERS)));
+    Arc::clone(&SEATS)
+}
 /// How many turns a driver gets.
 pub const DRIVER_TURNS: u32 = 40;
 
@@ -99,9 +110,6 @@ struct Live {
 pub struct BrowserTool {
     launcher: Launcher,
     live: Mutex<Option<Live>>,
-    /// The browser's proxy stops with this token or when the browser is
-    /// dropped, whichever is first.
-    stop: CancellationToken,
     #[cfg(test)]
     policy: Option<Policy>,
 }
@@ -111,7 +119,6 @@ impl BrowserTool {
         BrowserTool {
             launcher,
             live: Mutex::new(None),
-            stop: CancellationToken::new(),
             #[cfg(test)]
             policy: None,
         }
@@ -226,7 +233,9 @@ impl Tool for BrowserTool {
                 return Ok(ToolOutput::err(format!("the browser cannot start: {why}")));
             }
             let chrome =
-                match Chrome::launch(&self.launcher, self.policy(ctx), self.stop.child_token())
+                // Its proxy stops when the browser is dropped, which is when
+                // the driver run ends.
+                match Chrome::launch(&self.launcher, self.policy(ctx), CancellationToken::new())
                     .await
                 {
                     Ok(chrome) => chrome,
@@ -287,8 +296,11 @@ impl Tool for BrowserTool {
         let refusals = refused(&chrome.refusals());
         let text = match (acted, reading) {
             (Ok(()), Ok(reading)) => format!("{}{refusals}", reading.render()),
+            // A failure is an error, page and all: the step verifier and the
+            // run's record read the flag, not the words (review of #1094).
             (Err(e), Ok(reading)) => {
-                format!("That did not work: {e:#}{refusals}\n\n{}", reading.render())
+                let text = format!("That did not work: {e:#}{refusals}\n\n{}", reading.render());
+                return Ok(ToolOutput::err(text).from_outside());
             }
             (_, Err(e)) => {
                 // The wire is gone: the next call starts a new browser.
@@ -311,17 +323,12 @@ pub struct Browse {
     /// started: nothing calls it.
     prototype: Subagent,
     build: BuildDriver,
-    seats: Arc<Semaphore>,
 }
 
 impl Browse {
     pub fn new(build: BuildDriver) -> Result<Self> {
         let prototype = build()?;
-        Ok(Browse {
-            prototype,
-            build,
-            seats: Arc::new(Semaphore::new(MAX_BROWSERS)),
-        })
+        Ok(Browse { prototype, build })
     }
 
     /// The driver's tools, for a test that names them.
@@ -361,7 +368,7 @@ impl Tool for Browse {
     }
 
     async fn call(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput> {
-        let Ok(_seat) = Arc::clone(&self.seats).try_acquire_owned() else {
+        let Ok(_seat) = seats().try_acquire_owned() else {
             return Ok(ToolOutput::err(format!(
                 "{MAX_BROWSERS} browsers are already running; wait for one to finish"
             )));
@@ -565,6 +572,8 @@ mod tests {
             .call(json!({"action": "click", "ref": "e99"}), &ctx)
             .await
             .unwrap();
+        assert!(out.is_error, "a failed action is an error");
+        assert!(out.external, "and the page under it is from outside");
         assert!(
             out.content.starts_with("That did not work"),
             "{}",
@@ -579,6 +588,7 @@ mod tests {
             )
             .await
             .unwrap();
+        assert!(out.is_error);
         assert!(
             out.content.contains("only http and https"),
             "{}",
