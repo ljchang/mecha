@@ -30,7 +30,7 @@ options and a recommendation. The owner's words are quoted.
 | BR5 | **Unattended runs may browse**: the open browser for owner-written schedules, site sessions read-only, writes wait (§8). "go with recs". Refined 2026-12-15, "go with your recs": a schedule that carries its last answer may not browse, and the owner is told when it is written or edited (§8 item 2); step 6 later lets a browse-only schedule carry. |
 | BR6 | **The open browser's live view needs no passkey**; a site session's keeps it (V16). "go with recs". |
 
-The macOS rulings, BRM1 and BRM2 (2026-12-15), are in §12, beside the
+The rulings from the macOS work, BRM1 and BRM2 (2026-12-15), are in §12, beside the
 measurements they rest on.
 
 ## 1. What changes, and what must not
@@ -678,9 +678,8 @@ what narrow the first step; nothing here removes the second.
   `--no-sandbox`. A host that allows them, and the Mac's VM (§12.2 item
   7), runs Chromium's sandbox. On a Mac a probe that finds no user
   namespaces refuses the start rather than dropping the layer, because
-  there the layer was measured to work. So the outer wall and this one
-  rule differ;
-  only the outer wall differs: `bwrap --unshare-all` on Linux, a VM with
+  there the layer was measured to work. So two things differ by wall:
+  this rule, and the wall itself: `bwrap --unshare-all` on Linux, a VM with
   `--network none` on a Mac. It is built in `browser::relay`, and the frame
   layout is that module's to state.
   - **Stream 0 is control.** A version handshake, then download offers.
@@ -707,7 +706,13 @@ what narrow the first step; nothing here removes the second.
   refusing the download at the cap, so a declared size that lies, or a
   server that gave none, writes nothing over it. It resolves the
   destination on its own side through `ToolCtx::resolve` into the run's
-  folder. The bytes come on a fresh stream.
+  folder. The bytes come on a fresh stream. The only writable place in
+  the VM is the `/tmp` tmpfs, which holds the profile and every download
+  whole before it is offered, so step 1's cap and `--memory` are one
+  constraint there: a download over the cap fills guest memory, not the
+  Mac's disk, and `--memory` is set above the cap plus Chromium's own
+  need (§12.4, from M-C13 measured with Chromium, not a monty worker's
+  figure).
 - **The flags are research §3 option A's**, with the name and label
   above: an absolute path to a pinned
   `container` CLI, a pinned kernel (`-k`) and `vminit` (`--init-image`),

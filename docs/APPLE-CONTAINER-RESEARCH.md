@@ -83,7 +83,7 @@ So the recommendation is the third option in the brief:
 
 | | Finding | Mark |
 |---|---|---|
-| Latest release | **1.6.1, 2026-10-23** when this was written. 1.6.0 was 2026-10-20 and 1.5.0 2026-09-29. The measurements added 2026-12-15 (M-C4 in part, M-C7, M-C8, M-C9 in part) were on 1.7.1, released 2026-11-06 | [V] releases API |
+| Latest release | **1.6.1, 2026-10-23** when this was written. 1.6.0 was 2026-10-20 and 1.5.0 2026-09-29. The measurements added 2026-12-15 (M-C4 in part, M-C7, M-C8, M-C9 in part) were on 1.7.1, from Homebrew (`container --version`), whose release date is 2026-11-06 on the releases page | [V] releases API, for 1.6.1 |
 | First 1.0 | **1.0.0, 2026-06-09**, a year after 0.1.0 (2025-06-09). 0.12.3 (2026-04-30) was the last 0.x | [V] |
 | Versioning | "Its release versions are product versions, not semantic versions." The CLI "generally" keeps compatibility within a major release, but "breaking changes may occur occasionally". `cluster` is experimental | [V] README at 1.6.1 |
 | Breaking changes since 1.0 | ⌨️ CLI breaks in 1.3.0 (`--scheme auto` removed) and 1.5.0 (`k8s start` removed). 👩‍💻 API breaks in 1.4.1 (`system status` shape; JSON no longer escapes `/`). 1.0.0 itself reshaped the `ls`/`inspect` JSON of containers, images, networks and volumes | [V] release notes |
@@ -335,7 +335,7 @@ The costs:
 
 | Axis | Linux: bwrap + `systemd-run` | macOS: Seatbelt | macOS: `container` (option A) |
 |---|---|---|---|
-| **Network** | Every namespace unshared, nothing bound [V] (`Confinement::argv`) | `(deny network*)`, as designed for poppler's per-call profile (`DOCUMENT-EXTRACTION-DESIGN.md` §3.1) [I for the worker] | `--network none` creates **no interface at all** (`Utility.containerConfigFromFlags` sets `config.networks = []`; another network beside `none` is refused) [V]. The VM keeps vsock to its own runtime helper, which carries stdio and the agent [V] (`vminitd` `StandardIO`). Whether a guest process can open `AF_VSOCK` is M-C7: the framework's seccomp profile denies it, but no seccomp is on by default (next row) [V] |
+| **Network** | Every namespace unshared, nothing bound [V] (`Confinement::argv`) | `(deny network*)`, as designed for poppler's per-call profile (`DOCUMENT-EXTRACTION-DESIGN.md` §3.1) [I for the worker] | `--network none` creates **no interface at all** (`Utility.containerConfigFromFlags` sets `config.networks = []`; another network beside `none` is refused) [V]. The VM keeps vsock to its own runtime helper, which carries stdio and the agent [V] (`vminitd` `StandardIO`). A guest process **can** open `AF_VSOCK`, and nothing listened on the host (M-C7, measured 2026-12-15, §8): the framework's seccomp profile would deny it, but no seccomp is on by default (next row) [V] |
 | **Filesystem** | Only the static binary, read-only at `/monty`. The root is empty and read-only [V] | Deny-default with explicit reads (the libraries a Mach-O names), and the home denied, as designed for poppler (§3.1 there) [I for the worker] | The guest sees its image and only the shares named with `-v`/`--mount`, each a virtiofs mount. Option A names none [V] (technical overview, "Privacy"). `--read-only` exists [V]; whether a scratch image boots with it is M-C4, since #1737 reports bootstrap failing on images without a writable `/etc` |
 | **Memory** | cgroup `memory.max` (`[sandbox] memory_mb`); a kill reads `End::Backstop` [V] | **None.** `ulimit -v`, `-d` and `-m` of 1 GiB all fail to set on macOS 26.6.2, and a 3 GiB string then allocates (RSS 3.23 GB) [V] (CI run 41145654354). Monty's own allocator limit is the only bound | **The VM's RAM is a hard ceiling** (`--memory` + 128 MiB), with a cgroup limit of `--memory` inside the guest [V] (`LinuxContainer.Configuration.memoryInBytes`, `RuntimeService`). Enforcement by the guest's OOM killer is M-C5 |
 | **CPU** | cgroup `cpu.max` (`[sandbox] cpus`) [V] | `RLIMIT_CPU` and the wall clock, as designed for poppler (§3.1 there) [I for the worker] | `--cpus` vCPUs (+1 overhead) and a guest cgroup limit [V] |
@@ -804,8 +804,9 @@ container kill ac-host ac-sleep ac-mem ac-busy ac-idle 2>/dev/null; container de
   killed client leaves its VM running).
 - M-C1, M-C2 and M-C13 decide whether the cost is acceptable beside
   bwrap's 4 ms.
-- M-C5, M-C7 and M-C8 decide whether the isolation table in §4 holds as
-  written.
+- M-C5 decides whether the isolation table in §4 holds as written. M-C7
+  and M-C8 are measured (§8): vsock is open to a guest process, and the
+  CLI works under an empty environment with nothing of the host's leaking.
 - M-C12 decides whether `mecha serve` can drive it at all.
 
 ---
