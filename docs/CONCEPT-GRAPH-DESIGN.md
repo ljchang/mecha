@@ -128,7 +128,9 @@ It is not an execution log.
 Two consequences.
 
 **A new per-call execution record, for future runs.** Versioned. This is
-the first thing to build, and the Autopilot verifier can share it.
+the first thing to build. The run-conclusion work can share it: #1079
+derives a run's conclusion from its record, and the verifier planned on
+top of that ("Autopilot") is drafted outside this repository.
 
 | Field | Detail |
 |---|---|
@@ -451,7 +453,7 @@ v1's test could pass without measuring anything. The contract:
 | Candidate | Mined; untested or inconclusive | No |
 | Tested | Its prediction held on held-out records | In shadow only: looked up and logged, never shown |
 | Provisional | Admitted for delivery | Yes, marked provisional |
-| Held | Verified independently after delivery, several times | Yes |
+| Held | Verified after delivery, several times, each by an origin independent of the delivery | Yes |
 | Retired | Contradicted, rarely verified, split or superseded | No; remembered so it is not proposed again |
 
 Within Candidate and Tested, rival concepts for the same situation are
@@ -482,9 +484,12 @@ never happens. So **admission is computed, with no owner gate**:
   a retry, or anything a concept's own delivery produced are one origin.
   A run that followed a delivered concept never corroborates it.
 - **Useful use** (the concept was delivered, the run acted on it, the
-  outcome was verified independently, no correction followed) can keep a
-  concept alive and raise it to held. It never counts as independent
-  confirmation.
+  outcome was verified independently, no correction followed) keeps a
+  concept alive and can move its corroboration to repeated (§5.3). It
+  moves along that column only: it never changes status, and never
+  counts as independent confirmation. A concept becomes held only on
+  verification from an independent origin, which a run that was handed
+  the concept is not.
 - **A brake.** A contradiction or the owner's correction demotes at
   once. Demotion is reversible and carries a reason; nothing is deleted.
 - **A list the owner can read and revoke**, which nothing waits on.
@@ -583,7 +588,7 @@ earlier runs read.
 | **Programs** | The library takes programs a run actually wrote. A recorded program that implements an admitted read computation may enter `library_consolidate::round` for replay-checked refactoring. A concept is not compiled into a program, and a write or send procedure cannot enter at all |
 | **Skills** | A procedure with a write, a send, or a decision the record does not settle becomes a draft for the owner's review, under the restrictions for agent-made skills |
 | **Reappraisal** | Runs on a charter change today; step 8 adds a concept change |
-| **Knowledge graph** | Its entities are pointed at by id, never copied |
+| **Knowledge graph** | Its entities are pointed at by id plus the one stable identifier of §5.1. That identifier is the only graph content stored here, and forgetting covers it (step 4) |
 
 ## 13. Build order
 
@@ -593,7 +598,7 @@ earlier runs read.
 | 1 | The per-call execution record (§4) | New runs record effect, disposition and digests; compatibility tests pass for every existing reader |
 | 2 | Freeze, in writing: which sessions are eligible, how they are grouped, and what the census measures: `CONCEPT-CENSUS-DESIGN.md` | Done before any record is read |
 | 3 | The walker and a **census**: counts only, read-only, bounded, over completed sessions the existing readers already admit (`runlog::Scan::admits` and the narrower transcript rules), no session with an active writer, with the owner's go-ahead | A report: eligible sessions, repeated arrangements across services, usable outcomes, clean support, eligible prediction points, independent held-out matches |
-| 4 | Forgetting: suppression, dependency registration and deletion tests | See below. Covers nodes, manifest rows, indexes, queued work, weights, learned types, prediction records and shadow logs. Built before anything that names a session is written |
+| 4 | Forgetting: suppression, dependency registration and deletion tests | See below. Covers nodes, manifest rows, indexes, queued work, weights, learned types, prediction records, shadow logs and the stable identifiers kept for graph entities (§5.1). Built before anything that names a session is written |
 | 5 | The evaluation contract (§8), the split manifest, then projection into the memory store | Frozen before any mining. The manifest names session identifiers, so it is protected and forgettable from its first write |
 | 6 | The miner over the pattern language | On fixtures it finds the authored patterns and none of the negatives. On real records: at least one concept passes held-out prediction at the declared effect size, or the result is reported inconclusive against step 3's counts |
 | 7 | A shadow reader: lookups logged, nothing shown. Only for concepts that passed step 6 | Shadow matches line up with what later happened at a stated rate |
@@ -602,8 +607,13 @@ earlier runs read.
 | 10 | Proposed edges; reinterpretation; organising structure (§10) | Each its own measure |
 
 Steps 0 and 2 touch no records. Steps 3 and 5 read the owner's sessions,
-so they are not free of risk as v1 claimed: they copy no content, write
-counts and identifiers only, and wait for the owner's word.
+so they are not free of risk as v1 claimed: they copy no content and
+write counts and identifiers only. Reading the owner's sessions is its
+own consent, separate from rule 5, which is about admission. That
+consent is given: ruling 2 names the census, and ruling 5 ("fine to use
+existing data") is read here as covering step 5's manifest, which reads
+the same sessions, holds identifiers only, and is protected and
+forgettable from its first write. No step stops to ask again.
 
 **Forgetting comes before the first write (step 4).** In order: extend
 the store's identity check (`sql::check_identity`) for the new record
