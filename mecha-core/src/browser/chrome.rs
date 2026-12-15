@@ -327,16 +327,21 @@ fn jail_args(launcher: &Launcher, scratch: &Path, inside: &Inside) -> Result<Vec
     let mecha = crate::work::mecha_home()?;
     let home =
         dirs::home_dir().context("cannot determine the owner's home for the browser jail")?;
-    for (name, path) in [
-        ("mecha home", Some(mecha)),
-        ("owner's home", Some(home)),
-        ("mecha home", crate::work::owner_mecha_home()),
-        ("owner's home", crate::work::owner_home()),
+    // A home inside the bound directory is the whole of it; for the mecha
+    // home, a directory inside it is enough (`~/.mecha/vault/chrome`).
+    for (name, path, inside_too) in [
+        ("mecha home", Some(mecha), true),
+        ("owner's home", Some(home), false),
+        ("mecha home", crate::work::owner_mecha_home(), true),
+        ("owner's home", crate::work::owner_home(), false),
     ] {
         let Some(path) = path else { continue };
         let path = crate::work::as_it_would_resolve(&std::path::absolute(path)?);
         if path.starts_with(browser_dir) {
             bail!("refusing a browser directory that contains the {name}. Set {BROWSER_ENV} to a browser in its own directory");
+        }
+        if inside_too && browser_dir.starts_with(&path) {
+            bail!("refusing a browser directory inside the {name}. Set {BROWSER_ENV} to a browser in its own directory");
         }
     }
     a.extend([
@@ -705,6 +710,14 @@ mod tests {
         std::os::unix::fs::symlink(&unsafe_launcher.browser, &link).unwrap();
         unsafe_launcher.browser = link;
         assert!(jail_args(&unsafe_launcher, scratch, &inside).is_err());
+
+        // A browser kept inside the mecha home would bring that part of it.
+        let kept = home.dir().join("vault");
+        std::fs::create_dir(&kept).unwrap();
+        unsafe_launcher.browser = kept.join("chrome");
+        std::fs::write(&unsafe_launcher.browser, b"").unwrap();
+        let err = jail_args(&unsafe_launcher, scratch, &inside).unwrap_err();
+        assert!(err.to_string().contains("inside the mecha home"), "{err}");
     }
 
     #[test]
