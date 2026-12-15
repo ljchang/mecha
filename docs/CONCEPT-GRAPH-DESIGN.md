@@ -74,6 +74,23 @@ More than v1 said. The design extends these; it does not start a store.
 | Program library | `tool::library`, `library_consolidate`, `code_replay` | Proposal, replay check, admission and rollback for code-mode programs a run actually wrote. Reads only, no egress |
 | Knowledge graph | mecha-graph | The owner's world: entities and facts, with review and a provisional tier |
 
+**This replaces the working design in `MEMORY-RETENTION-DESIGN.md` §9**,
+of which `tool::concepts` is the first form (that document's §10). Three
+things change, and where the two disagree this document is the current
+one:
+
+| Retention §9 | Here |
+|---|---|
+| Extraction is a local model call returning relations, run twice (§9.2) | Extraction is code over the record and reads no prose (§6). A model proposes only candidates in the pattern language (rule 4) |
+| A concept must hold a higher-order link (`causes`, `enables`, `prevents`) and its identity is that structure (§9.1) | `caused` and `enabled` are proposed edges, untrusted, and outside a concept's identity (§5.2, §5.5). Identity is the observed and derived structure |
+| A model-proposed stage, listed there as not built (§9.1, §10) | Specified by rule 4 and the four gates of §7.1 |
+
+What stands from §9: the configuration is the concept and the name is
+only an index; reuse is filling slots; retrieval in two stages, a cheap
+filter then structural matching; evaluation by counting; and its open
+questions (§9.3), which the census and step 6 are the first measurements
+of.
+
 What is missing is the middle: a **structural** representation general
 enough to cover more than two hand-written arrangements, linked to
 episodes, entities and outcomes, with a test for admission.
@@ -248,7 +265,7 @@ capture are four different units, and they overlap.
 Proposed: a graph episode is, to start, **one completed single-run
 session**. Completed means: one closed run, full checkpoint coverage, no
 active writer and no unfinished resume. Multi-run sessions and task-level spans come later, with a
-boundary rule written first (the retention design's §8 is the place).
+boundary rule written first, in this document.
 
 Outcomes join at their real scope, and not all join to one episode:
 
@@ -660,6 +677,7 @@ and mining later.
 | Programs kept only if a re-run passed: 32.7 → 40.4 | Published | Agent read |
 | Strict admission beats later clean-up by 15–26 points; selection collapses near two hundred items | Published | Agent read |
 | Knowledge-graph accept rates by class | mecha-graph at `86b274a` | Agent survey |
+| Verbatim quotes on about 98% of claims, full support on about 37% (§5.2) | The mecha-graph session's research, as it reported it | Not read by me; not in this repository |
 | Structural-form learning | Kemp and Tenenbaum | From memory of the paper; described in two of the §16 papers |
 
 No measurement here comes from this machine's concept data. Step 3

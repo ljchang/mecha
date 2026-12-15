@@ -39,7 +39,9 @@ no `Test`, no `Driven`, and `Experiment` only inside an experiment home.
 Reported for the whole store, before any eligibility rule:
 
 - files listed; files with no readable header; hidden for each of the
-  three marks (`Scan::hides_test`, `hides_experiment`, `hides_driven`);
+  three marks (`Scan::hides_test`, `hides_experiment`, `hides_driven`,
+  each asked only after `admits` has refused the session, as their own
+  documentation requires);
 - admitted sessions by `SessionKind`, with `None` (a row from before the
   field, or a kind this build cannot name) as its own row.
 
