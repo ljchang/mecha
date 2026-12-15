@@ -5,6 +5,7 @@
 //! the same trait object, so the agent loop never learns the difference.
 
 pub mod ask;
+pub mod browse;
 pub mod builtin;
 pub mod code;
 pub mod concepts;
