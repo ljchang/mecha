@@ -335,13 +335,14 @@ approves, and a release approved there is held to them.
   `appraisal.rs` (twice, one an inline comparison), `success::derive`,
   `attempts.rs` (`Draft::of`), `brief/attempts.rs` (`act_of`),
   `forecast::observe`, `appraisal_store::observe`, `distill.rs`,
-  `Outbox::record_outcome`, and `mecha-mail`'s `rules.rs`
+  `OutboxStore::record_outcome`, and `mecha-mail`'s `rules.rs`
   (`Mailbox::staged_fate`, the mail rules' ledger), with
   `ensure_prediction_ready` and `prediction_resolution` asking the same
   of a forecast, and `counterfactual::draft_verdict` waiting for a
-  caller. Each asks through `edited`, `owners_edit` or the two fields
-  directly, so with the list in `args` each is right with no change, and
-  so is a reader not written yet. That is the reason for the choice: the
+  caller. Each asks through `edited`, `owners_edit`, the two fields
+  directly, or `writing_outcome` (below), so with the list in `args` each
+  is told the draft changed with no change of its own, and so is a reader
+  not written yet. That is the reason for the choice: the
   record says what happened, and no reader has to know about recipients
   to read it truly. The protection from replacement (§3.6) reads
   `edited` too, and needs nothing more.
@@ -363,9 +364,19 @@ approves, and a release approved there is held to them.
   released, for `act_of`; no drafting verdict, for the appraisal. The
   third is `OutboxItem::drafting_verdict_signs`, which reads `edited`
   for a sent draft, so a draft the owner only re-addressed would sign a
-  verdict against the drafting. It reads the word instead.
-  `WritingTally::of` and `distill.rs` already match every word, so they
-  are build errors as they stand. Every reader that asks only `edited`
+  verdict against the drafting. It reads the word instead. Two more
+  compare the word by `==`, so the compiler does not find them either:
+  `success::derive`'s `sent_unchanged` filter, which picks the drafts
+  kept as examples of good writing, and `OutboxItem::owners_unchanged_release`,
+  which `derive` and `attempts.rs` (`Draft::of`) gate on. They answer
+  different questions, and the document answers both. A draft the owner
+  only re-addressed went out as the model wrote it, so its body is still
+  an example of good writing, and `sent_unchanged` takes the new word as
+  well as `SentUnchanged`. The owner did act on it, so it is not an
+  unchanged release, and `owners_unchanged_release` stays
+  `SentUnchanged` alone; `Draft::of` then files it as edited, which is
+  true. `WritingTally::of` and `distill.rs` already match every word, so
+  they are build errors as they stand. Every reader that asks only `edited`
   or the two fields is told the truth either way.
 - **The addresses are never mined.** `mecha reflect` mines
   `diff(args_before, args)` as the owner's rewriting, through
@@ -425,7 +436,7 @@ design says so and does not hide it.
 
 **How much of this exists.** Since #1057, `reply_to_only` and
 `recipients_refusal` take a To and Cc set and compare as sets (`Exactly`),
-and `Graph::reply` still refuses a named list together with reply-all,
+and `OutlookProvider::reply` still refuses a named list together with reply-all,
 which a held reply-all never asks for (above). Step 1 builds on that and
 adds: the pin as the release's input, handed to the mail server with the
 call; the comparison on both providers; the read behind the web card; and
@@ -678,7 +689,8 @@ words, and each is cheap to change before its step is built:
    the edit records; `writing_outcome`'s word for a draft only
    re-addressed, with its arm in `distill.rs`, `act_of` and the
    appraisal's drafting verdict, their wildcards removed, and in
-   `drafting_verdict_signs`; and the miner leaving the key out. A test
+   `drafting_verdict_signs` and `success::derive`'s `sent_unchanged`;
+   and the miner leaving the key out. A test
    per reader named in §3.5 shows a re-addressed draft read as changed,
    so that the reason for the choice is measured and not only argued,
    and one shows a draft both reworded and re-addressed mined for its
