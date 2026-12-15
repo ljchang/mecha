@@ -58,7 +58,7 @@ funnel's rows are disjoint and sum to the admitted population.
 | # | Reason code | The check | Read from |
 |---|---|---|---|
 | 1 | `too_large` | The file is at most 32 MiB | File length |
-| 2 | `torn` | The file ends in a newline, has no empty line, and every line deserialises as a `session::Record` with no leniency. A record kind this build cannot name fails here | The same rule as `memory_session::recording::records`, restated in the census because that module is behind a build feature; not `Session::parse`, which skips bad lines |
+| 2 | `torn` | The file ends in a newline, has no empty line, and every line deserialises as a `session::Record` with no leniency and no duplicate key. A record kind this build cannot name fails here. The records whose content the census rebuilds (`Message`, `Extend`, `LateResult`) must also re-encode to exactly what was read, so nothing in them was dropped. Other records are not held to that: an outcome written before a later `RunStats` counter existed re-encodes with the counter added, and an old row is not a torn one | The rule of `memory_session::recording::records` for content records, restated in the census because that module is behind a build feature; not `Session::parse`, which skips bad lines |
 | 3 | `kind_unknown` | `SessionMeta::kind` is recorded | Header |
 | 4 | `no_outcome` | At least one `Record::Outcome` | A run the provider failed, or a killed process, leaves none (`Session::record_outcome`) |
 | 5 | `several_runs` | Exactly one `Record::Outcome`, **and** exactly one user message that opens a run: the first message is the only user message holding no `Block::ToolResult`. A steer folds into the message carrying tool results, so it does not count as a second opening | Messages in file order |
@@ -174,7 +174,7 @@ have any failed call.
 Uses the pattern language's extractor, so the census is built on top
 of #1102. For each eligible session
 with shapes known, `tool::pattern::extract` over its server-named tools,
-with an empty refusal set.
+with the refusal set of §6: the session's staged calls.
 
 - Sessions showing `Kind::Bracket`, `Kind::Linked`, neither; and sessions
   that could not be asked (shapes unknown).
@@ -260,7 +260,7 @@ them after.
 | Reading | Condition |
 |---|---|
 | **Enough to build the miner** | Counting independent scoreable points (§7.3), which are at most one per origin group: at least 30 on the test side, with at least 5 succeeded and at least 5 not; and at least 90 on the train side. The two are sized to bind together under §7.6's 60 / 20 / 20 cut |
-| **Thin: record more first** | Anything less. The report then also gives the monthly rate of new independent scoreable points over the last three complete calendar months, each origin group dated by the end of the session that supplies its point, so "how long until enough" has an estimate |
+| **Thin: record more first** | Anything less. The report then also gives the monthly rate of new independent scoreable points over the last three complete calendar months in UTC (the zone `RunStats::ended_at` is written in), each origin group dated by the end of the session that supplies its point, so "how long until enough" has an estimate |
 | **Inconclusive** | More than a tenth of the `.jsonl` files found (those listed plus those with no readable header) have no readable header; or more than a tenth of admitted sessions are `torn` (tornness is only asked of admitted sessions, so it has its own denominator); or a store an outcome join needs could not be read. Nothing is concluded either way |
 
 **What "enough" licenses.** Building the miner, and nothing about what
@@ -276,6 +276,18 @@ differences, with the match rate as its own parameter and the
 correction for several candidates applied. The bar here is set where
 mining becomes worth trying; a miner that then finds nothing it can
 tell from noise reports inconclusive, which is a result.
+
+**Validation has no floor of its own.** It is cut to the same size as
+the test side, so the test floor implies about as many points there;
+the report prints its count, and step 5 declares the selection budget
+against it.
+
+**The census must be built with `memory-prototype`.** The memory store's
+delivery stems are matched by `agent::is_recall_delivery` only under
+that feature. A build without it could not see those deliveries and
+would count the sessions that got them as independent, so such a build
+gives no independence counts and reads inconclusive. The installed
+build has the feature.
 
 **The census must be the build that wrote the records.** Check 2 counts
 a record kind this build cannot name as `torn`, so an older binary
