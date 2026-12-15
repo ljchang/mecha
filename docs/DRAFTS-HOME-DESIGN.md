@@ -291,21 +291,35 @@ approves, and a release approved there is held to them.
   last being the message the card showed it answering, below), so
   a draft the owner re-addressed differs from what the model drafted in
   the one place every reader already looks: `args` against
-  `args_before`. The reply tools' schemas do not list it, as they do not
-  list `expect_recipients` (#1083): the server announces it outside the
-  schema, the harness refuses it on any call that is not a release
-  (`ToolCtx::outbox_release`), and the loop stages no draft that carries
-  it, as a pre-written pin is refused for carried files (`carried.rs`,
-  `pin`). So a model, a program or a job cannot write it. `mecha outbox
-  edit` can reach `args` from a run's shell, so the release honours the
-  key only when the edit that wrote it was the owner's own and the
-  release itself is stamped `Actor::Owner`, and refuses the draft
-  otherwise, for §3.6's reason: a run that can reach the command must
-  not be able to address a reply. The test is
-  `edited_by() == Some(Actor::Owner)` beside the release's own actor,
-  not `OutboxItem::owners_edit`, which also asks `resolved_by`. That is
-  written only after the send, so on a pending draft it is always false
-  and would refuse every list the owner set.
+  `args_before`. The reply tools' schemas do not list it, so no model
+  is shown it. What keeps a model from addressing a reply with it is the
+  release: a `recipients` a model staged is in `args` and `args_before`
+  alike, so the draft is unedited, `edited_by()` is nobody, and the
+  release honours the key only when the edit that wrote it was the
+  owner's own (`edited_by() == Some(Actor::Owner)`) and the release
+  itself is stamped `Actor::Owner`. `mecha outbox edit` can reach `args`
+  from a run's shell, and that edit folds the stamp down
+  (`Actor::least`), so it fails the same test, for §3.6's reason: a run
+  that can reach the command must not be able to address a reply. The
+  test is not `OutboxItem::owners_edit`, which also asks `resolved_by`:
+  that is written only after the send, so on a pending draft it is
+  always false and would refuse every list the owner set. A draft that
+  fails the test is refused whole, not sent to the rule's list, since
+  what the card showed is then not what would go. So that a model cannot
+  stage a reply the owner can only reject, step 2 also refuses the key
+  at staging, as #1083 refuses `expect_recipients` there
+  (`release_only_at_staging`, which then takes more than one name); a
+  draft staged before that is the one case left to reject by hand.
+- **The card writes the list only when the owner changed it.** A card
+  that saved the list it was showing would put the key on every web
+  release: each would read as edited (`OutboxItem::edited`), none would
+  be an unchanged release or an example of good writing, and, worse,
+  each would arrive at release with an owner's list and so skip the
+  comparison with the thread, which is the check this section adds. So
+  the key is written only when the list differs from the rule's result,
+  and setting it back to that result removes the key and does not save
+  a copy. A release with the list untouched carries the pin and nothing
+  in `args`.
 - **An owner's list stands in for the pin, and is not one.** The two have
   opposite trust: the pin is compared and never chooses, so anyone may
   write one; the owner's list chooses, so only the owner's own act writes
@@ -553,14 +567,16 @@ error. A workflow does not read the item: `Workflow::observe` copies the
 draft's status word into `observed`, and three readers match that copy
 by its literal text. So the copy is where a replaced draft gets a word
 of its own (`replaced`), and all three are named here because the
-compiler finds none of them. `actions_resolved` counts it as resolved,
-which it is: the draft needs nothing more from the owner, whose release
-of the newer version is what closed it. `waiting_for`
+compiler finds none of them. `actions_resolved` matches a closed list of
+words, so a new word reads as unresolved until it is added, and the
+workflow could never be resumed: step 6 adds `replaced` to that list,
+since the draft needs nothing more from the owner, whose release of the
+newer version is what closed it. `waiting_for`
 (`mecha-cli`, `commands/workflow.rs`) tells the owner "A draft or
 question was declined" for `rejected`, and says for the new word that a
-newer draft was sent in its place. `Workflow::section` needs no case and
-is checked. A build from before the word reads it as not resolved, which
-is the safe direction.
+newer draft was sent in its place. `Workflow::section` has no case of
+its own and follows `actions_resolved`. A build from before the word
+reads it as not resolved, which is the safe direction.
 `distill.rs` writes the episode for a rejection that is not the owner's
 and has no reason as "it was rejected", so a replaced draft would enter
 the knowledge graph that way. (Once `rejection` yields the new case,
@@ -729,7 +745,9 @@ words, and each is cheap to change before its step is built:
    so that the reason for the choice is measured and not only argued,
    and one shows a draft both reworded and re-addressed with no
    address in any text `mecha reflect` builds from it or in the episode
-   `distill.rs` writes.
+   `distill.rs` writes. A web release with the list untouched is
+   unedited and still makes the comparison; a draft staged carrying the
+   key is refused at staging.
 3. **One card, and drafts on the thread in the Mail tab** (§3.2), with the
    outbox's verbs.
 4. **The outbox page moves into Mail** as its Drafts list, with the tab's
@@ -747,7 +765,8 @@ words, and each is cheap to change before its step is built:
 6. **Replacement** (§3.6): the rule in `approve`, the harness's stamp, the
    paired listing with its "send this earlier version instead", the "an
    earlier version went" line, the six readers that count any
-   rejection as a decision (the chat's own line among them), and the
+   rejection as a decision (the chat's own line among them, and
+   `actions_resolved`'s list of words, which gains `replaced`), and the
    follow-up measure.
 7. **The review card opened from the calendar's ghost** (§3.3), with the
    calendar's own next step.
