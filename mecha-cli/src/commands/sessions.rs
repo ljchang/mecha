@@ -1212,18 +1212,17 @@ fn first_line(s: &str) -> String {
 pub(crate) type OnRecord =
     std::result::Result<Option<(mecha_core::comparison::Summary, usize)>, String>;
 
-/// The store's summary for one model (`comparison::Summary::of`): `model`
-/// is the one the caller drove, and
-/// `None` reads the model of the newest comparison on record, which is what
-/// `sessions appraise` does. Rows under
-/// any other model, or none, are counted apart and said beside it.
-pub(crate) fn comparisons_on_record(model: Option<&str>) -> OnRecord {
+/// The store's summary for one model (`comparison::Summary::of`): the model
+/// of the newest comparison on record, which is what `sessions appraise`
+/// reads. Rows under any other model, or none, are counted apart and said
+/// beside it.
+pub(crate) fn comparisons_on_record() -> OnRecord {
     let Some(store) = mecha_core::comparison::ComparisonStore::open_existing_default() else {
         return Ok(None);
     };
     store
         .comparisons_counting()
-        .map(|(rows, skipped)| Some((mecha_core::comparison::Summary::of(&rows, model), skipped)))
+        .map(|(rows, skipped)| Some((mecha_core::comparison::Summary::of(&rows, None), skipped)))
         .map_err(|e| format!("{e:#}"))
 }
 
@@ -2383,7 +2382,7 @@ async fn appraise(
     // pass's own rows are in it (row 1g). Free, so it is read every time.
     // For one model — the newest comparison's: the free readout loads no
     // config, so it names none.
-    let stored = comparisons_on_record(None);
+    let stored = comparisons_on_record();
     // The text-appraisal store (row 2a-1), counted the same way.
     let text_appraisals = text_appraisals_on_record();
     // Owner-verified successes (row 2e-4a): derived from the stores read

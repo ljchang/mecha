@@ -11,12 +11,12 @@
 //!
 //! **Built for K arms, not two.** Today's comparisons have two arms each (the
 //! recording against its unsteered replay; rules-free against the rules;
-//! current rules against a candidate), and phases 2, 3 and 5 add point-wise,
-//! in-run and mid-run comparisons with more. So an arm is a role, the policy
-//! it carried and its own outcome under the deciding validator, and the
-//! comparison's [`Verdict`] is **derived** from the arms by one function
-//! ([`Verdict::of`]) — never authored by a caller, so a stored verdict cannot
-//! disagree with the arms beside it.
+//! current rules against a candidate). Point-wise rows, with more arms, are
+//! history: the pass that wrote them ran until 2026-12-14, and its rows still
+//! load. So an arm is a role, the policy it carried and its own outcome under
+//! the deciding validator, and the comparison's [`Verdict`] is **derived**
+//! from the arms by one function ([`Verdict::of`]) — never authored by a
+//! caller, so a stored verdict cannot disagree with the arms beside it.
 //!
 //! **Closed sets only.** Situation keys are registry names and matched keys
 //! ([`Situation`]); the goal is its kind word ([`GoalKind`]), not its id; the
@@ -653,12 +653,12 @@ pub struct Summary {
     /// ([`Validator::Unposed`]), store-wide, and **no model's**: the arms
     /// are not driven, so the point is a fact about the store, not about any
     /// model — the point-wise pass (removed on 2026-12-14) stored it with
-    /// an empty model, once whatever model was resident. Counted apart from `records` and `inconclusive`, never in
-    /// them: it could never move a decided rate, and counting it into one
-    /// model's counts would charge that model with points it never saw.
-    /// Kept visible because "driven and undecided" and "never askable" call
-    /// for opposite fixes — a better arm, or a validator that does not exist
-    /// yet.
+    /// an empty model, once whatever model was resident. Counted apart from
+    /// `records` and `inconclusive`, never in them: it could never move a
+    /// decided rate, and counting it into one model's counts would charge
+    /// that model with points it never saw. Kept visible because "driven
+    /// and undecided" and "never askable" call for opposite fixes — a better
+    /// arm, or a validator that does not exist yet.
     pub unposed: usize,
     /// Comparisons under [`Summary::model`]; every count below is of these.
     pub records: usize,

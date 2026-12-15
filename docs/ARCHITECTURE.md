@@ -10719,7 +10719,9 @@ ruminate`, which diagnosed one change, measured it by replay and disposed of
 it through the gate. The owner removed that loop, with its candidate store
 and its override layer. `mecha
 diagnose` still prints a proposal for a person to read, and nothing stores
-or applies one.
+or applies one. An `overrides.toml` the layer left under `learning/harness/`
+is no longer read, and `doctor` says so by path without opening it
+(`check_harness_overrides`).
 
 ### Gossip evidence
 
@@ -11170,15 +11172,15 @@ carries its own count rule.
   `Reflector::reflect_typed` returns `Reflected`: a lesson, `Skipped`
   (`{"skip": true}`), `Unusable` (no JSON, JSON that does not parse,
   `"skip": false` with no lesson, or a skip that carries one), or `NotAsked` (a mismatch whose step is
-  not a learnable failure). `reflect`/`reflect_beside` keep their signature
-  and return the lesson alone. Folded together, the share of skips, which
+  not a learnable failure). `reflect` keeps its signature
+  and returns the lesson alone. Folded together, the share of skips, which
   is P7's measure, could not be read.
 - **Every reply is a row** in `reflector_replies.jsonl`
   (`LearningStore::append_reply`, `ReplyRecord`): trigger, domain, outcome,
   the lesson's id and `error_type`, the model, **the hash of the system
   prompt sent**, so one prompt's skip share and category mix can be read
   apart from another's, and **what the reflector was shown**: the evidence
-  class and whether a contrast success was set beside it. The prompt tells
+  class. The prompt tells
   the reflector to prefer a skip when excerpts are withheld, so a skip share
   is read within an evidence class, never across a mix of them. **No text**:
   `error_type` is the model's own string, so the row keeps it only when it
