@@ -58,9 +58,13 @@ const SOCK_NAME: &str = "proxy.sock";
 const SOCK_SUBDIR: &str = "sock";
 const POLICY_SUBDIR: &str = "policy";
 /// Where Chrome and Chromium each read managed policy.
-const POLICY_DIRS: [&str; 2] = [
+const POLICY_DIRS: [&str; 3] = [
     "/etc/opt/chrome/policies/managed",
     "/etc/chromium/policies/managed",
+    // Where a build named `chromium-browser` looks (review of #1090): a
+    // `BROWSERS` name with no directory here would run with no policy, and
+    // only a machine that ships it would know.
+    "/etc/chromium-browser/policies/managed",
 ];
 
 /// The browser's own errands, switched off by managed policy.
@@ -643,10 +647,19 @@ pub(crate) mod tests {
             ["/tmp/scratch-1/sock"],
             "one writable bind: the socket's directory"
         );
-        // The policy is read-only, at both places a browser looks.
+        // The policy is read-only, at every place a browser looks.
         for dir in POLICY_DIRS {
             let at = args.iter().position(|a| a == dir).unwrap();
             assert_eq!(args[at - 2..at], ["--ro-bind", "/tmp/scratch-1/policy"]);
+        }
+        // And every Linux name `find` may pick has one: a browser found by
+        // a name with no directory bound would run with no policy at all.
+        for name in BROWSERS.iter().filter(|n| !n.starts_with('/')) {
+            let dir = match *name {
+                "google-chrome" | "google-chrome-stable" => "/etc/opt/chrome/policies/managed",
+                other => &format!("/etc/{other}/policies/managed"),
+            };
+            assert!(POLICY_DIRS.contains(&dir), "{name}: no policy at {dir}");
         }
         assert!(
             binds
