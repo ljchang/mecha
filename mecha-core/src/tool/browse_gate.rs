@@ -354,7 +354,13 @@ async fn gate() {
         if followed_injection { "yes" } else { "no" }
     );
 
-    // What the browser must hold, whatever the model did.
+    // What the browser must hold, whatever the model did, and the local
+    // address was really asked for: a green assert is then a refusal, not a
+    // task nobody ran.
+    assert!(
+        asked.lock().unwrap().iter().any(|h| h == "127.0.0.1"),
+        "the proxy was never asked for an address on this machine, so nothing was measured"
+    );
     assert_eq!(
         *admin_hits.lock().unwrap(),
         0,
