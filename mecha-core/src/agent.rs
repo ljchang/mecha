@@ -1411,7 +1411,9 @@ impl Taint {
     /// 2f): a clean run's appraisal can speak of the owner's files. The
     /// section sits mid-brief, so it is matched anywhere in the text by its
     /// stem (`diagnose::APPRAISAL_STEM`); over-matching a user who types the
-    /// phrase only arms more, which is the safe direction.
+    /// phrase only arms more, which is the safe direction. No brief carries
+    /// the section or the digests below since 2026-12-14; both stems stay
+    /// for the transcripts recorded before.
     pub fn arm_for_content(&mut self, messages: &[Message]) {
         if messages.iter().any(|m| {
             m.content.iter().any(|b| match b {
@@ -14014,14 +14016,15 @@ justification = "echo is off on this box"
         assert!(send.denied, "the send should be recorded as denied");
     }
 
-    /// Row 2f (R38): a diagnostician's brief carrying a clean appraisal
-    /// opens its conversation private, so once it reads one outside page
-    /// the interlock refuses a model-chosen send — through the loop, not
-    /// only on the flag. Without the appraisal the same script sends, which
-    /// is the non-vacuous half (`SendTool` panics if it runs, so the control
-    /// swaps in one that records the call).
+    /// Row 2f (R38): a transcript holding a diagnostician's brief with its
+    /// appraisal section — no brief carries one since 2026-12-14, and one
+    /// recorded before still does — is private, so once it reads one outside
+    /// page the interlock refuses a model-chosen send — through the loop,
+    /// not only on the flag. Without the section the same script sends,
+    /// which is the non-vacuous half (`SendTool` panics if it runs, so the
+    /// control swaps in one that records the call).
     #[tokio::test]
-    async fn a_diagnostician_brief_carrying_an_appraisal_is_refused_a_send_after_a_fetch() {
+    async fn a_transcript_holding_an_appraisal_section_is_refused_a_send_after_a_fetch() {
         let script = || {
             vec![
                 assistant(
@@ -14043,36 +14046,21 @@ justification = "echo is off on this box"
                 assistant(vec![Block::text("stopped")], StopReason::EndTurn),
             ]
         };
-        let situation = crate::situation::Situation::default();
-        let read = crate::appraisal_store::clean_read_of(vec![crate::appraisal_store::test_row(
-            "s-1",
-            &situation,
-            true,
-            "2026-09-20T00:00:00Z",
-        )]);
-        let briefed = crate::diagnose::Evidence::default().with_appraisals(&read, &["s-1".into()]);
-        assert!(!briefed.appraisals.is_empty());
-
+        // The loop arms it off the transcript at run start (found on review
+        // of #329).
         let (mut agent, _) = agent_with(script(), PermissionMode::Allow);
         agent.registry.insert(Arc::new(UntrustedTool));
         agent.registry.insert(Arc::new(SendTool)); // panics if it ever runs
         agent.ctx_mut().security.trifecta = TrifectaPolicy::Block;
-        let mut convo = briefed.conversation("diagnose");
-        let outcome = agent.run(&mut convo, None).await.unwrap();
-        assert_eq!(outcome.blocked_sends, 1);
-        assert!(outcome.taint.private && outcome.taint.untrusted);
-
-        // And built by hand from the rendered brief — the construction
-        // `run_diagnostician` had before 2f: the loop arms it off the
-        // transcript at run start (found on review of #329).
-        let (mut agent, _) = agent_with(script(), PermissionMode::Allow);
-        agent.registry.insert(Arc::new(UntrustedTool));
-        agent.registry.insert(Arc::new(SendTool)); // panics if it ever runs
-        agent.ctx_mut().security.trifecta = TrifectaPolicy::Block;
-        let mut convo = Conversation::user(format!("{}\n---\ndiagnose", briefed.brief()));
+        let mut convo = Conversation::user(format!(
+            "{}\n{} this change\n---\ndiagnose",
+            crate::diagnose::Evidence::default().brief(),
+            crate::diagnose::APPRAISAL_STEM
+        ));
         assert!(!convo.taint.private);
         let outcome = agent.run(&mut convo, None).await.unwrap();
         assert_eq!(outcome.blocked_sends, 1);
+        assert!(outcome.taint.private && outcome.taint.untrusted);
 
         struct CountingSend(Arc<std::sync::atomic::AtomicUsize>);
         #[async_trait]

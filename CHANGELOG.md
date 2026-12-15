@@ -67,6 +67,16 @@ Records these wrote still load.
   nothing, so its arms hash as they did. The config key still loads and is
   ignored. The reply ledger no longer writes `contrasted`; a row that has
   it still loads.
+- **Appraisals and episode digests in the diagnostician's brief** (`[agent]
+  appraisals_in_brief`, `[agent] digests_in_brief`), with the rule that a
+  proposal cite an episode. Only `mecha harness ruminate` passed either;
+  `mecha diagnose` never did, and its brief, taint and tools are unchanged.
+  A `cites:` line in its reply is ignored. A `config.toml` that sets either
+  key still loads; the key is ignored, and `false` is said once at start.
+  `stages_off = ["appraisals_in_brief"]` or `["digests_in_brief"]` in a
+  stored manifest is still read and switches nothing, so its arms hash as
+  they did. A trial home's config no longer writes either key. A recorded
+  session that holds either section still arms taint when it is resumed.
 
 ### Added
 

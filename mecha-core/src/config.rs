@@ -753,27 +753,6 @@ pub struct AgentConfig {
     /// is the whole ablation. The counters stay: this removes the sensors,
     /// never the record.
     pub sensors_in_brief: bool,
-    /// Hand the diagnostician the clean appraisals of the episodes its
-    /// candidate may be selected from (`diagnose::Evidence::with_appraisals`,
-    /// row 2f of `APPRAISAL-WIRING-DESIGN.md`) — the pool minus the uniform
-    /// holdout, never the holdout. On by default; off is a *stage* lever for
-    /// a lifetime experiment (`appraisals_in_brief`). Off withholds the section by
-    /// omission: the brief reads less, never something else. **No command
-    /// reads it now**: the nightly pass that drew the pool was removed with
-    /// `mecha harness`, and the key stays so a config naming it still loads.
-    pub appraisals_in_brief: bool,
-    /// Hand the diagnostician a closed-set digest of each episode its
-    /// candidate may be selected from (`diagnose::Evidence::with_digests`,
-    /// P9 of `HARNESS-EVOLUTION-DESIGN.md`) — the pool minus the uniform
-    /// holdout, never the holdout — and require its proposal to cite one.
-    /// On by default. A brief carrying them opens private **and untrusted**,
-    /// so on a night with digests the diagnostician's model-chosen fetch is
-    /// refused and its `web_search` runs blind backends at quick depth from
-    /// the first turn; off restores both, and withholds the digests and the
-    /// citation rule with them. Off is also a *stage* lever (`digests_in_brief`), so a
-    /// lifetime experiment can measure what the digests are worth. **No
-    /// command reads it now**, as `appraisals_in_brief` above.
-    pub digests_in_brief: bool,
     /// Deliver the situation brief a front-end assembled
     /// (`brief::SituationBrief`, recorded on every run that has one) into the
     /// run's first user turn, as words and bands (`brief::render`), in the
@@ -822,8 +801,6 @@ impl Default for AgentConfig {
             predictive_compaction: true,
             carried_state: true,
             sensors_in_brief: true,
-            appraisals_in_brief: true,
-            digests_in_brief: true,
             situation_brief: false,
             in_run_appraisal: false,
         }
@@ -2401,8 +2378,6 @@ struct AgentLayer {
     predictive_compaction: Option<bool>,
     carried_state: Option<bool>,
     sensors_in_brief: Option<bool>,
-    appraisals_in_brief: Option<bool>,
-    digests_in_brief: Option<bool>,
     situation_brief: Option<bool>,
     in_run_appraisal: Option<bool>,
     /// Removed on 2026-12-14 with the mechanisms they switched (past
@@ -2414,6 +2389,13 @@ struct AgentLayer {
     past_appraisals: Option<bool>,
     success_examples: Option<bool>,
     contrast_evidence: Option<bool>,
+    /// Removed the same way, with the two sections of the diagnostician's
+    /// brief they switched (clean appraisals; episode digests and the
+    /// citation rule). These two were on by default, and every rendered
+    /// config — a trial home's, `mecha config show` — wrote them as `true`,
+    /// so it is one set to `false` that is said once.
+    appraisals_in_brief: Option<bool>,
+    digests_in_brief: Option<bool>,
     timezone: Option<String>,
 }
 
@@ -2527,23 +2509,20 @@ impl ConfigLayer {
             if let Some(v) = a.sensors_in_brief {
                 t.sensors_in_brief = v;
             }
-            if let Some(v) = a.appraisals_in_brief {
-                t.appraisals_in_brief = v;
-            }
-            if let Some(v) = a.digests_in_brief {
-                t.digests_in_brief = v;
-            }
             if let Some(v) = a.situation_brief {
                 t.situation_brief = v;
             }
-            // Removed keys: read so the file loads, applied to nothing.
+            // Removed keys: read so the file loads, applied to nothing. Said
+            // when a file set one away from what its default was.
             let removed: Vec<&str> = [
-                ("past_appraisals", a.past_appraisals),
-                ("success_examples", a.success_examples),
-                ("contrast_evidence", a.contrast_evidence),
+                ("past_appraisals", a.past_appraisals == Some(true)),
+                ("success_examples", a.success_examples == Some(true)),
+                ("contrast_evidence", a.contrast_evidence == Some(true)),
+                ("appraisals_in_brief", a.appraisals_in_brief == Some(false)),
+                ("digests_in_brief", a.digests_in_brief == Some(false)),
             ]
             .into_iter()
-            .filter(|(_, set)| *set == Some(true))
+            .filter(|(_, set)| *set)
             .map(|(key, _)| key)
             .collect();
             if !removed.is_empty() {
@@ -3759,7 +3738,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The three `[agent]` keys removed on 2026-12-14 still load — on or
+    /// The `[agent]` keys removed since 2026-12-14 still load — on or
     /// off — and set nothing: the rendered config names none of them. Fails
     /// with the keys dropped from the layer, where a file naming one is a
     /// parse error at every start.
@@ -3773,7 +3752,8 @@ mod tests {
                 &path,
                 format!(
                     "[agent]\npast_appraisals = {value}\nsuccess_examples = {value}\n\
-                     contrast_evidence = {value}\nmax_turns = 7\n"
+                     contrast_evidence = {value}\nappraisals_in_brief = {value}\n\
+                     digests_in_brief = {value}\nmax_turns = 7\n"
                 ),
             )
             .unwrap();
@@ -3781,7 +3761,13 @@ mod tests {
             cfg.merge_file(&path, LayerTrust::Global).unwrap();
             assert_eq!(cfg.agent.max_turns, 7, "the rest of [agent] applies");
             let shown = toml::to_string(&cfg).unwrap();
-            for key in ["past_appraisals", "success_examples", "contrast_evidence"] {
+            for key in [
+                "past_appraisals",
+                "success_examples",
+                "contrast_evidence",
+                "appraisals_in_brief",
+                "digests_in_brief",
+            ] {
                 assert!(!shown.contains(key), "{key} is applied to nothing");
             }
         }

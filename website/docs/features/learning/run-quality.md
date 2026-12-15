@@ -186,14 +186,12 @@ Two rules are structural rather than instructed:
 - **The brief is built from counters, not content.** `Evidence` holds numbers
   and doctor's findings — machine-authored text, written by this program. There
   is deliberately no field for a transcript excerpt and no argument that adds
-  one. The one kind of prose it admits is a **clean text appraisal**: mecha's
-  own interpretation of a session that read no third-party content.
-  `mecha diagnose` shows no appraisals today: the nightly pass that chose
-  which to show was removed.
+  one. The removed nightly pass could also show it clean text appraisals
+  and per-session digests of tool calls; `mecha diagnose` never did, and both
+  are gone.
 - **The proposal never quotes its evidence.** The diagnostician runs read-only
   with the web tools and may read the source and these docs; a proposal that
-  reproduces **eight consecutive words** from anything it read — an appraisal
-  in its brief included — is refused. An
+  reproduces **eight consecutive words** from anything it read is refused. An
   instruction lifted from a page cannot survive that; a conclusion drawn from
   one can. Eight because shorter runs collide on ordinary technical prose, and a
   check that fires on honest proposals gets turned off and protects nothing.

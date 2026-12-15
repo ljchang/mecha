@@ -10644,50 +10644,32 @@ Two rules are structural rather than instructed:
   a corpus of them cannot be an injection surface the way tool output would
   be. `frontdoor::Record::for_privileged_run` in a second setting — the safety
   property is a function signature, not a rule someone remembers.
-  **One kind of text is admitted, by type (row 2f, R38): clean appraisals.**
-  `Evidence::with_appraisals` takes a `CleanRead`, the store's clean door,
-  and the episode ids its caller admits. No command passes any since
-  `mecha harness ruminate` was removed (2026-12-14): its nightly draw was
-  the one caller, handing over the pool minus its uniform holdout.
-  - Only a `Clean` becomes an `AppraisalNote`: its fields are private and
-    its one constructor takes `&Clean`.
-  - A note carries the appraiser's words (interpretation, good/bad per goal,
-    lessons). It never carries a claim's quote, which is the appraised run's
-    content, and never a number (R21).
-  - It is bounded: 6 notes, newest first, one per session; interpretation
-    cut at 600 characters, at most 2 lessons of 240, and at most 4 per-goal
-    bearings of 120 (each re-bounded on read: the ledger is a wire format).
-    That is at most about 1,700 characters a note and under 11,000 in all
-    (about 2.8k tokens). A cut is flagged, notes past the cap are counted, and
-    an unreadable store, or unparseable lines of one, are said. Every piece is
-    flattened to one line first, so a note cannot emit a line that reads as
-    the brief's own findings.
-  - **A brief carrying a note opens the conversation `private`**
-    (`Evidence::conversation`), and `Taint::arm_for_content` re-arms it off the
-    transcript by the section's stem (`diagnose::APPRAISAL_STEM`) at every run
-    start, so a caller rendering the brief itself cannot open it clean. Fail-closed: a clean run may have read the
-    owner's files, and its appraisal can say so. In such a run the
-    diagnostician's first fetched page arms the interlock, and it researches
-    on blind `web_search` only (the owner's ruling; `TRIFECTA.md`).
-  - `mecha diagnose` has no draw and carries none.
-    `[agent] appraisals_in_brief` is still a config key and a stage lever,
-    with no stage left that reads it.
-  - **The brief is the only door.** `goal_context` served past appraisals
-    and success examples with no holdout filter until both were removed on
-    2026-12-14; nothing but the brief reads the appraisal store into the
-    diagnostician's run now.
-  - Nothing in a note reaches the gate. `judge_drawn` reads
-    replay pairs, and the class comes from the
-    proposal's own text.
+  **Two inputs were removed with their only caller.** Until 2026-12-14 the
+  nightly's brief could also carry the clean appraisals of the episodes its
+  candidate would be measured on (row 2f, R38) and a closed-set digest of
+  each of those episodes, with a rule that a proposal cite one (P9).
+  `mecha harness ruminate` drew the episodes and was the one caller; `mecha
+  diagnose` never carried either. The builders, the note and digest types
+  and the citation check are gone, and a `cites:` line in a reply is
+  ignored. `[agent] appraisals_in_brief` and `[agent] digests_in_brief` are
+  still accepted in a config file and ignored, and the two stage levers keep
+  their names and switch nothing.
+  - **The two section stems still arm.** `Taint::arm_for_content` reads
+    `diagnose::APPRAISAL_STEM` (`private`) and `diagnose::DIGEST_STEM`
+    (`private` and `untrusted`) off a transcript, as it did. Nothing writes
+    either section now; a diagnostician session recorded while they were
+    written still holds one, and resuming it arms as before.
+  - **Nothing reads the appraisal store into the diagnostician's run now.**
+    `goal_context` served past appraisals and success examples until both
+    were removed on 2026-12-14, and the brief was the other door.
 - **The proposal never quotes its evidence.** The diagnostician may read the
   source, these documents and the web; `carries_over` rejects a proposal that
   reproduces eight consecutive words from anything it read. An instruction
   lifted from a page cannot survive that; a conclusion drawn from one can.
   Eight because shorter runs collide on ordinary technical prose, and a check
   that fires on honest proposals gets turned off and protects nothing.
-  The appraisal notes in the brief are sources too. `diagnose::lifted`
-  checks a proposal against the tool results and the notes as one list,
-  through the same `carries_over`, with no second checker.
+  `diagnose::lifted` checks the rationale and then the change against every
+  tool result of the run.
 - **The class is derived from the change, never taken on trust.** The class is
   what decides whether a human ever sees a proposal — under the nightly loop
   (removed 2026-12-14) `Security` was never
