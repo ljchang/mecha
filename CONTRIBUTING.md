@@ -146,11 +146,15 @@ offer the model.
   `-C <worktree> -s workspace-write --ignore-user-config
   -c 'model="gpt-6.3-astra"' -c 'model_reasoning_effort="high"'
   -o <file> --json`, and read the `-o` file, not the event stream.
-- **`--add-dir` grants write, so name only what the build needs**: the
-  cargo lock's directory, and a cargo target outside the worktree if the
-  lane uses one. Never the mecha home, never `$HOME`, never another
-  worktree. A throwaway worktree gets its own target dir: a shared one
-  bakes the worktree's path into test binaries (`docs/HISTORY.md`, the
+- **`--add-dir` grants write, so name only what the build needs**: a cargo
+  target outside the worktree, if the lane uses one, and nothing else. The
+  shared build lock is a file under `/tmp`, which `workspace-write` already
+  lets Codex write (its default; `exclude_slash_tmp` turns that off), so it
+  needs no `--add-dir`. Never the mecha home, never `$HOME`, never another
+  worktree, and never `$CARGO_HOME`: it holds `credentials.toml`, the
+  crates.io publish token (`docs/DRIVER-DESIGN.md` refuses to bind it for
+  the same reason). A throwaway worktree gets its own target dir: a shared
+  one bakes the worktree's path into test binaries (`docs/HISTORY.md`, the
   poisoned-cache entry).
 - **Give it one branch and do the branch moves yourself.** It keeps `.git`
   read-only even under `--add-dir`, so a checkout, merge or commit is
