@@ -24,7 +24,7 @@ no content, names no session, and writes nothing to the home.
 | Writes | A report to standard output, and the same as JSON on request. Nothing under the mecha home, no ledger, no cache |
 | Puts in the report | Counts, and values from closed vocabularies in the code (`SessionKind`, `StopCause`, `concepts::Kind`, the exclusion reasons of §3). **Never** a session id, a title, a workspace path, a tool or server name, an argument, a result, a digest of any of those, or a pattern key |
 | Holds in memory | One transcript at a time, plus per-session rows of counts and the grouping keys of §5, dropped at exit |
-| Bounds | A transcript over 32 MiB (the bound `memory_session::authority::SOURCE_MAX` sets for the memory recorders) is excluded, not truncated. A store it cannot read is reported by name and the measures that needed it print as unknown, never zero |
+| Bounds | A transcript over 32 MiB is excluded: the bound is `memory_session::authority::SOURCE_MAX`, which step 3 makes visible to the census so there is one constant and no copy, not truncated. A store it cannot read is reported by name and the measures that needed it print as unknown, never zero |
 
 Step 4 (forgetting) comes before anything that names a session is
 written. The census names none, so it may run before step 4.
@@ -66,7 +66,7 @@ funnel's rows are disjoint and sum to the admitted population.
 | 7 | `parked` | The outcome's `stop_cause` is not `StopCause::Parked`, and no `questions::Question` naming this session `is_open()` | Outcome; question store |
 | 8 | `owed` | No tool result still beginning `imagegen::BEING_MADE` without a `Record::LateResult` for it, and no `Record::PendingNote` after the outcome (`Transcript::pending_notes`) | Records |
 | 9 | `uncovered` | A `Record::Taint` checkpoint covers the last message: `TaintTimeline::covering(last)` is `Some` | Unknown provenance is never clean, and a session with unknown provenance cannot be placed in §7.5 |
-| 10 | `live` | No live run marker names the session, asked through the readers that cannot hide a store they could not read: `RunMarkers::live_names` with `peek_checked` for task runs, `trigger`'s `live_writer_checked`. Not `RunMarkers::live_writer_of`, which answers "no writer" for a marker directory it failed to read; the outcome's `RunStats::ended_at` is recorded and at least 24 hours before the census started; and the file's length is the same after reading as before | Interactive surfaces write no marker, which is why the quiet period exists. A marker store that cannot be read stops the census |
+| 10 | `live` | No live run marker names the session, asked through the readers that cannot hide a store they could not read: `RunMarkers::live_names` with `peek_checked` for task runs, and `LiveNames::unreadable` of zero (an unreadable marker is counted there and not returned as a name, so a non-zero count stops the census); `trigger`'s `live_writer_checked`. Not `RunMarkers::live_writer_of`, which answers "no writer" for a marker directory it failed to read; the outcome's `RunStats::ended_at` is recorded and at least 24 hours before the census started; and the file's length is the same after reading as before | Interactive surfaces write no marker, which is why the quiet period exists. A marker store that cannot be read stops the census |
 
 Deliberately **not** exclusions, each reported as a column over eligible
 sessions instead:
