@@ -1334,13 +1334,18 @@ pub async fn reject(
     verb(&state, &["outbox", "reject", &id, "--reason", reason]).await
 }
 
-/// The mail server checks each mailbox again at release. Use its parser
-/// here too, so one entry cannot turn into two recipients in a header.
+/// The list the page names. The mail server checks each mailbox again at
+/// release with the same check (`parsed_address`), so one entry cannot
+/// turn into two recipients in a header. A Cc left out is no Cc, as the
+/// mail server reads it.
 fn recipient_list(list: &Value) -> Result<(Vec<String>, Vec<String>), &'static str> {
-    let field = |key: &str| {
-        list[key]
-            .as_array()
-            .ok_or("To and Cc must be lists of addresses")?
+    let field = |key: &str, what: &'static str| {
+        let entries = match &list[key] {
+            Value::Null if key == "cc" => return Ok(Vec::new()),
+            Value::Array(entries) => entries,
+            _ => return Err(what),
+        };
+        entries
             .iter()
             .map(|entry| {
                 entry
@@ -1355,7 +1360,30 @@ fn recipient_list(list: &Value) -> Result<(Vec<String>, Vec<String>), &'static s
     if list["to"].as_array().is_none_or(Vec::is_empty) {
         return Err("a reply needs at least one To address");
     }
-    Ok((field("to")?, field("cc")?))
+    Ok((
+        field("to", "To must be a list of addresses")?,
+        field("cc", "Cc must be a list of addresses")?,
+    ))
+}
+
+/// The list the mailbox read gave, as text to compare with: the mail
+/// server's own answer, so both fields are lists and To names someone, or
+/// the read is short. Its addresses are not put through the page's check.
+/// They are compared and never sent from here, and a thread whose own list
+/// holds an address that check would refuse can still be re-addressed
+/// (review of #1109).
+fn read_list(answer: &Value) -> Option<(Vec<String>, Vec<String>)> {
+    let field = |key: &str| {
+        answer[key]
+            .as_array()?
+            .iter()
+            .map(|e| e.as_str().map(str::trim).filter(|s| !s.is_empty()))
+            .map(|e| e.map(str::to_owned))
+            .collect::<Option<Vec<_>>>()
+    };
+    let to = field("to")?;
+    (!to.is_empty()).then_some(())?;
+    Some((to, field("cc")?))
 }
 
 /// The whole arguments to pass to the ordinary edit, or None when there
@@ -1388,7 +1416,7 @@ async fn recipient_edit(
             "could not read the recipients and the message this reply answers",
         )
     };
-    let (rule_to, rule_cc) = recipient_list(&answer).map_err(|_| unreadable())?;
+    let (rule_to, rule_cc) = read_list(&answer).ok_or_else(unreadable)?;
     let id = answer["answers"]["id"]
         .as_str()
         .filter(|id| !id.trim().is_empty())
@@ -2290,6 +2318,33 @@ mod tests {
                 .unwrap_err();
             assert_eq!(refusal.status(), StatusCode::BAD_GATEWAY);
         }
+    }
+
+    /// Review of #1109: the thread's own list is compared and never sent
+    /// from here, so an address the page's check would refuse does not make
+    /// a good read a failed one; and a page that names no Cc names none.
+    #[tokio::test]
+    async fn a_thread_with_an_unusual_address_can_still_be_readdressed() {
+        let reply = item("d1", "pending", "2026-01-01T00:00:00Z");
+        let mut thread = thread_list();
+        thread["to"] = json!(["\"front desk\"@example.edu"]);
+        thread["cc"] = json!([]);
+        let page = json!({"to": ["desk@example.com"]});
+        let saved = recipient_edit(&reply, &page, async { Ok(thread.clone()) })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            saved["recipients"],
+            json!({"to": ["desk@example.com"], "cc": [],
+                "answers": {"id": "m1", "from": "desk@example.edu"}})
+        );
+        // The page still cannot name such an address itself.
+        let page = json!({"to": ["\"front desk\"@example.edu"], "cc": []});
+        let refusal = recipient_edit(&reply, &page, async { Ok(thread) })
+            .await
+            .unwrap_err();
+        assert_eq!(refusal.status(), StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]
