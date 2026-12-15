@@ -177,6 +177,7 @@ export const ROUTES = [
       cc: [],
       answers: { id: 'demo-message', from: 'editor@jac.example.org', own: false },
       reply_to: [],
+      follows_reply_to: false,
     }),
   ],
   ['GET', /^\/api\/outbox\/([^/]+)$/, (_url, [id]) => fx.outboxDetail[id] ?? fx.outboxDetail['ob-4417']],

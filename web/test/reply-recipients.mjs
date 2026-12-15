@@ -50,10 +50,11 @@ const answer = {
   cc: [],
   answers: { id: 'm1', from: 'priya@example.edu', own: false },
   reply_to: [],
+  follows_reply_to: false,
 };
 is(
   heldEntry(answer),
-  { to: ['priya@example.edu'], cc: [], from: 'priya@example.edu', own: false, replyTo: [] },
+  { to: ['priya@example.edu'], cc: [], from: 'priya@example.edu', own: false, replyTo: [], followsReplyTo: false },
   'an answer becomes the list, who is answered, and whether the owner wrote it'
 );
 is(heldEntry({ ...answer, cc: undefined })?.cc, [], 'a missing Cc is nobody');
@@ -77,9 +78,19 @@ is(
   'a reply that goes to the owner alone says so'
 );
 is(
+  heldNotes(heldEntry({ ...answer, to: ['desk@example.org'], reply_to: ['desk@example.org'], follows_reply_to: true })),
+  ['The message asks for replies at desk@example.org, so this reply goes there and not to its sender, priya@example.edu.'],
+  'a Reply-To the reply follows is said, with the sender it passes over'
+);
+is(
   heldNotes(heldEntry({ ...answer, reply_to: ['desk@example.org'] })),
-  ['The message asks for replies at desk@example.org. This reply goes to its sender, not there.'],
-  'a Reply-To elsewhere is said, since the reply does not follow it'
+  ['The message asks for replies at desk@example.org. This reply does not go there.'],
+  'one it does not follow (the sender alone, or your own message) is said too'
+);
+is(
+  heldEntry({ ...answer, reply_to: ['desk@example.org'], follows_reply_to: 'yes' }).followsReplyTo,
+  false,
+  'only a true from the server means the list follows it'
 );
 
 // ---- may it be sent, and with what ----

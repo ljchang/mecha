@@ -33,6 +33,9 @@ export function heldEntry(json) {
     from: typeof json.answers?.from === 'string' ? json.answers.from.trim() : '',
     own: json.answers?.own === true,
     replyTo: addresses(json.reply_to ?? []) ?? [],
+    // Whether the list goes where the message asked: the server's word,
+    // never worked out here from the addresses.
+    followsReplyTo: json.follows_reply_to === true,
   };
 }
 
@@ -50,10 +53,12 @@ export function heldNotes(entry) {
   } else if (entry.own) {
     notes.push('This answers a message you wrote, so it goes to the people that message went to.');
   }
-  if (entry.replyTo.length) {
+  if (entry.replyTo.length && entry.followsReplyTo) {
     notes.push(
-      `The message asks for replies at ${entry.replyTo.join(', ')}. This reply goes to its sender, not there.`,
+      `The message asks for replies at ${entry.replyTo.join(', ')}, so this reply goes there and not to its sender, ${entry.from}.`,
     );
+  } else if (entry.replyTo.length) {
+    notes.push(`The message asks for replies at ${entry.replyTo.join(', ')}. This reply does not go there.`);
   }
   return notes;
 }
