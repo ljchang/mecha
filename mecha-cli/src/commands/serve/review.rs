@@ -1241,15 +1241,22 @@ pub async fn recipients(State(state): St, UrlPath(id): UrlPath<String>) -> Respo
     }
 }
 
-/// One staged draft, for a route that acts on it. A store that will not
-/// open is its own finding (500) and never "no such draft" (404).
+/// One staged draft, for a route that acts on it, by its whole id: the
+/// page holds it, so this is one file read (`OutboxStore::item_exact`) and
+/// never the prefix lookup's parse of every draft, and the draft this
+/// decides on is the one the release then names. A store that will not
+/// open, or a draft that will not read, is its own finding (500) and never
+/// "no such draft" (404).
 fn staged(state: &super::WebState, id: &str) -> Result<OutboxItem, Box<Response>> {
-    let store = OutboxStore::open(&state.review.outbox_root).map_err(|e| {
+    let failed = |e: anyhow::Error| {
         Box::new((StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}\n")).into_response())
-    })?;
-    store
-        .item(id)
-        .map_err(|e| Box::new((StatusCode::NOT_FOUND, format!("{e:#}\n")).into_response()))
+    };
+    let absent = || Box::new((StatusCode::NOT_FOUND, format!("no draft `{id}`\n")).into_response());
+    if !mecha_core::outbox::is_item_id(id) {
+        return Err(absent());
+    }
+    let store = OutboxStore::open(&state.review.outbox_root).map_err(failed)?;
+    store.item_exact(id).map_err(failed)?.ok_or_else(absent)
 }
 
 #[derive(serde::Deserialize)]
