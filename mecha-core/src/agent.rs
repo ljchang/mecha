@@ -2384,12 +2384,12 @@ pub(crate) fn is_harness_voice(text: &str) -> bool {
         )
 }
 
-/// Whether `text` opens with one of the lines a recall is delivered under.
 /// How the result of a staged call begins. Nothing ran: a reader that
 /// counts calls must not take this notice for a tool's answer, and it
 /// names the stem here so a reworded notice cannot slip past it.
 pub(crate) const STAGED_STEM: &str = "Drafted, not sent:";
 
+/// Whether `text` opens with one of the lines a recall is delivered under.
 pub(crate) fn is_recall_delivery(text: &str) -> bool {
     #[cfg(feature = "memory-prototype")]
     if [

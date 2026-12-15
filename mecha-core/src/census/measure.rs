@@ -490,7 +490,7 @@ pub(super) fn reading(m: &Measures, skipped: usize, total: usize, admitted: usiz
     } else if support.train.clean_scoreable >= 90
         && test.clean_scoreable >= 30
         && test.succeeded >= 5
-        && test.clean_scoreable - test.succeeded >= 5
+        && test.clean_scoreable.saturating_sub(test.succeeded) >= 5
     {
         Reading::EnoughToBuildTheMiner
     } else {

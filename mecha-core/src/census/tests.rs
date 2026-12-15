@@ -974,3 +974,39 @@ fn a_memory_delivery_is_recognised_in_a_build_without_the_feature() {
     }
     assert!(!is_delivery("file the orchard report"));
 }
+
+#[test]
+fn the_count_creates_nothing_and_leaves_an_existing_store_as_it_was() {
+    use std::os::unix::fs::PermissionsExt;
+    fn tree(root: &Path) -> Vec<(PathBuf, u32)> {
+        let mut out = Vec::new();
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            for entry in fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                let meta = path.symlink_metadata().unwrap();
+                out.push((path.clone(), meta.permissions().mode()));
+                if meta.is_dir() {
+                    stack.push(path);
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+    let f = Fixture::new();
+    f.save(&session("only"));
+    // Opening a store the ordinary way would reset this to 0o700.
+    fs::set_permissions(&f.paths.surfaces, fs::Permissions::from_mode(0o755)).unwrap();
+    for path in [&f.paths.questions, &f.paths.outbox, &f.paths.task_markers] {
+        fs::remove_dir(path).unwrap();
+    }
+    let before = tree(&f.root);
+    f.report();
+    assert_eq!(tree(&f.root), before);
+    // And an absent surface store is not created either.
+    fs::remove_dir(&f.paths.surfaces).unwrap();
+    let before = tree(&f.root);
+    f.report();
+    assert_eq!(tree(&f.root), before);
+}

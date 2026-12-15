@@ -10628,6 +10628,13 @@ session would put evidence from the same work on both sides. Even grouped
 counts are upper bounds because paraphrases and quoted results can hide
 a shared source. Missing outcome stores make the reading inconclusive.
 
+"Service" has one meaning in the call counts and a narrower one in the
+arrangement counts. A tool named `<server>__<tool>` belongs to that
+server; every other tool, the whole harness included, is one service.
+So `three_or_more_services` reads "three or more, with the harness as
+one", while `repeated_across_services` counts servers only, because an
+arrangement binds server tools alone.
+
 ### The gate
 
 `candidate.rs` decides what happens to a proposed change, and it is **pure**
