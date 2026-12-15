@@ -314,7 +314,18 @@ weaken the interlock:
    nothing at all (`JobProposal::carried_taint`; `TRIFECTA.md` names it
    as the auto path's residue), so by taint that job would start clean
    and browse. A schedule the owner wrote, or accepted by hand after
-   reading its prompt, browses.
+   reading its prompt, browses. **A schedule that carries its last answer
+   does not.** `Trigger::carry_last_answer` folds the previous answer into
+   the first turn, and `Taint::arm_for_content` arms it private
+   unconditionally (and untrusted too once an answer came from outside),
+   so the interlock refuses the first `browse` call. The run itself
+   browses; the harness does not start a fresh child and hand it the
+   carried block as task text, because that would carry the private
+   answer into a browsing run, the thing this rule exists to stop. So
+   `carry_last_answer` and the browser are exclusive on one schedule, and
+   the owner is told when the schedule is written or edited, never by a
+   refusal at the hour it fires. "What changed since last time" is asked
+   by a schedule that browses without carrying, or not at all.
 3. **A browse a model proposes from a private conversation is staged.**
    The owner sees the whole task text (`EGRESS-DESIGN.md` D8: an
    escalation shows the whole payload) and releases it; it then runs as
@@ -467,7 +478,7 @@ change will propose again.
 
 | # | Step | Gate |
 |---|---|---|
-| 1 | The open browser: the tool, the driver, the proxy, behind a feature that is off by default. | A request to loopback, a private address and a tailnet address is refused, by name and by number; a data channel to an unlisted address gets nothing out; no file of the profile outlives the run; an armed conversation is refused the tool; a download over the cap is refused. A test names the open driver's whole registry, just `browser`. Test `browse` on scheduled runs (§8 item 2). A job with no proposal or with `Trigger::accepted_by` set to `Owner` may browse. A proposed job with missing or `Unknown` acceptance is refused. One accepted by `Auto` is refused whether the proposing chat held outside content alone, private data alone or both. A fixed set of tasks on fixture pages and a few public sites is run with the local model and the pass rate is reported, whatever it is. |
+| 1 | The open browser: the tool, the driver, the proxy, behind a feature that is off by default. | A request to loopback, a private address and a tailnet address is refused, by name and by number; a data channel to an unlisted address gets nothing out; no file of the profile outlives the run; an armed conversation is refused the tool; a download over the cap is refused. A test names the open driver's whole registry, just `browser`. Test `browse` on scheduled runs (§8 item 2). A job with no proposal or with `Trigger::accepted_by` set to `Owner` may browse. A proposed job with missing or `Unknown` acceptance is refused. One accepted by `Auto` is refused whether the proposing chat held outside content alone, private data alone or both. A schedule that carries its last answer and names the browser is refused when it is written or edited, and one that slipped through is refused its first `browse` call. A fixed set of tasks on fixture pages and a few public sites is run with the local model and the pass rate is reported, whatever it is. |
 | 2 | The live view and the step record on a run card. | The view opens for a running browse and closes at its end; pause and take over work; a failed step's screenshot is on the card. |
 | 3 | A staged browse from a private conversation (BR4). | The owner sees the whole task; nothing runs before release; the run holds no private tool. |
 | 4 | Site sessions, read-only. Needs the vault's step 2 (fill) and step 3 (the emailed link and code, rung 3). | `browse` and `browse_site` are separate tools. A test names each driver's whole registry. Repeat step 1's schedule checks for `browse_site`. The vault's step 2 and step 3 gates, with a model driving: a canary password is in no transcript or page reading, on a page that echoes it plainly and on one that echoes it re-encoded; no model is handed a document that received a fill; from a conversation holding nothing the first `browse_site` call dispatches and the driver's first page is read, from one holding private data it is refused, and after one answer a second is refused; the site-bound exemption is refused to a run that holds any second tool; a fill on a look-alike origin is refused; a sign-in that lands in an account other than the enrolled one ends signed out; the quarantined sign-in pass runs in mecha and the vault gains no provider edge; a site enrolled without a sender, link host and path goes to the owner when a sign-in asks for an emailed value, and one enrolled with them is refused a message that fails any of rung 3's seven bounds; every non-`GET` is refused and named; a navigation off the site is refused. |
