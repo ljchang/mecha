@@ -114,7 +114,11 @@ the page for the thing it acts on.
   hold as the outbox's Send (`Outbox.svelte`, `HOLD_MS`), so Undo works
   for a moment; the hold is a delay and asks nothing. The hold is in the
   page and comes first: nothing is staged until it ends, so Undo returns
-  to the form as it was and leaves no draft behind. A release that
+  to the form as it was and leaves no draft behind. That has a cost the
+  outbox's hold does not: a page closed or reloaded inside the hold
+  sends nothing and stages nothing, so the mail is gone with no record.
+  Step 5 keeps the form's text in the page until the send has staged,
+  so a reload offers it back. A release that
   fails leaves the mail in the Drafts list with the reason on it.
   The form's "write it for me" fills the subject and the body from a
   quarantined pass and never the recipients (`Mail.svelte` and
@@ -263,9 +267,9 @@ approves, and a release approved there is held to them.
   own headers.
 - **The owner's list is in the draft's arguments, and only the owner's
   edit writes it** (the owner, 2026-12-15: "I want it fixed properly").
-  It is one key in `args`, `recipients` (`{"to": [..], "cc": [..]}`),
-  so a draft the owner re-addressed differs from what the model drafted
-  in the one place every reader already looks: `args` against
+  It is one key in `args`, `recipients` (`{"to": [..], "cc": [..]}`), so
+  a draft the owner re-addressed differs from what the model drafted in
+  the one place every reader already looks: `args` against
   `args_before`. The reply tools' schemas do not list it, as they do not
   list `expect_recipients` (#1083): the server announces it outside the
   schema, the harness refuses it on any call that is not a release
@@ -273,10 +277,13 @@ approves, and a release approved there is held to them.
   it, as a pre-written pin is refused for carried files (`carried.rs`,
   `pin`). So a model, a program or a job cannot write it. `mecha outbox
   edit` can reach `args` from a run's shell, so the release honours the
-  key only when the edit that wrote it was the owner's own
-  (`OutboxItem::owners_edit`, `Actor::Owner`) and refuses the draft
-  otherwise, for §3.6's reason: a run that can reach the command must not
-  be able to address a reply.
+  key only when the edit that wrote it was the owner's own (`edited_by()
+  == Some(Actor::Owner)`) and the release itself is stamped
+  `Actor::Owner`, and refuses the draft otherwise. Not
+  `OutboxItem::owners_edit`: it also asks `resolved_by`, which is
+  written only after the send, so on a pending draft it is always false
+  and would refuse every list the owner set, for §3.6's reason: a run
+  that can reach the command must not be able to address a reply.
 - **An owner's list stands in for the pin, and is not one.** The two have
   opposite trust: the pin is compared and never chooses, so anyone may
   write one; the owner's list chooses, so only the owner's own act writes
@@ -314,25 +321,40 @@ approves, and a release approved there is held to them.
   record says what happened, and no reader has to know about recipients
   to read it truly. The protection from replacement (§3.6) reads
   `edited` too, and needs nothing more.
-- **One word for the outcome, and one place that splits it.**
-  `OutboxItem::writing_outcome` says `SentEdited` for a draft whose
-  arguments changed. A draft whose only change was its recipients is a
-  word of its own, because the model's writing went as written and the
-  owner changed who it went to, which is not a correction of the
-  drafting: `writing_outcome` compares the two with the recipients key
-  left out, the way `carried::without_files` leaves out carried files.
-  `distill.rs` matches every case of the word, so the new one is a build
-  error there until the episode says what happened. Every other reader
-  asks `edited` or `owners_edit` and is told the truth either way.
+- **One word for the outcome, and every reader of it told by the
+  compiler.** `OutboxItem::writing_outcome` says `SentEdited` for a
+  draft whose arguments changed. A draft whose only change was its
+  recipients gets a word of its own, because the model's writing went as
+  written and the owner changed who it went to, which is not a
+  correction of the drafting: `writing_outcome` compares the two with
+  the recipients key left out. That word is the one place a reader has
+  to know about recipients, and three readers of `writing_outcome` would
+  not be told of it, so step 2 changes them. `brief/attempts.rs`,
+  `act_of`, and the drafting verdict in `appraisal.rs` both match
+  `(writing_outcome(), status)` behind a wildcard arm: `act_of`'s is
+  `return None`, so a re-addressed draft the owner released would be
+  reported to a later run as no act at all, and the verdict's skips it
+  by luck rather than by an arm. Both lose the wildcard, so the new word
+  and any later one is a build error there, and each gets its arm:
+  released, for `act_of`; no drafting verdict, for the appraisal. The
+  third is `OutboxItem::drafting_verdict_signs`, which reads `edited`
+  for a sent draft, so a draft the owner only re-addressed would sign a
+  verdict against the drafting. It reads the word instead.
+  `WritingTally::of` and `distill.rs` already match every word, so they
+  are build errors as they stand. Every reader that asks only `edited`
+  or the two fields is told the truth either way.
 - **The addresses are never mined.** `mecha reflect` mines
   `diff(args_before, args)` as the owner's rewriting, through
   `carried::without_files` already, so that a file's path or hash never
-  becomes text in a learned rule. The recipients key is left out by the
-  same function, renamed for what it now does, and
-  `OutboxItem::mineable_as_writing` uses it, so a reworded and
+  becomes text in a learned rule. The recipients key is left out by a
+  function of its own, applied beside that one, and
+  `OutboxItem::mineable_as_writing` uses both, so a reworded and
   re-addressed draft is mined for its wording alone and a draft that was
-  only re-addressed is not mined. A new mail and a forward already carry
-  `to` and `cc` in their arguments, and their Edit is unchanged.
+  only re-addressed is not mined. `without_files` itself is unchanged,
+  because `distill.rs` also uses it alone, to say "the owner changed the
+  files it carries"; a draft whose files and recipients both changed
+  stays out of that arm. A new mail and a forward already carry `to` and
+  `cc` in their arguments, and their Edit is unchanged.
 - **The pin travels beside the arguments, not in them.** It is the
   release's own input (`mecha outbox approve --expect-recipients`), handed
   to the send and never stored in the draft or anywhere on the item. It
@@ -622,8 +644,9 @@ words, and each is cheap to change before its step is built:
    `args`, release-only as `expect_recipients` is; the release's refusal
    of a key no owner's edit wrote; the control on the card; the message
    the edit records; `writing_outcome`'s word for a draft only
-   re-addressed, with `distill.rs`'s case for it; and the miner leaving
-   the key out. A test per reader named in §3.5 shows a re-addressed
+   re-addressed, with its arm in `distill.rs`, `act_of` and the
+   appraisal's drafting verdict, their wildcards removed, and in
+   `drafting_verdict_signs`; and the miner leaving the key out. A test per reader named in §3.5 shows a re-addressed
    draft read as changed, so that the reason for the choice is measured
    and not only argued.
 3. **One card, and drafts on the thread in the Mail tab** (§3.2), with the
