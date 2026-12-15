@@ -17,10 +17,10 @@
 //! **It reads nothing of the owner's.** No file reader, no private tool, in
 //! the driver's registry. `Subagent::new` derives `browse`'s reach from that
 //! registry, so a private tool added there would make `browse` declare
-//! private data and the interlock would refuse it from most chats; the test
-//! that keeps one out builds the driver the way a run does and names its
-//! whole registry (`setup::tests::the_browse_driver_holds_the_browser_and_nothing_else`
-//! in `mecha-cli`, which registers the tool).
+//! private data and the interlock would refuse it from most chats.
+//! Registration in `mecha-cli` (PR #1095) will add
+//! `setup::tests::the_browse_driver_holds_the_browser_and_nothing_else`
+//! to check the driver's full registry as built for a run.
 //!
 //! **Every reading is from outside** (`ToolOutput::from_outside`), and so is
 //! a proxy refusal, which names a host a page chose.
@@ -429,6 +429,17 @@ mod tests {
         assert_eq!(caps.egress, Egress::Chosen);
         assert!(caps.untrusted_input);
         assert!(!caps.private_data);
+    }
+
+    #[test]
+    fn live_replay_treats_the_browser_as_a_writer() {
+        let browser = BrowserTool::new(nowhere());
+        assert_eq!(browser.name(), BROWSER);
+        let input = json!({"action": "type", "ref": "e4", "text": "hello", "submit": true});
+        assert_eq!(
+            crate::replay_run::LiveGate::reads_only().refuses(&browser, &input),
+            Some("it writes, although it reports itself read-only".into())
+        );
     }
 
     #[test]
