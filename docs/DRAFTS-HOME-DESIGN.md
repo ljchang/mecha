@@ -254,19 +254,21 @@ approves, and a release approved there is held to them.
   release reading the same short list, which is the one error the
   comparison cannot see. Outlook already refuses this for the owner's
   own message; `held_recipients` refuses it on both providers.
-- **A reply goes where the message asks for replies** (D9). Where the
-  answered message has a `Reply-To` that is not its sender, the rule
-  answers that address, as every mail client does and as Graph does for
-  an Outlook reply it addresses itself, so a held reply reaches the same
-  people as the same reply unheld. Reply-all keeps the message's other
-  recipients and not its sender. The owner's own message still goes to
-  its recipients, and `from_only` still answers the sender alone. A
-  `Reply-To` that does not read as an address leaves no list: the card
-  offers no Send and the release refuses, since answering the sender
-  instead would be a guess. The card says when the reply goes to a
-  `Reply-To` and not the sender (`follows_reply_to`, beside the
-  addresses the message asked for). #1083 builds it; until it merges,
-  `reply_recipients` answers the sender.
+- **A held reply goes where the message asks for replies** (D9). Where
+  the answered message has a `Reply-To` that is not its sender, the held
+  list answers that address, as every mail client does and as Graph does
+  for an Outlook reply it addresses itself. Reply-all keeps the
+  message's other recipients and not its sender. The owner's own message
+  still goes to its recipients, and `from_only` still answers the sender
+  alone. Only a held reply follows it, because only a held reply has had
+  a card show its list: an unheld one is addressed as today, and a
+  `Reply-To` is text a sender chose that no authentication covers. One
+  that does not read as an address leaves no list: the card offers no
+  Send and the release refuses, since answering the sender instead would
+  be a guess. The card says when the reply goes to a `Reply-To` and not
+  the sender (`follows_reply_to`). On Outlook the address is Graph's own
+  `replyTo` property, not the header, which is absent for mail from
+  inside the organisation. #1083 and #1085 build it.
 - **The pin never chooses a recipient.** The reply tools have no recipient
   field today, so a model cannot name who a reply reaches, and that stays.
   Unless the owner changes them (below), recipients come from mecha's rule
@@ -656,10 +658,11 @@ words, and each is cheap to change before its step is built:
   that every reader, including one not written yet, sees a re-addressed
   draft as changed without a fix of its own; the learning miner alone
   leaves it out (§3.5).
-- D9 was asked of a held Outlook reply and is applied to every reply,
-  held or not, on both providers, since the point is that holding a
-  reply does not change who it reaches. An unheld Gmail reply answers
-  the sender today; #1083 makes it follow a `Reply-To` too.
+- D9 was asked of a held Outlook reply and is applied to a held reply on
+  both providers, which is every reply a card shows. An unheld reply is
+  addressed as today: Gmail's to the sender, Outlook's by Graph, which
+  follows a `Reply-To` with nothing showing it. That difference is not
+  closed here.
 
 ## 6. Build steps, each its own pull request
 
