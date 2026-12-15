@@ -139,7 +139,7 @@ hearsay like any other, so read the diff, not just the report.
   stops it reading `~/.mecha` (tokens, transcripts, the learning store) and
   sending what it read to its vendor in the next request; a line in the
   brief is a request, not a guard. That exposure is unguarded and is the
-  owner's to accept, not yours to paper over. It cannot push, and `bwrap` or
+  owner's to accept, not yours to hide. It cannot push, and `bwrap` or
   real-browser tests may not run inside it — rerun those outside.
 
 ## Opening a pull request starts a loop you own
