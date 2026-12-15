@@ -2441,6 +2441,18 @@ pub(crate) fn gmail_reply_fields(
     reply_all: bool,
 ) -> (String, Option<String>, String) {
     let (to, cc) = reply_recipients(target, self_address, reply_all);
+    gmail_reply_fields_to(target, &crate::microsoft::graph_mail::Exactly { to, cc })
+}
+
+/// A Gmail reply's `(to, cc, subject)` for a list already decided. A held
+/// reply is addressed from the list [`held_to`] checked, by this, so the
+/// list compared is the list sent by construction and not because two
+/// functions happen to apply the same rule.
+pub(crate) fn gmail_reply_fields_to(
+    target: &Email,
+    list: &crate::microsoft::graph_mail::Exactly,
+) -> (String, Option<String>, String) {
+    let (to, cc) = (&list.to, &list.cc);
     let cc = (!cc.is_empty()).then(|| cc.join(", "));
 
     let subject = if target
@@ -3476,8 +3488,13 @@ impl MailTools {
                         .map(|()| said)
                     }
                     Provider::Google => {
-                        let (to, cc, subject) =
-                            gmail_reply_fields(target, account.address.as_deref(), reply_all);
+                        // A held reply goes to the list that was checked.
+                        let (to, cc, subject) = match &held {
+                            Some(held) => gmail_reply_fields_to(target, held),
+                            None => {
+                                gmail_reply_fields(target, account.address.as_deref(), reply_all)
+                            }
+                        };
                         let in_reply_to = target.message_id.clone();
                         let raw = if files.is_empty() {
                             None
@@ -5665,6 +5682,31 @@ mod tests {
                 cc: vec![],
             }))
         );
+        // On Gmail the held list is what addresses the send: the fields
+        // are built from the list that was checked, whatever it is.
+        let checked = Exactly {
+            to: vec!["priya@x.edu".into(), "bob@y.com".into()],
+            cc: vec!["chair@x.edu".into()],
+        };
+        assert_eq!(
+            gmail_reply_fields_to(&theirs, &checked),
+            (
+                "priya@x.edu, bob@y.com".to_string(),
+                Some("chair@x.edu".to_string()),
+                "Re: Plans".to_string()
+            )
+        );
+        // And with no list held, the unheld reply's fields are the same
+        // rule's: the two paths cannot name different people.
+        for (reply_all, from_only) in [(false, false), (true, false), (false, true)] {
+            let now = held_recipients(&theirs, me, reply_all, from_only).unwrap();
+            assert_eq!(
+                gmail_reply_fields_to(&theirs, &now),
+                gmail_reply_fields(&theirs, me, reply_all),
+                "reply_all {reply_all}, from_only {from_only}"
+            );
+        }
+
         // The same addresses in another order and case are the same list.
         let everyone = json!({"to": ["BOB@y.com", " priya@x.edu "], "cc": ["Chair@X.edu"]});
         assert_eq!(
