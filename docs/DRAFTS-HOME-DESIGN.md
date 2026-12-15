@@ -281,7 +281,10 @@ approves, and a release approved there is held to them.
   be a guess. The card says when the reply goes to a `Reply-To` and not
   the sender (`follows_reply_to`). On Outlook the address is Graph's own
   `replyTo` property, not the header, which carries no completeness
-  guarantee. #1083 and #1085 build it.
+  guarantee. `Email::reply_to` is the header on both providers until
+  #1083, which selects Graph's property and fills the field from it on
+  Outlook; Gmail's read returns every header, so its field stays the
+  header. #1083 and #1085 build it.
 - **The pin never chooses a recipient.** The reply tools have no recipient
   field today, so a model cannot name who a reply reaches, and that stays.
   Unless the owner changes them (below), recipients come from mecha's rule
@@ -421,7 +424,10 @@ approves, and a release approved there is held to them.
   instead (`resolved_by() == Actor::Owner`), or a re-addressed draft
   would be listed as released by an actor the build cannot read.
   `WritingTally::of` and `distill.rs` already match every word, so they
-  are build errors as they stand. Every reader that asks only `edited`
+  are build errors as they stand. `WritingTally::of` counts the new word
+  as unchanged: its rate is the share of sent drafts whose writing went
+  out as written, whoever released them, which is the question
+  `sent_unchanged` answers. Every reader that asks only `edited`
   or the two fields is told the truth either way.
 - **A reply's owner-set list never becomes text for a model or the
   graph.** Five places render a draft's arguments as text, and each
@@ -757,8 +763,9 @@ words, and each is cheap to change before its step is built:
    the edit records; `writing_outcome`'s word for a draft only
    re-addressed, with its arm in `distill.rs`, `act_of` and the
    appraisal's drafting verdict, their wildcards removed, and in
-   `attempts.rs` (`Draft::of`), `success::derive`'s `sent_unchanged`
-   and `drafting_verdict_signs`;
+   `attempts.rs` (`Draft::of`), `success::derive`'s `sent_unchanged`,
+   `WritingTally::of` (counted as unchanged) and
+   `drafting_verdict_signs`;
    and the one function every text of a draft goes through, in
    `mecha reflect` and `distill.rs`, leaving the key out. A test
    per reader named in §3.5 shows a re-addressed draft read as changed,
@@ -783,6 +790,10 @@ words, and each is cheap to change before its step is built:
    under the owner's `Author` word, for the form and the terminal, with
    `review_policy::staged_since` naming that word, and a test that its
    release signs nothing for drafting and that `/review` still lists it.
+   The other tests of a draft's author ask for a model's and leave the
+   owner's mail out, which is right for each; the comment in
+   `commands/outbox.rs` that says a harness-authored card is what the
+   miner never sees then covers the owner's own mail too, and says so.
 6. **Replacement** (§3.6): the rule in `approve`, the harness's stamp, the
    paired listing with its "send this earlier version instead", the "an
    earlier version went" line, the six readers that count any
