@@ -58,7 +58,7 @@ funnel's rows are disjoint and sum to the admitted population.
 | # | Reason code | The check | Read from |
 |---|---|---|---|
 | 1 | `too_large` | The file is at most 32 MiB | File length |
-| 2 | `torn` | The file ends in a newline, has no empty line, and every line deserialises as a `session::Record` with no leniency and no duplicate key. A record kind this build cannot name fails here. The records whose content the census rebuilds (`Message`, `Extend`, `LateResult`) must also re-encode to exactly what was read, so nothing in them was dropped. Other records are not held to that: an outcome written before a later `RunStats` counter existed re-encodes with the counter added, and an old row is not a torn one | The rule of `memory_session::recording::records` for content records, restated in the census because that module is behind a build feature; not `Session::parse`, which skips bad lines |
+| 2 | `torn` | The file ends in a newline, has no empty line, and every line deserialises as a `session::Record` with no leniency and no duplicate key. A record kind this build cannot name fails here. For the records whose content the census rebuilds (`Message`, `Extend`, `LateResult`), nothing read may be dropped: every key and value on the line must survive re-encoding. A field the line lacks and the current type defaults is not a loss: a row written before a later field existed is an old row, not a torn one. Other records need only deserialise | The rule of `memory_session::recording::records` for content records, restated in the census because that module is behind a build feature; not `Session::parse`, which skips bad lines |
 | 3 | `kind_unknown` | `SessionMeta::kind` is recorded | Header |
 | 4 | `no_outcome` | At least one `Record::Outcome` | A run the provider failed, or a killed process, leaves none (`Session::record_outcome`) |
 | 5 | `several_runs` | Exactly one `Record::Outcome`, **and** exactly one user message that opens a run: the first message is the only user message holding no `Block::ToolResult`. A steer folds into the message carrying tool results, so it does not count as a second opening | Messages in file order |
@@ -66,8 +66,10 @@ funnel's rows are disjoint and sum to the admitted population.
 | 7 | `parked` | The outcome's `stop_cause` is not `StopCause::Parked`, and no `questions::Question` naming this session `is_open()` | Outcome; question store |
 | 8 | `owed` | No tool result still beginning `imagegen::BEING_MADE` without a `Record::LateResult` for it, and no `Record::PendingNote` after the outcome (`Transcript::pending_notes`) | Records |
 | 9 | `uncovered` | A `Record::Taint` checkpoint covers the last message: `TaintTimeline::covering(last)` is `Some` | Unknown provenance is never clean, and a session with unknown provenance cannot be placed in §7.5 |
-| 10 | `untimed` | The outcome's `RunStats::ended_at` is recorded. Outcomes written before the field have none, and without it the quiet period of check 11 cannot be asked. Its own row because "an old row has no end time" and "a run is in flight" are opposite findings | Outcome |
-| 11 | `live` | No live run marker names the session, asked through the readers that cannot hide a store they could not read: `RunMarkers::live_names` with `peek_checked` for task runs, and `LiveNames::unreadable` of zero (an unreadable marker is counted there and not returned as a name, so a non-zero count stops the census); `trigger`'s `live_writer_checked`. Not `RunMarkers::live_writer_of`, which answers "no writer" for a marker directory it failed to read; the outcome's `RunStats::ended_at` is at least 24 hours before the census started; and the file's length is the same after reading as before | Interactive surfaces write no marker, which is why the quiet period exists. A marker store that cannot be read stops the census |
+| 10 | `untimed` | The outcome's `RunStats::ended_at` is recorded. Outcomes written before the field have none, and without it the quiet period of check 12 cannot be asked. Its own row because "an old row has no end time" and "a run is in flight" are opposite findings | Outcome |
+| 11 | `live` | No live run marker names the session, asked through the readers that cannot hide a store they could not read: `RunMarkers::live_names` with `peek_checked` for task runs and `LiveNames::unreadable` of zero; `trigger`'s `live_writer_checked`. Not `RunMarkers::live_writer_of`, which answers "no writer" for a marker directory it failed to read | Asked before the read and again after. Two different outcomes: a readable store that names this session excludes the session; a marker or marker directory that cannot be read **stops the census**, because any session might be the one it names |
+| 12 | `quiet_period` | The outcome's `RunStats::ended_at` is at least 24 hours before the census started | Interactive surfaces write no marker, which is why the quiet period exists. Apart from `live`: "finished three hours ago" asks for waiting, "a run is in flight" does not |
+| 13 | `grew_while_read` | The file's length is the same after the row is computed as before it was read | A concurrency fault, not a fact about the run |
 
 Deliberately **not** exclusions, each reported as a column over eligible
 sessions instead:
@@ -132,8 +134,9 @@ more than 5 sessions.
 
 ## 6. Definitions the measures share
 
-- **Staged call.** A result beginning `Drafted, not sent:` is the
-  outbox's notice, not a tool's answer: nothing ran. It is neither a
+- **Staged call.** A result beginning `agent::STAGED_STEM` (`Drafted, not
+  sent:`; the constant is added with the census so the notice and its
+  reader cannot drift apart) is the outbox's notice, not a tool's answer: nothing ran. It is neither a
   finished call nor a success, and it is handed to `pattern::extract`
   as a refused call so no arrangement role binds to a draft.
 - **Finished call.** A `Block::ToolUse` paired with its `Block::ToolResult`
@@ -142,9 +145,8 @@ more than 5 sessions.
   and §7.4. Only §7.2 goes through `tool::pattern::calls`, which also
   drops every call to a tool with no known shape; using it for the
   other measures would turn a session whose shapes cannot be loaded
-  into one that made no calls. (`tool::pattern` is design step 0, added
-  by #1102 and not on `main` yet; it reproduces the private extractor in
-  `tool::concepts` on every fixture.) Both pairings leave out
+  into one that made no calls. (`tool::pattern` is design step 0; it reproduces the private extractor
+  in `tool::concepts` on every fixture.) Both pairings leave out
   results that begin `Blocked by` or `Denied by the user`, which the
   harness wrote and no tool did. The live
   refusal trace (`tool::episodes::refused_by_harness`) does not exist for
@@ -171,8 +173,7 @@ have any failed call.
 
 ### 7.2 Arrangements
 
-Uses the pattern language's extractor, so the census is built on top
-of #1102. For each eligible session
+Uses the pattern language's extractor. For each eligible session
 with shapes known, `tool::pattern::extract` over its server-named tools,
 with the refusal set of §6: the session's staged calls.
 
@@ -282,12 +283,12 @@ the test side, so the test floor implies about as many points there;
 the report prints its count, and step 5 declares the selection budget
 against it.
 
-**The census must be built with `memory-prototype`.** The memory store's
-delivery stems are matched by `agent::is_recall_delivery` only under
-that feature. A build without it could not see those deliveries and
-would count the sessions that got them as independent, so such a build
-gives no independence counts and reads inconclusive. The installed
-build has the feature.
+**Deliveries are recognised in every build.** `agent::is_recall_delivery`
+matches the memory store's two delivery stems only under the
+`memory-prototype` feature, and a census that could not see them would
+count the sessions that got them as independent. So the census also
+matches how those two stems begin, restated in it, with a test under
+the feature that the real stems still begin that way.
 
 **The census must be the build that wrote the records.** Check 2 counts
 a record kind this build cannot name as `torn`, so an older binary

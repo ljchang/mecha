@@ -1,8 +1,9 @@
 # The concept graph: design
 
-2026-12-15. The owner's rulings are in §14. Built so far: step 0 (the
-pattern language, #1102) and the first slice of step 1 (the per-call
-execution record, #1103), both open. Nothing else here is built.
+2026-12-15. The owner's rulings are in §14. Step 0 (the pattern language,
+`tool::pattern`) is built. The first slice of step 1 (the per-call
+execution record) and step 3 (the census) are in review. Nothing else
+here is built.
 
 This document was drafted outside the repository over six versions and
 reviewed three times against the code by Codex. The notes below say what
@@ -608,9 +609,24 @@ Limits: one or two items; nothing twice in a run; provisional marked as
 such; framed as a hypothesis that verifies nothing; the tool surface the
 same in both arms of any comparison; the delivery wording registered so
 it is not recaptured as the owner's speech or as independent evidence;
-and the conversation's taint updated, by axis. A delivery arms
-`private`, as the situation brief does (`fold_situation_brief`): it is
-drawn from the owner's earlier runs. A structural concept's delivery
+and the conversation's taint updated, by axis. The interlock is
+symmetric (`private && untrusted`), so each axis is decided on its own
+and the cost of each is stated.
+
+**`private`.** A delivery that carries any value from an earlier
+session (an argument, an entity, a quoted result) arms `private`, as
+the situation brief does (`fold_situation_brief`). The cost is real at
+this moment: the failures a recall follows are often of tools that
+already armed `untrusted` (search, fetch, mail), and there the delivery
+completes the trifecta and the interlock refuses a `Chosen` retry. That
+is accepted for such a delivery, and the experiment counts interlock
+refusals after a delivery in both arms so a refused retry is never read
+as the concept failing. A structural delivery that names only this
+run's own tools and closed-vocabulary relations between roles carries
+nothing from an earlier session and arms neither axis. The first
+experiment delivers that form.
+
+**`untrusted`.** A structural concept's delivery
 does **not** arm `untrusted`: §7.1 admits only clean, complete coverage
 and the harness renders it from verified bindings, so no outside byte
 is in it. That matters because the first moment is after a failed
@@ -639,7 +655,7 @@ any supporting run's was, or when a record could not be read).
 | 0 | Authored fixture traces, positive and negative, for both existing arrangements and a few new ones. The canonical encoding (§5.5) and pattern language (§7) | The language reproduces both existing extractors exactly: the same answer on every fixture |
 | 1 | The per-call execution record (§4) | New runs record effect, disposition and digests; compatibility tests pass for every existing reader |
 | 2 | Freeze, in writing: which sessions are eligible, how they are grouped, and what the census measures: `CONCEPT-CENSUS-DESIGN.md` | Done before any record is read |
-| 3 | The walker and a **census** (`CONCEPT-CENSUS-DESIGN.md`; its arrangement counts use step 0's extractor, so it is built on #1102): counts only, read-only, bounded, over completed sessions the existing readers already admit (`runlog::Scan::admits` and the narrower transcript rules), no session with an active writer, with the owner's go-ahead | A report: eligible sessions, repeated arrangements across services, usable outcomes, clean support, eligible prediction points, independent held-out matches |
+| 3 | The walker and a **census** (`CONCEPT-CENSUS-DESIGN.md`; its arrangement counts use step 0's extractor): counts only, read-only, bounded, over completed sessions the existing readers already admit (`runlog::Scan::admits` and the narrower transcript rules), no session with an active writer, with the owner's go-ahead | A report: eligible sessions, repeated arrangements across services, usable outcomes, clean support, eligible prediction points, independent held-out matches |
 | 4 | Forgetting: suppression, dependency registration and deletion tests | See below. Covers nodes, manifest rows, indexes, queued work, weights, learned types, prediction records, shadow logs and the stable identifiers kept for graph entities (§5.1). Built before anything that names a session is written |
 | 5 | The evaluation contract (§8), the split manifest, then projection into the memory store | Frozen before any mining. The manifest names session identifiers, so it is protected and forgettable from its first write |
 | 6 | The miner over the pattern language | On fixtures it finds the authored patterns and none of the negatives. On real records: at least one concept passes held-out prediction at the declared effect size, or the result is reported inconclusive against step 3's counts |
