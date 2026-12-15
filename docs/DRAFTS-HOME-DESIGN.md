@@ -338,48 +338,57 @@ approves, and a release approved there is held to them.
   `OutboxStore::record_outcome`, and `mecha-mail`'s `rules.rs`
   (`Mailbox::staged_fate`, the mail rules' ledger), with
   `ensure_prediction_ready` and `prediction_resolution` asking the same
-  of a forecast, and `counterfactual::draft_verdict` waiting for a
-  caller. Each asks through `edited`, `owners_edit`, the two fields
-  directly, or `writing_outcome` (below), so with the list in `args` each
-  is told the draft changed with no change of its own, and so is a reader
-  not written yet. That is the reason for the choice: the
-  record says what happened, and no reader has to know about recipients
-  to read it truly. The protection from replacement (§3.6) reads
-  `edited` too, and needs nothing more.
-- **One word for the outcome, and every reader of it told by the
-  compiler.** `OutboxItem::writing_outcome` says `SentEdited` for a
+  of a forecast. (`comparison.rs` names a released-draft validator in a
+  comment on `Validator::ReleasedDraft`; no such function exists and
+  nothing writes that variant, so there is no reader there to fix.) Each
+  asks through `edited`, `owners_edit`, the two fields directly, or
+  `writing_outcome` (below), so with the list in `args` each is told the
+  draft changed with no change of its own, and so is a reader not
+  written yet. That is the reason for the choice: the record says what
+  happened, and no reader has to know about recipients to read it truly.
+  The protection from replacement (§3.6) reads `edited` too, and needs
+  nothing more.
+- **One word for the outcome, and each reader of it named.**
+  `OutboxItem::writing_outcome` says `SentEdited` for a
   draft whose arguments changed. A draft whose only change was its
   recipients gets a word of its own, because the model's writing went as
   written and the owner changed who it went to, which is not a
   correction of the drafting: `writing_outcome` compares the two with
   the recipients key left out. That word is the one place a reader has
-  to know about recipients, and three readers of `writing_outcome` would
-  not be told of it, so step 2 changes them. `brief/attempts.rs`,
-  `act_of`, and the drafting verdict in `appraisal.rs` both match
-  `(writing_outcome(), status)` behind a wildcard arm: `act_of`'s is
-  `return None`, so a re-addressed draft the owner released would be
-  reported to a later run as no act at all, and the verdict's skips it
-  by luck rather than by an arm. Both lose the wildcard, so the new word
-  and any later one is a build error there, and each gets its arm:
-  released, for `act_of`; no drafting verdict, for the appraisal. The
-  third is `OutboxItem::drafting_verdict_signs`, which reads `edited`
-  for a sent draft, so a draft the owner only re-addressed would sign a
-  verdict against the drafting. It reads the word instead. Two more
-  compare the word by `==`, so the compiler does not find them either:
-  `success::derive`'s `sent_unchanged` filter, which picks the drafts
-  kept as examples of good writing, and
+  to know about recipients, and several readers would not be told of it,
+  so step 2 changes them. `brief/attempts.rs`, `act_of`, and the
+  drafting verdict in `appraisal.rs` both match `(writing_outcome(),
+  status)` behind a wildcard arm: `act_of`'s is `return None`, so a
+  re-addressed draft the owner released would be reported to a later run
+  as no act at all, and the verdict's skips it by luck rather than by an
+  arm. Both lose the wildcard, so the new word and any later one is a
+  build error there, and each gets its arm: released, for `act_of`; no
+  drafting verdict, for the appraisal. The third is `attempts.rs`,
+  `Draft::of`, which reads no word at all: a sent draft the owner edited
+  is `Act::Edited` with the changed keys, and `of_drafts` turns that
+  into "not good enough" with the fields named. Unchanged, the next run
+  would be told its draft was not good enough and that `recipients` was
+  what it got wrong, which is the reading the new word exists to
+  prevent. `Draft::of` asks the word and files a draft only re-addressed
+  as an act that is not a bad one. `OutboxItem::drafting_verdict_signs`
+  reads `edited` for a sent draft too, but its only caller is the
+  appraisal's match above, whose new arm comes first, so a re-addressed
+  draft never reaches it. It is changed to read the word as defence
+  against a later caller, and has no test, since none could fail on the
+  old behaviour. Two more compare the word by `==`, so the compiler does
+  not find them either: `success::derive`'s `sent_unchanged` filter,
+  which picks the drafts kept as examples of good writing, and
   `OutboxItem::owners_unchanged_release`, which `derive` and
   `attempts.rs` (`Draft::of`) gate on. They answer different questions,
   and the document answers both. A draft the owner only re-addressed
   went out as the model wrote it, so its body is still an example of
   good writing, and `sent_unchanged` takes the new word as well as
   `SentUnchanged`. The owner did act on it, so it is not an unchanged
-  release, and `owners_unchanged_release` stays `SentUnchanged` alone;
-  `Draft::of` then files it as edited, which is true. So `derive`'s own
-  gate, which asks `owners_unchanged_release` after the filter to keep
-  only the owner's releases, asks who released it instead
-  (`resolved_by() == Actor::Owner`), or a re-addressed draft would be
-  listed as released by an actor the build cannot read.
+  release, and `owners_unchanged_release` stays `SentUnchanged` alone.
+  So `derive`'s own gate, which asks `owners_unchanged_release` after
+  the filter to keep only the owner's releases, asks who released it
+  instead (`resolved_by() == Actor::Owner`), or a re-addressed draft
+  would be listed as released by an actor the build cannot read.
   `WritingTally::of` and `distill.rs` already match every word, so they
   are build errors as they stand. Every reader that asks only `edited`
   or the two fields is told the truth either way.
@@ -705,7 +714,8 @@ words, and each is cheap to change before its step is built:
    the edit records; `writing_outcome`'s word for a draft only
    re-addressed, with its arm in `distill.rs`, `act_of` and the
    appraisal's drafting verdict, their wildcards removed, and in
-   `drafting_verdict_signs` and `success::derive`'s `sent_unchanged`;
+   `attempts.rs` (`Draft::of`), `success::derive`'s `sent_unchanged`
+   and `drafting_verdict_signs`;
    and the one function every text of a draft goes through, in
    `mecha reflect` and `distill.rs`, leaving the key out. A test
    per reader named in §3.5 shows a re-addressed draft read as changed,
