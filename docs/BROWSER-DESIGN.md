@@ -543,12 +543,13 @@ ruled the same day on the two ways that were measured:
 | BRM2 | **Linux moves onto the same pipe**, so one inside program runs behind either wall (§12.3). "yes to making linux and mac work the same way. then lets open PR", said to the Linux lane, asked whether to unify before or after step 1's stack merges. Built now, at step 1, as its own pull request on step 1's stack, which merges unchanged; its gate is step 1's Linux gate run over the pipe (§12.3). |
 
 **The runtimes not chosen**, kept because a later change will propose them
-again (§9). **Colima** (Lima VMs, Docker's CLI): by its own documentation, not
-measured here, one long-lived VM shared by every container, so runs share a kernel, and a breakout reaches the others;
-`container` gives each run its own VM. **OrbStack**: proprietary and paid
-for commercial use, and the same shared-VM shape, though it starts faster
-(0.20 s against 0.80 s, research §2). **Docker Desktop**: heavy, licensed
-for larger organisations, and a shared VM too.
+again (§9). **Colima** (Lima VMs, Docker's CLI): by its own documentation,
+not measured here, one long-lived VM shared by every container, so runs
+share a kernel, and a breakout reaches the others; `container` gives each
+run its own VM. **OrbStack**: proprietary and paid for commercial use, and
+the same shared-VM shape, though it starts faster (0.20 s against 0.80 s,
+research §2). **Docker Desktop**: heavy, licensed for larger organisations,
+and a shared VM too.
 
 ### 12.1 Why not Seatbelt (measured, refused)
 
