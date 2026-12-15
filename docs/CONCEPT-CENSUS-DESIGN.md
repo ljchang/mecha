@@ -58,7 +58,7 @@ funnel's rows are disjoint and sum to the admitted population.
 | # | Reason code | The check | Read from |
 |---|---|---|---|
 | 1 | `too_large` | The file is at most 32 MiB | File length |
-| 2 | `torn` | The file ends in a newline, has no empty line, and every line deserialises as a `session::Record` with no leniency and no duplicate key. A record kind this build cannot name fails here: the opposite of the usual rule that an unknown value degrades and never fails a record, on purpose, because a census that skipped what it could not read would count around it (§8, the build that wrote the records). For the records whose content the census rebuilds (`Message`, `Extend`, `LateResult`), nothing read may be dropped: every key and value on the line must survive re-encoding. A field the line lacks and the current type defaults is not a loss: a row written before a later field existed is an old row, not a torn one. Other records need only deserialise | The rule of `memory_session::recording::records` for content records, restated in the census because that module is behind a build feature; not `Session::parse`, which skips bad lines |
+| 2 | `torn` | The file ends in a newline, has no empty line, and every line deserialises as a `session::Record` with no leniency and no duplicate key. A record kind this build cannot name fails here: the opposite of the usual rule that an unknown value degrades and never fails a record, on purpose, because a census that skipped what it could not read would count around it (§8, the build that wrote the records). For the records whose content the census rebuilds (`Message`, `Extend`, `LateResult`), nothing read may be dropped: every key and value on the line must survive re-encoding. A field the line lacks and the current type defaults is not a loss: a row written before a later field existed is an old row, not a torn one. Other records need only deserialise | Narrower than `memory_session::recording::records`, which requires exact re-encoding of every record and would fail an old row; the census has its own comparison, restated in the census because that module is behind a build feature; not `Session::parse`, which skips bad lines |
 | 3 | `kind_unknown` | `SessionMeta::kind` is recorded | Header |
 | 4 | `no_outcome` | At least one `Record::Outcome` | A run the provider failed, or a killed process, leaves none (`Session::record_outcome`) |
 | 5 | `several_runs` | Exactly one `Record::Outcome`, **and** exactly one user message that opens a run: the first message is the only user message holding no `Block::ToolResult`. A steer folds into the message carrying tool results, so it does not count as a second opening | Messages in file order |
@@ -148,7 +148,12 @@ more than 5 sessions.
   into one that made no calls. (`tool::pattern` is design step 0; it reproduces the private extractor
   in `tool::concepts` on every fixture.) Both pairings leave out
   results that begin `Blocked by` or `Denied by the user`, which the
-  harness wrote and no tool did. The live
+  harness wrote and no tool did. The census also leaves out every call
+  in an assistant message marked `Message::harness`: a declared plan
+  check is the harness's own call, recorded as a real tool use with a
+  real result. It is verification, never the run's work, so it is no
+  finished call, opens no batch and can be no prediction point, and it
+  is handed to the extractor as refused, as a staged call is. The live
   refusal trace (`tool::episodes::refused_by_harness`) does not exist for
   a past run, so the census rebuilds what it can of it from the notices
   above.
@@ -306,3 +311,10 @@ calls, no effects, no entities, no persona chats, no knowledge-graph
 lookups. Each has a column or a funnel row above that says how many
 sessions it leaves out, so the next version is chosen by what is being
 lost.
+
+One thing it counts that other readers do not: a model's own calls to
+the harness's memory tools (`tool::episodes::MEMORY_TOOLS`) are finished
+calls here, and a failed one can be a session's prediction point.
+`tool::episodes` and `attempts` leave those names out as never an
+episode's subject. Version 1 keeps "whatever the tool"; the next version
+decides.
