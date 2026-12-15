@@ -79,7 +79,7 @@ const stuck = phase(router([m('qwen-a', 'loaded')], {
 }));
 t('an unreadable switch file is a stuck switch', stuck.kind === 'switching' && stuck.stuck);
 t('a stuck switch is not named as a target', chipLabel(stuck, 'x') === 'switch stuck' && stuck.to === null);
-t('a stuck switch points at cancel', waitingLine(stuck).includes('cancel withdraws it'));
+t('a stuck switch points at cancel', waitingLine(stuck).includes('cancel clears it if the switcher has exited'));
 t('a readable switch is not stuck', pw.stuck === false);
 t('an older list without the flag is not stuck', phase(router([m('a', 'loaded')], { pending_switch: { to: 'b', waiting_on: [] } })).stuck === false);
 const past = phase(router([m('qwen-a', 'loaded'), m('gemma-b', 'unloaded')], {

@@ -506,7 +506,7 @@ pub async fn hold_router(
         .hold_when_clear(&mecha_core::provider::router::base(url), what, |switch| {
             eprintln!(
                 "mecha: the model is switching to {} (since {}) — waiting for it to load; \
-                 `mecha model cancel-switch` withdraws a switch that is stuck",
+                 `mecha model cancel-switch` asks a waiting switch to stop or clears a stale file",
                 switch.to,
                 switch.started_at.format("%H:%M:%SZ")
             )

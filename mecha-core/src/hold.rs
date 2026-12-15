@@ -11,9 +11,8 @@
 //! **Files, because the contenders are separate processes** — `permit.rs`'s
 //! reason and shape: a web chat inside `mecha serve`, a trigger fire, a
 //! detached `tasks work`, and `mecha model use` share nothing but the
-//! filesystem. A file whose process is gone is swept, never waited for:
-//! [`crate::process_alive`]'s pid check is what makes a crash cost one stale
-//! file rather than a switch that waits forever.
+//! filesystem. [`crate::process_alive`] lets us sweep dead holders and
+//! ignore dead switchers. [`Holds::pending`] never removes a switch file.
 //!
 //! **The handshake.** A run writes its hold, *then* looks for a pending
 //! switch; a switch writes its file, *then* looks for holds. Each writes
@@ -22,6 +21,14 @@
 //! nothing. And the run is the side that yields: seeing a switch, it drops its
 //! hold and waits for the switch to clear.
 //!
+//! **Only the router lock owner may replace or remove the switch file.**
+//! [`Switching`] holds the lock through cleanup. Cancel removes an orphan
+//! or asks a live switch to withdraw at its next check. Past the last check,
+//! the switch finishes with the file in place and runs still waiting.
+//! On 2026-12-14 an exhaustive model of the file protocol found that
+//! unlinking on cancel could admit a run or a second load mid-swap, or let
+//! the finishing switch delete its successor's file.
+//!
 //! **Keyed by router, not by model.** A switch waits for every run on its
 //! router, whatever model each resolved — a run holds before it resolves, so
 //! at the moment it takes the hold it may not know yet.
@@ -29,6 +36,7 @@
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -56,6 +64,15 @@ pub struct Switch {
     pub started_at: DateTime<Utc>,
 }
 
+/// What cancellation could do while the switch file was present.
+#[derive(Debug)]
+pub enum Withdrawal {
+    /// No switcher held the lock. The orphan is gone.
+    Removed(Switch),
+    /// A live switch checks for withdrawal only while it waits.
+    Asked(Switch),
+}
+
 /// [`Holds::census`]'s answer: live holds, and files that may be.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Census {
@@ -77,16 +94,13 @@ pub struct Held {
     cancel: PathBuf,
 }
 
-/// A pending switch, withdrawn on drop — so a switch that fails, is refused
-/// or is cancelled with Ctrl-C never leaves every surface waiting.
-///
-/// **An identity, not a path.** The path is a function of the router alone,
-/// so after `cancel-switch` another switch's file can land at the same name;
-/// a withdrawn switcher that tested only "does the file exist" read the new
-/// one as its own, kept waiting, and loaded its model beside the new switch —
-/// and either one's drop deleted the other's marker (review of #350). The
-/// pid and start time say whose file it is.
+/// Owns the router lock through the wait, load, rollback and cleanup.
+/// The pid and start time distinguish this switch from earlier occupants
+/// of the same path, including any markers a killed switcher left behind.
 pub struct Switching {
+    // Fields drop after Drop::drop runs. Keep the lock until our markers
+    // and switch file have been removed.
+    _lock: File,
     path: PathBuf,
     pid: u32,
     started_at: DateTime<Utc>,
@@ -99,10 +113,89 @@ impl Drop for Held {
     }
 }
 
-/// Which switch a marker beside the switch file is about — "switch now"
-/// (`.now`) or "past the wait" (`.past`) — by identity, for `Switching`'s
-/// reason: a marker's name is a function of the router alone, so one left by a
-/// withdrawn switch must not speak for the next.
+const MARKERS: [&str; 3] = ["now", "past", "withdraw"];
+
+/// Never unlink this lock file. A new opener could then lock a different
+/// inode while the first owner still holds the old one.
+fn try_switch_lock(path: &Path, attempts: usize) -> Result<Option<File>> {
+    use std::os::unix::{fs::OpenOptionsExt, io::AsRawFd};
+
+    let lock = path.with_extension("lock");
+    let file = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(&lock)
+        .with_context(|| format!("opening {}", lock.display()))?;
+    for attempt in 0..attempts {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        // SAFETY: we own the fd and keep it open until the File drops.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            return Ok(Some(file));
+        }
+        let err = std::io::Error::last_os_error();
+        if err.kind() != std::io::ErrorKind::WouldBlock {
+            return Err(err).with_context(|| format!("locking {}", lock.display()));
+        }
+    }
+    Ok(None)
+}
+
+/// Use the file's time so a waiter reports the same damaged file only once.
+fn unreadable(path: &Path, base: &str) -> Switch {
+    Switch {
+        pid: 0,
+        base_url: base.into(),
+        from: None,
+        to: "(unreadable switch file)".into(),
+        started_at: std::fs::metadata(path)
+            .and_then(|m| m.modified())
+            .map(DateTime::<Utc>::from)
+            .unwrap_or_default(),
+    }
+}
+
+/// Only the lock owner may remove the file. A busy lock can also belong
+/// to another cancel, so read the file after trying the lock.
+fn withdraw_path(path: &Path, base: &str) -> Option<Withdrawal> {
+    if !path.exists() {
+        return None;
+    }
+    let lock = try_switch_lock(path, 1)
+        .inspect_err(|e| tracing::warn!("{e:#}"))
+        .ok()?;
+    let switch = match read::<Switch>(path) {
+        Some(s) => s,
+        None if path.exists() => unreadable(path, base),
+        None => return None,
+    };
+    if let Some(_lock) = lock {
+        std::fs::remove_file(path)
+            .inspect_err(|e| tracing::warn!("removing {}: {e}", path.display()))
+            .ok()?;
+        for ext in MARKERS {
+            let _ = std::fs::remove_file(path.with_extension(ext));
+        }
+        return Some(Withdrawal::Removed(switch));
+    }
+    // A switcher that cannot read its own file stops at its next check.
+    if switch.pid != 0 {
+        write_marker(
+            &path.with_extension("withdraw"),
+            switch.pid,
+            switch.started_at,
+        )
+        .inspect_err(|e| tracing::warn!("{e:#}"))
+        .ok()?;
+    }
+    Some(Withdrawal::Asked(switch))
+}
+
+/// The identity behind a router's `.now`, `.past` or `.withdraw` marker.
+/// A stale marker must never speak for the next switch on the same router.
 #[derive(Serialize, Deserialize)]
 struct NowFor {
     pid: u32,
@@ -114,17 +207,19 @@ fn marks(path: &Path, pid: u32, started_at: DateTime<Utc>) -> bool {
     read::<NowFor>(path).is_some_and(|n| n.pid == pid && n.started_at == started_at)
 }
 
-/// Write a marker whole, through a temp sibling of its own: two writers (two
-/// "switch now" taps) each rename their own file into place, where one fixed
-/// temp name let the second's rename fail on the first's, and report a
-/// failure for a hurry that landed (found on review of #364).
 fn write_marker(path: &Path, pid: u32, started_at: DateTime<Utc>) -> Result<()> {
+    write_whole(path, &NowFor { pid, started_at })
+}
+
+/// Publish a complete file by rename. Each writer needs its own temp
+/// sibling so concurrent "switch now" taps cannot race on one rename (#364).
+fn write_whole(path: &Path, value: &impl Serialize) -> Result<()> {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or("marker");
     let tmp = path.with_extension(format!("{ext}.{}.tmp", uuid::Uuid::new_v4().simple()));
-    let written = std::fs::write(&tmp, serde_json::to_string(&NowFor { pid, started_at })?)
+    let written = std::fs::write(&tmp, serde_json::to_string_pretty(value)?)
         .and_then(|()| std::fs::rename(&tmp, path));
     if written.is_err() {
         let _ = std::fs::remove_file(&tmp);
@@ -133,11 +228,18 @@ fn write_marker(path: &Path, pid: u32, started_at: DateTime<Utc>) -> Result<()> 
 }
 
 impl Switching {
-    /// Is *this* switch still the pending one? `false` once `mecha model
-    /// cancel-switch` withdrew it — including when another switch has since
-    /// taken the same path, which is not this one. The switch then stops
-    /// rather than load a model nobody is waiting for any more.
+    /// Stop at the next check if the file changed or cancel asked us to
+    /// withdraw. Runs still see our file until this guard drops.
     pub fn still_pending(&self) -> bool {
+        self.is_mine()
+            && !marks(
+                &self.path.with_extension("withdraw"),
+                self.pid,
+                self.started_at,
+            )
+    }
+
+    fn is_mine(&self) -> bool {
         read::<Switch>(&self.path)
             .is_some_and(|s| s.pid == self.pid && s.started_at == self.started_at)
     }
@@ -152,10 +254,8 @@ impl Switching {
 
     /// Say that this switch has stopped waiting for runs: from here it is
     /// unloading and loading, which "switch now" cannot hurry and
-    /// `cancel-switch` no longer stops. A marker of its own rather than a
-    /// field rewritten into the switch file — a rewrite racing
-    /// `cancel-switch` could put back a switch just withdrawn, and the
-    /// switcher's own `still_pending` would then believe it.
+    /// `cancel-switch` can no longer stop. Keep this hint separate from
+    /// the switch file so its identity and lifetime stay unchanged.
     pub fn past_the_wait(&self) -> Result<()> {
         write_marker(&self.path.with_extension("past"), self.pid, self.started_at)
     }
@@ -164,13 +264,13 @@ impl Switching {
 impl Drop for Switching {
     /// Removes the file only while it is still this switch's.
     fn drop(&mut self) {
-        for ext in ["now", "past"] {
+        for ext in MARKERS {
             let marker = self.path.with_extension(ext);
             if marks(&marker, self.pid, self.started_at) {
                 let _ = std::fs::remove_file(marker);
             }
         }
-        if self.still_pending() {
+        if self.is_mine() {
             let _ = std::fs::remove_file(&self.path);
         }
     }
@@ -288,33 +388,17 @@ impl Holds {
         Ok(out)
     }
 
-    /// The switch pending on `base_url`, if any. One whose switcher is gone
-    /// is swept: a `mecha model use` killed mid-wait must not leave every
-    /// surface waiting for a switch nobody is making.
+    /// Ignore a dead switcher without sweeping it. Removing by path after a
+    /// read could delete a newer switch that replaced it in between. Only
+    /// `begin_switch` or cancel may clear the orphan under the router lock.
     pub fn pending(&self, base_url: &str) -> Option<Switch> {
         let path = self.switch_path(base_url);
         match read::<Switch>(&path) {
-            Some(s) if crate::process_alive(s.pid) => Some(s),
-            Some(_) => {
-                let _ = std::fs::remove_file(&path);
-                None
+            Some(s) => crate::process_alive(s.pid).then_some(s),
+            // If we cannot establish absence, keep runs waiting.
+            None if path.try_exists().unwrap_or(true) => {
+                Some(unreadable(&path, &crate::provider::router::base(base_url)))
             }
-            // Unreadable while it exists: a switch is being written (the
-            // link below makes a torn read impossible, so this is a file
-            // someone damaged). Pending, rather than swept — erring toward
-            // waiting is recoverable, erring toward running is not.
-            // Its time is the file's, so repeated reads are one switch to a
-            // waiter that says so once, not a new one every poll.
-            None if path.exists() => Some(Switch {
-                pid: 0,
-                base_url: crate::provider::router::base(base_url),
-                from: None,
-                to: "(unreadable switch file)".into(),
-                started_at: std::fs::metadata(&path)
-                    .and_then(|m| m.modified())
-                    .map(DateTime::<Utc>::from)
-                    .unwrap_or_default(),
-            }),
             None => None,
         }
     }
@@ -359,8 +443,7 @@ impl Holds {
     /// A run's hold, waiting out any pending switch first. `on_wait` is told
     /// each switch the run waits for, once, so a surface can say "switching
     /// to X…". No time limit, by ruling: the switch is the owner's, and it
-    /// ends — completed, failed or cancelled — or its switcher dies and is
-    /// swept.
+    /// ends — completed, failed or cancelled — or its switcher dies.
     pub async fn hold_when_clear(
         &self,
         base_url: &str,
@@ -393,22 +476,15 @@ impl Holds {
         from: Option<&str>,
         to: &str,
     ) -> Result<std::result::Result<Switching, Switch>> {
-        self.begin_switch_try(base_url, from, to, true)
-    }
-
-    fn begin_switch_try(
-        &self,
-        base_url: &str,
-        from: Option<&str>,
-        to: &str,
-        retry: bool,
-    ) -> Result<std::result::Result<Switching, Switch>> {
         let base = crate::provider::router::base(base_url);
         crate::create_private_dir(&self.dir)?;
-        if let Some(existing) = self.pending(&base) {
-            return Ok(Err(existing));
-        }
         let path = self.switch_path(&base);
+        let Some(lock) = try_switch_lock(&path, 20)? else {
+            if let Some(existing) = self.pending(&base) {
+                return Ok(Err(existing));
+            }
+            anyhow::bail!("a switch on {base} is starting or finishing; try again");
+        };
         let switch = Switch {
             pid: std::process::id(),
             base_url: base,
@@ -416,105 +492,60 @@ impl Holds {
             to: to.to_string(),
             started_at: Utc::now(),
         };
-        // Written whole to a temp sibling, then linked into place: the link
-        // fails if the name exists, which makes "create if absent" atomic,
-        // and a reader never sees a half-written file.
-        let tmp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4().simple()));
-        std::fs::write(&tmp, serde_json::to_string_pretty(&switch)?)?;
-        let linked = std::fs::hard_link(&tmp, &path);
-        let _ = std::fs::remove_file(&tmp);
-        match linked {
-            Ok(()) => Ok(Ok(Switching {
-                path,
-                pid: switch.pid,
-                started_at: switch.started_at,
-            })),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                match self.pending(&switch.base_url) {
-                    Some(existing) => Ok(Err(existing)),
-                    // Swept between the check and the link: one retry, and
-                    // only one.
-                    None if retry => self.begin_switch_try(&switch.base_url, from, to, false),
-                    None => anyhow::bail!(
-                        "a switch file on {} keeps appearing and going; try again",
-                        switch.base_url
-                    ),
-                }
-            }
-            Err(e) => Err(e).with_context(|| format!("writing {}", path.display())),
-        }
+        // A live switcher would hold the lock. Replace any orphan in one
+        // rename so waiting runs never see a gap between the two files.
+        write_whole(&path, &switch)?;
+        Ok(Ok(Switching {
+            path,
+            pid: switch.pid,
+            started_at: switch.started_at,
+            _lock: lock,
+        }))
     }
 
-    /// Withdraw the switch pending on `base_url`, readable or not, and say what
-    /// it was. The way out of a switch file nothing will remove: a switcher
-    /// whose pid was reused, or a file nobody can parse — both of which read
-    /// as pending, so every run on the router would wait for ever.
-    pub fn withdraw_switch(&self, base_url: &str) -> Option<Switch> {
+    /// Ask a live switch to withdraw at its next check. Only an orphan can
+    /// be removed here, including one with a reused pid or an unreadable file.
+    pub fn withdraw_switch(&self, base_url: &str) -> Option<Withdrawal> {
         let path = self.switch_path(base_url);
-        if !path.exists() {
-            return None;
-        }
-        let was = read::<Switch>(&path).unwrap_or(Switch {
-            pid: 0,
-            base_url: crate::provider::router::base(base_url),
-            from: None,
-            to: "(unreadable switch file)".into(),
-            started_at: Utc::now(),
-        });
-        let _ = std::fs::remove_file(&path);
-        let _ = std::fs::remove_file(path.with_extension("now"));
-        let _ = std::fs::remove_file(path.with_extension("past"));
-        Some(was)
+        withdraw_path(&path, &crate::provider::router::base(base_url))
     }
 
-    /// Withdraw every switch file in the directory, whatever router it names —
-    /// the way out of one on a router the config no longer follows, which
-    /// [`withdraw_switch`](Self::withdraw_switch) keyed by router cannot reach.
-    pub fn withdraw_all_switches(&self) -> Vec<Switch> {
+    /// Reach every switch, including routers the config no longer follows.
+    /// Sweep stray markers even if their JSON is gone, but leave a live
+    /// switcher's markers and temporary files to it.
+    pub fn withdraw_all_switches(&self) -> Vec<Withdrawal> {
         let Ok(entries) = std::fs::read_dir(&self.dir) else {
             return Vec::new();
         };
         let mut out = Vec::new();
         for entry in entries.flatten() {
-            let path = entry.path();
             let name = entry.file_name();
-            let name = name.to_string_lossy();
-            // A marker whose switcher was killed before its drop could remove
-            // it: harmless (it names a switch that is gone), and swept here so
-            // it does not sit in the directory for ever. A temp file is swept
-            // only once it is old: a young one is a write in progress.
-            if name.starts_with("switch-") && (name.ends_with(".now") || name.ends_with(".past")) {
-                let _ = std::fs::remove_file(&path);
+            let Some(name) = name.to_str().and_then(|s| s.strip_prefix("switch-")) else {
+                continue;
+            };
+            let path = entry.path();
+            if let Some(slug) = name.strip_suffix(".json") {
+                out.extend(withdraw_path(&path, slug));
                 continue;
             }
-            if name.starts_with("switch-") && name.ends_with(".tmp") {
-                let old = entry
+            // Slugs contain no dots. A temp name can have several suffixes
+            // (e.g. .now.<uuid>.tmp), all belonging to the same router.
+            let Some((slug, suffix)) = name.split_once('.') else {
+                continue;
+            };
+            let old_temp = name.ends_with(".tmp")
+                && entry
                     .metadata()
                     .and_then(|m| m.modified())
                     .ok()
                     .and_then(|t| t.elapsed().ok())
                     .is_some_and(|age| age > Duration::from_secs(60));
-                if old {
-                    let _ = std::fs::remove_file(&path);
+            if MARKERS.contains(&suffix) || old_temp {
+                let switch = self.dir.join(format!("switch-{slug}.json"));
+                if let Ok(Some(_lock)) = try_switch_lock(&switch, 1) {
+                    let _ = std::fs::remove_file(path);
                 }
-                continue;
             }
-            if !(name.starts_with("switch-") && name.ends_with(".json")) {
-                continue;
-            }
-            out.push(
-                read::<Switch>(&path).unwrap_or(Switch {
-                    pid: 0,
-                    base_url: name
-                        .trim_start_matches("switch-")
-                        .trim_end_matches(".json")
-                        .into(),
-                    from: None,
-                    to: "(unreadable switch file)".into(),
-                    started_at: Utc::now(),
-                }),
-            );
-            let _ = std::fs::remove_file(&path);
         }
         out
     }
@@ -524,8 +555,7 @@ impl Holds {
     /// grace) — and say which switch was asked. `None` when nothing is
     /// pending, when what is pending is a switch to another model (the one
     /// asked about was replaced — never hurried in its name), or when the
-    /// pending file cannot be read: no switcher is there to hear it, and
-    /// `cancel-switch` is that one's way out.
+    /// pending file cannot be read: there is no identity to mark.
     pub fn request_now(&self, base_url: &str, to: &str) -> Result<Option<Switch>> {
         let Some(switch) = self
             .pending(base_url)
@@ -607,15 +637,6 @@ fn read<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
         .and_then(|t| serde_json::from_str(&t).ok())
 }
 
-/// Temp sibling and rename, so no reader sees a half-written hold (`live`
-/// sweeps what it cannot parse, and would delete a hold under its holder).
-fn write_whole(path: &Path, value: &impl Serialize) -> Result<()> {
-    let tmp = path.with_extension("hold.tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(value)?)?;
-    std::fs::rename(&tmp, path)?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -673,9 +694,9 @@ mod tests {
         assert!(h.begin_switch(ROUTER, Some("a"), "c").unwrap().is_ok());
     }
 
-    /// A crashed holder or switcher is swept, never waited for.
+    /// Sweep a crashed holder, whose path is unique to that run.
     #[test]
-    fn the_dead_are_swept_not_waited_for() {
+    fn a_dead_holder_is_swept() {
         let h = holds("dead");
         std::fs::create_dir_all(&h.dir).unwrap();
         // A pid no process has: `process_alive` rejects it.
@@ -691,8 +712,18 @@ mod tests {
             serde_json::to_string(&hold).unwrap(),
         )
         .unwrap();
+        assert!(h.live(ROUTER).is_empty());
+        assert!(!h.dir.join("1-x.hold").exists());
+    }
+
+    /// A reader must never unlink a path a new switcher could have
+    /// replaced since the reader checked the old pid.
+    #[test]
+    fn pending_ignores_a_dead_switcher_without_removing_its_file() {
+        let h = holds("dead-switch");
+        std::fs::create_dir_all(&h.dir).unwrap();
         let switch = Switch {
-            pid: dead,
+            pid: u32::MAX - 1,
             base_url: ROUTER.into(),
             from: None,
             to: "b".into(),
@@ -703,45 +734,178 @@ mod tests {
             serde_json::to_string(&switch).unwrap(),
         )
         .unwrap();
-        assert!(h.live(ROUTER).is_empty());
         assert!(h.pending(ROUTER).is_none());
+        assert!(
+            h.switch_path(ROUTER).exists(),
+            "pending removed the switch file"
+        );
         assert!(h.try_hold(ROUTER, "next").unwrap().is_ok());
     }
 
-    /// The way out of a switch nothing will remove: withdrawn, readable or
-    /// not, runs take holds again — and a live switcher can tell.
+    // A killed switcher whose pid has been reused. The file reads as live
+    // but nobody holds the lock. Use a distinct time even on a coarse clock.
+    fn orphan(h: &Holds, base: &str, to: &str) -> Switch {
+        std::fs::create_dir_all(&h.dir).unwrap();
+        let switch = Switch {
+            pid: std::process::id(),
+            base_url: base.into(),
+            from: None,
+            to: to.into(),
+            started_at: Utc::now() - Duration::from_secs(60),
+        };
+        std::fs::write(h.switch_path(base), serde_json::to_vec(&switch).unwrap()).unwrap();
+        switch
+    }
+
+    /// Cancel after the last check must leave a run waiting through the swap.
     #[test]
-    fn a_stuck_switch_can_be_withdrawn() {
-        let h = holds("withdraw");
-        let switching = h.begin_switch(ROUTER, Some("a"), "b").unwrap().unwrap();
-        assert!(switching.still_pending());
-        assert_eq!(h.withdraw_switch(ROUTER).map(|s| s.to), Some("b".into()));
-        assert!(
-            !switching.still_pending(),
-            "the switcher must see it was withdrawn"
-        );
-        assert!(h.try_hold(ROUTER, "next").unwrap().is_ok());
-
-        // The recovery the command documents: withdraw, then switch again.
-        // The withdrawn switcher must not read the new file as its own, nor
-        // remove it when it drops.
-        let next = h.begin_switch(ROUTER, Some("a"), "c").unwrap().unwrap();
-        assert!(
-            !switching.still_pending(),
-            "a withdrawn switch took the next one's file"
-        );
-        drop(switching);
-        assert!(
-            next.still_pending(),
-            "a withdrawn switch's drop removed the next one"
-        );
-        drop(next);
-
-        std::fs::write(h.switch_path(ROUTER), b"not json").unwrap();
-        assert!(h.pending(ROUTER).is_some(), "unreadable reads as pending");
-        assert!(h.withdraw_switch(ROUTER).is_some());
+    fn cancel_keeps_runs_waiting_until_the_switch_drops() {
+        let h = holds("cancel-run");
+        let first = h.begin_switch(ROUTER, None, "b").unwrap().unwrap();
+        assert!(first.still_pending());
+        first.past_the_wait().unwrap();
+        let outcomes = h.withdraw_all_switches();
+        assert!(matches!(outcomes.as_slice(), [Withdrawal::Asked(s)] if s.to == "b"));
+        let pending = h.pending(ROUTER).unwrap();
+        assert_eq!(pending.started_at, first.started_at);
+        assert!(h.is_past_the_wait(ROUTER, &pending));
+        assert!(h.try_hold(ROUTER, "next").unwrap().is_err());
+        assert!(!first.still_pending());
+        drop(first);
         assert!(h.pending(ROUTER).is_none());
-        assert_eq!(h.withdraw_switch(ROUTER).map(|s| s.to), None);
+        assert!(!h.switch_path(ROUTER).with_extension("withdraw").exists());
+        assert!(h.try_hold(ROUTER, "next").unwrap().is_ok());
+    }
+
+    /// Cancel after the last check must not let a second load start beside the first.
+    #[test]
+    fn cancel_keeps_a_second_switch_out_until_the_first_drops() {
+        let h = holds("cancel-switch");
+        let first = h.begin_switch(ROUTER, None, "b").unwrap().unwrap();
+        assert!(first.still_pending());
+        h.withdraw_all_switches();
+        let Err(pending) = h.begin_switch(ROUTER, None, "c").unwrap() else {
+            panic!("a second switch started during the first load");
+        };
+        assert_eq!(pending.to, "b");
+        assert_eq!(pending.started_at, first.started_at);
+        drop(first);
+        assert!(h.begin_switch(ROUTER, None, "c").unwrap().is_ok());
+    }
+
+    /// Cancel and replacement cannot slip between Drop's identity read and
+    /// unlink. Even a hand-written replacement must survive the old guard.
+    #[test]
+    fn a_finishing_switch_keeps_the_lock_and_spares_a_replacement() {
+        let h = holds("replace");
+        let first = h.begin_switch(ROUTER, None, "b").unwrap().unwrap();
+        let replacement = orphan(&h, ROUTER, "c");
+        assert!(!first.still_pending());
+        let locked = try_switch_lock(&first.path, 1).unwrap().is_none();
+        drop(first);
+        assert_eq!(
+            h.pending(ROUTER).unwrap().started_at,
+            replacement.started_at
+        );
+        assert!(
+            locked,
+            "another writer could replace the file during cleanup"
+        );
+        assert!(try_switch_lock(&h.switch_path(ROUTER), 1)
+            .unwrap()
+            .is_some());
+    }
+
+    /// Cancel can remove a killed switcher's file and all three markers,
+    /// even when the pid has since been reused.
+    #[test]
+    fn cancel_removes_an_orphan_and_its_markers() {
+        let h = holds("withdraw");
+        let old = orphan(&h, ROUTER, "b");
+        let path = h.switch_path(ROUTER);
+        let markers = ["now", "past", "withdraw"];
+        for ext in markers {
+            write_marker(&path.with_extension(ext), old.pid, old.started_at).unwrap();
+        }
+        assert!(matches!(h.withdraw_switch(ROUTER), Some(Withdrawal::Removed(s)) if s.to == "b"));
+        for ext in markers {
+            assert!(!path.with_extension(ext).exists(), "cancel left .{ext}");
+        }
+        assert!(h.try_hold(ROUTER, "next").unwrap().is_ok());
+        assert!(h.withdraw_switch(ROUTER).is_none());
+    }
+
+    /// A reused pid must not keep the next switch from replacing an orphan.
+    #[test]
+    fn a_new_switch_replaces_an_orphan_and_ignores_its_withdrawal() {
+        let h = holds("take-over");
+        let old = orphan(&h, ROUTER, "b");
+        let marker = h.switch_path(ROUTER).with_extension("withdraw");
+        write_marker(&marker, old.pid, old.started_at).unwrap();
+        assert_eq!(h.pending(ROUTER).unwrap().to, "b");
+        let next = h
+            .begin_switch(ROUTER, None, "c")
+            .unwrap()
+            .expect("orphan blocked takeover");
+        assert_eq!(h.pending(ROUTER).unwrap().to, "c");
+        assert!(next.still_pending());
+        drop(next);
+        assert!(marker.exists());
+        assert!(h.withdraw_all_switches().is_empty());
+        assert!(!marker.exists());
+    }
+
+    /// An unreadable live switch cannot be addressed. Only after the lock
+    /// is released can cancel safely clear the damaged file.
+    #[test]
+    fn cancel_leaves_an_unreadable_live_switch_in_place() {
+        let h = holds("unreadable-switch");
+        let first = h.begin_switch(ROUTER, None, "b").unwrap().unwrap();
+        let path = h.switch_path(ROUTER);
+        std::fs::write(&path, b"not json").unwrap();
+        assert!(matches!(h.withdraw_switch(ROUTER), Some(Withdrawal::Asked(s)) if s.pid == 0));
+        assert!(!path.with_extension("withdraw").exists());
+        assert!(!first.still_pending());
+        assert!(h.pending(ROUTER).is_some());
+        drop(first);
+        assert!(matches!(h.withdraw_switch(ROUTER), Some(Withdrawal::Removed(s)) if s.pid == 0));
+        assert!(h.pending(ROUTER).is_none());
+    }
+
+    /// Between locking and publication (or removal and unlock), a competing
+    /// switch must retry later and a sweep must leave the router alone.
+    #[test]
+    fn a_locked_router_without_json_is_busy_and_its_markers_survive() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let h = holds("starting");
+        std::fs::create_dir_all(&h.dir).unwrap();
+        let path = h.switch_path(ROUTER);
+        let lock = try_switch_lock(&path, 1).unwrap().unwrap();
+        assert_eq!(lock.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        let marker = path.with_extension("now");
+        std::fs::write(&marker, b"").unwrap();
+        let temp = path.with_extension("withdraw.old.tmp");
+        old_temp(&temp);
+        let Err(err) = h.begin_switch(ROUTER, None, "c") else {
+            panic!("a switch started while another held the lock");
+        };
+        assert!(err.to_string().contains("starting or finishing"));
+        h.withdraw_all_switches();
+        assert!(marker.exists());
+        assert!(temp.exists());
+        drop(lock);
+        h.withdraw_all_switches();
+        assert!(!marker.exists());
+        assert!(!temp.exists());
+        assert!(path.with_extension("lock").exists());
+    }
+
+    fn old_temp(path: &Path) {
+        File::create(path)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(600))
+            .unwrap();
     }
 
     /// "Switch now" reaches the switch that is waiting, and only that one: a
@@ -769,11 +933,15 @@ mod tests {
         );
         assert!(first.now_requested());
 
-        // Withdrawn — which takes the marker — and then a marker put back as
-        // a killed switcher would leave it, under a new switch.
+        // Restore the marker after drop as a killed switcher would leave it.
         let stale = std::fs::read(&marker).unwrap();
-        h.withdraw_switch(ROUTER).unwrap();
-        assert!(!marker.exists(), "withdrawing left the marker");
+        assert!(matches!(
+            h.withdraw_switch(ROUTER),
+            Some(Withdrawal::Asked(_))
+        ));
+        assert!(marker.exists(), "cancel swept a live switch's marker");
+        drop(first);
+        assert!(!marker.exists(), "the switch left its marker");
         std::fs::write(&marker, &stale).unwrap();
         let next = h.begin_switch(ROUTER, Some("a"), "c").unwrap().unwrap();
         assert!(
@@ -782,13 +950,10 @@ mod tests {
         );
         drop(next);
 
-        // `cancel-switch`'s sweep takes a stale marker with nothing pending —
-        // while its switcher (`first`, withdrawn) has not dropped, as one
-        // killed never will.
+        // A stray marker with no JSON is still swept.
         assert!(marker.exists());
         h.withdraw_all_switches();
         assert!(!marker.exists(), "cancel-switch left a stale marker");
-        drop(first);
 
         // A finished switch takes its marker with it.
         let s = h.begin_switch(ROUTER, Some("a"), "d").unwrap().unwrap();
@@ -796,7 +961,7 @@ mod tests {
         drop(s);
         assert!(!marker.exists());
 
-        // An unreadable switch file has no switcher to hear it.
+        // An unreadable switch file gives us no identity to hurry.
         std::fs::write(h.switch_path(ROUTER), b"not json").unwrap();
         assert!(h
             .request_now(ROUTER, "(unreadable switch file)")
@@ -855,8 +1020,13 @@ mod tests {
         // A stale marker (put back as a killed switcher would leave it)
         // says nothing about the next switch.
         let stale = std::fs::read(&marker).unwrap();
-        h.withdraw_switch(ROUTER).unwrap();
-        assert!(!marker.exists(), "withdrawing left the marker");
+        assert!(matches!(
+            h.withdraw_switch(ROUTER),
+            Some(Withdrawal::Asked(_))
+        ));
+        assert!(marker.exists(), "cancel swept a live switch's marker");
+        drop(first);
+        assert!(!marker.exists(), "the switch left its marker");
         std::fs::write(&marker, &stale).unwrap();
         let next = h.begin_switch(ROUTER, Some("a"), "c").unwrap().unwrap();
         assert!(!h.is_past_the_wait(ROUTER, &h.pending(ROUTER).unwrap()));
@@ -867,20 +1037,11 @@ mod tests {
         // leaves a young one — a write in progress.
         let old_tmp = h.dir.join("switch-x.now.old.tmp");
         let young_tmp = h.dir.join("switch-x.now.young.tmp");
-        std::fs::write(&old_tmp, b"").unwrap();
+        old_temp(&old_tmp);
         std::fs::write(&young_tmp, b"").unwrap();
-        std::fs::File::options()
-            .write(true)
-            .open(&old_tmp)
-            .unwrap()
-            .set_modified(std::time::SystemTime::now() - Duration::from_secs(600))
-            .unwrap();
-        // `first` (withdrawn, not dropped) stands for a killed switcher: its
-        // marker is still on disk for the sweep to take.
         assert!(marker.exists());
         h.withdraw_all_switches();
         assert!(!marker.exists(), "cancel-switch left a stale .past");
-        drop(first);
         assert!(!old_tmp.exists(), "cancel-switch left an old temp file");
         assert!(
             young_tmp.exists(),
@@ -928,16 +1089,16 @@ mod tests {
     #[test]
     fn every_switch_file_can_be_withdrawn() {
         let h = holds("withdraw-all");
-        let _a = h.begin_switch(ROUTER, Some("a"), "b").unwrap().unwrap();
-        let _b = h
-            .begin_switch("http://127.0.0.1:9090", None, "c")
-            .unwrap()
-            .unwrap();
+        orphan(&h, ROUTER, "b");
+        orphan(&h, "http://127.0.0.1:9090", "c");
         std::fs::write(h.dir.join("switch-elsewhere.json"), b"damaged").unwrap();
         let mut to: Vec<String> = h
             .withdraw_all_switches()
             .into_iter()
-            .map(|s| s.to)
+            .map(|outcome| match outcome {
+                Withdrawal::Removed(s) => s.to,
+                Withdrawal::Asked(_) => panic!("an orphan was treated as live"),
+            })
             .collect();
         to.sort();
         assert_eq!(to, ["(unreadable switch file)", "b", "c"]);

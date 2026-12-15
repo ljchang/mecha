@@ -51,10 +51,9 @@ pub enum Cmd {
         #[arg(long)]
         now: bool,
     },
-    /// Withdraw a pending switch — the way out of one whose `mecha model
-    /// use` is gone or whose file cannot be read, which every run on the
-    /// router would otherwise wait for. A live switch is better stopped with
-    /// Ctrl-C where it runs; withdrawn here, it stops at its next check.
+    /// Ask waiting switches on every router to withdraw. A load already
+    /// under way finishes. Clear files left by switchers that have exited,
+    /// including unreadable files that keep runs waiting.
     CancelSwitch,
     /// The chat models in mecha's catalog: for each, whether it is
     /// installed, what it would download and hold in memory here, and
@@ -106,9 +105,8 @@ struct Pending {
     started_at: chrono::DateTime<chrono::Utc>,
     /// The runs holding the router, oldest first, as each described itself.
     waiting_on: Vec<String>,
-    /// `false` for a switch file nobody can read (`Holds::pending` reports it
-    /// as pending, the fail-closed way). No switcher is there to hurry, so
-    /// "switch now" cannot work on it; `cancel-switch` is its way out.
+    /// Without a readable identity "switch now" cannot address the switch.
+    /// `cancel-switch` can clear the file once its switcher exits.
     readable: bool,
     /// The switch has stopped waiting for runs and is unloading or loading:
     /// nothing is left for "switch now" to hurry, or for cancel to stop.
@@ -364,7 +362,7 @@ async fn list(cfg: &Config, json: bool) -> Result<()> {
         if r.pending_switch.as_ref().is_some_and(|p| !p.readable) {
             println!(
                 "  ! a switch file here cannot be read; every run on this router waits for it — \
-                 `mecha model cancel-switch` withdraws it"
+                 `mecha model cancel-switch` clears it once its switcher exits"
             );
         } else if let Some(p) = &r.pending_switch {
             println!(
@@ -499,8 +497,8 @@ pub(super) async fn use_(
             };
         }
         Err(other) => bail!(
-            "a switch to {} is already waiting on {base} (pid {}, since {}) — let it finish, \
-             stop it with Ctrl-C where it runs, or withdraw it with `mecha model cancel-switch`",
+            "a switch to {} is already pending on {base} (pid {}, since {}) — let it finish, \
+             stop it with Ctrl-C where it runs, or ask it to withdraw with `mecha model cancel-switch`",
             other.to,
             other.pid,
             other.started_at.format("%H:%M:%SZ")
@@ -542,10 +540,9 @@ pub(super) async fn use_(
     if previous.as_deref() == Some(model.as_str()) {
         return report(cfg, &base, &model, 0.0, out);
     }
-    // The last check before anything changes. With nothing holding, the wait
-    // returns on its first look, so a `cancel-switch` during the re-read was
-    // otherwise never seen: waiting runs were released to resolve a model
-    // while this process swapped it under them (review of #350).
+    // The last check before anything changes also catches a request made
+    // during the re-read. After this, a busy refusal is the only place we
+    // check again. The guard keeps runs waiting through load and rollback.
     anyhow::ensure!(
         _switching.still_pending(),
         "the switch was withdrawn (`mecha model cancel-switch`); the loaded model stays"
@@ -777,20 +774,28 @@ pub(crate) async fn wait_for_runs(
     }
 }
 
-/// Withdraw every pending switch — every switch file in `~/.mecha/holds`, not
-/// only those on routers this config still follows, so a switch left on one it
-/// no longer points at is reachable too (review of #350).
+/// Ask live switches to withdraw and clear orphans, including those on
+/// routers this config no longer follows (review of #350).
 fn cancel_switch() -> Result<()> {
+    use mecha_core::hold::Withdrawal;
+
     let holds = mecha_core::hold::Holds::open_default()?;
     let withdrawn = holds.withdraw_all_switches();
-    for s in &withdrawn {
-        eprintln!(
-            "withdrew the switch to {} on {} (pid {}, since {}); runs waiting for it start now",
-            s.to,
-            s.base_url,
-            s.pid,
-            s.started_at.format("%H:%M:%SZ")
-        );
+    for outcome in &withdrawn {
+        match outcome {
+            Withdrawal::Removed(s) => eprintln!(
+                "withdrew the switch to {} on {} (pid {}, since {}); runs waiting for it start now",
+                s.to,
+                s.base_url,
+                s.pid,
+                s.started_at.format("%H:%M:%SZ")
+            ),
+            Withdrawal::Asked(s) => eprintln!(
+                "asked the switch to {} on {} (pid {}) to withdraw: it stops if it is still waiting \
+                 for runs, and finishes if its load has begun — `mecha model list` shows which",
+                s.to, s.base_url, s.pid
+            ),
+        }
     }
     if withdrawn.is_empty() {
         eprintln!("no switch is pending");
@@ -950,7 +955,7 @@ mod tests {
 #[cfg(test)]
 mod wait_tests {
     use super::*;
-    use mecha_core::hold::Holds;
+    use mecha_core::hold::{Holds, Withdrawal};
 
     const ROUTER: &str = "http://127.0.0.1:8080";
 
@@ -964,14 +969,13 @@ mod wait_tests {
     async fn a_withdrawn_switch_stops_waiting() {
         let home = crate::testenv::HomeGuard::new("model-wait-withdrawn");
         let holds = Holds::new(home.dir.join("holds"));
+        let _held = holds.try_hold(ROUTER, "existing run").unwrap().unwrap();
         let switching = holds.begin_switch(ROUTER, Some("a"), "b").unwrap().unwrap();
-        // A run it waits for, then the withdrawal the command makes.
-        let held = holds.try_hold(ROUTER, "web chat");
-        assert!(held.unwrap().is_err(), "a run held under a pending switch");
-        let held = {
-            assert!(holds.withdraw_switch(ROUTER).is_some());
-            holds.try_hold(ROUTER, "web chat").unwrap().unwrap()
-        };
+        assert!(matches!(
+            holds.withdraw_switch(ROUTER),
+            Some(Withdrawal::Asked(_))
+        ));
+        assert!(holds.try_hold(ROUTER, "web chat").unwrap().is_err());
         let err = tokio::time::timeout(
             Duration::from_secs(5),
             wait_for_runs(&holds, &switching, ROUTER, None, &mut interrupt()),
@@ -980,7 +984,9 @@ mod wait_tests {
         .expect("the wait never noticed the withdrawal")
         .unwrap_err();
         assert!(err.to_string().contains("withdrawn"), "{err}");
-        drop(held);
+        assert!(holds.try_hold(ROUTER, "web chat").unwrap().is_err());
+        drop(switching);
+        assert!(holds.try_hold(ROUTER, "web chat").unwrap().is_ok());
     }
 
     /// "Switch now" from outside hurries a wait that has no limit: the runs
@@ -1058,7 +1064,10 @@ mod wait_tests {
         );
         hooks.accepted();
         assert!(holds.is_past_the_wait(ROUTER, &pending));
-        holds.withdraw_switch(ROUTER).unwrap();
+        assert!(matches!(
+            holds.withdraw_switch(ROUTER),
+            Some(Withdrawal::Asked(_))
+        ));
         assert!(matches!(hooks.busy(), OnBusy::Stop(e) if e.to_string().contains("withdrawn")));
     }
 

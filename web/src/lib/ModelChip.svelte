@@ -116,8 +116,8 @@
     post('/api/model/add', { id: row.id });
   }
 
-  // `cancel-switch` withdraws every pending switch on every router — one and
-  // the same here, where the chip speaks for the one router there is.
+  // `cancel-switch` asks waiting switches on every router to withdraw.
+  // The chip is available only when there is one router.
   function cancelSwitch() {
     post('/api/model/cancel');
   }
@@ -190,9 +190,9 @@
           <div class="pending">
             <p class="line">{waitingLine(ph)}</p>
             {#if ph.stuck}
-              <!-- No switcher to hurry: cancel is the only way out. -->
+              <!-- No readable identity for a hurry. -->
               <div class="acts">
-                <button class="act quiet" onclick={cancelSwitch} disabled={acting} title="withdraw the unreadable switch; the loaded model stays">cancel</button>
+                <button class="act quiet" onclick={cancelSwitch} disabled={acting} title="clear the unreadable file if its switcher has exited">cancel</button>
               </div>
             {:else if canHurry(ph)}
               <div class="acts">
@@ -200,7 +200,7 @@
                      their next safe point, and a reply in progress ends
                      early. -->
                 <button class="act" onclick={switchNow} disabled={acting} title="stop the runs it waits for, then switch">switch now</button>
-                <button class="act quiet" onclick={cancelSwitch} disabled={acting} title="withdraw the switch; the loaded model stays">cancel</button>
+                <button class="act quiet" onclick={cancelSwitch} disabled={acting} title="ask the switch to stop if it is still waiting">cancel</button>
               </div>
             {/if}
           </div>
