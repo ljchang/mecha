@@ -1965,6 +1965,24 @@ mod tests {
     /// fixture's `args` already differ from `args_before`, with no stamp:
     /// an edit from before the field, which is nobody's in particular.
     #[test]
+    fn an_events_row_carries_its_times_and_another_tools_are_not_an_events() {
+        let mut it = item("c", "pending", "2026-08-24T10:00:00Z");
+        it.tool = "mail__calendar_create_event".into();
+        it.args = serde_json::json!({
+            "start_time": "2031-05-06T15:00:00+02:00",
+            "end_time": "2031-05-06T16:30:00+02:00",
+            "all_day": false,
+        });
+        let r = row(&it);
+        assert_eq!(r.start_time.as_deref(), Some("2031-05-06T15:00:00+02:00"));
+        assert_eq!(r.end_time.as_deref(), Some("2031-05-06T16:30:00+02:00"));
+        // Another tool's `end_time` is not an event's.
+        it.tool = "mail__mail_send".into();
+        let r = row(&it);
+        assert_eq!((r.start_time, r.end_time), (None, None));
+    }
+
+    #[test]
     fn a_card_says_who_edited_it() {
         let mut it = item("e", "pending", "2026-08-24T10:00:00Z");
         assert_eq!(row(&it).edited_by, Some("unknown"));

@@ -492,7 +492,18 @@ assert.equal(layerHues(null).size, 0);
   ] });
   assert.deepEqual(out.events.map((e) => e.draft), ['a', 'b', 'c']);
   assert.equal(out.unread, 3);
-  assert.deepEqual([out.events[1].start_time, out.events[1].end_time, out.events[1].is_all_day], ['2031-05-07', '2031-05-08', true]);
+  assert.deepEqual([out.events[1].start_time, out.events[1].end_time, out.events[1].is_all_day], ['2031-05-07', null, true]);
+  // The draft's own all_day wins over the stamps' shape: midnight stamps
+  // are the days they name, not an evening block in the owner's zone.
+  const flagged = pendingEvents({ pending: [
+    d('z', 'mail__calendar_create_event', '2031-05-06T00:00:00Z', '2031-05-07T00:00:00Z', { all_day: true, tainted: true }),
+    d('y', 'mail__calendar_create_event', '2031-05-06T00:00:00', '2031-05-07T00:00:00', { all_day: true }),
+  ] });
+  assert.deepEqual(flagged.events.map((e) => [e.draft, e.is_all_day, e.start_time, e.end_time, e.tainted]), [['z', true, '2031-05-06', '2031-05-07', true]]);
+  assert.equal(flagged.unread, 1);
+  const west = placeDays(flagged.events, ['2031-05-05', '2031-05-06'], 'America/New_York');
+  assert.deepEqual([west.allDay.length, west.allDay[0].from, west.days[0].timed.length, west.days[1].timed.length], [1, 1, 0, 0]);
+  assert.equal(out.events[0].tainted, false);
   assert.equal(out.events[2].end_time, '2031-05-09');
   assert.ok(out.events.every((e) => e.kind === 'pending' && e.layer === PENDING_LAYER));
   assert.deepEqual(pendingEvents(null), { events: [], unread: 0 });

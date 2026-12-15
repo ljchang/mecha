@@ -575,17 +575,24 @@ export function pendingEvents(outbox) {
   let unread = 0;
   for (const d of outbox?.pending ?? []) {
     if (String(d?.tool ?? '').split('__').pop() !== 'calendar_create_event') continue;
-    const s = d.start_time;
-    const f = d.end_time;
+    // The draft's own `all_day` decides, as it does for the provider: an
+    // all-day event sent as midnight stamps keeps the days the stamps
+    // name, and is never moved into the owner's zone (a Tuesday would
+    // start on Monday evening anywhere west of the stamp's offset).
+    const stamped = OFFSET_STAMP.test(d.start_time ?? '') && OFFSET_STAMP.test(d.end_time ?? '');
+    const asDays = d.all_day === true && stamped;
+    const s = asDays ? d.start_time.slice(0, 10) : d.start_time;
+    const f = asDays ? d.end_time.slice(0, 10) : d.end_time;
     const allDay = isDate(s) && (f == null || isDate(f));
-    const timed = OFFSET_STAMP.test(s ?? '') && OFFSET_STAMP.test(f ?? '') && Date.parse(f) >= Date.parse(s);
+    const timed = !d.all_day && stamped && Date.parse(f) >= Date.parse(s);
     if (!allDay && !timed) {
       unread += 1;
       continue;
     }
     events.push({
-      kind: 'pending', event_id: String(d.id), title: d.headline ?? '', draft: d.id, for_account: d.account ?? null,
-      start_time: s, end_time: allDay ? (isDate(f) && f > s ? f : addDays(s, 1)) : f, is_all_day: allDay, status: 'tentative', attendees: [],
+      kind: 'pending', event_id: String(d.id), title: d.headline ?? '', draft: d.id, for_account: d.account ?? null, tainted: d.tainted === true,
+      // `lastDay` reads a missing or same-day end as one day.
+      start_time: s, end_time: f ?? null, is_all_day: allDay, status: 'tentative', attendees: [],
       account: MECHA, calendar_id: 'pending', calendar_name: 'Waiting in the outbox', layer: PENDING_LAYER,
       key: `${PENDING_LAYER}\u0000${d.id}`,
     });

@@ -144,6 +144,7 @@
   function readOwn() {
     if (tasksOn) readTasks();
     readJobs(month);
+    readOutbox();
   }
   const week = $derived(shown && view !== 'month' ? placeDays(shown, dates, zone) : null);
   const monthly = $derived(shown && view === 'month' ? placeMonth(shown, month, zone) : null);
@@ -865,7 +866,7 @@
         <div class="dacts"><button class="pg word" onclick={() => navigate('tasks')}>Open Tasks</button></div>
       {:else if picked.kind === 'pending'}
         <div class="dline">{whenLine(picked, zone)}</div>
-        <div class="dline muted">Not on a calendar yet: a draft waiting in the outbox{picked.for_account ? ` for ${picked.for_account}` : ''}.</div>
+        <div class="dline muted">Not on a calendar yet: a draft waiting in the outbox{picked.for_account ? ` for ${picked.for_account}` : ''}.{picked.tainted ? ' Written after reading outside content.' : ''}</div>
         <div class="dacts"><button class="pg word" onclick={() => openDraft(picked.draft)}>Open in the outbox</button></div>
       {:else if picked.kind === 'job'}
         <div class="dline">Runs {whenLine(picked, zone).replace(/ – .*$/, '')}</div>
