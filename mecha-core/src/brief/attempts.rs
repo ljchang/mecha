@@ -25,7 +25,7 @@
 //! **What an attempt says, in two lines kept apart** (R42(c)). The first is
 //! the owner's acts, read from the stores `appraisal::of_session` reads,
 //! by the pointers its errors cite (`appraisal::Cite`) and never by their
-//! sign: an appraisal's valence is a number R21 keeps out of the brief. Each
+//! sign. R21 keeps the numbers out of the brief. Each
 //! act is a closed word here ([`OwnerAct`]), plus the pointer to the record
 //! the owner acted on, plus what still waits on the owner from that session.
 //! The second is how the run ended, labelled as the harness's record
@@ -1566,8 +1566,7 @@ mod tests {
     /// The whole join, over the stores `of_session` reads: every act is a
     /// closed word and a pointer, what still waits is said, how the run
     /// ended is its own line labelled as the harness's record — and no
-    /// sign, valence or affect label from the appraisal the acts were read
-    /// through reaches the words. An outbox rejection reason never does
+    /// sign reaches the words. An outbox rejection reason never does
     /// either (R42(d)); the owner's own reopen words do (R42(a)).
     #[test]
     fn the_owners_acts_are_words_and_pointers_and_never_the_appraisals_numbers() {
@@ -1682,7 +1681,7 @@ mod tests {
             "a rejection reason rode: {words}"
         );
         assert!(!words.contains("draft-elsewhere"), "{words}");
-        // No number the appraisal holds, and no label derived from them.
+        // No number the appraisal holds.
         for e in &appraisal.errors {
             for text in [format!("{}", e.sign), format!("{:.1}", e.sign)] {
                 if text.starts_with('-') || text.contains('.') {
@@ -1690,12 +1689,6 @@ mod tests {
                 }
             }
         }
-        let label = crate::appraisal::enum_name(&appraisal.label);
-        assert!(
-            !words.to_lowercase().contains(&label.to_lowercase()),
-            "{label}: {words}"
-        );
-        assert!(!words.contains("valence"), "{words}");
     }
 
     /// R42(a): the reason rides only from the owner's own hand. Under

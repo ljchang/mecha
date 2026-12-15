@@ -6,10 +6,7 @@
 //! interpretation of meaning, in text (R17): what happened relative to what
 //! the run was for, why, what it means for the goal and the owner, what to
 //! expect next time. A few judgments are read out of it — good or bad per
-//! goal, the pointers its factual claims rest on — because arithmetic needs
-//! them; an emotion label, if the appraiser uses one, is a word inside the
-//! prose and never a field. There is deliberately no scalar here: no
-//! valence, no score, no confidence.
+//! goal and the pointers its factual claims rest on.
 //!
 //! This module is the store and nothing else. Its producer is the distiller,
 //! extended (R25, row 2a-2): a follow-up turn on the episode call's own
@@ -107,8 +104,6 @@ pub const ASSUMED_MAX_CHARS: usize = 300;
 pub const PREDICTION_MAX_CHARS: usize = 400;
 pub const HYPOTHESIS_MAX_CHARS: usize = 300;
 pub const MAX_HYPOTHESES: usize = 3;
-pub const LESSON_MAX_CHARS: usize = 400;
-pub const MAX_LESSONS: usize = 3;
 
 // ─── Pointers and claims ────────────────────────────────────────────────────
 
@@ -588,15 +583,12 @@ pub struct Draft {
     /// Entries of a judgment's `because` the producer could not read as an
     /// index: dropped there, counted on the record.
     pub unreadable_support: usize,
-    /// Hypotheses and lessons the appraiser wrote as something other than
+    /// Hypotheses the appraiser wrote as something other than
     /// a sentence, passed over by the parser.
     pub unreadable_notes: usize,
     /// What the owner's reactions suggest they want (I4) — hypotheses, never
     /// a goal the run serves.
     pub goal_hypotheses: Vec<String>,
-    /// What to do differently, for the learner (row 2e) — clean records
-    /// only reach it.
-    pub lessons: Vec<String>,
     /// What the run took as true without checking.
     pub assumed: Vec<Assumption>,
     /// What to do next, from the closed set.
@@ -920,8 +912,6 @@ pub struct TextAppraisal {
     pub expected_act_withheld: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub goal_hypotheses: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub lessons: Vec<String>,
     /// What the run took as true without checking, and the check that would
     /// settle each. Absent on a row from before the field.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -982,15 +972,12 @@ pub struct TextAppraisal {
     /// (2026-12-13): it was dropped and counted nowhere.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub support_unread: usize,
-    /// Hypotheses and lessons the appraiser wrote as something other than
-    /// a sentence. Each was passed over and the record kept, so the two
-    /// lists here can be shorter than their author meant. A floor: a
-    /// value that was no list counts once whatever it held. Zero on a row
-    /// from before the field, when such a reply was refused whole.
+    /// Malformed goal hypotheses skipped by the parser. Older rows also
+    /// counted malformed lessons here. A malformed list counts once.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub notes_unread: usize,
     /// A bound cut something: the interpretation, the prediction, a
-    /// hypothesis or lesson, the number of either, an assumption (either
+    /// hypothesis, the number of hypotheses, an assumption (either
     /// half, their number, or a blank one), or a judgment's support list (a
     /// repeated index). Claims are never cut — one over a bound is
     /// dropped and counted in `grounding`.
@@ -1234,7 +1221,6 @@ impl TextAppraisal {
             HYPOTHESIS_MAX_CHARS,
             &mut clipped,
         );
-        let lessons = bound_list(&draft.lessons, MAX_LESSONS, LESSON_MAX_CHARS, &mut clipped);
 
         // The structural half is kept even when the prose prediction is
         // empty: an expected act is a prediction on its own.
@@ -1270,7 +1256,6 @@ impl TextAppraisal {
             backfilled: draft.backfilled,
             expected_act_withheld: draft.expected_act_withheld,
             goal_hypotheses,
-            lessons,
             assumed,
             // What to do next, said after the outcome was known, is a
             // postdiction like the prediction a backfilled row may not keep.
@@ -2677,7 +2662,6 @@ mod tests {
             unreadable_support: 0,
             unreadable_notes: 0,
             goal_hypotheses: vec!["The owner wants colleagues kept informed.".into()],
-            lessons: vec!["Quote the date from the mail when passing it on.".into()],
             assumed: Vec::new(),
             implication: None,
             expectation_kind: None,
@@ -3137,6 +3121,42 @@ mod tests {
         assert_eq!(got[0].text, "only b.md, and quickly");
     }
 
+    fn legacy_row() -> serde_json::Value {
+        serde_json::json!({
+            "id": "apr-old", "session_id": "s1", "at": "2026-10-01T00:00:00Z",
+            "interpretation": "One check passed.", "goal_hypotheses": ["Verify the export."],
+            "lessons": ["retired"], "affect": "neutral", "valence": {"positive": 1.0}
+        })
+    }
+
+    fn assert_legacy_read((rows, skipped): (Vec<TextAppraisal>, usize)) {
+        assert_eq!((rows.len(), skipped), (1, 0));
+        assert_eq!(rows[0].goal_hypotheses, ["Verify the export."]);
+        assert!(!rows[0].is_clean());
+        let row = serde_json::to_value(&rows[0]).unwrap();
+        for retired in ["lessons", "affect", "valence"] {
+            assert!(row.get(retired).is_none());
+        }
+    }
+
+    #[test]
+    fn legacy_nightly_row_loads() {
+        let store = AppraisalStore::open(temp_root("old-nightly")).unwrap();
+        std::fs::write(store.ledger(), legacy_row().to_string()).unwrap();
+        assert_legacy_read(store.for_owner().unwrap());
+    }
+
+    #[test]
+    fn legacy_in_run_row_loads() {
+        let store = AppraisalStore::open(temp_root("old-in-run")).unwrap();
+        let mut row = legacy_row();
+        row["point"] = serde_json::json!({"kind": "before_write", "turn": 2, "messages": 5});
+        std::fs::write(store.in_run_ledger(), row.to_string()).unwrap();
+        let read = store.in_run_for_owner().unwrap();
+        assert_eq!(read.0[0].point.unwrap().kind, PointKind::BeforeWrite);
+        assert_legacy_read(read);
+    }
+
     /// A newer build's words, fields this build lacks, and a torn line: each
     /// row loads, each unknown degrades toward "not clean" or "no value",
     /// and the torn line costs only itself.
@@ -3230,20 +3250,6 @@ mod tests {
                 },
             ),
             (
-                "lesson length",
-                Draft {
-                    lessons: vec!["l".repeat(LESSON_MAX_CHARS + 1)],
-                    ..draft()
-                },
-            ),
-            (
-                "lesson count",
-                Draft {
-                    lessons: vec!["l".into(); MAX_LESSONS + 1],
-                    ..draft()
-                },
-            ),
-            (
                 "hypothesis length",
                 Draft {
                     goal_hypotheses: vec!["h".repeat(HYPOTHESIS_MAX_CHARS + 1)],
@@ -3271,12 +3277,11 @@ mod tests {
                 .prediction
                 .as_deref()
                 .is_none_or(|p| p.chars().count() <= PREDICTION_MAX_CHARS));
-            assert!(got.lessons.len() <= MAX_LESSONS, "{what}");
+            assert!(got.goal_hypotheses.len() <= MAX_HYPOTHESES, "{what}");
             assert!(got
-                .lessons
+                .goal_hypotheses
                 .iter()
-                .chain(&got.goal_hypotheses)
-                .all(|t| t.chars().count() <= LESSON_MAX_CHARS.max(HYPOTHESIS_MAX_CHARS)));
+                .all(|t| t.chars().count() <= HYPOTHESIS_MAX_CHARS));
             assert!(
                 got.judgments.iter().all(|j| {
                     let mut d = j.because.clone();

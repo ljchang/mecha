@@ -1,4 +1,4 @@
-//! Prospective appraisal, separate from observed affect. No model chooses a label.
+//! Prospective appraisal of owner-provided evidence. No model chooses a label.
 //! Evidence is either a harness observation or an explicitly owner-authored record.
 //! Missing evidence stays unknown. Fixed guidance never includes owner evidence prose.
 use crate::goal::GoalRef;
