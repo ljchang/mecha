@@ -10610,6 +10610,24 @@ The design decisions, each of which is a bug if undone:
   acts on them, because what counts as a bad rate depends on what the run was
   for.
 
+### The concept census
+
+`census::count` takes explicit stores and one clock reading. It lists through
+`Session::list_counting` and uses `Scan` admission so an owner's withdrawal
+applies before a transcript is read. The body must round-trip strictly.
+Skipping one unreadable result could move a prediction to another batch.
+Apply extensions and late results, ask `TaintTimeline::covering` about the
+last message, and check for writers and a length change before counting
+the row. Ordinary store opens can create directories and a writer lookup
+can sweep a stale marker. Neither belongs in a census.
+
+Only counts and closed categories reach `census::Report`. Keep the origin
+keys in memory and cut whole connected components in time order. A retry
+can share a prompt with one session and a task with another. Cutting by
+session would put evidence from the same work on both sides. Even grouped
+counts are upper bounds because paraphrases and quoted results can hide
+a shared source. Missing outcome stores make the reading inconclusive.
+
 ### The gate
 
 `candidate.rs` decides what happens to a proposed change, and it is **pure**

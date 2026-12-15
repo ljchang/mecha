@@ -774,6 +774,9 @@ impl Command {
     /// review).
     fn runs_a_model(&self) -> bool {
         match self {
+            // The census reads only local records. Even observing the router
+            // would ask a server before the reader starts.
+            Command::Sessions(commands::sessions::Args::Census { .. }) => false,
             #[cfg(feature = "memory-prototype")]
             // Memory commands with explicit local endpoint/model arguments manage
             // resident-only inference themselves, outside generic provider setup.
@@ -1162,6 +1165,19 @@ async fn dispatch() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn census_never_observes_or_holds_the_router() {
+        use clap::Parser;
+        for flags in [vec![], vec!["--json"]] {
+            let cli = super::Cli::try_parse_from(
+                ["mecha", "sessions", "census"].into_iter().chain(flags),
+            )
+            .unwrap();
+            assert!(!cli.command.runs_a_model());
+            assert!(!cli.command.is_one_run());
+        }
+    }
+
     #[test]
     fn mail_rule_commands_do_not_probe_or_hold_a_model() {
         use clap::Parser;

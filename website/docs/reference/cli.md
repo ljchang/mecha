@@ -550,7 +550,7 @@ See [The charter](/docs/features/appraisal/charter).
 Inspect saved transcripts. Requires a subcommand.
 
 ```
-mecha sessions <list|show|path|stats|health|appraise> [OPTIONS]
+mecha sessions <list|show|path|stats|health|census|appraise> [OPTIONS]
 ```
 
 | Subcommand | Flag | Description |
@@ -564,6 +564,7 @@ mecha sessions <list|show|path|stats|health|appraise> [OPTIONS]
 | `health` | `--days <N>` | Only sessions started in the last N days. |
 | `health` | `-n`, `--limit <N>` | Stop after this many sessions, newest first. |
 | `health` | `--json` | Emit JSON instead of a table. |
+| `census` | `--json` | Print the versioned counts and reading as JSON. |
 | `appraise` | `--days <N>` | Only sessions started in the last N days. |
 | `appraise` | `-n`, `--limit <N>` | Stop after this many sessions, newest first. |
 | `appraise` | `--json` | Emit JSON instead of a table. |
@@ -589,6 +590,13 @@ and [null/reopened steps](/docs/features/appraisal/plan-steps#null-steps-and-reo
 with per-run rates and explicit denominators, and each sensored
 [charter line](/docs/features/appraisal/charter)'s level beside its per-item
 reading (`charter_readings` in `--json`). See [Run quality](/docs/features/learning/run-quality).
+
+`census` counts completed single-run sessions at least 24 hours old and
+estimates how often a failed tool succeeds in the next batch. It groups
+related sessions before estimating how much independent evidence is
+available. The count can still overstate independence when a request is
+reworded. The report lists unavailable stores and shows unknown values as
+`null` in JSON. It copies no content, writes no files and needs no provider.
 
 `appraise` is the third question: not what runs cost, nor how they went, but how
 they went **against what they were for** — the signed error per channel and the

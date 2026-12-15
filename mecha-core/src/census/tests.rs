@@ -1,0 +1,870 @@
+use super::*;
+use crate::agent::StopCause;
+use crate::message::{Block, Message, ToolSpec};
+use crate::session::{Record, RunConfig, RunStats};
+use crate::surface::SurfaceStore;
+use chrono::Duration;
+use serde_json::{json, Value};
+use std::fs;
+use std::path::Path;
+
+fn now() -> DateTime<Utc> {
+    "2026-02-15T12:00:00Z".parse().unwrap()
+}
+
+struct Fixture {
+    root: PathBuf,
+    paths: Paths,
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.root).unwrap();
+    }
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let root = std::env::temp_dir().join(format!("census-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&root).unwrap();
+        let dir = |name: &str| {
+            let path = root.join(name);
+            fs::create_dir(&path).unwrap();
+            path
+        };
+        let paths = Paths {
+            sessions: dir("sessions"),
+            surfaces: dir("surfaces"),
+            questions: dir("questions"),
+            outbox: dir("outbox"),
+            appraisals: dir("appraisals"),
+            task_markers: dir("tasks"),
+            trigger_markers: dir("triggers"),
+            trigger_ledger: root.join("runs.jsonl"),
+            closures: root.join("closures.jsonl"),
+            experiment_home: false,
+        };
+        for path in [
+            &paths.trigger_ledger,
+            &paths.closures,
+            &paths.appraisals.join("verdicts.jsonl"),
+        ] {
+            fs::write(path, "").unwrap();
+        }
+        Self { root, paths }
+    }
+
+    fn report(&self) -> Report {
+        count(&self.paths, now())
+    }
+
+    fn save(&self, records: &[Record]) -> PathBuf {
+        let Record::Meta(m) = &records[0] else {
+            panic!()
+        };
+        let path = self.paths.sessions.join(format!("{}.jsonl", m.id));
+        lines(&path, records);
+        path
+    }
+}
+
+fn lines(path: &Path, records: &[impl Serialize]) {
+    let mut text = String::new();
+    for record in records {
+        text.push_str(&serde_json::to_string(record).unwrap());
+        text.push('\n');
+    }
+    fs::write(path, text).unwrap();
+}
+
+fn session(id: &str) -> Vec<Record> {
+    // The first and last two records stay fixed across the call fixtures.
+    vec![
+        Record::Meta(SessionMeta {
+            id: id.into(),
+            created_at: now() - Duration::days(40),
+            provider: "provider-ZZ9".into(),
+            model: "model-ZZ9".into(),
+            workspace: "/workspace-ZZ9".into(),
+            title: Some("thread-ZZ9".into()),
+            kind: Some(SessionKind::Run),
+        }),
+        Record::Message(Message::user(format!("prompt-ZZ9 {id}"))),
+        Record::Taint(Taint::default()),
+        Record::Outcome(RunStats {
+            ended_at: Some(now() - Duration::days(39)),
+            stop_cause: Some(StopCause::Completed),
+            ..Default::default()
+        }),
+    ]
+}
+
+fn meta(rs: &mut [Record]) -> &mut SessionMeta {
+    let Record::Meta(m) = &mut rs[0] else {
+        panic!()
+    };
+    m
+}
+
+fn stats(rs: &mut [Record]) -> &mut RunStats {
+    let Record::Outcome(s) = rs.last_mut().unwrap() else {
+        panic!()
+    };
+    s
+}
+
+type Call<'a> = (&'a str, &'a str, Value, Option<(&'a str, bool)>);
+
+fn batch(rs: &mut Vec<Record>, calls: &[Call<'_>]) {
+    let mut uses = Vec::new();
+    let mut results = Vec::new();
+    for &(id, name, ref input, result) in calls {
+        uses.push(Block::ToolUse {
+            id: id.into(),
+            name: name.into(),
+            input: input.clone(),
+        });
+        if let Some((text, failed)) = result {
+            results.push(Block::ToolResult {
+                tool_use_id: id.into(),
+                content: text.into(),
+                is_error: failed,
+            });
+        }
+    }
+    rs.insert(rs.len() - 2, Record::Message(Message::assistant(uses)));
+    if !results.is_empty() {
+        rs.insert(
+            rs.len() - 2,
+            Record::Message(Message::tool_results(results)),
+        );
+    }
+}
+
+fn retry(id: &str, success: bool) -> Vec<Record> {
+    let mut rs = session(id);
+    batch(
+        &mut rs,
+        &[("first", "moss__plant", json!({}), Some(("dry", true)))],
+    );
+    batch(
+        &mut rs,
+        &[("again", "moss__plant", json!({}), Some(("wet", !success)))],
+    );
+    rs
+}
+
+#[test]
+fn first_failure_partitions_admission() {
+    let f = Fixture::new();
+    let path = f.save(&session("large"));
+    fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_len(32 * 1024 * 1024 + 1)
+        .unwrap();
+    let path = f.save(&session("torn"));
+    let text = fs::read_to_string(&path).unwrap();
+    fs::write(path, text.trim_end()).unwrap();
+    let mut old = session("kind");
+    meta(&mut old).kind = None;
+    f.save(&old);
+    f.save(&session("no")[..3]);
+    let mut several = session("two");
+    several.insert(2, Record::Message(Message::user("again")));
+    f.save(&several);
+    let mut rewritten = session("rewrite");
+    rewritten.insert(2, Record::Rewrite { messages: vec![] });
+    f.save(&rewritten);
+    let mut parked = session("park");
+    stats(&mut parked).stop_cause = Some(StopCause::Parked);
+    f.save(&parked);
+    let mut owed = session("note");
+    owed.push(Record::PendingNote {
+        note: "later".into(),
+    });
+    f.save(&owed);
+    let mut uncovered = session("uncovered");
+    uncovered.remove(2);
+    f.save(&uncovered);
+    let mut untimed = session("untimed");
+    stats(&mut untimed).ended_at = None;
+    f.save(&untimed);
+    let mut live = session("live");
+    stats(&mut live).ended_at = Some(now() - Duration::hours(24) + Duration::seconds(1));
+    f.save(&live);
+    let mut ok = session("ok");
+    stats(&mut ok).ended_at = Some(now() - Duration::hours(24));
+    f.save(&ok);
+    let report = f.report();
+    let m = report.measures.unwrap();
+    assert_eq!(m.eligible, 1);
+    assert_eq!(report.population.unwrap().admitted, 12);
+    let exclusions = serde_json::to_value(&m.excluded).unwrap();
+    assert_eq!(exclusions.as_object().unwrap().len(), 11);
+    assert!(
+        exclusions.as_object().unwrap().values().all(|n| n == 1),
+        "{exclusions}"
+    );
+    // Missing kind precedes missing outcome. A second outcome precedes a clear.
+    let mut both = session("both");
+    meta(&mut both).kind = None;
+    f.save(&both[..3]);
+    let mut two = session("repeat");
+    two.push(two[3].clone());
+    two.push(Record::GoalContextClear);
+    f.save(&two);
+    let e = f.report().measures.unwrap().excluded;
+    assert_eq!(
+        (e.kind_unknown, e.no_outcome, e.several_runs, e.rewritten),
+        (2, 1, 2, 1)
+    );
+}
+
+#[test]
+fn strict_records_marks_and_population() {
+    let mut f = Fixture::new();
+    for (id, kind) in [
+        ("test", SessionKind::Test),
+        ("driven", SessionKind::Driven),
+        ("marked", SessionKind::Chat),
+    ] {
+        let mut rs = session(id);
+        meta(&mut rs).kind = Some(kind);
+        f.save(&rs);
+    }
+    fs::create_dir(f.paths.sessions.join("marks")).unwrap();
+    lines(
+        &crate::session::Marks::ledger(&f.paths.sessions),
+        &[json!({"session_id":"marked","action":"experiment","at":now()})],
+    );
+    fs::write(f.paths.sessions.join("bad.jsonl"), "bad").unwrap();
+    fs::write(f.paths.sessions.join("gone.jsonl.forgetting"), "bad").unwrap();
+    for (i, extra) in [
+        "\n",
+        "{\"record\":\"future\"}\n",
+        "{\"record\":\"title\",\"title\":\"x\",\"lost\":3}\n",
+        "{\"record\":\"title\",\"title\":\"x\",\"title\":\"x\"}\n",
+        "bad\n",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        use std::io::Write;
+        let path = f.save(&session(&i.to_string()));
+        fs::OpenOptions::new()
+            .append(true)
+            .open(path)
+            .unwrap()
+            .write_all(extra.as_bytes())
+            .unwrap();
+    }
+    let report = f.report();
+    let p = report.population.unwrap();
+    assert_eq!((p.listed, p.unreadable_headers, p.admitted), (9, 1, 5));
+    assert_eq!(
+        (p.hidden_test, p.hidden_driven, p.hidden_experiment),
+        (1, 1, 1)
+    );
+    assert_eq!(report.measures.unwrap().excluded.torn, 5);
+    f.paths.experiment_home = true;
+    assert_eq!(f.report().measures.unwrap().eligible, 1);
+}
+
+#[test]
+fn markers_questions_and_late_results() {
+    let f = Fixture::new();
+    for (dir, id) in [
+        (&f.paths.task_markers, "task"),
+        (&f.paths.trigger_markers, "trigger"),
+    ] {
+        f.save(&session(id));
+        crate::runmarker::RunMarkers::new(dir)
+            .mark_running_for("work", None, Some(id))
+            .unwrap();
+    }
+    let dead = f.paths.task_markers.join("dead.running");
+    fs::write(
+        &dead,
+        json!({"session":"late","pid":0,"started_at":now()}).to_string(),
+    )
+    .unwrap();
+    f.save(&session("waiting"));
+    fs::write(f.paths.questions.join("open.json"),json!({"id":"open","question":"which","session_id":"waiting","status":"open","asked_at":"then"}).to_string()).unwrap();
+    let mut rs = session("making");
+    batch(
+        &mut rs,
+        &[(
+            "a",
+            "clay__shape",
+            json!({}),
+            Some((crate::imagegen::BEING_MADE, false)),
+        )],
+    );
+    f.save(&rs);
+    meta(&mut rs).id = "late".into();
+    stats(&mut rs).compactions = 1;
+    rs.insert(
+        2,
+        Record::Extend {
+            index: 0,
+            blocks: vec![Block::text("more")],
+        },
+    );
+    rs.push(Record::LateResult {
+        index: 2,
+        tool_use_id: "a".into(),
+        content: "failed".into(),
+        is_error: true,
+        external: true,
+    });
+    rs.push(Record::LateFailure {
+        run: 0,
+        tool_use_id: "a".into(),
+    });
+    rs.push(Record::Program { calls: vec![] });
+    f.save(&rs);
+    assert_eq!(f.report().measures.unwrap().excluded.uncovered, 1);
+    rs.push(Record::Taint(Taint {
+        private: true,
+        untrusted: true,
+    }));
+    f.save(&rs);
+    let m = f.report().measures.unwrap();
+    assert_eq!(
+        (
+            m.excluded.live,
+            m.excluded.parked,
+            m.excluded.owed,
+            m.eligible
+        ),
+        (2, 1, 1, 1)
+    );
+    assert_eq!(
+        (
+            m.late_failure,
+            m.late_result,
+            m.program,
+            m.extended,
+            m.compactions_without_rewrite
+        ),
+        (1, 1, 1, 1, 1)
+    );
+    assert_eq!(
+        (
+            m.untrusted.private,
+            m.calls.any_failed,
+            m.result_origin_recorded
+        ),
+        (1, 1, 1)
+    );
+    assert!(dead.exists());
+}
+
+#[test]
+fn points_are_settled_and_scored_by_distinct_tool_in_the_next_batch() {
+    let f = Fixture::new();
+    let mut first = session("first");
+    batch(&mut first, &[("missing", "alpha", json!({}), None)]);
+    batch(
+        &mut first,
+        &[
+            ("a", "beta", json!({}), Some(("fail", true))),
+            ("b", "beta", json!({}), Some(("fail", true))),
+        ],
+    );
+    batch(&mut first, &[("a", "beta", json!({}), Some(("ok", false)))]);
+    f.save(&first);
+    let mut terminal = session("terminal");
+    batch(
+        &mut terminal,
+        &[("a", "beta", json!({}), Some(("fail", true)))],
+    );
+    terminal.insert(
+        terminal.len() - 2,
+        Record::Message(Message::assistant(vec![Block::text("end")])),
+    );
+    f.save(&terminal);
+    let mut several = session("several");
+    batch(
+        &mut several,
+        &[
+            ("a", "x", json!({}), Some(("fail", true))),
+            ("b", "y", json!({}), Some(("fail", true))),
+        ],
+    );
+    batch(&mut several, &[("c", "x", json!({}), Some(("ok", false)))]);
+    f.save(&several);
+    let mut other = session("other");
+    batch(
+        &mut other,
+        &[
+            ("a", "x", json!({}), Some(("fail", true))),
+            ("b", "y", json!({}), Some(("Blocked by policy", true))),
+        ],
+    );
+    batch(&mut other, &[("c", "y", json!({}), Some(("ok", false)))]);
+    f.save(&other);
+    let mut denied = session("denied");
+    batch(
+        &mut denied,
+        &[("a", "x", json!({}), Some(("Denied by the user", true)))],
+    );
+    f.save(&denied);
+    f.save(&retry("failed", false));
+    let m = f.report().measures.unwrap();
+    let p = m.predictions;
+    assert_eq!(
+        (
+            p.with_point,
+            p.terminal,
+            p.unsettled_first,
+            p.several_failed_tools
+        ),
+        (5, 1, 1, 1)
+    );
+    assert_eq!(
+        (p.scoreable, p.retried, p.succeeded, p.base_rate),
+        (3, 2, 1, Some(1. / 3.))
+    );
+    assert_eq!(
+        (
+            m.calls.zero,
+            m.calls.one_to_two,
+            m.calls.three_to_nine,
+            m.calls.any_failed
+        ),
+        (1, 3, 2, 5)
+    );
+    assert_eq!((m.calls.zero_services, m.calls.one_service), (1, 5));
+}
+
+#[test]
+fn connected_origins_and_delivery() {
+    use crate::goal::GoalRef;
+    let f = Fixture::new();
+    let mut a = retry("a", false);
+    meta(&mut a).created_at -= Duration::days(1);
+    a.push(Record::GoalAnchor {
+        goal: Some(GoalRef::Task("tile".into())),
+    });
+    f.save(&a);
+    let mut b = retry("b", true);
+    b.insert(
+        1,
+        Record::Config(RunConfig {
+            rules_goal: Some(GoalRef::Task("tile".into()).into()),
+            ..Default::default()
+        }),
+    );
+    f.save(&b);
+    let mut c = retry("c", true);
+    c[1] = Record::Message(Message::user("  prompt-ZZ9\n b "));
+    f.save(&c);
+    let mut d = retry("d", true);
+    meta(&mut d).kind = Some(SessionKind::Mail);
+    f.save(&d);
+    let mut e = retry("e", true);
+    meta(&mut e).kind = Some(SessionKind::Mail);
+    f.save(&e);
+    let mut carry = crate::trigger::RunRecord::started("mist", None, false);
+    carry.session_id = Some("d".into());
+    carry.carried_from = Some("c".into());
+    lines(&f.paths.trigger_ledger, &[carry]);
+    let mut delivered = retry("delivered", true);
+    let Record::Message(m) = &mut delivered[3] else {
+        panic!()
+    };
+    m.content
+        .push(Block::text(crate::tool::concepts::DELIVERY_STEM));
+    f.save(&delivered);
+    let m = f.report().measures.unwrap();
+    assert_eq!(
+        (
+            m.eligible,
+            m.received_delivery,
+            m.clean_predictions.succeeded
+        ),
+        (6, 1, 5)
+    );
+    let independent = m.independence_upper_bound.unwrap();
+    assert_eq!(
+        (
+            independent.origin_groups.total,
+            independent.origin_groups.three_to_five
+        ),
+        (1, 1)
+    );
+    assert_eq!(
+        (
+            independent.clean_predictions.scoreable,
+            independent.clean_predictions.succeeded
+        ),
+        (1, 0)
+    );
+}
+
+#[test]
+fn surface_support_and_both_outputs_are_content_free() {
+    let f = Fixture::new();
+    let store = SurfaceStore::open(&f.paths.surfaces).unwrap();
+    let mut hashes = Vec::new();
+    for (i, server) in ["fern-ZZ9", "cloud-ZZ9", "pool-ZZ9", "moss-ZZ9", "sand-ZZ9"]
+        .into_iter()
+        .enumerate()
+    {
+        let read = format!("{server}__inspect-ZZ9");
+        let write = format!("{server}__adjust-ZZ9");
+        let spec = |name: String| ToolSpec {
+            name,
+            description: "description-ZZ9".into(),
+            input_schema: json!({"properties":{"unit":{"type":"string"}}}),
+        };
+        let hash = store
+            .record(&[spec(read.clone()), spec(write.clone())])
+            .unwrap();
+        let mut rs = session(&format!("session-ZZ9-{i}"));
+        meta(&mut rs).created_at += Duration::minutes(i as i64);
+        rs.insert(
+            1,
+            Record::Config(RunConfig {
+                tools_hash: Some(hash.clone()),
+                ..Default::default()
+            }),
+        );
+        batch(
+            &mut rs,
+            &[
+                (
+                    "call-ZZ9",
+                    &read,
+                    json!({"unit":"unit-ZZ9"}),
+                    Some(("result-ZZ9", false)),
+                ),
+                (
+                    "change-ZZ9",
+                    &write,
+                    json!({"unit":"unit-ZZ9","value":5}),
+                    Some(("changed-ZZ9", false)),
+                ),
+            ],
+        );
+        f.save(&rs);
+        hashes.push(hash);
+    }
+    let report = f.report();
+    for output in [report.to_string(), serde_json::to_string(&report).unwrap()] {
+        assert!(!output.contains("ZZ9"));
+        assert!(!output.contains("change[s]"));
+        for hash in &hashes {
+            assert!(!output.contains(hash));
+        }
+    }
+    let m = report.measures.unwrap();
+    assert_eq!(
+        (
+            m.eligible,
+            m.shapes_known,
+            m.surface_cited,
+            m.effects_known,
+            m.has_call_records
+        ),
+        (5, Some(5), 5, None, 0)
+    );
+    assert_eq!(m.arrangements.observed.unwrap().bracket, 5);
+    let ind = m.independence_upper_bound.unwrap();
+    assert_eq!(ind.clean_keys_on_train_and_test, Some(1));
+    let keys = ind.clean_arrangements.unwrap();
+    assert_eq!(
+        (
+            keys.by_supporting_groups.total,
+            keys.by_supporting_groups.three_to_five,
+            keys.repeated_across_services
+        ),
+        (1, 1, 1)
+    );
+    fs::remove_file(store.root().join(format!("{}.json", hashes[0]))).unwrap();
+    let m = f.report().measures.unwrap();
+    assert_eq!(
+        (m.shapes_known, m.arrangements.could_not_be_asked),
+        (Some(4), 1)
+    );
+}
+
+#[test]
+fn outcomes_join_at_their_own_scope() {
+    let f = Fixture::new();
+    let mut a = retry("draft", true);
+    stats(&mut a).stop_cause = None;
+    f.save(&a);
+    for (id, call) in [
+        ("good", Some("first")),
+        ("old", None),
+        ("wrong", Some("absent")),
+    ] {
+        let item = json!({"id":id,"session_id":if id=="wrong" {"plan"} else {"draft"},"call_id":call,
+            "status":"sent","tool":"moss__plant","args_before":{},"args":{},"summary":"item","created_at":"then","resolved_at":"later","resolved_by":"owner"});
+        fs::write(f.paths.outbox.join(format!("{id}.json")), item.to_string()).unwrap();
+    }
+    let mut b = session("plan");
+    let Record::Message(m) = &mut b[1] else {
+        panic!()
+    };
+    m.planning = Some(Default::default());
+    f.save(&b);
+    f.save(&session("close"));
+    lines(
+        &f.paths.appraisals.join("verdicts.jsonl"),
+        &[
+            json!({"id":"v","judged_at":now(),"outcome":"held","session_id":"plan"}),
+            json!({"id":"old","judged_at":now(),"outcome":"held"}),
+        ],
+    );
+    lines(
+        &f.paths.closures,
+        &[
+            json!({"kind":"transition","id":"c","move":"close","task":"tile","to":"done","actor":"owner","surface":"cli","sessions":["close","plan"],"at":now()}),
+            json!({"kind":"transition","id":"old","move":"close","task":"brick","to":"done","actor":"owner","surface":"cli","at":now()}),
+        ],
+    );
+    let m = f.report().measures.unwrap();
+    let o = m.outcomes;
+    assert_eq!(
+        (o.ending, m.stop_unrecorded, o.planning, o.any),
+        (2, 1, 1, Some(3))
+    );
+    for (join, expected) in [
+        (o.resolved_draft, 1),
+        (o.expectation, 1),
+        (o.task_closure, 2),
+    ] {
+        let j = join.unwrap();
+        assert_eq!((j.sessions, j.unjoinable_rows), (expected, 1));
+    }
+}
+
+#[test]
+fn missing_stores_are_unknown_and_marker_failures_stop_the_walk() {
+    let f = Fixture::new();
+    f.save(&session("a"));
+    fs::write(&f.paths.closures, "bad").unwrap();
+    fs::write(&f.paths.trigger_ledger, "bad").unwrap();
+    fs::remove_dir(&f.paths.surfaces).unwrap();
+    fs::write(f.paths.appraisals.join("verdicts.jsonl"), "bad").unwrap();
+    fs::write(f.paths.outbox.join("broken.json"), "bad").unwrap();
+    let report = f.report();
+    assert_eq!(report.reading, Reading::Inconclusive);
+    assert_eq!(
+        report.unavailable,
+        BTreeSet::from([
+            Store::Outbox,
+            Store::Closures,
+            Store::Surfaces,
+            Store::TriggerLedger,
+            Store::ExpectationVerdicts
+        ])
+    );
+    let m = report.measures.unwrap();
+    assert_eq!(
+        (m.outcomes.any, m.shapes_known, m.predictions.base_rate),
+        (None, None, None)
+    );
+    assert!(
+        m.independence_upper_bound.is_none()
+            && m.outcomes.task_closure.is_none()
+            && m.outcomes.resolved_draft.is_none()
+            && m.outcomes.expectation.is_none()
+    );
+    assert!(!f.paths.surfaces.exists());
+    fs::write(f.paths.task_markers.join("bad.running"), "bad").unwrap();
+    assert!(f.report().measures.is_none());
+    fs::write(f.paths.questions.join("bad.json"), "bad").unwrap();
+    fs::write(f.paths.trigger_markers.join("bad.running"), "bad").unwrap();
+    let report = f.report();
+    assert!(report.measures.is_none());
+    for store in [Store::TaskMarkers, Store::TriggerMarkers, Store::Questions] {
+        assert!(report.unavailable.contains(&store));
+    }
+    fs::write(f.paths.sessions.join("marks"), "bad").unwrap();
+    assert!(f.report().population.is_none());
+}
+
+#[test]
+fn reading_boundaries_and_calendar_months() {
+    let f = Fixture::new();
+    for i in 0..167 {
+        let mut rs = retry(&format!("case-{i}"), i >= 162);
+        meta(&mut rs).created_at += Duration::minutes(i);
+        f.save(&rs);
+    }
+    let report = f.report();
+    let s = report.measures.unwrap().independence_upper_bound.unwrap();
+    assert_eq!(
+        (
+            s.train.clean_scoreable,
+            s.validation.groups,
+            s.test.clean_scoreable,
+            s.test.succeeded
+        ),
+        (100, 33, 34, 5)
+    );
+    assert_eq!(report.reading, Reading::EnoughToBuildTheMiner);
+    assert!(report.new_clean_scoreable_per_month.is_none());
+    let mut change = retry("case-166", false);
+    meta(&mut change).created_at += Duration::minutes(166);
+    stats(&mut change).ended_at = Some(now() - Duration::days(2));
+    f.save(&change);
+    let report = f.report();
+    assert_eq!(report.reading, Reading::ThinRecordMoreFirst);
+    assert_eq!(report.new_clean_scoreable_per_month, Some(166. / 3.));
+    let mut m = report.measures.unwrap();
+    let decide = |m: &Measures| measure::reading(m, 1, 10);
+    let s = m.independence_upper_bound.as_mut().unwrap();
+    s.test.clean_scoreable = 30;
+    s.test.succeeded = 25;
+    assert_eq!(decide(&m), Reading::EnoughToBuildTheMiner);
+    assert_eq!(measure::reading(&m, 1, 9), Reading::Inconclusive);
+    m.independence_upper_bound.as_mut().unwrap().test.succeeded += 1;
+    assert_eq!(decide(&m), Reading::ThinRecordMoreFirst);
+    let s = m.independence_upper_bound.as_mut().unwrap();
+    s.test.succeeded = 5;
+    s.test.clean_scoreable = 29;
+    assert_eq!(decide(&m), Reading::ThinRecordMoreFirst);
+    let s = m.independence_upper_bound.as_mut().unwrap();
+    s.test.clean_scoreable = 30;
+    s.train.clean_scoreable = 89;
+    assert_eq!(decide(&m), Reading::ThinRecordMoreFirst);
+    m.excluded.torn = 1;
+    assert_eq!(decide(&m), Reading::Inconclusive);
+}
+
+#[test]
+fn linked_across_two_services_and_unclean_first_in_a_group() {
+    let f = Fixture::new();
+    let specs = ["dune__list", "delta__move"].map(|name| ToolSpec {
+        name: name.into(),
+        description: "Invented".into(),
+        input_schema: json!({"type":"object"}),
+    });
+    let hash = SurfaceStore::open(&f.paths.surfaces)
+        .unwrap()
+        .record(&specs)
+        .unwrap();
+    let mut rs = session("linked");
+    rs.insert(
+        1,
+        Record::Config(RunConfig {
+            tools_hash: Some(hash),
+            ..Default::default()
+        }),
+    );
+    batch(
+        &mut rs,
+        &[
+            ("list", "dune__list", json!({}), Some(("red blue", false))),
+            (
+                "one",
+                "delta__move",
+                json!({"key":"red","x":2}),
+                Some(("ok", false)),
+            ),
+            (
+                "two",
+                "delta__move",
+                json!({"key":"blue","x":2}),
+                Some(("ok", false)),
+            ),
+        ],
+    );
+    f.save(&rs);
+    let mut first = retry("source", false);
+    meta(&mut first).created_at -= Duration::hours(1);
+    let index = first.len() - 2;
+    first[index] = Record::Taint(Taint {
+        private: false,
+        untrusted: true,
+    });
+    f.save(&first);
+    let mut later = retry("another", true);
+    later[1] = first[1].clone();
+    f.save(&later);
+    let m = f.report().measures.unwrap();
+    assert_eq!(m.calls.two_services, 1);
+    assert_eq!(m.clean_arrangements.observed.unwrap().linked, 1);
+    assert_eq!(
+        (m.predictions.scoreable, m.clean_predictions.scoreable),
+        (2, 1)
+    );
+    let ind = m.independence_upper_bound.unwrap();
+    assert_eq!(ind.origin_groups.two, 1);
+    // The untrusted first session is passed over for the clean repeat.
+    assert_eq!(ind.clean_predictions.scoreable, 1);
+    assert_eq!(ind.clean_predictions.base_rate, Some(1.));
+}
+
+#[test]
+fn missing_outcome_alone_overrides_thin_and_new_words_fail_closed() {
+    let f = Fixture::new();
+    f.save(&session("only"));
+    assert_eq!(f.report().reading, Reading::ThinRecordMoreFirst);
+    // Stores nothing has written yet are empty, never unknown.
+    for path in [&f.paths.closures, &f.paths.trigger_ledger] {
+        fs::remove_file(path).unwrap();
+    }
+    for path in [&f.paths.questions, &f.paths.outbox, &f.paths.task_markers] {
+        fs::remove_dir(path).unwrap();
+    }
+    let report = f.report();
+    assert!(report.unavailable.is_empty());
+    assert_eq!(report.reading, Reading::ThinRecordMoreFirst);
+    assert_eq!(report.measures.unwrap().outcomes.any, Some(1));
+    fs::write(&f.paths.closures, "bad").unwrap();
+    let report = f.report();
+    assert_eq!(report.reading, Reading::Inconclusive);
+    let outcomes = report.measures.unwrap().outcomes;
+    assert!(outcomes.task_closure.is_none() && outcomes.any.is_none());
+    assert_eq!(outcomes.expectation.unwrap().sessions, 0);
+    assert_eq!(
+        serde_json::from_str::<Reading>(r#""future""#).unwrap(),
+        Reading::Inconclusive
+    );
+    assert_eq!(
+        serde_json::from_str::<Store>(r#""future""#).unwrap(),
+        Store::Unknown
+    );
+}
+
+#[test]
+fn the_prompt_key_is_the_owners_words_and_never_the_harness_text() {
+    let f = Fixture::new();
+    // One request on two days: the harness folded a different date
+    // reference into each opening message.
+    for (id, day) in [("mon", "Monday"), ("tue", "Tuesday")] {
+        let mut rs = retry(id, true);
+        let mut m = Message::user("file the orchard report");
+        m.content.push(Block::text(format!(
+            "{}{day}",
+            crate::date_context::REFERENCE_STEM
+        )));
+        rs[1] = Record::Message(m);
+        f.save(&rs);
+    }
+    // Two openings the harness composed share no words of the owner's,
+    // and an empty key must not join them.
+    for id in ["seed-one", "seed-two"] {
+        let mut rs = retry(id, true);
+        let mut m = Message::user("composed by the harness");
+        m.harness = true;
+        rs[1] = Record::Message(m);
+        f.save(&rs);
+    }
+    let groups = f
+        .report()
+        .measures
+        .unwrap()
+        .independence_upper_bound
+        .unwrap()
+        .origin_groups;
+    assert_eq!((groups.total, groups.one, groups.two), (3, 2, 1));
+}

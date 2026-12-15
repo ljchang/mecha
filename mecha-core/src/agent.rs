@@ -2385,7 +2385,7 @@ pub(crate) fn is_harness_voice(text: &str) -> bool {
 }
 
 /// Whether `text` opens with one of the lines a recall is delivered under.
-fn is_recall_delivery(text: &str) -> bool {
+pub(crate) fn is_recall_delivery(text: &str) -> bool {
     #[cfg(feature = "memory-prototype")]
     if [
         crate::memory_session::DELIVERY_STEM,
