@@ -381,6 +381,11 @@ impl Tool for Browse {
     }
 }
 
+/// Step 1's gate: a real model through a real browser, by hand.
+#[cfg(test)]
+#[path = "browse_gate.rs"]
+mod gate;
+
 #[cfg(test)]
 mod tests {
     use super::*;
