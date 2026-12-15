@@ -4,6 +4,8 @@
 //! per message. Append-only, so a crashed run still leaves a readable
 //! transcript, and `mecha sessions resume` can pick it back up.
 
+pub mod call;
+
 use crate::agent::{Agent, Conversation, Taint};
 use crate::config::{Config, PermissionMode, TrifectaPolicy};
 use crate::message::{Effort, Message, Usage};
@@ -87,6 +89,7 @@ pub(crate) fn outcome_record(outcome: &crate::agent::RunOutcome) -> Record {
 /// Legacy program/blob persistence remains with Session::record_run.
 pub(crate) fn record_run_messages_and_metadata<S>(
     sink: &mut S,
+    session_id: &str,
     before: &[Message],
     convo: &Conversation,
     mut append: impl FnMut(&mut S, &Record) -> Result<()>,
@@ -98,6 +101,20 @@ pub(crate) fn record_run_messages_and_metadata<S>(
         prev = state;
     }
     record_transition(sink, prev, &convo.messages, &mut append, &mut prove_before)?;
+    // Once after the whole transition walk, never per snapshot. A rollback
+    // can remove a message, but cannot undo what already ran.
+    for call in convo.calls.iter() {
+        let record = Record::Call {
+            session_id: session_id.to_owned(),
+            call: call.clone(),
+        };
+        // A failed optional append must not suppress the host's taint
+        // checkpoint or outcome. Never retry a possibly partial write.
+        if let Err(error) = append(sink, &record) {
+            tracing::warn!(%error, run = %call.run_id, batch = call.batch,
+                ordinal = call.ordinal, "could not append call record");
+        }
+    }
     // The harness's notes the run sent — the calendar reference
     // (`Agent::now_notes`), which is no longer in the messages: what the
     // run read, kept beside what it said. After the messages, which
@@ -394,6 +411,12 @@ pub enum Record {
     GoalContextClear,
 
     Message(Message),
+    /// Execution metadata only. Never replayed as a message or a receipt.
+    Call {
+        session_id: String,
+        #[serde(flatten)]
+        call: call::Call,
+    },
     /// Written when a run finishes, so `sessions show` can report cost without
     /// replaying the whole transcript.
     Summary {
@@ -2285,6 +2308,7 @@ impl Session {
         let mut sink = self;
         record_run_messages_and_metadata(
             &mut sink,
+            &self.meta.id,
             before,
             convo,
             |session, record| session.append(record),
@@ -2945,7 +2969,7 @@ impl Session {
                 Ok(Record::Grants { grants: recorded }) => grants = recorded,
                 Ok(Record::Summary { .. }) => {}
                 // For the corpus, not the conversation: nothing to rebuild.
-                Ok(Record::SpokenDirection(_)) => {}
+                Ok(Record::SpokenDirection(_) | Record::Call { .. }) => {}
                 // A run's notes are never part of the conversation it rebuilds,
                 // but what they carried armed it, and the transcript is how a
                 // torn taint record is re-derived (`Taint::arm_for_content`'s
@@ -3095,6 +3119,7 @@ impl Session {
                         );
                     }
                 }
+                Ok(Record::Call { .. }) => {}
                 Ok(_) => {}
                 Err(e) => tracing::debug!(error = %e, "skipping malformed transcript line"),
             }

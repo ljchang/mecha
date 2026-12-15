@@ -10167,6 +10167,35 @@ text.
 
 `session.rs` writes append-only JSONL transcripts; `replay.rs` re-drives them.
 
+### Per-call execution records
+
+**Identify an occurrence by session, run, batch and ordinal.** Provider
+IDs can repeat or be empty. `RunCalls::issue` allocates zero-based positions
+before the loop can discard a call or clip its arguments. Each run with
+calls gets a fresh UUID because a failed run may have no outcome to count.
+Harness checks and recalls have their own batches and carry `harness`.
+The writer supplies the session ID. A button press outside the loop has
+no run, and a job accepted for later delivery has no final result here.
+
+**Record the gate decision and the raw result where they are known.**
+The same error flag can mean an owner denial, a policy block or a tool
+failure. `Agent::dispatch` stamps completion within each batch before
+the join restores issue order. The effect uses the live outbox route.
+The schema hash fingerprints the single offered tool, when present.
+Input hashes cover canonical parsed JSON before defaults or pinning.
+Output hashes cover UTF-8 text before capping and wrapping, including
+the gate's own notices. A missing output differs from an empty one.
+Neither a hash nor a successful return proves that a mutation happened.
+
+**Write each call once after the run's message transitions and before
+its notes, grants and anchor.** A rewrite can replace the same history
+several times, and a rollback cannot undo a call. `Record::Call` carries
+no message, taint checkpoint or capture authority. Resume starts with
+an empty buffer. Keeping the rows in the transcript alone gives them
+the session's lifetime and leaves the request prefix unchanged.
+
+### Request history and replay
+
 **Dynamic context is recorded before the provider attempt, not inferred from
 message positions afterward.** `GoalContextDecision` atomically carries the
 new versions and `DecisionBinding`: exact prewire and effective messages, system

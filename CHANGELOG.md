@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Session files record what happened to each tool call.** You can tell
+  which calls ran, which went to the outbox, which you declined and which
+  the harness blocked. Each entry includes the order calls finished and
+  a fingerprint of the result before shortening, without copying its text.
 - **A calendar tab in the web app.** The week across every mail account's
   calendars, read without a model: a toggle per calendar, an event's time,
   place, people and description on a click, and the same week as a list on

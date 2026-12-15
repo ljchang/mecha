@@ -15,6 +15,7 @@ pub use completion::{
 use crate::config::{AgentConfig, TrifectaPolicy};
 use crate::message::*;
 use crate::provider::{Provider, StreamEvent};
+use crate::session::call::{Call, Disposition, RunCalls};
 use crate::tool::{Approver, Decision, DenialCause, Egress, Registry, ToolCtx, ToolOutput};
 use anyhow::{Context, Result};
 use serde_json::Value;
@@ -1585,6 +1586,9 @@ pub struct Conversation {
     ///
     /// [`Session::record_run`]: crate::session::Session::record_run
     pub rewritten: Vec<Vec<Message>>,
+    /// Execution evidence for this run only. Never restored on resume or
+    /// copied into a rewrite, and independent of provider success.
+    pub(crate) calls: RunCalls,
     /// What the last requests on this conversation cost, so the next one can
     /// be predicted. Here rather than on the run for the reason `taint` is —
     /// see [`ContextTracker::carry_into`], which also explains when it resets.
@@ -1668,6 +1672,7 @@ impl Conversation {
             cache_lens: crate::cache_lens::CacheLens::default(),
             program_calls: Vec::new(),
             program_calls_from: 0,
+            calls: RunCalls::default(),
         }
     }
 
@@ -1690,6 +1695,7 @@ impl Conversation {
             cache_lens: crate::cache_lens::CacheLens::default(),
             program_calls: Vec::new(),
             program_calls_from: 0,
+            calls: RunCalls::default(),
         }
     }
 
@@ -1876,6 +1882,7 @@ impl From<Vec<Message>> for Conversation {
             cache_lens: crate::cache_lens::CacheLens::default(),
             program_calls: Vec::new(),
             program_calls_from: 0,
+            calls: RunCalls::default(),
         }
     }
 }
@@ -3528,6 +3535,8 @@ impl Agent {
         convo: &mut Conversation,
         events: Option<UnboundedSender<AgentEvent>>,
     ) -> Result<RunOutcome> {
+        // Even a failed preflight may be recorded by the host.
+        convo.calls = RunCalls::default();
         anyhow::ensure!(
             !convo.has_dynamic_goal_context()
                 || cx.goal_ingress.is_some()
@@ -4279,7 +4288,10 @@ impl Agent {
                         taint.private = true;
                         convo.taint = taint;
                     }
-                    match self.final_answer(cx, messages, &events, &request).await {
+                    match self
+                        .final_answer(cx, messages, &events, &request, &mut convo.calls)
+                        .await
+                    {
                         Ok(Some(answer)) => text = answer,
                         Ok(None) => {}
                         Err(e) => {
@@ -4721,6 +4733,15 @@ impl Agent {
                 }
             }
 
+            // Before a pause can abort, a closing turn can strip calls or
+            // malformed arguments can be clipped in the message history.
+            let records = convo.calls.issue(
+                response.message.tool_uses(),
+                false,
+                &request.tools,
+                |name| self.call_effect(cx, name),
+            );
+
             // Dynamic owner evidence is a request-only projection. Rebuilding
             // it after a server pause would change the paused request rather
             // than resume it unchanged. Refuse the raw envelope before an
@@ -4866,6 +4887,7 @@ impl Agent {
                         .run_tools(
                             cx,
                             &response.message,
+                            records,
                             &events,
                             &mut trace,
                             &mut taint,
@@ -5097,10 +5119,17 @@ impl Agent {
                                     error_recalls += 1;
                                     let call_id =
                                         format!("{HARNESS_CALL}{}", uuid::Uuid::new_v4().simple());
+                                    let records = convo.calls.issue(
+                                        [(call_id.as_str(), cue.tool.as_str(), &input)],
+                                        true,
+                                        &request.tools,
+                                        |name| self.call_effect(cx, name),
+                                    );
                                     let (blocks, _, reads, _) = self
                                         .dispatch(
                                             cx,
                                             vec![(call_id.clone(), cue.tool.clone(), input)],
+                                            records,
                                             &events,
                                             &mut Vec::new(),
                                             &mut taint,
@@ -5193,6 +5222,12 @@ impl Agent {
                             // (review of #890; `SuccessCue::private` keeps
                             // the same rule).
                             let unasked = taint;
+                            let records = convo.calls.issue(
+                                [(call_id.as_str(), cue.tool.as_str(), &input)],
+                                true,
+                                &request.tools,
+                                |name| self.call_effect(cx, name),
+                            );
                             let dispatched = {
                                 let (mut denied, mut pictures) =
                                     (Vec::new(), RunPictures::default());
@@ -5206,6 +5241,7 @@ impl Agent {
                                 let search = self.dispatch(
                                     cx,
                                     vec![(call_id.clone(), cue.tool.clone(), input)],
+                                    records,
                                     &None,
                                     &mut denied,
                                     &mut taint,
@@ -5237,7 +5273,14 @@ impl Agent {
                                 }
                                 // Out of time is a search that failed: said
                                 // once, and not made again in this run.
-                                None => Some(("it did not answer in time".to_string(), true)),
+                                None => {
+                                    // No settled result. A timeout cannot prove
+                                    // that nothing ran, so it is said as that.
+                                    for row in records.iter_mut().flatten() {
+                                        row.unsettled();
+                                    }
+                                    Some(("it did not answer in time".to_string(), true))
+                                }
                             };
                             if !matches!(&answered, Some((content, false)) if content.trim() != cue.nothing.trim())
                             {
@@ -5419,6 +5462,7 @@ impl Agent {
                         // Persisted calls must stay distinct when a session resumes
                         // in another process; Work::run is only process-local.
                         let id = format!("mecha-check-{}", uuid::Uuid::new_v4());
+                        let offered = &request.tools;
                         let mut request = Message::assistant(vec![
                             Block::text("Harness verification of a declared plan check."),
                             Block::ToolUse {
@@ -5437,6 +5481,11 @@ impl Agent {
                             .run_tools(
                                 cx,
                                 &request,
+                                convo
+                                    .calls
+                                    .issue(request.tool_uses(), true, offered, |name| {
+                                        self.call_effect(cx, name)
+                                    }),
                                 &events,
                                 &mut trace,
                                 &mut taint,
@@ -6211,6 +6260,7 @@ impl Agent {
         messages: &mut Vec<Message>,
         events: &Option<UnboundedSender<AgentEvent>>,
         request: &CompletionRequest,
+        calls: &mut RunCalls,
     ) -> Result<Option<String>> {
         let response = match self.complete(cx, request, events).await? {
             Completion::Finished(response) => *response,
@@ -6220,6 +6270,12 @@ impl Agent {
                 return Ok(Some(partial).filter(|p| !p.trim().is_empty()))
             }
         };
+        calls.issue(
+            response.message.tool_uses(),
+            false,
+            &request.tools,
+            |name| self.call_effect(cx, name),
+        );
         let text = response.message.text();
         messages.push(response.message);
 
@@ -6625,11 +6681,22 @@ impl Agent {
         convo.taint.arm_for_notes(&cx.notes);
     }
 
+    fn call_effect(&self, cx: &RunContext, name: &str) -> crate::tool::effect::EffectClass {
+        use crate::tool::effect::{class_of, EffectClass};
+        let routed = cx.outbox.as_ref().is_some_and(|route| route.routes(name));
+        self.registry
+            .get(name)
+            .map_or(EffectClass::Undeclared, |tool| {
+                class_of(tool.as_ref(), routed)
+            })
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn run_tools(
         &self,
         cx: &RunContext,
         assistant: &Message,
+        records: &mut [Option<Call>],
         events: &Option<UnboundedSender<AgentEvent>>,
         trace: &mut Vec<ToolCallTrace>,
         taint: &mut Taint,
@@ -6646,6 +6713,7 @@ impl Agent {
         self.dispatch(
             cx,
             calls,
+            records,
             events,
             trace,
             taint,
@@ -6734,6 +6802,7 @@ impl Agent {
             .dispatch(
                 cx,
                 vec![(call_id.clone(), name.to_string(), input)],
+                &mut [], // dispatch_one has no run or model turn.
                 events,
                 &mut trace,
                 &mut convo.taint,
@@ -6780,6 +6849,7 @@ impl Agent {
         &self,
         cx: &RunContext,
         calls: Vec<(String, String, Value)>,
+        records: &mut [Option<Call>],
         events: &Option<UnboundedSender<AgentEvent>>,
         trace: &mut Vec<ToolCallTrace>,
         taint: &mut Taint,
@@ -6816,10 +6886,17 @@ impl Agent {
                     return (
                         calls
                             .iter()
-                            .map(|(id, _, _)| Block::ToolResult {
-                                tool_use_id: id.clone(),
-                                content: format!("Task batch refused: {error}"),
-                                is_error: true,
+                            .enumerate()
+                            .map(|(i, (id, _, _))| {
+                                let content = format!("Task batch refused: {error}");
+                                if let Some(Some(row)) = records.get_mut(i) {
+                                    row.settle(i, Disposition::Blocked, &content, true);
+                                }
+                                Block::ToolResult {
+                                    tool_use_id: id.clone(),
+                                    content,
+                                    is_error: true,
+                                }
                             })
                             .collect(),
                         calls.iter().map(|(id, _, _)| (id.clone(), false)).collect(),
@@ -6854,6 +6931,10 @@ impl Agent {
         // neither an approved sibling nor the finding it might otherwise
         // support may be attributed to it.
         let mut denied_this_turn: u32 = 0;
+        // Gate decisions settle sequentially. Approved siblings then share
+        // this counter inside their futures, before join_all restores issue order.
+        let completion = std::sync::atomic::AtomicUsize::new(0);
+        let next = || completion.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
         // What this turn will arm, gated against *before* any of it runs.
         //
@@ -6880,7 +6961,7 @@ impl Agent {
         for (i, call) in calls.iter().enumerate() {
             let (id, name, input) = call;
             let grants_at_check = cx.tools.grants.frozen();
-            let (content, is_error) = match self
+            let (content, disposition, is_error) = match self
                 .check(
                     cx,
                     call,
@@ -6900,11 +6981,26 @@ impl Agent {
                     continue;
                 }
                 Checked::Refused(content) => {
-                    denied_this_turn += 1;
-                    (content, true)
+                    // Every refusal in `check` traces itself first. One
+                    // that did not is recorded as unknown, never guessed:
+                    // the split between the owner's "no" and the machine's
+                    // is the reason this record exists.
+                    let disposition = match trace.last() {
+                        Some(t) if t.name == *name && t.unknown => Disposition::UnknownTool,
+                        Some(t) if t.name == *name && t.denied && !t.blocked => Disposition::Denied,
+                        Some(t) if t.name == *name && t.denied => Disposition::Blocked,
+                        _ => Disposition::Unknown,
+                    };
+                    (content, disposition, true)
                 }
-                Checked::Staged(content) => (content, false),
+                Checked::Malformed(content) => (content, Disposition::MalformedInput, true),
+                Checked::StagingFailed(content) => (content, Disposition::StagingFailed, true),
+                Checked::Staged(content) => (content, Disposition::Staged, false),
             };
+            denied_this_turn += u32::from(is_error);
+            if let Some(Some(row)) = records.get_mut(i) {
+                row.settle(next(), disposition, &content, is_error);
+            }
             results[i] = Some(Block::ToolResult {
                 tool_use_id: id.clone(),
                 content,
@@ -6963,9 +7059,13 @@ impl Agent {
                 program: None,
             });
             denied_this_turn += 1;
+            let content = format!("Blocked by policy: {reason}");
+            if let Some(Some(row)) = records.get_mut(*i) {
+                row.settle(next(), Disposition::Blocked, &content, true);
+            }
             results[*i] = Some(Block::ToolResult {
                 tool_use_id: id.clone(),
-                content: format!("Blocked by policy: {reason}"),
+                content,
                 is_error: true,
             });
             false
@@ -7081,7 +7181,8 @@ impl Agent {
                         crate::message::PlanResultAudit,
                         crate::planning::Feedback,
                     )> = None;
-                    (i, id, name, out, contribution)
+                    let order = out.deferred.is_none().then(next);
+                    (i, id, name, out, contribution, order)
                 }
             })
             .collect::<Vec<_>>();
@@ -7136,7 +7237,7 @@ impl Agent {
         let mut pictures = Vec::new();
         let mut batch_reads = Vec::new();
         let mut plan_batch = PlanBatch::default();
-        for (i, id, name, mut out, contribution) in executed {
+        for (i, id, name, mut out, contribution, order) in executed {
             // A deferred call's slow half (`ToolOutput::deferred`): handed to
             // the host's queue, where it outlives this run and its output
             // answers the call late; refused in the tool's own words when the
@@ -7179,6 +7280,12 @@ impl Agent {
                     Some(sink) if defer => {
                         match sink.submit(&id, &name, std::sync::Arc::clone(&job)) {
                             Ok(submitted) => {
+                                // A queue notice is not a completed result:
+                                // the call is kept as pending, with no
+                                // output, for a later slice to settle.
+                                if let Some(Some(row)) = records.get_mut(i) {
+                                    row.pending(order.unwrap_or_else(next));
+                                }
                                 run_pictures.started.insert(name.clone());
                                 run_pictures.started_now = true;
                                 run_pictures.note_started(&name, &job);
@@ -7254,6 +7361,9 @@ impl Agent {
                     }
                     _ => crate::jobs::run_inline(&job, cx.cancel.as_ref()).await,
                 };
+            }
+            if let Some(Some(row)) = records.get_mut(i) {
+                row.executed(order.unwrap_or_else(next), &out);
             }
             provenance.insert(id.clone(), out.external);
             // What a program read (§7): a `code` call's own host calls, or a
@@ -7486,7 +7596,9 @@ impl Agent {
             .await;
         let tool = match checked {
             Checked::Cleared(tool) => tool,
-            Checked::Refused(content) => return Gated::Refused(content),
+            Checked::Refused(content)
+            | Checked::Malformed(content)
+            | Checked::StagingFailed(content) => return Gated::Refused(content),
             Checked::Staged(content) => return Gated::Staged(content),
         };
         let work =
@@ -7986,7 +8098,7 @@ impl Agent {
                 in_program: false,
                 program: None,
             });
-            return Checked::Refused(content);
+            return Checked::Malformed(content);
         }
 
         let caps = tool.capabilities();
@@ -8480,7 +8592,7 @@ impl Agent {
                         in_program: false,
                         program: None,
                     });
-                    Checked::Refused(content)
+                    Checked::StagingFailed(content)
                 }
             };
         }
@@ -8729,6 +8841,9 @@ enum Checked {
     /// arguments that never parsed, a staging failure: an error result,
     /// counted in the turn's `Work::denied`.
     Refused(String),
+    // Neither of these is a denial in the run's trace.
+    Malformed(String),
+    StagingFailed(String),
     /// Staged in the outbox: the notice is not an error, and nothing ran.
     Staged(String),
     /// Through every check: the tool to run.
@@ -8848,6 +8963,7 @@ fn emit(events: &Option<UnboundedSender<AgentEvent>>, event: AgentEvent) {
 #[cfg(test)]
 mod tests {
     include!("agent_completion_tests.rs");
+    include!("agent_call_tests.rs");
     include!("agent_budget_notice_tests.rs");
     use super::*;
     use crate::config::PermissionMode;
@@ -25573,6 +25689,7 @@ justification = "this box never sends from an armed conversation"
                     ("first".into(), "todo".into(), input("in_progress")),
                     ("second".into(), "todo".into(), input("completed")),
                 ],
+                &mut [],
                 &None,
                 &mut trace,
                 &mut taint,
@@ -25627,6 +25744,7 @@ justification = "this box never sends from an armed conversation"
             .dispatch(
                 &cx,
                 vec![("first".into(), "todo".into(), input("pending"))],
+                &mut [],
                 &None,
                 &mut trace,
                 &mut taint,
@@ -25654,6 +25772,7 @@ justification = "this box never sends from an armed conversation"
                     ("duplicate".into(), "todo".into(), input("pending")),
                     ("duplicate".into(), "todo".into(), input("completed")),
                 ],
+                &mut [],
                 &None,
                 &mut trace,
                 &mut taint,
@@ -25722,6 +25841,7 @@ justification = "this box never sends from an armed conversation"
                     ("first".into(), "todo".into(), input("in_progress")),
                     ("second".into(), "todo".into(), input("completed")),
                 ],
+                &mut [],
                 &None,
                 &mut vec![],
                 &mut Taint::default(),
@@ -25760,6 +25880,7 @@ justification = "this box never sends from an armed conversation"
             .dispatch(
                 &cx,
                 vec![("denied".into(), "todo".into(), input("pending"))],
+                &mut [],
                 &None,
                 &mut vec![],
                 &mut Taint::default(),
