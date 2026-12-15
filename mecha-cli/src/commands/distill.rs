@@ -369,8 +369,7 @@ async fn distill_sessions(global: &GlobalOpts, args: Args) -> Result<()> {
         .await
         .with_context(|| format!("connecting to MCP server '{}'", args.server))?;
 
-    // For episode tagging (§10 of GOAL-SYSTEM-DESIGN.md): the affect label
-    // and goal errors ride on the episode's `meta`, and a `GoalError` cites
+    // Goal errors ride on the episode's `meta`, and a `GoalError` cites
     // an outbox draft (`Cite::Draft`) the same way `mecha sessions appraise`
     // does. `None` (no store at all — a fresh install, or one that has never
     // staged a draft) is the ordinary empty case and stays best-effort, same

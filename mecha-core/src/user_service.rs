@@ -28,7 +28,7 @@ pub const REVS: &[(&str, u32)] = &[
     ("embed-server", 2),
     ("ocr-server", 2),
     ("stt", 1),
-    ("voice-worker", 1),
+    ("voice-worker", 2),
     ("speech", 1),
     ("comfyui", 1),
 ];
