@@ -3,10 +3,14 @@
 *2026-12-11. A calendar view for the web app: the owner's real events from
 every account, with the dated things only mecha knows drawn beside them.*
 
-> **Status: ruled 2026-12-11; steps 1 and 2 built, and step 4's first part**
-> (§7: the read, the cache, the day, week and month views, and the owner's
-> create, change and delete of a one-off event by form; `ARCHITECTURE.md` §The calendar
-> page). §6 records the rulings. §2 describes the tree before step 1, read at `mecha` 59eb67c0b.
+> **Status: ruled 2026-12-11; steps 1 and 2 built, and step 4's first parts**
+> (§7: the read, the cache, the day, week and month views, the owner's
+> create, change and delete of a one-off event by form, a repeating event
+> created by form, *only this one* and *this and all following* of a
+> series, guests from the form, drag to move or resize, and two of step
+> 3's layers (due tasks, scheduled jobs, staged events from the outbox;
+> triage's dated threads are not built);
+> `ARCHITECTURE.md` §The calendar page). §6 records the rulings. §2 describes the tree before step 1, read at `mecha` 59eb67c0b.
 
 ## 0. The one-sentence shape
 
@@ -113,7 +117,9 @@ not be read says so on its toggle and draws nothing, which is different from
 a layer that is empty.
 
 **A ghost is not an event.** A staged invitation links to its outbox card,
-where it is released. A dated thread links to the thread and offers the hold
+where it is released. (Overruled by `DRAFTS-HOME-DESIGN.md` §3.3, ruling
+D7: the ghost opens the review card in place. This text changes when
+that is built.) A dated thread links to the thread and offers the hold
 the mail desk's `schedule` verb already makes (its `s` key; `g` then `s` is
 the sweep). Neither is draggable.
 
@@ -170,7 +176,7 @@ The owner's own edits go directly to the provider, held for `HOLD_MS` first.
 | Act | Reaches | Before it goes |
 |---|---|---|
 | Create with no guests | the provider, directly, on the calendar the owner picked | the undo window |
-| Create with guests | the outbox, as today | the owner releases the card |
+| Create with guests | the provider, directly (ruled 2026-12-14; first ruled as the outbox) | the undo window, which says how many are invited |
 | Move, resize, retitle | the provider | the undo window |
 | Delete | the provider | the undo window |
 
@@ -205,12 +211,16 @@ starts, and the held action names the choice.
 
 - **Only this one** changes the occurrence by its own id, which both
   providers keep as an exception to the series.
-- **This and all following** has no single call. Google's guide gives two:
-  end the original series before this occurrence (an `UNTIL` on its rule),
-  then create a new series that starts at this occurrence with the change.
-  Microsoft Graph's shape is expected to be the same (end the master's
-  recurrence range, create a new series) and **has not been checked against
-  its documentation**; step 4 checks it before building.
+- **This and all following** has no single call: end the original series
+  before this occurrence (an `UNTIL` on its rule), then create a new series
+  that starts at this occurrence with the change. Built as
+  `mecha_mail::series`, and not yet run against a real calendar. Read on
+  2026-12-14: Google's recurring-events guide no longer spells the two
+  calls out (it says only not to change instances one by one for this),
+  and Graph's event update lists `recurrence` as a property a patch may
+  set, with a range whose `endDate` is inclusive and whose `startDate`
+  must be the event's own start. Neither page says what happens to a
+  series' exceptions when its rule is cut short.
 - **Deleting** asks the same question. *This and all following* is the first
   call alone.
 
@@ -226,10 +236,19 @@ Three things follow from the two-call shape:
   `UpdateEventRequest` have no recurrence field, so ending a series and
   creating one both need it added, on both providers.
 - **A failure between the calls is reported as what it is.** If the series
-  was ended and the new one was not made, the page says the following
-  occurrences are gone and offers to make them again from the rule it read.
-  It does not report the edit as failed and leave the owner to find the
-  gap.
+  was ended and the new one was not made, the old rule is put back, and
+  the page is told which happened: the series is as it was (less any
+  one-off change to a later occurrence), or, when putting it back failed
+  too, the following occurrences are gone. It does not report the edit as
+  failed and leave the owner to find the gap. As built this differs from
+  the first ruling's "offers to make them again": putting the rule back
+  needs nothing from the owner.
+- **Three things are refused rather than guessed**, each before a write:
+  a series that ends after a set number of times (the count left for the
+  new series is not in either provider's answer), a change that moves the
+  occurrence to another day, and one that turns an all-day event into a
+  timed one. Each is still possible on *only this one*, or in the
+  provider's own calendar.
 - **The new series is a new event.** One-off changes the owner or a guest
   made to later occurrences of the old series are not carried over, and
   guests are told of an ending and of a new invitation. The held action says
@@ -323,6 +342,8 @@ it is not in the first build.
 | C4 | Views | Week is probably the default; day and month as well |
 | C5 | How the owner's own edit to an event with guests is released | Directly, after the undo window, with the number of people who will be told |
 | C6 | Editing a recurring event | Offers *only this one* and *this and all following* |
+| C10 | Guests on an event the owner makes on the page (2026-12-14) | Added on the form and invited directly, with no outbox card, which was bad to use for one's own event. An invitation a model writes still stages |
+| C11 | Where the calendars on the page are chosen (2026-12-14) | In Settings → Calendars, once; the tab keeps only a tick per calendar to hide or show it, and its **Choose calendars…** link goes to Settings. Amends where C9's choice is made, not what it does. |
 | C7 | The cache | As §4 proposes: in `serve`'s memory, shown stale, refreshed behind |
 | C8 | Where the tab sits in the nav (2026-12-14) | Before Mail |
 | C9 | Which calendars are on the page, and whether a hidden one is remembered (2026-12-14) | Two choices, both kept by the server across reloads and restarts: a calendar is included or not, decided once, and one left out is not read; an included one can be ticked off and on |

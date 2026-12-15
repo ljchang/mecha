@@ -1450,7 +1450,7 @@ impl RunStats {
     ///
     /// Same code as `absorb`, deliberately: an episode is several runs, and
     /// something has to be able to rebuild one from the rows a session
-    /// recorded — `harness_probe` sizes its priority signal that way, and it
+    /// recorded — a replay measurement sizes its priority signal that way, and it
     /// has to fold exactly as the arm it will be compared against does. Two
     /// spellings of this is how a measurement arm and the thing it measures
     /// stop being comparable without anyone noticing.
@@ -2614,7 +2614,7 @@ impl Session {
     /// `load`, `run_configs` and `episode_stats` each open the file and walk
     /// every line, so a caller that wants all three pays three reads and three
     /// parses of the same JSONL. That is fine for a one-off and is not fine
-    /// for `harness_probe`'s pool, which considers four times the wanted
+    /// for a replay pool, which considered four times the wanted
     /// episode count on every nightly — sixty-four transcripts, hundreds of KB
     /// apiece, read three times each to answer questions one walk can answer
     /// together.
@@ -3564,8 +3564,8 @@ impl Marks {
 
     /// `items` without those from a session a mark withdraws, and how many
     /// went — for a reader that takes a store keyed by session id rather
-    /// than a session listing (the reflections `sessions compare` and
-    /// `validate` probe with; review of #382).
+    /// than a session listing (the reflections `validate` probes with;
+    /// review of #382).
     pub fn keep_unmarked<T>(
         &self,
         items: Vec<T>,

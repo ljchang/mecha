@@ -59,6 +59,9 @@ pub struct Row {
     /// An event's start, verbatim (RFC 3339 or a date) — the list shows when
     /// an event is without opening it. `None` for everything that is not one.
     start_time: Option<String>,
+    /// Its end, verbatim, for the calendar page's pending layer, which
+    /// draws a staged event where it would land.
+    end_time: Option<String>,
     /// The event's own zone and all-day flag, so the list renders its start
     /// the way the draft pane does rather than in the browser's zone.
     timezone: Option<String>,
@@ -174,6 +177,9 @@ fn row(item: &OutboxItem) -> Row {
         // Calendar calls only: another tool's `start_time` is not an event's.
         start_time: is_calendar
             .then(|| item.args["start_time"].as_str().map(str::to_string))
+            .flatten(),
+        end_time: is_calendar
+            .then(|| item.args["end_time"].as_str().map(str::to_string))
             .flatten(),
         timezone: is_calendar
             .then(|| item.args["timezone"].as_str().map(str::to_string))
@@ -1112,8 +1118,151 @@ pub async fn attach(
 /// POST /api/outbox/{id}/approve — the page confirmed (tainted drafts with
 /// the exact arguments on screen); `--yes` hands that confirmation to the
 /// CLI, exactly as the TUI modal does.
-pub async fn approve(State(state): St, UrlPath(id): UrlPath<String>) -> Response {
-    verb(&state, &["outbox", "approve", &id, "--yes"]).await
+///
+/// **A reply is released from here only with the recipients its review
+/// showed** (`recipients`, the answer of [`recipients`]): the release is
+/// held to that list and refused when the thread now gives another
+/// (`DRAFTS-HOME-DESIGN.md` §3.5). A reply approved here without one was
+/// approved on a page that could not say who it goes to, which is how a
+/// reply reached its own writer on 2026-12-13, so it is refused and not
+/// sent unheld. The terminal, Slack and the call release as they did.
+pub async fn approve(
+    State(state): St,
+    UrlPath(id): UrlPath<String>,
+    body: Option<Json<ApproveBody>>,
+) -> Response {
+    let list = body.and_then(|Json(b)| b.recipients);
+    // Unknown is not "not a reply": nothing is released unread.
+    let item = match staged(&state, &id) {
+        Ok(item) => item,
+        Err(refusal) => return *refusal,
+    };
+    match release_command(&id, held_reply(&item), list) {
+        Ok(command) => {
+            let command: Vec<&str> = command.iter().map(String::as_str).collect();
+            verb(&state, &command).await
+        }
+        Err(why) => (StatusCode::BAD_REQUEST, format!("{why}\n")).into_response(),
+    }
+}
+
+/// The release a page's approve becomes, or why there is none. A reply
+/// whose recipients mecha can read (`held`) is released only with the list
+/// its page showed, and held to it. This is the half of the rule that does
+/// not depend on the page: a page that showed no list, an old one or one
+/// rewritten, is refused here and nothing is sent unheld. A list sent with
+/// anything else is refused too, since nothing would hold that send to it.
+fn release_command(
+    id: &str,
+    held: bool,
+    list: Option<serde_json::Value>,
+) -> Result<Vec<String>, &'static str> {
+    let mut command: Vec<String> = ["outbox", "approve", id, "--yes"].map(String::from).into();
+    match (held, list) {
+        (false, None) => {}
+        // One token: the value is a flag's and never read as another flag.
+        (true, Some(list)) => command.push(format!("--expect-recipients={list}")),
+        (true, None) => {
+            return Err(
+                "this reply's recipients were not read, so it was not sent. Reload the page \
+                 and open it again.",
+            )
+        }
+        (false, Some(_)) => return Err("only a reply is held to recipients; nothing was sent"),
+    }
+    Ok(command)
+}
+
+/// What a release from the page may carry.
+#[derive(serde::Deserialize, Default)]
+pub struct ApproveBody {
+    /// `{"to": [..], "cc": [..]}`, as [`recipients`] answered it.
+    #[serde(default)]
+    pub recipients: Option<serde_json::Value>,
+}
+
+/// Is this a reply whose recipients mecha can work out: the unified mail
+/// server's `mail_reply`, on a thread it names. Its web release is held to
+/// the list its review showed. Any other tool that replies is released as
+/// it always was, because nothing here can say who it would reach.
+fn held_reply(item: &OutboxItem) -> bool {
+    item.tool.rsplit("__").next() == Some("mail_reply") && item.args["thread_id"].is_string()
+}
+
+/// `mecha-mail reply-recipients` for a staged reply, from the reply's own
+/// arguments, so the read applies the rule the send will. The thread id
+/// goes after `--`: it is the provider's text and may begin with a dash.
+fn reply_recipients_args(item: &OutboxItem) -> Option<Vec<String>> {
+    if !held_reply(item) {
+        return None;
+    }
+    let args = &item.args;
+    let mut out = vec!["reply-recipients".to_string()];
+    for (flag, key) in [("--account", "account"), ("--message", "message_id")] {
+        // One token each: an Outlook message id is from the same id space
+        // as a thread id and may begin with a hyphen, which as a token of
+        // its own the program would read as a flag.
+        if let Some(v) = args[key].as_str().filter(|v| !v.trim().is_empty()) {
+            out.push(format!("{flag}={v}"));
+        }
+    }
+    for (flag, key) in [("--reply-all", "reply_all"), ("--from-only", "from_only")] {
+        if args[key].as_bool() == Some(true) {
+            out.push(flag.to_string());
+        }
+    }
+    out.push("--".to_string());
+    out.push(args["thread_id"].as_str()?.to_string());
+    Some(out)
+}
+
+/// GET /api/outbox/{id}/recipients — who a staged reply would reach if it
+/// were sent now: the mail program's own answer, read from the mailbox
+/// (`mecha-mail reply-recipients`), with no agent, tool or model in the
+/// path. `404` for a draft that is not a reply this can read. A failed
+/// read is an error and never an empty list: the page offers no Send for a
+/// reply it could not read.
+pub async fn recipients(State(state): St, UrlPath(id): UrlPath<String>) -> Response {
+    let item = match staged(&state, &id) {
+        Ok(item) => item,
+        Err(refusal) => return *refusal,
+    };
+    let Some(args) = reply_recipients_args(&item) else {
+        return (
+            StatusCode::NOT_FOUND,
+            "not a reply whose recipients can be read\n",
+        )
+            .into_response();
+    };
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let read = super::mail::mail_program(&args).await;
+    match read.map(|out| serde_json::from_slice::<serde_json::Value>(&out)) {
+        Ok(Ok(answer)) => Json(answer).into_response(),
+        Ok(Err(e)) => (
+            StatusCode::BAD_GATEWAY,
+            format!("unreadable recipients: {e}\n"),
+        )
+            .into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+/// One staged draft, for a route that acts on it, by its whole id: the
+/// page holds it, so this is one file read (`OutboxStore::item_exact`) and
+/// never the prefix lookup's parse of every draft, and the draft this
+/// decides on is the one the release then names. A store that will not
+/// open, or a draft that will not read, is its own finding (500) and never
+/// "no such draft" (404).
+fn staged(state: &super::WebState, id: &str) -> Result<OutboxItem, Box<Response>> {
+    let failed = |e: anyhow::Error| {
+        Box::new((StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}\n")).into_response())
+    };
+    let absent = || Box::new((StatusCode::NOT_FOUND, format!("no draft `{id}`\n")).into_response());
+    if !mecha_core::outbox::is_item_id(id) {
+        return Err(absent());
+    }
+    let store = OutboxStore::open(&state.review.outbox_root).map_err(failed)?;
+    store.item_exact(id).map_err(failed)?.ok_or_else(absent)
 }
 
 #[derive(serde::Deserialize)]
@@ -1760,6 +1909,173 @@ mod tests {
         }
     }
 
+    /// The route itself, over the router: the reply is recognised from the
+    /// store, and the page's list is read from the request. Both legs are
+    /// refusals, so nothing is released and no program is started. A reply
+    /// with no list is refused as unread; a draft that is not a reply,
+    /// sent with a list, is refused with the other sentence, which it
+    /// could not be unless the body had been read.
+    #[tokio::test]
+    async fn the_approve_route_reads_the_draft_and_the_pages_list() {
+        use axum::{body::Body, http::Request};
+        use mecha_core::outbox::Provenance;
+        use tower::ServiceExt;
+        let root = std::env::temp_dir().join(format!("mecha-approve-{}", uuid::Uuid::new_v4()));
+        let store = OutboxStore::open(&root).unwrap();
+        let stage = |tool: &str, args: serde_json::Value| {
+            store
+                .stage(
+                    tool,
+                    OutboxKind::Message,
+                    args,
+                    Taint::default(),
+                    Provenance::default(),
+                )
+                .unwrap()
+                .id
+        };
+        let reply = stage(
+            "mail__mail_reply",
+            json!({"thread_id": "t", "body_markdown": "hi"}),
+        );
+        let send = stage(
+            "mail__mail_send",
+            json!({"to": "priya@example.edu", "subject": "s", "body_markdown": "hi"}),
+        );
+        let ask = |id: &str, body: Option<serde_json::Value>| {
+            let mut state = super::super::tests::test_state();
+            state.review = std::sync::Arc::new(ReviewState {
+                outbox_root: root.clone(),
+                sessions_dir: None,
+            });
+            let mut request = Request::builder()
+                .method("POST")
+                .uri(format!("/api/outbox/{id}/approve"))
+                .header("Tailscale-User-Login", "owner@example.com")
+                .header("x-mecha-request", "1");
+            let body = match body {
+                Some(json) => {
+                    request = request.header("content-type", "application/json");
+                    Body::from(json.to_string())
+                }
+                None => Body::empty(),
+            };
+            async move {
+                let response = super::super::router(state, None)
+                    .oneshot(request.body(body).unwrap())
+                    .await
+                    .unwrap();
+                let status = response.status();
+                let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                (status, String::from_utf8_lossy(&bytes).into_owned())
+            }
+        };
+
+        let (status, said) = ask(&reply, None).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{said}");
+        assert!(said.contains("recipients were not read"), "{said}");
+        // An empty object is a body with no list, which is still no list.
+        let (status, said) = ask(&reply, Some(json!({}))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{said}");
+        assert!(said.contains("recipients were not read"), "{said}");
+
+        let list = json!({"recipients": {"to": ["priya@example.edu"]}});
+        let (status, said) = ask(&send, Some(list.clone())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{said}");
+        assert!(said.contains("only a reply is held"), "{said}");
+
+        // A draft that is not there is not a store that would not open.
+        let (status, _) = ask("no-such-draft", Some(list)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(store.item(&reply).unwrap().status, "pending");
+        assert_eq!(store.item(&send).unwrap().status, "pending");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The route's own rule, which holds whatever page is asking: a reply
+    /// mecha can read recipients for is released with the list its page
+    /// showed, or not at all.
+    #[test]
+    fn a_reply_is_released_from_the_page_only_with_the_list_it_showed() {
+        let list = json!({"to": ["priya@example.edu"], "cc": []});
+        assert_eq!(
+            release_command("d1", false, None).unwrap(),
+            ["outbox", "approve", "d1", "--yes"]
+        );
+        assert_eq!(
+            release_command("d1", true, Some(list.clone())).unwrap(),
+            [
+                "outbox",
+                "approve",
+                "d1",
+                "--yes",
+                r#"--expect-recipients={"to":["priya@example.edu"],"cc":[]}"#
+            ]
+        );
+        // The page that showed no list: nothing is released, held or not.
+        let why = release_command("d1", true, None).unwrap_err();
+        assert!(
+            why.contains("were not read") && why.contains("not sent"),
+            "{why}"
+        );
+        // And a list nothing would hold the send to is not dropped quietly.
+        let why = release_command("d1", false, Some(list)).unwrap_err();
+        assert!(why.contains("nothing was sent"), "{why}");
+    }
+
+    /// The read behind a reply's review is asked with the reply's own
+    /// arguments, so it applies the rule the send will. Only the unified
+    /// server's reply is read; anything else has no list to hold it to.
+    #[test]
+    fn a_staged_replys_recipients_are_read_with_its_own_arguments() {
+        let mut reply = item("a", "pending", "2026-01-01T00:00:00Z");
+        assert!(held_reply(&reply));
+        assert_eq!(
+            reply_recipients_args(&reply).unwrap(),
+            ["reply-recipients", "--account=a", "--", "t"]
+        );
+        reply.args = json!({
+            "thread_id": "-AAMk=", "body_markdown": "hi", "message_id": "-AAMk7=",
+            "reply_all": true, "from_only": false, "account": " ",
+        });
+        assert_eq!(
+            reply_recipients_args(&reply).unwrap(),
+            [
+                "reply-recipients",
+                "--message=-AAMk7=",
+                "--reply-all",
+                "--",
+                "-AAMk="
+            ]
+        );
+        reply.args = json!({"thread_id": "t", "from_only": true});
+        assert_eq!(
+            reply_recipients_args(&reply).unwrap(),
+            ["reply-recipients", "--from-only", "--", "t"]
+        );
+
+        // No thread named, or another tool: nothing to read, nothing held.
+        let mut other = item("b", "pending", "2026-01-01T00:00:00Z");
+        other.args = json!({"body_markdown": "hi"});
+        assert!(!held_reply(&other) && reply_recipients_args(&other).is_none());
+        for tool in [
+            "mail__mail_send",
+            "mail__mail_forward",
+            "outlook__outlook_reply",
+        ] {
+            let mut other = item("c", "pending", "2026-01-01T00:00:00Z");
+            other.tool = tool.into();
+            assert!(!held_reply(&other), "{tool}");
+            assert!(reply_recipients_args(&other).is_none(), "{tool}");
+        }
+        // The bare name, as a server wired without a prefix gives it.
+        let mut bare = item("d", "pending", "2026-01-01T00:00:00Z");
+        bare.tool = "mail_reply".into();
+        assert!(held_reply(&bare));
+    }
+
     /// What a chat is told about its drafts: its own session's, the model's
     /// and never one the harness staged into the same store, oldest first,
     /// each with the call that staged it and the state the store has now.
@@ -1952,6 +2268,24 @@ mod tests {
             "the file id is noise on a card"
         );
         assert!(row.snippet.contains("Office hours"));
+    }
+
+    #[test]
+    fn an_events_row_carries_its_times_and_another_tools_are_not_an_events() {
+        let mut it = item("c", "pending", "2026-08-24T10:00:00Z");
+        it.tool = "mail__calendar_create_event".into();
+        it.args = serde_json::json!({
+            "start_time": "2031-05-06T15:00:00+02:00",
+            "end_time": "2031-05-06T16:30:00+02:00",
+            "all_day": false,
+        });
+        let r = row(&it);
+        assert_eq!(r.start_time.as_deref(), Some("2031-05-06T15:00:00+02:00"));
+        assert_eq!(r.end_time.as_deref(), Some("2031-05-06T16:30:00+02:00"));
+        // Another tool's `end_time` is not an event's.
+        it.tool = "mail__mail_send".into();
+        let r = row(&it);
+        assert_eq!((r.start_time, r.end_time), (None, None));
     }
 
     /// Ruling D3 carried to edits: the card carries who edited, so the page

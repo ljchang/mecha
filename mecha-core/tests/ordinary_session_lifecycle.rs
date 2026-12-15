@@ -674,10 +674,12 @@ async fn empty_failed_missing_clipped_and_legacy_recall_delivery() {
         };
         let mut ctx = context(&f);
         if mode == "legacy" {
-            ctx.goal_lessons.push(mecha_core::planning::Lesson {
+            ctx.goal_examples.push(mecha_core::planning::Example {
                 goal: "charter:1".parse().unwrap(),
-                text: "private legacy payload".into(),
+                step: "private legacy payload".into(),
+                expected: None,
                 source: "fixture".into(),
+                owner_act: None,
             });
         }
         let out = tool.call(input.clone(), &ctx).await.unwrap();

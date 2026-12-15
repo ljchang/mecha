@@ -1121,6 +1121,14 @@ mod tests {
             status,
         );
         assert_eq!(said, "the box is down");
+        // clap ends on a pointer to `--help`; its first line is the refusal.
+        // For a refusal clap spreads over lines, that is the heading alone.
+        let said = super::refusal(
+            "mecha-mail",
+            b"error: unexpected argument '--skip' found\n\nUsage: mecha-mail events\n\nFor more information, try '--help'.\n",
+            status,
+        );
+        assert_eq!(said, "error: unexpected argument '--skip' found");
         // Died without a word: the exit status is the only thing it said.
         let said = super::refusal("factory-publish", b"", status);
         assert!(

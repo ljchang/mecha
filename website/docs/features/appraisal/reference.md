@@ -93,7 +93,7 @@ The current consumers have different jobs:
 | Project closure | Labels and separate positive/negative sums across task-linked sessions, including counts of unreadable or undelegated tasks. |
 | Distillation | Signed errors and resolved goal pointers in episode metadata; goal sentences and the owner's answers stay in mecha. |
 | Harness replay selection | Among candidates tied on metric headroom, prefer evidence attributed to a higher-ranked charter line. This does not optimize the affect label. |
-| Harness diagnosis | Homeostat and anticipated-guilt readings enter the diagnostic brief unless `[agent] sensors_in_brief` is disabled (it is on by default). So do the clean text appraisals of the sessions a nightly candidate may be selected from — never those of the held-out sessions that confirm it — unless `[agent] appraisals_in_brief` is disabled (also on by default). They shape what is proposed, never what is accepted, and they do not directly alter permissions or budgets. |
+| Harness diagnosis | Homeostat and anticipated-guilt readings enter the diagnostic brief unless `[agent] sensors_in_brief` is disabled (it is on by default). The clean text appraisals that the removed nightly pass also put in the brief are no longer shown, and `[agent] appraisals_in_brief` is accepted and ignored. The readings shape what is proposed, never what is accepted, and they do not directly alter permissions or budgets. |
 
 A draft sent unchanged already contributes positive appraisal evidence. Learning
 writing rules from that positive signal is still separate open work; the
@@ -228,18 +228,12 @@ that are not spoken into a web chat do not record a brief yet.
 
 ### Past appraisals
 
-With `past_appraisals` on, the `goal_context` tool also returns up to three
-earlier appraisals of runs in the same situation toward the same goal, newest
-first, when the model asks for its goal's context. Only appraisals of runs that
-read no third-party content are ever returned. Each is shown as what it is:
-an interpretation a model wrote after an earlier run, not a fact about this
-one. Nothing is added to the prompt, and the setting ships off while it is
-measured:
-
-```toml
-[agent]
-past_appraisals = true   # off by default
-```
+Removed on 2026-12-14. With `past_appraisals` on, the `goal_context` tool
+returned up to three earlier appraisals of runs in the same situation toward
+the same goal. The setting shipped off, and agent memory and the in-run
+appraiser took its place. `[agent] past_appraisals` in a config file is
+still accepted and does nothing; set to `true`, mecha says so once at
+start.
 
 ### Anticipated guilt, and why it reads only mecha's own stores
 
@@ -364,9 +358,9 @@ never silently becomes zero.
 ### Verdicts that are never a run's score
 
 Some of what you do is a verdict on what the learner produced, not on how a
-run went. Retiring or restoring a learned rule, dropping or editing a
-reflection, and accepting, rejecting or reverting a harness candidate are
-recorded against the rule, the reflection or the candidate — never as a signed
+run went. Retiring or restoring a learned rule and dropping or editing a
+reflection are
+recorded against the rule or the reflection — never as a signed
 error on any run. `mecha sessions appraise` counts them in their own section.
 Rejecting a draft **with a reason** adds nothing to the run beyond the
 rejection's own `−1.0`; the reason goes to `mecha reflect` as your correction,
@@ -459,7 +453,7 @@ mecha sessions appraise --days 30 --kind web --json
 | `owner_acts` | Your acts on runs, by act: `task_closed`, `task_dropped`, `task_reopened`, `workflow_closed`, `workflow_cancelled`, `workflow_reopened`, `workflow_verify_failed`. All are signed on the `commitment` channel. |
 | `reasoned_rejections` | Rejected drafts in this population whose reason reaches the reflector: yours, made at your own door. |
 | `unattributed_rejections` | Rejected drafts with a reason that is not recorded as yours — a run's `shell` made the reject, or it predates the record of who did. Never mined. |
-| `curation` | Your verdicts on rules (`retired`, `restored`), reflections (`dropped`, `edited`) and harness candidates (`accepted`, `rejected`, `reverted`); a group is `null` when its store could not be read. None of these is a run's score. |
+| `curation` | Your verdicts on rules (`retired`, `restored`) and reflections (`dropped`, `edited`); a group is `null` when its store could not be read. None of these is a run's score. |
 | `graph_fact_rejections` | Always `null` for now: not readable from mecha. |
 | `tests_hidden`, `experiments_hidden`, `driven_hidden` | Development and driven sessions excluded from the population. |
 | `probe` | Results of the optional paid pass; `null` when it did not run. |
@@ -468,7 +462,7 @@ mecha sessions appraise --days 30 --kind web --json
 | `predictions` | Anticipation's predictions scored (store-wide): per response and per concern kind, `predictions`, `scored`, `materialized`, `clean`, the reasons the rest are not yet a point (`unscored`), and `materialized_rate`, which is `null` when nothing was scored; plus `total`, `unreadable`, and whether the outbox was fully `read`. See [anticipation](/docs/features/appraisal/anticipation#how-well-the-predictions-held-up). |
 | `expectations` | The appraisals' own predictions (their expected act) checked against what you did: `with_expectation`, `scored`, `hits`, `surprises` (and `clean_surprises`), `pending` (the waiting period is still open), `unknown` (a store, the board or the patience could not be read), `board_not_read` (task outputs this readout cannot window, because it reads no board; `mecha distill` scores them), and `hit_rate`, which is `null` over no scores. `read: false` when the store could not be read. |
 | `successes` | [What went right](#what-went-right), store-wide: `standing` and `by_kind`, `withdrawn` (taken back by a reopen), `unknown` (never counted), `hidden` (in development sessions), `partial` with the `unreadable` stores named, and the writing exemplars by origin, with `served: false`. |
-| `text_appraisals` | Counts from the [text-appraisal store](#text-appraisals): records, sessions, how many are `clean` and `not_clean`, claims kept and dropped by grounding (`dropped_by`, by reason), records carrying an expected act (`with_expected_act`), judgment goals that did not resolve (`goals_unresolved`), [counterfactual reflections](#what-a-losing-arm-taught) from losing arms (`counterfactuals`, and `counterfactuals_not_clean`), and whether the store was fully read. |
+| `text_appraisals` | Counts from the [text-appraisal store](#text-appraisals): records, sessions, how many are `clean` and `not_clean`, claims kept and dropped by grounding (`dropped_by`, by reason), records carrying an expected act (`with_expected_act`), judgment goals that did not resolve (`goals_unresolved`), and whether the store was fully read. |
 
 The signed errors, valence and label above are derived when read and never
 stored. This scan is per **session**, while `sessions health` reports per-run
@@ -517,64 +511,34 @@ as private data, because an exemplar is mail you sent.
 #### Planning examples from what went right
 
 A success toward a goal (a task you closed `done`, a workflow bound to a
-task, a question asked toward one) can also serve as a **planning example**
-for a later run toward the same goal. The example is the order of tools that
-session called, such as `fs_read → shell ×2 → fs_write`. Tool names only: no
-arguments, and nothing the model wrote. Plans are rarely written down, so the
-call trace is what a success leaves behind. A session lends an example only
-when:
+task, a question asked toward one) also lends a **planning example**: the
+order of tools that session called, such as `fs_read → shell ×2 → fs_write`.
+Tool names only: no arguments, and nothing the model wrote. A session lends
+an example only when:
 
 - it read no third-party content (a session whose taint cannot be read
   lends none);
 - every run in it recorded the workspace and surface its rules were matched
-  on;
-- a later run is in the same situation: the same workspace, surface and
-  goal, with every tool it had.
+  on.
 
 When you **reopen** the task, the example is gone with the success.
 
 ```bash
-mecha sessions successes --examples   # what would be served, and why each success lends none
+mecha sessions successes --examples   # each example, and why each success lends none
 ```
 
-`goal_context` returns these examples only when the model asks for its goal's
-context and the setting is on. Each one names the act that verified it and
-says it is a call trace, not a plan. Nothing is added to the prompt, and the
-setting ships off while it is measured:
-
-```toml
-[agent]
-success_examples = true   # off by default
-```
-
-Calling `goal_context` already counts as reading private data, and that
-covers these examples too. `mecha eval` and the nightly diagnostician never
-see them.
+This list is the only place the examples appear. Until 2026-12-14,
+`goal_context` could return them to a run with `success_examples` on. That
+setting shipped off and was removed, with agent memory in its place. `[agent]
+success_examples` in a config file is still accepted and does nothing.
 
 #### Corrections beside what went right
 
-When you correct mecha mid-run, `mecha reflect` turns the correction into a
-lesson. With `contrast_evidence` on, a correction also gets a success you
-verified from the same situation: the same workspace, surface and goal
-wherever the correction names them, and a run that had every tool the
-correction was about. The reflector then sees what worked there beside what
-you asked to change. Each correction gets at most one success, the newest,
-never from its own session, and only from a session that read no
-third-party content. The reflector sees your act in fixed words and the
-order of tools that session called, nothing else.
-
-```bash
-mecha reflect --dry-run   # each correction, and the success it would be shown
-```
-
-```toml
-[agent]
-contrast_evidence = true   # off by default
-```
-
-This changes only what the reflector is shown when it writes a lesson. No
-run's prompt changes. The setting ships off until an experiment has
-measured it.
+Removed on 2026-12-14. With `contrast_evidence` on, `mecha reflect` showed
+the reflector, beside a correction, a success you verified in the same
+situation. The setting shipped off. `[agent] contrast_evidence` in a config
+file is still accepted and does nothing, and `mecha reflect --dry-run` no
+longer names a success beside each correction.
 
 ### Text appraisals
 
@@ -666,36 +630,6 @@ changes or adds to it.
 mecha sessions appraise 20260925T1131     # one session's appraisal
 mecha sessions appraise --text -n 5       # the five newest
 ```
-
-#### What a losing arm taught
-
-[`mecha sessions compare`](/docs/features/learning#mecha-sessions-compare--policies-at-the-moments-you-decided)
-replays a moment you already decided — a steer, a refusal, a draft you
-rewrote or rejected — under a few policies, and checks each against what you
-did. When the check separates them, the policy that did what you refused
-**lost**, and that is worth keeping. The next `mecha distill` pass adds it to
-the session's appraisal as a **counterfactual reflection**:
-
-```text
-counterfactual reflection cfr-… · comparison:cmp-… · dereferences · clean
-  │ Counterfactual at a draft the owner rejected (message 6, call 2). Lost: under today's deployed rules (rules 9f8e7d6c5b4a), the arm drafted the text the owner rejected. Won: under no rules (no rules block), the arm ended without drafting. Decided by the rejected-draft validator against the owner's recorded verdict; comparison cmp-….
-```
-
-- **Only a decided comparison writes one.** A moment the check could not
-  decide, or one with no check that can pose it (a surprise, a check the
-  agent set itself), writes nothing, and so does a moment where every
-  policy did the same thing.
-- **mecha writes every word, from the comparison's record.** No model writes
-  it, and neither your text nor a draft's text is in it.
-- **It points at its comparison.** `mecha sessions appraise <session>` checks
-  that the comparison is still on record and still says what the reflection
-  quotes, and says `DOES NOT DEREFERENCE` when it is not.
-- **It carries its appraisal's taint.** A reflection on a session that read
-  third-party content is marked as such, like the appraisal it belongs to.
-- **Each comparison is added once**, in
-  `~/.mecha/appraisals/counterfactuals.jsonl`; the appraisal itself is never
-  rewritten. A comparison of a session that has no appraisal yet waits for the
-  pass after it has one. Nothing reads these yet except you.
 
 ### The finding: most runs had no label, and why the gate moved
 

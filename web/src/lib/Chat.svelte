@@ -32,6 +32,8 @@
   import { parseGrantCommand, revocable } from './grants.js';
   import { rowSummary, ROUTING_KEYS } from './outbox-view.js';
   import { placeDrafts, supersededBy, unfilled, unconfirmed, draftedLine, draftClock } from './chat-drafts.js';
+  import ReplyRecipients from './ReplyRecipients.svelte';
+  import { mayRelease, approveRequest } from './reply-recipients.js';
   import { features } from './features.svelte.js';
   import { isShown } from './features.js';
   import { autoChip, autoCoversJobs, autoFrom, autoOffered } from './chat-auto.js';
@@ -825,7 +827,9 @@
     const card = () => entries.find((e) => e.kind === 'draft' && e.id === id);
     entry.busy = true;
     try {
-      const res = await fetch(`/api/outbox/${id}/approve`, { method: 'POST' });
+      // A reply goes with the recipients this card read, and is held to
+      // them; one whose recipients were not read is not sent from here.
+      const res = await fetch(`/api/outbox/${id}/approve`, approveRequest(entry.draft.tool, entry.draft.args, entry.recipients));
       if (!res.ok) throw new Error((await res.text()).trim());
       // The card is replaced rather than ticked: it was a question, and a
       // question that has been answered is a fact about what happened.
@@ -836,6 +840,8 @@
       if (failed) {
         failed.busy = false;
         failed.error = String(e?.message ?? e);
+        // The thread may be why: read who the reply goes to again.
+        failed.rereadRecipients = (failed.rereadRecipients ?? 0) + 1;
       }
       // A release that failed may have left the store unsure whether it
       // went. Read the draft again, so the card stops offering Send if so.
@@ -2907,6 +2913,7 @@
           {#each d.headers as [name, value]}
             <div class="dfield"><span class="dkey">{name}</span><span>{value}</span></div>
           {/each}
+          <ReplyRecipients id={entry.id} tool={d.tool} args={d.args} stamp={entry.rereadRecipients ?? 0} onread={(r) => (entry.recipients = r)} />
           {#if d.body}<div class="dbody">{d.body}</div>{/if}
           {#each d.other.filter(([k, v]) => !ROUTING_KEYS.includes(k) || (k === 'reply_all' && v === 'true')) as [name, value]}
             <div class="dfield"><span class="dkey">{name}</span><span>{value}</span></div>
@@ -2946,7 +2953,7 @@
             <button class="qbtn" disabled={entry.busy} onclick={() => keepDraft(entry)}>
               Later
             </button>
-            <button class="qbtn primary" disabled={entry.busy} onclick={() => releaseDraft(entry)}>
+            <button class="qbtn primary" disabled={entry.busy || !mayRelease(d.tool, d.args, entry.recipients)} onclick={() => releaseDraft(entry)}>
               {entry.busy ? 'sending…' : 'Send now'}
             </button>
           </div>

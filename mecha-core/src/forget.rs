@@ -107,7 +107,7 @@ impl Roots {
             job_proposals: crate::job_proposal::JobProposalStore::default_root()?,
             messages: crate::mailbox::MailboxStore::default_root()?,
             learning: crate::learning::LearningStore::default_root()?,
-            harness: crate::harness::HarnessStore::default_root()?,
+            harness: crate::learning::LearningStore::default_root()?.join("harness"),
             appraisals: crate::appraisal_store::AppraisalStore::default_root()?,
             comparisons: crate::comparison::ComparisonStore::default_root()?,
             closures: crate::closure::ClosureStore::default_root()?,

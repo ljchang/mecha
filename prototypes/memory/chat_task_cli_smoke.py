@@ -252,7 +252,7 @@ command = {json.dumps(str(graph))}
 [mcp.env]
 GRAPH_FIXTURE_MARKER = {json.dumps(str(sentinel))}
 ''')
-    command = [str(binary), "chat", "--no-mcp", "--no-code-tool", "--no-grants", "--no-learned-rules", "--no-past-appraisals", "--no-success-examples", "--no-messages", "--no-hooks", "--no-fallback", "--no-outbox"]
+    command = [str(binary), "chat", "--no-mcp", "--no-code-tool", "--no-grants", "--no-learned-rules", "--no-messages", "--no-hooks", "--no-fallback", "--no-outbox"]
     command += [flag for name in ("fs_read", "goal_context", "todo") for flag in ("--tool", name)]
     enabled = command + ["--episodic-memory", str(manifest), "--dynamic-goals"]
     memory = ["memory-session", "--request", str(manifest)]

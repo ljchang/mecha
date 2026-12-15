@@ -48,6 +48,7 @@ export const PANE_FEATURE = {
   'review/graph': 'graph',
   'review/entities': 'graph',
   'review/frontdoor': 'frontdoor',
+  'settings/calendars': 'mail',
   'settings/voice': 'voice',
   'settings/images': 'image',
   'settings/loras': ['image', 'video'],

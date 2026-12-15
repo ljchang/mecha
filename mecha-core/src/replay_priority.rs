@@ -47,8 +47,7 @@
 //! weighting), the surprises (the score ledger did not load, or
 //! has lines that do not parse), the recurrence (the session has no run
 //! record, or its region names a surface or goal this build cannot read, or
-//! the corpus walk failed), and the hopeless mark (the harness or
-//! comparison store did not load). The order ([`order`]) is by tier:
+//! the corpus walk failed). The order ([`order`]) is by tier:
 //!
 //! 1. every factor known and the priority positive, by value;
 //! 2. **any factor unknown** — after every fully known positive priority
@@ -56,8 +55,7 @@
 //!    these, fewer unknown factors first, then the value computed with each
 //!    unknown factor at its floor (none of the gain's terms; the episode's
 //!    own occurrence, `ln 2`, for need — never more than a known one-off);
-//! 3. a known zero — no owner verdict and no surprise;
-//! 4. the hopeless ([`History::hopeless`]), last.
+//! 3. a known zero — no owner verdict and no surprise.
 //!
 //! The id breaks every remaining tie, so the order is total and a seed is
 //! not a lie.
@@ -68,12 +66,10 @@
 //! confirms it is drawn uniformly before any priority is read (§8.1).
 
 use crate::appraisal::{self, Stores};
-use crate::comparison::{Comparison, Role, Verdict};
-use crate::harness::{HarnessCandidate, STATUS_ACCEPTED, STATUS_REVERTED};
 use crate::session::{Session, Transcript};
 use crate::situation::Situation;
 use anyhow::Result;
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Utc};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -98,21 +94,12 @@ pub const RECURRENCE_WINDOW_DAYS: i64 = 30;
 /// bound on the walk, which reads each run record's line and nothing else.
 pub const RECURRENCE_SCAN_CAP: usize = 500;
 
-/// An episode is **hopeless** once it has sat in a measured selection slice
-/// on this many distinct nights since anything last won on it (§9.2's
-/// "skip the hopeless"). Three: one losing night is the ordinary case,
-/// two can be one bad candidate proposed twice, and a third is the
-/// selection spending real model runs on an episode nothing has learned
-/// from. Being in the selection *is* "high": the draw put it there.
-pub const HOPELESS_NIGHTS: usize = 3;
-
 /// A factor of the priority that could not be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Factor {
     OwnerVerdicts,
     Surprises,
     Recurrence,
-    Hopeless,
 }
 
 impl Factor {
@@ -121,7 +108,6 @@ impl Factor {
             Factor::OwnerVerdicts => "owner verdicts",
             Factor::Surprises => "surprises",
             Factor::Recurrence => "recurrence",
-            Factor::Hopeless => "hopeless mark",
         }
     }
 }
@@ -138,8 +124,6 @@ pub struct Inputs {
     pub recurrence: Option<usize>,
     /// Days since the session was created.
     pub age_days: f64,
-    /// [`History::hopeless`] for the session.
-    pub hopeless: Option<bool>,
 }
 
 /// One session's replay priority. See the module note for the formula and
@@ -155,7 +139,6 @@ pub struct Priority {
     pub unknown: BTreeSet<Factor>,
     /// No owner verdict and no surprise, both known: nothing to learn from.
     pub known_zero: bool,
-    pub hopeless: Option<bool>,
 }
 
 impl Priority {
@@ -170,9 +153,6 @@ impl Priority {
         if i.recurrence.is_none() {
             unknown.insert(Factor::Recurrence);
         }
-        if i.hopeless.is_none() {
-            unknown.insert(Factor::Hopeless);
-        }
         let gain = i.owner_gain.unwrap_or(0.0) + SURPRISE_WEIGHT * i.surprises.unwrap_or(0) as f64;
         Priority {
             gain,
@@ -183,7 +163,6 @@ impl Priority {
             decay: 0.5f64.powf(i.age_days.max(0.0) / AGE_HALF_LIFE_DAYS),
             unknown,
             known_zero: i.owner_gain == Some(0.0) && i.surprises == Some(0),
-            hopeless: i.hopeless,
         }
     }
 
@@ -194,7 +173,6 @@ impl Priority {
             surprises: None,
             recurrence: None,
             age_days: 0.0,
-            hopeless: None,
         })
     }
 
@@ -208,9 +186,7 @@ impl Priority {
 
     /// The tier [`order`] ranks by first — see the module note.
     pub fn tier(&self) -> u8 {
-        if self.hopeless == Some(true) {
-            3
-        } else if self.known_zero {
+        if self.known_zero {
             2
         } else if !self.unknown.is_empty() {
             1
@@ -223,8 +199,7 @@ impl Priority {
 /// The one priority order — the selection's, `learn`'s batches' and the
 /// validation budget's (L1: "the same priority orders `learn`'s batches
 /// and the validation budget"): tier, then fewer unknown factors, then
-/// value descending. Not total: [`order`] adds the id, and the harness
-/// selection puts headroom ahead of it and the charter tiebreak after.
+/// value descending. Not total: [`order`] adds the id.
 pub fn order_by_priority(a: &Priority, b: &Priority) -> Ordering {
     a.tier()
         .cmp(&b.tier())
@@ -240,131 +215,6 @@ pub fn order(a: (&Priority, &str), b: (&Priority, &str)) -> Ordering {
 /// Sort `items` by [`order`] over the priority and id `key` gives each.
 pub fn sort_by_priority<T>(items: &mut [T], key: impl Fn(&T) -> (&Priority, &str)) {
     items.sort_by(|a, b| order(key(a), key(b)));
-}
-
-// ─── The hopeless ──────────────────────────────────────────────────────
-
-/// Which episodes the harness has spent selection slots on without
-/// anything winning — read from the records that already exist.
-///
-/// - **A night** is a distinct UTC date of a measurement
-///   (`Measurement::measured_at`): `ruminate` measures once a night.
-/// - **High** is being in a measurement's *selection* slice
-///   (`Measurement::episodes` less `holdout_episodes`) — the prioritised
-///   draw put it there. The holdout is uniform and says nothing about
-///   priority, so it never counts.
-/// - **Winning** is a candidate that selected the episode and was accepted
-///   — by the gate (`disposition: accept`) or by the owner (`accepted`,
-///   and `reverted`, which was accepted first) — or a point-wise comparison
-///   on the episode's session that preferred a candidate arm (2d-2's
-///   `Role::Candidate`, `Verdict::Separated`).
-///
-/// Only nights after the latest win count, so an episode something learned
-/// from starts over.
-///
-/// **A night is losing unless something won, not only when something
-/// lost**: a `staged` proposal waiting on the owner counts, as a rejection
-/// does. That is the design's rule (APPRAISAL-WIRING-DESIGN L1, "since
-/// anything last won"), and it is deliberate: an episode whose change is
-/// already in the owner's queue is not re-spent a slot a night while it
-/// waits, and accepting the proposal is a win that starts it over — the
-/// demotion lasts only while the queue is unread.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct History {
-    losing: BTreeMap<String, BTreeSet<NaiveDate>>,
-    last_win: BTreeMap<String, NaiveDate>,
-}
-
-impl History {
-    /// Built from the harness store and the comparison store. The count is
-    /// of measurements whose date could not be read: a record that cannot
-    /// be placed makes every answer a floor, which the caller treats as
-    /// unknown.
-    pub fn from_records(
-        candidates: &[HarnessCandidate],
-        comparisons: &[Comparison],
-    ) -> (History, usize) {
-        let mut h = History::default();
-        let mut unreadable = 0usize;
-        for c in candidates {
-            let Some(m) = &c.measurement else {
-                continue;
-            };
-            let Some(night) = DateTime::parse_from_rfc3339(&m.measured_at)
-                .ok()
-                .map(|t| t.with_timezone(&Utc).date_naive())
-            else {
-                unreadable += 1;
-                continue;
-            };
-            let won = m.disposition == "accept"
-                || c.status == STATUS_ACCEPTED
-                || c.status == STATUS_REVERTED;
-            let held: BTreeSet<&str> = m.holdout_episodes.iter().map(String::as_str).collect();
-            for id in m.episodes.iter().filter(|e| !held.contains(e.as_str())) {
-                if won {
-                    h.win(id, night);
-                } else {
-                    h.losing.entry(id.clone()).or_default().insert(night);
-                }
-            }
-        }
-        for c in comparisons {
-            let candidate_won = c.verdict == Verdict::Separated
-                && c.preferred
-                    .iter()
-                    .any(|&i| c.arms.get(i).is_some_and(|a| a.role == Role::Candidate));
-            if candidate_won && !c.pointers.session_id.is_empty() {
-                h.win(&c.pointers.session_id, c.at.date_naive());
-            }
-        }
-        (h, unreadable)
-    }
-
-    fn win(&mut self, id: &str, night: NaiveDate) {
-        let at = self.last_win.entry(id.to_string()).or_insert(night);
-        *at = (*at).max(night);
-    }
-
-    /// Losing nights since the latest win.
-    pub fn losing_nights(&self, id: &str) -> usize {
-        let since = self.last_win.get(id);
-        self.losing.get(id).map_or(0, |d| {
-            d.iter().filter(|d| since.is_none_or(|w| *d > w)).count()
-        })
-    }
-
-    pub fn hopeless(&self, id: &str) -> bool {
-        self.losing_nights(id) >= HOPELESS_NIGHTS
-    }
-
-    /// The default stores. `Err` where either store, or any record of it,
-    /// could not be read — the hopeless mark is then unknown for every
-    /// episode, never "not hopeless".
-    pub fn load() -> Result<History> {
-        let candidates = match crate::harness::HarnessStore::open_existing_default() {
-            None => Vec::new(),
-            Some(store) => {
-                let (all, skipped) = store.all_counting()?;
-                anyhow::ensure!(skipped == 0, "{skipped} harness candidate(s) unreadable");
-                all
-            }
-        };
-        let comparisons = match crate::comparison::ComparisonStore::open_existing_default() {
-            None => Vec::new(),
-            Some(store) => {
-                let (rows, skipped) = store.comparisons_counting()?;
-                anyhow::ensure!(skipped == 0, "{skipped} comparison line(s) unreadable");
-                rows
-            }
-        };
-        let (h, unreadable) = History::from_records(&candidates, &comparisons);
-        anyhow::ensure!(
-            unreadable == 0,
-            "{unreadable} measurement(s) with an unreadable date"
-        );
-        Ok(h)
-    }
 }
 
 // ─── Need: the Selector's demand term ──────────────────────────────────
@@ -534,7 +384,6 @@ pub struct Ranker {
     /// Clean surprises per session; `None` where the ledger did not load.
     surprises: Option<BTreeMap<String, usize>>,
     recurrence: Option<Recurrence>,
-    history: Option<History>,
     /// What could not be read, for the pass's log.
     caveats: Vec<String>,
 }
@@ -587,17 +436,8 @@ impl Ranker {
                 None
             }
         };
-        let history = match History::load() {
-            Ok(h) => Some(h),
-            Err(e) => {
-                caveats.push(format!(
-                    "the harness or comparison store could not be read ({e:#}): hopeless mark unknown"
-                ));
-                None
-            }
-        };
         caveats.extend(store_caveats(&stores));
-        Ranker::from_parts(now, stores, surprises, recurrence, history, caveats)
+        Ranker::from_parts(now, stores, surprises, recurrence, caveats)
     }
 
     /// From parts a caller already holds — a test's fixture.
@@ -606,7 +446,6 @@ impl Ranker {
         stores: Stores,
         surprises: Option<BTreeMap<String, usize>>,
         recurrence: Option<Recurrence>,
-        history: Option<History>,
         caveats: Vec<String>,
     ) -> Ranker {
         Ranker {
@@ -614,7 +453,6 @@ impl Ranker {
             stores,
             surprises,
             recurrence,
-            history,
             caveats,
         }
     }
@@ -666,7 +504,6 @@ impl Ranker {
                 .map(|m| m.get(id).copied().unwrap_or(0)),
             recurrence: self.recurrence.as_ref().and_then(|r| r.of(key.as_deref())),
             age_days: (self.now - t.meta.created_at).num_seconds() as f64 / 86_400.0,
-            hopeless: self.history.as_ref().map(|h| h.hopeless(id)),
         };
         (Priority::of(&inputs), built)
     }
@@ -720,7 +557,6 @@ mod tests {
             surprises: Some(0),
             recurrence: Some(1),
             age_days: 0.0,
-            hopeless: Some(false),
         }
     }
 
@@ -771,26 +607,6 @@ mod tests {
         assert!(only_a_miss.value() > 0.0);
     }
 
-    #[test]
-    fn a_hopeless_episode_is_demoted_below_everything() {
-        let hopeless = Priority::of(&Inputs {
-            owner_gain: Some(5.0),
-            recurrence: Some(9),
-            hopeless: Some(true),
-            ..inputs()
-        });
-        let zero = Priority::of(&Inputs {
-            owner_gain: Some(0.0),
-            ..inputs()
-        });
-        let small = Priority::of(&inputs());
-        assert!(hopeless.value() > small.value());
-        assert_eq!(
-            rank(&[("a", hopeless), ("b", zero), ("c", small)]),
-            ["c", "b", "a"]
-        );
-    }
-
     /// An unreadable factor is unknown: not zero (it ranks above a known
     /// zero), not a free pass (it ranks below every fully known positive
     /// priority, however small), and named.
@@ -835,10 +651,6 @@ mod tests {
                 recurrence: None,
                 ..inputs()
             }),
-            Priority::of(&Inputs {
-                hopeless: None,
-                ..inputs()
-            }),
             Priority::unread(),
         ] {
             assert_eq!(p.tier(), 1, "{p:?}");
@@ -854,100 +666,6 @@ mod tests {
             ..inputs()
         });
         assert!((old.value() * 2.0 - fresh.value()).abs() < 1e-9);
-    }
-
-    fn candidate(
-        id: &str,
-        night: &str,
-        status: &str,
-        disposition: &str,
-        selection: &[&str],
-        holdout: &[&str],
-    ) -> HarnessCandidate {
-        let mut episodes: Vec<String> = selection.iter().map(|s| s.to_string()).collect();
-        episodes.extend(holdout.iter().map(|s| s.to_string()));
-        serde_json::from_value(serde_json::json!({
-            "id": id, "created_at": night, "class": "config", "change": "max_turns=9",
-            "metric": "turns", "rationale": "", "evidence": "", "status": status,
-            "measurement": {
-                "measured_at": night, "model": "m", "disposition": disposition,
-                "reason": "", "selection": {"wins": 0, "losses": 0, "ties": 0},
-                "holdout": {"wins": 0, "losses": 0, "ties": 0},
-                "work_baseline": 0, "work_candidate": 0,
-                "episodes": episodes, "holdout_episodes": holdout,
-                "diverged": [], "skipped": 0,
-            }
-        }))
-        .unwrap()
-    }
-
-    /// Three nights in the selection with nothing winning is hopeless; two
-    /// is not; a night in the holdout is not "high"; two candidates on one
-    /// night are one night; and a win resets the count.
-    #[test]
-    fn the_hopeless_rule_reads_nights_high_and_winning_from_the_records() {
-        let n1 = "2026-09-01T02:00:00Z";
-        let n1b = "2026-09-01T03:00:00Z";
-        let n2 = "2026-09-02T02:00:00Z";
-        let n3 = "2026-09-03T02:00:00Z";
-        let rows = vec![
-            candidate("h1", n1, "rejected", "reject", &["ep-a", "ep-b"], &["ep-c"]),
-            candidate("h2", n1b, "rejected", "reject", &["ep-a"], &[]),
-            candidate("h3", n2, "rejected", "reject", &["ep-a", "ep-b"], &["ep-c"]),
-            candidate("h4", n3, "staged", "propose", &["ep-a"], &["ep-c"]),
-        ];
-        let (h, unreadable) = History::from_records(&rows, &[]);
-        assert_eq!(unreadable, 0);
-        assert_eq!(h.losing_nights("ep-a"), 3, "two candidates on one night");
-        assert!(h.hopeless("ep-a"));
-        assert!(!h.hopeless("ep-b"), "two nights");
-        assert_eq!(h.losing_nights("ep-c"), 0, "the holdout is never high");
-
-        // An accepted candidate on the second night: only the third is since.
-        let mut won = rows.clone();
-        won.push(candidate("h5", n2, "accepted", "accept", &["ep-a"], &[]));
-        let (h, _) = History::from_records(&won, &[]);
-        assert_eq!(h.losing_nights("ep-a"), 1);
-        assert!(!h.hopeless("ep-a"));
-
-        // A point-wise comparison that preferred a candidate arm is a win.
-        use crate::comparison::{Arm, Kind, Outcome, Pointers, Validator};
-        let mut cmp = Comparison::new(
-            Kind::PointSteer,
-            None,
-            None,
-            None,
-            vec![
-                Arm::new(Role::Candidate, None, Outcome::Pass),
-                Arm::new(Role::Rules, None, Outcome::Fail),
-            ],
-            Validator::StructuralSteer,
-            Pointers {
-                session_id: "ep-a".into(),
-                ..Default::default()
-            },
-            "m",
-        );
-        cmp.at = DateTime::parse_from_rfc3339(n3)
-            .unwrap()
-            .with_timezone(&Utc);
-        let (h, _) = History::from_records(&rows, &[cmp]);
-        assert_eq!(h.losing_nights("ep-a"), 0, "the win on night three resets");
-        assert!(!h.hopeless("ep-a"));
-
-        // An unreadable measurement date is counted, never skipped quietly.
-        let (_, unreadable) = History::from_records(
-            &[candidate(
-                "h9",
-                "yesterday",
-                "rejected",
-                "reject",
-                &["x"],
-                &[],
-            )],
-            &[],
-        );
-        assert_eq!(unreadable, 1);
     }
 
     #[test]
@@ -1168,7 +886,7 @@ mod tests {
         assert_eq!(
             unknown_summary([&known, &no_need, &unread]).unwrap(),
             "2 of 3 ranked with an unknown factor (owner verdicts ×1, surprises ×1, \
-             recurrence ×2, hopeless mark ×1)"
+             recurrence ×2)"
         );
     }
 }

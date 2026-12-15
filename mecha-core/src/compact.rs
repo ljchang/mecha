@@ -919,8 +919,8 @@ pub fn collapse_repeated_failures(messages: &mut [Message]) -> usize {
 /// ([`target_of`]) and the exact error text — `None` for a result that is
 /// not a failure of the environment (a success, a person or a policy saying
 /// no, or a marker this module already wrote). The one key
-/// [`collapse_repeated_failures`] folds on and `counterfactual::first_repeats`
-/// finds a repeat by, so "the same failure again" has one spelling.
+/// [`collapse_repeated_failures`] folds on, so "the same failure again" has
+/// one spelling.
 pub(crate) fn same_failure(
     target: String,
     content: &str,

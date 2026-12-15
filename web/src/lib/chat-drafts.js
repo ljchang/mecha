@@ -51,6 +51,12 @@ export function draftEntry(d, held) {
       // page, which `error` does not.
       failed: d.error ?? null,
       later: held?.later ?? false,
+      // Who a reply goes to, as the card read it (`ReplyRecipients`), and
+      // the card's "read it again". Kept with the object they were read
+      // for: a rebuilt card with no list would offer no Send, and nothing
+      // would read one, because the draft on screen has not changed.
+      recipients: kept ? (held.recipients ?? null) : null,
+      rereadRecipients: held?.rereadRecipients ?? 0,
       showSource: held?.showSource ?? false,
       showArgs: held?.showArgs ?? false,
     };

@@ -93,8 +93,7 @@ pub struct Manifest {
     /// task `reflect`, after every fifth `validate` then `rules
     /// propose-retirements --apply` then `learn --auto` (validate measures
     /// before learn consumes; the brake reads validate's rows at once, ahead
-    /// of learn — the nightly's order), after every tenth
-    /// `harness ruminate`, by default. Sequence and
+    /// of learn — the nightly's order), by default. Sequence and
     /// schedule live here, on the design, so the stage order a lifetime ran
     /// under is on the record and never in a script. A `single` manifest
     /// carries none.
@@ -860,8 +859,8 @@ pub fn allowed_verb(verb: &[String]) -> bool {
 
 /// How often each loop stage runs between a lifetime's tasks: every N
 /// tasks, 0 for never. Stages due after one position run in the nightly's
-/// order (`scripts/ruminate.sh`) — reflect, **validate, then learn**,
-/// ruminate — because `learn` marks reflections processed and `validate
+/// order (`scripts/ruminate.sh`) — reflect, **validate, then learn**
+/// — because `learn` marks reflections processed and `validate
 /// --unprocessed-only` is the measurement that must see them first, or
 /// the rules are graded on their own training data. The first cut ran
 /// learn before validate and would have measured a loop that does not
@@ -886,6 +885,10 @@ pub struct Schedule {
     /// the direction that flatters the `learn` arm (found on review).
     #[serde(default = "five")]
     pub retire: u32,
+    /// No stage: `harness ruminate` was removed with the command. The key
+    /// is still read, and its value ignored, because the store's manifests
+    /// are written once and most of them carry it — this struct refuses an
+    /// unknown key, so dropping the field would make them unreadable.
     #[serde(default = "ten")]
     pub ruminate: u32,
 }
@@ -929,9 +932,6 @@ impl Schedule {
         if every(self.learn) {
             out.push(StageLever::Learn);
         }
-        if every(self.ruminate) {
-            out.push(StageLever::Ruminate);
-        }
         out
     }
 }
@@ -950,21 +950,30 @@ pub enum StageLever {
     Reflect,
     Learn,
     Validate,
+    /// `harness ruminate`, removed with the command on 2026-12-14. It runs
+    /// nothing and switches nothing. It is still a name, and still in
+    /// `ALL`, because stored manifests carry it in `stages_off` and are
+    /// parsed again on every read: refused, an experiment made before the
+    /// removal could not be reported, judged or resumed, and dropped from
+    /// the resolved set, its arms would stop hashing as they did.
     Ruminate,
     /// `rules propose-retirements --apply`; see `Schedule::retire`.
     Retire,
     SensorsInBrief,
-    /// `[agent] appraisals_in_brief` in the trial home's config — the clean
-    /// appraisals' entry into the diagnostician's brief (row 2f).
+    /// `[agent] appraisals_in_brief`, removed with the clean appraisals'
+    /// entry into the diagnostician's brief (row 2f). It switches nothing
+    /// and runs nothing. Still a name, and still in `ALL`, for the reason
+    /// [`StageLever::Ruminate`] is.
     AppraisalsInBrief,
-    /// `[agent] digests_in_brief` in the trial home's config — the episode
-    /// digests and the citation rule in the diagnostician's brief (P9).
+    /// `[agent] digests_in_brief`, removed with the episode digests and
+    /// the citation rule in the diagnostician's brief (P9). A name only,
+    /// as [`StageLever::AppraisalsInBrief`] is.
     DigestsInBrief,
-    /// `[agent] contrast_evidence` in the trial home's config — a verified
-    /// success set beside a correction in its region, read by the `reflect`
-    /// stage (row 2e-4b-2, R43). **Ships off**, unlike the two above: an
-    /// arm measures it on through its own environment's `config.toml`, and
-    /// `stages_off` names it to force it off whatever that says.
+    /// `[agent] contrast_evidence`, removed with the reflector's contrast
+    /// branch on 2026-12-14. It switches nothing and runs nothing. Still a
+    /// name, and still in `ALL`, for the reason [`StageLever::Ruminate`]
+    /// is: a stored manifest that names it in `stages_off` is parsed again
+    /// on every read, and its arms must keep hashing as they did.
     ContrastEvidence,
     /// Not a lever: the principal's call at a position, on the same ledger
     /// so `stage_health` and the judge's hold read it like a stage — a
@@ -985,6 +994,8 @@ impl StageLever {
         StageLever::Reflect,
         StageLever::Learn,
         StageLever::Validate,
+        // Where it always was: `resolve_stages` orders by this list and the
+        // condition hash joins that order unsorted.
         StageLever::Ruminate,
         StageLever::Retire,
         StageLever::SensorsInBrief,
@@ -998,13 +1009,13 @@ impl StageLever {
             StageLever::Reflect => "reflect",
             StageLever::Learn => "learn",
             StageLever::Validate => "validate",
-            StageLever::Ruminate => "ruminate",
             StageLever::Retire => "retire",
             StageLever::Principal => "principal",
             StageLever::SensorsInBrief => "sensors_in_brief",
             StageLever::AppraisalsInBrief => "appraisals_in_brief",
             StageLever::DigestsInBrief => "digests_in_brief",
             StageLever::ContrastEvidence => "contrast_evidence",
+            StageLever::Ruminate => "ruminate",
             StageLever::Unknown => "unknown",
         }
     }
@@ -1032,12 +1043,12 @@ impl StageLever {
             StageLever::Reflect => Some(&["reflect"]),
             StageLever::Learn => Some(&["learn", "--holdout", "0.25", "--auto"]),
             StageLever::Validate => Some(&["validate", "--unprocessed-only"]),
-            StageLever::Ruminate => Some(&["harness", "ruminate"]),
             StageLever::Retire => Some(&["rules", "propose-retirements", "--apply"]),
             StageLever::SensorsInBrief
             | StageLever::AppraisalsInBrief
             | StageLever::DigestsInBrief
             | StageLever::ContrastEvidence
+            | StageLever::Ruminate
             | StageLever::Principal
             | StageLever::Unknown => None,
         }
@@ -2212,6 +2223,10 @@ impl Arm {
                 lever != Lever::CodeLibrary,
                 "`code_library` cannot be forced on in an experiment: the library is kept in the operator's memory store, and a trial's home has none"
             );
+            // A removed lever is not refused here: this runs on every read
+            // of a stored manifest, and one written before the removal must
+            // still load, report and hash as it did. `child_invocation`
+            // refuses to *run* such an arm.
             on.push(lever);
         }
         Ok(Lever::ALL
@@ -2302,8 +2317,6 @@ fn config_switch(lever: Lever) -> Option<fn(&mut crate::config::Config, bool)> {
         Lever::PredictiveCompaction => Some(|c, on| c.agent.predictive_compaction = on),
         Lever::CarriedState => Some(|c, on| c.agent.carried_state = on),
         Lever::SituationBrief => Some(|c, on| c.agent.situation_brief = on),
-        Lever::PastAppraisals => Some(|c, on| c.agent.past_appraisals = on),
-        Lever::SuccessExamples => Some(|c, on| c.agent.success_examples = on),
         Lever::InRunAppraisal => Some(|c, on| c.agent.in_run_appraisal = on),
         Lever::Messages => Some(|c, on| c.messages.enabled = Some(on)),
         Lever::Mcp
@@ -2318,7 +2331,10 @@ fn config_switch(lever: Lever) -> Option<fn(&mut crate::config::Config, bool)> {
         | Lever::Grants
         | Lever::CodeTool
         | Lever::CodeLibrary
-        | Lever::ApprovalRules => None,
+        | Lever::ApprovalRules
+        // Removed levers: no field, and never forced (refused at load).
+        | Lever::PastAppraisals
+        | Lever::SuccessExamples => None,
     }
 }
 
@@ -3658,6 +3674,14 @@ pub fn child_invocation(
     seed: Option<u64>,
 ) -> Result<ChildInvocation> {
     let levers_off = arm.resolve_levers()?;
+    // A removed lever has no on position: named on, the arm would run as
+    // the control under a different condition hash.
+    for name in &arm.levers_on {
+        anyhow::ensure!(
+            !Lever::parse(name).is_some_and(|l| l.removed()),
+            "`{name}` cannot be turned on in an experiment: it was removed on 2026-12-14 and the arm would be a treatment that did nothing — take it out of `levers_on` (it may stay in `levers_off`)"
+        );
+    }
     let mut config = real.clone();
     // The arm's provider, or the operator's default: the model axis.
     if let Some(p) = &arm.provider {
@@ -3740,8 +3764,8 @@ pub fn child_invocation(
             Lever::PredictiveCompaction => config.agent.predictive_compaction = false,
             Lever::CarriedState => config.agent.carried_state = false,
             Lever::SituationBrief => config.agent.situation_brief = false,
-            Lever::PastAppraisals => config.agent.past_appraisals = false,
-            Lever::SuccessExamples => config.agent.success_examples = false,
+            // Removed levers: nothing to switch, off in every run.
+            Lever::PastAppraisals | Lever::SuccessExamples => {}
             Lever::InRunAppraisal => config.agent.in_run_appraisal = false,
             Lever::Messages => {
                 config.messages.enabled = Some(false);
@@ -3766,21 +3790,14 @@ pub fn child_invocation(
         let change = crate::harness::parse_change(spec)?;
         change.apply_to_agent(&mut config.agent)?;
     }
-    // The stage levers that are config switches rather than verbs: they
-    // ride in the trial home's config, where `harness ruminate` (the two
-    // briefs) and `reflect` (contrast evidence) read them.
+    // The stage lever that is a config switch rather than a verb: it rides
+    // in the trial home's config; nothing a lifetime runs reads it since
+    // `harness ruminate` was removed. `appraisals_in_brief`,
+    // `digests_in_brief` and `contrast_evidence` are removed names and
+    // switch nothing.
     let stages = arm.resolve_stages()?;
     if stages.contains(&StageLever::SensorsInBrief) {
         config.agent.sensors_in_brief = false;
-    }
-    if stages.contains(&StageLever::AppraisalsInBrief) {
-        config.agent.appraisals_in_brief = false;
-    }
-    if stages.contains(&StageLever::DigestsInBrief) {
-        config.agent.digests_in_brief = false;
-    }
-    if stages.contains(&StageLever::ContrastEvidence) {
-        config.agent.contrast_evidence = false;
     }
     Ok(ChildInvocation {
         config,
@@ -3789,30 +3806,10 @@ pub fn child_invocation(
     })
 }
 
-/// A trial home's own accepted harness overrides, relative to the home.
-pub const HOME_OVERRIDES: &str = "learning/harness/overrides.toml";
-
 /// The principal's scripted refusals for the task about to run, in the
 /// trial home; the run child reads it through `tool::DENIALS_FILE_ENV`.
 pub fn denials_file(home: &Path) -> PathBuf {
     home.join("principal").join("denials.toml")
-}
-
-/// The keys the home's own loop has moved (`HOME_OVERRIDES`), for a caller
-/// that must treat them as the arm's pins without rendering a config —
-/// the driver's act children carry a case's ceilings under the same rule
-/// the run child does.
-pub fn home_moved_keys(home: &Path) -> Result<Vec<String>> {
-    let path = home.join(HOME_OVERRIDES);
-    if !path.exists() {
-        return Ok(Vec::new());
-    }
-    let root = path.parent().expect("under the home");
-    Ok(crate::harness::HarnessStore::open(root)?
-        .overrides()?
-        .into_iter()
-        .map(|o| o.key)
-        .collect())
 }
 
 /// Write the refusals the principal scripted, or remove the file when it
@@ -3833,60 +3830,13 @@ pub fn write_denials(home: &Path, rules: &[crate::tool::DenialRule]) -> Result<(
     write_atomic(&path, toml::to_string_pretty(&file)?.as_bytes())
 }
 
-/// Fold the home's *own* accepted overrides — what its stages accepted,
-/// never the machine's, which `seed_home` drops — into the config the
-/// next task runs under. A `lifetime`'s driver only: a single runs no
-/// stage and has nothing to fold. The child's loader applies `overrides.toml` beneath every
-/// file layer, and the rendered `config.toml` names every `[agent]` key,
-/// so without this a change `harness ruminate` accepted inside the home
-/// never reached a task — the one stage with an effect today measured as
-/// nothing, with the ledger saying it ran (found on review). The arm's own
-/// `overrides` are re-applied last: they are the design, and a lifetime
-/// whose loop could move the treatment key would drift off its hash.
-pub fn fold_home_overrides(
-    config: &mut crate::config::Config,
-    home: &Path,
-    arm: &Arm,
-) -> Result<Vec<String>> {
-    // Strict, unlike the child's own loader: there a knob that fails to
-    // apply must not stop every run from starting, but here the fold *is*
-    // what makes a stage measurable, and a torn file applying nothing
-    // would read as "rumination had no effect" with the ledger saying it
-    // ran (found on review). The task's row carries the error instead.
-    // Returns the keys the home's file moved: a key the loop moved is the
-    // treatment for the next task exactly as an arm's pin is, and the
-    // driver must not let a case's own ceiling flag override it — a flag
-    // beats the rendered config, and 37 of the shipped cases carry one
-    // (found on review).
-    let mut moved = Vec::new();
-    let path = home.join(HOME_OVERRIDES);
-    if path.exists() {
-        let root = path.parent().expect("under the home");
-        let accepted = crate::harness::HarnessStore::open(root)?
-            .overrides()
-            .context("the trial home's accepted overrides could not be read, and the next task would have run without what a stage accepted")?;
-        for ov in accepted {
-            crate::harness::parse_change(&format!("{}={}", ov.key, ov.value))
-                .with_context(|| format!("accepted override `{}` in {}", ov.key, path.display()))?
-                .apply_to_agent(&mut config.agent)?;
-            moved.push(ov.key);
-        }
-    }
-    for spec in &arm.overrides {
-        crate::harness::parse_change(spec)?.apply_to_agent(&mut config.agent)?;
-    }
-    Ok(moved)
-}
-
 /// Which built environment a home's charter, skills and learning store were
 /// seeded from, beside `HOME_MARKER`.
 const SEEDED_FROM: &str = ".seeded-from";
 
 /// The stores a lever left *on* reads: the learning store (rules and
-/// reflections), the skills directory, the charter, and the appraisal store
-/// `goal_context` serves past clean appraisals from (`Lever::PastAppraisals`,
-/// 2c-2) — without which that lever's arm and its control would be one
-/// condition under two names. A fresh trial home has
+/// reflections), the skills directory, the charter, and the appraisal
+/// store. A fresh trial home has
 /// none, so `full` would have meant "the machine's `[agent]` switches and
 /// nothing else" (found on review). Seeded once, when the arm's home is
 /// first created, from the experiment's environment directory
@@ -3903,18 +3853,6 @@ pub fn seed_home(real: &Path, home: &Path) -> Result<()> {
         }
         copy_tree(&from, &to)
             .with_context(|| format!("seeding {} into {}", name, home.display()))?;
-    }
-    // The machine's own accepted overrides ride in `learning/`, and they
-    // are already in the rendered config at their real precedence —
-    // beneath the operator's file, where the loader puts them. A copy in
-    // the home would be folded *above* that file by `fold_home_overrides`,
-    // inverting the precedence for every arm under an unchanged hash
-    // (found on review). Dropped, so the home's file holds only what the
-    // home's own stages accept.
-    let seeded = home.join(HOME_OVERRIDES);
-    if seeded.exists() {
-        std::fs::remove_file(&seeded)
-            .with_context(|| format!("dropping the seeded {}", seeded.display()))?;
     }
     Ok(())
 }
@@ -4109,7 +4047,7 @@ pub fn judge(
         let broken = stages.broken() + control_stages.broken() + unreadable_stage_lines;
         // Both directions: a treatment not known to have occurred can no
         // more be refuted than confirmed, and a confident reject over two
-        // arms that both failed to ruminate would read as evidence against
+        // arms that both failed a stage would read as evidence against
         // it (found on review).
         if broken > 0
             && matches!(
@@ -4794,8 +4732,6 @@ rationale = "no notice, fewer turns"
         .unwrap();
         std::fs::write(real.join("charter.toml"), b"[[line]]\n").unwrap();
         std::fs::write(real.join("config.toml"), b"default_provider = \"x\"\n").unwrap();
-        // The appraisal store `past_appraisals` reads (2c-2): without it the
-        // lever's arm and the control are one condition.
         std::fs::create_dir_all(real.join("appraisals")).unwrap();
         std::fs::write(real.join("appraisals").join("appraisals.jsonl"), b"{}\n").unwrap();
         let home = root.join("home");
@@ -5014,6 +4950,62 @@ rationale = "no notice, fewer turns"
         assert_eq!(off.resolve_levers().unwrap(), vec![Lever::SystemRead]);
     }
 
+    /// The two levers removed on 2026-12-14 keep their names: a manifest
+    /// that names one off loads and resolves it as it did, so its arm's
+    /// condition hash is the one stored rows carry, and the bare preset
+    /// still lists both. Named on, the arm is refused by name — it would
+    /// be a treatment that did nothing. Fails with the refusal gone, where
+    /// `levers_on = ["past_appraisals"]` loads and runs as the control.
+    #[test]
+    fn a_removed_lever_still_loads_and_is_refused_only_when_run_on() {
+        for name in ["past_appraisals", "success_examples"] {
+            let lever = Lever::parse(name).expect("the name is still a lever");
+            assert!(lever.removed());
+            assert!(Lever::bare(&[]).contains(&lever));
+            assert!(config_switch(lever).is_none(), "no field to force");
+            let off = Arm {
+                levers_off: vec![name.into()],
+                ..Arm::default()
+            };
+            assert_eq!(off.resolve_levers().unwrap(), vec![lever]);
+            let child = child_invocation(&crate::config::Config::default(), &off, None).unwrap();
+            assert!(child.flags.is_empty(), "nothing left to switch");
+            let on = Arm {
+                levers_on: vec![name.into()],
+                ..Arm::default()
+            };
+            // Named on, it still resolves — a stored manifest is read again
+            // on every report — and is refused only when asked to run.
+            assert!(!on.resolve_levers().unwrap().contains(&lever));
+            let Err(why) = child_invocation(&crate::config::Config::default(), &on, None) else {
+                panic!("an arm that names a removed lever on does not run");
+            };
+            let why = why.to_string();
+            assert!(
+                why.contains(name) && why.contains("removed on 2026-12-14"),
+                "{why}"
+            );
+        }
+        let text = r#"
+name = "removed"
+control = "full"
+split_seed = 1
+[tasks]
+cases = "c.jsonl"
+fixture = "w"
+[arms.full]
+preset = "full"
+[arms.treated]
+levers_on = ["past_appraisals"]
+[arms.treated.prediction]
+metric = "failure"
+rationale = "r"
+"#;
+        Manifest::parse(text).expect("a stored manifest that names it on still loads");
+        let stored = text.replace("levers_on", "levers_off");
+        Manifest::parse(&stored).expect("a manifest that names it off still loads");
+    }
+
     /// A lever named on is on in the child's config even where the
     /// operator's config has it off — every config switch, not two. Before,
     /// `step_escalation` (off by default) named in `levers_on` ran as the
@@ -5030,8 +5022,6 @@ rationale = "no notice, fewer turns"
         real.agent.predictive_compaction = false;
         real.agent.carried_state = false;
         real.agent.situation_brief = false;
-        real.agent.past_appraisals = false;
-        real.agent.success_examples = false;
         real.agent.in_run_appraisal = false;
         real.messages.enabled = Some(false);
         let names = [
@@ -5043,8 +5033,6 @@ rationale = "no notice, fewer turns"
             "predictive_compaction",
             "carried_state",
             "situation_brief",
-            "past_appraisals",
-            "success_examples",
             "in_run_appraisal",
             "messages",
         ];
@@ -5062,8 +5050,6 @@ rationale = "no notice, fewer turns"
         assert!(c.agent.predictive_compaction);
         assert!(c.agent.carried_state);
         assert!(c.agent.situation_brief);
-        assert!(c.agent.past_appraisals);
-        assert!(c.agent.success_examples);
         assert!(c.agent.in_run_appraisal);
         assert_eq!(c.messages.enabled, Some(true));
 
@@ -5423,10 +5409,10 @@ ids = ["b", "a", "c"]
 [arms.full]
 preset = "full"
 [arms.deaf]
-stages_off = ["ruminate", "sensors_in_brief"]
+stages_off = ["retire", "sensors_in_brief"]
 [arms.deaf.prediction]
 metric = "failure"
-rationale = "no rumination should fail more over the sequence"
+rationale = "no retirement should fail more over the sequence"
 "#;
         let m = Manifest::parse(text).unwrap();
         assert_eq!(m.kind, TrialKind::Lifetime);
@@ -5455,7 +5441,7 @@ rationale = "no rumination should fail more over the sequence"
         assert_ne!(full.condition_hash, deaf[0].condition_hash);
         assert_eq!(
             m.arms["deaf"].resolve_stages().unwrap(),
-            vec![StageLever::Ruminate, StageLever::SensorsInBrief]
+            vec![StageLever::Retire, StageLever::SensorsInBrief]
         );
         assert_eq!(
             condition_hash(&[], &[], "p", "m", Some(1)),
@@ -5469,10 +5455,6 @@ rationale = "no rumination should fail more over the sequence"
             vec![StageLever::Reflect, StageLever::Validate, StageLever::Learn],
             "validate measures before learn consumes — the nightly's order"
         );
-        assert!(
-            !m.schedule.due_after(4).contains(&StageLever::Ruminate),
-            "0 is never"
-        );
         assert_eq!(
             Schedule::default().due_after(10),
             vec![
@@ -5480,9 +5462,9 @@ rationale = "no rumination should fail more over the sequence"
                 StageLever::Validate,
                 StageLever::Retire,
                 StageLever::Learn,
-                StageLever::Ruminate
             ],
-            "the design's default: every, fifth, fifth, fifth, tenth — the nightly's order"
+            "the design's default: every, fifth, fifth, fifth — the nightly's order; \
+             a stored manifest's `ruminate` key is read and runs nothing"
         );
     }
 
@@ -5523,6 +5505,33 @@ rationale = "no rumination should fail more over the sequence"
         );
         assert_eq!(sixth.argv(), None);
         assert!(!StageLever::ALL.contains(&StageLever::Unknown));
+        // The removed stage keeps its name: a stored manifest that names it
+        // off still loads, its arm keeps the stage in its resolved set (so
+        // the condition hashes as it did), and it runs nothing.
+        assert_eq!(
+            serde_json::from_str::<StageLever>("\"ruminate\"").unwrap(),
+            StageLever::Ruminate
+        );
+        let stored = Manifest::parse(&unknown.replace("followup_staging", "ruminate"))
+            .expect("a manifest written before the removal still loads");
+        assert!(stored
+            .arms
+            .values()
+            .any(|a| a.resolve_stages().unwrap().contains(&StageLever::Ruminate)));
+        assert_eq!(StageLever::Ruminate.argv(), None);
+        // Its place in the order is part of the hash: an arm that names it
+        // beside `retire` resolves as it did before the removal.
+        let beside = Arm {
+            stages_off: vec!["retire".into(), "ruminate".into(), "learn".into()],
+            ..Arm::default()
+        };
+        assert_eq!(
+            beside.resolve_stages().unwrap(),
+            vec![StageLever::Learn, StageLever::Ruminate, StageLever::Retire]
+        );
+        assert!(!Schedule::default()
+            .due_after(10)
+            .contains(&StageLever::Ruminate));
         let e = format!("{:#}", Manifest::parse(&unknown).unwrap_err());
         assert!(
             e.contains("not a stage lever") && e.contains("sensors_in_brief"),
@@ -5607,7 +5616,7 @@ rationale = "no rumination should fail more over the sequence"
         assert_eq!(
             stages_due(&schedule, 2, &[StageLever::Validate], &ledger),
             vec![StageLever::Learn],
-            "reflect done, learn failed so due again, validate off, ruminate never"
+            "reflect done, learn failed so due again, validate off"
         );
         assert_eq!(
             stages_due(&schedule, 1, &[], &ledger),
@@ -5657,7 +5666,7 @@ rationale = "no rumination should fail more over the sequence"
         );
         // A running line no terminal line supersedes is an interrupted
         // stage; one a terminal line supersedes is that terminal line's.
-        let mut running = run(StageLever::Ruminate, 4, StageStatus::Running);
+        let mut running = run(StageLever::Retire, 4, StageStatus::Running);
         running.attempt = 3;
         store.record_stage(&running).unwrap();
         let (ledger, _) = store.stage_runs("full__r1").unwrap();
@@ -5665,14 +5674,14 @@ rationale = "no rumination should fail more over the sequence"
         assert_eq!(
             (h.done, h.failed, h.interrupted, h.unknown),
             (1, 1, 1, 1),
-            "reflect done, learn failed, the running ruminate interrupted, the paused line unknown: {h:?}"
+            "reflect done, learn failed, the running retire interrupted, the paused line unknown: {h:?}"
         );
         assert_eq!(
-            ExperimentStore::next_attempt(&ledger, 0, 4, StageLever::Ruminate),
+            ExperimentStore::next_attempt(&ledger, 0, 4, StageLever::Retire),
             2,
             "the running line burns its attempt"
         );
-        let mut settled = run(StageLever::Ruminate, 4, StageStatus::Done);
+        let mut settled = run(StageLever::Retire, 4, StageStatus::Done);
         settled.attempt = 3;
         store.record_stage(&settled).unwrap();
         let (ledger, _) = store.stage_runs("full__r1").unwrap();
@@ -5957,7 +5966,7 @@ rationale = "r"
         let failed = StageRun {
             lifetime: "bare__s1__r1".into(),
             arm: "bare".into(),
-            stage: StageLever::Ruminate,
+            stage: StageLever::Retire,
             after_position: 10,
             attempt: 1,
             started_at: "t0".into(),
@@ -6287,85 +6296,6 @@ rationale = "r"
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// What a stage accepted inside the home reaches the next task: the
-    /// home's `overrides.toml` folds into the rendered config over the
-    /// arm's rendering, and the arm's own pinned keys still win.
-    #[test]
-    fn the_homes_accepted_overrides_reach_the_next_task_and_the_arms_pins_win() {
-        let home = std::env::temp_dir().join(format!("mecha-exp-fold-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
-        let overrides = home.join(HOME_OVERRIDES);
-        std::fs::create_dir_all(overrides.parent().unwrap()).unwrap();
-        std::fs::write(
-            &overrides,
-            "[[override]]\nkey = \"max_turns\"\nvalue = \"30\"\ncandidate = \"c1\"\naccepted_at = \"2026-09-04T00:00:00Z\"\n\
-             [[override]]\nkey = \"compact_at_tokens\"\nvalue = \"24000\"\ncandidate = \"c2\"\naccepted_at = \"2026-09-04T00:00:00Z\"\n",
-        )
-        .unwrap();
-        let real = crate::config::Config::default();
-        let arm = Arm {
-            overrides: vec!["max_turns=20".into()],
-            ..Arm::default()
-        };
-        let mut config = child_invocation(&real, &arm, None).unwrap().config;
-        assert_eq!(config.agent.max_turns, 20, "the arm's rendering");
-        let moved = fold_home_overrides(&mut config, &home, &arm).unwrap();
-        assert_eq!(
-            moved,
-            vec!["max_turns".to_string(), "compact_at_tokens".to_string()],
-            "the keys the home's loop moved, for the driver to treat as pins"
-        );
-        assert_eq!(config.agent.max_turns, 20, "the arm pins the treatment key");
-        assert_eq!(
-            config.agent.compact_at_tokens,
-            Some(24000),
-            "what ruminate accepted in this home reaches the next task"
-        );
-        let mut plain = child_invocation(&real, &Arm::default(), None)
-            .unwrap()
-            .config;
-        fold_home_overrides(&mut plain, &home, &Arm::default()).unwrap();
-        assert_eq!(plain.agent.max_turns, 30, "an unpinned key moves");
-        // The machine's own overrides never ride in: seeding drops the copy,
-        // and a key the operator pinned in the file keeps the file's value.
-        let fake_real = std::env::temp_dir().join(format!("mecha-exp-real-{}", std::process::id()));
-        let fresh = std::env::temp_dir().join(format!("mecha-exp-fresh-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&fake_real);
-        let _ = std::fs::remove_dir_all(&fresh);
-        std::fs::create_dir_all(fake_real.join("learning/harness")).unwrap();
-        std::fs::copy(&overrides, fake_real.join(HOME_OVERRIDES)).unwrap();
-        std::fs::create_dir_all(&fresh).unwrap();
-        seed_home(&fake_real, &fresh).unwrap();
-        assert!(
-            fresh.join("learning/harness").is_dir(),
-            "the harness store is seeded"
-        );
-        assert!(
-            !fresh.join(HOME_OVERRIDES).exists(),
-            "but not the machine's overrides"
-        );
-        let mut pinned = crate::config::Config::default();
-        pinned.agent.max_turns = 40; // what the operator's config.toml said
-        let mut cfg = child_invocation(&pinned, &Arm::default(), None)
-            .unwrap()
-            .config;
-        fold_home_overrides(&mut cfg, &fresh, &Arm::default()).unwrap();
-        assert_eq!(
-            cfg.agent.max_turns, 40,
-            "the file's pin survives a fresh home"
-        );
-        let _ = std::fs::remove_dir_all(&fake_real);
-        let _ = std::fs::remove_dir_all(&fresh);
-        // A torn file is the task's error, never a silent nothing.
-        std::fs::write(&overrides, "[[override]]\nkey = \"max_turns\"\n").unwrap();
-        let e = format!(
-            "{:#}",
-            fold_home_overrides(&mut plain, &home, &Arm::default()).unwrap_err()
-        );
-        assert!(e.contains("could not be read"), "{e}");
-        let _ = std::fs::remove_dir_all(&home);
-    }
-
     /// The one stage lever that is a switch rides into the trial home's
     /// config, and only when the arm names it.
     #[test]
@@ -6385,87 +6315,117 @@ rationale = "r"
         assert!(child.flags.is_empty(), "a switch, not a flag");
     }
 
-    /// Row 2f's lever: the appraisal-off preset reaches `harness ruminate`
-    /// through the trial home's config, and it withholds only the
-    /// appraisals — the sensors stay.
+    /// The two removed brief stages keep their names: a stored manifest
+    /// that names one off still loads, its arm keeps the stage in its
+    /// resolved set, in `ALL`'s order (so the condition hashes as it did),
+    /// and it switches nothing and runs nothing. A new trial home's config
+    /// names neither key.
     #[test]
-    fn appraisals_in_brief_off_rides_in_the_childs_config() {
+    fn the_removed_brief_stages_keep_their_names() {
         let real = crate::config::Config::default();
-        let mut arm = Arm::default();
-        assert!(
-            child_invocation(&real, &arm, None)
+        let plain = toml::to_string(
+            &child_invocation(&real, &Arm::default(), None)
                 .unwrap()
-                .config
-                .agent
-                .appraisals_in_brief
-        );
-        arm.stages_off = vec!["appraisals_in_brief".into()];
-        let child = child_invocation(&real, &arm, None).unwrap();
-        assert!(!child.config.agent.appraisals_in_brief);
-        assert!(child.config.agent.sensors_in_brief);
-        assert!(child.flags.is_empty(), "a switch, not a flag");
-        assert_eq!(StageLever::AppraisalsInBrief.argv(), None);
-    }
-
-    /// P9's lever: on by default, `stages_off` turns the digests off in the
-    /// child's config, and the appraisals stay.
-    #[test]
-    fn digests_in_brief_off_rides_in_the_childs_config() {
-        let real = crate::config::Config::default();
-        let mut arm = Arm::default();
-        assert!(
-            child_invocation(&real, &arm, None)
-                .unwrap()
-                .config
-                .agent
-                .digests_in_brief
-        );
-        arm.stages_off = vec!["digests_in_brief".into()];
-        let child = child_invocation(&real, &arm, None).unwrap();
-        assert!(!child.config.agent.digests_in_brief);
-        assert!(child.config.agent.appraisals_in_brief);
-        assert!(child.flags.is_empty(), "a switch, not a flag");
-        assert_eq!(StageLever::DigestsInBrief.argv(), None);
+                .config,
+        )
+        .unwrap();
+        for (name, stage) in [
+            ("appraisals_in_brief", StageLever::AppraisalsInBrief),
+            ("digests_in_brief", StageLever::DigestsInBrief),
+        ] {
+            assert_eq!(
+                serde_json::from_str::<StageLever>(&format!("\"{name}\"")).unwrap(),
+                stage
+            );
+            assert_eq!(StageLever::parse(name), Some(stage));
+            assert!(StageLever::ALL.contains(&stage));
+            assert_eq!(stage.argv(), None);
+            let arm = Arm {
+                stages_off: vec![name.into()],
+                ..Arm::default()
+            };
+            assert_eq!(arm.resolve_stages().unwrap(), vec![stage]);
+            let child = child_invocation(&real, &arm, None).unwrap();
+            assert!(child.flags.is_empty(), "a name, not a flag");
+            assert_eq!(
+                toml::to_string(&child.config).unwrap(),
+                plain,
+                "and not a switch"
+            );
+            assert!(!plain.contains(name), "the key is rendered nowhere");
+            assert!(!Schedule::default().due_after(10).contains(&stage));
+        }
+        // Where they always were: the condition hash joins this order
+        // unsorted, so a stored arm's resolved list must not move.
+        let arm = Arm {
+            stages_off: vec![
+                "contrast_evidence".into(),
+                "digests_in_brief".into(),
+                "retire".into(),
+                "appraisals_in_brief".into(),
+                "ruminate".into(),
+                "sensors_in_brief".into(),
+            ],
+            ..Arm::default()
+        };
         assert_eq!(
-            StageLever::parse("digests_in_brief"),
-            Some(StageLever::DigestsInBrief)
+            arm.resolve_stages().unwrap(),
+            vec![
+                StageLever::Ruminate,
+                StageLever::Retire,
+                StageLever::SensorsInBrief,
+                StageLever::AppraisalsInBrief,
+                StageLever::DigestsInBrief,
+                StageLever::ContrastEvidence,
+            ]
+        );
+        assert_eq!(
+            StageLever::names(),
+            "reflect, learn, validate, ruminate, retire, sensors_in_brief, \
+             appraisals_in_brief, digests_in_brief, contrast_evidence"
         );
     }
 
-    /// Row 2e-4b-2's lever (R43) ships off: a child inherits off, an arm
-    /// whose environment turns it on runs it on, and `stages_off` forces it
-    /// off whatever the environment says. A switch, never a verb.
+    /// The removed contrast-evidence stage keeps its name: a stored
+    /// manifest that names it off still loads, its arm keeps the stage in
+    /// its resolved set (so the condition hashes as it did), and it
+    /// switches nothing and runs nothing.
     #[test]
-    fn contrast_evidence_ships_off_and_stages_off_forces_it_off() {
-        let mut real = crate::config::Config::default();
-        let mut arm = Arm::default();
-        assert!(
-            !child_invocation(&real, &arm, None)
-                .unwrap()
-                .config
-                .agent
-                .contrast_evidence,
-            "ships off"
+    fn the_removed_contrast_evidence_stage_keeps_its_name() {
+        assert_eq!(
+            serde_json::from_str::<StageLever>("\"contrast_evidence\"").unwrap(),
+            StageLever::ContrastEvidence
         );
-        real.agent.contrast_evidence = true;
-        assert!(
-            child_invocation(&real, &arm, None)
-                .unwrap()
-                .config
-                .agent
-                .contrast_evidence,
-            "an environment that turns it on is inherited"
-        );
-        arm.stages_off = vec!["contrast_evidence".into()];
-        let child = child_invocation(&real, &arm, None).unwrap();
-        assert!(!child.config.agent.contrast_evidence);
-        assert!(child.config.agent.appraisals_in_brief);
-        assert!(child.flags.is_empty(), "a switch, not a flag");
-        assert_eq!(StageLever::ContrastEvidence.argv(), None);
         assert_eq!(
             StageLever::parse("contrast_evidence"),
             Some(StageLever::ContrastEvidence)
         );
+        assert!(StageLever::ALL.contains(&StageLever::ContrastEvidence));
+        assert_eq!(StageLever::ContrastEvidence.argv(), None);
+        let real = crate::config::Config::default();
+        let arm = Arm {
+            stages_off: vec!["contrast_evidence".into()],
+            ..Arm::default()
+        };
+        assert_eq!(
+            arm.resolve_stages().unwrap(),
+            vec![StageLever::ContrastEvidence]
+        );
+        let child = child_invocation(&real, &arm, None).unwrap();
+        assert!(child.flags.is_empty(), "a name, not a flag");
+        assert_eq!(
+            toml::to_string(&child.config).unwrap(),
+            toml::to_string(
+                &child_invocation(&real, &Arm::default(), None)
+                    .unwrap()
+                    .config
+            )
+            .unwrap(),
+            "and not a switch"
+        );
+        assert!(!Schedule::default()
+            .due_after(10)
+            .contains(&StageLever::ContrastEvidence));
     }
 
     /// The gate over arm sets: each treatment arm paired with the control by

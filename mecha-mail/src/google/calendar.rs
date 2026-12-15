@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use crate::google::gmail::urlencode;
 use crate::http::send_with_retry;
-use crate::types::MailError;
+use crate::types::{Every, MailError, Repeat};
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Calendar {
@@ -177,7 +177,21 @@ impl CalendarProvider {
         calendar_id: &str,
         event: &CreateEventRequest,
     ) -> Result<CalendarEvent, MailError> {
-        let body = create_body(event);
+        self.create_event_repeating(calendar_id, event, None).await
+    }
+
+    /// `create_event`, as a series when `repeat` says how.
+    pub async fn create_event_repeating(
+        &self,
+        calendar_id: &str,
+        event: &CreateEventRequest,
+        repeat: Option<&Repeat>,
+    ) -> Result<CalendarEvent, MailError> {
+        let mut body = create_body(event);
+        if let Some(repeat) = repeat {
+            let tz = event.timezone.as_deref().unwrap_or("UTC");
+            body["recurrence"] = json!([rrule(repeat, event.all_day, tz)]);
+        }
         let send_updates = sends_updates(event);
 
         let url = format!(
@@ -202,6 +216,79 @@ impl CalendarProvider {
         Ok(parse_event(&result, calendar_id))
     }
 
+    /// One event as Google holds it, by id: an occurrence's place in its
+    /// series, or a series' master with its rule, neither of which a
+    /// listing carries (`crate::series`).
+    pub async fn event_raw(&self, calendar_id: &str, event_id: &str) -> Result<Value, MailError> {
+        let url = format!(
+            "https://www.googleapis.com/calendar/v3/calendars/{}/events/{}",
+            urlencode(calendar_id),
+            urlencode(event_id)
+        );
+        self.sent(self.client.get(&url)).await
+    }
+
+    /// A patch of exactly `body`, the guests told or not as `notify` says.
+    pub async fn patch_raw(
+        &self,
+        calendar_id: &str,
+        event_id: &str,
+        body: &Value,
+        notify: bool,
+    ) -> Result<Value, MailError> {
+        let url = format!(
+            "https://www.googleapis.com/calendar/v3/calendars/{}/events/{}",
+            urlencode(calendar_id),
+            urlencode(event_id)
+        );
+        let request = self
+            .client
+            .patch(&url)
+            .query(&[("sendUpdates", send_updates_word(notify))]);
+        self.sent(request.json(body)).await
+    }
+
+    /// A new event of exactly `body`, the guests told or not.
+    pub async fn insert_raw(
+        &self,
+        calendar_id: &str,
+        body: &Value,
+        notify: bool,
+    ) -> Result<CalendarEvent, MailError> {
+        let url = format!(
+            "https://www.googleapis.com/calendar/v3/calendars/{}/events",
+            urlencode(calendar_id)
+        );
+        let request = self
+            .client
+            .post(&url)
+            .query(&[("sendUpdates", send_updates_word(notify))]);
+        let made = self.sent(request.json(body)).await?;
+        Ok(parse_event(&made, calendar_id))
+    }
+
+    /// `patch_raw`, read back as the event it left.
+    pub async fn patch_event(
+        &self,
+        calendar_id: &str,
+        event_id: &str,
+        body: &Value,
+        notify: bool,
+    ) -> Result<CalendarEvent, MailError> {
+        let left = self.patch_raw(calendar_id, event_id, body, notify).await?;
+        Ok(parse_event(&left, calendar_id))
+    }
+
+    async fn sent(&self, request: reqwest::RequestBuilder) -> Result<Value, MailError> {
+        let resp = send_with_retry(request.bearer_auth(&self.access_token)).await?;
+        if !resp.status().is_success() {
+            let status = resp.status().as_u16();
+            let message = resp.text().await.unwrap_or_default();
+            return Err(MailError::ApiError { status, message });
+        }
+        Ok(resp.json().await?)
+    }
+
     pub async fn update_event(
         &self,
         calendar_id: &str,
@@ -222,31 +309,7 @@ impl CalendarProvider {
         event: &UpdateEventRequest,
         notify: Option<bool>,
     ) -> Result<CalendarEvent, MailError> {
-        let mut body = json!({});
-        if let Some(ref title) = event.title {
-            body["summary"] = json!(title);
-        }
-        if let Some(ref desc) = event.description {
-            body["description"] = json!(desc);
-        }
-        if let Some(ref loc) = event.location {
-            body["location"] = json!(loc);
-        }
-        if let Some(ref attendees) = event.attendees {
-            body["attendees"] = json!(attendees
-                .iter()
-                .map(|a| json!({"email": a}))
-                .collect::<Vec<_>>());
-        }
-
-        let all_day = event.all_day.unwrap_or(false);
-        let tz = event.timezone.as_deref().unwrap_or("UTC");
-        if let Some(ref start) = event.start_time {
-            body["start"] = patch_time(start, all_day, tz);
-        }
-        if let Some(ref end) = event.end_time {
-            body["end"] = patch_time(end, all_day, tz);
-        }
+        let body = update_body(event);
 
         let url = format!(
             "https://www.googleapis.com/calendar/v3/calendars/{}/events/{}",
@@ -374,8 +437,76 @@ fn parse_google_freebusy(body: &Value) -> Result<Vec<(String, String)>, MailErro
         .unwrap_or_default())
 }
 
-/// The first 10 chars of an RFC 3339 stamp — its `YYYY-MM-DD`. Safe on short
-/// input, where a fixed `[..10]` slice would panic.
+/// The rule of a series as Google takes it: one `RRULE` line. Its weekday,
+/// day of the month and month are the start's, which is what a rule with
+/// none of them means. `UNTIL` is inclusive: a bare date for an all-day
+/// event, and for a timed one the last second of that day in the event's
+/// zone, written in UTC as the `Z` form requires.
+pub(crate) fn rrule(repeat: &Repeat, all_day: bool, tz: &str) -> String {
+    let mut rule = String::from(match repeat.every {
+        Every::Daily => "RRULE:FREQ=DAILY",
+        Every::Weekdays => "RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
+        Every::Weekly => "RRULE:FREQ=WEEKLY",
+        Every::Monthly => "RRULE:FREQ=MONTHLY",
+        Every::Yearly => "RRULE:FREQ=YEARLY",
+    });
+    if let Some(until) = repeat.until {
+        if all_day {
+            rule.push_str(&until.format(";UNTIL=%Y%m%d").to_string());
+        } else {
+            use chrono::TimeZone;
+            let last = until.and_hms_opt(23, 59, 59).expect("a time of day");
+            let zone: chrono_tz::Tz = tz.parse().unwrap_or(chrono_tz::UTC);
+            // A second a clock change repeats: the later reading. One it
+            // skips: a second before the next midnight, which always is.
+            let utc = zone
+                .from_local_datetime(&last)
+                .latest()
+                .map(|at| at.naive_utc())
+                .unwrap_or_else(|| {
+                    (until + chrono::Days::new(1))
+                        .and_hms_opt(0, 0, 0)
+                        .and_then(|m| zone.from_local_datetime(&m).latest())
+                        .map_or(last, |m| m.naive_utc() - chrono::Duration::seconds(1))
+                });
+            rule.push_str(&utc.format(";UNTIL=%Y%m%dT%H%M%SZ").to_string());
+        }
+    }
+    rule
+}
+
+/// The JSON body of an event patch: only what the request names. Pure, as
+/// its Graph twin is. A list of guests here is bare addresses, which is
+/// what a tool's update sends; the owner's page sends the event's own
+/// entries for guests who stay (`crate::guests::google_merge`).
+pub(crate) fn update_body(event: &UpdateEventRequest) -> Value {
+    let mut body = json!({});
+    if let Some(ref title) = event.title {
+        body["summary"] = json!(title);
+    }
+    if let Some(ref desc) = event.description {
+        body["description"] = json!(desc);
+    }
+    if let Some(ref loc) = event.location {
+        body["location"] = json!(loc);
+    }
+    if let Some(ref attendees) = event.attendees {
+        body["attendees"] = json!(attendees
+            .iter()
+            .map(|a| json!({"email": a}))
+            .collect::<Vec<_>>());
+    }
+    let all_day = event.all_day.unwrap_or(false);
+    let tz = event.timezone.as_deref().unwrap_or("UTC");
+    if let Some(ref start) = event.start_time {
+        body["start"] = patch_time(start, all_day, tz);
+    }
+    if let Some(ref end) = event.end_time {
+        body["end"] = patch_time(end, all_day, tz);
+    }
+    body
+}
+
 /// One bound of an event patch. A patch merges `start` and `end` key by
 /// key, so the form the event is leaving is cleared by name: a `date` left
 /// beside a new `dateTime` (or the reverse) is an event with both, which
@@ -388,6 +519,8 @@ fn patch_time(stamp: &str, all_day: bool, tz: &str) -> Value {
     }
 }
 
+/// The first 10 chars of an RFC 3339 stamp — its `YYYY-MM-DD`. Safe on short
+/// input, where a fixed `[..10]` slice would panic.
 fn date_part(stamp: &str) -> &str {
     &stamp[..stamp.len().min(10)]
 }
@@ -574,6 +707,41 @@ mod tests {
         });
         let err = parse_google_freebusy(&body).unwrap_err();
         assert!(err.to_string().contains("notFound"), "{err}");
+    }
+
+    #[test]
+    fn a_rule_is_one_line_and_its_last_day_is_whole_in_the_events_zone() {
+        let day = |y, m, d| chrono::NaiveDate::from_ymd_opt(y, m, d);
+        let rule = |every, until| Repeat { every, until };
+        assert_eq!(
+            rrule(&rule(Every::Weekly, None), false, "America/New_York"),
+            "RRULE:FREQ=WEEKLY"
+        );
+        assert_eq!(
+            rrule(&rule(Every::Weekdays, None), false, "UTC"),
+            "RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"
+        );
+        // 23:59:59 on 30 June in New York is 03:59:59 UTC on 1 July.
+        assert_eq!(
+            rrule(
+                &rule(Every::Daily, day(2031, 6, 30)),
+                false,
+                "America/New_York"
+            ),
+            "RRULE:FREQ=DAILY;UNTIL=20310701T035959Z"
+        );
+        assert_eq!(
+            rrule(
+                &rule(Every::Monthly, day(2031, 6, 30)),
+                true,
+                "America/New_York"
+            ),
+            "RRULE:FREQ=MONTHLY;UNTIL=20310630"
+        );
+        assert_eq!(
+            rrule(&rule(Every::Yearly, None), true, "UTC"),
+            "RRULE:FREQ=YEARLY"
+        );
     }
 
     #[test]

@@ -1,15 +1,12 @@
-//! The proposal stores on the phone: harness candidates, rule proposals, the
+//! The proposal stores on the phone: rule proposals, the
 //! graph's entity proposals, and the follow-ups and scheduled jobs a
 //! conversation proposed.
 //!
-//! Five stores, one surface — `commands::review::review_source` is the table
+//! Four stores, one surface — `commands::review::review_source` is the table
 //! and this file holds no list of its own, on the same argument the TUI's
-//! generic review level is built on: five stores that answer `list --json`
+//! generic review level is built on: four stores that answer `list --json`
 //! and take `show` / `accept` / `reject` are the same review with different
-//! nouns, and a copy per surface is a copy to keep correct. The web had no
-//! copy at all, which is the bug this fixes: `mecha harness ruminate` stages
-//! anything outside the closed override set for a person, the doctor says so
-//! at 72h, and the only place to answer was a terminal.
+//! nouns, and a copy per surface is a copy to keep correct.
 //!
 //! **Every read and every mutation is a child process** — the `/queues` and
 //! `/tasks` rule. Nothing reachable from a browser that a script cannot do,
@@ -18,9 +15,8 @@
 //!
 //! **A decision needs the thing itself in front of it.** `accept` and
 //! `reject` take a `read` flag the page sets only from a `show` it actually
-//! rendered — the outbox's rule, one queue over. A harness candidate carries
-//! a prediction, a rationale and the evidence the diagnostician saw, and
-//! accepting a change to your own config off a one-line title is the failure
+//! rendered — the outbox's rule, one queue over. Accepting a proposal off
+//! a one-line title is the failure
 //! this queue exists to prevent. The page greys the buttons; this refuses
 //! them, because a greyed button is a suggestion and the store is where the
 //! rule has to hold.
@@ -38,11 +34,10 @@ type St = State<super::WebState>;
 /// The stores this pane offers, and the queue name each one is keyed by.
 ///
 /// The URL segment is short because it is a hash route a person can type
-/// (`#review/harness`); the queue name is the one `collect_queues` emits and
+/// (`#review/rules`); the queue name is the one `collect_queues` emits and
 /// the only key `review_source` knows. `graph shadow` is deliberately absent:
 /// it has its own pane already, riding the sample deck's endpoints.
-const STORES: [(&str, &str); 5] = [
-    ("harness", "harness changes"),
+const STORES: [(&str, &str); 4] = [
     ("rules", "rule proposals"),
     ("entities", "graph entities"),
     ("followups", "follow-ups"),
@@ -209,7 +204,7 @@ async fn run(src: &ReviewSource, argv: &[String]) -> Result<String, Box<Response
 #[derive(Serialize)]
 struct StoreRow {
     store: &'static str,
-    /// The store's own word for what it holds ("harness candidates").
+    /// The store's own word for what it holds ("rule proposals").
     label: String,
     /// `None` when the store could not be read — a dash on the chip, never a
     /// zero. "Nothing waiting" and "could not look" are opposite findings.
@@ -221,7 +216,7 @@ struct StoreRow {
     opens: String,
 }
 
-/// GET /api/proposals — the five stores and what each is holding, off one
+/// GET /api/proposals — the four stores and what each is holding, off one
 /// `mecha review queues --json`, so the chips carry counts before anything is
 /// opened. The depths are the home page's own, from the same reader.
 pub async fn stores(State(state): St) -> Response {
@@ -268,7 +263,7 @@ struct Listing {
 }
 
 /// GET /api/proposals/{store} — the store's pending items, normalized by the
-/// one parser all five stores share.
+/// one parser all four stores share.
 pub async fn list(State(_state): St, UrlPath(store): UrlPath<String>) -> Response {
     let (_, src) = match source_of(&store) {
         Ok(v) => v,
@@ -311,9 +306,9 @@ pub async fn detail(
     };
     let mut argv = src.show.clone();
     // The id is a URL path segment, so it is caller-controlled text, and
-    // without the separator `GET /api/proposals/harness/--help` runs
-    // `mecha harness show --help`, exits 0, and renders clap's help as the
-    // candidate. Every other child spawn on this surface already separates —
+    // without the separator `GET /api/proposals/rules/--help` runs
+    // `mecha proposals show --help`, exits 0, and renders clap's help as the
+    // proposal. Every other child spawn on this surface already separates —
     // the "these ids come from the store" assumption stops holding the moment
     // one arrives from a URL instead.
     argv.push("--".into());
@@ -462,7 +457,7 @@ mod tests {
             .map(|(n, _)| n)
             .collect();
         assert!(
-            names.contains(&"harness changes"),
+            names.contains(&"rule proposals"),
             "the queue-row extraction found {names:?} — did the rows move?"
         );
         for (store, queue) in STORES {
@@ -537,12 +532,7 @@ mod tests {
             limit > 20,
             "a limit at or under the verb's own default is ceremony around the same truncation"
         );
-        for store in [
-            "harness changes",
-            "rule proposals",
-            "follow-ups",
-            "proposed jobs",
-        ] {
+        for store in ["rule proposals", "follow-ups", "proposed jobs"] {
             let src = review_source(store).expect(store);
             assert!(
                 !src.list.join(" ").contains("--limit"),
@@ -560,7 +550,6 @@ mod tests {
     #[test]
     fn no_flag_is_ever_pushed_after_the_separator() {
         for store in [
-            "harness changes",
             "rule proposals",
             "graph entities",
             "follow-ups",
@@ -591,12 +580,7 @@ mod tests {
     /// ahead of the separator. The graph store takes no `--reason` at all.
     #[test]
     fn a_reason_rides_ahead_of_the_separator_and_only_where_it_is_kept() {
-        for store in [
-            "harness changes",
-            "rule proposals",
-            "follow-ups",
-            "proposed jobs",
-        ] {
+        for store in ["rule proposals", "follow-ups", "proposed jobs"] {
             let src = review_source(store).expect(store);
             let argv = decide_argv(&src, "id", false, "the evidence does not support it");
             let at = argv.iter().position(|a| a == "--reason").expect(store);

@@ -118,7 +118,7 @@ run unless `[tools]` or `--tool` narrows them away.
 | `shell` | no | private, destructive; `chosen` send unless a sandbox takes the network away |
 | `http_fetch` | yes | untrusted, `chosen` send |
 | `todo` | yes | nothing |
-| `goal_context` | yes | private — reads the confirmed goal and its learned lessons; see [Plan steps](/docs/features/appraisal/plan-steps) |
+| `goal_context` | yes | private — reads the confirmed goal and its recorded examples; see [Plan steps](/docs/features/appraisal/plan-steps) |
 
 These come with a feature, and exist only when it does:
 

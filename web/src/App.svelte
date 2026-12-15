@@ -187,7 +187,7 @@
     {:else if view === 'factory'}
       <Factory initial={route.sub} {navigate} />
     {:else if view === 'calendar'}
-      <Calendar />
+      <Calendar {navigate} />
     {:else}
       <Home {navigate} />
     {/if}

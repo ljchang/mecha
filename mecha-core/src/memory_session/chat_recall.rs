@@ -87,11 +87,7 @@ impl Tool for TrackedChat {
         )?;
         let output = if input.get("serves").is_some() {
             ToolOutput::err("chat memory uses authenticated owner context; omit serves")
-        } else if !ctx.goal_lessons.is_empty()
-            || !ctx.goal_examples.is_empty()
-            || ctx.success_examples.is_some()
-            || ctx.goal_appraisals.is_some()
-        {
+        } else if !ctx.goal_examples.is_empty() {
             ToolOutput::err("chat memory cannot deliver legacy goal evidence")
         } else {
             self.inner.call(input.clone(), ctx).await?

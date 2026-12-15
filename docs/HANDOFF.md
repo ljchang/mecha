@@ -22,6 +22,28 @@ maps which document holds what.
 
 ## Where the work is
 
+**The calendar page (2026-12-15).** Steps 1 to 4 of `CALENDAR-DESIGN.md`
+§7 are merged and deployed (`3d59ed38f`), step 3's three layers among
+them (due tasks, scheduled jobs, pending); the pending layer has one of
+its two sources. HISTORY has the entry. Open work:
+- **No write from the page has met a real calendar.** Create, edit,
+  delete, repeat rules, *this and all following* (the cut, the new
+  series, the put-back on failure), guests and drag are tested against
+  fixtures and the providers' documented behaviour only. Graph's
+  `Prefer: outlook.timezone` on a Windows zone name is the least certain.
+  The first real use should be a throwaway event on each account.
+- **Triage's dated threads are not on the page.** The pending layer draws
+  only staged `calendar_create_event` drafts; §3.2 lists dated threads
+  too.
+- **Not built:** step 5 (Prep); drag in the month view and on all-day
+  bars; a dashed pending block in the month view and the phone list (it
+  is an ordinary chip there); the mecha layers' ticks across a reload.
+- **The mecha layers ride on the events read.** With no calendar answer
+  at all, due tasks, jobs and pending drafts are not drawn either; the
+  owner may want them to stand alone.
+- **Google-only gap:** *delete this and all following* leaves an `RDATE`
+  after the cut on the calendar (review of #1069, minor).
+
 **Situated appraisal (2026-12-13).** All five steps of
 `SITUATED-APPRAISAL-DESIGN.md` §9 are merged, deployed and switched on on
 this machine (`[agent] in_run_appraisal = true`,
@@ -112,18 +134,30 @@ so). Open work:
   for after the manifests are read; an edit of a picture nobody has named
   the people of is still not counted.
 - **Step 3 built, and its first read is in** (`imagelearn::calibrate`,
-  `mecha imagelearn calibrate`; the design's §9 has the table). The replay
-  judges were asked about the 102 pictures rated in the first two days, and
-  none clears the proposed bar: the vision model's people count caught 21
-  of 21 `extra_person` pictures and flagged 9 of 68 liked ones; identity
-  by `face_id` called 8 of 51 liked pictures not them; a clause read as not
-  shown flags one liked picture in three. Only SAM's count gates anything,
-  as before. To do next with it: run `mecha imagelearn calibrate` again as
-  verdicts come in (it asks only about what is new), above all once there
-  are marks of `not_them`, `not_asked` or `clothes`, of which there is 1.
-  The readings on this machine were made from the branch's build before it
-  merged, in `~/.mecha/imagelearn/judged/`; the merged build reads them
-  and gives the same table (checked on the installed binary, 2026-12-14).
+  `mecha imagelearn calibrate`; the design's §9 has the table). The judges
+  (`picture_judges`, `Judge::ALL`) were read on the 102 pictures rated in
+  the first two days. SAM's count, a judge since #1056, is the one that
+  clears the proposed bar (IL16, which the owner has not ruled): it caught
+  19 of 21 `extra_person` pictures and flagged 6 of 68 liked ones. The
+  vision model's people count caught 21 of 21 and flagged 9 of 68;
+  identity by `face_id` called 8 of 51 liked pictures not them; a clause
+  read as not shown flags one liked picture in three. The table gates
+  nothing; the only gate is still SAM's count on a new picture. To do
+  next with it: run `mecha imagelearn calibrate` again as verdicts come in
+  (it asks and counts only what is new), above all once there are marks
+  of `not_them`, `not_asked` or `clothes`, of which there is 1. The
+  readings on this machine, the 102 counts included, were made from
+  branch builds before each merge, in `~/.mecha/imagelearn/judged/`; the
+  installed build reads them and gives the same table (checked
+  2026-12-14).
+- **Deployed 2026-12-14: the judges' move and SAM's count** (#1055,
+  #1056; installed with main `06e9952c1`, and `mecha-serve` restarted
+  before any count, which is the order `SEGMENTATION-DESIGN.md` §3 asks
+  for). The installed build gives the table with the `people_counted` row
+  from the readings already kept. Not run live: the mark for a server
+  that has loaded SAM alone, since the server here read as loaded; unit
+  tests cover it. Small and owed: no test drives the count pass through
+  the command itself, and a count has no cancel, as an upscale has none.
 - **Measured, not ruled: the face-match threshold** (2026-12-14, the
   design's §6.2). At 0.35 (`picture_judges::threshold::IDENTITY_MATCH`) no
   picture passes as another library character (0 of 955 pairs), which is

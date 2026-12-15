@@ -249,8 +249,8 @@ reading.rs   a sensored charter line read against its store: five states kept
              apart, never in a prompt, never a metric
 capture.rs   what a typed or spoken capture says about *when* — detected and
              reported, never resolved, and the name handed back untouched
-harness.rs   the self-improvement record: candidates, their judgements, and
-             the override layer an accepted config change rides in
+harness.rs   the closed sets an experiment arm is built from: the config keys
+             it may set, and the subsystems it may switch off
 learning.rs  the reflection/rule store behind reflect, learn, validate
 situation.rs where a record was made, from closed sets only: a reflection's
              situation, a rule's scope, and the run a scope is matched against
@@ -271,7 +271,7 @@ system.rs    the machine's state, read in one place: a per-minute series of numb
              unknown is refused, never zero; a model reads it through `system_read`
 github.rs    the GitHub board's collector: `gh api` through gh's own login, into a
              sqlite store; refused and failed logged apart, no model, no token
-backlog.rs   what waits on the owner across six stores; one walk, three readers
+backlog.rs   what waits on the owner across five stores; one walk, three readers
 doctor.rs    every store's distress, read in one pass — no network, no model
 driven.rs    another agent's runs on real work: what the mark forces, refuses and
              records, and the home-side marker naming each task clone
@@ -515,12 +515,11 @@ re-deriving the rule. Each has at least one named incident in
   a publish as its rendered page, a reply beside the thread it answers —
   and a paraphrase of an injection is the injection rearranged, which is why
   privileged runs get typed extractions and pointers, never the prose.
-- **A lane must not promote itself.** No model can accept graph candidates,
-  release outbox drafts, or measure a `Security`-class harness change;
-  there acceptance crosses a human, structurally. The two exceptions are
-  the owner's written rulings, not precedents: config rumination and
-  learned rules self-accept behind a measurement gate with a revertible
-  brake (`harness revert`, retirement).
+- **A lane must not promote itself.** No model can accept graph candidates
+  or release outbox drafts; there acceptance crosses a human, structurally.
+  The one exception is the owner's written ruling, not a precedent: learned
+  rules self-accept behind a measurement gate with a revertible brake
+  (retirement).
 
 ## Conventions
 
@@ -569,7 +568,7 @@ the security model in full · the vault · code mode's interpreter · the front 
 web search · mecha-mail ·
 documents · the task board · the unified queue (`/queues`) · skills ·
 mecha-slack · the remote control · hooks · the outbox · the work directory ·
-triggers · the HUD · system state · the run-quality corpus (the gate, diagnosis, harness rumination) ·
+triggers · the HUD · system state · the run-quality corpus (the gate, diagnosis) ·
 the goal system (charter, appraisal, homeostat, boredom) · corrections ·
 the doctor ·
 features ·
