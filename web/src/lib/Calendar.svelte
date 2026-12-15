@@ -11,7 +11,7 @@
   import {
     weekStart, weekDates, weekday, addMonths, nowIn, layers, eventsOf, placeDays, placeMonth, clock, choicesFrom, mayAdopt,
     dayLabel, whenLine, asOf, ageSeconds, troubles, layerHues, DAY_NAMES, MIN_DRAWN, VIEWS, viewOf, monthOf, pageBy, rangeLabel,
-    draftAt, draftOf, editBody, deleteBody, guestLine, reached, HOLD_MS, REPEATS,
+    draftAt, draftOf, editBody, deleteBody, guestLine, reached, HOLD_MS, REPEATS, shifted, DAY_MINUTES,
     STALE_AFTER, REFRESH_EVERY, SETTLE_MS, mayRefresh,
   } from './calendar.js';
 
@@ -157,7 +157,8 @@
   }
   // A click on an empty part of a day's column starts an event there.
   function slotClick(e, date) {
-    if (e.target !== e.currentTarget && !e.target.classList.contains('line')) return;
+    // A drag let go over an empty part of a day is a click there too.
+    if (dragged || (e.target !== e.currentTarget && !e.target.classList.contains('line'))) return;
     const top = e.clientY - e.currentTarget.getBoundingClientRect().top;
     openNew(date, (top / HOUR) * 60 - 15);
   }
@@ -181,6 +182,79 @@
   function remove(ev, following = false) {
     picked = null;
     hold(deleteBody(ev, following), `Deleting “${ev.title || 'untitled'}”${reach(!!ev.series_id, following)}. It cannot be brought back once this closes`, ev.attendees?.length ?? 0, !!calendarOf(ev)?.quiet);
+  }
+
+  // A drag on the hour grid: an event pulled to another time or day, or
+  // its lower edge pulled to another end. It is the form's change with
+  // other times, held and undone the same way. Mouse and pen only: a
+  // finger on the grid scrolls it. One of a series moves alone.
+  let drag = $state(null);
+  let dragged = false;
+  const mayDrag = (s) =>
+    !s.continued && !s.continues && s.event.status !== 'cancelled' && !!calendarOf(s.event)?.can_edit;
+  function dragStart(e, s, edge) {
+    if (e.button !== 0 || e.pointerType === 'touch' || !mayDrag(s)) return;
+    const was = draftOf(s.event, zone);
+    if (!was || was.all_day) return;
+    // An event with no length is given one by its lower edge, not moved:
+    // a move would send an end that is its start.
+    if (edge === 'move' && was.date === was.end_date && was.start === was.end) return;
+    e.stopPropagation();
+    // So the release is heard wherever it happens, the window's edge included.
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // A pointer already gone: the drag ends on the next move.
+    }
+    drag = { event: s.event, was, edge, x: e.clientX, y: e.clientY, moved: false, form: null };
+    window.addEventListener('pointermove', dragMove);
+    window.addEventListener('pointerup', dragEnd);
+    window.addEventListener('pointercancel', dragDrop);
+  }
+  function dragMove(e) {
+    if (!drag) return;
+    // Let go where no `pointerup` was heard (a pen lifted out of range):
+    // the drag is dropped, never finished by a later click.
+    if (!(e.buttons & 1)) return dragStop(true);
+    if (!drag.moved && Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) < 5) return;
+    const over = document.elementsFromPoint(e.clientX, e.clientY).find((el) => el.classList?.contains('col'))?.dataset.date;
+    const from = dates.indexOf(drag.was.date);
+    const days = over && from >= 0 && drag.edge === 'move' ? dates.indexOf(over) - from : (drag.days ?? 0);
+    drag.moved = true;
+    drag.days = days;
+    drag.form = shifted(drag.was, drag.edge, days, ((e.clientY - drag.y) / HOUR) * 60);
+  }
+  const dragDrop = () => dragStop(true);
+  // `released`: the button is already up. Escape drops a drag with it
+  // still down, and the click comes when it is let go.
+  function dragStop(released = false) {
+    window.removeEventListener('pointermove', dragMove);
+    window.removeEventListener('pointerup', dragEnd);
+    window.removeEventListener('pointercancel', dragDrop);
+    const d = drag;
+    drag = null;
+    // The click that ends a drag, finished or dropped, is not a click on
+    // the event or on the day under it.
+    if (d?.moved) {
+      dragged = true;
+      const clear = () => setTimeout(() => (dragged = false), 0);
+      if (released) clear();
+      else window.addEventListener('pointerup', clear, { once: true });
+    }
+    return d;
+  }
+  function dragEnd() {
+    const d = dragStop(true);
+    if (!d?.moved) return;
+    // A title is the form's to ask for: an untitled event still moves.
+    const out = editBody(d.form, d.was, true);
+    if (out.error) return (writeError = `“${d.event.title || 'untitled'}” was not moved: ${out.error}`);
+    if (!out.body) return;
+    const ev = d.event;
+    const name = `“${ev.title || 'untitled'}”`;
+    const what = d.edge === 'end' ? `Ending ${name} at ${d.form.end}` : `Moving ${name} to ${dayLabel(d.form.date)}, ${d.form.start}`;
+    picked = null;
+    hold(out.body, `${what}${reach(!!ev.series_id, false)}`, ev.attendees?.length ?? 0, !!calendarOf(ev)?.quiet);
   }
 
   function hold(body, label, guests, quiet) {
@@ -383,6 +457,11 @@
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const el = e.target;
     if (el instanceof HTMLElement && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))) return;
+    if (drag) {
+      // Nothing else is done from the keyboard with an event in hand.
+      if (e.key === 'Escape') dragStop();
+      return;
+    }
     if (e.key === 'Escape' && form) form = null;
     else if (e.key === 'Escape' && picked) picked = null;
     else if (e.key === 'z' && held) undo();
@@ -592,7 +671,7 @@
               </div>
               {#each week.days as day (day.date)}
                 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-                <div class="col" class:today={now?.date === day.date} class:canadd={writable.length > 0} onclick={(e) => slotClick(e, day.date)}>
+                <div class="col" data-date={day.date} class:today={now?.date === day.date} class:canadd={writable.length > 0} onclick={(e) => slotClick(e, day.date)}>
                   {#each HOURS as h}
                     <div class="line" style="top: {h * HOUR}px"></div>
                   {/each}
@@ -606,13 +685,24 @@
                       class:stale={stale(s.event)}
                       class:short={s.end - s.start < 45}
                       class:on={picked?.key === s.event.key}
+                      class:lifted={drag?.moved && drag.event.key === s.event.key}
                       style="{tint(s.event.layer)}; {span(s)}"
-                      onclick={() => (picked = s.event)}
+                      onpointerdown={(e) => dragStart(e, s, 'move')}
+                      onclick={() => !dragged && (picked = s.event)}
                     >
                       <span class="et">{s.event.title || 'untitled'}</span>
                       <span class="ew">{s.continued ? '' : clock(s.start)}{s.continues ? ' →' : ''}</span>
+                      {#if mayDrag(s)}
+                        <span class="grip" onpointerdown={(e) => dragStart(e, s, 'end')} aria-hidden="true"></span>
+                      {/if}
                     </button>
                   {/each}
+                  {#if drag?.form?.date === day.date}
+                    <div class="ev ghost" style="{tint(drag.event.layer)}; top: {(drag.form.startMin / 60) * HOUR}px; height: {((Math.min(drag.form.endMin, DAY_MINUTES) - drag.form.startMin) / 60) * HOUR - 2}px; left: 1px; right: 1px">
+                      <span class="et">{drag.event.title || 'untitled'}</span>
+                      <span class="ew">{drag.form.start} – {drag.form.end}</span>
+                    </div>
+                  {/if}
                 </div>
               {/each}
             </div>
@@ -848,6 +938,10 @@
   .line { position: absolute; left: 0; right: 0; border-top: 1px solid var(--accent-900); opacity: 0.6; }
   .now { position: absolute; left: 0; right: 0; border-top: 2px solid var(--hazard); z-index: 2; pointer-events: none; }
   .ev { position: absolute; box-sizing: border-box; border: none; border-radius: 4px; background: hsl(var(--h) 35% 26%); color: var(--text); font: inherit; text-align: left; padding: 3px 6px; overflow: hidden; display: flex; flex-direction: column; gap: 1px; cursor: pointer; z-index: 1; }
+  /* The lower edge, pulled to change when it ends. */
+  .grip { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; cursor: ns-resize; }
+  .ev.lifted { opacity: 0.35; }
+  .ev.ghost { pointer-events: none; z-index: 3; outline: 1px solid hsl(var(--h) 55% 70%); background: hsl(var(--h) 40% 36%); cursor: grabbing; }
   .ev.short { flex-direction: row; gap: 6px; align-items: baseline; padding-top: 1px; padding-bottom: 1px; }
   .ev:hover, .ev.on, .bar:hover { background: hsl(var(--h) 38% 34%); }
   .et { font-size: 11px; font-weight: 500; line-height: 1.25; overflow: hidden; overflow-wrap: anywhere; }

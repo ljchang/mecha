@@ -79,6 +79,12 @@ Records these wrote still load.
   events on the page, marked as old. Read-only in this release. Behind it,
   `mecha-mail events --from … --to …` prints every calendar's events in a
   window as JSON. The tab is shown while mail is on.
+- **Drag to move or resize on the calendar tab.** On the day and week
+  views, drag an event to another time or day, or pull its lower edge to
+  change when it ends. It snaps to a quarter hour and is held for the
+  same five seconds, with Undo. One of a repeating event moves alone;
+  the rest of the series stays. With a mouse or pen; on a phone, tap the
+  event and use Edit.
 - **Guests from the calendar tab.** The form for a new event, and for a
   change, has a **Guests** field: addresses, invited by the calendar
   itself when the save is sent, with no outbox draft. The five-second

@@ -603,9 +603,11 @@ function stamps(form) {
  * `{ same: true }` when a change changes nothing. `was` is the form as it
  * opened (`draftOf`), for a change; a field left as it was is not sent.
  */
-export function editBody(form, was = null) {
+export function editBody(form, was = null, untitled = false) {
   const title = (form.title ?? '').trim();
-  if (!title) return { error: 'Give it a title.' };
+  // `untitled`: a change that is not the form's (a drag) leaves a missing
+  // title as it found it.
+  if (!title && !(untitled && form.op === 'update')) return { error: 'Give it a title.' };
   const when = stamps(form);
   if (when.error) return when;
   const head = { op: form.op, account: form.account, calendar_id: form.calendar_id };
@@ -666,6 +668,41 @@ export function reached(hadText, now) {
   const all = new Set(guestWords(hadText).map((a) => a.toLowerCase()));
   for (const a of now ?? []) all.add(a.toLowerCase());
   return all.size;
+}
+
+/** What a drag snaps to, in minutes. */
+export const DRAG_STEP = 15;
+const minutesOf = (clock) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3, 5));
+
+/**
+ * A timed event's form (`draftOf`) after a drag: moved by `days` and
+ * `minutes` with its length kept (`edge` 'move'), or its end alone moved
+ * by `minutes` (`edge` 'end'). The time it lands on snaps to `DRAG_STEP`,
+ * so an event that began off the quarter hour is put on it. A move keeps
+ * the start inside its day; a new end is at least one step after the
+ * start and no later than midnight. Also `startMin` and `endMin`, from
+ * the start day's midnight, for drawing it.
+ */
+export function shifted(was, edge, days, minutes) {
+  const snap = (m) => Math.round(m / DRAG_STEP) * DRAG_STEP;
+  const first = minutesOf(was.start);
+  const apart = Math.round((Date.parse(`${was.end_date}T00:00:00Z`) - Date.parse(`${was.date}T00:00:00Z`)) / 86400000);
+  const length = apart * DAY_MINUTES + minutesOf(was.end) - first;
+  let date = was.date;
+  let start = first;
+  let end = first + length;
+  if (edge === 'end') {
+    end = Math.max(start + DRAG_STEP, Math.min(Math.max(DAY_MINUTES, end), snap(end + minutes)));
+  } else {
+    date = addDays(was.date, days);
+    start = Math.max(0, Math.min(DAY_MINUTES - DRAG_STEP, snap(first + minutes)));
+    end = start + length;
+  }
+  return {
+    ...was, date, start: hhmm(start),
+    end_date: addDays(date, Math.floor(end / DAY_MINUTES)), end: hhmm(end % DAY_MINUTES),
+    startMin: start, endMin: end,
+  };
 }
 
 /** Most guests one event takes from the form, as the server bounds it. */

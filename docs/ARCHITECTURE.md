@@ -6008,7 +6008,10 @@ and the day, week and month views) are what is built.
   malformed request before a token is spent. `serve` sets the zone from `[agent] timezone`,
   whatever the page sent. The page holds a save or a delete for `HOLD_MS`,
   where Undo or `z` takes it back; leaving the tab or closing the page
-  sends it. It sends only
+  sends it. A drag on the hour grid (`shifted`: a move, or the lower edge
+  pulled) is the same change with other times, held the same way; it is
+  for a mouse or pen, a single-day timed event, and one of a series
+  alone. It sends only
   the fields that changed, and never the notes of an event whose calendar
   gives a preview of them (`whole_notes` false: Graph's `description` is
   `bodyPreview`, and a preview sent back, edited or not, would be written
