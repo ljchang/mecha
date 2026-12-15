@@ -24,7 +24,7 @@ no content, names no session, and writes nothing to the home.
 | Writes | A report to standard output, and the same as JSON on request. Nothing under the mecha home, no ledger, no cache |
 | Puts in the report | Counts, and values from closed vocabularies in the code (`SessionKind`, `StopCause`, `concepts::Kind`, the exclusion reasons of §3). **Never** a session id, a title, a workspace path, a tool or server name, an argument, a result, a digest of any of those, or a pattern key |
 | Holds in memory | One transcript at a time, plus per-session rows of counts and the grouping keys of §5, dropped at exit |
-| Bounds | A transcript over 32 MiB is excluded: the bound is `memory_session::authority::SOURCE_MAX`, which step 3 makes visible to the census so there is one constant and no copy, not truncated. A store it cannot read is reported by name and the measures that needed it print as unknown, never zero |
+| Bounds | A transcript over 32 MiB is excluded, not truncated. The bound is the value of `memory_session::authority::SOURCE_MAX`, restated in the census because that module is behind a build feature. A store that is there and cannot be read is reported by name and the measures that needed it print as unknown, never zero. A store nothing has written yet is empty, as `RunMarkers::live_names` reads a missing marker directory |
 
 Step 4 (forgetting) comes before anything that names a session is
 written. The census names none, so it may run before step 4.
@@ -58,11 +58,11 @@ funnel's rows are disjoint and sum to the admitted population.
 | # | Reason code | The check | Read from |
 |---|---|---|---|
 | 1 | `too_large` | The file is at most 32 MiB | File length |
-| 2 | `torn` | The file ends in a newline, has no empty line, and every line deserialises as a `session::Record` with no leniency. A record kind this build cannot name fails here | The strict half of `memory_session::recording::records`; not `Session::parse`, which skips bad lines |
+| 2 | `torn` | The file ends in a newline, has no empty line, and every line deserialises as a `session::Record` with no leniency. A record kind this build cannot name fails here | The same rule as `memory_session::recording::records`, restated in the census because that module is behind a build feature; not `Session::parse`, which skips bad lines |
 | 3 | `kind_unknown` | `SessionMeta::kind` is recorded | Header |
 | 4 | `no_outcome` | At least one `Record::Outcome` | A run the provider failed, or a killed process, leaves none (`Session::record_outcome`) |
 | 5 | `several_runs` | Exactly one `Record::Outcome`, **and** exactly one user message that opens a run: the first message is the only user message holding no `Block::ToolResult`. A steer folds into the message carrying tool results, so it does not count as a second opening | Messages in file order |
-| 6 | `rewritten` | No `Record::Rewrite` and no `Record::GoalContextClear` | Version 1 does not rebuild pre-compaction history. Counted, so the cost of leaving these out is known |
+| 6 | `rewritten` | No `Record::Rewrite` and no `Record::GoalContextClear` | Either means the messages on file are not the conversation the run had: a rewrite replaced history (compaction, a rollback), a clear dropped it. Version 1 rebuilds neither. Counted, so the cost of leaving these out is known |
 | 7 | `parked` | The outcome's `stop_cause` is not `StopCause::Parked`, and no `questions::Question` naming this session `is_open()` | Outcome; question store |
 | 8 | `owed` | No tool result still beginning `imagegen::BEING_MADE` without a `Record::LateResult` for it, and no `Record::PendingNote` after the outcome (`Transcript::pending_notes`) | Records |
 | 9 | `uncovered` | A `Record::Taint` checkpoint covers the last message: `TaintTimeline::covering(last)` is `Some` | Unknown provenance is never clean, and a session with unknown provenance cannot be placed in §7.5 |
@@ -109,7 +109,7 @@ when any key below matches; groups are the connected components.
 | Goal reference | The last `Record::GoalAnchor`, else `RunConfig::rules_goal`, when its kind is task, trigger or request | Re-delegations of one board task; every firing of one scheduled prompt; a re-triage. Charter, project and setpoint references are too broad to be an origin and are ignored |
 | Trigger hand-over | `trigger::RunRecord::carried_from` | A run handed another session's final answer |
 | Thread | For `Mail` and `Slack` sessions, the header title, which carries the thread handle | Several drafts or replies on one thread |
-| Opening prompt | SHA-256 of the first user message's text with whitespace collapsed, compared in memory and never written | The same request asked twice by any surface |
+| Opening prompt | SHA-256 of `agent::owner_text` of the first user message, whitespace collapsed, compared in memory and never written. The owner's words only: the harness folds its own text into that message (the date reference, the situation brief, a delivery), and hashing the whole message would split one request into a group per day. A message with no owner text (one the harness composed) has no prompt key | The same request asked twice by any surface |
 | Delivery | Any user message holding text that `agent::is_recall_delivery` recognises (private today; step 3 exposes it) | Handled differently: see below |
 
 A session that **received a delivery** from an earlier run is not
@@ -118,7 +118,9 @@ sessions those were. It is counted, shown in its own column, and
 **excluded from every independence count** in §7. Unknown is never
 independent.
 
-Known under-grouping, accepted for version 1: the same task asked again
+Known under-grouping, accepted for version 1: a harness-composed opening
+with no goal reference, thread or hand-over has no key at all and stands
+alone; the same task asked again
 in different words through a surface with no goal reference (chat, the
 web page, voice) forms two groups. Tool results quoting an earlier
 session are not traced. Both make the independence counts an upper bound,
@@ -130,11 +132,16 @@ more than 5 sessions.
 ## 6. Definitions the measures share
 
 - **Finished call.** A `Block::ToolUse` paired with its `Block::ToolResult`
-  by id, in result order, as `tool::pattern::calls` pairs them
-  (`tool::pattern` is design step 0, added by #1102 and not on `main`
-  yet; its `calls` and `extract` are public and reproduce the private
-  ones in `tool::concepts` on every fixture), less
-  results that begin `Blocked by` or `Denied by the user`. The live
+  by id, in result order, **whatever the tool and whether or not its
+  shape is known**. The census does this pairing itself for §7.1, §7.3
+  and §7.4. Only §7.2 goes through `tool::pattern::calls`, which also
+  drops every call to a tool with no known shape; using it for the
+  other measures would turn a session whose shapes cannot be loaded
+  into one that made no calls. (`tool::pattern` is design step 0, added
+  by #1102 and not on `main` yet; it reproduces the private extractor in
+  `tool::concepts` on every fixture.) Both pairings leave out
+  results that begin `Blocked by` or `Denied by the user`, which the
+  harness wrote and no tool did. The live
   refusal trace (`tool::episodes::refused_by_harness`) does not exist for
   a past run, so staged calls are not removed; this is the documented
   no-trace behaviour of `pattern::calls`.
@@ -197,7 +204,8 @@ The **base rate** is succeeded over scoreable, printed only when
 scoreable is not zero. All seven lines are given three times: all
 eligible sessions; clean only; and **independent**: clean, not a
 session that received a delivery, and counted once per origin group
-(the group's earliest session that has a point). The third is the unit
+(the group's earliest clean session that has a point, chosen on having
+failed and never on how the retry went). The third is the unit
 every threshold in §8 uses.
 
 ### 7.4 Usable outcomes
@@ -239,7 +247,7 @@ them after.
 
 | Reading | Condition |
 |---|---|
-| **Enough to build the miner** | Counting independent scoreable points (§7.3), which are at most one per origin group: at least 30 on the test side, with at least 5 succeeded and at least 5 not; and at least 100 on the train side |
+| **Enough to build the miner** | Counting independent scoreable points (§7.3), which are at most one per origin group: at least 30 on the test side, with at least 5 succeeded and at least 5 not; and at least 90 on the train side. The two are sized to bind together under §7.6's 60 / 20 / 20 cut |
 | **Thin: record more first** | Anything less. The report then also gives the monthly rate of new clean scoreable points over the last three calendar months, in the same unit, so "how long until enough" has an estimate |
 | **Inconclusive** | More than a tenth of listed files are unreadable or `torn`, or a store an outcome join needs could not be read. Nothing is concluded either way |
 
