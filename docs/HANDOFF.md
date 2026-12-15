@@ -5157,9 +5157,13 @@ owner's that a lane had used as a test name was not touched.
 The owner installed it at 04:10 UTC on 2026-12-14 (`mecha-vault.socket`
 active since then), approved a first vendor's token and enabled the
 feature; the long-running units were restarted at 04:28 UTC that day so
-a chat is offered `vault__invoice_fetch`. Read here on 2026-12-15: the
-installed `mecha` is `0.1.25 (git 3d59ed38f)`, which holds #1053, #1057
-and #1059; `mecha features` reads `invoices` as on; `mecha tools --json`
+a chat is offered `vault__invoice_fetch`. The box has been reinstalled
+four times since, each on the owner's word: main `83288ac39` at 18:30
+UTC on 2026-12-14 (#1057 and #1059, with #1053 already merged), then by
+other lanes `06e9952c1` at 21:21 UTC that day, `e58fe8b0b` at 02:22 UTC
+on 2026-12-15 and `3d59ed38f` at 04:12 UTC (the calendar's #1081, #1082
+and #1086). Each lane that installed holds its own record. Read here on 2026-12-15: the installed `mecha`
+is `0.1.25 (git 3d59ed38f)`, which holds #1053, #1057 and #1059; `mecha features` reads `invoices` as on; `mecha tools --json`
 lists `vault__invoice_fetch`; and `mecha-serve`'s start at 04:15 UTC on
 2026-12-15 logged no outbox warning, where its start of 2026-12-14 04:28 UTC logged
 one (the warning #1053 removed). There is still no

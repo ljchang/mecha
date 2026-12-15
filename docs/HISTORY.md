@@ -38,8 +38,8 @@ only the model's sentence that a draft was waiting. #1059 (merged
 `83288ac39`) has `GET /api/chat/{key}` carry the drafts the chat's
 session staged and what the store says became of each
 (`review::chat_drafts`), and the page puts each under the call that
-staged it (`chat-drafts.js`). Both were installed at 18:30 UTC the same
-day.
+staged it (`chat-drafts.js`). Both were installed at 18:30 UTC on
+2026-12-14.
 
 What neither fixed is the larger gap: the review never showed who a
 reply would reach, so the owner approved a thread the run had read and
