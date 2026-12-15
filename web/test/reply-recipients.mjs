@@ -8,7 +8,9 @@
 // hands them to the release, and offers no Send for a reply it could not
 // read. Each of those is a rule here, and the last is the one that must not
 // quietly become "send anyway".
-import { isHeldReply, heldEntry, heldNotes, mayRelease, approveRequest } from '../src/lib/reply-recipients.js';
+import * as recipients from '../src/lib/reply-recipients.js';
+const { isHeldReply, heldEntry, heldNotes, mayRelease, approveRequest,
+  canEditRecipients, hasSavedRecipients, recipientReview, recipientFields, saveRecipientsRequest } = recipients;
 
 let passed = 0;
 let failed = 0;
@@ -54,7 +56,7 @@ const answer = {
 };
 is(
   heldEntry(answer),
-  { to: ['priya@example.edu'], cc: [], from: 'priya@example.edu', own: false, replyTo: [], followsReplyTo: false },
+  { to: ['priya@example.edu'], cc: [], answerId: 'm1', from: 'priya@example.edu', own: false, replyTo: [], followsReplyTo: false },
   'an answer becomes the list, who is answered, and whether the owner wrote it'
 );
 is(heldEntry({ ...answer, cc: undefined })?.cc, [], 'a missing Cc is nobody');
@@ -124,6 +126,81 @@ is(
   'its recipients were not read, so it was not sent',
   'and a reply with no list is refused here, before any request is made'
 );
+
+// ---- the owner's list on both cards ----
+const tool = 'mail__mail_reply';
+const saved = {
+  ...reply,
+  recipients: { to: ['desk@example.com'], cc: ['team@example.edu'], answers: { id: 'm1', from: 'office@example.edu' } },
+};
+const live = { status: 'ok', ...heldEntry({ ...answer, reply_to: ['desk@example.edu'], follows_reply_to: true }) };
+const offline = { status: 'error', why: 'offline' };
+const moved = { ...live, answerId: 'm2' };
+const pending = { tool, args: reply, status: 'pending' };
+
+function check(what, run, expected) {
+  try {
+    is(run(), expected, what);
+  } catch (e) {
+    failed++;
+    console.log(`  FAIL  ${what} — ${e.message}`);
+  }
+}
+
+check('only pending replies are editable', () => [
+  pending, { ...pending, status: 'sent' }, { ...pending, delivery_uncertain: true },
+  { ...pending, tool: 'mail_send' }, { ...pending, args: {} },
+].map(canEditRecipients), [true, false, false, false, false]);
+
+check('only a saved reply list replaces reply-all', () => [
+  hasSavedRecipients(tool, saved), hasSavedRecipients(tool, reply), hasSavedRecipients('mail_send', saved),
+], [true, false, false]);
+
+check('save sends full To and Cc addresses only', () => {
+  const req = saveRecipientsRequest({ to: ' desk@example.com, office@example.edu, ', cc: 'team@example.edu' });
+  return [req.method, req.headers['content-type'], JSON.parse(req.body)];
+}, ['POST', 'application/json', { to: ['desk@example.com', 'office@example.edu'], cc: ['team@example.edu'] }]);
+
+check('no To means no save', () => saveRecipientsRequest({ to: ' ,  ,\n', cc: 'team@example.edu' }), null);
+
+check('the saved list appears before a read and replaces thread notes', () => {
+  const before = recipientReview(saved, null, 'owner');
+  const after = recipientReview(saved, live, 'owner');
+  return [recipientFields(before.list), recipientFields(after.list), after.notes, before.reset];
+}, [
+  { to: 'desk@example.com', cc: 'team@example.edu' }, { to: 'desk@example.com', cc: 'team@example.edu' },
+  ['You changed who this reply goes to.'], null,
+]);
+
+check('reset saves the thread addresses through the same route', () => {
+  const reset = recipientReview(saved, live, 'owner').reset;
+  return JSON.parse(saveRecipientsRequest(recipientFields(reset)).body);
+}, { to: live.to, cc: live.cc });
+
+check('offline Send needs a saved list and carries no pin', () => [
+  mayRelease(tool, reply, offline), mayRelease(tool, saved, offline), approveRequest(tool, saved, offline),
+], [false, true, { method: 'POST' }]);
+
+check('a moved thread requires review and blocks Send', () => [
+  recipientReview(saved, moved, 'owner').warning,
+  mayRelease(tool, saved, moved), !!throws(() => approveRequest(tool, saved, moved)),
+], ['The thread has moved. Review this reply again before sending.', false, true]);
+
+check('unsaved address changes block both sends', () => [reply, saved].map((args) => {
+  const editing = { ...live, editing: true };
+  return [mayRelease(tool, args, editing), !!throws(() => approveRequest(tool, args, editing))];
+}), [[false, true], [false, true]]);
+
+check('Save & send pins only the unchanged list', () => [reply, saved].map((args) => {
+  const edited = { ...args, body_markdown: 'Updated.' };
+  const request = approveRequest(tool, edited, live);
+  return [mayRelease(tool, edited, live), request.method, request.body ? JSON.parse(request.body) : null];
+}), [[true, 'POST', { recipients: { to: live.to, cc: live.cc } }], [true, 'POST', null]]);
+
+check('an incomplete saved list cannot fall back to the thread', () => {
+  const bad = { ...saved, recipients: { ...saved.recipients, to: [] } };
+  return [mayRelease(tool, bad, live), !!throws(() => approveRequest(tool, bad, live))];
+}, [false, true]);
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

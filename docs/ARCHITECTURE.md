@@ -9207,16 +9207,16 @@ it by id.
 its review showed** (`DRAFTS-HOME-DESIGN.md` §3.5). Both cards read who the reply
 would reach (`ReplyRecipients.svelte`, `GET /api/outbox/{id}/recipients`,
 a route of the mail feature, which asks `mecha-mail reply-recipients` with
-the draft's own arguments),
-show the addresses in full as text, and send them with the approve.
+the draft's own arguments), show the addresses in full as text, and send
+them with the approval.
 `review::approve` passes them to `mecha outbox approve
 --expect-recipients`, and the release hands them to the tool beside the
 draft's arguments and never in them (`held_args`): in `args` every held
 release would read as the owner's edit. The mail server works the list
 out again at the send and refuses when it differs (§mecha-mail). Three
-refusals keep this from degrading silently. The page offers no Send for a
-reply whose recipients it could not read. The route refuses a reply that
-arrives without a list, since a page that showed none is how a reply
+refusals keep this from degrading silently. Without a saved list the page
+offers no Send if the read failed. The route refuses such a reply that
+arrives without a pin, since a page that showed nobody is how a reply
 reached its own writer (2026-12-13). And the release refuses a tool that
 does not keep the argument for a release (`Tool::release_only_arg`),
 because any other would drop it and send unheld; a mail server too old to
@@ -9229,6 +9229,22 @@ another server's tool of that name would be shown a list read from the
 owner's mailbox and then refused at release, sendable from the terminal
 alone. The terminal, the TUI, Slack and the call make no live read and
 release as they did.
+
+**Both cards save To and Cc through the same owner edit as the body.**
+`POST /api/outbox/{id}/recipients` takes only the addresses from the page.
+`review::save_recipients` reads the mailbox just as the card does and
+refuses a failed read. It compares To and Cc as separate sets, ignoring
+case and surrounding space. A match removes `args.recipients` if present
+and otherwise writes nothing. Saving a copy would count an unchanged
+reply as edited and skip the comparison at release. A difference writes
+the list with the message id and sender from that read through
+`mecha outbox edit --args-file`, so the CLI stamps the edit as usual.
+
+With a saved list the cards show those addresses immediately and
+`review::approve` passes no pin. A failed read leaves Send available
+because the owner already named everyone. A read that finds a different
+message id stops Send and asks for another review. The release checks
+the message again even when the card could not read it.
 
 **Only the owner's edit and release can address a reply.** A reply's
 `args.recipients` holds To, Cc and the reviewed message together

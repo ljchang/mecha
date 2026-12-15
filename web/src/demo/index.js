@@ -29,6 +29,17 @@
 
 import * as fx from './fixtures.js';
 
+// Who a staged reply goes to, as `mecha-mail reply-recipients` answers:
+// the sender of the message it answers, here the editor who asked.
+const threadRecipients = {
+  account: 'work',
+  to: ['editor@example.edu'],
+  cc: [],
+  answers: { id: 'demo-message', from: 'editor@example.edu', own: false },
+  reply_to: [],
+  follows_reply_to: false,
+};
+
 const json = (value) =>
   new Response(JSON.stringify(value), {
     status: 200,
@@ -167,19 +178,27 @@ export const ROUTES = [
   // A draft's carried file: built into a URL and fetched by the viewer, so
   // `check-demo`'s scanner does not see it. Named here by hand.
   ['GET', /^\/api\/outbox\/[^/]+\/file$/, () => new Response('the demo keeps no files', { status: 404 })],
-  // Who a staged reply goes to, as `mecha-mail reply-recipients` answers:
-  // the sender of the message it answers, here the editor who asked.
+  ['GET', /^\/api\/outbox\/[^/]+\/recipients$/, () => threadRecipients],
   [
-    'GET',
-    /^\/api\/outbox\/[^/]+\/recipients$/,
-    () => ({
-      account: 'work',
-      to: ['editor@jac.example.org'],
-      cc: [],
-      answers: { id: 'demo-message', from: 'editor@jac.example.org', own: false },
-      reply_to: [],
-      follows_reply_to: false,
-    }),
+    'POST',
+    /^\/api\/outbox\/([^/]+)\/recipients$/,
+    (_url, [id], init) => {
+      const draft = fx.outboxDetail[id];
+      if (!draft || draft.delivery_uncertain || draft.tool !== 'mail__mail_reply') {
+        return new Response('This draft cannot be re-addressed.', { status: 400 });
+      }
+      const { to, cc } = JSON.parse(init.body);
+      if (!to.length || [...to, ...cc].some((a) => !/^[^@<>,\s]+@[^@<>,\s]+$/.test(a))) {
+        return new Response('Enter one address per entry and at least one in To.', { status: 400 });
+      }
+      const { id: message, from } = threadRecipients.answers;
+      const changed = cc.length > 0 || to.some((a) => a.trim().toLowerCase() !== from);
+      if (changed) draft.args.recipients = { to, cc, answers: { id: message, from } };
+      else delete draft.args.recipients;
+      draft.edited = changed;
+      draft.edited_by = 'owner';
+      return { ok: true, output: 'edited' };
+    },
   ],
   ['GET', /^\/api\/outbox\/([^/]+)$/, (_url, [id]) => fx.outboxDetail[id] ?? fx.outboxDetail['ob-4417']],
 
