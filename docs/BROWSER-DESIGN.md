@@ -107,12 +107,15 @@ reach the model server and the web app.
 
 On a Mac the browser is Debian's Chromium in a Linux VM (§12), and BRM2
 moves the Linux jail's route out, the socket file below, onto the same
-standard-input pipe the VM uses, at step 1 in its own pull request. Until
-it merges, this section describes Linux as it is. TODO(BRM2): when it
-merges, this paragraph, the paragraph two below it (*the proxy's socket*,
-in the `Chosen` argument) and step 1's gate in §10 (*a jail or proxy
-socket*) say "the pipe" for the socket, and the rule stands: a jail or a
-pipe that cannot be built refuses the call.
+standard-input pipe the VM uses, at step 1 in its own pull request. On a
+Mac, the no-extra-host check below fails today on one host (§12.2 item 8,
+§12.4). Until it merges, this section describes Linux as it is.
+TODO(BRM2): when it merges, this paragraph, the one below it (*a socket
+file to the proxy* and *a jail or a proxy socket … refuses the call*), the
+one below that (*the proxy's socket*, in the `Chosen` argument) and step
+1's gate in §10 (*a jail or proxy socket*) say "the pipe" for the socket,
+and the rule stands: a jail or a pipe that cannot be built refuses the
+call.
 
 **The flags are the second layer, not the first.** The browser's process
 has no network of its own: it runs in a jail with every namespace
@@ -667,13 +670,16 @@ what narrow the first step; nothing here removes the second.
   CDP or another stream, and the pipe's death.
 - **One inside program for both systems (BRM2).** The inside program and
   its policy are the same on both, and so are Chromium's flags but one,
-  `--no-sandbox`, which is decided by a probe at start, not by platform.
+  `--no-sandbox`, which a probe at start decides, by a rule that differs
+  by wall.
   Chromium's namespace sandbox needs unprivileged user namespaces. A Linux
   host with `kernel.apparmor_restrict_unprivileged_userns=1`
   (`SANDBOX-RESEARCH.md`) refuses them inside `bwrap`, and gets
   `--no-sandbox`. A host that allows them, and the Mac's VM (§12.2 item
   7), runs Chromium's sandbox. On a Mac a probe that finds no user
-  namespaces refuses the start rather than dropping the layer;
+  namespaces refuses the start rather than dropping the layer, because
+  there the layer was measured to work. So the outer wall and this one
+  rule differ;
   only the outer wall differs: `bwrap --unshare-all` on Linux, a VM with
   `--network none` on a Mac. It is built in `browser::relay`, and the frame
   layout is that module's to state.
@@ -716,7 +722,9 @@ what narrow the first step; nothing here removes the second.
   when mecha starts. Several mecha processes at once is the ordinary case,
   so the sweep stops only a VM whose run is no longer in flight (as
   `runmarker` answers it, and as the other sweeps here gate on the holder
-  being gone); a live run's VM is never touched. That rests on M-C15 (labels queryable in `list
+  being gone); a live run's VM is never touched. An unreadable marker
+  counts as in flight, so its VM is spared, and the spared VM is reported
+  (`doctor` and the start's log), never silent. That rests on M-C15 (labels queryable in `list
   --format json`, research §3). A reaper that cannot run (the label query
   fails) refuses the start, never leaks VMs (research §3's rule).
   Research §2: the VM is `--memory` plus 128 MiB, and pages freed in the
@@ -745,6 +753,10 @@ what narrow the first step; nothing here removes the second.
   named for the run, stopped by name at the run's end whatever the
   client's fate, and any VM left by a run that died is stopped when mecha
   starts.
+- **Concurrent starts**: research M-C2 (boots serialize in the service) and
+  `apple/container#1884` (hangs). Several mecha processes at once is the
+  ordinary case (above), so a browse waiting on another's boot must end
+  with a named timeout, never an untimed hang.
 - **Image upkeep.** A pinned Chromium needs rebuilding for security fixes;
   the `update` skill gains the step.
 - **Memory per run**: M-C5 (whether the guest's OOM killer enforces
