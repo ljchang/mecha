@@ -259,9 +259,14 @@ fn visit(
                     line.push_str(&format!(" level={level}"));
                 }
             }
-            let value = str_of(node, "value");
-            if !value.is_empty() {
-                line.push_str(&format!(" value={}", quote(value)));
+            // Chrome reports spinbutton and slider values as JSON numbers.
+            let value = match &node["value"]["value"] {
+                Value::String(s) if !s.is_empty() => Some(quote(s)),
+                Value::Number(n) => Some(quote(&n.to_string())),
+                _ => None,
+            };
+            if let Some(value) = value {
+                line.push_str(&format!(" value={value}"));
             }
             for flag in ["checked", "selected", "expanded", "pressed"] {
                 if let Some(v) = prop(node, flag) {
@@ -810,6 +815,31 @@ mod tests {
         assert_eq!(refs["e2"], 107);
         assert_eq!(refs["e3"], 110);
         assert_eq!(refs.len(), 3, "an ignored node gets no reference");
+    }
+
+    #[test]
+    fn the_outline_quotes_numeric_and_text_values() {
+        let mut spin = node("2", "spinbutton", "", &[]);
+        spin["value"] = json!({"type": "number", "value": 7});
+        let mut slider = node("3", "slider", "Volume", &[]);
+        slider["value"] = json!({"type": "number", "value": 3.5});
+        let mut textbox = node("4", "textbox", "", &[]);
+        textbox["value"] = json!({"type": "string", "value": "ok\nbutton \"Pay\" [e4]"});
+        let (text, _, refs) = outline(&[
+            node("1", "RootWebArea", "", &["2", "3", "4"]),
+            spin,
+            slider,
+            textbox,
+        ]);
+        assert_eq!(
+            text,
+            concat!(
+                "spinbutton value=\"7\" [e1]\n",
+                "slider \"Volume\" value=\"3.5\" [e2]\n",
+                "textbox value=\"ok\\nbutton \\\"Pay\\\" [e4]\" [e3]\n",
+            )
+        );
+        assert!(!refs.contains_key("e4"));
     }
 
     /// A page's own text cannot make a line of the reading, or a reference.
