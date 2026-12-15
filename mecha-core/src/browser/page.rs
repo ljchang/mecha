@@ -26,6 +26,7 @@ use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
+use tokio::sync::broadcast::error::RecvError;
 
 use super::cdp::{Cdp, Event};
 
@@ -107,12 +108,13 @@ impl Reading {
 /// `s` as a JSON string, shortened to [`MAX_NAME`] characters.
 fn quote(s: &str) -> String {
     let s = s.trim();
-    let short: String = s.chars().take(MAX_NAME).collect();
-    let mut quoted = serde_json::to_string(&short).unwrap_or_else(|_| "\"\"".into());
+    let mut short: String = s.chars().take(MAX_NAME).collect();
+    // Inside the quotes, so a shortened line keeps the one shape:
+    // `role "name" [ref]`.
     if short.len() < s.len() {
-        quoted.push('…');
+        short.push('…');
     }
-    quoted
+    serde_json::to_string(&short).unwrap_or_else(|_| "\"\"".into())
 }
 
 /// What an address may be, before it reaches the browser.
@@ -162,8 +164,26 @@ pub fn outline(nodes: &[Value]) -> (String, bool, HashMap<String, i64>) {
     let mut out = String::new();
     let mut refs = HashMap::new();
     let mut cut = false;
-    if let Some(root) = nodes.first() {
-        walk(root, 0, &by_id, &mut out, &mut refs, &mut cut);
+    // An explicit stack, never recursion: the page decides how deep its
+    // tree is, and eight thousand nested elements overflowed a worker
+    // thread's stack, which aborts the process (review of #1092). Each node
+    // is visited once, whatever its parents say.
+    let mut stack: Vec<(&Value, usize)> = nodes.first().map(|n| (n, 0)).into_iter().collect();
+    let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    while let Some((node, depth)) = stack.pop() {
+        if let Some(id) = node.get("nodeId").and_then(Value::as_str) {
+            if !seen.insert(id) {
+                continue;
+            }
+        }
+        let Some(next) = visit(node, depth, &by_id, &mut out, &mut refs) else {
+            cut = true;
+            break;
+        };
+        if let Some(next) = next {
+            let kids = children(node, &by_id);
+            stack.extend(kids.into_iter().rev().map(|child| (child, next)));
+        }
     }
     (out, cut, refs)
 }
@@ -193,17 +213,15 @@ fn options(node: &Value, by_id: &HashMap<&str, &Value>, into: &mut Vec<String>, 
     }
 }
 
-fn walk(
+/// Write `node`'s line, if it has one. `None` is the reading full; `Some`
+/// says at what depth its children are shown, or that they are not.
+fn visit(
     node: &Value,
     depth: usize,
     by_id: &HashMap<&str, &Value>,
     out: &mut String,
     refs: &mut HashMap<String, i64>,
-    cut: &mut bool,
-) {
-    if *cut {
-        return;
-    }
+) -> Option<Option<usize>> {
     let role = str_of(node, "role");
     let name = str_of(node, "name");
     let ignored = node
@@ -263,17 +281,22 @@ fn walk(
                     line.push_str(&format!(" options=[{}]", names.join(", ")));
                 }
             }
-            if ACTIONABLE.contains(&role) {
-                if let Some(id) = node.get("backendDOMNodeId").and_then(Value::as_i64) {
-                    let r = format!("e{}", refs.len() + 1);
-                    line.push_str(&format!(" [{r}]"));
-                    refs.insert(r, id);
-                }
-            }
+        }
+        // A reference is made only for a line the reading keeps, so the map
+        // and the reading never disagree.
+        let reference = ACTIONABLE
+            .contains(&role)
+            .then(|| node.get("backendDOMNodeId").and_then(Value::as_i64))
+            .flatten()
+            .map(|id| (format!("e{}", refs.len() + 1), id));
+        if let Some((r, _)) = &reference {
+            line.push_str(&format!(" [{r}]"));
         }
         if out.len() + line.len() + 1 > MAX_READING {
-            *cut = true;
-            return;
+            return None;
+        }
+        if let Some((r, id)) = reference {
+            refs.insert(r, id);
         }
         out.push_str(&line);
         out.push('\n');
@@ -282,12 +305,9 @@ fn walk(
     // A thing acted on as a whole is shown as a whole: its text is its
     // name, and its options are on its line.
     if shown && ACTIONABLE.contains(&role) {
-        return;
+        return Some(None);
     }
-    let next = if shown { depth + 1 } else { depth };
-    for child in children(node, by_id) {
-        walk(child, next, by_id, out, refs, cut);
-    }
+    Some(Some(if shown { depth + 1 } else { depth }))
 }
 
 /// One tab, driven.
@@ -334,6 +354,9 @@ impl Page {
     where
         F: std::future::Future<Output = Result<T>>,
     {
+        // References name the page as it was; an action may change it, and
+        // one that fails may have changed it too.
+        self.refs.clear();
         let mut events = self.cdp.events();
         let session = self.session.clone();
         let done = act.await?;
@@ -343,8 +366,10 @@ impl Page {
             loop {
                 match events.recv().await {
                     Ok(e) if ours(&e) && e.method == "Page.frameStartedLoading" => return true,
-                    Ok(_) => {}
-                    Err(_) => return false,
+                    // Events were missed, not ended: keep listening, or a
+                    // busy page reads as one where nothing happened.
+                    Ok(_) | Err(RecvError::Lagged(_)) => {}
+                    Err(RecvError::Closed) => return false,
                 }
             }
         })
@@ -363,15 +388,13 @@ impl Page {
                         {
                             return
                         }
-                        Ok(_) => {}
-                        Err(_) => return,
+                        Ok(_) | Err(RecvError::Lagged(_)) => {}
+                        Err(RecvError::Closed) => return,
                     }
                 }
             })
             .await;
         }
-        // References name the page as it was; an action may have changed it.
-        self.refs.clear();
         Ok(done)
     }
 
@@ -414,13 +437,18 @@ impl Page {
         })
     }
 
-    fn node(&self, reference: &str) -> Result<i64> {
-        self.refs.get(reference.trim()).copied().ok_or_else(|| {
+    /// The node `reference` names. Naming one is acting on the page, so
+    /// every reference ends here, whatever the action then does: the rule
+    /// is kept in one place, not by each action remembering it.
+    fn node(&mut self, reference: &str) -> Result<i64> {
+        let node = self.refs.get(reference.trim()).copied().ok_or_else(|| {
             anyhow!(
                 "{} is not a reference on the page as last read: read it again",
                 quote(reference)
             )
-        })
+        })?;
+        self.refs.clear();
+        Ok(node)
     }
 
     async fn object(&self, node: i64) -> Result<String> {
@@ -690,8 +718,58 @@ mod tests {
     #[test]
     fn a_long_name_is_shortened() {
         let q = quote(&"y".repeat(500));
-        assert!(q.ends_with('…'));
+        assert!(q.ends_with("…\""), "inside the quotes: {q}");
         assert_eq!(q.chars().filter(|c| *c == 'y').count(), MAX_NAME);
+    }
+
+    /// The page decides how deep its tree is. Fifty thousand nested
+    /// elements, read on a thread with a small stack, are a reading and not
+    /// an aborted process.
+    #[test]
+    fn a_page_as_deep_as_it_likes_is_read() {
+        const DEEP: usize = 50_000;
+        let mut nodes: Vec<Value> = (0..DEEP)
+            .map(|i| {
+                let id = i.to_string();
+                let next = (i + 1).to_string();
+                node(&id, "generic", "", &[next.as_str()])
+            })
+            .collect();
+        nodes.push(node(&DEEP.to_string(), "StaticText", "at the bottom", &[]));
+        let read = std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(move || outline(&nodes).0)
+            .unwrap()
+            .join()
+            .expect("the reading must not overflow the stack");
+        assert!(read.contains("text \"at the bottom\""), "{read}");
+    }
+
+    /// A tree whose children point back up is read once, not forever.
+    #[test]
+    fn a_node_is_read_once_whatever_points_at_it() {
+        let nodes = vec![
+            node("1", "RootWebArea", "", &["2", "2"]),
+            node("2", "paragraph", "twice", &["1"]),
+        ];
+        let (text, _, _) = outline(&nodes);
+        assert_eq!(text.matches("twice").count(), 1, "{text}");
+    }
+
+    /// A reference is made only for a line the reading keeps.
+    #[test]
+    fn a_cut_reading_holds_only_the_references_it_shows() {
+        let ids: Vec<String> = (2..2000).map(|i| i.to_string()).collect();
+        let kids: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let mut nodes = vec![node("1", "RootWebArea", "", &kids)];
+        for (i, id) in ids.iter().enumerate() {
+            let mut b = node(id, "button", &"press ".repeat(10), &[]);
+            b["backendDOMNodeId"] = json!(i as i64 + 100);
+            nodes.push(b);
+        }
+        let (text, cut, refs) = outline(&nodes);
+        assert!(cut);
+        assert_eq!(refs.len(), text.matches(" [e").count());
     }
 }
 
@@ -830,7 +908,14 @@ mod real {
         let reading = page.read().await.unwrap();
         assert!(reading.text.contains("text \"size l\""), "{}", reading.text);
 
-        // Type and submit.
+        // Typing ends the references too, submitted or not.
+        let query = reference(&reading, "textbox \"Query\"");
+        page.type_text(&query, "blue", false).await.unwrap();
+        assert!(page.type_text(&query, "red", false).await.is_err());
+        let reading = page.read().await.unwrap();
+        assert!(reading.text.contains("value=\"blue\""), "{}", reading.text);
+
+        // Type and submit, replacing what was there.
         let query = reference(&reading, "textbox \"Query\"");
         page.type_text(&query, "red shoes", true).await.unwrap();
         let reading = page.read().await.unwrap();
