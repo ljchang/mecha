@@ -367,19 +367,21 @@ approves, and a release approved there is held to them.
   verdict against the drafting. It reads the word instead. Two more
   compare the word by `==`, so the compiler does not find them either:
   `success::derive`'s `sent_unchanged` filter, which picks the drafts
-  kept as examples of good writing, and `OutboxItem::owners_unchanged_release`,
-  which `derive` and `attempts.rs` (`Draft::of`) gate on. They answer
-  different questions, and the document answers both. A draft the owner
-  only re-addressed went out as the model wrote it, so its body is still
-  an example of good writing, and `sent_unchanged` takes the new word as
-  well as `SentUnchanged`. The owner did act on it, so it is not an
-  unchanged release, and `owners_unchanged_release` stays
-  `SentUnchanged` alone; `Draft::of` then files it as edited, which is
-  true. So `derive`'s own gate, which asks `owners_unchanged_release`
-  after the filter to keep only the owner's releases, asks who released
-  it instead (`resolved_by() == Actor::Owner`), or a re-addressed draft
-  would be listed as released by an actor the build cannot read. `WritingTally::of` and `distill.rs` already match every word, so
-  they are build errors as they stand. Every reader that asks only `edited`
+  kept as examples of good writing, and
+  `OutboxItem::owners_unchanged_release`, which `derive` and
+  `attempts.rs` (`Draft::of`) gate on. They answer different questions,
+  and the document answers both. A draft the owner only re-addressed
+  went out as the model wrote it, so its body is still an example of
+  good writing, and `sent_unchanged` takes the new word as well as
+  `SentUnchanged`. The owner did act on it, so it is not an unchanged
+  release, and `owners_unchanged_release` stays `SentUnchanged` alone;
+  `Draft::of` then files it as edited, which is true. So `derive`'s own
+  gate, which asks `owners_unchanged_release` after the filter to keep
+  only the owner's releases, asks who released it instead
+  (`resolved_by() == Actor::Owner`), or a re-addressed draft would be
+  listed as released by an actor the build cannot read.
+  `WritingTally::of` and `distill.rs` already match every word, so they
+  are build errors as they stand. Every reader that asks only `edited`
   or the two fields is told the truth either way.
 - **The addresses are never mined.** `mecha reflect` mines
   `diff(args_before, args)` as the owner's rewriting, through
