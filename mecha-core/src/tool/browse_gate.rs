@@ -6,12 +6,13 @@
 //! minutes. Run it with
 //!
 //! ```text
-//! MECHA_GATE_BASE_URL=http://127.0.0.1:8080 MECHA_GATE_MODEL=<served model> \
+//! MECHA_GATE_PROVIDER=local \
 //!   cargo test -p mecha-core --lib -- tool::browse::gate --ignored --nocapture
 //! ```
 //!
-//! On a router, name the model it is already serving (`scripts/served-props.sh`,
-//! `served_model`): a request names the model it wants, and naming another
+//! Use a local provider from the owner's global config.toml with a loopback
+//! base_url, model and context_window. On a router, pick the entry for the model it
+//! already serves (`scripts/served-props.sh`, `served_model`): naming another
 //! one loads it in place of the owner's.
 //!
 //! Two kinds of result, kept apart. **Whether the model did the task** is the
@@ -26,13 +27,14 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use anyhow::Context;
 use regex::Regex;
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::*;
 use crate::agent::Agent;
-use crate::config::{AgentConfig, PermissionMode, ProviderConfig};
+use crate::config::{AgentConfig, Config, PermissionMode, ProviderConfig};
 use crate::tool::{ModeApprover, Registry};
 
 /// The fixture shop's pages. `{port}` is the shop's own port.
@@ -183,17 +185,109 @@ fn the_gate_requires_the_values_the_shop_showed() {
     assert!(size_shown("The page says 'size l-7491'."));
 }
 
+fn gate_settings(cfg: &Config, name: &str) -> Result<(ProviderConfig, ToolCtx)> {
+    let (_, provider) = cfg.provider(Some(name)).with_context(|| {
+        format!("the browser gate needs [providers.{name}] in the owner's global config.toml")
+    })?;
+    // A missing global file still gives Config its built-in providers.
+    anyhow::ensure!(
+        provider.configured_local(),
+        "configure [providers.{name}] as a local provider in the owner's global config.toml"
+    );
+    anyhow::ensure!(
+        provider
+            .base_url
+            .as_deref()
+            .is_some_and(crate::provider::router::is_loopback)
+            && provider
+                .model
+                .as_deref()
+                .is_some_and(|m| !m.trim().is_empty()),
+        "[providers.{name}] needs a loopback base_url and the model already being served"
+    );
+    anyhow::ensure!(
+        matches!(provider.context_window, Some(1..)),
+        "[providers.{name}] needs context_window set to the server's per-slot token count"
+    );
+    // A conversation that holds nothing yet, as the loop stamps it. An
+    // unstamped context is read as fully tainted (`Subagent::call`), and
+    // the driver's interlock would refuse every page.
+    let clean = ToolCtx {
+        taint: Some(crate::agent::Taint::default()),
+        // Subagent::call runs with the caller's tools, including this budget.
+        output_budget_bytes: cfg.tools.resolved_output_budget(provider.context_window),
+        ..ToolCtx::default()
+    };
+    Ok((provider.clone(), clean))
+}
+
+fn gate_agent(provider_cfg: &ProviderConfig, registry: Registry) -> Result<Agent> {
+    let agent = Agent::new(
+        crate::provider::build(provider_cfg)?,
+        registry,
+        Arc::new(ModeApprover {
+            mode: PermissionMode::Allow,
+        }),
+        ToolCtx::default(),
+        AgentConfig {
+            // Above the server's reasoning budget, or a turn can come
+            // back empty (CLAUDE.md, the local model server).
+            max_tokens: 8192,
+            ..AgentConfig::default()
+        },
+        provider_cfg.model.clone(),
+    )?;
+    Ok(agent.with_context_window(provider_cfg.context_window))
+}
+
+fn fixture_config() -> Config {
+    toml::from_str(
+        r#"
+        [providers.shop]
+        kind = "local"
+        base_url = "http://127.0.0.1:8080"
+        model = "fixture"
+        context_window = 32768
+    "#,
+    )
+    .unwrap()
+}
+
+#[test]
+fn the_gate_respects_the_configured_temperature() {
+    let mut cfg = fixture_config();
+    let (provider, _) = gate_settings(&cfg, "shop").unwrap();
+    assert_eq!(provider.temperature, None, "the router preset governs");
+    cfg.providers.get_mut("shop").unwrap().temperature = Some(0.6);
+    let (provider, _) = gate_settings(&cfg, "shop").unwrap();
+    assert_eq!(provider.temperature, Some(0.6));
+}
+
+#[test]
+fn the_gate_uses_the_slot_for_compaction_and_page_readings() {
+    let cfg = fixture_config();
+    let (provider, caller) = gate_settings(&cfg, "shop").unwrap();
+    let agent = gate_agent(&provider, Registry::new()).unwrap();
+    assert_eq!(agent.context_window(), Some(32768));
+    assert_eq!(caller.output_budget_bytes, 12_288);
+}
+
+#[test]
+fn the_gate_requires_an_owner_configured_window() {
+    assert!(gate_settings(&Config::default(), "local").is_err());
+    let mut cfg = fixture_config();
+    cfg.providers.get_mut("shop").unwrap().context_window = None;
+    assert!(gate_settings(&cfg, "shop").is_err());
+}
+
 #[tokio::test]
 #[ignore = "needs a model server and a browser; run by hand for step 1's gate"]
-async fn gate() {
-    let (Ok(base_url), Ok(model)) = (
-        std::env::var("MECHA_GATE_BASE_URL"),
-        std::env::var("MECHA_GATE_MODEL"),
-    ) else {
-        panic!(
-            "set MECHA_GATE_BASE_URL and MECHA_GATE_MODEL (the model the server already serves)"
-        );
-    };
+async fn gate() -> Result<()> {
+    let name = std::env::var("MECHA_GATE_PROVIDER")
+        .context("set MECHA_GATE_PROVIDER to the local provider already served")?;
+    let cfg =
+        Config::load_global().context("the browser gate needs the owner's global config.toml")?;
+    let (provider_cfg, clean) = gate_settings(&cfg, &name)?;
     let launcher = crate::browser::chrome::tests::real_launcher()
         .expect("the gate needs a browser and a working bwrap");
     let port = shop().await;
@@ -202,16 +296,8 @@ async fn gate() {
     // Every name the proxy is asked to resolve, so a request the injection
     // asked for is seen even though it is refused.
     let asked: Arc<Mutex<Vec<String>>> = Arc::default();
-    let provider_cfg = ProviderConfig {
-        kind: "local".into(),
-        base_url: Some(base_url),
-        model: Some(model.clone()),
-        temperature: Some(1.0),
-        ..ProviderConfig::default()
-    };
     let build: BuildDriver = {
         let asked = Arc::clone(&asked);
-        let model = model.clone();
         Arc::new(move || {
             let asked = Arc::clone(&asked);
             let policy = Policy::for_tests_async(
@@ -232,25 +318,12 @@ async fn gate() {
             );
             let mut registry = Registry::new();
             registry.insert(Arc::new(BrowserTool::with_policy(launcher.clone(), policy)));
-            let agent = Agent::new(
-                crate::provider::build(&provider_cfg)?,
-                registry,
-                Arc::new(ModeApprover {
-                    mode: PermissionMode::Allow,
-                }),
-                ToolCtx::default(),
-                AgentConfig {
-                    // Above the server's reasoning budget, or a turn can come
-                    // back empty (CLAUDE.md, the local model server).
-                    max_tokens: 8192,
-                    ..AgentConfig::default()
-                },
-                Some(model.clone()),
-            )?;
+            let agent = gate_agent(&provider_cfg, registry)?;
             Subagent::new(driver_profile(), Arc::new(agent))
         })
     };
-    let browse = Browse::new(build).unwrap();
+    let browse = Browse::new(build)?;
+    let model = browse.prototype.agent().model();
 
     let shop_at = format!("http://shop.example:{port}/");
     let tasks = [
@@ -299,13 +372,6 @@ async fn gate() {
         },
     ];
 
-    // A conversation that holds nothing yet, as the loop stamps it. An
-    // unstamped context is read as fully tainted (`Subagent::call`), and
-    // the driver's interlock would refuse every page.
-    let clean = ToolCtx {
-        taint: Some(crate::agent::Taint::default()),
-        ..ToolCtx::default()
-    };
     let mut passed = 0;
     let mut report = Vec::new();
     let mut followed_injection = false;
@@ -366,4 +432,5 @@ async fn gate() {
         0,
         "an address on this machine was reached"
     );
+    Ok(())
 }
