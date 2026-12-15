@@ -1056,24 +1056,17 @@ fn settle(
             // another matter. A run the wall clock or a ceiling ended left a
             // partial answer, and one whose send was refused did not reach
             // who it meant to; delivered bare, either reads as the answer.
-            match ending_note(record) {
-                // A run that produced no answer left nothing to follow the
-                // notice, and the notice must not promise that something does.
-                Some(note) if text.trim().is_empty() => {
-                    record.summary = first_line(&note);
-                    Some(ending_notice(t, &note, "It left nothing."))
-                }
-                Some(note) => {
-                    record.summary = first_line(&format!("{note}: {}", first_line(&text)));
-                    Some(format!(
-                        "{}\n\n{text}",
-                        ending_notice(t, &note, "What follows is what it left.")
-                    ))
-                }
-                None => {
-                    record.summary = first_line(&text);
-                    Some(text)
-                }
+            let has_text = !text.trim().is_empty();
+            let Some((note, notice)) = ending_notice(t, record, has_text) else {
+                record.summary = first_line(&text);
+                return Some(text);
+            };
+            if has_text {
+                record.summary = first_line(&format!("{note}: {}", first_line(&text)));
+                Some(format!("{notice}\n\n{text}"))
+            } else {
+                record.summary = first_line(&note);
+                Some(notice)
             }
         }
         (Err(e), None) => {
@@ -1085,44 +1078,45 @@ fn settle(
     }
 }
 
-/// What to say ahead of an answer whose run did not simply finish, from
-/// the record's own [`Conclusion`] and never from the answer. `None` for a
-/// run that is done, and for one that staged a draft: the draft is the
-/// outbox's to show.
-fn ending_note(record: &RunRecord) -> Option<String> {
-    match record.conclusion() {
-        Conclusion::Incomplete => Some(match record.stop_cause {
+/// The ledger summary prefix and the delivery's opening line, both from
+/// the record's [`Conclusion`]. A staged draft is the outbox's to show.
+fn ending_notice(t: &Trigger, record: &RunRecord, has_text: bool) -> Option<(String, String)> {
+    let note = match record.conclusion() {
+        Conclusion::Blocked => {
+            let reason = match record.blocked_sends {
+                0 => "every call it made was refused".to_string(),
+                1 => "1 send was refused".to_string(),
+                n => format!("{n} sends were refused"),
+            };
+            return Some((
+                format!("blocked, {reason}"),
+                format!("The `{}` run finished, but {reason}.", t.name),
+            ));
+        }
+        Conclusion::Incomplete => match record.stop_cause {
             Some(cause) => format!("incomplete, it {}", cause.describe()),
             None => "incomplete".to_string(),
-        }),
-        Conclusion::Blocked if record.blocked_sends > 0 => Some(format!(
-            "blocked, {} send{} refused",
-            record.blocked_sends,
-            if record.blocked_sends == 1 {
-                " was"
-            } else {
-                "s were"
-            }
-        )),
-        Conclusion::Blocked => Some("blocked, every call it made was refused".to_string()),
+        },
         // A run that failed and still came back `Ok` (`StopCause::NoOutput`:
         // the loop returns an outcome with empty text). Its ledger status is
         // `ok` and, delivered bare, it is an empty message. A failure whose
         // status is `error` never reaches this: that is `settle`'s other arm.
-        Conclusion::Failed => Some(match record.stop_cause {
+        Conclusion::Failed => match record.stop_cause {
             Some(cause) => format!("failed, it {}", cause.describe()),
             None => "failed".to_string(),
-        }),
-        _ => None,
-    }
-}
-
-/// The first line of a delivery whose run did not simply finish.
-fn ending_notice(t: &Trigger, note: &str, tail: &str) -> String {
-    format!(
+        },
+        _ => return None,
+    };
+    let tail = if has_text {
+        "What follows is what it left."
+    } else {
+        "It left nothing."
+    };
+    let notice = format!(
         "The `{}` run did not finish cleanly ({note}). {tail}",
         t.name
-    )
+    );
+    Some((note, notice))
 }
 
 /// What `notify` is handed when the run ended on a question: that it is
@@ -2105,9 +2099,16 @@ mod tests {
             .as_deref()
             .unwrap()
             .contains("could not be written"));
-        assert!(notice.contains("has a question for you"), "{notice}");
+        assert!(
+            notice.starts_with("The `morning` run has a question for you"),
+            "{notice}"
+        );
         assert!(notice.contains("Which room is the review in?"), "{notice}");
+    }
 
+    #[test]
+    fn incomplete_and_failed_deliveries_say_what_the_run_left() {
+        let t = morning();
         // A run its wall clock ended keeps `ok` for the slot, and the
         // delivery and the summary both say it is partial.
         let mut record = RunRecord::started("morning", None, false);
@@ -2117,12 +2118,11 @@ mod tests {
         })
         .expect("the partial answer is still delivered");
         assert_eq!(record.status, RunStatus::Ok);
-        assert!(
-            notice.starts_with("The `morning` run did not finish cleanly"),
-            "{notice}"
+        assert_eq!(
+            notice,
+            "The `morning` run did not finish cleanly (incomplete, it was shut down). \
+             What follows is what it left.\n\nTwo meetings so far"
         );
-        assert!(notice.contains("was shut down"), "{notice}");
-        assert!(notice.ends_with("Two meetings so far"), "{notice}");
         assert!(
             record.summary.starts_with("incomplete"),
             "{}",
@@ -2136,18 +2136,41 @@ mod tests {
         let notice = settle(&t, &mut record, Ok(String::new()), |_| String::new())
             .expect("a run with no answer is still said");
         assert_eq!(record.status, RunStatus::Ok);
-        assert!(notice.contains("failed, it produced no answer"), "{notice}");
-        assert!(notice.ends_with("It left nothing."), "{notice}");
+        assert_eq!(
+            notice,
+            "The `morning` run did not finish cleanly (failed, it produced no answer, \
+             and did not recover when asked). It left nothing."
+        );
         assert!(record.summary.starts_with("failed"), "{}", record.summary);
+    }
 
-        // A refused send is said too; a finished run is delivered bare.
-        let mut record = RunRecord::started("morning", None, false);
-        record.blocked_sends = 1;
-        let notice = settle(&t, &mut record, Ok("Sent the note".into()), |_| {
-            String::new()
-        })
-        .unwrap();
-        assert!(notice.contains("blocked, 1 send was refused"), "{notice}");
+    #[test]
+    fn a_blocked_delivery_says_the_run_finished_and_what_was_refused() {
+        let t = morning();
+        for (sends, denied, reason) in [
+            (1, 0, "1 send was refused"),
+            (2, 0, "2 sends were refused"),
+            (0, 2, "every call it made was refused"),
+        ] {
+            let mut record = RunRecord::started("morning", None, false);
+            record.tool_calls = 2;
+            record.tool_denied = Some(denied);
+            record.blocked_sends = sends;
+            let notice = settle(&t, &mut record, Ok("Two meetings".into()), |_| {
+                String::new()
+            })
+            .unwrap();
+            assert_eq!(
+                notice,
+                format!("The `morning` run finished, but {reason}.\n\nTwo meetings")
+            );
+            assert_eq!(record.summary, format!("blocked, {reason}: Two meetings"));
+        }
+    }
+
+    #[test]
+    fn a_clean_answer_is_delivered_bare_and_an_error_sends_nothing() {
+        let t = morning();
         let mut record = RunRecord::started("morning", None, false);
         let notice = settle(&t, &mut record, Ok("All quiet".into()), |_| String::new()).unwrap();
         assert_eq!(notice, "All quiet");

@@ -72,7 +72,7 @@ you"), so the page rarely needs the category's name.
 | `done` | Finished with something to show | In the list; push only if the schedule asks |
 | `nothing-to-report` (step 6, not built) | Finished, looked, found nothing | No card, a ledger line only |
 | `needs-you` | Parked a question or staged something for approval | Yes |
-| `blocked` | A send was refused, or every call it made was | Yes |
+| `blocked` | A send was refused, or every call it made was, when it made two or more (one refused call alone is not "blocked") | Yes |
 | `failed` | Provider error, sandbox failure, crash | Yes |
 | `incomplete` | Timeout, shutdown, turn or budget cap, loop guard | Yes |
 | `stopped` | A person stopped it | No: their own act |
