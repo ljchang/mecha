@@ -109,10 +109,10 @@ On a Mac the browser is Debian's Chromium in a Linux VM (§12), and BRM2
 moves the Linux jail's route out, the socket file below, onto the same
 standard-input pipe the VM uses, at step 1 in its own pull request. Until
 it merges, this section describes Linux as it is. TODO(BRM2): when it
-merges, this paragraph, the paragraph two below it (*the proxy's socket*, in the `Chosen` argument) and step 1's gate
-in §10 (*a jail or proxy socket*) say "the pipe" for the socket, and the
-rule stands: a jail or a pipe that cannot be built refuses the
-call.
+merges, this paragraph, the paragraph two below it (*the proxy's socket*,
+in the `Chosen` argument) and step 1's gate in §10 (*a jail or proxy
+socket*) say "the pipe" for the socket, and the rule stands: a jail or a
+pipe that cannot be built refuses the call.
 
 **The flags are the second layer, not the first.** The browser's process
 has no network of its own: it runs in a jail with every namespace
