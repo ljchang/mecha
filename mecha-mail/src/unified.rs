@@ -1521,9 +1521,11 @@ impl MailTools {
     /// `mail_reply` would be held to with `expect_recipients`
     /// ([`held_recipients`]): `to` and `cc` as addresses, the message
     /// answered (`answers`: its id, its sender, and whether the owner wrote
-    /// it), and `reply_to`, the addresses that message asks for replies at
-    /// when they are not its sender. This rule answers the sender and does
-    /// not follow them ([`asked_reply_to`]).
+    /// it), `reply_to`, the addresses that message asks for replies at
+    /// when they are not its sender ([`asked_reply_to`]), and
+    /// `follows_reply_to`, whether the list goes there: it does unless the
+    /// reply answers the sender alone (`from_only`) or the message is the
+    /// owner's own ([`reply_recipients`]).
     pub async fn reply_addressing(
         &self,
         account: Option<&str>,
@@ -2170,19 +2172,29 @@ pub(crate) fn is_own_message(target: &Email, self_address: Option<&str>) -> bool
     })
 }
 
-/// Who a reply to `target` is addressed to, `(to, cc)`: its sender, or,
-/// when the target is the user's own message, its recipients; everyone
-/// kept on for reply-all; and the user's own address never on the list.
+/// Who a reply to `target` is addressed to, `(to, cc)`: where it asks for
+/// replies (its `Reply-To`, [`reply_to_of`]) or else its sender, or, when
+/// the target is the user's own message, its recipients; everyone kept on
+/// for reply-all; and the user's own address never on the list.
+///
+/// A `Reply-To` is followed as every mail client follows it, and as Graph
+/// follows it for an Outlook reply it addresses itself (the owner's
+/// ruling, 2026-12-15: a held reply must not reach someone other than an
+/// unheld one would). `Err` when the message has a `Reply-To` that does
+/// not read as addresses: where the reply should go cannot be said, and
+/// answering the sender instead would be a guess. Reply-all keeps the
+/// message's other recipients and not its sender, who asked for replies
+/// elsewhere.
 ///
 /// Gmail threads by headers, so every Gmail reply is addressed from this.
-/// Outlook's reply endpoint addresses a reply itself and gets one case
-/// wrong, the owner's own message, which it answers to the owner
+/// Outlook's reply endpoint addresses a reply itself, and mecha names the
+/// list instead wherever this rule decides something
 /// ([`outlook_reply_recipients`]).
 pub(crate) fn reply_recipients(
     target: &Email,
     self_address: Option<&str>,
     reply_all: bool,
-) -> (Vec<String>, Vec<String>) {
+) -> Result<(Vec<String>, Vec<String>), String> {
     // Trimmed, as `is_own_message` trims it, so the owner's address is
     // taken off the lists in whatever form it was recorded.
     let is_self = |addr: &str| {
@@ -2201,7 +2213,13 @@ pub(crate) fn reply_recipients(
         }
     };
     if !own_message {
-        push(&mut to, &target.from_address);
+        let asked = reply_to_of(target)?;
+        if asked.is_empty() {
+            push(&mut to, &target.from_address);
+        }
+        for a in &asked {
+            push(&mut to, a);
+        }
     }
     if reply_all || own_message {
         for a in &target.to_addresses {
@@ -2223,7 +2241,24 @@ pub(crate) fn reply_recipients(
             }
         }
     }
-    (to, cc)
+    Ok((to, cc))
+}
+
+/// The addresses `target`'s `Reply-To` asks replies to go to, when that is
+/// anywhere but its sender: empty when there is none, or when it names
+/// the sender again. `Err` when there is one and it does not read as
+/// addresses, or reads as none (an empty group such as
+/// `undisclosed-recipients:;`): the message asked for something the rule
+/// cannot follow, so it does not pretend it asked for nothing.
+pub(crate) fn reply_to_of(target: &Email) -> Result<Vec<String>, String> {
+    match asked_reply_to_read(target) {
+        Ok(asked) => Ok(asked),
+        Err(raw) => Err(format!(
+            "the message asks for replies at `{raw}`, which does not read as an \
+             address, so who the reply should reach cannot be said. Answer its \
+             sender with from_only, or write a new message."
+        )),
+    }
 }
 
 /// The recipients mecha gives an Outlook reply itself, or `None` when
@@ -2251,7 +2286,20 @@ pub(crate) fn outlook_reply_recipients(
         return Ok(Some(Exactly::one(&target.from_address)));
     }
     if !is_own_message(target, self_address) {
-        return Ok(None);
+        // Graph follows a `Reply-To` too, but the list a review showed is
+        // this rule's, so where one decides the reply mecha names it.
+        if reply_to_of(target)?.is_empty() {
+            return Ok(None);
+        }
+        if reply_all && target.recipients_complete != Some(true) {
+            return Err(
+                "the recipients of the message this would answer did not come back \
+                 whole, so the reply cannot be addressed to them"
+                    .into(),
+            );
+        }
+        let (to, cc) = reply_recipients(target, self_address, reply_all)?;
+        return Ok(Some(Exactly { to, cc }));
     }
     if target.recipients_complete != Some(true) {
         return Err(
@@ -2261,7 +2309,7 @@ pub(crate) fn outlook_reply_recipients(
                 .into(),
         );
     }
-    let (to, cc) = reply_recipients(target, self_address, reply_all);
+    let (to, cc) = reply_recipients(target, self_address, reply_all)?;
     Ok(Some(Exactly { to, cc }))
 }
 
@@ -2292,7 +2340,7 @@ pub(crate) fn held_recipients(
                 .into(),
         );
     }
-    let (to, cc) = reply_recipients(target, self_address, reply_all);
+    let (to, cc) = reply_recipients(target, self_address, reply_all)?;
     Ok(Exactly { to, cc })
 }
 
@@ -2303,21 +2351,30 @@ pub(crate) fn held_recipients(
 /// text, cut short, because a request the review cannot read is still one
 /// the owner should know was made.
 pub(crate) fn asked_reply_to(target: &Email) -> Vec<String> {
+    match asked_reply_to_read(target) {
+        Ok(asked) => asked,
+        Err(raw) => vec![raw],
+    }
+}
+
+/// [`asked_reply_to`], with a header that does not read as addresses kept
+/// apart as `Err`, its text cut short.
+fn asked_reply_to_read(target: &Email) -> Result<Vec<String>, String> {
     let Some(raw) = target.reply_to.as_deref().map(str::trim) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     if raw.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let asked = match crate::google::gmail::parse_address_list(raw) {
         Some(asked) if !asked.is_empty() => asked,
-        _ => return vec![raw.chars().take(200).collect()],
+        _ => return Err(raw.chars().take(200).collect()),
     };
     let from = target.from_address.trim();
     if asked.iter().all(|a| a.trim().eq_ignore_ascii_case(from)) {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    asked
+    Ok(asked)
 }
 
 /// [`MailTools::reply_addressing`]'s answer for one message.
@@ -2335,6 +2392,10 @@ pub(crate) fn reply_addressing_of(
     }
     let held = held_recipients(target, self_address, reply_all, from_only)?;
     let reply_to = asked_reply_to(target);
+    // The list goes where the message asked, unless the reply answers
+    // the sender alone or the message is the owner's own.
+    let follows_reply_to =
+        !reply_to.is_empty() && !from_only && !is_own_message(target, self_address);
     Ok(json!({
         "account": account,
         "to": held.to,
@@ -2345,6 +2406,7 @@ pub(crate) fn reply_addressing_of(
             "own": is_own_message(target, self_address),
         },
         "reply_to": reply_to,
+        "follows_reply_to": follows_reply_to,
     }))
 }
 
@@ -2439,9 +2501,12 @@ pub(crate) fn gmail_reply_fields(
     target: &Email,
     self_address: Option<&str>,
     reply_all: bool,
-) -> (String, Option<String>, String) {
-    let (to, cc) = reply_recipients(target, self_address, reply_all);
-    gmail_reply_fields_to(target, &crate::microsoft::graph_mail::Exactly { to, cc })
+) -> Result<(String, Option<String>, String), String> {
+    let (to, cc) = reply_recipients(target, self_address, reply_all)?;
+    Ok(gmail_reply_fields_to(
+        target,
+        &crate::microsoft::graph_mail::Exactly { to, cc },
+    ))
 }
 
 /// A Gmail reply's `(to, cc, subject)` for a list already decided. A held
@@ -3491,9 +3556,14 @@ impl MailTools {
                         // A held reply goes to the list that was checked.
                         let (to, cc, subject) = match &held {
                             Some(held) => gmail_reply_fields_to(target, held),
-                            None => {
-                                gmail_reply_fields(target, account.address.as_deref(), reply_all)
-                            }
+                            None => match gmail_reply_fields(
+                                target,
+                                account.address.as_deref(),
+                                reply_all,
+                            ) {
+                                Ok(fields) => fields,
+                                Err(why) => return refuse(why),
+                            },
                         };
                         let in_reply_to = target.message_id.clone();
                         let raw = if files.is_empty() {
@@ -5599,7 +5669,7 @@ mod tests {
             &[],
             "Plans",
         );
-        let (to, cc, subject) = gmail_reply_fields(&e, Some("me@example.edu"), false);
+        let (to, cc, subject) = gmail_reply_fields(&e, Some("me@example.edu"), false).unwrap();
         assert_eq!(to, "priya@x.edu");
         assert_eq!(cc, None);
         assert_eq!(subject, "Re: Plans");
@@ -5613,7 +5683,7 @@ mod tests {
             &["carol@z.org", "ME@example.edu"],
             "Re: Plans",
         );
-        let (to, cc, subject) = gmail_reply_fields(&e, Some("me@example.edu"), true);
+        let (to, cc, subject) = gmail_reply_fields(&e, Some("me@example.edu"), true).unwrap();
         assert_eq!(to, "priya@x.edu, bob@y.com");
         assert_eq!(cc.as_deref(), Some("carol@z.org"));
         // Already "Re:" — not "Re: Re:".
@@ -5630,7 +5700,7 @@ mod tests {
             &["Bob@y.com", "carol@z.org"],
             "Plans",
         );
-        let (to, cc, _) = gmail_reply_fields(&e, Some("me@example.edu"), true);
+        let (to, cc, _) = gmail_reply_fields(&e, Some("me@example.edu"), true).unwrap();
         assert_eq!(to, "priya@x.edu, bob@y.com");
         assert_eq!(cc.as_deref(), Some("carol@z.org"));
     }
@@ -5645,7 +5715,7 @@ mod tests {
             &[],
             "Plans",
         );
-        let (to, _, _) = gmail_reply_fields(&e, Some("me@example.edu"), false);
+        let (to, _, _) = gmail_reply_fields(&e, Some("me@example.edu"), false).unwrap();
         assert_eq!(to, "priya@x.edu, bob@y.com");
     }
 
@@ -5702,7 +5772,7 @@ mod tests {
             let now = held_recipients(&theirs, me, reply_all, from_only).unwrap();
             assert_eq!(
                 gmail_reply_fields_to(&theirs, &now),
-                gmail_reply_fields(&theirs, me, reply_all),
+                gmail_reply_fields(&theirs, me, reply_all).unwrap(),
                 "reply_all {reply_all}, from_only {from_only}"
             );
         }
@@ -5829,6 +5899,7 @@ mod tests {
                 "cc": [],
                 "answers": {"id": "1", "from": "priya@x.edu", "own": false},
                 "reply_to": [],
+                "follows_reply_to": false,
             })
         );
         let all = reply_addressing_of("work", &theirs, me, true, false).unwrap();
@@ -5842,12 +5913,18 @@ mod tests {
         assert_eq!(own["to"], json!(["priya@x.edu"]));
         assert_eq!(own["answers"]["own"], json!(true));
 
-        // A Reply-To elsewhere is said, and the list is still the sender.
+        // A Reply-To elsewhere is followed, and said.
         let mut asks = theirs.clone();
         asks.reply_to = Some("Help Desk <desk@z.org>".into());
         let said = reply_addressing_of("work", &asks, me, false, false).unwrap();
         assert_eq!(said["reply_to"], json!(["desk@z.org"]));
-        assert_eq!(said["to"], json!(["priya@x.edu"]));
+        assert_eq!(said["to"], json!(["desk@z.org"]));
+        assert_eq!(said["follows_reply_to"], json!(true));
+        // Answering the sender alone does not follow it, and says so.
+        let only = reply_addressing_of("work", &asks, me, false, true).unwrap();
+        assert_eq!(only["to"], json!(["priya@x.edu"]));
+        assert_eq!(only["reply_to"], json!(["desk@z.org"]));
+        assert_eq!(only["follows_reply_to"], json!(false));
         // One that names the sender again says nothing.
         asks.reply_to = Some("Priya <PRIYA@x.edu>".into());
         assert_eq!(asked_reply_to(&asks), Vec::<String>::new());
@@ -5858,6 +5935,8 @@ mod tests {
         // as "the sender again".
         asks.reply_to = Some("undisclosed-recipients:;".into());
         assert_eq!(asked_reply_to(&asks), vec!["undisclosed-recipients:;"]);
+        // And the review gives no list for it: there is nowhere to send.
+        assert!(reply_addressing_of("work", &asks, me, false, false).is_err());
 
         // What the reply itself would refuse, the review is told too.
         assert!(reply_addressing_of("work", &mine, me, false, true).is_err());
@@ -5866,6 +5945,100 @@ mod tests {
         short.recipients_complete = None;
         assert!(reply_addressing_of("work", &short, me, true, false).is_err());
         assert!(reply_addressing_of("work", &short, me, false, false).is_ok());
+    }
+
+    /// A reply goes where the message asks for replies, held or not and on
+    /// either provider (the owner's ruling, 2026-12-15): an unheld Outlook
+    /// reply is addressed by Graph, which follows a `Reply-To`, so a held
+    /// one answering the sender instead would reach someone else than the
+    /// same reply unheld. Reply-all keeps the other recipients and drops
+    /// the sender; the owner's own message and `from_only` do not follow
+    /// it; and one that does not read as an address refuses everywhere,
+    /// since answering the sender instead would be a guess.
+    #[test]
+    fn a_reply_follows_a_reply_to_and_refuses_one_it_cannot_read() {
+        use crate::microsoft::graph_mail::Exactly;
+        let me = Some("owner@example.edu");
+        let mut asks = email(
+            "priya@x.edu",
+            &["owner@example.edu", "bob@y.com"],
+            &["chair@x.edu"],
+            "Plans",
+        );
+        asks.recipients_complete = Some(true);
+        asks.reply_to = Some("Help Desk <desk@z.org>".into());
+        let desk = Exactly {
+            to: vec!["desk@z.org".into()],
+            cc: vec![],
+        };
+        let desk_all = Exactly {
+            to: vec!["desk@z.org".into(), "bob@y.com".into()],
+            cc: vec!["chair@x.edu".into()],
+        };
+        assert_eq!(held_recipients(&asks, me, false, false), Ok(desk.clone()));
+        assert_eq!(
+            held_recipients(&asks, me, true, false),
+            Ok(desk_all.clone())
+        );
+        assert_eq!(
+            outlook_reply_recipients(&asks, me, false, false),
+            Ok(Some(desk.clone()))
+        );
+        assert_eq!(
+            outlook_reply_recipients(&asks, me, true, false),
+            Ok(Some(desk_all))
+        );
+        let (to, cc, _) = gmail_reply_fields(&asks, me, false).unwrap();
+        assert_eq!((to.as_str(), cc), ("desk@z.org", None));
+        // Held and unheld agree on Gmail, which is the point of the ruling.
+        assert_eq!(
+            gmail_reply_fields_to(&asks, &held_recipients(&asks, me, true, false).unwrap()),
+            gmail_reply_fields(&asks, me, true).unwrap(),
+        );
+        // Reply-all past a read that came back short is refused unheld too,
+        // now that mecha names the Outlook list.
+        let mut short = asks.clone();
+        short.recipients_complete = None;
+        assert!(outlook_reply_recipients(&short, me, true, false).is_err());
+        assert_eq!(
+            outlook_reply_recipients(&short, me, false, false),
+            Ok(Some(desk.clone()))
+        );
+
+        // The sender alone, on request.
+        assert_eq!(
+            held_recipients(&asks, me, false, true),
+            Ok(Exactly::one("priya@x.edu"))
+        );
+        // A Reply-To naming the sender again changes nothing, and an
+        // Outlook reply stays Graph's.
+        let mut again = asks.clone();
+        again.reply_to = Some("PRIYA@x.edu".into());
+        assert_eq!(
+            held_recipients(&again, me, false, false),
+            Ok(Exactly::one("priya@x.edu"))
+        );
+        assert_eq!(outlook_reply_recipients(&again, me, false, false), Ok(None));
+        // The owner's own message goes to its recipients, whatever it asked.
+        let mut mine = email("owner@example.edu", &["priya@x.edu"], &[], "Plans");
+        mine.recipients_complete = Some(true);
+        mine.reply_to = Some("desk@z.org".into());
+        assert_eq!(
+            held_recipients(&mine, me, false, false),
+            Ok(Exactly::one("priya@x.edu"))
+        );
+
+        // Unreadable: refused by every path that would address the reply,
+        // and still answerable to the sender alone.
+        let mut odd = asks.clone();
+        odd.reply_to = Some("undisclosed-recipients:;".into());
+        assert!(held_recipients(&odd, me, false, false).is_err());
+        assert!(outlook_reply_recipients(&odd, me, false, false).is_err());
+        assert!(gmail_reply_fields(&odd, me, false).is_err());
+        assert_eq!(
+            held_recipients(&odd, me, false, true),
+            Ok(Exactly::one("priya@x.edu"))
+        );
     }
 
     /// The send this fixes: a thread whose newest message the owner wrote,
@@ -5960,7 +6133,7 @@ mod tests {
     #[test]
     fn a_note_to_self_still_has_a_recipient() {
         let e = email("me@example.edu", &["me@example.edu"], &[], "todo");
-        let (to, _, _) = gmail_reply_fields(&e, Some("me@example.edu"), false);
+        let (to, _, _) = gmail_reply_fields(&e, Some("me@example.edu"), false).unwrap();
         assert_eq!(to, "me@example.edu");
     }
 
@@ -6052,9 +6225,9 @@ mod tests {
         assert_eq!(expect_from_refusal(&e, " Dana@Example.com "), None);
         assert!(expect_from_refusal(&e, "mallory@example.org").is_some());
         assert!(expect_from_refusal(&e, "").is_some());
-        // Gmail's addressing never reads Reply-To: the From is the one recipient.
+        // With no Reply-To, Gmail's addressing answers the From alone.
         let e = email("dana@example.com", &[], &[], "Booking");
-        let (to, cc, _) = gmail_reply_fields(&e, Some("owner@example.edu"), false);
+        let (to, cc, _) = gmail_reply_fields(&e, Some("owner@example.edu"), false).unwrap();
         assert_eq!((to.as_str(), cc), ("dana@example.com", None));
     }
 

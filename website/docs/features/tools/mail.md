@@ -1170,10 +1170,15 @@ warning before it happens.
 
 **`mail_reply` takes a `thread_id`** and answers the newest message in it (or
 `message_id` when one is named). Graph does that natively; Gmail cannot, so the
-library synthesizes the addressing: answer the sender, or the
-recipients when you are replying to your own message; keep everyone on
-reply-all; drop the user's own address, which is known from the credential
-store; and add `Re:` only if the subject does not already carry it.
+library synthesizes the addressing: answer the address the message asks
+for replies at (its Reply-To) or else its sender, or the recipients when
+you are replying to your own message; keep everyone on reply-all; drop
+the user's own address, which is known from the credential store; and
+add `Re:` only if the subject does not already carry it. Outlook replies
+follow the same rule wherever a Reply-To decides who the reply reaches,
+so a reply goes to the same people on either provider and whether or not
+it was held for review. A Reply-To that is not a readable address
+refuses the reply; `from_only` answers the sender alone.
 
 **Merged calendars sort on the raw provider stamps**, before any zone rendering,
 because rendered strings only sort within one zone. Rendering happens afterwards
