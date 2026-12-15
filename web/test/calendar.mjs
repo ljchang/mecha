@@ -524,6 +524,8 @@ assert.equal(layerHues(null).size, 0);
   assert.equal(week.days[0].timed[0].start, 9 * 60);
   assert.equal(week.allDay.length, 2);
   assert.equal(week.unplaced.length, 0);
+}
+
 // Settings → Calendars: the count is over what is listed, and an account
 // with a carried-forward list is in it, not beside it.
 {

@@ -112,7 +112,7 @@
           {#if !calendarView.excluded[c.key] && calendarView.hidden[c.key]}<span class="sub">hidden on the tab</span>{/if}
         </label>
       {/each}
-      {#if !g.calendars.length}<div class="cal sub">no calendars</div>{/if}
+      {#if !g.calendars.length && !g.error}<div class="cal sub">no calendars</div>{/if}
     </div>
   {/each}
   <p class="hint after">{counts.included} of {counts.total} included{#if counts.unread}, not counting {counts.unread === 1 ? 'the account' : `the ${counts.unread} accounts`} that could not be read{/if}.</p>
