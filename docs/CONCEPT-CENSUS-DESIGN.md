@@ -1,0 +1,248 @@
+# The concept census: what it may count, frozen before it reads
+
+2026-12-15. Step 2 of `CONCEPT-GRAPH-DESIGN.md` §13. Version 1 of the
+census contract. Nothing here is built.
+
+**Written before any session record was read.** Every claim below about
+what a session file holds comes from the code that writes and reads it,
+named by symbol; none comes from a transcript. The census (step 3) is
+then built to this text, and a change to it after the first run is a new
+version with the old report kept beside the new one.
+
+The census answers one question: is there enough repeated, clean,
+independently grouped work in the recorded sessions to mine, or does the
+plan change to "record more first" (§8 below). It is a count. It copies
+no content, names no session, and writes nothing to the home.
+
+## 1. What the census is allowed to do
+
+| It | Rule |
+|---|---|
+| Reads | Session files in `Session::default_dir()`, through `Session::list_counting`; the tool surfaces a session cites (`surface::SurfaceStore::load`); and, for outcome joins only, the outbox, the expectation verdicts, the closure ledger, the question store, the trigger ledger and the run markers |
+| Never reads | Persona chats (`persona::Store::sessions_dir`, a different directory), experiment trial homes, the memory store, the knowledge graph, mail, anything over a network |
+| Asks | No model and no server |
+| Writes | A report to standard output, and the same as JSON on request. Nothing under the mecha home, no ledger, no cache |
+| Puts in the report | Counts, and values from closed vocabularies in the code (`SessionKind`, `StopCause`, `concepts::Kind`, the exclusion reasons of §3). **Never** a session id, a title, a workspace path, a tool or server name, an argument, a result, a digest of any of those, or a pattern key |
+| Holds in memory | One transcript at a time, plus per-session rows of counts and the grouping keys of §5, dropped at exit |
+| Bounds | A transcript over 32 MiB (the bound `memory_session::authority::SOURCE_MAX` sets for the memory recorders) is excluded, not truncated. A store it cannot read is reported by name and the measures that needed it print as unknown, never zero |
+
+Step 4 (forgetting) comes before anything that names a session is
+written. The census names none, so it may run before step 4.
+
+## 2. The population
+
+Listed by `Session::list_counting`, which applies the owner's marks
+(`Marks::apply`) and lists `.jsonl` only, so a transcript being forgotten
+(`.jsonl.forgetting`) is never read. Then `runlog::Scan::default().admits`:
+no `Test`, no `Driven`, and `Experiment` only inside an experiment home.
+
+Reported for the whole store, before any eligibility rule:
+
+- files listed; files with no readable header; hidden for each of the
+  three marks (`Scan::hides_test`, `hides_experiment`, `hides_driven`);
+- admitted sessions by `SessionKind`, with `None` (a row from before the
+  field, or a kind this build cannot name) as its own row.
+
+## 3. Eligibility: one completed single-run session
+
+The design's unit (§5.4, ruling 5). No function in the tree decides "is
+this run closed", "is coverage complete" or "is work still owed", so each
+is defined here from records that exist.
+
+A session is **eligible** when every check passes. Checks run in this
+order and a session is counted under the **first** one it fails, so the
+funnel's rows are disjoint and sum to the admitted population.
+
+| # | Reason code | The check | Read from |
+|---|---|---|---|
+| 1 | `too_large` | The file is at most 32 MiB | File length |
+| 2 | `torn` | The file ends in a newline, has no empty line, and every line deserialises as a `session::Record` with no leniency. A record kind this build cannot name fails here | The strict half of `memory_session::recording::records`; not `Session::parse`, which skips bad lines |
+| 3 | `kind_unknown` | `SessionMeta::kind` is recorded | Header |
+| 4 | `no_outcome` | At least one `Record::Outcome` | A run the provider failed, or a killed process, leaves none (`Session::record_outcome`) |
+| 5 | `several_runs` | Exactly one `Record::Outcome`, **and** exactly one user message that opens a run: the first message is the only user message holding no `Block::ToolResult`. A steer folds into the message carrying tool results, so it does not count as a second opening | Messages in file order |
+| 6 | `rewritten` | No `Record::Rewrite` and no `Record::GoalContextClear` | Version 1 does not rebuild pre-compaction history. Counted, so the cost of leaving these out is known |
+| 7 | `parked` | The outcome's `stop_cause` is not `StopCause::Parked`, and no `questions::Question` naming this session `is_open()` | Outcome; question store |
+| 8 | `owed` | No tool result still beginning `imagegen::BEING_MADE` without a `Record::LateResult` for it, and no `Record::PendingNote` after the outcome (`Transcript::pending_notes`) | Records |
+| 9 | `uncovered` | A `Record::Taint` checkpoint covers the last message: `TaintTimeline::covering(last)` is `Some` | Unknown provenance is never clean, and a session with unknown provenance cannot be placed in §7.5 |
+| 10 | `live` | No live run marker names the session (`runmarker::RunMarkers::live_writer_of` for task runs, `trigger`'s `live_writer_checked`); the outcome's `RunStats::ended_at` is recorded and at least 24 hours before the census started; and the file's length is the same after reading as before | Interactive surfaces write no marker, which is why the quiet period exists. A marker store that cannot be read stops the census |
+
+Deliberately **not** exclusions, each reported as a column over eligible
+sessions instead:
+
+- the stop cause, by `StopCause`, with unrecorded as its own row. A
+  stopped or interrupted run is closed; whether it is a usable outcome is
+  §7.4's question;
+- `Record::Extend` (harness text appended to a message);
+- `Record::LateResult` and `Record::LateFailure` present;
+- `Record::Program` present (code mode). Version 1 walks top-level calls
+  only;
+- compactions counted in `RunStats` without a rewrite record.
+
+Expected, and stated now so it is not read as a finding later: the Slack
+connector appears to write no taint checkpoint, so its sessions should
+all land in `uncovered`. Multi-turn chats land in `several_runs` by
+design; the unit widens later (§5.4 of the design).
+
+## 4. What each eligible session can show
+
+Reported as counts of eligible sessions.
+
+| Column | True when |
+|---|---|
+| Has call records | Any per-call execution record is present. Zero until design step 1 is deployed; the reader for it is one function behind a version check |
+| Effects known | Always "unknown" in version 1 (design §4: not recoverable for past runs) |
+| Surface cited | `RunConfig::tools_hash` is recorded |
+| Shapes known | That hash loads from `SurfaceStore`. Absent is not empty: without it a tool's input shape (`concepts::ToolShape::of`) is unknown and the session cannot support an arrangement |
+| Result origin recorded | Every tool result has an entry in `Message::tool_provenance`. A missing entry reads as outside content, as `tool::pattern::calls` does |
+
+## 5. Grouping: what counts as one origin
+
+Independence is by origin (design §9). No session records that it is a
+retry, fork or replay of another, so origin is assembled from the keys
+that are recorded. Two eligible sessions are in the same **origin group**
+when any key below matches; groups are the connected components.
+
+| Key | Source | Covers |
+|---|---|---|
+| Goal reference | The last `Record::GoalAnchor`, else `RunConfig::rules_goal`, when its kind is task, trigger or request | Re-delegations of one board task; every firing of one scheduled prompt; a re-triage. Charter, project and setpoint references are too broad to be an origin and are ignored |
+| Trigger hand-over | `trigger::RunRecord::carried_from` | A run handed another session's final answer |
+| Thread | For `Mail` and `Slack` sessions, the header title, which carries the thread handle | Several drafts or replies on one thread |
+| Opening prompt | SHA-256 of the first user message's text with whitespace collapsed, compared in memory and never written | The same request asked twice by any surface |
+| Delivery | Any user message holding text that `agent::is_recall_delivery` recognises | Handled differently: see below |
+
+A session that **received a delivery** from an earlier run is not
+independent of whatever was delivered, and the record does not say which
+sessions those were. It is counted, shown in its own column, and
+**excluded from every independence count** in §7. Unknown is never
+independent.
+
+Known under-grouping, accepted for version 1: the same task asked again
+in different words through a surface with no goal reference (chat, the
+web page, voice) forms two groups. Tool results quoting an earlier
+session are not traced. Both make the independence counts an upper bound,
+and the report says so beside them.
+
+Reported: the number of origin groups, and how many hold 1, 2, 3–5 and
+more than 5 sessions.
+
+## 6. Definitions the measures share
+
+- **Finished call.** A `Block::ToolUse` paired with its `Block::ToolResult`
+  by id, in result order, as `tool::pattern::calls` pairs them, less
+  results that begin `Blocked by` or `Denied by the user`. The live
+  refusal trace (`tool::episodes::refused_by_harness`) does not exist for
+  a past run, so staged calls are not removed; this is the documented
+  no-trace behaviour of `pattern::calls`.
+- **Batch.** The tool uses of one assistant message. A batch is
+  **settled** when every one of them has a result.
+- **Service.** For a tool whose name contains `__`, the text before the
+  first `__` (how `mcp.rs` names a server's tools). Any other tool is in
+  one bucket, "built in or unprefixed": a server registered with
+  `prefix_tools = false` is indistinguishable from a built-in in the
+  record. Service names are compared in memory and never reported.
+- **Clean.** `learning::classify_origin(covering(last))` is
+  `Origin::Clean`: a checkpoint covers the last message and its
+  `untrusted` bit is off.
+
+## 7. The measures
+
+### 7.1 Calls
+
+Over eligible sessions: how many have 0, 1–2, 3–9, and 10 or more
+finished calls; how many touch 0, 1, 2, and 3 or more services; how many
+have any failed call.
+
+### 7.2 Arrangements
+
+Requires the pattern language (design step 0). For each eligible session
+with shapes known, `tool::pattern::extract` over its server-named tools,
+with an empty refusal set.
+
+- Sessions showing `Kind::Bracket`, `Kind::Linked`, neither; and sessions
+  that could not be asked (shapes unknown).
+- Arrangements grouped by `concepts::Pattern::key()`. Reported as a
+  distribution only: how many distinct keys; how many are supported by
+  1, 2, 3–5, more than 5 **origin groups**; and how many are supported
+  by origin groups whose service sets differ ("repeated across
+  services", the design's phrase).
+- The same three lines again counting clean sessions only.
+
+### 7.3 Prediction points
+
+The design's first forecast (§7.2): at the first settled failed batch,
+does the failed tool succeed in the next batch. The design leaves
+several details open before the miner; the census does not settle them,
+it counts each case so they can be settled with numbers.
+
+For each eligible session, the **point** is the first settled batch
+holding a finished call with `is_error`.
+
+| Count | Meaning |
+|---|---|
+| Sessions with a point | |
+| Terminal | The point is the last batch: nothing follows to score |
+| Unsettled first | An earlier batch was missing a result |
+| Several failed tools | The point's batch has failures of more than one tool |
+| Scoreable | A point with a next batch and exactly one failed tool |
+| Retried | Scoreable, and the next batch calls the failed tool |
+| Succeeded | Retried, and one of those calls did not fail |
+
+The **base rate** is succeeded over scoreable, printed only when
+scoreable is not zero. All seven lines are given three times: all
+eligible sessions; clean only; clean and counted once per origin group
+(the earliest session of each group).
+
+### 7.4 Usable outcomes
+
+How many eligible sessions have at least one outcome that code can join
+without reading prose, by kind, and how many have any.
+
+| Outcome | Join |
+|---|---|
+| The run's own ending | `RunStats::stop_cause` recorded |
+| The owner's act on a staged draft | `outbox::OutboxItem` resolved, with `session_id` and `call_id` both present and matching |
+| A step or criterion check | `Message::planning` feedback present in the session |
+| An expectation's verdict | An `expectation::Verdict` with this `session_id` |
+| A task closure | A `closure::Transition` whose `sessions` names it |
+
+Old rows lack the joining fields; those are counted as "unjoinable" per
+store, apart from "none".
+
+### 7.5 Clean support
+
+Eligible sessions by recorded taint: clean, untrusted; and beside each
+the `private` bit. (Unknown is already out at check 9.)
+
+### 7.6 Held-out support
+
+The real split manifest is step 5 and is not written here. To estimate
+what it would hold, origin groups are ordered by their earliest session
+and cut 60 / 20 / 20 by count into train, validation and test, in
+memory. Reported per side: origin groups; clean scoreable prediction
+points counted once per group; succeeded among them; and, for
+arrangements, how many keys have clean support on the train side **and**
+the test side.
+
+## 8. What the answer means, declared in advance
+
+These thresholds are the author's proposal, fixed before the count is
+seen. The owner may change them before the first run; nobody changes
+them after.
+
+| Reading | Condition |
+|---|---|
+| **Enough to build the miner** | On the test side: at least 30 clean scoreable points from at least 20 origin groups, with at least 5 succeeded and at least 5 not. On the train side: at least 100 clean scoreable points |
+| **Thin: record more first** | Anything less. The report then also gives the monthly rate of new clean scoreable points over the last three calendar months, so "how long until enough" has an estimate |
+| **Inconclusive** | More than a tenth of listed files are unreadable or `torn`, or a store an outcome join needs could not be read. Nothing is concluded either way |
+
+Arrangement counts do not gate the miner: two hand-written arrangements
+are a floor on what the language can find, not a forecast of what
+mining would. They are reported so step 6 has a baseline to beat.
+
+## 9. What version 1 does not do
+
+No multi-run sessions, no pre-compaction history, no nested program
+calls, no effects, no entities, no persona chats, no knowledge-graph
+lookups. Each has a column or a funnel row above that says how many
+sessions it leaves out, so the next version is chosen by what is being
+lost.

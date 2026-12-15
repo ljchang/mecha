@@ -591,7 +591,7 @@ earlier runs read.
 |---|---|---|
 | 0 | Authored fixture traces, positive and negative, for both existing arrangements and a few new ones. The canonical encoding (§5.5) and pattern language (§7) | The language reproduces both existing extractors exactly: the same answer on every fixture |
 | 1 | The per-call execution record (§4) | New runs record effect, disposition and digests; compatibility tests pass for every existing reader |
-| 2 | Freeze, in writing: which sessions are eligible, how they are grouped, and what the census measures | Done before any record is read |
+| 2 | Freeze, in writing: which sessions are eligible, how they are grouped, and what the census measures: `CONCEPT-CENSUS-DESIGN.md` | Done before any record is read |
 | 3 | The walker and a **census**: counts only, read-only, bounded, over completed sessions the existing readers already admit (`runlog::Scan::admits` and the narrower transcript rules), no session with an active writer, with the owner's go-ahead | A report: eligible sessions, repeated arrangements across services, usable outcomes, clean support, eligible prediction points, independent held-out matches |
 | 4 | Forgetting: suppression, dependency registration and deletion tests | See below. Covers nodes, manifest rows, indexes, queued work, weights, learned types, prediction records and shadow logs. Built before anything that names a session is written |
 | 5 | The evaluation contract (§8), the split manifest, then projection into the memory store | Frozen before any mining. The manifest names session identifiers, so it is protected and forgettable from its first write |
