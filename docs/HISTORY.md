@@ -45,13 +45,12 @@ What neither fixed is the larger gap: the review never showed who a
 reply would reach, so the owner approved a thread the run had read and
 the reply went to a different message. The design is the document #1058
 adds (`DRAFTS-HOME-DESIGN.md`, open on 2026-12-15), with the owner's
-rulings, and its first step is the
-recipients named on the review and held at release (#1083 and #1085,
-open). The lesson is older than this incident: a "sent" with no
-recipient on it is a report the owner cannot check, and only reading the
-artifact back found it.
+rulings, and its first step is the recipients named on the review and
+held at release (#1083 and #1085, open). The lesson is older than this
+incident: a "sent" with no recipient on it is a report the owner cannot
+check, and only reading the artifact back found it.
 
-### The vault, step 1: a token the model never holds, a month's invoices fetched by it, and a statement marked from mail (2026-12-13 to 12-14)
+### The vault, step 1: a token the model never holds, a month's invoices fetched by it, and a statement marked from mail (2026-12-13 to 12-15)
 
 The owner's aim was the monthly card reconciliation without signing in
 to vendor sites by hand. `VAULT-DESIGN.md` is the plan (rulings V1 to

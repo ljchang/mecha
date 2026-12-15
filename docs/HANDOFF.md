@@ -178,6 +178,23 @@ left". Two things are open:
   default of 8 GiB, where the production presets set 16,384. Whether that
   is enough for two 262,144 slots is not measured.
 
+**A reply's review does not say who it reaches (2026-12-15).** An Outlook
+reply the owner approved went to the owner (HISTORY, the 2026-12-13 to
+12-14 entry). #1057 fixed that case and #1059 made a chat say what
+became of its drafts; neither shows the recipients before approval.
+Open work, none of it merged:
+- **The design**, with the owner's rulings D1 to D7: #1058 adds
+  `DRAFTS-HOME-DESIGN.md`, whose §6 is the build order, seven steps.
+- **Step 1**, the recipients named on the review and held at release:
+  #1083 (the mail server and core) and #1085 (the web cards, stacked on
+  #1083, and citing #1058's document). Both reviewed clean and green on
+  2026-12-15; the owner merges, #1083 first. Installing #1083 needs
+  `mecha-mail` with or before `mecha`, and a restart of every unit that
+  runs mecha, since mecha reads a server's tools once, at connect.
+- **Asked of the owner, unanswered:** whether a held Outlook reply
+  follows a `Reply-To` or answers the sender, and whether `from_only`,
+  which already lets a model answer the sender alone, is fenced too.
+
 **Mail forwarding (2026-12-10).** `mail_forward` is merged and deployed
 (#973, main `d56a5acaf`); HISTORY has the entry. Deployed 13:13Z 2026-12-10:
 `mecha` and `mecha-mail` installed (`mecha --version` names `d56a5acaf`, and
@@ -291,13 +308,10 @@ open has shipped and is in HISTORY (#902 to #914). Open work:
   (`GITHUB-DASHBOARD-DESIGN.md` §7, step 5).
 - **The vault: installed, a fetch has worked, and its gate is not passed**
   (`VAULT-DESIGN.md` §9, rulings V1 to V20; HISTORY has what shipped and
-  the first run). The gate is a real invoice landing in a chat. Seen
-  2026-12-15 04:30 UTC: `/usr/local/bin/mecha-vault` and
-  `mecha-vault-relay` exist, the `mecha-vault` user exists,
-  `mecha-vault.socket` has been active since 04:10 UTC 2026-12-14,
-  `mecha features` reads `invoices` as on, `mecha tools --json` lists
-  `vault__invoice_fetch`, and there is no `~/.mecha/statements`, so no
-  statement has been marked. What is open, in the order it has to happen:
+  the first run). The gate is a real invoice landing in a chat. What is
+  installed and on is the dated entry under Environment as left ("The
+  vault is on the box"); no statement has been marked there yet. What is
+  open, in the order it has to happen:
   - **The end-to-end run, which starts with the owner.** Mark a statement
     mail in the web reader (or run `mecha-vault need` for a month), then
     ask a chat for that month. Nothing of that has run; the fetch that
