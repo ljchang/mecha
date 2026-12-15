@@ -7,7 +7,7 @@
   // that could not be read is named, and is never drawn as an empty week.
   import { untrack } from 'svelte';
   import { apiFetch as fetch } from './api.js';
-  import { calendarView } from './calendar-view.svelte.js';
+  import { calendarView, calendarTaps } from './calendar-view.svelte.js';
   import {
     weekStart, weekDates, weekday, addMonths, nowIn, layers, eventsOf, placeDays, placeMonth, clock, choicesFrom, mayAdopt,
     dayLabel, whenLine, asOf, ageSeconds, troubles, layerHues, DAY_NAMES, MIN_DRAWN, VIEWS, viewOf, monthOf, pageBy, rangeLabel,
@@ -173,27 +173,18 @@
   // failed tap's line off the page, nor a tap an unreadable file's.
   let readChoiceError = $state('');
   let tapError = $state('');
+  // Which calendars are included at all is chosen in Settings.
   let { navigate } = $props();
-  // Choosing which calendars are included at all, in place of the list.
-  let choosing = $state(false);
-  // Whether a calendar was put in or left out since choosing began: the
-  // month is read again on Done, once, not on every tick.
-  let reread = false;
-  // Taps not yet answered, and how many there have been. An answer sets
-  // the choices unless a tap was out when its read began or is now, or one
-  // was made in between: the page's own taps lead, so a slow answer never
-  // undoes one, and a choice made in another tab is learned at the next read.
-  let tapsOut = 0;
-  let taps = 0;
+  // An answer sets the choices unless a tap leads it (`calendarTaps`).
 
   async function read(m, refresh = false) {
-    const tapsBefore = taps;
-    const outBefore = tapsOut;
+    const tapsBefore = calendarTaps.n;
+    const outBefore = calendarTaps.out;
     const res = await fetch(`/api/calendar/events?month=${m}${refresh ? '&refresh=1' : ''}`);
     if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
     const answer = await res.json();
     const kept = choicesFrom(answer);
-    if (kept && mayAdopt(outBefore, tapsOut, tapsBefore, taps)) {
+    if (kept && mayAdopt(outBefore, calendarTaps.out, tapsBefore, calendarTaps.n)) {
       calendarView.hidden = kept.hidden;
       calendarView.excluded = kept.excluded;
     }
@@ -395,11 +386,8 @@
     const was = { hidden: !!calendarView.hidden[c.key], excluded: !!calendarView.excluded[c.key] };
     calendarView.hidden[c.key] = state === 'hidden';
     calendarView.excluded[c.key] = state === 'excluded';
-    // Only ever set here: a refused tap may cost Done one read it did not
-    // need, and a re-read wrongly skipped is another calendar's events.
-    if (was.excluded !== (state === 'excluded')) reread = true;
-    tapsOut += 1;
-    taps += 1;
+    calendarTaps.out += 1;
+    calendarTaps.n += 1;
     try {
       const res = await fetch('/api/calendar/choice', {
         method: 'POST',
@@ -413,23 +401,8 @@
       calendarView.excluded[c.key] = was.excluded;
       tapError = `${c.name}: ${e.message}`;
     } finally {
-      tapsOut -= 1;
+      calendarTaps.out -= 1;
     }
-  }
-
-  async function doneChoosing() {
-    choosing = false;
-    if (!reread) return;
-    const m = month;
-    // The server dropped its months with the change; the other months here
-    // were read under the old choice, so they go too.
-    answers = answers[m] ? { [m]: answers[m] } : {};
-    // A refresh already out was asked for under the old choice, and
-    // `refresh` would take it for this one. Wait it out, then read.
-    while (!mayRefresh(inFlight, m)) await new Promise((r) => setTimeout(r, 150));
-    reread = false;
-    if (answers[m]) await refresh(m);
-    else await show(m);
   }
 
   async function refresh(m) {
@@ -639,17 +612,7 @@
           <div class="group">
             <div class="acct" class:hazardtext={g.error}>{g.account}{#if g.error}<span class="sub"> · could not be read</span>{/if}</div>
             {#each g.calendars as c (c.key)}
-              {#if choosing}
-                <label class="layer" style={tint(c.key)} title={c.name}>
-                  <input
-                    type="checkbox"
-                    checked={!calendarView.excluded[c.key]}
-                    onchange={(e) => choose(c, e.currentTarget.checked ? 'shown' : 'excluded')}
-                  />
-                  <span class="dot"></span>
-                  <span class="lname">{c.name}</span>
-                </label>
-              {:else if !calendarView.excluded[c.key]}
+              {#if !calendarView.excluded[c.key]}
                 <label class="layer" style={tint(c.key)} title={c.error ? `Could not be read: ${c.error}` : c.name}>
                   <input
                     type="checkbox"
@@ -663,42 +626,33 @@
               {/if}
             {/each}
             {#if !g.calendars.length && !g.error}<div class="sub">no calendars</div>{/if}
-            {#if !choosing && g.calendars.length && g.calendars.every((c) => calendarView.excluded[c.key])}<div class="sub">none included</div>{/if}
+            {#if g.calendars.length && g.calendars.every((c) => calendarView.excluded[c.key])}<div class="sub">none included</div>{/if}
           </div>
         {/each}
-        {#if !choosing}
-          <div class="group">
-            <div class="acct">mecha</div>
-            {#if tasksOn}
-              <label class="layer" style={tint(TASKS_LAYER)} title={tasksError ? `Could not be read: ${tasksError}` : 'Open tasks with a due date'}>
-                <input type="checkbox" checked={!calendarView.off[TASKS_LAYER]} onchange={(e) => (calendarView.off[TASKS_LAYER] = !e.currentTarget.checked)} />
-                <span class="dot"></span>
-                <span class="lname" class:hazardtext={tasksError}>Due tasks</span>
-                <span class="count">{tasksError ? 'unread' : tasks.unread ? `${tasks.unread} date${tasks.unread === 1 ? '' : 's'} not read` : ''}</span>
-              </label>
-            {/if}
-            <label class="layer" style={tint(JOBS_LAYER)} title={jobsError ? `Could not be read: ${jobsError}` : jobs.problems ? `${jobs.problems} job file${jobs.problems === 1 ? '' : 's'} could not be read; Scheduled jobs names them` : jobs.dense.length ? `Not drawn, as they run too often: ${jobs.dense.join(', ')}` : view === 'month' ? 'Drawn in the day and the week, not in the month' : 'When each scheduled job runs'}>
-              <input type="checkbox" checked={!calendarView.off[JOBS_LAYER]} onchange={(e) => (calendarView.off[JOBS_LAYER] = !e.currentTarget.checked)} />
+        <div class="group">
+          <div class="acct">mecha</div>
+          {#if tasksOn}
+            <label class="layer" style={tint(TASKS_LAYER)} title={tasksError ? `Could not be read: ${tasksError}` : 'Open tasks with a due date'}>
+              <input type="checkbox" checked={!calendarView.off[TASKS_LAYER]} onchange={(e) => (calendarView.off[TASKS_LAYER] = !e.currentTarget.checked)} />
               <span class="dot"></span>
-              <span class="lname" class:hazardtext={jobsError || jobs.problems}>Scheduled jobs</span>
-              <span class="count">{jobsError ? 'unread' : jobs.problems ? `${jobs.problems} unread` : jobs.dense.length ? `${jobs.dense.length} too often` : view === 'month' ? 'day and week' : ''}</span>
+              <span class="lname" class:hazardtext={tasksError}>Due tasks</span>
+              <span class="count">{tasksError ? 'unread' : tasks.unread ? `${tasks.unread} date${tasks.unread === 1 ? '' : 's'} not read` : ''}</span>
             </label>
-            <label class="layer" style={tint(PENDING_LAYER)} title={pendingError ? `Could not be read: ${pendingError}` : waiting.unread ? 'Some staged events have times that could not be placed; they are in the outbox' : 'New events waiting for you in the outbox'}>
-              <input type="checkbox" checked={!calendarView.off[PENDING_LAYER]} onchange={(e) => (calendarView.off[PENDING_LAYER] = !e.currentTarget.checked)} />
-              <span class="dot"></span>
-              <span class="lname" class:hazardtext={pendingError}>Waiting in the outbox</span>
-              <span class="count">{pendingError ? 'unread' : waiting.unread ? `${waiting.unread} not placed` : ''}</span>
-            </label>
-          </div>
-        {/if}
-        {#if choosing}
-          <div class="choose">
-            <p class="sub">Tick the calendars to include. The rest are not read, and stay off this page until you tick them here again.</p>
-            <button class="pg word" onclick={doneChoosing}>Done</button>
-          </div>
-        {:else}
-          <button class="chooselink" onclick={() => (choosing = true)}>Choose calendars…</button>
-        {/if}
+          {/if}
+          <label class="layer" style={tint(JOBS_LAYER)} title={jobsError ? `Could not be read: ${jobsError}` : jobs.problems ? `${jobs.problems} job file${jobs.problems === 1 ? '' : 's'} could not be read; Scheduled jobs names them` : jobs.dense.length ? `Not drawn, as they run too often: ${jobs.dense.join(', ')}` : view === 'month' ? 'Drawn in the day and the week, not in the month' : 'When each scheduled job runs'}>
+            <input type="checkbox" checked={!calendarView.off[JOBS_LAYER]} onchange={(e) => (calendarView.off[JOBS_LAYER] = !e.currentTarget.checked)} />
+            <span class="dot"></span>
+            <span class="lname" class:hazardtext={jobsError || jobs.problems}>Scheduled jobs</span>
+            <span class="count">{jobsError ? 'unread' : jobs.problems ? `${jobs.problems} unread` : jobs.dense.length ? `${jobs.dense.length} too often` : view === 'month' ? 'day and week' : ''}</span>
+          </label>
+          <label class="layer" style={tint(PENDING_LAYER)} title={pendingError ? `Could not be read: ${pendingError}` : waiting.unread ? 'Some staged events have times that could not be placed; they are in the outbox' : 'New events waiting for you in the outbox'}>
+            <input type="checkbox" checked={!calendarView.off[PENDING_LAYER]} onchange={(e) => (calendarView.off[PENDING_LAYER] = !e.currentTarget.checked)} />
+            <span class="dot"></span>
+            <span class="lname" class:hazardtext={pendingError}>Waiting in the outbox</span>
+            <span class="count">{pendingError ? 'unread' : waiting.unread ? `${waiting.unread} not placed` : ''}</span>
+          </label>
+        </div>
+        <button class="chooselink" onclick={() => navigate('settings/calendars')} title="Which calendars are included is set in Settings">Choose calendars…</button>
       {/snippet}
 
       {#snippet monthGridView()}
@@ -1013,8 +967,6 @@
   .group { display: flex; flex-direction: column; gap: 2px; }
   .acct { font-family: var(--mono); font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--accent-500); margin-bottom: 4px; }
   .sub { text-transform: none; letter-spacing: 0; color: var(--text-muted); font-size: 11px; }
-  .choose { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
-  .choose p { margin: 0; line-height: 1.4; }
   .chooselink { align-self: flex-start; background: none; border: 0; padding: 2px 0; color: var(--text-muted); font-size: 12px; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
   .chooselink:hover { color: var(--text); }
   .layer { display: flex; align-items: center; gap: 7px; min-height: 26px; font-size: 12px; cursor: pointer; }

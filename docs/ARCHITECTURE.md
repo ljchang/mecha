@@ -6007,7 +6007,10 @@ and the day, week and month views) are what is built.
   with one word each, written only by `POST /api/calendar/choice`. *Hidden*
   is read and unticked; *excluded* is passed to `mecha-mail events --skip`,
   comes back `skipped` with neither `events` nor an `error`, and is listed
-  only where calendars are chosen. A change into or out of excluded drops
+  only where calendars are chosen: `SettingsCalendars.svelte`, the
+  Settings pane `settings/calendars` (shown with mail). The tab's own
+  list holds the included ones, each with its hide-and-show tick, and a
+  link to that pane. A change into or out of excluded drops
   every cached month, since a month read without a calendar has no rows for
   it. Choices that cannot be read skip nothing, are said on the page, and
   are never written over. A word a later build wrote reads as hidden.

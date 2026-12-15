@@ -368,6 +368,7 @@ export function calendarMonth(month, now = Date.now()) {
     time_min: `${month}-01T05:00:00Z`,
     time_max: `${month}-28T05:00:00Z`,
     read_at: new Date(now - 40000).toISOString(),
+    choices: [],
     accounts: mailCalendars.map((a) => ({
       account: a.account,
       calendars: a.calendars.map((c) => ({

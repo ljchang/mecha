@@ -111,9 +111,11 @@ Records these wrote still load.
   and, for a change, starts a new one there. A series that ends after a
   set number of times, and a change of day, are done on one occurrence or
   in the provider's own calendar.
-- **The calendar tab remembers which calendars you want.** **Choose
-  calendars…** under the list leaves a calendar out for good: it is not
-  read from the provider and is off the page until you tick it there again.
+- **The calendar tab remembers which calendars you want.** **Settings →
+  Calendars** lists every calendar with a tick to include it; one left
+  out is not read from the provider and is off the tab until you tick it
+  there again (the **Choose calendars…** link under the tab's list goes
+  to that page).
   A calendar you keep can still be ticked off and on, and that is
   remembered too, across reloads and restarts
   (`~/.mecha/calendar-choices.json`). `mecha-mail events` takes

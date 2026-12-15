@@ -526,4 +526,17 @@ assert.equal(layerHues(null).size, 0);
   assert.equal(week.unplaced.length, 0);
 }
 
+// Settings → Calendars: the count is over what is listed, and an account
+// with a carried-forward list is in it, not beside it.
+{
+  const { countIncluded } = await import('../src/lib/calendar.js');
+  const groups = [
+    { account: 'work', calendars: [{ key: 'a' }, { key: 'b' }] },
+    { account: 'home', error: 'timed out', calendars: [{ key: 'c' }] },
+    { account: 'old', error: 'expired', calendars: [] },
+  ];
+  assert.deepEqual(countIncluded(groups, { b: true }), { included: 2, total: 3, unread: 1 });
+  assert.deepEqual(countIncluded(undefined), { included: 0, total: 0, unread: 0 });
+}
+
 console.log('ok   calendar');
