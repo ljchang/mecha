@@ -112,7 +112,9 @@ the page for the thing it acts on.
   `mecha outbox approve` like every release, so the store still holds the
   record and the guards still run. The press goes through the same short
   hold as the outbox's Send (`Outbox.svelte`, `HOLD_MS`), so Undo works
-  for a moment; the hold is a delay and asks nothing. A release that
+  for a moment; the hold is a delay and asks nothing. The hold is in the
+  page and comes first: nothing is staged until it ends, so Undo returns
+  to the form as it was and leaves no draft behind. A release that
   fails leaves the mail in the Drafts list with the reason on it.
   The form's "write it for me" fills the subject and the body from a
   quarantined pass and never the recipients (`Mail.svelte` and
@@ -388,6 +390,8 @@ The match is computed by `mecha outbox approve`, under the store's lock:
 
 - Releasing the **newer** draft closes its older waiting versions in the
   same write, **when the release is the owner's own act** (`Actor::Owner`).
+  That write is the one that records the newer draft as sent: a release
+  that fails closes nothing, so the owner is never left with neither.
   `mecha outbox approve` is also a command a run's shell can reach, where
   the release is stamped `owner-approved`, or `unknown` for a run nobody
   is attending. A run that staged a second copy
@@ -436,10 +440,19 @@ stamped as the
 harness's act (a new `Actor` word, which an older binary reads as
 `unknown`, and `unknown` already signs nothing).
 
-**Five readers do not, and step 6 has to change them.** None is a build
-error. `workflow.rs`, `actions_resolved` reads the bare status and counts
-any `rejected` as the owner having disposed of the item, so a replaced
-draft would mark a workflow's actions resolved when the owner never looked.
+**Six readers do not, and step 6 has to change them.** None is a build
+error. A workflow does not read the item: `Workflow::observe` copies the
+draft's status word into `observed`, and three readers match that copy
+by its literal text. So the copy is where a replaced draft gets a word
+of its own (`replaced`), and all three are named here because the
+compiler finds none of them. `actions_resolved` counts it as resolved,
+which it is: the draft needs nothing more from the owner, whose release
+of the newer version is what closed it. `waiting_for`
+(`mecha-cli`, `commands/workflow.rs`) tells the owner "A draft or
+question was declined" for `rejected`, and says for the new word that a
+newer draft was sent in its place. `Workflow::section` needs no case and
+is checked. A build from before the word reads it as not resolved, which
+is the safe direction.
 `distill.rs` writes the episode for a rejection that is not the owner's
 and has no reason as "it was rejected", so a replaced draft would enter
 the knowledge graph that way.
@@ -447,13 +460,21 @@ the knowledge graph that way.
 given up on a commitment. And `brief/attempts.rs`, `act_of` (the
 `OwnerAct::DraftRejectedNotOwners` case, worded by `act_words`) tells a
 later run "draft rejected" for any `rejected` that is not the owner's, in
-the brief that says what the owner made of what the assistant tried. All
-four must tell the harness's close from a decision: the first and third
-by not counting it, the second and fourth by saying it was replaced. The
-front door already keeps the rows it closes with nobody deciding out of
-that count (`backlog.rs`, `frontdoor_given_up`).
+the brief that says what the owner made of what the assistant tried.
+These three must tell the harness's close from a decision: the backlog
+by not counting it, the other two by saying it was replaced. The front
+door already keeps the rows it closes with nobody deciding out of that
+count (`backlog.rs`, `frontdoor_given_up`).
 
-The fifth is the one the rule hits hardest. `appraisal_store::observe`
+The fifth is the surface §1 is about. The chat's own line for a draft it
+staged (`chat-drafts.js`, `draftedLine`) is built from the bare status,
+and says "not sent — rejected" for any `rejected`. A replaced draft is
+always one the same chat staged, so without a change that chat would
+say the owner rejected something they never saw. The server carries the
+mark into the list the chat reads (`review.rs`, `chat_drafts`), and the
+line says the draft was replaced by a newer one.
+
+The sixth is the one the rule hits hardest. `appraisal_store::observe`
 files a model's draft rejected by anyone but the owner as an act it
 cannot read, and an unread act at or before the first readable one makes
 the whole observation `Unknown`. The close is written in the same write
@@ -474,7 +495,7 @@ files a resolution that is not the owner's as unknown, which is correct
 but not wanted here: a follow-up whose draft was replaced and whose
 replacement the owner released would read unknown for the close and
 released for the send. Step 6 has it skip the harness's close for the
-same reason as the fifth reader, so the owner's release is what counts.
+same reason as the sixth reader, so the owner's release is what counts.
 
 **Why it was closed is a typed word, not a reason.** A reason on a
 rejection that is not the owner's is never shown: `Rejection::word` is
@@ -482,11 +503,13 @@ fixed harness text with no byte of the reason, so a reason string saying
 "replaced" would reach the owner as "not recorded as the owner's own
 words". And `OutboxItem::rejection` returns nothing at all for an item
 with no reason, before it looks at who closed it. So the item records the
-id of the draft that replaced it in its own field, no reason is written,
+id of the draft that replaced it in its own field (absent on every item
+already in the store, so it defaults), no reason is written,
 and `rejection` reads that field first: a replaced item yields a new
 `Rejection` case whose word is "replaced by a newer draft". That is what
 every surface shows. (`rejection` answers only for a message a model
-wrote, which is every draft this rule can match: a chat's own.) The new
+wrote. That is every draft this rule can match: the match is on a mail
+tool's thread or recipients, so it is a message, and a chat's own.) The new
 `Actor` word also has to be placed in
 `Actor::least` (`closure.rs`), which spells out every pair so that a new
 one is a build error and not a silent default. So does the new
@@ -586,7 +609,8 @@ words, and each is cheap to change before its step is built:
    its release signs nothing for drafting.
 6. **Replacement** (§3.6): the rule in `approve`, the harness's stamp, the
    paired listing with its "send this earlier version instead", the "an
-   earlier version went" line, the five readers that count any
-   rejection as a decision, and the follow-up measure.
+   earlier version went" line, the six readers that count any
+   rejection as a decision (the chat's own line among them), and the
+   follow-up measure.
 7. **The review card opened from the calendar's ghost** (§3.3), with the
    calendar's own next step.
