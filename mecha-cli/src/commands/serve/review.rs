@@ -1960,10 +1960,6 @@ mod tests {
         assert!(row.snippet.contains("Office hours"));
     }
 
-    /// Ruling D3 carried to edits: the card carries who edited, so the page
-    /// says "edited by you" only for the owner's edit (review of #348). The
-    /// fixture's `args` already differ from `args_before`, with no stamp:
-    /// an edit from before the field, which is nobody's in particular.
     #[test]
     fn an_events_row_carries_its_times_and_another_tools_are_not_an_events() {
         let mut it = item("c", "pending", "2026-08-24T10:00:00Z");
@@ -1982,6 +1978,10 @@ mod tests {
         assert_eq!((r.start_time, r.end_time), (None, None));
     }
 
+    /// Ruling D3 carried to edits: the card carries who edited, so the page
+    /// says "edited by you" only for the owner's edit (review of #348). The
+    /// fixture's `args` already differ from `args_before`, with no stamp:
+    /// an edit from before the field, which is nobody's in particular.
     #[test]
     fn a_card_says_who_edited_it() {
         let mut it = item("e", "pending", "2026-08-24T10:00:00Z");

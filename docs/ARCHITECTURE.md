@@ -5997,9 +5997,10 @@ and the day, week and month views) are what is built.
   **A staged new event is the third** (`pendingEvents`, from `/api/outbox`,
   whose row now carries `end_time`): a dashed block where it would land,
   whose detail opens its outbox card (`outboxWant`). Only a
-  `calendar_create_event` is drawn, and only when both stamps carry their
-  own offset (or are dates); the rest are counted on the tick, since a
-  stamp without an offset would land by the browser's zone. Triage's dated
+  create is drawn, placed as the provider would place it: an `all_day`
+  draft by the date part of its stamps, a stamp with no offset as a wall
+  clock in the draft's own `timezone` (UTC when it names none). One that
+  still cannot be placed is counted on the tick. Triage's dated
   threads are not drawn.
 - **The owner's choices about calendars are the one thing on disk**:
   `calendar-choices.json` in the mecha home, account names and calendar ids

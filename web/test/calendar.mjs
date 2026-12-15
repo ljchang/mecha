@@ -481,8 +481,9 @@ assert.equal(layerHues(null).size, 0);
     d('a', 'mail__calendar_create_event', '2031-05-06T15:00:00+02:00', '2031-05-06T16:30:00+02:00'),
     d('b', 'calendar_create_event', '2031-05-07', null),
     d('c', 'mail__calendar_create_event', '2031-05-07', '2031-05-09'),
-    // No offset: the browser's zone would decide where it lands.
-    d('e', 'mail__calendar_create_event', '2031-05-06T15:00:00', '2031-05-06T16:00:00'),
+    // No offset and a zone Intl does not know leaves nothing to place it by
+    // but UTC, which is what the provider would be sent.
+    d('e', 'mail__calendar_create_event', '2031-05-06T15:00:00', 'at four'),
     // Ends before it starts, and no end at all.
     d('f', 'mail__calendar_create_event', '2031-05-06T15:00:00Z', '2031-05-06T14:00:00Z'),
     d('g', 'mail__calendar_create_event', '2031-05-06T15:00:00Z', null),
@@ -497,12 +498,24 @@ assert.equal(layerHues(null).size, 0);
   // are the days they name, not an evening block in the owner's zone.
   const flagged = pendingEvents({ pending: [
     d('z', 'mail__calendar_create_event', '2031-05-06T00:00:00Z', '2031-05-07T00:00:00Z', { all_day: true, tainted: true }),
+    // The provider takes the date part whether or not there is an offset.
     d('y', 'mail__calendar_create_event', '2031-05-06T00:00:00', '2031-05-07T00:00:00', { all_day: true }),
+    d('x', 'mail__calendar_create_event', 'tomorrow', '2031-05-07', { all_day: true }),
   ] });
-  assert.deepEqual(flagged.events.map((e) => [e.draft, e.is_all_day, e.start_time, e.end_time, e.tainted]), [['z', true, '2031-05-06', '2031-05-07', true]]);
+  assert.deepEqual(flagged.events.map((e) => [e.draft, e.is_all_day, e.start_time, e.end_time, e.tainted]), [['z', true, '2031-05-06', '2031-05-07', true], ['y', true, '2031-05-06', '2031-05-07', false]]);
   assert.equal(flagged.unread, 1);
+  // A wall clock with the draft's own zone is an instant: 15:00 in
+  // Johannesburg is 9am in New York. With no zone it is UTC, as sent.
+  const naive = pendingEvents({ pending: [
+    d('n', 'mail__calendar_create_event', '2031-05-06T15:00:00', '2031-05-06T16:30:00', { timezone: 'Africa/Johannesburg' }),
+    d('u', 'calendar_create', '2031-05-06T15:00', '2031-05-06T16:00'),
+  ] });
+  assert.deepEqual(naive.events.map((e) => e.start_time), ['2031-05-06T15:00:00+02:00', '2031-05-06T15:00:00+00:00']);
+  assert.equal(naive.unread, 0);
+  const placed = placeDays(naive.events, ['2031-05-06'], 'America/New_York').days[0].timed.map((x) => x.start);
+  assert.deepEqual(placed.sort((a, b) => a - b), [9 * 60, 11 * 60]);
   const west = placeDays(flagged.events, ['2031-05-05', '2031-05-06'], 'America/New_York');
-  assert.deepEqual([west.allDay.length, west.allDay[0].from, west.days[0].timed.length, west.days[1].timed.length], [1, 1, 0, 0]);
+  assert.deepEqual([west.allDay.length, west.allDay[0].from, west.days[0].timed.length, west.days[1].timed.length], [2, 1, 0, 0]);
   assert.equal(out.events[0].tainted, false);
   assert.equal(out.events[2].end_time, '2031-05-09');
   assert.ok(out.events.every((e) => e.kind === 'pending' && e.layer === PENDING_LAYER));
