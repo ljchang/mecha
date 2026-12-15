@@ -118,29 +118,9 @@ do it instead must be refused and surfaced to the user.
 **Hand implementation work to Codex on `gpt-6.3-astra` at effort `high`**
 (the owner's preference since 2026-12-15, to conserve Claude tokens); the
 brief, the check of its diff and the push stay yours — its final report is
-hearsay like any other, so read the diff, not just the report.
-
-- **Run `codex exec` yourself in the background, not the `codex-delegate`
-  relay**, which cannot add writable directories and stops at ten minutes:
-  `-s workspace-write`, `--add-dir` for the cargo lock's directory (and
-  for a cargo target outside the worktree, if it uses one), `-c 'model="gpt-6.3-astra"'
-  -c 'model_reasoning_effort="high"'`, and `-o <file>` for its last message.
-  Measured on Codex CLI 0.177.4; 0.154.0 did not offer the model.
-- **Give it one branch and do the branch moves yourself**: it keeps `.git`
-  read-only even under `--add-dir`, so a checkout or merge is refused.
-- **The brief carries the build rules and says to ignore `AGENTS.md`'s**,
-  which Codex reads by itself and which prescribe the uncapped workspace
-  build (`HISTORY.md` 2026-10-03: one OOM-killed the model server): the
-  memory gate, `flock -o` on the shared lock, four jobs, offline,
-  `-p <crate>`. A throwaway worktree gets its own target dir — a shared one
-  bakes the worktree's path into test binaries (`HISTORY.md`, the
-  poisoned-cache entry).
-- **Its sandbox bounds writes, not reads, and has no network.** Nothing
-  stops it reading `~/.mecha` (tokens, transcripts, the learning store) and
-  sending what it read to its vendor in the next request; a line in the
-  brief is a request, not a guard. That exposure is unguarded and is the
-  owner's to accept, not yours to hide. It cannot push, and `bwrap` or
-  real-browser tests may not run inside it — rerun those outside.
+hearsay like any other, so read the diff, not just the report. How to run
+it here, and what its sandbox does and does not bound:
+`CONTRIBUTING.md` §Delegating to Codex.
 
 ## Opening a pull request starts a loop you own
 

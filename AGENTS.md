@@ -46,6 +46,13 @@ cargo test --workspace
 Both should pass on a clean checkout. If they do not, fix that before making
 changes — you cannot tell your breakage from pre-existing breakage otherwise.
 
+**On a shared machine, cap every build.** The maintainers' machine runs its
+model servers in the same memory a build uses, and one uncapped workspace
+build there OOM-killed the model server (`docs/HISTORY.md`, 2026-10-03). There,
+use four jobs (`CARGO_BUILD_JOBS=4`, `-j 4`), one build at a time, and
+`-p <crate>` with a test filter while iterating; the brief you were given
+names the rest. The full workspace run is CI's.
+
 ## Before you finish
 
 ```bash

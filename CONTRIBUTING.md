@@ -134,6 +134,37 @@ about the environment rather than about scripted state, check that the negative
 is not vacuous — the confinement tests only mean something on a machine that
 does have `~/.ssh` and can reach the network.
 
+## Delegating to Codex
+
+The owner's preference is that implementation work goes to Codex on
+`gpt-6.3-astra` at effort `high` (`CLAUDE.md`); this is how to run it on
+the maintainers' machine. Measured on Codex CLI 0.177.4; 0.154.0 did not
+offer the model.
+
+- **Run `codex exec` in the background, not the `codex-delegate` relay**,
+  which cannot add writable directories and stops at ten minutes:
+  `-C <worktree> -s workspace-write --ignore-user-config
+  -c 'model="gpt-6.3-astra"' -c 'model_reasoning_effort="high"'
+  -o <file> --json`, and read the `-o` file, not the event stream.
+- **`--add-dir` grants write, so name only what the build needs**: the
+  cargo lock's directory, and a cargo target outside the worktree if the
+  lane uses one. Never the mecha home, never `$HOME`, never another
+  worktree. A throwaway worktree gets its own target dir: a shared one
+  bakes the worktree's path into test binaries (`docs/HISTORY.md`, the
+  poisoned-cache entry).
+- **Give it one branch and do the branch moves yourself.** It keeps `.git`
+  read-only even under `--add-dir`, so a checkout, merge or commit is
+  refused; tell it not to try, and commit its diff after reading it.
+- **The brief carries the build rules**: the memory gate, `flock -o` on the
+  shared cargo lock, four jobs, offline, `-p <crate>`. `AGENTS.md`, which
+  Codex reads by itself, says the same.
+- **Its sandbox bounds writes, not reads, and has no network.** Nothing
+  stops it reading `~/.mecha` and sending what it read to its vendor in the
+  next request; a line in the brief is a request, not a guard, and that
+  exposure is the owner's to accept. It cannot push, and `bwrap` or
+  real-browser tests may not run inside it: rerun those outside before you
+  push.
+
 ## Pull requests
 
 - Branch off `main`. Keep a pull request to one concern.
