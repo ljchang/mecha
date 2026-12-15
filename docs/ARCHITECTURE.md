@@ -5993,7 +5993,15 @@ and the day, week and month views) are what is built.
   answer at all there is no grid, and they are not shown either. `kind` marks the
   row: nothing writes one, it cannot be dragged (no calendar answers
   `can_edit` for it), and its detail links to Tasks or Scheduled jobs.
-  The two ticks last for the life of the page (`calendarView.off`).
+  The ticks last for the life of the page (`calendarView.off`).
+  **A staged new event is the third** (`pendingEvents`, from `/api/outbox`,
+  whose row now carries `end_time`): a dashed block where it would land,
+  whose detail opens its outbox card (`outboxWant`). Only a
+  create is drawn, placed as the provider would place it: an `all_day`
+  draft by the date part of its stamps, a stamp with no offset as a wall
+  clock in the draft's own `timezone` (UTC when it names none). One that
+  still cannot be placed is counted on the tick. Triage's dated
+  threads are not drawn.
 - **The owner's choices about calendars are the one thing on disk**:
   `calendar-choices.json` in the mecha home, account names and calendar ids
   with one word each, written only by `POST /api/calendar/choice`. *Hidden*

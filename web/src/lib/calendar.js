@@ -12,6 +12,7 @@
 // that once.
 
 import { CLOSED_STATUSES } from './background.js';
+import { stampIn, isZone, toolSuffix } from './outbox-view.js';
 
 export const DAY_MINUTES = 24 * 60;
 
@@ -556,8 +557,57 @@ export function layerHues(answer) {
 export const MECHA = '\u0000mecha';
 export const TASKS_LAYER = layerKey(MECHA, 'tasks');
 export const JOBS_LAYER = layerKey(MECHA, 'jobs');
+export const PENDING_LAYER = layerKey(MECHA, 'pending');
 /** Their colours, fixed, so they do not move as calendars come and go. */
-export const MECHA_HUES = { [TASKS_LAYER]: 42, [JOBS_LAYER]: 195 };
+export const MECHA_HUES = { [TASKS_LAYER]: 42, [JOBS_LAYER]: 195, [PENDING_LAYER]: 300 };
+
+// An instant that says its own offset, and a wall clock that does not. A
+// staged event's stamp is the model's text, and `Date.parse` would read the
+// second in the browser's zone.
+const NAIVE_STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/;
+const OFFSET_STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+
+/**
+ * Staged new events waiting in the outbox (`/api/outbox`), drawn where
+ * they would land. Only a create is one: an update or a delete names no
+ * whole event (the reason `outbox-view.js` `editsAsEvent` gives; the short
+ * spelling of a create is drawn here too, though its card is the generic one). A draft whose times cannot
+ * be placed is counted in `unread`, never guessed at.
+ */
+export function pendingEvents(outbox) {
+  const events = [];
+  let unread = 0;
+  for (const d of outbox?.pending ?? []) {
+    // Both spellings a create is staged under (`review.rs` `label_for`).
+    if (!['calendar_create_event', 'calendar_create'].includes(toolSuffix(d?.tool))) continue;
+    // The draft's own `all_day` decides, as it does for the provider, which
+    // takes the date part of either stamp (`create_body`): an all-day event
+    // sent as midnight stamps keeps the days the stamps name, and is never
+    // moved into the owner's zone (a Tuesday would start on Monday evening
+    // anywhere west of the stamp).
+    const day = (x) => (typeof x === 'string' && (isDate(x) || OFFSET_STAMP.test(x) || NAIVE_STAMP.test(x)) ? x.slice(0, 10) : x);
+    // A stamp with no offset is a wall clock in the draft's `timezone`,
+    // UTC when it names none: what the provider is sent.
+    const zone = isZone(d.timezone) ? d.timezone : 'UTC';
+    const instant = (x) => (NAIVE_STAMP.test(x ?? '') ? stampIn(zone, x.slice(0, 10), x.slice(11, 16)) : x);
+    const s = d.all_day === true ? day(d.start_time) : instant(d.start_time);
+    const f = d.all_day === true ? day(d.end_time) : instant(d.end_time);
+    const allDay = isDate(s) && (f == null || isDate(f));
+    const timed = !d.all_day && OFFSET_STAMP.test(s ?? '') && OFFSET_STAMP.test(f ?? '') && Date.parse(f) >= Date.parse(s);
+    if (!allDay && !timed) {
+      unread += 1;
+      continue;
+    }
+    events.push({
+      kind: 'pending', event_id: String(d.id), title: d.headline ?? '', draft: d.id, for_account: d.account ?? null, tainted: d.tainted === true,
+      // `lastDay` reads a missing or same-day end as one day.
+      start_time: s, end_time: f ?? null, is_all_day: allDay, status: 'tentative', attendees: [],
+      account: MECHA, calendar_id: 'pending', calendar_name: 'Waiting in the outbox', layer: PENDING_LAYER,
+      key: `${PENDING_LAYER}\u0000${d.id}`,
+    });
+  }
+  return { events, unread };
+}
 
 /**
  * Open tasks with a due date (`/api/tasks`), as all-day rows. A closed task

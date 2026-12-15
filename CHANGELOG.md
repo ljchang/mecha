@@ -86,7 +86,11 @@ Records these wrote still load.
   them out). Clicking one says what it is and links to
   Tasks or Scheduled jobs; neither can be edited or dragged here. A job
   that runs more than 120 times in the month is not drawn, and its tick
-  says so. The two ticks are remembered until the page is reloaded.
+  says so. The ticks are remembered until the page is reloaded.
+- **Staged invitations on the calendar tab.** A new event waiting in the
+  outbox is drawn as a dashed block where it would land (**Waiting in the
+  outbox**, under **mecha**). Clicking it opens that card in the outbox.
+  A draft whose times cannot be placed is counted on the tick.
 - **Drag to move or resize on the calendar tab.** On the day and week
   views, drag an event to another time or day, or pull its lower edge to
   change when it ends. It snaps to a quarter hour and is held for the
