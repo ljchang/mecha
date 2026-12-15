@@ -520,7 +520,7 @@ change will propose again.
 | 4 | Site sessions, read-only. Needs the vault's step 2 (fill) and step 3 (the emailed link and code, rung 3). | `browse` and `browse_site` are separate tools. A test names each driver's whole registry. Repeat step 1's schedule checks for `browse_site`. The vault's step 2 and step 3 gates, with a model driving: a canary password is in no transcript or page reading, on a page that echoes it plainly and on one that echoes it re-encoded; no model is handed a document that received a fill; a `browse_site` dispatched beside a pending job that declares private data, or one whose tool the registry no longer holds, is refused; from a conversation holding nothing the first `browse_site` call dispatches and the driver's first page is read, from one holding private data it is refused, and after one answer a second is refused; the site-bound exemption is refused to a run that holds any second tool; a fill on a look-alike origin is refused; a sign-in that lands in an account other than the enrolled one ends signed out; the quarantined sign-in pass runs in mecha and the vault gains no provider edge; a site enrolled without a sender, link host and path goes to the owner when a sign-in asks for an emailed value, and one enrolled with them is refused a message that fails any of rung 3's seven bounds; every non-`GET` is refused and named; a navigation off the site is refused. |
 | 5 | Held writes and allowed kinds (§6). | A held request shows its whole body; approving sends one request; an allowed kind added without the passkey is refused; the count of holds per site per week is on the site's enrolment row. |
 | 6 | A browse-only schedule may carry its last answer (BR5, refined), when the owner wants a page watched for "what changed". A carried answer's private mark comes from what the run that wrote it held, recorded beside the answer, not unconditionally. A run that held only the browser and the owner's prompt carries an answer marked outside but not private, so the next run may browse. A change to taint, so its own change with its own tests, after step 1. | A carried answer from a run that held only the browser arms untrusted and not private, and the next run's `browse` dispatches. One from a run that held a private tool, or whose record says nothing, arms private, and its `browse` is refused. A schedule that reads private data carries exactly as it does today. |
-| 7 | The open browser on macOS (§12): Chromium in a Linux VM with no network device (Apple's `container`), one VM per run, driven and proxied over the VM's standard input and output by the inside program both systems share (BRM2). | Every test below needs `container`, which GitHub-hosted macOS runners cannot run (`APPLE-CONTAINER-RESEARCH.md` §0, §5), so **no pull request gates on them**. They run on the owner's Mac with `MECHA_TEST_REQUIRE_BACKENDS=1`, where a missing `container` fails rather than skips, and the merge records that run. This is weaker than a CI gate, and it is named so; they live in their own test target (`browser_macos_vm`), declared with `required-features = ["macos-vm-tests"]`. The CI macOS arm builds and tests default features only, so it neither builds nor skips them, and nothing there can read as a pass. The Linux clippy job builds with `--all-features`, so the target's body is under `cfg(target_os = "macos")` and compiles to nothing there. On the owner's Mac they run with that feature and `MECHA_TEST_REQUIRE_BACKENDS=1`. With `--network none`, the Mac's LAN, tailnet and VM-gateway addresses are refused by number and by name; the same test with the VM given a network reads each (the control). The Mac's loopback has no route from the VM in any network mode (`127.0.0.1` there is the VM's own), so it is checked as a service on the Mac's loopback that the VM never reaches, with no control. A canary file on the Mac is unread from the VM; the same test with its directory shared by `-v` reads it (the control). A process in the VM cannot open an `AF_VSOCK` socket; the same probe without the inside program's seccomp filter opens one (the control). Every connection the page makes arrives at step 1's proxy, which vets it as on Linux. The browser tool's egress class is `Chosen` with the Mac's own launch configuration (`--network none`, no device but `lo`), asserted by a test, as §3 requires: the VM has no network device and still reaches the whole public web through the pipe. A download is capped by the bytes the Mac side receives, not the size the VM offers: an offer over the cap is refused before a byte crosses, one that declares less and then sends more is cut off at the cap with nothing over it written, and one under it lands in the run's folder through `ToolCtx::resolve`. The offered name is untrusted too: a name with `/`, `..`, NUL or a leading `.` is refused, and a test shows `ToolCtx::resolve` keeping any accepted name inside the run's folder. Chromium's own sandbox is on: a renderer shows its own user namespace and `Seccomp: 2`, and a test fails if `--no-sandbox` is in its arguments on a Mac. Chromium asks the network for nothing the page did not ask, with step 1's policy; without the policy it asks for the hosts §12.2 item 8 lists (the control). No VM, container or profile outlives the run. A VM whose client was SIGKILLed (M-C9's case) is stopped by mecha's startup sweep by label, a live run's VM survives another mecha's start (the control), and a label query that fails refuses the start. The built image boots under the pinned kernel with `--read-only` (M-C4), checked by name. A Mac whose pinned `container` is missing, or cannot start a VM that reports no device but `lo`, refuses the start; a VM that fails at a call refuses that call. |
+| 7 | The open browser on macOS (§12): Chromium in a Linux VM with no network device (Apple's `container`), one VM per run, driven and proxied over the VM's standard input and output by the inside program both systems share (BRM2). | Every test below needs `container`, which GitHub-hosted macOS runners cannot run (`APPLE-CONTAINER-RESEARCH.md` §0, §5), so **no pull request gates on them**. They run on the owner's Mac with `MECHA_TEST_REQUIRE_BACKENDS=1`, where a missing `container` fails rather than skips, and the merge records that run. This is weaker than a CI gate, and it is named so; they live in their own test target (`browser_macos_vm`), declared with `required-features = ["macos-vm-tests"]`. The CI macOS arm builds and tests default features only, so it neither builds nor skips them, and nothing there can read as a pass. The Linux clippy job builds with `--all-features`, so the target's body is under `cfg(target_os = "macos")` and compiles to nothing there. On the owner's Mac they run with that feature and `MECHA_TEST_REQUIRE_BACKENDS=1`. With `--network none`, the Mac's LAN, tailnet and VM-gateway addresses are refused by number and by name; the same test with the VM given a network reads each (the control). The Mac's loopback has no route from the VM in any network mode (`127.0.0.1` there is the VM's own), so it is checked as a service on the Mac's loopback that the VM never reaches, with no control. A canary file on the Mac is unread from the VM; the same test with its directory shared by `-v` reads it (the control). A process in the VM cannot open an `AF_VSOCK` socket, nor set up io_uring (which can make a socket without the `socket` call, Linux 5.19+); the same probes without the inside program's seccomp filter succeed (the control). Every connection the page makes arrives at step 1's proxy, which vets it as on Linux. The browser tool's egress class is `Chosen` with the Mac's own launch configuration (`--network none`, no device but `lo`), asserted by a test, as §3 requires: the VM has no network device and still reaches the whole public web through the pipe. A download is capped by the bytes the Mac side receives, not the size the VM offers: an offer over the cap is refused before a byte crosses, one that declares less and then sends more is cut off at the cap with nothing over it written, and one under it lands in the run's folder through `ToolCtx::resolve`. The offered name is untrusted too: a name with `/`, `..`, NUL or a leading `.` is refused, and a test shows `ToolCtx::resolve` keeping any accepted name inside the run's folder. Chromium's own sandbox is on: a renderer shows its own user namespace and `Seccomp: 2`, and a test fails if `--no-sandbox` is in its arguments on a Mac. Chromium asks the network for nothing the page did not ask, with step 1's policy; without the policy it asks for the hosts §12.2 item 8 lists (the control). No VM, container or profile outlives the run. A VM whose client and owner were SIGKILLed (M-C9's case) is stopped by mecha's startup sweep, a live run's VM survives another mecha's start (the control), and a label query that fails refuses the start. The pipe carries random bytes byte-exact both ways (§12.2 item 4). The CI macOS arm type-checks the test target with `cargo test --no-run --features macos-vm-tests`, so a compile break there is not found first on the owner's Mac. The built image boots under the pinned kernel with `--read-only` (M-C4), checked by name. A Mac whose pinned `container` is missing, or cannot start a VM that reports no device but `lo`, refuses the start; a VM that fails at a call refuses that call. |
 
 A new feature starts at `ARCHITECTURE.md` §Features, *Adding a feature*.
 
@@ -666,18 +666,22 @@ what narrow the first step; nothing here removes the second.
   file check of the jail, the real-browser tests, and the fail-closed rule
   restated for the pipe (a jail or pipe that cannot be built refuses the
   start, and one that fails at a call refuses the call). It adds the
-  relay's own tests: each protocol error, a stalled stream not stalling
+  relay's own tests: bytes carried exact both ways, each protocol error, a stalled stream not stalling
   CDP or another stream, and the pipe's death.
 - **One inside program for both systems (BRM2).** The inside program and
   its policy are the same on both, and so are Chromium's flags but one,
   `--no-sandbox`, which a probe at start decides, by a rule that differs
   by wall.
-  Chromium's namespace sandbox needs unprivileged user namespaces. A Linux
-  host with `kernel.apparmor_restrict_unprivileged_userns=1`
-  (`SANDBOX-RESEARCH.md`) refuses them inside `bwrap`, and gets
-  `--no-sandbox`. A host that allows them, and the Mac's VM (§12.2 item
-  7), runs Chromium's sandbox. On a Mac a probe that finds no user
-  namespaces refuses the start rather than dropping the layer, because
+  Chromium's namespace sandbox needs a user namespace nested in the
+  jail's. On a Linux host whose `bwrap` runs but whose AppArmor refuses a
+  nested namespace (the case step 1 met, `chrome.rs`'s module note), the
+  probe finds none and Chromium gets `--no-sandbox`. A host with
+  `kernel.apparmor_restrict_unprivileged_userns=1` and no profile for
+  `bwrap` cannot build the jail at all (`SANDBOX-RESEARCH.md`,
+  `sandbox::diagnose`) and refuses the start by §3's rule, so it never
+  reaches this choice. A host that allows nesting, and the Mac's VM
+  (§12.2 item 7), runs Chromium's sandbox. On a Mac a probe that finds no
+  user namespaces refuses the start rather than dropping the layer, because
   there the layer was measured to work. So two things differ by wall:
   this rule, and the wall itself: `bwrap --unshare-all` on Linux, a VM with
   `--network none` on a Mac. It is built in `browser::relay`, and the frame
@@ -695,8 +699,11 @@ what narrow the first step; nothing here removes the second.
     neither CDP nor another stream.
 - **The inside program denies vsock.** Before it starts Chromium, it sets
   `NO_NEW_PRIVS` and installs a seccomp filter that fails
-  `socket(AF_VSOCK, …)`. Chromium inherits it, and its own filters stack
-  on top.
+  `socket(AF_VSOCK, …)` and `io_uring_setup` (whose `IORING_OP_SOCKET`
+  makes a socket without the `socket` call), and kills a process of any
+  architecture but x86_64 and aarch64, which also closes i386's
+  `socketcall`. Chromium inherits it, and its own filters stack on top. It
+  is `browser::relay`'s, built once for both walls (#1106).
 - **Downloads cross on the pipe, never by a share.** Chromium saves inside
   the VM. The inside program offers the file on stream 0 (base name and
   size). Both are the untrusted side's word. The name is refused if it
@@ -722,14 +729,15 @@ what narrow the first step; nothing here removes the second.
 - **One VM per run, reaped by name.** The profile is new per run (§3), and
   a VM that ends with the run takes everything it held. A killed client
   does not end it (M-C9, §12.4), so each VM is started with `--name
-  mecha-browser-<run id>` and `--label mecha.browser=<run id>`, stopped by
-  name at the run's end whatever happened to the client, and swept by label
-  when mecha starts. Several mecha processes at once is the ordinary case,
-  so the sweep stops only a VM whose run is no longer in flight (as
-  `runmarker` answers it, and as the other sweeps here gate on the holder
-  being gone); a live run's VM is never touched. An unreadable marker
-  counts as in flight, so its VM is spared, and the spared VM is reported
-  (`doctor` and the start's log), never silent. That rests on M-C15 (labels queryable in `list
+  mecha-browser-<run id>` and labels naming its owner (`--label
+  mecha.browser.pid=<pid>` and `mecha.browser.started=<process start
+  time>`, so a reused pid is not mistaken for the owner), stopped by name
+  at the run's end whatever happened to the client, and swept when mecha
+  starts. The sweep stops a VM whose owning process is gone, by
+  `process_alive` as `permit.rs` and `jobs.rs` sweep, never by
+  `runmarker`, which records only triggers and delegated tasks. A VM
+  whose owner is alive belongs to a run in flight and is not touched;
+  that is not a VM outliving its run.
   --format json`, research §3). A reaper that cannot run (the label query
   fails) refuses the start, never leaks VMs (research §3's rule).
   Research §2: the VM is `--memory` plus 128 MiB, and pages freed in the
