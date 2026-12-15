@@ -85,17 +85,23 @@ pub struct Reading {
     pub text: String,
     /// Whether the outline was cut at [`MAX_READING`].
     pub cut: bool,
+    /// The last navigation was still loading when the wait ended.
+    pub load_timed_out: bool,
 }
 
 impl Reading {
     /// The reading as a model is shown it.
     pub fn render(&self) -> String {
         let mut out = format!(
-            "address: {}\ntitle: {}\n\n{}",
+            "address: {}\ntitle: {}\n",
             quote(&self.url),
             quote(&self.title),
-            self.text
         );
+        if self.load_timed_out {
+            out.push_str("(the page did not finish loading in time and may be incomplete)\n");
+        }
+        out.push('\n');
+        out.push_str(&self.text);
         if self.cut {
             out.push_str(&format!(
                 "\n(the page is longer than {MAX_READING} characters and was cut here)"
@@ -314,6 +320,8 @@ fn visit(
 pub struct Page {
     cdp: Arc<Cdp>,
     session: String,
+    main_frame: String,
+    load_timed_out: bool,
     /// The last reading's references, to DOM nodes.
     refs: HashMap<String, i64>,
 }
@@ -324,11 +332,15 @@ impl Page {
         let target = cdp
             .call(None, "Target.createTarget", json!({"url": "about:blank"}))
             .await?;
+        let main_frame = target["targetId"]
+            .as_str()
+            .context("the browser did not name its tab")?
+            .to_string();
         let attached = cdp
             .call(
                 None,
                 "Target.attachToTarget",
-                json!({"targetId": target["targetId"], "flatten": true}),
+                json!({"targetId": main_frame, "flatten": true}),
             )
             .await?;
         let session = attached["sessionId"]
@@ -341,6 +353,8 @@ impl Page {
         Ok(Page {
             cdp,
             session,
+            main_frame,
+            load_timed_out: false,
             refs: HashMap::new(),
         })
     }
@@ -357,15 +371,27 @@ impl Page {
         // References name the page as it was; an action may change it, and
         // one that fails may have changed it too.
         self.refs.clear();
-        let mut events = self.cdp.events();
-        let session = self.session.clone();
+        let events = self.cdp.events();
         let done = act.await?;
-        let ours = |e: &Event| e.session.as_deref() == Some(session.as_str());
-        // Did it start loading anything?
+        self.wait_for_load(events, LOAD_TIMEOUT).await;
+        Ok(done)
+    }
+
+    async fn wait_for_load(
+        &mut self,
+        mut events: tokio::sync::broadcast::Receiver<Event>,
+        timeout: Duration,
+    ) {
+        // A page target's id is its main frame's id. An iframe shares the
+        // session and can finish its empty document while the parser waits.
+        let ours = |e: &Event| e.session.as_deref() == Some(self.session.as_str());
+        let main = |e: &Event| e.params["frameId"] == self.main_frame;
         let started = tokio::time::timeout(SETTLE, async {
             loop {
                 match events.recv().await {
-                    Ok(e) if ours(&e) && e.method == "Page.frameStartedLoading" => return true,
+                    Ok(e) if ours(&e) && main(&e) && e.method == "Page.frameStartedLoading" => {
+                        return true
+                    }
                     // Events were missed, not ended: keep listening, or a
                     // busy page reads as one where nothing happened.
                     Ok(_) | Err(RecvError::Lagged(_)) => {}
@@ -376,15 +402,15 @@ impl Page {
         .await
         .unwrap_or(false);
         if started {
-            let _ = tokio::time::timeout(LOAD_TIMEOUT, async {
+            self.load_timed_out = tokio::time::timeout(timeout, async {
                 loop {
                     match events.recv().await {
-                        // A page restored from the back-forward cache
-                        // stops loading without a load event.
+                        // loadEventFired is for the whole page and carries no frameId.
+                        // Restoring from the back-forward cache can give only a stop.
                         Ok(e)
                             if ours(&e)
                                 && (e.method == "Page.loadEventFired"
-                                    || e.method == "Page.frameStoppedLoading") =>
+                                    || (main(&e) && e.method == "Page.frameStoppedLoading")) =>
                         {
                             return
                         }
@@ -393,9 +419,9 @@ impl Page {
                     }
                 }
             })
-            .await;
+            .await
+            .is_err();
         }
-        Ok(done)
     }
 
     /// Open `address`. An address that is refused, or that fails to load,
@@ -434,6 +460,7 @@ impl Page {
             title: entry["title"].as_str().unwrap_or("").to_string(),
             text,
             cut,
+            load_timed_out: self.load_timed_out,
         })
     }
 
@@ -506,15 +533,30 @@ impl Page {
         self.call("DOM.focus", json!({"backendNodeId": node}))
             .await
             .context("the element cannot take text")?;
-        // Selected, so what is typed replaces what was there.
-        self.call(
+        // Focus also succeeds on buttons, links and lists. Check the
+        // focused node before inserting anything or sending Enter.
+        let editable = self.call(
             "Runtime.callFunctionOn",
             json!({
                 "objectId": object,
-                "functionDeclaration": "function() { if (this.select) this.select(); }",
+                "functionDeclaration": "function() {
+                    if (!this.matches(':focus')) return false;
+                    if (this.isContentEditable) return true;
+                    if (this.readOnly || this.matches(':disabled')) return false;
+                    if (this.localName !== 'textarea' &&
+                        !(this.localName === 'input' &&
+                          ['text', 'search', 'tel', 'url', 'email', 'password', 'number'].includes(this.type)))
+                        return false;
+                    this.select();
+                    return true;
+                }",
+                "returnByValue": true,
             }),
         )
         .await?;
+        if editable["result"]["value"] != true {
+            bail!("the element cannot take text");
+        }
         self.call("Input.insertText", json!({"text": text})).await?;
         if !submit {
             return Ok(());
@@ -614,6 +656,102 @@ mod tests {
         })
     }
 
+    // A tab that accepts focus but reports that the node takes no text.
+    // Replies travel over the same pipe protocol as real readings.
+    fn tab() -> Page {
+        use tokio::io::{duplex, AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let (from, mut replies) = duplex(4096);
+        let (calls, to) = duplex(4096);
+        tokio::spawn(async move {
+            let mut calls = BufReader::new(calls).split(0);
+            while let Ok(Some(bytes)) = calls.next_segment().await {
+                let call: Value = serde_json::from_slice(&bytes).unwrap();
+                let result = match call["method"].as_str().unwrap() {
+                    "DOM.resolveNode" => json!({"object":{"objectId":"button"}}),
+                    "Runtime.callFunctionOn" => json!({"result":{"value":false}}),
+                    "Accessibility.getFullAXTree" => json!({"nodes":[]}),
+                    "Page.getNavigationHistory" => json!({"entries":[{}]}),
+                    "DOM.focus" | "Input.insertText" => json!({}),
+                    other => panic!("unexpected call {other}"),
+                };
+                let reply = json!({"id":call["id"], "result":result});
+                replies
+                    .write_all(format!("{reply}\0").as_bytes())
+                    .await
+                    .unwrap();
+            }
+        });
+        Page {
+            cdp: Arc::new(Cdp::over(from, to)),
+            session: "tab".into(),
+            main_frame: "top".into(),
+            load_timed_out: false,
+            refs: HashMap::from([("e1".into(), 1)]),
+        }
+    }
+
+    #[tokio::test]
+    async fn focus_alone_does_not_allow_typing() {
+        let err = tab().type_text("e1", "words", false).await.unwrap_err();
+        assert!(err.to_string().contains("cannot take text"), "{err}");
+    }
+
+    fn frame(method: &str, id: &str) -> Event {
+        Event {
+            session: Some("tab".into()),
+            method: method.into(),
+            params: json!({"frameId":id}),
+        }
+    }
+
+    #[tokio::test]
+    async fn an_iframe_cannot_finish_the_main_load() {
+        let mut page = tab();
+        let (events, queue) = tokio::sync::broadcast::channel(8);
+        events
+            .send(frame("Page.frameStartedLoading", "top"))
+            .unwrap();
+        events
+            .send(frame("Page.frameStartedLoading", "child"))
+            .unwrap();
+        events
+            .send(frame("Page.frameStoppedLoading", "child"))
+            .unwrap();
+        let wait = page.wait_for_load(queue, LOAD_TIMEOUT);
+        tokio::pin!(wait);
+        assert!(futures::poll!(&mut wait).is_pending());
+        events
+            .send(frame("Page.frameStoppedLoading", "top"))
+            .unwrap();
+        assert!(futures::poll!(&mut wait).is_ready());
+    }
+
+    #[tokio::test]
+    async fn a_reading_says_when_the_load_timed_out() {
+        let mut page = tab();
+        let (events, queue) = tokio::sync::broadcast::channel(8);
+        events
+            .send(frame("Page.frameStartedLoading", "top"))
+            .unwrap();
+        page.wait_for_load(queue, Duration::ZERO).await;
+        let warning = "did not finish loading";
+        assert!(page.read().await.unwrap().render().contains(warning));
+
+        let queue = events.subscribe();
+        events
+            .send(frame("Page.frameStartedLoading", "top"))
+            .unwrap();
+        events
+            .send(Event {
+                method: "Page.loadEventFired".into(),
+                session: Some("tab".into()),
+                params: json!({}),
+            })
+            .unwrap();
+        page.wait_for_load(queue, Duration::ZERO).await;
+        assert!(!page.read().await.unwrap().render().contains(warning));
+    }
+
     #[test]
     fn an_address_is_opened_only_over_http() {
         assert!(check_address("https://example.com/a?b=1").is_ok());
@@ -711,6 +849,7 @@ mod tests {
             title: "t".into(),
             text,
             cut,
+            load_timed_out: false,
         };
         assert!(reading.render().ends_with("was cut here)"));
     }
@@ -798,7 +937,7 @@ mod real {
 <p id="out">nothing yet</p>"#;
     const SECOND: &str = "<!doctype html><title>Second</title><h1>The second page</h1>";
 
-    /// Serves `/`, `/second`, and `/search?…` (which echoes its query).
+    /// Serves the shop and a pair of pages with a parser-blocking script.
     async fn origin() -> u16 {
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
             .await
@@ -814,7 +953,19 @@ mod real {
                     let n = stream.read(&mut buf).await.unwrap_or(0);
                     let head = String::from_utf8_lossy(&buf[..n]).into_owned();
                     let path = head.split(' ').nth(1).unwrap_or("/").to_string();
-                    let body = if path == "/" {
+                    let mut mime = "text/html";
+                    let body = if path == "/slow.js" {
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        mime = "application/javascript";
+                        "// done".into()
+                    } else if path == "/frames" || path == "/noframe" {
+                        let frame = if path == "/frames" {
+                            "<iframe src='/inner'></iframe>"
+                        } else {
+                            ""
+                        };
+                        format!("<!doctype html><h1>Top</h1>{frame}<script src='/slow.js'></script><p>after the slow script</p>")
+                    } else if path == "/" {
                         HOME.to_string()
                     } else if path == "/second" {
                         SECOND.to_string()
@@ -824,7 +975,7 @@ mod real {
                         String::new()
                     };
                     let reply = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                         body.len()
                     );
                     let _ = stream.write_all(reply.as_bytes()).await;
@@ -864,6 +1015,16 @@ mod real {
         let mut page = Page::open(chrome.cdp_handle()).await.unwrap();
         let home = format!("http://shop.example:{port}/");
 
+        for path in ["noframe", "frames"] {
+            let start = std::time::Instant::now();
+            page.goto(&format!("{home}{path}")).await.unwrap();
+            let elapsed = start.elapsed();
+            let reading = page.read().await.unwrap();
+            let saw_late_text = reading.text.contains("after the slow script");
+            eprintln!("/{path}: goto took {elapsed:?}, saw late text = {saw_late_text}");
+            assert!(saw_late_text && !reading.load_timed_out, "{reading:?}");
+        }
+
         page.goto(&home).await.unwrap();
         let reading = page.read().await.unwrap();
         assert_eq!(reading.title, "Home");
@@ -882,6 +1043,17 @@ mod real {
             "{}",
             reading.text
         );
+
+        for role in ["button", "link", "combobox"] {
+            let reading = page.read().await.unwrap();
+            let target = reference(&reading, role);
+            let err = page.type_text(&target, "oops", false).await.unwrap_err();
+            assert!(
+                err.to_string().contains("cannot take text"),
+                "{role}: {err}"
+            );
+        }
+        let reading = page.read().await.unwrap();
 
         // A link, and back.
         let link = reference(&reading, "link \"Second page\"");
