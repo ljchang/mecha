@@ -79,6 +79,12 @@ Records these wrote still load.
   events on the page, marked as old. Read-only in this release. Behind it,
   `mecha-mail events --from … --to …` prints every calendar's events in a
   window as JSON. The tab is shown while mail is on.
+- **Guests from the calendar tab.** The form for a new event, and for a
+  change, has a **Guests** field: addresses, invited by the calendar
+  itself when the save is sent, with no outbox draft. The five-second
+  undo says how many people are told, and on a Google calendar you can
+  choose not to tell them. An invitation mecha writes for you is still
+  reviewed in the outbox.
 - **Repeating events from the calendar tab.** A new event can repeat every
   day, weekday, week, month or year, until a last day or for good. An
   event that repeats now has **Edit this one** and **Delete this one**,

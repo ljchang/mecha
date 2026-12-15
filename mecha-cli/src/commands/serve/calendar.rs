@@ -610,6 +610,10 @@ fn edit_record(at: DateTime<Utc>, request: &Value, answer: &Value) -> Value {
         };
         record[mark] = json!(true);
     }
+    // How many guests the list it sent named; never who.
+    if let Some(list) = request["attendees"].as_array() {
+        record["guests"] = json!(list.len());
+    }
     record
 }
 
@@ -641,8 +645,9 @@ fn edit_request(mut body: Value, zone: Tz) -> Result<Value, String> {
 ///
 /// **The owner's door, and no tool's**: nothing wraps this route, as
 /// nothing wraps the outbox's approve. The write goes to the provider
-/// through `mecha-mail event`, which refuses guests; an event with guests
-/// is drafted through the outbox.
+/// through `mecha-mail event`. It may name guests, who are invited at once:
+/// the owner's own page is the review (`CALENDAR-DESIGN.md` §6, C10). A
+/// model's invitation is still drafted through the outbox.
 ///
 /// Every cached month is dropped after a write the provider accepted, since
 /// an event may have moved between months, and the answer says whether the
@@ -893,6 +898,12 @@ mod tests {
                 "calendar_id": "c", "event_id": "new1", "notify": true})
         );
         assert!(!record.to_string().contains("Lunch"));
+        // Guests are a count on the line, never who.
+        let mut invited = request.clone();
+        invited["attendees"] = json!(["wen@lab.example.edu", "ito@example.org"]);
+        let line = edit_record(at, &invited, &answer);
+        assert_eq!(line["guests"], 2);
+        assert!(!line.to_string().contains("example"));
         // A change or a delete is recorded under the id it named.
         let gone = json!({"op": "delete", "account": "work", "calendar_id": "c", "event_id": "e9"});
         assert_eq!(

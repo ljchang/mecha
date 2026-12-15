@@ -1831,8 +1831,9 @@ fn window_calendar(cal: &Value, events: Option<Result<Vec<Value>, String>>) -> V
 /// **This is the owner's door and no tool's.** A model's calendar write
 /// stages through the outbox (`calendar_hold` apart); this one goes to the
 /// provider, because the owner's own click on the owner's own page is the
-/// approval a card would ask for (`CALENDAR-DESIGN.md` §3.4). It carries no
-/// guests: an event with invitees is created through the outbox.
+/// approval a card would ask for (`CALENDAR-DESIGN.md` §3.4). That holds
+/// for its guests too (ruled 2026-12-14): an invitation the owner writes
+/// here goes from the provider at once (`crate::guests`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct OwnerEdit {
     pub op: OwnerOp,
@@ -1860,6 +1861,9 @@ pub struct OwnerEdit {
     /// For an occurrence of a series: the occurrence alone (`false`), or
     /// it and every one after it (`crate::series`).
     pub following: bool,
+    /// The event's guests, whole: a create's invitees, or on a change the
+    /// list as it should now stand. `None` leaves the guests alone.
+    pub attendees: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1912,6 +1916,10 @@ impl OwnerEdit {
             all_day,
             timezone: text("timezone")?,
             notify: v["notify"].as_bool().unwrap_or(true),
+            attendees: match &v["attendees"] {
+                Value::Null => None,
+                list => Some(crate::guests::parse(list)?),
+            },
             following: match v["scope"].as_str() {
                 None if v["scope"].is_null() => false,
                 Some("one") => false,
@@ -1953,8 +1961,17 @@ impl OwnerEdit {
         if edit.repeat.is_some() && op != OwnerOp::Create {
             return Err("`repeat` is set when an event is created".into());
         }
-        if v.get("attendees").is_some() {
-            return Err("an event with guests is created through the outbox, not here".into());
+        if edit.attendees.is_some() {
+            if op == OwnerOp::Delete {
+                return Err("a delete names no guests".into());
+            }
+            // The new series takes the old one's guests as they are.
+            if edit.following {
+                return Err(
+                    "guests are changed on one occurrence, or in the provider's own calendar"
+                        .into(),
+                );
+            }
         }
         match op {
             OwnerOp::Create => {
@@ -2521,7 +2538,7 @@ impl MailTools {
                     start_time: edit.start_time.clone().unwrap_or_default(),
                     end_time: edit.end_time.clone().unwrap_or_default(),
                     location: edit.location.clone(),
-                    attendees: Vec::new(),
+                    attendees: edit.attendees.clone().unwrap_or_default(),
                     all_day: edit.all_day.unwrap_or(false),
                     timezone: edit.timezone.clone(),
                     private: false,
@@ -2530,6 +2547,22 @@ impl MailTools {
                     e.map(window_event).unwrap_or(Value::Null)
                 };
                 match (edit.op, account.provider) {
+                    // With guests, the insert is this door's own: whether
+                    // they are told is the owner's choice, where
+                    // `create_event` always tells them.
+                    (OwnerOp::Create, Provider::Google) if edit.attendees.is_some() => {
+                        let request = create();
+                        let mut body = gcal::create_body(&request);
+                        if let Some(repeat) = &edit.repeat {
+                            let zone = request.timezone.as_deref().unwrap_or("UTC");
+                            body["recurrence"] =
+                                json!([gcal::rrule(repeat, request.all_day, zone)]);
+                        }
+                        gcal::CalendarProvider::new(t)
+                            .insert_raw(cal, &body, edit.notify)
+                            .await
+                            .map(|e| to_value(serde_json::to_value(e)))
+                    }
                     (OwnerOp::Create, Provider::Google) => gcal::CalendarProvider::new(t)
                         .create_event_repeating(cal, &create(), edit.repeat.as_ref())
                         .await
@@ -2549,10 +2582,21 @@ impl MailTools {
                             all_day: edit.all_day,
                             timezone: edit.timezone.clone(),
                         };
-                        gcal::CalendarProvider::new(t)
-                            .update_event_notifying(cal, id, &request, Some(edit.notify))
-                            .await
-                            .map(|e| to_value(serde_json::to_value(e)))
+                        let p = gcal::CalendarProvider::new(t);
+                        match &edit.attendees {
+                            // One patch, so guests hear of one change.
+                            Some(list) => {
+                                let now = p.event_raw(cal, id).await?;
+                                let mut body = gcal::update_body(&request);
+                                body["attendees"] = crate::guests::google_merge(&now, list);
+                                p.patch_event(cal, id, &body, edit.notify).await
+                            }
+                            None => {
+                                p.update_event_notifying(cal, id, &request, Some(edit.notify))
+                                    .await
+                            }
+                        }
+                        .map(|e| to_value(serde_json::to_value(e)))
                     }
                     (OwnerOp::Update, Provider::Outlook) => {
                         let request = mcal::UpdateEventRequest {
@@ -2565,10 +2609,17 @@ impl MailTools {
                             all_day: edit.all_day,
                             timezone: edit.timezone.clone(),
                         };
-                        mcal::OutlookCalendarProvider::new(t)
-                            .update_event(id, &request)
-                            .await
-                            .map(|e| to_value(serde_json::to_value(e)))
+                        let p = mcal::OutlookCalendarProvider::new(t);
+                        match &edit.attendees {
+                            Some(list) => {
+                                let now = p.event_raw(id).await?;
+                                let mut body = mcal::update_body(&request);
+                                body["attendees"] = crate::guests::graph_merge(&now, list);
+                                p.patch_event(cal, id, &body).await
+                            }
+                            None => p.update_event(id, &request).await,
+                        }
+                        .map(|e| to_value(serde_json::to_value(e)))
                     }
                     (OwnerOp::Delete, Provider::Google) => gcal::CalendarProvider::new(t)
                         .delete_event_notifying(cal, id, edit.notify)
@@ -4238,10 +4289,15 @@ mod tests {
         assert!(ok.event_id.is_none() && ok.notify);
         assert!(!with(serde_json::json!({"notify": false})).unwrap().notify);
 
-        // Guests never ride this door, whatever else is right.
-        assert!(with(serde_json::json!({"attendees": ["a@example.org"]}))
+        // Guests ride this door as a whole list of addresses (ruled
+        // 2026-12-14); `null` leaves an event's guests alone.
+        let invited =
+            with(serde_json::json!({"attendees": ["a@example.org", "A@example.org"]})).unwrap();
+        assert_eq!(invited.attendees, Some(vec!["a@example.org".to_string()]));
+        assert_eq!(ok.attendees, None);
+        assert!(with(serde_json::json!({"attendees": ["nobody"]}))
             .unwrap_err()
-            .contains("outbox"));
+            .contains("not an address"));
         for (patch, why) in [
             (serde_json::json!({"op": "move"}), "op"),
             (serde_json::json!({"account": ""}), "account"),
@@ -4350,6 +4406,20 @@ mod tests {
         assert!(update(serde_json::json!({"scope": "all"}))
             .unwrap_err()
             .contains("scope"));
+        // An emptied list is a change; guests are not changed from one
+        // occurrence on, and a delete names none.
+        assert_eq!(
+            update(serde_json::json!({"attendees": []}))
+                .unwrap()
+                .attendees,
+            Some(vec![])
+        );
+        assert!(update(serde_json::json!({"scope": "following", "timezone": "UTC", "attendees": ["a@example.org"]}))
+            .unwrap_err()
+            .contains("one occurrence"));
+        assert!(OwnerEdit::parse(&serde_json::json!({"op": "delete", "account": "work", "calendar_id": "c", "event_id": "e", "attendees": []}))
+            .unwrap_err()
+            .contains("names no guests"));
         assert!(with(serde_json::json!({"scope": "following"}))
             .unwrap_err()
             .contains("already repeats"));

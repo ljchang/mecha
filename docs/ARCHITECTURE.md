@@ -5996,9 +5996,16 @@ and the day, week and month views) are what is built.
   else** (`CALENDAR-DESIGN.md` §3.4). `POST /api/calendar/event` hands one
   `mecha_mail::unified::OwnerEdit` to `mecha-mail event` on its stdin, so a
   title is never an argument; no tool wraps the route or the verb, and a
-  model's calendar write still stages through the outbox. The verb refuses
-  guests (an invitation is an outbox card), and refuses a malformed request
-  before a token is spent. `serve` sets the zone from `[agent] timezone`,
+  model's calendar write still stages through the outbox. The owner's own
+  request may name guests (ruled 2026-12-14; `mecha_mail::guests`): the
+  whole list, as addresses, and the invitation goes from the provider when
+  the held save is sent. A change sends back the provider's own entry for
+  each guest who stays, so what they answered is kept. With guests the
+  verb can reach a third party, and no tool wraps it; a run holding
+  `shell` is kept from typing it by a confined shell having no network,
+  and by name with a `forbid` rule on `["mecha-mail", "event"]`, which an
+  install whose shell is not confined should carry. The verb refuses a
+  malformed request before a token is spent. `serve` sets the zone from `[agent] timezone`,
   whatever the page sent. The page holds a save or a delete for `HOLD_MS`,
   where Undo or `z` takes it back; leaving the tab or closing the page
   sends it. It sends only

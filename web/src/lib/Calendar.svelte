@@ -11,7 +11,7 @@
   import {
     weekStart, weekDates, weekday, addMonths, nowIn, layers, eventsOf, placeDays, placeMonth, clock, choicesFrom, mayAdopt,
     dayLabel, whenLine, asOf, ageSeconds, troubles, layerHues, DAY_NAMES, MIN_DRAWN, VIEWS, viewOf, monthOf, pageBy, rangeLabel,
-    draftAt, draftOf, editBody, deleteBody, guestLine, HOLD_MS, REPEATS,
+    draftAt, draftOf, editBody, deleteBody, guestLine, reached, HOLD_MS, REPEATS,
     STALE_AFTER, REFRESH_EVERY, SETTLE_MS, mayRefresh,
   } from './calendar.js';
 
@@ -164,11 +164,14 @@
   function save() {
     const out = editBody(form, formWas);
     if (out.error) return (formError = out.error);
-    const { guests = 0, quiet = false, title, one_of_many } = form;
+    const { quiet = false, title, one_of_many } = form;
+    // Everyone the act reaches: who was invited, or who now is.
+    const guests = reached(formWas?.guests_text, out.body?.attendees);
+    const quietNow = form.op === 'create' ? !!writable.find((c) => c.account === form.account && c.id === form.calendar_id)?.quiet : quiet;
     form = null;
     if (out.same) return;
     const act = out.body.op !== 'create' ? 'Changing' : out.body.repeat ? 'Adding a repeating' : 'Adding';
-    hold(out.body, `${act} “${title.trim()}”${reach(one_of_many, out.body.scope === 'following')}`, guests, quiet);
+    hold(out.body, `${act} “${title.trim()}”${reach(one_of_many, out.body.scope === 'following')}`, guests, quietNow);
   }
   // How far an act on one of a series reaches, as the held bar says it.
   const reach = (oneOfMany, following) => (!oneOfMany ? '' : following ? ', this and all following' : ', this one only');
@@ -733,8 +736,11 @@
       {:else}
         <textarea class="fin" rows="3" bind:value={form.description} placeholder="Notes" aria-label="Notes"></textarea>
       {/if}
-      {#if form.op === 'create'}
-        <div class="dline muted">To invite people, ask mecha to schedule it: an invitation is reviewed in the Outbox before it is sent.</div>
+      <label class="frow"><span>Guests</span>
+        <input class="fin" bind:value={form.guests_text} placeholder="Addresses, separated by commas" aria-label="Guests" autocapitalize="off" autocomplete="off" spellcheck="false" />
+      </label>
+      {#if (form.guests_text ?? '').trim()}
+        <div class="dline muted">{form.op === 'create' ? 'They are invited when this is saved, after the five seconds in which you can undo.' : 'Anyone added is invited, and anyone removed is dropped, when this is saved.'}</div>
       {/if}
       {#if formError}<div class="warnline">{formError}</div>{/if}
       <div class="dacts">

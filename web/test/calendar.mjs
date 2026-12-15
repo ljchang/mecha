@@ -313,7 +313,7 @@ assert.equal(layerHues(null).size, 0);
 
 // The owner's edits: forms in wall clock, and only what changed is sent.
 {
-  const { draftAt, draftOf, editBody, deleteBody, guestLine } = await import('../src/lib/calendar.js');
+  const { draftAt, draftOf, editBody, deleteBody, guestLine, guestsOf, reached } = await import('../src/lib/calendar.js');
   const cal = { account: 'work', id: 'c' };
   const fresh = draftAt('2026-12-15', 9 * 60 + 40, cal);
   assert.deepEqual([fresh.date, fresh.start, fresh.end_date, fresh.end], ['2026-12-15', '09:30', '2026-12-15', '10:30']);
@@ -355,6 +355,32 @@ assert.equal(layerHues(null).size, 0);
   assert.deepEqual([was.date, was.start, was.end], ['2026-12-15', '14:00', '15:00']);
   assert.deepEqual(editBody({ ...was }, was), { same: true });
   assert.deepEqual(editBody({ ...was, title: 'Review 2' }, was).body, { op: 'update', account: 'work', calendar_id: 'c', event_id: 'e1', title: 'Review 2' });
+  // Guests are typed as addresses and sent as the whole list: on a create
+  // when there are any, on a change only when the list is another list.
+  assert.deepEqual(guestsOf(' wen@lab.example.edu, ito@example.org;WEN@lab.example.edu ').list, ['wen@lab.example.edu', 'ito@example.org']);
+  assert.deepEqual(guestsOf('').list, []);
+  assert.ok(guestsOf(Array(101).fill('a@x.org').join(' ')).error);
+  assert.ok(guestsOf(`${'a'.repeat(250)}@x.org`).error);
+  for (const bad of ['wen', 'wen@lab', '@example.org', 'a@b@example.org', 'wen@.org', 'wen@lab.']) assert.ok(guestsOf(bad).error, bad);
+  assert.deepEqual(editBody({ ...fresh, title: 'x', guests_text: 'wen@lab.example.edu' }).body.attendees, ['wen@lab.example.edu']);
+  assert.equal(editBody({ ...fresh, title: 'x' }).body.attendees, undefined);
+  assert.ok(editBody({ ...fresh, title: 'x', guests_text: 'wen' }).error);
+  const withGuests = { ...was, guests_text: 'wen@lab.example.edu, ito@example.org' };
+  assert.deepEqual(editBody({ ...withGuests, guests_text: 'ito@example.org  Wen@lab.example.edu' }, withGuests), { same: true });
+  assert.deepEqual(editBody({ ...withGuests, guests_text: 'ito@example.org' }, withGuests).body.attendees, ['ito@example.org']);
+  assert.deepEqual(editBody({ ...withGuests, guests_text: '' }, withGuests).body.attendees, []);
+  assert.ok(editBody({ ...withGuests, guests_text: '', scope: 'following' }, withGuests).error);
+  // A guest the provider reported and the form would not take is left
+  // alone by a change that does not touch the field.
+  const room = { ...was, guests_text: 'room@localhost' };
+  assert.equal(editBody({ ...room, title: 'Review 2' }, room).body.title, 'Review 2');
+  assert.equal(editBody({ ...room, title: 'Review 2' }, room).body.attendees, undefined);
+  assert.ok(editBody({ ...room, guests_text: 'room@localhost, wen' }, room).error);
+  // Everyone a save reaches: who is dropped as well as who is added.
+  assert.equal(reached('a@x.org, b@x.org, c@x.org', ['d@x.org']), 4);
+  assert.equal(reached('a@x.org, b@x.org', undefined), 2);
+  assert.equal(reached('A@x.org', ['a@x.org']), 1);
+  assert.equal(reached('', []), 0);
   // One of a series, from this one on: said in the request, never for a
   // change that changes nothing, and not for one that moves the day.
   assert.equal(editBody({ ...was, title: 'Review 2', scope: 'following' }, was).body.scope, 'following');
