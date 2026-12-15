@@ -960,11 +960,14 @@ pub enum StageLever {
     /// `rules propose-retirements --apply`; see `Schedule::retire`.
     Retire,
     SensorsInBrief,
-    /// `[agent] appraisals_in_brief` in the trial home's config — the clean
-    /// appraisals' entry into the diagnostician's brief (row 2f).
+    /// `[agent] appraisals_in_brief`, removed with the clean appraisals'
+    /// entry into the diagnostician's brief (row 2f). It switches nothing
+    /// and runs nothing. Still a name, and still in `ALL`, for the reason
+    /// [`StageLever::Ruminate`] is.
     AppraisalsInBrief,
-    /// `[agent] digests_in_brief` in the trial home's config — the episode
-    /// digests and the citation rule in the diagnostician's brief (P9).
+    /// `[agent] digests_in_brief`, removed with the episode digests and
+    /// the citation rule in the diagnostician's brief (P9). A name only,
+    /// as [`StageLever::AppraisalsInBrief`] is.
     DigestsInBrief,
     /// `[agent] contrast_evidence`, removed with the reflector's contrast
     /// branch on 2026-12-14. It switches nothing and runs nothing. Still a
@@ -3787,19 +3790,14 @@ pub fn child_invocation(
         let change = crate::harness::parse_change(spec)?;
         change.apply_to_agent(&mut config.agent)?;
     }
-    // The stage levers that are config switches rather than verbs: they
-    // ride in the trial home's config; nothing a lifetime runs reads the
-    // three brief switches since `harness ruminate` was removed.
-    // `contrast_evidence` is a removed name and switches nothing.
+    // The stage lever that is a config switch rather than a verb: it rides
+    // in the trial home's config; nothing a lifetime runs reads it since
+    // `harness ruminate` was removed. `appraisals_in_brief`,
+    // `digests_in_brief` and `contrast_evidence` are removed names and
+    // switch nothing.
     let stages = arm.resolve_stages()?;
     if stages.contains(&StageLever::SensorsInBrief) {
         config.agent.sensors_in_brief = false;
-    }
-    if stages.contains(&StageLever::AppraisalsInBrief) {
-        config.agent.appraisals_in_brief = false;
-    }
-    if stages.contains(&StageLever::DigestsInBrief) {
-        config.agent.digests_in_brief = false;
     }
     Ok(ChildInvocation {
         config,
@@ -6317,50 +6315,74 @@ rationale = "r"
         assert!(child.flags.is_empty(), "a switch, not a flag");
     }
 
-    /// Row 2f's lever: the appraisal-off preset reaches
-    /// the trial home's config, and it withholds only the
-    /// appraisals — the sensors stay.
+    /// The two removed brief stages keep their names: a stored manifest
+    /// that names one off still loads, its arm keeps the stage in its
+    /// resolved set, in `ALL`'s order (so the condition hashes as it did),
+    /// and it switches nothing and runs nothing. A new trial home's config
+    /// names neither key.
     #[test]
-    fn appraisals_in_brief_off_rides_in_the_childs_config() {
+    fn the_removed_brief_stages_keep_their_names() {
         let real = crate::config::Config::default();
-        let mut arm = Arm::default();
-        assert!(
-            child_invocation(&real, &arm, None)
+        let plain = toml::to_string(
+            &child_invocation(&real, &Arm::default(), None)
                 .unwrap()
-                .config
-                .agent
-                .appraisals_in_brief
-        );
-        arm.stages_off = vec!["appraisals_in_brief".into()];
-        let child = child_invocation(&real, &arm, None).unwrap();
-        assert!(!child.config.agent.appraisals_in_brief);
-        assert!(child.config.agent.sensors_in_brief);
-        assert!(child.flags.is_empty(), "a switch, not a flag");
-        assert_eq!(StageLever::AppraisalsInBrief.argv(), None);
-    }
-
-    /// P9's lever: on by default, `stages_off` turns the digests off in the
-    /// child's config, and the appraisals stay.
-    #[test]
-    fn digests_in_brief_off_rides_in_the_childs_config() {
-        let real = crate::config::Config::default();
-        let mut arm = Arm::default();
-        assert!(
-            child_invocation(&real, &arm, None)
-                .unwrap()
-                .config
-                .agent
-                .digests_in_brief
-        );
-        arm.stages_off = vec!["digests_in_brief".into()];
-        let child = child_invocation(&real, &arm, None).unwrap();
-        assert!(!child.config.agent.digests_in_brief);
-        assert!(child.config.agent.appraisals_in_brief);
-        assert!(child.flags.is_empty(), "a switch, not a flag");
-        assert_eq!(StageLever::DigestsInBrief.argv(), None);
+                .config,
+        )
+        .unwrap();
+        for (name, stage) in [
+            ("appraisals_in_brief", StageLever::AppraisalsInBrief),
+            ("digests_in_brief", StageLever::DigestsInBrief),
+        ] {
+            assert_eq!(
+                serde_json::from_str::<StageLever>(&format!("\"{name}\"")).unwrap(),
+                stage
+            );
+            assert_eq!(StageLever::parse(name), Some(stage));
+            assert!(StageLever::ALL.contains(&stage));
+            assert_eq!(stage.argv(), None);
+            let arm = Arm {
+                stages_off: vec![name.into()],
+                ..Arm::default()
+            };
+            assert_eq!(arm.resolve_stages().unwrap(), vec![stage]);
+            let child = child_invocation(&real, &arm, None).unwrap();
+            assert!(child.flags.is_empty(), "a name, not a flag");
+            assert_eq!(
+                toml::to_string(&child.config).unwrap(),
+                plain,
+                "and not a switch"
+            );
+            assert!(!plain.contains(name), "the key is rendered nowhere");
+            assert!(!Schedule::default().due_after(10).contains(&stage));
+        }
+        // Where they always were: the condition hash joins this order
+        // unsorted, so a stored arm's resolved list must not move.
+        let arm = Arm {
+            stages_off: vec![
+                "contrast_evidence".into(),
+                "digests_in_brief".into(),
+                "retire".into(),
+                "appraisals_in_brief".into(),
+                "ruminate".into(),
+                "sensors_in_brief".into(),
+            ],
+            ..Arm::default()
+        };
         assert_eq!(
-            StageLever::parse("digests_in_brief"),
-            Some(StageLever::DigestsInBrief)
+            arm.resolve_stages().unwrap(),
+            vec![
+                StageLever::Ruminate,
+                StageLever::Retire,
+                StageLever::SensorsInBrief,
+                StageLever::AppraisalsInBrief,
+                StageLever::DigestsInBrief,
+                StageLever::ContrastEvidence,
+            ]
+        );
+        assert_eq!(
+            StageLever::names(),
+            "reflect, learn, validate, ruminate, retire, sensors_in_brief, \
+             appraisals_in_brief, digests_in_brief, contrast_evidence"
         );
     }
 

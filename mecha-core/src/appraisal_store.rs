@@ -1477,47 +1477,6 @@ fn newest_keyed<'a>(
     out
 }
 
-/// A [`CleanRead`] of `rows` through the same admission the store's door
-/// uses ([`Clean::admit`]) — for a test in another module that needs a
-/// `Clean`, which it cannot otherwise build. A tainted row is withheld here
-/// exactly as `AppraisalStore::clean` withholds it.
-#[cfg(test)]
-pub(crate) fn clean_read_of(rows: Vec<TextAppraisal>) -> CleanRead {
-    let mut read = CleanRead::default();
-    for row in rows {
-        match Clean::admit(row) {
-            Some(c) => read.appraisals.push(c),
-            None => read.withheld += 1,
-        }
-    }
-    read
-}
-
-/// A stored appraisal of session `session` in `situation`, clean or
-/// tainted — the shape `AppraisalStore::record` writes, for other modules'
-/// tests.
-#[cfg(test)]
-pub(crate) fn test_row(
-    session: &str,
-    situation: &Situation,
-    clean: bool,
-    at: &str,
-) -> TextAppraisal {
-    serde_json::from_value(serde_json::json!({
-        "id": format!("apr-{session}"),
-        "at": at,
-        "session_id": session,
-        "origin": if clean { "clean" } else { "untrusted" },
-        "taint": {"private": true, "untrusted": !clean},
-        "situation": situation,
-        "model": "local-model",
-        "interpretation": format!("In {session} the owner wanted the date quoted from the mail."),
-        "prediction": "Next time the owner will want the date confirmed.",
-        "lessons": ["Quote the date from the mail when passing it on."],
-    }))
-    .unwrap()
-}
-
 // ─── The store ──────────────────────────────────────────────────────────────
 
 /// What [`AppraisalStore::record`] did.

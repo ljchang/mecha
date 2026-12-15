@@ -14,7 +14,9 @@
 
 use crate::{setup, GlobalOpts};
 use anyhow::{Context, Result};
-use mecha_core::diagnose::{diagnose_system, lifted, parse_proposal, Evidence, Proposal};
+use mecha_core::diagnose::{
+    diagnose_system, lifted, parse_proposal, Evidence, Proposal, DIAGNOSE_INSTRUCTION,
+};
 use mecha_core::message::Block;
 use mecha_core::runlog::{Corpus, Scan};
 use mecha_core::session::Session;
@@ -450,12 +452,6 @@ pub enum DiagnosisOutcome {
     Quoted {
         run: String,
     },
-    /// Refused: the brief showed episodes and the proposal did not cite a
-    /// moment in one of them (P9) — refused before any measurement is paid
-    /// for, and never recorded, like a quoted one.
-    Uncited {
-        why: String,
-    },
     Proposal(Proposal),
 }
 
@@ -598,31 +594,19 @@ pub async fn run_diagnostician(global: &GlobalOpts, evidence: &Evidence) -> Resu
     } else {
         "The provider adapter ignores effort. Do not propose effort changes: they cannot affect a run."
     };
-    // Through `Evidence::conversation`, which opens it carrying private data
-    // when a clean appraisal rides in the brief (row 2f): the interlock knows
-    // only what the conversation's taint tells it.
-    let mut convo = evidence.conversation(&format!("{}\n{applicability}", evidence.instruction()));
+    let mut convo = evidence.conversation(&format!("{DIAGNOSE_INSTRUCTION}\n{applicability}"));
     let outcome = prepared.agent.run(&mut convo, None).await?;
 
-    let Some(mut proposal) = parse_proposal(&outcome.text) else {
+    let Some(proposal) = parse_proposal(&outcome.text) else {
         return Ok(Diagnosis {
             reply: outcome.text,
             outcome: DiagnosisOutcome::NoProposal,
         });
     };
-    // `check_citation` also drops a citation when the brief showed nothing
-    // to cite.
-    if let Err(why) = evidence.check_citation(&mut proposal) {
-        return Ok(Diagnosis {
-            reply: outcome.text,
-            outcome: DiagnosisOutcome::Uncited { why },
-        });
-    }
 
     // What it read, so a lifted sentence can be caught. Every tool result in
     // the conversation — the source it opened, the pages it fetched, the
-    // searches it ran — and, through `lifted`, the appraisals its brief
-    // carried (row 2f): one check over one list of sources.
+    // searches it ran.
     // And what any program it ran read (`CODE-MODE-DESIGN.md` §7): a handle's
     // bytes never enter a result, but a program can `peek` them into one, or
     // lift them a pass at a time. A child's too, `trusted_output` or not:
@@ -643,7 +627,7 @@ pub async fn run_diagnostician(global: &GlobalOpts, evidence: &Evidence) -> Resu
         .map(String::as_str)
         .chain(convo.program_calls.iter().filter_map(|p| p.text()))
         .collect();
-    let quoted = lifted(&proposal, &refs, evidence);
+    let quoted = lifted(&proposal, &refs);
 
     Ok(Diagnosis {
         reply: outcome.text,
@@ -713,10 +697,6 @@ pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
                  from a source is a proposal; a sentence lifted from one is the source's, and a \
                  sentence in the prompt prefix is the longest-lived thing in this system."
             );
-        }
-        DiagnosisOutcome::Uncited { why } => {
-            println!("── proposal ──");
-            println!("REFUSED: {why}");
         }
         DiagnosisOutcome::Proposal(proposal) => {
             println!("── proposal ──");
