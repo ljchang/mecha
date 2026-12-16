@@ -24,7 +24,7 @@ no content, names no session, and writes nothing to the home.
 | Writes | A report to standard output, and the same as JSON on request. Nothing under the mecha home, no ledger, no cache |
 | Puts in the report | Counts, and values from closed vocabularies in the code (`SessionKind`, `StopCause`, `concepts::Kind`, the exclusion reasons of §3). **Never** a session id, a title, a workspace path, a tool or server name, an argument, a result, a digest of any of those, or a pattern key |
 | Holds in memory | One transcript at a time, plus per-session rows of counts and the grouping keys of §5, dropped at exit |
-| Bounds | A transcript over 32 MiB is excluded, not truncated. The bound is the value of `memory_session::authority::SOURCE_MAX`, restated in the census because that module is behind a build feature. A store that is there and cannot be read is reported by name and the measures that needed it print as unknown, never zero. A store nothing has written yet is empty, as `RunMarkers::live_names` reads a missing marker directory |
+| Bounds | A transcript over 32 MiB is excluded, not truncated. The bound is the value of `memory_session::authority::SOURCE_MAX`, restated in the census because that module is behind a build feature. A store that is there and cannot be read is reported by name and the measures that needed it print as unknown, never zero. A store nothing has written yet is empty, as `RunMarkers::live_names` reads a missing marker directory. A torn row inside a readable audit trail (the outbox, the verdict, closure and trigger ledgers) is passed over and counted, as those stores' own readers do, so one bad line cannot cost the reading: the count is printed beside the join it shortens, and for the trigger ledger beside the independence counts, since a row passed over may have been a carry edge. A marker or a question that cannot be read is never passed over (check 11, check 7) |
 
 Step 4 (forgetting) comes before anything that names a session is
 written. The census names none, so it may run before step 4.
@@ -221,7 +221,7 @@ holding a finished call with `is_error`.
 | Succeeded | Retried, and one of those calls did not fail |
 
 The **base rate** is succeeded over scoreable, printed only when
-scoreable is not zero. All seven lines are given three times: all
+scoreable is not zero. All eight lines are given three times: all
 eligible sessions; clean only; and **independent**: clean, not a
 session that received a delivery, and counted once per origin group
 (the group's earliest clean session whose point is scoreable, or failing
@@ -301,10 +301,11 @@ against it.
 **Deliveries are recognised in every build.** `agent::is_recall_delivery`
 matches the memory store's two delivery stems only under the
 `memory-prototype` feature, and a census that could not see them would
-count the sessions that got them as independent. So the two
-stems are defined outside the feature (`tool::transcripts`, re-exported
-by the memory store that writes them), and the census matches those
-same constants in every build. Nothing is restated.
+count the sessions that got them as independent. So the
+census change moves the two stems outside the feature (to
+`tool::transcripts`, re-exported by the memory store that writes them;
+today they sit in `memory_session::recall`, under it), and the census
+matches those same constants in every build. Nothing is restated.
 
 **The census must be the build that wrote the records.** Check 2 counts
 a record kind this build cannot name as `torn`, so an older binary
