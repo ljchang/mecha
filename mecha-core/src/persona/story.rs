@@ -1348,7 +1348,7 @@ cooldown = 0
     }
 
     /// A store with one persona, `mara`, her world on and a student's week.
-    fn store() -> std::path::PathBuf {
+    fn store() -> crate::testdir::TestDir {
         use crate::persona::tests_support::*;
         let dir = scratch();
         crate::persona::create(&dir, &no_lib(), new("mara")).unwrap();

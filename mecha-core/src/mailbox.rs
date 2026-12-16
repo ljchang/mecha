@@ -918,9 +918,9 @@ impl Tool for MessageSendTool {
 mod tests {
     use super::*;
 
-    fn store() -> (std::path::PathBuf, MailboxStore) {
-        let dir = std::env::temp_dir().join(format!("mecha-mailbox-{}", uuid::Uuid::new_v4()));
-        let store = MailboxStore::open(&dir).unwrap();
+    fn store() -> (crate::testdir::TestDir, MailboxStore) {
+        let dir = crate::testdir::TestDir::new("mailbox");
+        let store = MailboxStore::open(dir.as_path()).unwrap();
         (dir, store)
     }
 
@@ -1031,8 +1031,8 @@ mod tests {
 
     #[tokio::test]
     async fn message_send_refuses_while_planning() {
-        let dir = std::env::temp_dir().join(format!("mecha-mailbox-{}", uuid::Uuid::new_v4()));
-        let store = MailboxStore::open(&dir).unwrap();
+        let dir = crate::testdir::TestDir::new("mailbox");
+        let store = MailboxStore::open(dir.as_path()).unwrap();
         let route = Arc::new(MailboxRoute::new(store, true));
         route.set_identity("scout", "s1");
         let tool = MessageSendTool::new(Arc::clone(&route));

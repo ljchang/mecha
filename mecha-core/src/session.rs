@@ -4036,10 +4036,8 @@ mod tests {
     use super::*;
     use crate::message::Block;
 
-    fn tmpdir() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("mecha-session-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn tmpdir() -> crate::testdir::TestDir {
+        crate::testdir::TestDir::new("session")
     }
 
     fn meta_with_id(id: &str) -> SessionMeta {
@@ -4863,7 +4861,8 @@ mod tests {
 
     #[test]
     fn legacy_outcome_loads() {
-        let session = Session::create(&tmpdir(), meta_with_id("20260101T000000-legacy")).unwrap();
+        let dir = tmpdir();
+        let session = Session::create(&dir, meta_with_id("20260101T000000-legacy")).unwrap();
         let mut row = serde_json::to_value(Record::Outcome(RunStats {
             duration_secs: Some(1.5),
             ..Default::default()
@@ -5826,7 +5825,8 @@ mod tests {
     fn the_session_directory_is_owner_only() {
         use std::os::unix::fs::PermissionsExt;
         // A fresh path, so `create` makes the directory itself.
-        let dir = std::env::temp_dir().join(format!("mecha-session-{}", uuid::Uuid::new_v4()));
+        let root = tmpdir();
+        let dir = root.join("sessions");
         Session::create(&dir, meta_with_id("20260101T000000-perms")).unwrap();
 
         // Transcripts hold whatever the tools returned — mail bodies

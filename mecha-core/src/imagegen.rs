@@ -3611,6 +3611,8 @@ pub struct ImageGenerate {
     /// every call so an entry the owner just approved is usable at once.
     /// `None` when the mecha home cannot be resolved.
     library_dir: Option<std::path::PathBuf>,
+    #[cfg(test)]
+    scratch_library: Option<Arc<crate::testdir::TestDir>>,
     /// Who "self" is in this persona's chat (`for_persona_as`, §8.6): its
     /// names and the library character it looks like. `None` outside a
     /// persona chat.
@@ -3782,6 +3784,8 @@ impl ImageGenerate {
             generation: Arc::new(AtomicU64::new(0)),
             description: described(library_dir.as_deref()),
             library_dir,
+            #[cfg(test)]
+            scratch_library: None,
             self_as: None,
             floor: crate::system::floor::SystemConfig::default(),
             seeds: false,
@@ -3952,6 +3956,8 @@ impl ImageGenerate {
             backend: Arc::clone(&self.backend),
             generation: Arc::clone(&self.generation),
             library_dir: self.library_dir.clone(),
+            #[cfg(test)]
+            scratch_library: self.scratch_library.clone(),
             self_as: who,
             // The persona form is where most pictures are made: it keeps the
             // operator's floor, never falls back to the defaults.
@@ -8906,10 +8912,17 @@ mod tests {
         }
     }
 
-    fn tempdir() -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("mecha-imagegen-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    impl ImageGenerate {
+        fn with_scratch_library(self) -> Self {
+            let library = tempdir();
+            let mut tool = self.with_library_dir(library.to_path_buf());
+            tool.scratch_library = Some(Arc::new(library));
+            tool
+        }
+    }
+
+    fn tempdir() -> crate::testdir::TestDir {
+        crate::testdir::TestDir::new("imagegen")
     }
 
     fn reply(status: &str, content_type: &str, body: &[u8]) -> Vec<u8> {
@@ -9184,7 +9197,7 @@ mod tests {
         })
         .unwrap()
         .polling_every(Duration::from_millis(10))
-        .with_library_dir(tempdir())
+        .with_scratch_library()
         .with_seeds()
         // No machine's detector: a test reads the same on every box, and a
         // debug-built RetinaFace on every solo picture took minutes.
@@ -10243,7 +10256,7 @@ mod tests {
             ..Default::default()
         })
         .unwrap()
-        .with_library_dir(tempdir());
+        .with_scratch_library();
         let out = chat
             .call(
                 json!({"scene": {"setting": "a fox"}, "seed": 7}),
@@ -10284,7 +10297,7 @@ mod tests {
 
     /// A workspace holding one photo to edit, and a temp directory holding
     /// what the fake server says it wrote — plus a file nobody named.
-    fn edit_scene() -> (std::path::PathBuf, std::path::PathBuf) {
+    fn edit_scene() -> (crate::testdir::TestDir, std::path::PathBuf) {
         let dir = tempdir();
         std::fs::create_dir_all(dir.join("inbox")).unwrap();
         std::fs::write(dir.join("inbox/me.jpg"), [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3]).unwrap();
@@ -10950,7 +10963,7 @@ mod tests {
 
     /// A library holding approved characters, each with a real (decodable)
     /// portrait and a known source seed, 900 upward.
-    fn library_with(names: &[&str]) -> std::path::PathBuf {
+    fn library_with(names: &[&str]) -> crate::testdir::TestDir {
         let dir = tempdir();
         for (i, name) in names.iter().enumerate() {
             let img = image::RgbImage::from_pixel(2, 2, image::Rgb([40 * i as u8, 10, 10]));
@@ -10985,7 +10998,7 @@ mod tests {
         let (url, seen) = fake(vec![done()], "200 OK").await;
         let dir = tempdir();
         let lib = library_with(&["maya", "john"]);
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let out = t
             .call(
                 json!({"scene": {"setting": "a diner booth at night", "people": two_people()}, "seed": 5}),
@@ -11081,7 +11094,7 @@ mod tests {
         let dir = tempdir();
         let lib = library_with(&["maya", "john"]);
         attach_body(&lib, "john", [71, 2, 2]);
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let call = |who: &str, camera: &str| {
             json!({"scene": {"setting": "a studio", "camera": camera, "people": [
                 {"who": who, "wearing": "a flannel shirt", "doing": "kneading clay",
@@ -11163,7 +11176,7 @@ mod tests {
         let lib = library_with(&["maya", "john"]);
         attach_body(&lib, "maya", [70, 1, 1]);
         attach_body(&lib, "john", [70, 2, 2]);
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let uploads = |seen: &[String]| {
             seen.iter()
                 .filter(|l| l.starts_with("POST /upload/image"))
@@ -11249,7 +11262,7 @@ mod tests {
             Some("left-forearm tattoo".into()),
         )
         .unwrap();
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let out = t
             .call(
                 json!({"scene": {"setting": "a studio", "people": [two_people()[0]]}, "seed": 5}),
@@ -11302,7 +11315,7 @@ mod tests {
         let dir = tempdir();
         let lib = library_with(&["maya", "john"]);
         attach_body(&lib, "maya", [70, 3, 3]);
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let out = t
             .call(
                 json!({"scene": {"setting": "a studio", "people": two_people()}}),
@@ -11337,7 +11350,7 @@ mod tests {
         let (dir, store, lib) = (tempdir(), tempdir(), library_with(&["maya", "john"]));
         attach_body(&lib, "maya", [70, 4, 4]);
         attach_body(&lib, "john", [70, 5, 5]);
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let mut cx = scene_ctx(&dir, &store, "chat-a");
         cx.layers = true;
         let out = t.call(touching_call(), &cx).await.unwrap();
@@ -11369,7 +11382,7 @@ mod tests {
         let (url, seen) = fake(vec![done()], "200 OK").await;
         let (dir, store, lib) = (tempdir(), tempdir(), library_with(&["maya"]));
         attach_body(&lib, "maya", [70, 6, 6]);
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let mut cx = scene_ctx(&dir, &store, "chat-a");
         cx.layers = true;
         let call = json!({"scene": {
@@ -11405,7 +11418,7 @@ mod tests {
         let (url, _) = fake(vec![done(), done(), done()], "200 OK").await;
         let dir = tempdir();
         let lib = library_with(&["maya", "john"]);
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let seeded = |n: u64| ToolCtx {
             image_seeds: Some(std::sync::Arc::new(crate::sample::SeedStream::new(n))),
             ..ctx(&dir)
@@ -11439,7 +11452,7 @@ mod tests {
         let (url, _) = fake(vec![done(), done()], "200 OK").await;
         let dir = tempdir();
         let lib = library_with(&["maya", "john"]);
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         // 901 drew john's portrait.
         let out = t
             .call(
@@ -11489,7 +11502,7 @@ mod tests {
             },
         )
         .unwrap();
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let out = t
             .call(
                 json!({"scene": {"setting": "a park", "people": two_people()}}),
@@ -11533,7 +11546,7 @@ mod tests {
         std::fs::write(dir.join("inbox/her.png"), PNG).unwrap();
         let faces = stub_faces(crate::face::Anchor::Crop(picture(4, [1, 2, 3])));
         let out = tool(&url)
-            .with_library_dir(lib.clone())
+            .with_library_dir(lib.to_path_buf())
             .with_faces(faces.clone())
             .call(
                 json!({"picture": "inbox/her.png", "scene": {
@@ -11561,7 +11574,7 @@ mod tests {
         // Naming her alone redraws the photo as it is, with no pose for her
         // (review of #707, pass 3: the redraw route still sent one).
         let alone = tool(&url)
-            .with_library_dir(lib.clone())
+            .with_library_dir(lib.to_path_buf())
             .with_faces(faces.clone())
             .call(
                 json!({"picture": "inbox/her.png", "scene": {"people": [{"who": "maya"}]}}),
@@ -11602,7 +11615,7 @@ mod tests {
         let store = tempdir();
         let lib = library_with(&["maya"]);
         let t = tool(&url)
-            .with_library_dir(lib.clone())
+            .with_library_dir(lib.to_path_buf())
             .with_faces(Arc::new(Panics));
         std::fs::create_dir_all(dir.join("inbox")).unwrap();
         std::fs::write(dir.join("inbox/room.png"), PNG).unwrap();
@@ -12483,7 +12496,7 @@ mod tests {
         .unwrap();
         let faces = stub_faces(crate::face::Anchor::Unavailable("not installed".into()));
         let t = tool(&url)
-            .with_library_dir(lib.clone())
+            .with_library_dir(lib.to_path_buf())
             .with_faces(faces.clone());
         let last_prompt = || {
             seen.lock()
@@ -12619,7 +12632,7 @@ mod tests {
             .unwrap();
             let faces = stub_faces(crate::face::Anchor::Crop(picture(4, [1, 2, 3])));
             let out = tool(&url)
-                .with_library_dir(lib.clone())
+                .with_library_dir(lib.to_path_buf())
                 .with_faces(faces.clone())
                 .call(
                     json!({"picture": "images/orig.png", "mask": "inbox/regions.png",
@@ -13160,7 +13173,7 @@ mod tests {
     async fn edit_with_mask_words(
         sam: bool,
         found: Vec<u8>,
-    ) -> (ToolOutput, Vec<String>, std::path::PathBuf, Vec<u8>) {
+    ) -> (ToolOutput, Vec<String>, crate::testdir::TestDir, Vec<u8>) {
         let green = image::RgbImage::from_pixel(64, 64, image::Rgb([10, 200, 30]));
         let mut result = std::io::Cursor::new(Vec::new());
         green
@@ -13369,7 +13382,8 @@ mod tests {
     /// could not be asked changes nothing: no answer is not "it can".
     #[tokio::test]
     async fn what_a_server_says_about_segmenting_is_kept_for_the_doctor() {
-        let record = segment_record(&tempdir());
+        let home = tempdir();
+        let record = segment_record(&home);
         assert_eq!(read_segmenting(&record), Ok(Default::default()));
 
         let (url, _) = fake_with(Fake::default()).await;
@@ -13439,7 +13453,8 @@ mod tests {
 
         // A mask asked for by words records its answer as the count's ask
         // does: a machine that never counts still tells the doctor.
-        let record = segment_record(&tempdir());
+        let home = tempdir();
+        let record = segment_record(&home);
         let (url, _) = fake_with(Fake::default()).await;
         let masks = tool(&url).with_segment_record(record.clone());
         assert!(matches!(
@@ -13615,7 +13630,7 @@ mod tests {
     async fn new_picture_counted(
         counts: &[usize],
         seed: Option<u64>,
-    ) -> (ToolOutput, Vec<String>, std::path::PathBuf) {
+    ) -> (ToolOutput, Vec<String>, crate::testdir::TestDir) {
         let (url, seen) = counting_server(counts).await;
         let dir = tempdir();
         let mut call = json!({"scene": {"setting": "a rooftop garden", "people": [
@@ -13669,7 +13684,14 @@ mod tests {
     /// workspace and its context.
     async fn restage_counted(
         counts: &[usize],
-    ) -> (u64, ToolOutput, Vec<String>, std::path::PathBuf, ToolCtx) {
+    ) -> (
+        u64,
+        ToolOutput,
+        Vec<String>,
+        crate::testdir::TestDir,
+        crate::testdir::TestDir,
+        ToolCtx,
+    ) {
         let mut all = vec![1];
         all.extend_from_slice(counts);
         let (url, seen) = counting_server(&all).await;
@@ -13698,7 +13720,7 @@ mod tests {
         assert!(!out.is_error, "{}", out.content);
         assert_eq!(manifest_of(&dir, &out.content)["route"], "restaged");
         let seen = seen.lock().unwrap()[before..].to_vec();
-        (seed, out, seen, dir, cx)
+        (seed, out, seen, dir, store, cx)
     }
 
     /// The seed a render's graph was sent with.
@@ -13814,7 +13836,7 @@ mod tests {
     /// from the picture restaged from in the manifest.
     #[tokio::test]
     async fn a_restage_with_a_person_too_many_is_drawn_again_at_a_seed_of_its_own() {
-        let (seed, out, seen, dir, cx) = restage_counted(&[2, 1]).await;
+        let (seed, out, seen, dir, _store, cx) = restage_counted(&[2, 1]).await;
         let prompts = prompts(&seen);
         assert_eq!(prompts.len(), 4, "render, count, render, count: {seen:?}");
         let (one, two) = (seed_sent(prompts[0]), seed_sent(prompts[2]));
@@ -13855,7 +13877,7 @@ mod tests {
     /// the scene's seed: the room is not moved for a picture no better.
     #[tokio::test]
     async fn a_restage_no_redraw_fixes_keeps_the_scenes_seed() {
-        let (seed, out, seen, dir, cx) = restage_counted(&[2, 2, 2]).await;
+        let (seed, out, seen, dir, _store, cx) = restage_counted(&[2, 2, 2]).await;
         assert_eq!(prompts(&seen).len(), 6, "three renders, each counted");
         assert!(
             out.content
@@ -13877,7 +13899,7 @@ mod tests {
         std::fs::remove_dir_all(dir).ok();
         // One that counts right the first time is drawn once, at the
         // scene's seed, and nothing is read or said of it.
-        let (seed, out, seen, dir, _) = restage_counted(&[1]).await;
+        let (seed, out, seen, dir, _store, _) = restage_counted(&[1]).await;
         let prompts = prompts(&seen);
         assert_eq!(prompts.len(), 2, "{seen:?}");
         assert_eq!(seed_sent(prompts[0]), seed);
@@ -14003,7 +14025,7 @@ mod tests {
     /// A picture of one person that counts right, on a server that counts
     /// each later render to show `counts` people in turn and then answers
     /// `plain` renders nobody counts: the tool, the picture, the requests
-    /// so far, the workspace (its parent folder holds the scene store too)
+    /// so far, the root holding both the workspace and the scene store
     /// and its context.
     async fn a_counted_picture(
         counts: &[usize],
@@ -14012,7 +14034,7 @@ mod tests {
         ImageGenerate,
         String,
         Arc<Mutex<Vec<String>>>,
-        std::path::PathBuf,
+        crate::testdir::TestDir,
         ToolCtx,
     ) {
         let (one, two) = (
@@ -14059,7 +14081,7 @@ mod tests {
             .unwrap();
         assert!(!first.is_error, "{}", first.content);
         seen.lock().unwrap().clear();
-        (t, picture_of(&first.content), seen, dir, cx)
+        (t, picture_of(&first.content), seen, root, cx)
     }
 
     /// An edit of a picture is counted too, once, for the record alone:
@@ -14067,7 +14089,8 @@ mod tests {
     /// manifest's row says it was never going to be.
     #[tokio::test]
     async fn an_edit_is_counted_for_the_record_and_never_drawn_again() {
-        let (t, first, seen, dir, cx) = a_counted_picture(&[2], 0).await;
+        let (t, first, seen, root, cx) = a_counted_picture(&[2], 0).await;
+        let dir = root.join("work");
         let out = t
             .call(json!({"picture": first, "retouch": "a red scarf"}), &cx)
             .await
@@ -14085,7 +14108,6 @@ mod tests {
             json!({"expected": 1, "seen": [2], "kept": 0, "stopped": null,
                    "record_only": true, "layout": null})
         );
-        std::fs::remove_dir_all(dir.parent().unwrap()).ok();
     }
 
     /// What an edit's count leaves out: a change whose own words name a
@@ -14093,7 +14115,8 @@ mod tests {
     /// people of has no cast to count against.
     #[tokio::test]
     async fn an_edit_that_names_a_crowd_or_has_no_cast_is_not_counted() {
-        let (t, first, seen, dir, cx) = a_counted_picture(&[], 2).await;
+        let (t, first, seen, root, cx) = a_counted_picture(&[], 2).await;
+        let dir = root.join("work");
         let out = t
             .call(
                 json!({"picture": first, "retouch": "a crowd of onlookers behind the wall"}),
@@ -14122,7 +14145,6 @@ mod tests {
         let sent = seen.lock().unwrap().clone();
         assert_eq!(prompts(&sent).len(), 1, "the edit alone: {sent:?}");
         assert_eq!(manifest_of(&dir, &out.content)["people_check"], Value::Null);
-        std::fs::remove_dir_all(dir.parent().unwrap()).ok();
     }
 
     /// People placed on a room photo are counted for the record: the
@@ -14163,7 +14185,8 @@ mod tests {
     /// edit does not say so as a new picture's does.
     #[tokio::test]
     async fn an_edit_of_a_first_person_picture_is_not_counted() {
-        let (t, first, seen, dir, cx) = a_counted_picture(&[1, 1], 0).await;
+        let (t, first, seen, root, cx) = a_counted_picture(&[1, 1], 0).await;
+        let dir = root.join("work");
         let eyes = t
             .call(
                 json!({"picture": first, "scene": {"camera": "seen through her own eyes"}}),
@@ -14186,7 +14209,6 @@ mod tests {
         let sent = seen.lock().unwrap().clone();
         assert_eq!(prompts(&sent).len(), 1, "the edit alone: {sent:?}");
         assert_eq!(manifest["people_check"], Value::Null);
-        std::fs::remove_dir_all(dir.parent().unwrap()).ok();
     }
 
     /// A masked edit is counted after its render, as the last job: the
@@ -14866,7 +14888,7 @@ mod tests {
         })
         .await;
         let (dir, store, lib) = (tempdir(), tempdir(), library_with(&["maya", "john"]));
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let mut cx = scene_ctx(&dir, &store, "chat-a");
         cx.layers = true;
         // Her outfit left to the default, and a shared act that undresses
@@ -14902,7 +14924,7 @@ mod tests {
     async fn a_newcomer_to_a_picture_built_on_wears_what_the_chat_last_drew() {
         let (url, seen) = distinct(6).await;
         let (dir, store, lib) = (tempdir(), tempdir(), library_with(&["maya", "john"]));
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let cx = clean(scene_ctx(&dir, &store, "chat-a"));
         let draw = |v: Value| {
             let (t, cx) = (&t, &cx);
@@ -14972,7 +14994,7 @@ mod tests {
         })
         .await;
         let (dir, store, lib) = (tempdir(), tempdir(), library_with(&["maya", "john"]));
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let mut cx = scene_ctx(&dir, &store, "chat-a");
         let first = t
             .call(
@@ -15037,7 +15059,7 @@ mod tests {
         .unwrap()
         .polling_every(Duration::from_millis(10))
         .with_seeds()
-        .with_library_dir(lib.clone());
+        .with_library_dir(lib.to_path_buf());
         let mut cx = scene_ctx(&dir, &store, "chat-a");
         cx.layers = true;
         // With no time at all the single pass it falls back to times out too.
@@ -15074,7 +15096,7 @@ mod tests {
         })
         .await;
         let (dir, store, lib) = (tempdir(), tempdir(), library_with(&["maya", "john"]));
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let mut cx = scene_ctx(&dir, &store, "chat-a");
         cx.layers = true;
         let first = t.call(touching_call(), &cx).await.unwrap();
@@ -15111,7 +15133,7 @@ mod tests {
     async fn a_shared_place_is_one_render_and_says_why() {
         let (url, seen) = distinct(1).await;
         let (dir, store, lib) = (tempdir(), tempdir(), library_with(&["maya", "john"]));
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let mut cx = scene_ctx(&dir, &store, "chat-a");
         cx.layers = true;
         let mut call = touching_call();
@@ -15143,7 +15165,7 @@ mod tests {
     async fn an_unplaced_touching_scene_is_one_render_and_says_why() {
         let (url, seen) = distinct(1).await;
         let (dir, store, lib) = (tempdir(), tempdir(), library_with(&["maya", "john"]));
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let mut cx = scene_ctx(&dir, &store, "chat-a");
         cx.layers = true;
         let mut call = touching_call();
@@ -15190,7 +15212,7 @@ mod tests {
         })
         .await;
         let (dir, store, lib) = (tempdir(), tempdir(), library_with(&["maya", "john"]));
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let mut cx = scene_ctx(&dir, &store, "chat-a");
         cx.layers = true;
         let out = t.call(touching_call(), &cx).await.unwrap();
@@ -15272,7 +15294,7 @@ mod tests {
         })
         .await;
         let (dir, store, lib) = (tempdir(), tempdir(), library_with(&["maya", "john"]));
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let mut cx = scene_ctx(&dir, &store, "chat-a");
         cx.layers = true;
         let log = store.join("sessions/chat-a.prompts.log");
@@ -15356,7 +15378,7 @@ mod tests {
             tempdir(),
             library_with(&["maya", "john", "wren"]),
         );
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let mut cx = scene_ctx(&dir, &store, "chat-a");
         cx.layers = true;
         let mut call = touching_call();
@@ -15386,7 +15408,7 @@ mod tests {
     async fn a_scene_with_words_to_render_is_one_render_and_says_why() {
         let (url, seen) = distinct(1).await;
         let (dir, store, lib) = (tempdir(), tempdir(), library_with(&["maya", "john"]));
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let mut cx = scene_ctx(&dir, &store, "chat-a");
         cx.layers = true;
         let mut call = touching_call();
@@ -15433,7 +15455,7 @@ mod tests {
         })
         .await;
         let (store, lib) = (tempdir(), library_with(&["maya", "john"]));
-        let t = tool_in(&url, &temp).with_library_dir(lib.clone());
+        let t = tool_in(&url, &temp).with_library_dir(lib.to_path_buf());
         let mut cx = scene_ctx(&dir, &store, "chat-a");
         cx.layers = true;
         let out = t.call(touching_call(), &cx).await.unwrap();
@@ -15460,7 +15482,7 @@ mod tests {
     async fn a_setting_that_only_names_people_is_one_render_and_says_why() {
         let (url, seen) = distinct(1).await;
         let (dir, store, lib) = (tempdir(), tempdir(), library_with(&["maya", "john"]));
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let mut cx = scene_ctx(&dir, &store, "chat-a");
         cx.layers = true;
         let mut call = touching_call();
@@ -15517,7 +15539,7 @@ mod tests {
             },
         )
         .unwrap();
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let mut cx = scene_ctx(&dir, &store, "chat-a");
         cx.layers = true;
         cx.layers_posed = true;
@@ -15593,7 +15615,7 @@ mod tests {
         .await;
         let (dir, store, lib) = (tempdir(), tempdir(), library_with(&["maya", "john"]));
         let t = tool(&url)
-            .with_library_dir(lib.clone())
+            .with_library_dir(lib.to_path_buf())
             .with_faces(Arc::new(PanicsOnPlates));
         let mut cx = scene_ctx(&dir, &store, "chat-a");
         cx.layers = true;
@@ -15647,7 +15669,7 @@ mod tests {
         .await;
         let (dir, store, lib) = (tempdir(), tempdir(), library_with(&["maya", "john"]));
         let t = tool(&url)
-            .with_library_dir(lib.clone())
+            .with_library_dir(lib.to_path_buf())
             .with_faces(Arc::new(SeesFaces));
         let mut cx = scene_ctx(&dir, &store, "chat-a");
         cx.layers = true;
@@ -15702,7 +15724,7 @@ mod tests {
         })
         .await;
         let (dir, store, lib) = (tempdir(), tempdir(), library_with(&["maya", "john"]));
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let mut cx = scene_ctx(&dir, &store, "chat-a");
         cx.layers = true;
         let out = t.call(touching_call(), &cx).await.unwrap();
@@ -15741,7 +15763,7 @@ mod tests {
     async fn without_the_switch_a_touching_scene_is_one_render() {
         let (url, seen) = distinct(1).await;
         let (dir, store, lib) = (tempdir(), tempdir(), library_with(&["maya", "john"]));
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let cx = scene_ctx(&dir, &store, "chat-a");
         let out = t.call(touching_call(), &cx).await.unwrap();
         assert!(!out.is_error, "{}", out.content);
@@ -15769,7 +15791,7 @@ mod tests {
         let lib = library_with(&["maya", "john"]);
         let dir = tempdir();
         let out = tool(&url)
-            .with_library_dir(lib.clone())
+            .with_library_dir(lib.to_path_buf())
             .call(
                 json!({"scene": {"setting": "a park bench",
                        "together": "Maya waves at John off to the side",
@@ -15804,7 +15826,7 @@ mod tests {
     async fn a_nude_holder_never_undresses_the_others() {
         let (url, seen) = distinct(2).await;
         let (dir, store, lib) = (tempdir(), tempdir(), library_with(&["maya", "john"]));
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let cx = clean(scene_ctx(&dir, &store, "chat-a"));
         let first = t
             .call(
@@ -15849,7 +15871,7 @@ mod tests {
         let crop = picture(4, [200, 150, 120]);
         let faces = stub_faces(crate::face::Anchor::Crop(crop.clone()));
         let t = tool(&url)
-            .with_library_dir(lib.clone())
+            .with_library_dir(lib.to_path_buf())
             .with_faces(Arc::clone(&faces) as Arc<dyn crate::face::FaceAnchors>);
         let solo = json!({"scene": {"setting": "a park",
             "people": [{"who": "maya", "wearing": "a coat", "doing": "reading"}]}});
@@ -15891,7 +15913,7 @@ mod tests {
         assert_eq!(faces.asked.load(Ordering::SeqCst), 2, "a full figure");
         // No detector: the whole portrait, said.
         let none = tool(&url)
-            .with_library_dir(lib.clone())
+            .with_library_dir(lib.to_path_buf())
             .call(solo, &ctx(&dir))
             .await
             .unwrap();
@@ -15916,7 +15938,7 @@ mod tests {
         let lib = library_with(&["maya", "john"]);
         let dir = tempdir();
         let out = tool(&url)
-            .with_library_dir(lib.clone())
+            .with_library_dir(lib.to_path_buf())
             .call(
                 json!({"scene": {"setting": "a kitchen",
                        "camera": "from John's first-person view, his face out of frame",
@@ -15980,7 +16002,7 @@ mod tests {
     async fn a_new_picture_lands_its_scene_and_a_pose_change_restages_at_its_seed() {
         let (url, seen) = distinct(2).await;
         let (dir, store, lib) = (tempdir(), tempdir(), library_with(&["maya"]));
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let cx = clean(scene_ctx(&dir, &store, "chat-a"));
         let first = t
             .call(
@@ -16055,7 +16077,7 @@ mod tests {
         let (dir, store, lib) = (tempdir(), tempdir(), library_with(&["maya", "john"]));
         let faces = stub_faces(crate::face::Anchor::Crop(picture(4, [200, 150, 120])));
         let t = tool(&url)
-            .with_library_dir(lib.clone())
+            .with_library_dir(lib.to_path_buf())
             .with_faces(Arc::clone(&faces) as Arc<dyn crate::face::FaceAnchors>);
         let cx = clean(scene_ctx(&dir, &store, "chat-a"));
         let resolution = || {
@@ -16103,7 +16125,7 @@ mod tests {
         let (dir, store, lib) = (tempdir(), tempdir(), library_with(&["maya", "john"]));
         let faces = stub_faces(crate::face::Anchor::Crop(picture(4, [200, 150, 120])));
         let t = tool(&url)
-            .with_library_dir(lib.clone())
+            .with_library_dir(lib.to_path_buf())
             .with_faces(Arc::clone(&faces) as Arc<dyn crate::face::FaceAnchors>);
         let cx = clean(scene_ctx(&dir, &store, "chat-a"));
         let first = t
@@ -16529,7 +16551,7 @@ mod tests {
     async fn an_act_that_dresses_its_person_draws_one_outfit_and_says_so() {
         let (url, seen) = distinct(6).await;
         let (dir, store, lib) = (tempdir(), tempdir(), library_with(&["maya", "john"]));
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let cx = clean(scene_ctx(&dir, &store, "chat-a"));
         // A newcomer with no clothes given: the default fills the field.
         let out = t
@@ -16675,7 +16697,7 @@ mod tests {
             tempdir(),
             library_with(&["maya", "john", "wren"]),
         );
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let cx = clean(scene_ctx(&dir, &store, "chat-a"));
         let first = t
             .call(
@@ -16790,7 +16812,8 @@ mod tests {
     async fn the_chat_settings_lie_under_every_picture() {
         let (url, seen) = distinct(4).await;
         let (dir, store) = (tempdir(), tempdir());
-        let path = crate::sampling::chat_path(&tempdir());
+        let home = tempdir();
+        let path = crate::sampling::chat_path(&home);
         crate::sampling::set_chat(
             &path,
             crate::sampling::Tuning {
@@ -16888,8 +16911,8 @@ mod tests {
             ..Default::default()
         })
         .unwrap()
-        .with_library_dir(lib.clone())
-        .with_loras(home.clone())
+        .with_library_dir(lib.to_path_buf())
+        .with_loras(home.to_path_buf())
         // No machine's detector: nobody's face in either pass.
         .with_faces(Arc::new(BesideFaces(Mutex::new(Ok(crate::face::Beside {
             first: 0,
@@ -17116,8 +17139,8 @@ mod tests {
             })
             .unwrap()
             .polling_every(Duration::from_millis(10))
-            .with_library_dir(lib.clone())
-            .with_loras(home.clone())
+            .with_library_dir(lib.to_path_buf())
+            .with_loras(home.to_path_buf())
             .with_faces(match answer {
                 Some(answer) => {
                     Arc::new(BesideFaces(Mutex::new(answer))) as Arc<dyn crate::face::FaceAnchors>
@@ -17213,8 +17236,8 @@ mod tests {
             ..Default::default()
         })
         .unwrap()
-        .with_library_dir(lib.clone())
-        .with_loras(home.clone())
+        .with_library_dir(lib.to_path_buf())
+        .with_loras(home.to_path_buf())
         // Nobody's face in either pass: a view from behind, kept.
         .with_faces(Arc::new(BesideFaces(Mutex::new(Ok(crate::face::Beside {
             first: 0,
@@ -17428,7 +17451,7 @@ mod tests {
         let t = ImageGenerate::new(cfg(&ImageConfig::default().diffusion_model))
             .unwrap()
             .with_chat_settings(chat.clone())
-            .with_loras(home.clone());
+            .with_loras(home.to_path_buf());
         let graph = |seen: &Arc<Mutex<Vec<String>>>| {
             let line = last_prompt(seen);
             let body: Value = serde_json::from_str(&line[line.find('{').unwrap()..]).unwrap();
@@ -17480,7 +17503,7 @@ mod tests {
         let cold = ImageGenerate::new(cfg(&ImageConfig::default().diffusion_model))
             .unwrap()
             .with_chat_settings(chat.clone())
-            .with_loras(home.clone());
+            .with_loras(home.to_path_buf());
         let registry = std::fs::read_to_string(home.join(crate::loras::FILE)).unwrap();
         std::fs::write(home.join(crate::loras::FILE), "[[lora]\n").unwrap();
         cx.image_loras = crate::loras::Layer::Inherit;
@@ -17501,7 +17524,7 @@ mod tests {
         let gguf = ImageGenerate::new(cfg("Qwen-Image-2.1-Q4.gguf"))
             .unwrap()
             .with_chat_settings(chat)
-            .with_loras(home);
+            .with_loras(home.to_path_buf());
         let out = gguf.call(call, &cx).await.unwrap();
         assert!(!out.is_error, "{}", out.content);
         assert!(graph(&seen).get("lora1").is_none());
@@ -17547,7 +17570,7 @@ mod tests {
         })
         .unwrap()
         .polling_every(Duration::from_millis(10))
-        .with_library_dir(tempdir())
+        .with_scratch_library()
         .with_seeds();
         let out = own.call(call, &cx).await.unwrap();
         assert!(out.is_error, "{}", out.content);
@@ -17629,7 +17652,8 @@ mod tests {
     /// (mecha-a3's gate of #648). Fails where each process assumed standard.
     #[test]
     fn a_fresh_process_reads_the_held_model_from_the_record() {
-        let record = tempdir().join("held-model.json");
+        let records = tempdir();
+        let record = records.join("held-model.json");
         let addr: std::net::SocketAddr = "127.0.0.1:11".parse().unwrap();
         let (standard, turbo) = ("standard.safetensors", crate::sampling::turbo_model());
         let earlier = server_at(addr);
@@ -17678,7 +17702,8 @@ mod tests {
     /// (review of #648, pass 5).
     #[tokio::test]
     async fn an_idle_unload_the_server_refused_leaves_the_record() {
-        let record = tempdir().join("held-model.json");
+        let records = tempdir();
+        let record = records.join("held-model.json");
         // Nothing listens on port 1: the /free fails.
         let addr: std::net::SocketAddr = "127.0.0.1:1".parse().unwrap();
         let (standard, turbo) = ("standard.safetensors", crate::sampling::turbo_model());
@@ -17703,7 +17728,8 @@ mod tests {
     /// over the mark. Fails where the unload marked the server released.
     #[test]
     fn a_server_holding_sam_alone_is_charged_cold_until_a_picture_is_drawn() {
-        let record = tempdir().join("held-model.json");
+        let records = tempdir();
+        let record = records.join("held-model.json");
         let addr: std::net::SocketAddr = "127.0.0.1:17".parse().unwrap();
         let (standard, turbo) = ("standard.safetensors", crate::sampling::turbo_model());
         let server = server_at(addr);
@@ -17762,7 +17788,8 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     #[tokio::test]
     async fn a_count_outside_a_job_marks_a_server_that_has_not_loaded() {
-        let record = tempdir().join("held-model.json");
+        let records = tempdir();
+        let record = records.join("held-model.json");
         let (url, seen) = fake_with(one_person_counted()).await;
         let t = tool(&url).with_model_record(record.clone());
         assert_eq!(t.count_people(&picture(8, [240, 220, 40])).await, Ok(1));
@@ -17779,7 +17806,8 @@ mod tests {
             ..one_person_counted()
         })
         .await;
-        let t = tool(&url).with_model_record(tempdir().join("held-model.json"));
+        let records = tempdir();
+        let t = tool(&url).with_model_record(records.join("held-model.json"));
         t.backend.drew_with("standard.safetensors");
         assert_eq!(t.count_people(&picture(8, [240, 220, 40])).await, Ok(1));
         assert_eq!(t.backend.held().as_deref(), Some("standard.safetensors"));
@@ -17834,7 +17862,8 @@ mod tests {
             ("standard.safetensors", false),
         ] {
             let (url, seen) = fake_with(Fake::default()).await;
-            let t = tool(&url).with_model_record(tempdir().join("held-model.json"));
+            let records = tempdir();
+            let t = tool(&url).with_model_record(records.join("held-model.json"));
             t.backend.drew_with(held);
             t.release_segmenter().await;
             assert_eq!(freed(&seen), frees, "{held:?}");
@@ -17851,19 +17880,15 @@ mod tests {
     async fn a_failed_first_picture_leaves_the_server_marked_as_holding_sam_alone() {
         let scene = json!({"scene": {"setting": "a fox"}});
         let (url, _) = fake(vec![], "400 Bad Request").await;
-        let (dir, t) = (
-            tempdir(),
-            tool(&url).with_model_record(tempdir().join("held.json")),
-        );
+        let (dir, records) = (tempdir(), tempdir());
+        let t = tool(&url).with_model_record(records.join("held.json"));
         t.backend.segmenter_alone().unwrap();
         assert!(t.call(scene.clone(), &ctx(&dir)).await.unwrap().is_error);
         assert_eq!(t.backend.held().as_deref(), Some(SEGMENTER_ALONE));
 
         let (url, _) = fake(vec![done()], "200 OK").await;
-        let (dir, t) = (
-            tempdir(),
-            tool(&url).with_model_record(tempdir().join("held.json")),
-        );
+        let (dir, records) = (tempdir(), tempdir());
+        let t = tool(&url).with_model_record(records.join("held.json"));
         t.backend.segmenter_alone().unwrap();
         assert!(!t.call(scene, &ctx(&dir)).await.unwrap().is_error);
         let held = t.backend.held().unwrap();
@@ -17875,6 +17900,7 @@ mod tests {
     #[tokio::test]
     async fn a_count_the_floor_refuses_leaves_no_mark() {
         let (url, seen) = fake_with(one_person_counted()).await;
+        let records = tempdir();
         let t = ImageGenerate::new(ImageConfig {
             url,
             min_available_mb: 1,
@@ -17886,7 +17912,7 @@ mod tests {
             memory_reserve_mb: u64::MAX / (4 * 1024 * 1024),
             memory_pressure_ceiling: f64::INFINITY,
         })
-        .with_model_record(tempdir().join("held-model.json"));
+        .with_model_record(records.join("held-model.json"));
         assert!(t.count_people(&picture(8, [240, 220, 40])).await.is_err());
         assert_eq!(t.backend.held(), None);
         assert!(!seen
@@ -17916,7 +17942,7 @@ mod tests {
     async fn an_edit_that_dresses_someone_never_claims_their_outfit_left_out() {
         let (url, seen) = distinct(2).await;
         let (dir, store, lib) = (tempdir(), tempdir(), library_with(&["maya"]));
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let mut cx = clean(scene_ctx(&dir, &store, "chat-a"));
         let first = t
             .call(
@@ -17994,7 +18020,7 @@ mod tests {
     async fn a_new_picture_carries_nothing_from_the_chats_last() {
         let (url, seen) = distinct(4).await;
         let (dir, store, lib) = (tempdir(), tempdir(), library_with(&["maya"]));
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let mut cx = clean(scene_ctx(&dir, &store, "chat-a"));
         let first = t
             .call(
@@ -18101,7 +18127,7 @@ mod tests {
         }
         let (url, seen) = distinct(7).await;
         let (dir, store, lib) = (tempdir(), tempdir(), library_with(&["maya"]));
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let mut cx = clean(scene_ctx(&dir, &store, "chat-a"));
         let call = json!({"scene": {"setting": "a quiet reading room",
             "people": [{"who": "maya", "wearing": "a green coat", "doing": "reading a book"}]}});
@@ -18136,7 +18162,7 @@ mod tests {
     async fn only_the_owners_continue_builds_on_a_picture() {
         let (url, seen) = distinct(7).await;
         let (dir, store, lib) = (tempdir(), tempdir(), library_with(&["maya"]));
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let mut cx = clean(scene_ctx(&dir, &store, "chat-a"));
         let first = t
             .call(
@@ -18357,7 +18383,7 @@ mod tests {
     async fn named_characters_drawn_from_the_words_still_get_the_readers_clothes() {
         let (url, seen) = distinct(1).await;
         let (dir, store, lib) = (tempdir(), tempdir(), library_with(&["maya", "john"]));
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let mut cx = scene_ctx(&dir, &store, "chat-a");
         cx.scene_reader = Some(Arc::new(FakeReader(Ok(json!({"people": [
             {"who": "Maya", "wearing": "a yellow raincoat"},
@@ -18387,7 +18413,7 @@ mod tests {
     async fn a_bare_call_is_filled_from_the_turns_words() {
         let (url, seen) = distinct(4).await;
         let (dir, store, lib) = (tempdir(), tempdir(), library_with(&["maya", "john"]));
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let mut cx = scene_ctx(&dir, &store, "chat-a");
         cx.taint = Some(crate::agent::Taint {
             private: false,
@@ -18457,7 +18483,7 @@ mod tests {
     async fn a_merge_from_an_untrusted_record_lands_untrusted() {
         let (url, _seen) = distinct(2).await;
         let (dir, store, lib) = (tempdir(), tempdir(), library_with(&["maya", "john"]));
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let mut cx = clean(scene_ctx(&dir, &store, "chat-a"));
         // A picture whose record is clean but for its `together`, which the
         // next call clears by posing someone: without the union, nothing
@@ -18530,7 +18556,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let (url, _seen) = distinct(2).await;
         let (dir, store, lib) = (tempdir(), tempdir(), library_with(&["maya"]));
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let mut cx = clean(scene_ctx(&dir, &store, "chat-a"));
         let log = store.join("sessions/chat-a.prompts.log");
         cx.prompt_log = Some(log.clone());
@@ -18610,7 +18636,7 @@ mod tests {
     async fn only_a_picture_that_may_layer_asks_for_named_parts() {
         let (url, _seen) = distinct(2).await;
         let (dir, store, lib) = (tempdir(), tempdir(), library_with(&["maya", "john"]));
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let mut cx = scene_ctx(&dir, &store, "chat-a");
         let asked = Arc::new(AskedSplit::default());
         cx.role_split = Some(asked.clone());
@@ -18639,7 +18665,7 @@ mod tests {
     async fn a_together_is_drawn_as_each_persons_part() {
         let (url, seen) = distinct(4).await;
         let (dir, store, lib) = (tempdir(), tempdir(), library_with(&["maya", "john"]));
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let mut cx = clean(scene_ctx(&dir, &store, "chat-a"));
         let call = json!({"scene": {"setting": "a park", "together": "Maya hands John a cup",
             "people": [{"who": "maya", "wearing": "a coat"}, {"who": "john", "wearing": "a suit"}]}});
@@ -18715,7 +18741,7 @@ mod tests {
     async fn a_split_that_will_not_compile_draws_the_call_as_sent() {
         let (url, seen) = distinct(3).await;
         let (dir, store, lib) = (tempdir(), tempdir(), library_with(&["maya", "john"]));
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let mut cx = clean(scene_ctx(&dir, &store, "chat-a"));
         cx.role_split = Some(Arc::new(FakeSplit(Ok(crate::roles::Split {
             roles: vec![
@@ -18792,7 +18818,7 @@ mod tests {
         let (dir, store, lib) = (tempdir(), tempdir(), library_with(&["maya"]));
         let faces = stub_faces(crate::face::Anchor::Crop(picture(4, [200, 150, 120])));
         let t = tool(&url)
-            .with_library_dir(lib.clone())
+            .with_library_dir(lib.to_path_buf())
             .with_faces(Arc::clone(&faces) as Arc<dyn crate::face::FaceAnchors>);
         let cx = clean(scene_ctx(&dir, &store, "chat-a"));
         let first = t
@@ -18938,7 +18964,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("inbox")).unwrap();
         std::fs::write(dir.join("inbox/room.png"), picture(30, [90, 90, 90])).unwrap();
         let t = tool(&url)
-            .with_library_dir(lib.clone())
+            .with_library_dir(lib.to_path_buf())
             .with_faces(stub_faces(crate::face::Anchor::Crop(picture(
                 4,
                 [200, 150, 120],
@@ -19010,7 +19036,7 @@ mod tests {
         let (url, seen) = distinct(2).await;
         let (dir, lib) = (tempdir(), library_with(&["maya"]));
         let t = tool(&url)
-            .with_library_dir(lib.clone())
+            .with_library_dir(lib.to_path_buf())
             .persona_form(Some(persona_maya()));
         for who in ["self", "Maya"] {
             let out = t
@@ -19040,7 +19066,7 @@ mod tests {
         let names = ["maya", "john", "wren", "ivo", "tamsin", "orla"];
         let (url, seen) = distinct(1).await;
         let (dir, lib) = (tempdir(), library_with(&names));
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let six: Vec<Value> = names
             .iter()
             .map(|n| json!({"who": n, "wearing": "a coat", "doing": "standing"}))
@@ -19122,7 +19148,7 @@ mod tests {
             )
             .unwrap();
         }
-        let t = tool("http://127.0.0.1:1").with_library_dir(lib.clone());
+        let t = tool("http://127.0.0.1:1").with_library_dir(lib.to_path_buf());
         let d = t.description().to_string();
         assert!(d.starts_with(DESCRIPTION), "earlier bytes never move");
         assert!(d.ends_with(" Styles you can name: `ink-wash`."), "{d}");
@@ -19174,7 +19200,7 @@ mod tests {
         .unwrap();
         let faces = stub_faces(crate::face::Anchor::Crop(picture(4, [200, 150, 120])));
         let t = tool(&url)
-            .with_library_dir(lib.clone())
+            .with_library_dir(lib.to_path_buf())
             .with_faces(Arc::clone(&faces) as Arc<dyn crate::face::FaceAnchors>);
         let cx = clean(scene_ctx(&dir, &store, "chat-a"));
         let posts = || {
@@ -19385,7 +19411,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("inbox")).unwrap();
         std::fs::write(dir.join("inbox/her.png"), picture(20, [200, 30, 30])).unwrap();
         let out = tool(&url)
-            .with_library_dir(lib.clone())
+            .with_library_dir(lib.to_path_buf())
             .call(
                 json!({"picture": "inbox/her.png", "scene": {"style": "ink-wash"}}),
                 &ctx(&dir),
@@ -19428,7 +19454,7 @@ mod tests {
         })
         .await;
         let (dir, store, lib) = (tempdir(), tempdir(), library_with(&["maya"]));
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let cx = clean(scene_ctx(&dir, &store, "chat-a"));
         let width = |seen: &Arc<Mutex<Vec<String>>>| {
             let p = last_prompt(seen);
@@ -19506,7 +19532,7 @@ mod tests {
         std::fs::write(lib.join("characters/john/entry.toml"), "not = [toml").unwrap();
         let dir = tempdir();
         let out = tool("http://127.0.0.1:1")
-            .with_library_dir(lib.clone())
+            .with_library_dir(lib.to_path_buf())
             .call(
                 json!({"scene": {"setting": "a kitchen", "people": [
                     {"who": "maya", "wearing": "a coat", "doing": "handing a cup to John"}]}}),
@@ -19535,7 +19561,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("images")).unwrap();
         std::fs::write(dir.join("images/a.png"), picture(20, [200, 30, 30])).unwrap();
         let out = tool("http://127.0.0.1:1")
-            .with_library_dir(lib.clone())
+            .with_library_dir(lib.to_path_buf())
             .call(
                 json!({"picture": "images/a.png", "mask": "inbox/r.png",
                        "regions": [{"colour": "magenta", "words": "John in a red coat"}]}),
@@ -19591,7 +19617,7 @@ mod tests {
     async fn an_edit_between_keeps_the_rooms_seed_for_a_restage() {
         let (url, seen) = distinct(3).await;
         let (dir, store, lib) = (tempdir(), tempdir(), library_with(&["maya"]));
-        let t = tool(&url).with_library_dir(lib.clone());
+        let t = tool(&url).with_library_dir(lib.to_path_buf());
         let cx = clean(scene_ctx(&dir, &store, "chat-a"));
         let first = t
             .call(
@@ -19647,7 +19673,7 @@ mod tests {
         };
         std::fs::write(dir.join("inbox/room.png"), room).unwrap();
         let out = tool(&url)
-            .with_library_dir(lib.clone())
+            .with_library_dir(lib.to_path_buf())
             .call(
                 json!({"size": "portrait", "scene": {"setting": {"photo": "inbox/room.png"},
                        "people": [{"who": "maya", "wearing": "a coat", "doing": "sitting"}]}}),

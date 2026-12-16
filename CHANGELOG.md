@@ -9,10 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **The owner can re-address a staged reply through `mecha outbox edit --json`.**
-  Only the owner can release that edit. The reply stays in its thread and
-  stops if it would answer a different message. Changing only To or Cc
-  keeps the draft's wording out of writing corrections.
+- **Review drafts on the thread in Mail.** Reply and Forward move you to
+  the next thread. When the draft is ready, reopen the thread under
+  **In the outbox** to edit, discard or send it.
+- **Edit or discard a draft right in chat.** The card shows the files
+  the draft carries, and you can open them before you send.
+- **Change To and Cc on a reply card in the outbox or chat.** Save your
+  own addresses or return to the thread's list. Only you can send a reply
+  to your saved list. It stays in its thread and stops for review if it
+  would answer a different message. Changing only recipients keeps the
+  draft's wording out of writing corrections.
 - **Session files record what happened to each tool call.** You can tell
   which calls ran, which went to the outbox, which you declined and which
   the harness blocked. Each entry includes the order calls finished and

@@ -1018,7 +1018,7 @@ fn api() -> gate::Owned {
         .at(
             "/api/outbox/{id}/recipients",
             Owner::Of(Feature::Mail),
-            get(review::recipients),
+            get(review::recipients).post(review::save_recipients),
         )
         .at(
             "/api/outbox/{id}/approve",
@@ -9426,11 +9426,15 @@ mod boundary_tests {
         assert_eq!(same["key"], "memory-a");
         chat.stop().await;
         chat.drain().await;
+        // The first server's temporary home outlives it, as a real home
+        // outlives a restart: dropping the last holder would delete it.
+        let first_home = chat.test_roots.clone();
         drop(routes);
         drop(chat);
         // A restarted server uses the same native directory, not a second store.
         let mut restarted = chat::test_chat();
         let state = Arc::get_mut(&mut restarted).unwrap();
+        state.test_roots.extend(first_home);
         state.memory_profile = profile.clone();
         state.set_test_memory_roots(door.join("sessions"), door.join("work/web"));
         let read_gate = Arc::new(memory_chat::TestGate::default());
