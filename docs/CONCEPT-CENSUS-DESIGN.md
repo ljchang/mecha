@@ -397,7 +397,7 @@ changes four things:
 
 | Change | Version 1 | Version 2 |
 |---|---|---|
-| The independent unit (§7.3, §7.6) | Clean, no delivery received, once per origin group | No delivery received, once per origin group, reported for all sessions and beside it for clean ones |
+| The independent unit (§7.3, §7.6) | Clean, no delivery received, once per origin group | No delivery received, once per origin group, reported for all sessions and beside it for clean ones. A delivery is also a tool result of either concept delivery tool (design §11), which a model can call itself; §5's stem at the start of a user message does not see those |
 | Arrangement support (§7.2) | By origin groups, clean only for the independence lines | The same, plus how many keys reach three **floor groups** (the design's §11: origin groups merged where they share a named source of outside content, and keyless sessions of one kind counted once), with both the origin-group and the floor-group count shown. The session that received a delivery is left out here as in §7.3 |
 | Entities | Not measured | Counts of deterministic identifiers by least-trusted word (design §5.3) and by kind, and how many recur across origin groups. Counts only: no identifier is written |
 | The episode unit (§3 check 5) | A session holding several runs is excluded | Unchanged in version 2. Widening to one run inside a multi-run session needs the boundary rule of the design's §5.4 first, and is its own change |
@@ -421,5 +421,7 @@ definitions of §6, read-only, counts only, and no figure from any run
 in a tracked file.
 
 The floors of §8 are restated for version 2 over the new independent
-unit before it runs. Whether they keep the same numbers is the author's
-proposal to make then and the owner's to overrule.
+unit before it runs, and that restatement is when version 2 is frozen:
+it is not frozen by this section. Whether the floors keep the same
+numbers is the author's proposal to make then and the owner's to
+overrule.

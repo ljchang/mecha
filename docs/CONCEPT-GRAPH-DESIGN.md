@@ -509,7 +509,7 @@ v1's test could pass without measuring anything. The contract:
 0. **Every eligible episode trains; its taint is carried, not used to
    exclude it** (rule 11, replacing "clean episodes only"). Rule 7 still
    passes every consulted source's restrictions on, counterexamples
-   included: what it passes on now includes each value's first-seen
+   included: what it passes on now includes each value's least-trusted
    word (§5.3), and that decides the delivery class (§11). A concept
    with any tainted support needs the three-group floor of §11 before
    it is scored. Results are reported twice, over all episodes and over
@@ -784,9 +784,16 @@ model can call either on its own, and the bounds on the channel are
   counted per run inside the tool, over harness-issued and
   model-issued calls together. A call past the limit returns an
   expected failure that says so and delivers nothing;
-- every call, whoever issued it, is tracked as a delivery
-  (`recording::Walk::delivery`), so a model-issued one is reconciled and
-  excluded from independent evidence like any other.
+- every call, whoever issued it, must be tracked as a delivery, and
+  **today's readers cannot do that**: `recording::Walk::delivery` and
+  `agent::is_recall_delivery` recognise a delivery by a stem at the
+  start of a *user* message, which is how the harness delivers, and a
+  model-issued call comes back as a tool result that carries no stem.
+  So step 8 extends both to recognise a result of either delivery tool
+  by the tool's name, and the census (contract §10) counts a session
+  holding such a result as one that received a delivery. Until that is
+  built a model-issued delivery would leave its session counted as
+  independent support.
 
 This matters most for the structure tool, which arms nothing: without
 limits of its own it would be an uncounted channel out of earlier
@@ -814,12 +821,25 @@ value at the unconfirmed one.
 |---|---|---|---|
 | Structure | Roles, a concept's shape, counts | `none` | Neither axis |
 | Own | A typed identifier | `owner` or `own_store` | `private` |
-| Confirmed | A typed identifier | `outside`, and confirmed by one of: an independent origin of a different kind; a structured source **the correspondent does not populate**; or **the owner's recorded act on it** (all three narrowed below) | `private` |
+| Confirmed | A typed identifier | `outside`, and confirmed by a structured source **the correspondent does not populate**, or by **the owner's recorded act on it** (both below). An independent origin of a different kind does not confirm here yet | `private` |
 | Unconfirmed | A typed identifier | `outside` or `unknown`, not confirmed | `private` and `untrusted` (ruling 10) |
 
-The conditions are the knowledge graph's confirmed tier (§18), each
-read more narrowly here, because this class is the only way to a
-lighter delivery.
+The knowledge graph's confirmed tier (§18) has three conditions. Two
+are used here, each read more narrowly, because this class is the only
+way to a lighter delivery and each condition has to hold against the
+party who wrote the value.
+
+The third, an independent origin of a different kind, is **left out
+until the graph side builds it**. Read from this store alone it would
+be "a sighting in a different service from a different floor group",
+and floor groups cannot join one party's two channels: a correspondent
+who mails and also writes on Slack, or mails and publishes a page,
+reports two sources and would confirm their own value. That is ordinary
+behaviour, so the condition would fire often, and it is the condition
+that would let a model type a delivered address into a send with the
+interlock silent (rule 2). Telling one party from two needs identity
+resolution across channels, which is the knowledge graph's work and not
+this store's. When its tier exists, this class reads it.
 
 A structured source confirms only when the person the identifier
 belongs to did not fill it in: the owner's contacts, a directory read
@@ -845,12 +865,6 @@ send the owner released to that address (the outbox's record of the
 release), a recipient the owner saved, a path the owner granted. This is
 also what stops a correspondent the owner already writes to from being
 treated as a stranger.
-
-The confirmed tier is ruled on the graph side and not built there yet
-(§18). Until it is, the class is decided here from this store's own
-records, with an origin "of a different kind" read narrowly: a sighting
-in a different service from a different floor group (below). A sighting
-that is merely `own_store` is not one, for the reason given in §5.3.
 
 Ruling 10 chose delivery over withholding for the unconfirmed class,
 and its cost is stated: such a delivery marks its result as from outside
@@ -976,7 +990,7 @@ measurement; step 8 measures it.
 | 5 | The evaluation contract (§8), the split manifest, then projection into the memory store | Frozen before any mining. The manifest names session identifiers, so it is protected and forgettable from its first write |
 | 6 | The miner over the pattern language. It is the first step that reads tainted sessions to learn from them, so `CLAUDE.md`'s "provenance gates learning" paragraph gains its named exception in the same change as the miner's code (rulings 9 and 10: concepts, entities and edges, with least-trusted words and the three-group floor; `learning` unchanged), with tests that a value's least-trusted word is never less restrictive than any sighting of it supports, that an unreadable one is `unknown`, that a later `own_store` sighting never lightens an `outside` value, that one sender on three threads is one floor group, and that one sender whose messages name three different senders in their bodies is still one | On fixtures it finds the authored patterns and none of the negatives. On real records: at least one concept passes held-out prediction at the declared effect size, or the result is reported inconclusive against step 3's counts |
 | 7 | A shadow reader: lookups logged, nothing shown. Only for concepts that passed step 6 | Shadow matches line up with what later happened at a stated rate |
-| 8 | The admission rule of §9 (shadow rate met, complete coverage, the floor of §11), the brake and the list the owner can read and revoke; then the first delivery experiment, after a failed result. This is the step where a lane admits itself, so `CLAUDE.md`'s "a lane must not promote itself" gains its second written exception here, and `docs/TRIFECTA.md` gains a row for each delivery class with its cost (§11), both in the same change, saying what makes it one: ruling 1, a measured gate (held-out prediction, then shadow at the declared rate) and a reversible demotion | Paired on/off, with lookalike tasks where the concept should not fire. Named tests on the two delivery tools: a structure delivery leaves `Conversation::taint` as it found it; a model-issued call counts against the same per-run limit as a harness-issued one and a call past it delivers nothing; an entity delivery at the unconfirmed class leaves `untrusted` armed, and at the confirmed class leaves that axis as it found it, with the first of that pair checked to fail when the tool's `untrusted_input` declaration is removed, so the second is not passing for the wrong reason |
+| 8 | The admission rule of §9 (shadow rate met, complete coverage, the floor of §11), the brake and the list the owner can read and revoke; then the first delivery experiment, after a failed result. This is the step where a lane admits itself, so `CLAUDE.md`'s "a lane must not promote itself" gains its second written exception here, and `docs/TRIFECTA.md` gains a row for each delivery class with its cost (§11), both in the same change, saying what makes it one: ruling 1, a measured gate (held-out prediction, then shadow at the declared rate) and a reversible demotion | Paired on/off, with lookalike tasks where the concept should not fire. Named tests on the two delivery tools: a structure delivery leaves `Conversation::taint` as it found it; a model-issued call counts against the same per-run limit as a harness-issued one and a call past it delivers nothing; a session holding a model-issued delivery is recognised as having received one by the walker and by `agent::is_recall_delivery`'s successor, and is left out of independent support; an entity delivery at the unconfirmed class leaves `untrusted` armed, and at the confirmed class leaves that axis as it found it, with the first of that pair checked to fail when the tool's `untrusted_input` declaration is removed, so the second is not passing for the wrong reason |
 | 9 | Labels, word search, the single query interface | Parity with the tools it wraps |
 | 10 | Proposed edges; reinterpretation; organising structure (§10) | Each its own measure |
 
