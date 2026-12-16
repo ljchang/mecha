@@ -9902,7 +9902,7 @@ and deleting it would just make tomorrow's run recreate it.
 What an unattended run needs the owner to hear, without the owner going to
 look (`AUTOPILOT-DESIGN.md` §6). `notification.rs` is the record,
 `serve/notifications.rs` the web reader, `Notifications.svelte` the bell in
-the app's shell. Four rules, each a defect if undone:
+the app's shell.
 
 - **A record, not a delivery.** Whatever ends a run appends a
   `Notification` to one log under the mecha home; the web app's bell is a
@@ -9914,10 +9914,18 @@ the app's shell. Four rules, each a defect if undone:
   summary never rides in one: it is read at a glance, out of the context
   that marks prose as a model's, and a run that read outside content would
   otherwise choose the words.
-- **Only a conclusion that interrupts is posted** (`Conclusion::interrupts`:
-  needs you, blocked, failed, incomplete). `done` is not, and neither is
-  `unknown`, which is what every row from before the conclusion existed
-  reads as.
+- **Only a scheduled run whose conclusion interrupts is posted.**
+  `Conclusion::interrupts` includes needs you, blocked, failed, incomplete
+  and delivery failed. A run that would otherwise be done concludes
+  `DeliveryFailed` when `RunRecord::notify_error` is set. The slot stays
+  `ok` and the diagnostic stays in the ledger. Otherwise an answer that
+  never arrived would also leave the bell silent.
+- **Keep the log private and its post order stable.** Schedule names and
+  links to chats and questions belong to the owner. Writers use a 0700
+  directory and create the log with mode 0600. They take the same `.lock`
+  as `forget` before opening the log so a rewrite cannot lose an append.
+  Forgetting strips the links and keeps the post. Dropping it would shift
+  a `ReadThrough` count onto a later, unseen notification.
 - **The stream watches the file.** The writers are other processes (the
   trigger daemon, a detached run), so there is no channel to subscribe to;
   `GET /api/notifications/events` re-sends the folded listing when the

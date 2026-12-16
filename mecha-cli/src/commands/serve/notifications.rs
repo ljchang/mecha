@@ -222,28 +222,6 @@ mod tests {
     use mecha_core::conclusion::Conclusion;
     use mecha_core::notification::{Notification, Source};
 
-    /// A directory of its own, removed when it drops.
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new() -> Self {
-            static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let dir = std::env::temp_dir().join(format!(
-                "mecha-serve-notifications-{}-{n}",
-                std::process::id()
-            ));
-            let _ = std::fs::remove_dir_all(&dir);
-            Scratch(dir)
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
     fn note(id: &str) -> Notification {
         Notification {
             id: id.into(),
@@ -284,8 +262,8 @@ mod tests {
     /// hears about a notification another process wrote.
     #[tokio::test]
     async fn a_stream_says_what_is_there_then_what_another_writer_adds() {
-        let dir = Scratch::new();
-        let root = dir.0.join("notifications");
+        let dir = mecha_core::testdir::TestDir::new("serve-notifications");
+        let root = NotificationStore::root_under(&dir);
         let stop = CancellationToken::new();
         let response = stream(root.clone(), stop.clone(), Duration::from_millis(20));
         let mut body = response.into_body().into_data_stream();
@@ -324,8 +302,8 @@ mod tests {
     /// An unreadable log is an error on the page, never an empty bell.
     #[test]
     fn an_unreadable_log_is_an_error_and_never_nothing_waiting() {
-        let dir = Scratch::new();
-        let root = dir.0.join("notifications");
+        let dir = mecha_core::testdir::TestDir::new("serve-notifications");
+        let root = NotificationStore::root_under(&dir);
         // The log's path is a directory: present, and not readable as one.
         std::fs::create_dir_all(NotificationStore::at(&root).log_path()).unwrap();
         let shown = body(read(root, LIMIT));
@@ -335,8 +313,8 @@ mod tests {
 
     #[test]
     fn a_listing_carries_the_unread_count_and_the_unreadable_one() {
-        let dir = Scratch::new();
-        let root = dir.0.join("notifications");
+        let dir = mecha_core::testdir::TestDir::new("serve-notifications");
+        let root = NotificationStore::root_under(&dir);
         let store = NotificationStore::open(&root).unwrap();
         store.post(&note("a")).unwrap();
         store.post(&note("b")).unwrap();

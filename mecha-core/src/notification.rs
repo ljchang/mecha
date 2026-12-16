@@ -18,10 +18,12 @@
 //!   outside content would otherwise choose the words on the owner's bell.
 //! - **Append-only, folded on read.** Posting and reading are both lines in
 //!   one log; a line this build cannot name is skipped and the rest still
-//!   count.
+//!   count. Forgetting a session removes its links in place so read markers
+//!   still count the same posts.
 
 use std::collections::HashSet;
 use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -155,7 +157,7 @@ impl NotificationStore {
     /// Open for writing, creating the directory.
     pub fn open(root: impl Into<PathBuf>) -> Result<Self> {
         let root = root.into();
-        std::fs::create_dir_all(&root).with_context(|| format!("creating {}", root.display()))?;
+        crate::create_private_dir(&root).with_context(|| format!("creating {}", root.display()))?;
         Ok(NotificationStore { root })
     }
 
@@ -174,18 +176,25 @@ impl NotificationStore {
     }
 
     fn append(&self, entry: &Entry) -> Result<()> {
-        std::fs::create_dir_all(&self.root)
+        crate::create_private_dir(&self.root)
             .with_context(|| format!("creating {}", self.root.display()))?;
         let mut line = serde_json::to_string(entry)?;
         line.push('\n');
+        // Forget rewrites the log by rename. Take its lock before opening
+        // the log or this append could land in the discarded file.
+        let lock = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .open(self.root.join(".lock"))?;
+        lock.lock().context("locking the notification store")?;
         let mut file = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
+            .mode(0o600)
             .open(self.log_path())
             .context("opening the notification log")?;
-        // One `write_all` of one short line to an `O_APPEND` file: writers in
-        // separate processes (the trigger daemon, a detached task run, the
-        // server) interleave whole lines, and a torn one is skipped on read.
         file.write_all(line.as_bytes())
             .context("appending to the notification log")
     }
@@ -275,23 +284,10 @@ mod tests {
     use crate::agent::StopCause;
     use crate::trigger::RunStatus;
 
-    /// A store in a directory of its own, removed when the guard drops.
-    struct Scratch(PathBuf);
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn store() -> (Scratch, NotificationStore) {
-        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("mecha-notifications-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let store = NotificationStore::at(dir.join("notifications"));
-        (Scratch(dir), store)
+    fn store() -> (crate::testdir::TestDir, NotificationStore) {
+        let dir = crate::testdir::TestDir::new("notifications");
+        let store = NotificationStore::at(NotificationStore::root_under(&dir));
+        (dir, store)
     }
 
     fn at(minute: u32) -> DateTime<Utc> {
@@ -314,6 +310,23 @@ mod tests {
     fn a_store_never_written_lists_as_empty() {
         let (_dir, store) = store();
         assert_eq!(store.list(10).unwrap(), Listing::default());
+    }
+
+    #[test]
+    fn opening_and_posting_both_create_a_private_store() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let home = crate::testdir::TestDir::new("bell-private");
+        let mode = |path: &Path| path.metadata().unwrap().permissions().mode() & 0o777;
+        let opened = NotificationStore::open(home.join("opened")).unwrap();
+        assert_eq!(mode(&opened.root), 0o700);
+        opened.post(&note("a", 1)).unwrap();
+        assert_eq!(mode(&opened.log_path()), 0o600);
+        // A reader can be the first writer when it marks an item read.
+        let reader = NotificationStore::at(home.join("reader"));
+        reader.mark_read("a", at(1)).unwrap();
+        assert_eq!(mode(&reader.root), 0o700);
+        assert_eq!(mode(&reader.log_path()), 0o600);
     }
 
     #[test]
@@ -407,6 +420,22 @@ mod tests {
             listing.items[0].notification.conclusion,
             Conclusion::Unknown
         );
+    }
+
+    #[test]
+    fn a_finished_run_rings_when_its_answer_did_not_arrive() {
+        let mut row = RunRecord::started("morning", None, false);
+        row.status = RunStatus::Ok;
+        row.notify_error = Some("private delivery diagnostic".into());
+        let notice = Notification::of_trigger_run(&row).expect("delivery failed");
+        let wire = serde_json::to_value(&notice).unwrap();
+        assert_eq!(wire["conclusion"], "delivery-failed");
+        assert!(!wire.to_string().contains("private delivery diagnostic"));
+
+        row.question_id = Some("q-1".into());
+        let waiting = Notification::of_trigger_run(&row).unwrap();
+        assert_eq!(waiting.conclusion, Conclusion::NeedsYou);
+        assert_eq!(waiting.question.as_deref(), Some("q-1"));
     }
 
     #[test]

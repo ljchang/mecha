@@ -21,6 +21,10 @@ assert.equal(kindOf('webhook'), 'run');
 
 // The sentence is the name and closed words, nothing else off the record.
 assert.equal(sentence({ name: 'morning', conclusion: 'failed' }), 'morning failed');
+assert.equal(
+  sentence({ name: 'morning', conclusion: 'delivery-failed', notify_error: 'private diagnostic' }),
+  'morning finished, but delivery failed',
+);
 assert.equal(sentence({ name: 'morning', conclusion: 'needs-you' }), 'morning needs you');
 assert.equal(sentence({ name: 'morning', conclusion: 'incomplete' }), 'morning did not finish');
 assert.equal(sentence({ name: ' ', conclusion: 'blocked' }), 'a run was blocked');

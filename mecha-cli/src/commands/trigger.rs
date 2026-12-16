@@ -1914,6 +1914,22 @@ mod tests {
         assert_eq!(listing.items[0].notification.conclusion, Conclusion::Failed);
     }
 
+    #[test]
+    fn a_failed_delivery_reaches_the_bell_without_failing_the_slot() {
+        let home = crate::testenv::HomeGuard::new("trigger-delivery");
+        let t = trigger_with_notify("exit 3");
+        let mut row = RunRecord::started(&t.name, None, false);
+        row.notify_error = notify(&t, &home.dir, "42");
+        assert!(row.notify_error.is_some());
+        assert_eq!(row.status, RunStatus::Ok);
+        post_notification(&row);
+
+        let bell = NotificationStore::at(NotificationStore::root_under(&home.dir));
+        let listing = bell.list(10).unwrap();
+        assert_eq!(listing.unread, 1);
+        assert_eq!(listing.items[0].notification.conclusion, row.conclusion());
+    }
+
     /// A trigger store and a sessions directory in one scratch place.
     /// The third value is the guard: the place is removed when it drops.
     fn carry_home(

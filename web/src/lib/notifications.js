@@ -15,6 +15,7 @@ const SAYS = {
   'needs-you': 'needs you',
   blocked: 'was blocked',
   failed: 'failed',
+  'delivery-failed': 'finished, but delivery failed',
   incomplete: 'did not finish',
   done: 'finished',
   stopped: 'was stopped',
