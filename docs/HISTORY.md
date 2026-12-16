@@ -58,7 +58,9 @@ the card showed it answering (ruling D8). The first plan kept the list
 beside the draft, and review found ten readers that ask whether the
 owner changed a draft and would each have misread it; in the arguments
 every reader sees the change, and the ones that mine wording read
-through `carried::words`, so an address never reaches a lesson. The
+through `carried::words`, which takes the owner's list out, so its
+addresses do not reach a lesson (it does not take out
+`expect_recipients`, the release's pin; HANDOFF has that). The
 list is honoured only as the owner's own act: a run cannot stage it
 (`carried::release_only_at_staging`), a direct call cannot carry it, and
 the release (`release_args` in the CLI's `outbox.rs`) sends to it only
