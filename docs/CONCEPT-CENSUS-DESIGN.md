@@ -63,7 +63,7 @@ funnel's rows are disjoint and sum to the admitted population.
 | 4 | `no_outcome` | At least one `Record::Outcome` | A run the provider failed, or a killed process, leaves none (`Session::record_outcome`) |
 | 5 | `several_runs` | Exactly one `Record::Outcome`, **and** exactly one user message that opens a run: the first message is a user message holding no `Block::ToolResult`, and no later user message without one carries words of the owner's (`agent::owner_text` is non-empty). A steer folds into the message carrying tool results, so it is no second opening; neither is the harness's own user-voice text after a turn that made no calls, which `agent::append_user_text` pushes as a message of its own. Harness text that `owner_text` cannot tell from the owner's still excludes the session: the error is toward leaving a session out | Messages in file order |
 | 6 | `rewritten` | No `Record::Rewrite` and no `Record::GoalContextClear` | Either means the messages on file are not the conversation the run had: a rewrite replaced history (compaction, a rollback), a clear dropped it. Version 1 rebuilds neither. Counted, so the cost of leaving these out is known |
-| 7 | `parked` | The outcome's `stop_cause` is not `StopCause::Parked`, and no `questions::Question` naming this session `is_open()` | Outcome; question store, read strictly. `QuestionStore::items` skips an entry it cannot read, and a skipped question may be the one naming this session, so the census reads the store itself and a question that cannot be read **stops the census**, as a marker does |
+| 7 | `parked` | The outcome's `stop_cause` is not `StopCause::Parked`, and no `questions::Question` naming this session `is_open()` | Outcome; question store, read strictly. `QuestionStore::items` skips an entry it cannot read, and a skipped question may be the one naming this session, so the census reads the store itself and a question that cannot be read **stops the census**, as a marker does. A question, marker or draft file that went away between the listing and the open is gone, not unreadable: it names nothing any more |
 | 8 | `owed` | No tool result still beginning `imagegen::BEING_MADE` without a `Record::LateResult` for it, and no `Record::PendingNote` after the outcome (`Transcript::pending_notes`) | Records |
 | 9 | `uncovered` | A `Record::Taint` checkpoint covers the last message: `TaintTimeline::covering(last)` is `Some` | Unknown provenance is never clean, and a session with unknown provenance cannot be placed in §7.5 |
 | 10 | `untimed` | The outcome's `RunStats::ended_at` is recorded. Outcomes written before the field have none, and without it the quiet period of check 12 cannot be asked. Its own row because "an old row has no end time" and "a run is in flight" are opposite findings | Outcome |
@@ -145,8 +145,8 @@ more than 5 sessions.
   and §7.4. Only §7.2 goes through `tool::pattern::calls`, which also
   drops every call to a tool with no known shape; using it for the
   other measures would turn a session whose shapes cannot be loaded
-  into one that made no calls. (`tool::pattern` is design step 0; it reproduces the private extractor
-  in `tool::concepts` on every fixture.) Both pairings leave out
+  into one that made no calls. (`tool::pattern` is design step 0; it reproduces the extractor in
+  `tool::concepts` on every fixture.) Both pairings leave out
   results that begin `Blocked by` or `Denied by the user`, which the
   harness wrote and no tool did. The census also leaves out every call
   in an assistant message marked `Message::harness`: a declared plan
@@ -316,8 +316,9 @@ matches the memory store's two delivery stems only under the
 count the sessions that got them as independent. So the
 census change moves the two stems outside the feature (to
 `tool::transcripts`, re-exported by the memory store that writes them;
-today they sit in `memory_session::recall`, under it), and the census
-matches those same constants in every build. Nothing is restated.
+today they sit in `memory_session::recall`, under it) and drops the
+feature gate in `is_recall_delivery` itself, so every reader of
+`agent::owner_text` sees them in every build. Nothing is restated.
 
 **The census must be the build that wrote the records.** Check 2 counts
 a record kind this build cannot name as `torn`, so an older binary

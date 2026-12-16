@@ -640,6 +640,13 @@ because the alternative is a delivery that removes the retry it exists
 for, and it is to be looked at again when step 8 turns this paragraph
 into code.
 
+What arms an axis is a tool's declared `Capabilities` and whether its
+result is marked as from outside, never the bytes delivered. So step 8
+cannot deliver this form through `concept_recall`, whose declaration
+would arm both: it needs a tool of its own, registered with the
+narrower declaration, and a test that a delivery through it leaves the
+conversation's taint as it found it.
+
 **`untrusted`.** A structural concept's delivery
 does **not** arm `untrusted`: §7.1 admits only clean, complete coverage
 and the harness renders it from verified bindings, so no outside byte
