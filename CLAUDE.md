@@ -283,8 +283,8 @@ replay_run.rs  the driver behind that, shared with the validation probes
 work.rs      ~/.mecha/work/<producer>/ — a run's workspace, and its retention
 workspace_files.rs descriptor-relative upload and download I/O in a session jail
 batch.rs     bounded-concurrency fan-out over many prompts
-browser/     a browser a model drives, in steps: so far its one way out, a forward
-             proxy that vets every connection; internal addresses refused, no setting
+browser/     a browser a model drives, in steps: so far Chrome in a jail with no network,
+             driven over a pipe, its one way out a proxy that vets every connection
 eval.rs      case types, graders, the LLM judge
 experiment.rs a designed comparison over a chosen set of runs: the manifest
              written before the run, one trial per arm × task × seed, an
