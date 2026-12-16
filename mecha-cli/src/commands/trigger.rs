@@ -21,6 +21,7 @@ use mecha_core::agent::{CancelHandle, Conversation, RunContext};
 use mecha_core::conclusion::Conclusion;
 use mecha_core::config::PermissionMode;
 use mecha_core::message::Message;
+use mecha_core::notification::{Notification, NotificationStore};
 use mecha_core::questions::{ParkingAsker, QuestionStore, Resume};
 use mecha_core::session::{Record, RunConfig, Session, SessionMeta};
 use mecha_core::trigger::{CatchUp, Due, RunRecord, RunStatus, Trigger, TriggerStore};
@@ -1018,7 +1019,32 @@ async fn fire(
     record.finished_at = Some(Utc::now());
     store.clear_running(&t.name);
     store.append_run(&record)?;
+    post_notification(&record);
     Ok(())
+}
+
+/// Tell the owner about a run that concluded in a way that needs them
+/// (`AUTOPILOT-DESIGN.md` §6). After the ledger row, which is the record;
+/// this is the pointer to it, and failing to write it never fails the run.
+/// It is said on stderr, where the daemon's journal keeps it: a run that
+/// needed the owner and could not say so is the silence this exists to end.
+///
+/// The store resolves its own place under the mecha home, as the question
+/// store beside it does. It is not derived from the trigger store's root:
+/// `MECHA_TRIGGERS_DIR` moves that root alone, and the web app's reader
+/// would then be looking at another log and showing an empty bell.
+fn post_notification(record: &RunRecord) {
+    let Some(notification) = Notification::of_trigger_run(record) else {
+        return;
+    };
+    let posted = NotificationStore::open_default()
+        .and_then(|notifications| notifications.post(&notification));
+    if let Err(e) = posted {
+        eprintln!(
+            "mecha: trigger `{}` concluded {} and the notification could not be written: {e:#}",
+            record.trigger, notification.conclusion
+        );
+    }
 }
 
 /// The question a parked run asked, from the store, for its notice.
@@ -1924,6 +1950,51 @@ mod tests {
         t.tools = vec!["browse".into()];
         t.carry_last_answer = true;
         check(&t, true);
+    }
+
+    /// The join between a run's ledger row and the bell: a run that failed
+    /// lands in the log the web app reads, under the mecha home. A done run
+    /// and a run started by hand land nothing.
+    #[test]
+    fn a_failed_scheduled_run_lands_in_the_log_the_bell_reads() {
+        let home = crate::testenv::HomeGuard::new("trigger-notifies");
+        let reader = || {
+            NotificationStore::at(NotificationStore::root_under(&home.dir))
+                .list(10)
+                .unwrap()
+        };
+
+        let mut done = RunRecord::started("morning", None, false);
+        done.status = RunStatus::Ok;
+        post_notification(&done);
+        let mut by_hand = RunRecord::started("morning", None, true);
+        by_hand.status = RunStatus::Error;
+        post_notification(&by_hand);
+        assert_eq!(reader().items.len(), 0);
+
+        let mut failed = RunRecord::started("morning", None, false);
+        failed.status = RunStatus::Error;
+        post_notification(&failed);
+        let listing = reader();
+        assert_eq!(listing.unread, 1);
+        assert_eq!(listing.items[0].notification.name, "morning");
+        assert_eq!(listing.items[0].notification.conclusion, Conclusion::Failed);
+    }
+
+    #[test]
+    fn a_failed_delivery_reaches_the_bell_without_failing_the_slot() {
+        let home = crate::testenv::HomeGuard::new("trigger-delivery");
+        let t = trigger_with_notify("exit 3");
+        let mut row = RunRecord::started(&t.name, None, false);
+        row.notify_error = notify(&t, &home.dir, "42");
+        assert!(row.notify_error.is_some());
+        assert_eq!(row.status, RunStatus::Ok);
+        post_notification(&row);
+
+        let bell = NotificationStore::at(NotificationStore::root_under(&home.dir));
+        let listing = bell.list(10).unwrap();
+        assert_eq!(listing.unread, 1);
+        assert_eq!(listing.items[0].notification.conclusion, row.conclusion());
     }
 
     /// A trigger store and a sessions directory in one scratch place.

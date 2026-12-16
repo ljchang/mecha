@@ -9,7 +9,7 @@
 //! the model chose to write last.
 //!
 //! [`Conclusion`] is the one answer, and it is **a pure function of the
-//! record**. Nothing stores it and no model reports it, so a row written
+//! record**. The ledger stores the facts, so a row written
 //! before this module existed has one too, and what a run says about its own
 //! work never enters it (`CLAUDE.md`, "everything a model says about its own
 //! work is hearsay").
@@ -32,10 +32,8 @@ use crate::agent::StopCause;
 use crate::session::RunStats;
 use crate::trigger::{RunRecord, RunStatus};
 
-/// The closed set. Written by nobody today; `Serialize` is for the JSON a
-/// surface is handed, and the lenient `Deserialize` is there so the day a
-/// store does keep one, a newer build's word loads as [`Self::Unknown`] and
-/// never as [`Self::Done`].
+/// Derived from the run record. The notification log carries the word the
+/// bell should show, so a newer build's word must load as [`Self::Unknown`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Conclusion {
@@ -48,6 +46,8 @@ pub enum Conclusion {
     Blocked,
     /// It produced no answer: an error, or turns with no content at all.
     Failed,
+    /// The answer was ready, but the schedule's delivery command failed.
+    DeliveryFailed,
     /// The harness or the process ended it before the model was done, so
     /// what it left is partial: a turn or budget ceiling, a loop, a
     /// shutdown, a trigger's wall clock. **Wider than
@@ -71,6 +71,7 @@ impl Conclusion {
             Conclusion::NeedsYou => "needs you",
             Conclusion::Blocked => "blocked",
             Conclusion::Failed => "failed",
+            Conclusion::DeliveryFailed => "delivery failed",
             Conclusion::Incomplete => "incomplete",
             Conclusion::Stopped => "stopped",
             Conclusion::Skipped => "skipped",
@@ -87,6 +88,7 @@ impl Conclusion {
             Conclusion::NeedsYou
                 | Conclusion::Blocked
                 | Conclusion::Failed
+                | Conclusion::DeliveryFailed
                 | Conclusion::Incomplete
         )
     }
@@ -104,6 +106,8 @@ impl std::fmt::Display for Conclusion {
 pub struct Facts {
     /// The run returned an error and no answer.
     pub errored: bool,
+    /// A schedule's delivery command reported a failure after the run.
+    pub delivery_failed: bool,
     /// It parked a question to the owner.
     pub asked: bool,
     /// Why the loop stopped. `None` is *not recorded*, never `Completed`.
@@ -163,6 +167,11 @@ impl Facts {
         if self.staged > 0 {
             return Conclusion::NeedsYou;
         }
+        // Keep an actionable outcome (especially a parked question) ahead
+        // of a failed delivery. Only an otherwise quiet finish changes.
+        if self.delivery_failed {
+            return Conclusion::DeliveryFailed;
+        }
         Conclusion::Done
     }
 }
@@ -171,6 +180,7 @@ impl From<&RunRecord> for Facts {
     fn from(r: &RunRecord) -> Self {
         Facts {
             errored: r.status == RunStatus::Error,
+            delivery_failed: r.notify_error.is_some(),
             asked: r.status == RunStatus::Waiting || r.question_id.is_some(),
             // The ledger records a stop cause "only when it is news", so on
             // a row whose run happened an absent one is `Completed`. That
@@ -208,6 +218,7 @@ impl RunRecord {
 pub fn of_stats(stats: &RunStats, errored: bool, asked: bool) -> Conclusion {
     Facts {
         errored,
+        delivery_failed: false,
         asked,
         stop_cause: stats.stop_cause,
         tool_calls: stats.tool_calls,
@@ -413,7 +424,7 @@ mod tests {
         assert_eq!(row.conclusion(), Conclusion::Unknown);
     }
 
-    /// The wire rule, for the day a store keeps one.
+    /// The notification log can contain a word this build predates.
     #[test]
     fn a_word_this_build_cannot_name_loads_as_unknown() {
         let d: Conclusion = serde_json::from_str("\"requeued-by-a-later-build\"").unwrap();
