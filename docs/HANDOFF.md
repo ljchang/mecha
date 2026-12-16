@@ -201,7 +201,7 @@ left". Two things are open:
   is enough for two 262,144 slots is not measured.
 
 **A reply's review names who it reaches, and the owner can change it:
-merged, not installed (2026-12-16).** An Outlook reply the owner approved went to the owner
+installed, not yet used on a real reply (2026-12-16).** An Outlook reply the owner approved went to the owner
 (HISTORY, the 2026-12-13 to 12-16 entry). #1057 fixed that case and
 #1059 made a chat say what became of its drafts; neither showed the
 recipients before approval. `DRAFTS-HOME-DESIGN.md` is the design, with
@@ -211,20 +211,26 @@ build order, seven steps.
   release held to them (#1083, merged `548274772`, the mail server and
   core; #1085, merged `fd55578aa`, the cards, their route, and
   `mecha outbox approve --expect-recipients`). A held reply follows a
-  `Reply-To` (D9) and the card says so. **It is not installed.** The
-  install needs `mecha-mail` with or before `mecha`, a restart of every
-  unit that runs mecha, since mecha reads a server's tools once, at
-  connect, and the web app rebuilt. No test ran against a real mailbox:
-  the first reply sent from a card after the install is the measure,
-  on both providers.
+  `Reply-To` (D9) and the card says so.
+- **Both steps are installed** (06:20 UTC 2026-12-16, main `c5a0ac93e`):
+  `mecha-mail` first, then `mecha`; `mecha-slack`, `mecha-triggers`,
+  `mecha-drain`, `mecha-voice-worker` and `mecha-serve` restarted, since
+  mecha reads a server's tools once, at connect; the web app rebuilt and
+  served on 8443. Checked by asking the artifacts: `mecha --version`
+  names the commit, each binary holds a refusal sentence step 2 added
+  and the previous build did not, and the served bundle holds the card's
+  "Use thread recipients". **No reply has been sent through it.** No
+  test ran against a real mailbox and none was read for the install, so
+  the first reply the owner sends from a card is the measure, on both
+  providers.
 - **Step 2 is merged**: To and Cc editable on both web cards, kept in
   the reply's arguments as `recipients` (D8; #1107, merged `12089a612`,
   core, the release gate and the mail server; #1109, merged `f736ad039`,
   the cards and `review::save_recipients`). HISTORY has how it holds.
-  **It is not installed either**, and it needs the same install as step
-  1, in the same order: an older `mecha-mail` does not take `recipients`,
-  and the release then refuses the draft and sends nothing. Seen only in
-  a headless browser against the demo build; no real mailbox was read.
+  A later install keeps the order above: an older `mecha-mail` does not
+  take `recipients`, and the release then refuses the draft and sends
+  nothing. The card was seen only in a headless browser against the
+  demo build.
 - **Steps 3 to 7 are open**, all ruled. Step 3 is next: one review card,
   and a reply's draft shown on its thread in the Mail tab.
 - **Left from step 2's review, none at the bar:** a thread whose own
