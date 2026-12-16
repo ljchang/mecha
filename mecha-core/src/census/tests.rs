@@ -1047,3 +1047,53 @@ fn a_group_is_represented_by_its_earliest_point_that_can_be_scored() {
         (1, 0, 1, 0)
     );
 }
+
+#[test]
+fn a_memory_tool_call_is_no_call_of_the_runs_and_no_prediction_point() {
+    let f = Fixture::new();
+    let mut rs = session("remembering");
+    batch(
+        &mut rs,
+        &[("m1", "transcript_search", json!({}), Some(("no", true)))],
+    );
+    batch(
+        &mut rs,
+        &[("m2", "transcript_search", json!({}), Some(("ok", false)))],
+    );
+    f.save(&rs);
+    let m = f.report().measures.unwrap();
+    assert_eq!(
+        (m.eligible, m.calls.zero, m.predictions.with_point),
+        (1, 1, 0)
+    );
+}
+
+#[test]
+fn harness_text_after_a_turn_with_no_calls_opens_no_second_run() {
+    let f = Fixture::new();
+    let mut nudged = session("nudged");
+    let at = nudged.len() - 2;
+    let mut note = Message::user("composed by the harness");
+    note.harness = true;
+    nudged.splice(
+        at..at,
+        [
+            Record::Message(Message::assistant(vec![Block::text("thinking")])),
+            Record::Message(note),
+        ],
+    );
+    f.save(&nudged);
+    // The owner speaking again is a second run, whatever the outcome count.
+    let mut again = session("again");
+    let at = again.len() - 2;
+    again.splice(
+        at..at,
+        [
+            Record::Message(Message::assistant(vec![Block::text("done")])),
+            Record::Message(Message::user("and one more thing")),
+        ],
+    );
+    f.save(&again);
+    let m = f.report().measures.unwrap();
+    assert_eq!((m.eligible, m.excluded.several_runs), (1, 1));
+}

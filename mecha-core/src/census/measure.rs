@@ -56,12 +56,22 @@ fn calls(messages: &[Message], drafts: Option<&BTreeSet<String>>) -> Walked {
     // Calls the harness issued itself (a declared plan check). They are
     // its verification, never the run's work or its recovery.
     let mut own = BTreeMap::new();
+    let mut memory = BTreeSet::new();
     for m in messages {
         let mut batch = None;
         for block in &m.content {
             match block {
                 Block::ToolUse { id, name, input } if m.role == Role::Assistant && m.harness => {
                     own.insert(id, (name, input));
+                }
+                // The harness's memory, never an episode's subject: the
+                // miner's extractor (`episodes::calls`) drops these names,
+                // and the census must agree with it on what a call is.
+                Block::ToolUse { id, name, .. }
+                    if m.role == Role::Assistant
+                        && crate::tool::episodes::MEMORY_TOOLS.contains(&name.as_str()) =>
+                {
+                    memory.insert(id);
                 }
                 Block::ToolUse { id, name, input } if m.role == Role::Assistant => {
                     let at = *batch.get_or_insert_with(|| {
@@ -83,6 +93,9 @@ fn calls(messages: &[Message], drafts: Option<&BTreeSet<String>>) -> Walked {
                     if let Some((name, input)) = own.remove(tool_use_id) {
                         // Refused to the extractor too: no role binds to it.
                         staged.insert((name.clone(), input.to_string()));
+                        continue;
+                    }
+                    if memory.remove(tool_use_id) {
                         continue;
                     }
                     traffic.missing_origin |= !m.tool_provenance.contains_key(tool_use_id);

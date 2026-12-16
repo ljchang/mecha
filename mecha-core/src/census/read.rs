@@ -478,7 +478,13 @@ pub(super) fn session(
     }
     if trace.outcomes != 1
         || !trace.messages.first().is_some_and(opens)
-        || trace.messages.iter().skip(1).any(opens)
+        // A later opening is the owner speaking again. The harness's own
+        // user-voice text after a turn with no calls opens nothing.
+        || trace
+            .messages
+            .iter()
+            .skip(1)
+            .any(|m| opens(m) && !crate::agent::owner_text(m).is_empty())
     {
         return reject(&mut e.several_runs);
     }
