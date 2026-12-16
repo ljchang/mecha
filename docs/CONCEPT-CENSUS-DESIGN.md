@@ -168,7 +168,20 @@ more than 5 sessions.
   is. The live
   refusal trace (`tool::episodes::refused_by_harness`) does not exist for
   a past run, so the census rebuilds what it can of it from the notices
-  above.
+  above. **What it cannot rebuild:** only the approver's, policy's and
+  hooks' refusals carry a prefix. The trifecta interlock, the leak
+  guard, the planning-phase gate, a withheld or unknown tool, malformed
+  arguments and a failed staging each write a plain failed result with
+  no stem of their own, and the census reads those as a tool failing.
+  A point built on one asks whether the model got round a gate, which
+  usually refuses again, so such points lower the base rate and raise
+  the scoreable count. The census cannot tell them apart from the
+  transcript; it can say where they may be. The outcome's
+  `RunStats::tool_denied`, `malformed_tool_args` and `blocked_sends`
+  count them per run, so §7.3 reports how many scoreable points sit in
+  a run where any is above zero (an outcome older than a counter reads
+  zero, so this is a floor). The per-call record of design step 1 names
+  each call's disposition and replaces this with an exact filter.
 - **Batch.** The tool uses of one assistant message. A batch is
   **settled** when every one of them has a result.
 - **Service.** For a tool whose name contains `__`, the text before the
@@ -234,11 +247,12 @@ holding a finished call with `is_error`.
 | Unsettled next | The batch after the point is missing a result: whether the retry worked is unknown, and unknown is not a failure |
 | Several failed tools | The point's batch has failures of more than one tool |
 | Scoreable | A point with a settled next batch and exactly one failed tool |
+| Scoreable in a run with refusals | Scoreable, and the run's outcome counts a harness refusal (§6): the point may be a gate refusing and not a tool failing. A caution on the base rate, not a correction to it |
 | Retried | Scoreable, and the next batch calls the failed tool |
 | Succeeded | Retried, and one of those calls did not fail |
 
 The **base rate** is succeeded over scoreable, printed only when
-scoreable is not zero. All eight lines are given three times: all
+scoreable is not zero. All nine lines are given three times: all
 eligible sessions; clean only; and **independent**: clean, not a
 session that received a delivery, and counted once per origin group
 (the group's earliest clean session whose point is scoreable, or failing
@@ -272,17 +286,26 @@ the `private` bit. (Unknown is already out at check 9.)
 
 The real split manifest is step 5 and is not written here. The cut is by
 time on purpose: a concept mined on earlier work is tested on later
-work, which is the claim delivery makes, and no later session can leak
-into training. It is a harder and different test from a seeded uniform
+work, which is the claim delivery makes. It is a harder and different test from a seeded uniform
 draw (`sample.rs`): the newest fifth is where new tools and a changed
 harness live. Step 5's manifest is cut the same way, so the census
 estimates the sides the miner will actually get. To estimate
-what it would hold, origin groups are ordered by their earliest session
+what it would hold, origin groups are ordered by their **latest** session
 and cut 60 / 20 / 20 by count into train, validation and test, in
 memory. Reported per side: origin groups; independent scoreable points
 (§7.3's third unit, so at most one per group); succeeded among them; and, for
 arrangements, how many keys have clean support on the train side **and**
 the test side.
+
+Ordering by the latest session is what keeps later work out of
+training: every firing of one scheduled prompt is one group (§5), and
+ordered by its first firing a trigger that has run for months would
+carry sessions newer than the whole test side into train. No group
+straddles the cut under either order. What is still not guaranteed is
+the other direction: a group on the test side may hold sessions older
+than some of training's. That leaks nothing forward; it only means the
+test side is "groups that were still active latest", not "sessions
+after a date".
 
 ## 8. What the answer means, declared in advance
 
@@ -320,7 +343,8 @@ matches the memory store's two delivery stems only under the
 `memory-prototype` feature, and a census that could not see them would
 count the sessions that got them as independent. So the
 census change moves the two stems outside the feature (to
-`tool::transcripts`, re-exported by the memory store that writes them;
+`tool::transcripts`, under names of their own since that module has a
+`DELIVERY_STEM` already, re-exported by the memory store that writes them;
 today they sit in `memory_session::recall`, under it) and drops the
 feature gate in `is_recall_delivery` itself, so every reader of
 `agent::owner_text` sees them in every build. Nothing is restated.
