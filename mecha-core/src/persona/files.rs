@@ -847,7 +847,7 @@ mod tests {
     use crate::persona::{add_group, create, ensure_layout};
 
     /// A store with `mara` in group `kelp`, and one file at each level.
-    fn world() -> (PathBuf, Store, Persona) {
+    fn world() -> (crate::testdir::TestDir, Store, Persona) {
         let dir = scratch();
         ensure_layout(&dir).unwrap();
         add_group(&dir, "kelp", "the kelp crew").unwrap();
@@ -1008,7 +1008,7 @@ mod tests {
     #[tokio::test]
     async fn file_read_reads_a_listed_file_as_outside_content() {
         let (dir, store, p) = world();
-        let tool = FileRead::new(dir.clone(), p.name.clone(), None);
+        let tool = FileRead::new(dir.to_path_buf(), p.name.clone(), None);
         let ctx = ToolCtx::default();
         let out = tool
             .call(json!({"file": "@kelp/survey.txt"}), &ctx)
@@ -1126,7 +1126,7 @@ mod tests {
     async fn a_harness_refusal_from_file_read_is_not_outside_content() {
         let (dir, _store, p) = world();
         std::fs::write(dir.join("mara/files/paper.pdf"), b"%PDF-1.4").unwrap();
-        let tool = FileRead::new(dir.clone(), p.name.clone(), None);
+        let tool = FileRead::new(dir.to_path_buf(), p.name.clone(), None);
         let out = tool
             .call(json!({"file": "paper.pdf"}), &ToolCtx::default())
             .await

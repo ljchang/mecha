@@ -496,11 +496,17 @@ fn source_json<'a>(text: &'a str, verb: &str) -> Result<&'a str> {
 async fn source_list(
     tasks: &mecha_core::experiment::Tasks,
 ) -> Result<Vec<mecha_core::eval::EvalCase>> {
-    // A directory of this process's own: two drivers listing at once shared
-    // one (found on review).
-    let scratch =
-        std::env::temp_dir().join(format!("mecha-exp-source-list-{}", std::process::id()));
-    let text = source_call(tasks, &["list"], &[], &scratch, None).await?;
+    // A directory of this call's own: two drivers listing at once shared one
+    // (found on review), and one per process left a directory behind on
+    // every run. The listing is read from the output, so it goes at once.
+    let scratch = std::env::temp_dir().join(format!(
+        "mecha-exp-source-list-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4().simple()
+    ));
+    let text = source_call(tasks, &["list"], &[], &scratch, None).await;
+    let _ = std::fs::remove_dir_all(&scratch);
+    let text = text?;
     let listed: Vec<mecha_core::experiment::SourceTask> =
         serde_json::from_str(source_json(&text, "list")?)
             .context("the task source's `list` is not the contract's shape")?;
@@ -3846,9 +3852,7 @@ mod tests {
     /// child that died before its grade is covered (review of #859, pass 1).
     #[tokio::test]
     async fn a_driven_trial_is_torn_down_spent_whatever_its_run_did() {
-        let base =
-            std::env::temp_dir().join(format!("mecha-exp-teardown-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&base).unwrap();
+        let base = mecha_core::testdir::TestDir::new("exp-teardown");
         let log = base.join("calls");
         let src = base.join("src.sh");
         std::fs::write(

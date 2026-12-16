@@ -119,6 +119,8 @@ pub struct ChatState {
     /// the turn that asked for it. Kept chats only — an incognito one keeps
     /// no record to land a late result in, and draws inline.
     jobs: super::late::Jobs,
+    #[cfg(test)]
+    test_roots: Vec<mecha_core::testdir::TestDir>,
 }
 
 /// Where a web session's turns go.
@@ -700,6 +702,8 @@ impl ChatState {
             stopping: Default::default(),
             runs: Default::default(),
             jobs: super::late::Jobs::marked("chat")?,
+            #[cfg(test)]
+            test_roots: Vec::new(),
         })
     }
 }
@@ -8980,6 +8984,7 @@ pub(super) fn test_chat() -> Arc<ChatState> {
         stopping: Default::default(),
         runs: Default::default(),
         jobs: Default::default(),
+        test_roots: vec![test_root],
     })
 }
 
@@ -9406,6 +9411,7 @@ pub(super) fn test_chat_proposing_job(name: &'static str) -> Arc<ChatState> {
 pub(super) fn test_chat_loading_skill(
     name: &'static str,
 ) -> (Arc<ChatState>, Arc<mecha_core::tool::skill::SkillTool>) {
+    let root = test_scratch_root();
     let skill = Arc::new(mecha_core::tool::skill::SkillTool::new(vec![
         mecha_core::skill::Skill {
             name: name.to_string(),
@@ -9414,12 +9420,13 @@ pub(super) fn test_chat_loading_skill(
             tools: None,
             needs: None,
             body: format!("the {name} procedure"),
-            dir: test_scratch_root().join("skills").join(name),
+            dir: root.join("skills").join(name),
         },
     ]));
     let mut registry = mecha_core::tool::Registry::new();
     registry.insert(Arc::clone(&skill) as Arc<dyn mecha_core::tool::Tool>);
-    let chat = test_chat_calling("skill", serde_json::json!({ "name": name }), registry);
+    let mut chat = test_chat_calling("skill", serde_json::json!({ "name": name }), registry);
+    Arc::get_mut(&mut chat).unwrap().test_roots.push(root);
     (chat, skill)
 }
 
@@ -9799,6 +9806,7 @@ fn test_chat_assembled(
         stopping: Default::default(),
         runs: Default::default(),
         jobs: Default::default(),
+        test_roots: vec![test_root],
     })
 }
 
@@ -10688,8 +10696,8 @@ mod workflow_recording_tests {
 /// concurrent `HomeGuard` (review of #471). A test reads back what its door
 /// wrote through `ChatState::sessions_dir`.
 #[cfg(test)]
-pub(super) fn test_scratch_root() -> PathBuf {
-    std::env::temp_dir().join(format!("mecha-chat-test-{}", uuid::Uuid::new_v4()))
+fn test_scratch_root() -> mecha_core::testdir::TestDir {
+    mecha_core::testdir::TestDir::new("chat-test")
 }
 
 /// A test door never resolves to the owner's home, and never to another
@@ -10714,6 +10722,13 @@ fn a_test_door_writes_under_its_own_temporary_home() {
         other.sessions_dir(),
         "each door its own"
     );
+    let root = chat.sessions_dir().parent().unwrap().to_path_buf();
+    std::fs::create_dir_all(chat.sessions_dir()).unwrap();
+    let last = Arc::clone(&chat);
+    drop(chat);
+    assert!(last.sessions_dir().is_dir());
+    drop(last);
+    assert!(!root.exists(), "the test chat left {}", root.display());
 }
 
 #[cfg(test)]
@@ -11198,6 +11213,7 @@ mod wake_tests {
             stopping: Default::default(),
             runs: Default::default(),
             jobs: Default::default(),
+            test_roots: vec![test_root],
         })
     }
 

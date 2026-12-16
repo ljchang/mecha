@@ -1505,10 +1505,11 @@ mod tests {
     use super::*;
     use crate::persona::tests_support::*;
 
-    fn pdir() -> std::path::PathBuf {
+    fn pdir() -> (crate::testdir::TestDir, std::path::PathBuf) {
         let dir = scratch();
         crate::persona::create(&dir, &no_lib(), new("mara")).unwrap();
-        dir.join("mara")
+        let path = dir.join("mara");
+        (dir, path)
     }
 
     fn sister() -> NewPerson {
@@ -1679,7 +1680,7 @@ mod tests {
 
     #[test]
     fn the_owner_adds_edits_and_removes_her_people_and_network_md_follows() {
-        let pdir = pdir();
+        let (_dir, pdir) = pdir();
         assert_eq!(Network::read(&pdir).unwrap(), Network::default());
         assert!(
             !pdir.join(crate::persona::world::WORLD_DB).exists(),
@@ -1788,7 +1789,7 @@ mod tests {
 
     #[test]
     fn what_the_owner_writes_is_checked_at_the_door() {
-        let pdir = pdir();
+        let (_dir, pdir) = pdir();
         let mut p = sister();
         for (tweak, want) in [
             (
@@ -1841,7 +1842,7 @@ mod tests {
 
     #[test]
     fn two_people_of_one_name_are_named_by_id() {
-        let pdir = pdir();
+        let (_dir, pdir) = pdir();
         let a = add_person(&pdir, &no_lib(), &sister()).unwrap();
         let mut b = sister();
         b.role = Some("old schoolfriend".into());
@@ -1859,7 +1860,7 @@ mod tests {
 
     #[test]
     fn only_an_owner_event_is_taken_back_one_at_a_time() {
-        let pdir = pdir();
+        let (_dir, pdir) = pdir();
         let id = add_person(&pdir, &no_lib(), &sister()).unwrap();
         let ev = record(&pdir, &id, None, &at(EventKind::Conflict, "2025")).unwrap();
         assert_eq!(
@@ -1886,7 +1887,7 @@ mod tests {
 
     #[test]
     fn a_world_a_version_one_binary_wrote_has_no_network_yet() {
-        let pdir = pdir();
+        let (_dir, pdir) = pdir();
         // A version-1 world.db, as the day sampler wrote it before.
         let conn = rusqlite::Connection::open(pdir.join(crate::persona::world::WORLD_DB)).unwrap();
         conn.execute_batch("CREATE TABLE days (date TEXT); PRAGMA user_version = 1;")
@@ -1914,7 +1915,7 @@ mod tests {
 
     #[test]
     fn her_prompt_names_the_closest_in_full_and_the_rest_by_name() {
-        let pdir = pdir();
+        let (_dir, pdir) = pdir();
         assert_eq!(prompt_section(&Network::read(&pdir).unwrap()), "");
         let ines = add_person(&pdir, &no_lib(), &sister()).unwrap();
         let bo = add_person(
@@ -1969,7 +1970,7 @@ mod tests {
 
     #[test]
     fn a_tie_the_fold_could_not_wholly_read_stays_out_of_her_prompt() {
-        let pdir = pdir();
+        let (_dir, pdir) = pdir();
         let ines = add_person(&pdir, &no_lib(), &sister()).unwrap();
         add_person(&pdir, &no_lib(), &person("Bo", None, Some(Layer::Fifteen))).unwrap();
         // A newer binary wrote an event on her tie to Ines this one cannot read.
@@ -1988,7 +1989,7 @@ mod tests {
 
     #[test]
     fn ties_in_her_prompt_are_named_and_listed_by_name_not_by_id() {
-        let pdir = pdir();
+        let (_dir, pdir) = pdir();
         // Ids chosen so id order and name order disagree.
         World::open(&pdir).unwrap();
         let mut w = World::open(&pdir).unwrap();
@@ -2026,7 +2027,7 @@ mod tests {
 
     #[test]
     fn a_large_network_is_cut_from_the_outside_in_and_says_so() {
-        let pdir = pdir();
+        let (_dir, pdir) = pdir();
         add_person(&pdir, &no_lib(), &sister()).unwrap();
         for i in 0..120 {
             add_person(
@@ -2055,7 +2056,7 @@ mod tests {
 
     #[test]
     fn a_budget_cut_inside_the_closest_ends_its_last_bullet_cleanly() {
-        let pdir = pdir();
+        let (_dir, pdir) = pdir();
         let long = "Keeps the bakery's books and knows every regular by name. ".repeat(5);
         for i in 0..40 {
             let mut p = person(
@@ -2179,7 +2180,7 @@ mod tests {
 
     #[test]
     fn what_a_fold_cannot_read_is_said_where_the_owner_reads() {
-        let pdir = pdir();
+        let (_dir, pdir) = pdir();
         let ines = add_person(&pdir, &no_lib(), &sister()).unwrap();
         let theo = add_person(
             &pdir,
@@ -2281,7 +2282,7 @@ mod tests {
 
     #[test]
     fn the_network_as_it_was_on_a_day_is_the_fold_of_the_events_by_then() {
-        let pdir = pdir();
+        let (_dir, pdir) = pdir();
         let mut p = sister();
         p.since = When::parse("2015").unwrap();
         let ines = add_person(&pdir, &no_lib(), &p).unwrap();

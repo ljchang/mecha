@@ -2821,7 +2821,6 @@ fn forget_verdicts(home: &Path, name: &str, chat: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     #[derive(clap::Parser)]
     struct PersonaCli {
@@ -3220,10 +3219,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    fn scratch() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("mecha-persona-cli-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn scratch() -> mecha_core::testdir::TestDir {
+        mecha_core::testdir::TestDir::new("persona-cli")
     }
 
     fn new(name: &str) -> Cmd {

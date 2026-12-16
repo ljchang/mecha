@@ -683,21 +683,18 @@ mod tests {
         assert!(questions.cards().is_empty());
     }
 
-    fn scratch_park() -> Arc<mecha_core::questions::ParkingAsker> {
-        let dir = std::env::temp_dir().join(format!(
-            "mecha-webasker-test-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ));
-        let store = mecha_core::questions::QuestionStore::open(dir).unwrap();
-        Arc::new(mecha_core::questions::ParkingAsker::new(
+    fn scratch_park() -> (
+        mecha_core::testdir::TestDir,
+        Arc<mecha_core::questions::ParkingAsker>,
+    ) {
+        let dir = mecha_core::testdir::TestDir::new("webasker-test");
+        let store = mecha_core::questions::QuestionStore::open(dir.as_path()).unwrap();
+        let park = Arc::new(mecha_core::questions::ParkingAsker::new(
             Arc::new(store),
             "sess-w",
             Some("task-w".into()),
-        ))
+        ));
+        (dir, park)
     }
 
     /// The asker that does both, tested for which it does when: an empty
@@ -714,7 +711,7 @@ mod tests {
             serves: Some(GoalRef::Task("task-w".into())),
         };
         // Nobody subscribed: a park, with the goal stored beside it.
-        let park = scratch_park();
+        let (_dir, park) = scratch_park();
         let (web, _, _events, ctx) = asker(Some(park.clone()));
         let reply = web
             .ask_about(&ctx, "Which?", &[], Some(&goal))
@@ -725,7 +722,8 @@ mod tests {
         assert_eq!(parked.len(), 1);
 
         // A person present: their text is an answer.
-        let (web, questions, events, ctx) = asker(Some(scratch_park()));
+        let (_dir, park) = scratch_park();
+        let (web, questions, events, ctx) = asker(Some(park));
         let mut rx = events.subscribe();
         let q2 = questions.clone();
         tokio::spawn(async move {
@@ -751,7 +749,7 @@ mod tests {
     async fn a_turn_with_nobody_present_parks_without_a_card() {
         let (web, questions, events, ctx) = asker(None);
         let _watching = events.subscribe();
-        let park = scratch_park();
+        let (_dir, park) = scratch_park();
         let ctx = ToolCtx {
             parks_questions: Some(Arc::clone(&park)),
             cancel: Some(tokio_util::sync::CancellationToken::new()),
