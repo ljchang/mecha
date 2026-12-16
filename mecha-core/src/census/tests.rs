@@ -1186,3 +1186,55 @@ fn a_store_file_that_went_away_mid_walk_is_gone_and_no_failure() {
     fs::create_dir(&gone).unwrap();
     assert!(read::still_there(&gone).is_err());
 }
+
+#[test]
+fn a_point_in_a_run_the_harness_refused_in_is_flagged_and_still_counted() {
+    let f = Fixture::new();
+    for (id, denied) in [("gated", 1), ("plain", 0)] {
+        let mut rs = session(id);
+        batch(&mut rs, &[("a", "x", json!({}), Some(("no", true)))]);
+        batch(&mut rs, &[("b", "x", json!({}), Some(("ok", false)))]);
+        stats(&mut rs).tool_denied = denied;
+        f.save(&rs);
+    }
+    let p = f.report().measures.unwrap().predictions;
+    assert_eq!((p.scoreable, p.scoreable_in_runs_with_refusals), (2, 1));
+}
+
+#[test]
+fn groups_are_cut_by_their_latest_session() {
+    let f = Fixture::new();
+    // One long-lived origin: its first session is the oldest of all, its
+    // last the newest. Ordered by the first it would be training's.
+    let mut first = retry("long-first", false);
+    meta(&mut first).created_at -= Duration::days(30);
+    f.save(&first);
+    let mut last = retry("long-last", false);
+    last[1] = first[1].clone();
+    meta(&mut last).created_at += Duration::hours(12);
+    f.save(&last);
+    for i in 0..4 {
+        let mut rs = retry(&format!("between-{i}"), true);
+        meta(&mut rs).created_at += Duration::minutes(i);
+        f.save(&rs);
+    }
+    let ind = f
+        .report()
+        .measures
+        .unwrap()
+        .independence_upper_bound
+        .unwrap();
+    assert_eq!(ind.origin_groups.total, 5);
+    // The long-lived group is the only one whose retry failed, and it is
+    // the newest fifth's: ordered by its first session it would be
+    // training's, and the test side would hold a success.
+    assert_eq!(
+        (
+            ind.train.succeeded,
+            ind.validation.succeeded,
+            ind.test.succeeded
+        ),
+        (3, 1, 0)
+    );
+    assert_eq!((ind.test.groups, ind.test.clean_scoreable), (1, 1));
+}

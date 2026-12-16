@@ -399,6 +399,7 @@ pub(super) struct Trace {
     pub program: bool,
     pub call_records: bool,
     pub compactions: bool,
+    pub refusals: bool,
     pub stop: Option<StopCause>,
     pub prompt: Option<[u8; 32]>,
     outcomes: usize,
@@ -437,6 +438,7 @@ impl Trace {
                     t.ended = o.ended_at;
                     t.stop = o.stop_cause;
                     t.compactions = o.compactions > 0;
+                    t.refusals = o.tool_denied + o.malformed_tool_args + o.blocked_sends > 0;
                     t.pending = false;
                 }
                 Record::Message(m) => {

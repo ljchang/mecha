@@ -194,6 +194,13 @@ pub struct Predictions {
     pub several_failed_tools: usize,
     pub unsettled_next: usize,
     pub scoreable: usize,
+    /// Scoreable points in runs whose outcome counts a harness refusal
+    /// (denied, malformed arguments, a blocked send). Only the policy,
+    /// hook and owner refusals carry a prefix the census can read; the
+    /// interlock, the planning gate and the like write a plain failed
+    /// result, so a point in such a run may be the harness refusing and
+    /// not a tool failing. A caution on the base rate, not a correction.
+    pub scoreable_in_runs_with_refusals: usize,
     pub retried: usize,
     pub succeeded: usize,
     pub base_rate: Option<f64>,
@@ -285,6 +292,8 @@ struct Point {
     terminal: bool,
     retried: bool,
     succeeded: bool,
+    /// The run's outcome counts a refusal by the harness.
+    refused_run: bool,
 }
 
 impl Point {

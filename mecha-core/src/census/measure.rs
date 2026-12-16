@@ -32,6 +32,7 @@ fn point(batches: &[Batch<'_>]) -> Option<Point> {
         unsettled_next: next.is_some_and(|b| b.outstanding != 0),
         retried: retry.is_some_and(|b| !failed.is_disjoint(&b.issued)),
         succeeded: retry.is_some_and(|b| !failed.is_disjoint(&b.passed)),
+        refused_run: false,
     })
 }
 
@@ -180,7 +181,10 @@ impl Sample {
         stores: &Stores<'_>,
     ) -> Self {
         let drafts = stores.drafts.as_ref().and_then(|d| d.calls.get(&meta.id));
-        let (traffic, point, staged) = calls(&t.messages, drafts);
+        let (traffic, mut point, staged) = calls(&t.messages, drafts);
+        if let Some(p) = &mut point {
+            p.refused_run = t.refusals;
+        }
         let shapes = shapes(stores, t.hash.as_deref());
         let arrangement = shapes.as_ref().and_then(|shapes| {
             let p = pattern::extract(&meta.id, &t.messages, shapes, &staged)?;
@@ -347,6 +351,7 @@ impl Predictions {
         self.unsettled_next += usize::from(p.unsettled_next);
         if p.scoreable() {
             self.scoreable += 1;
+            self.scoreable_in_runs_with_refusals += usize::from(p.refused_run);
             self.retried += usize::from(p.retried);
             self.succeeded += usize::from(p.succeeded);
             self.base_rate = Some(self.succeeded as f64 / self.scoreable as f64);
@@ -425,7 +430,10 @@ fn components<'a>(
             groups.push(group);
         }
     }
-    groups.sort_by_key(|g| (g[0].created, &g[0].id));
+    // By each group's latest session: a trigger that has fired for months
+    // is one group, and ordered by its first firing it would put sessions
+    // newer than the whole test side into training.
+    groups.sort_by_key(|g| g.last().map(|r| (r.created, &r.id)));
     groups
 }
 
