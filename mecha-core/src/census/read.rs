@@ -361,16 +361,27 @@ fn strict(line: &str) -> Option<Record> {
     kept(&raw, &encoded).then_some(record)
 }
 
-/// Does everything on the line survive re-encoding? A key the line lacks
-/// and the type now defaults is no loss: a row written before a later
-/// field existed is an old row, not a torn one. Byte equality charged
-/// exactly those rows.
+/// Does everything on the line survive re-encoding? Two kinds of old row
+/// lose nothing and are not torn. A key the line lacks and the type now
+/// defaults: the row predates the field. And a key the line has, holding
+/// nothing (`false`, `null`, an empty list, map or string), that the
+/// encoder now leaves out: the row predates the field being skipped when
+/// empty. Byte equality charged exactly those rows. The cost is that an
+/// unknown key holding nothing passes too, and it carries nothing.
 fn kept(raw: &serde_json::Value, encoded: &serde_json::Value) -> bool {
     use serde_json::Value;
+    let empty = |v: &Value| match v {
+        Value::Null | Value::Bool(false) => true,
+        Value::String(s) => s.is_empty(),
+        Value::Array(a) => a.is_empty(),
+        Value::Object(o) => o.is_empty(),
+        _ => false,
+    };
     match (raw, encoded) {
-        (Value::Object(r), Value::Object(e)) => r
-            .iter()
-            .all(|(k, v)| e.get(k).is_some_and(|other| kept(v, other))),
+        (Value::Object(r), Value::Object(e)) => r.iter().all(|(k, v)| match e.get(k) {
+            Some(other) => kept(v, other),
+            None => empty(v),
+        }),
         (Value::Array(r), Value::Array(e)) => {
             r.len() == e.len() && r.iter().zip(e).all(|(a, b)| kept(a, b))
         }

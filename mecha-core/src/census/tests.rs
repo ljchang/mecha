@@ -1262,3 +1262,45 @@ fn a_reply_and_a_forward_of_one_mail_thread_are_one_origin() {
         .origin_groups;
     assert_eq!((groups.total, groups.two, groups.one), (2, 1, 1));
 }
+
+#[test]
+fn a_row_spelling_out_a_field_now_skipped_when_empty_is_old_and_never_torn() {
+    let f = Fixture::new();
+    let path = f.save(&session("spelled-out"));
+    let text = fs::read_to_string(&path).unwrap();
+    let patched = text.replacen(
+        "\"role\":\"user\"",
+        "\"harness\":false,\"plan_results\":[],\"role\":\"user\"",
+        1,
+    );
+    assert_ne!(patched, text);
+    fs::write(&path, patched).unwrap();
+    // A key that held something and is dropped is still a loss.
+    let path = f.save(&session("lost"));
+    let text = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        text.replacen("\"role\":\"user\"", "\"future\":[1],\"role\":\"user\"", 1),
+    )
+    .unwrap();
+    let m = f.report().measures.unwrap();
+    assert_eq!((m.eligible, m.excluded.torn), (1, 1));
+}
+
+#[test]
+fn a_session_that_received_another_agents_message_is_no_independent_origin() {
+    let f = Fixture::new();
+    let mut rs = retry("told", true);
+    let Record::Message(opening) = &mut rs[1] else {
+        panic!()
+    };
+    opening.content.push(Block::text(format!(
+        "A note {} follows.",
+        crate::mailbox::DELIVERY_STEM
+    )));
+    f.save(&rs);
+    f.save(&retry("alone", true));
+    let m = f.report().measures.unwrap();
+    assert_eq!(m.received_delivery, 1);
+    assert_eq!(m.independence_upper_bound.unwrap().origin_groups.total, 1);
+}

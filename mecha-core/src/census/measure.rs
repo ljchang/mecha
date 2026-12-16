@@ -227,7 +227,12 @@ impl Sample {
         };
         let delivery = t.messages.iter().filter(|m| m.role == Role::User).any(|m| {
             m.content.iter().any(
-                |b| matches!(b, Block::Text { text } if crate::agent::is_recall_delivery(text)),
+                // A recall, or another session's message: either way another
+                // session's content reached this one.
+                |b| {
+                    matches!(b, Block::Text { text } if crate::agent::is_recall_delivery(text)
+                    || text.contains(crate::mailbox::DELIVERY_STEM))
+                },
             )
         });
         let clean = crate::learning::classify_origin(Some(taint)) == crate::learning::Origin::Clean;
