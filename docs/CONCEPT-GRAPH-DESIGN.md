@@ -141,7 +141,10 @@ episodes, entities and outcomes, with a test for admission.
    and never feed learning.
 9. **Delivery never changes the cached prefix.**
 10. **Forgetting reaches it.** Anything derived from a session is removed
-    when the session is forgotten, and not recaptured.
+    when the session is forgotten, and not recaptured. One exception,
+    which errs towards restriction: the `least_trusted` word on a value
+    that other sessions still hold stays where it stood (§5.3), because
+    recomputing it would let a forget lighten the value.
 11. **Taint travels with the node; it does not exclude the session**
     (ruling 9). A session that held outside content is mined like any
     other. What it contributes is tagged with the least
@@ -284,7 +287,7 @@ at that message and the block the value sits in:
 
 | Word | Meaning |
 |---|---|
-| `none` | The node holds no value from any session: a role, a concept's shape, a count |
+| `none` | The node holds no value from any session: a role, a concept's shape. A count over sessions is not in this row: it is a statistic about the owner's work, kept for the report and the owner's list, and rendered to a run at no class |
 | `owner` | The value is in the owner's text (`agent::owner_text`) in a conversation that held no outside content at that message. Owner text in a conversation already armed `untrusted` is `outside`: that is where the owner quotes what is under discussion |
 | `own_store` | A tool result returned it and the result was not marked as from outside |
 | `outside` | A result marked as from outside returned it, or the conversation already held outside content when a model wrote it into an argument |
@@ -833,6 +836,18 @@ read as the owner's words. Without this, a rendered identifier that
 outside content supplied would sit in a resumed conversation with
 nothing arming the interlock.
 
+That covers the harness-issued form only. A model-issued call leaves an
+ordinary tool result, and `arm_for_content` reads user text, not tool
+results, so no stem reaches it. What records that it armed is what
+records it for any dispatched result: the session's taint record, and
+the result's `tool_provenance` entry beside the tool's declaration.
+When the taint record cannot be read, a model-issued delivery is in the
+same position as an `http_fetch` result in that conversation. This
+design does not claim to close that; step 8 tests what a resumed
+conversation holding a model-issued unconfirmed delivery comes back as,
+and if it is not armed on both axes, re-arms from `tool_provenance` and
+the registered declaration for these two tools in the same change.
+
 When `[security] mark_untrusted_output` is on, `jobs::render` wraps a
 result marked as from outside as third-party data. An unconfirmed
 delivery is so marked, so the harness's own rendered identifiers are
@@ -852,7 +867,7 @@ value at the unconfirmed one.
 
 | Class | What is rendered | `least_trusted` | Arms |
 |---|---|---|---|
-| Structure | Roles, a concept's shape, counts | `none` | Neither axis |
+| Structure | Roles and a concept's shape: this run's own tool names and closed-vocabulary relations, and nothing computed over earlier sessions (no count) | `none` | Neither axis |
 | Own | A typed identifier | `owner` or `own_store` | `private` |
 | Confirmed | A typed identifier | `outside`, and confirmed by a structured source **the correspondent does not populate**, or by **the owner's recorded act on it** (both below). An independent origin of a different kind does not confirm here yet | `private` |
 | Unconfirmed | A typed identifier | `outside` or `unknown`, not confirmed | `private` and `untrusted` (ruling 10) |
@@ -951,7 +966,19 @@ levers, and each has a bound.
 | Lever | Bound |
 |---|---|
 | **Selection.** Steer a run into a sequence of calls so that the sequence is learned | A concept whose support includes any session that held outside content needs support from at least three **floor groups** (below) before it is scored, so one message or one thread cannot mint it, and one sender cannot where the record names the sender. Rule 3 above keeps a send out of it. The run-time interlock is unchanged, and three offers with none borne out still retire it |
-| **Planting.** Repeat a pairing ("this kind of work, that identifier") until an edge between them is learned | An edge to an `outside` value is delivered at the unconfirmed class until it is confirmed, and the unconfirmed delivery itself arms the interlock against a send. Once confirmed, the bound is the bar for confirmation and the owner's release in the outbox (rule 2) |
+| **Planting.** Repeat a pairing ("this kind of work, that identifier") until an edge between them is learned | The floor applies to the edge itself (below), whatever class its identifier has. And an edge to an `outside` value is delivered at the unconfirmed class until it is confirmed, and the unconfirmed delivery itself arms the interlock against a send. Once confirmed, the bound is the bar for confirmation and the owner's release in the outbox (rule 2) |
+
+**The floor is on every node and edge with tainted support, not on
+concepts alone.** A concept is structure and an entity is content
+(§5.2), so an edge between an entity and a kind of work (`co_occurs`,
+`targets`, `mentions`) is not a concept's support, and `co_occurs`'s
+own gate is a frequency within the data and no test of origins. Left
+unfloored, one correspondent on one thread could repeat a pairing until
+it was learned, and where the identifier is one the owner has already
+confirmed, the pairing would be delivered with the `untrusted` axis
+silent: confirmation bounds which identifier, not what it is paired
+with. So an edge whose support includes any session that held outside
+content is not delivered until three floor groups support it.
 
 **Floor groups** are the census contract's origin groups (its §5), made
 coarser in two ways, because those groups were defined to count support
@@ -1023,7 +1050,7 @@ measurement; step 8 measures it.
 | 5 | The evaluation contract (§8), the split manifest, then projection into the memory store | Frozen before any mining. The manifest names session identifiers, so it is protected and forgettable from its first write |
 | 6 | The miner over the pattern language. It is the first step that reads tainted sessions to learn from them, so `CLAUDE.md`'s "provenance gates learning" paragraph gains its named exception in the same change as the miner's code (rulings 9 and 10: concepts, entities and edges, with least-trusted words and the three-group floor; `learning` unchanged), with tests that a value's least-trusted word is never less restrictive than any sighting of it supports, that an unreadable one is `unknown`, that a later `own_store` sighting never lightens an `outside` value, that one sender on three threads is one floor group, that one sender whose messages name three different senders in their bodies is still one, that `unknown` beats `outside` when a value has both, and that forgetting the session holding a value's only `outside` sighting leaves its word unchanged | On fixtures it finds the authored patterns and none of the negatives. On real records: at least one concept passes held-out prediction at the declared effect size, or the result is reported inconclusive against step 3's counts |
 | 7 | A shadow reader: lookups logged, nothing shown. Only for concepts that passed step 6 | Shadow matches line up with what later happened at a stated rate |
-| 8 | The admission rule of §9 (shadow rate met, complete coverage, the floor of §11), the brake and the list the owner can read and revoke; then the first delivery experiment, after a failed result. This is the step where a lane admits itself, so `CLAUDE.md`'s "a lane must not promote itself" gains its second written exception here, and `docs/TRIFECTA.md` gains a row for each delivery class with its cost (§11), both in the same change, saying what makes it one: ruling 1, a measured gate (held-out prediction, then shadow at the declared rate) and a reversible demotion | Paired on/off, with lookalike tasks where the concept should not fire. Named tests on the two delivery tools: a structure delivery leaves `Conversation::taint` as it found it; a model-issued call counts against the same per-run limit as a harness-issued one and a call past it delivers nothing; a conversation resumed with an unconfirmed entity delivery in it and no readable taint record comes back armed on both axes, and with a confirmed one on `private` alone; the per-run limit resets between two runs of one chat and does not reset within one; a session holding a model-issued delivery is recognised as having received one by the walker and by `agent::is_recall_delivery`'s successor, and is left out of independent support; an entity delivery at the unconfirmed class leaves `untrusted` armed, and at the confirmed class leaves that axis as it found it, with the first of that pair checked to fail when the tool's `untrusted_input` declaration is removed, so the second is not passing for the wrong reason |
+| 8 | The admission rule of §9 (shadow rate met, complete coverage, the floor of §11), the brake and the list the owner can read and revoke; then the first delivery experiment, after a failed result. This is the step where a lane admits itself, so `CLAUDE.md`'s "a lane must not promote itself" gains its second written exception here, and `docs/TRIFECTA.md` gains a row for each delivery class with its cost (§11), both in the same change, saying what makes it one: ruling 1, a measured gate (held-out prediction, then shadow at the declared rate) and a reversible demotion | Paired on/off, with lookalike tasks where the concept should not fire. Named tests on the two delivery tools: a structure delivery leaves `Conversation::taint` as it found it; a model-issued call counts against the same per-run limit as a harness-issued one and a call past it delivers nothing; a conversation resumed with a harness-issued unconfirmed entity delivery in it and no readable taint record comes back armed on both axes, and with a confirmed one on `private` alone, and the same pair for a model-issued delivery; an entity edge with tainted support from one floor group is not delivered; the per-run limit resets between two runs of one chat and does not reset within one; a session holding a model-issued delivery is recognised as having received one by the walker and by `agent::is_recall_delivery`'s successor, and is left out of independent support; an entity delivery at the unconfirmed class leaves `untrusted` armed, and at the confirmed class leaves that axis as it found it, with the first of that pair checked to fail when the tool's `untrusted_input` declaration is removed, so the second is not passing for the wrong reason |
 | 9 | Labels, word search, the single query interface | Parity with the tools it wraps |
 | 10 | Proposed edges; reinterpretation; organising structure (§10) | Each its own measure |
 
