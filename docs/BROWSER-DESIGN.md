@@ -1,9 +1,15 @@
 # General browsing — design
 
 **2026-12-14.** What is being designed: a model in mecha drives a web
-browser, on any site, signed out or signed in as the owner. Nothing here
-is built. The owner ruled on every decision the day it was written
-(§0); §10 is the order.
+browser, on any site, signed out or signed in as the owner. The owner
+ruled on every decision the day it was written (§0); §10 is the order.
+**Built so far (2026-12-16):** step 1's code is in `main`, behind
+`[features] browser`, off by default: the vetting proxy, Chrome in its
+jail, the page reading, the `browser` and `browse` tools, their
+registration, and the task-set gate (`mecha-core/src/browser/`,
+`tool/browse.rs`, `tool/browse_gate.rs`). Not built: the `download`
+action, the write-time refusal of a carrying schedule (§8 item 2), and
+steps 2 onward.
 
 The owner's words (2026-12-14): "I want to allow general browsing I think.
 It will make the system more flexible and resilient to different ways to
@@ -83,7 +89,7 @@ share no profile, no cookie and no process.
 | Signed in | Never | To one site the owner enrolled |
 | May reach | Any public address | That site's listed hosts, nothing else |
 | Profile | New per run, deleted at its end | One per site, kept |
-| Runs in | mecha, under the run's sandbox | The vault's service (`VAULT-DESIGN.md` §4) |
+| Runs in | mecha, in the browser tool's own `bwrap` jail, which does not depend on `[sandbox]` | The vault's service (`VAULT-DESIGN.md` §4) |
 | Reads (`GET`) | Free | Free, to the listed hosts |
 | Writes | Free: there is no account to act on | Held for the owner (§6) |
 | Legs it brings | Untrusted, `Chosen` | Untrusted, private, and a way out bounded to the site |
