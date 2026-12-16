@@ -461,7 +461,7 @@ into runs through a structural channel. So:
 | Scored | Come from a local quarantined pass over authorised training inputs only. Authorised is about who may read a record (rule 7); a session's taint does not remove it from training (rule 11). Parse in a bounded, closed, typed grammar: no unknown operator, no free string, no executable predicate, no invented reference, no recursion. Code rebuilds the bindings and checks the evidence itself |
 | Stored | Be kept as model-proposed. Every revision consulted, including rivals and counterexamples, is rechecked for currency, authority and scope, and registered for forgetting |
 | Shadow-matched | Be a frozen version that passed an independent test. Matches are logged, protected and forgettable, and influence no action, question, prompt or learning |
-| Delivered | Have complete coverage (every supporting record read, and the least-trusted word of every value resolved; `unknown` is a resolution, §5.3), authorised dependencies, and admission by the computed rule of §9. What a run sees is rendered by the harness from verified bindings, at the delivery class its support earns (§11). No byte chosen by the proposer is ever rendered |
+| Delivered | Have complete coverage (every supporting record read, and the least-trusted word of every value resolved; `unknown` is a resolution, §5.3). This is a second place the gate moved: a value whose provenance cannot be read used to stop delivery and now sends an entity to the unconfirmed class. It does not hold for a concept's own support: a supporting record that cannot be read at all is still not coverage, and the concept is not delivered, authorised dependencies, and admission by the computed rule of §9. What a run sees is rendered by the harness from verified bindings, at the delivery class its support earns (§11). No byte chosen by the proposer is ever rendered |
 
 The existing concept code is the model for the checks
 (`memory::concept::{prepare_concept_mode, recheck_sources,
@@ -879,8 +879,15 @@ resolution across channels, which is the knowledge graph's work and not
 this store's. When its tier exists, this class reads it.
 
 A structured source confirms only when the person the identifier
-belongs to did not fill it in: the owner's contacts, a directory read
-through its own tool. The envelope of the message an identifier arrived
+belongs to did not fill it in: an address book the owner wrote, or a
+directory a third party maintains, read through its own tool. **No such
+store exists in this repository today.** `mail_triage::contacts` is not
+one: it is built from the senders of received mail, ranked by how often
+they wrote, so it is the envelope aggregated, and its display names are
+the senders' own. A contacts store collected from correspondence
+confirms nothing, however it is presented. Until a store the owner
+authors exists, the owner's recorded act is the only confirmation there
+is. The envelope of the message an identifier arrived
 in is structured and is **not** a confirmation: every sender would then
 be confirmed by the act of sending, and the class would swallow ruling
 10 instead of sitting beside it. The same field reads opposite ways in
@@ -909,7 +916,14 @@ and its cost is stated: such a delivery marks its result as from outside
 data, which the delivery itself arms, it completes the trifecta and the
 interlock refuses every `Chosen` send from then on. A recall can
 therefore switch the interlock on in a run that was clean until it
-asked. That is the honest reading of what was delivered, and it is why
+asked. It has a second cost, on learning: `learning`'s clean origin
+means no outside content had entered the conversation when a correction
+was made, so after an unconfirmed delivery every later correction in
+that conversation is excluded from learned rules, with no knob, and
+distillation and the attempts store read the same recorded taint. For a
+run that was already tainted that costs nothing; for one that was clean
+until it asked, it ends rule learning for the rest of the conversation.
+That is the honest reading of what was delivered, and it is why
 there are two tools: a run that needs only the structure goes through
 the structure tool and is never charged for an entity it was not
 shown. The delivery experiment
