@@ -1204,16 +1204,22 @@ fn a_proposed_jobs_record_goes_and_the_job_it_became_is_kept_and_said() {
     // Accepted, and still the job it became.
     let became = accept(&propose("morning-summary", GONE));
     triggers
-        .save(&job_proposal::trigger_for(&became, Acceptance::Owner, now))
+        .save(
+            &job_proposal::trigger_for(&became, Acceptance::Owner, now),
+            false,
+        )
         .unwrap();
     // Accepted, then deleted and made again by hand under the same name.
     let remade = accept(&propose("remade", GONE));
     triggers
-        .save(&crate::trigger::Trigger::new(
-            "remade",
-            "@daily".parse().unwrap(),
-            "the owner's own words",
-        ))
+        .save(
+            &crate::trigger::Trigger::new(
+                "remade",
+                "@daily".parse().unwrap(),
+                "the owner's own words",
+            ),
+            false,
+        )
         .unwrap();
     // Still waiting, and another conversation's.
     let waiting = propose("waiting", GONE);

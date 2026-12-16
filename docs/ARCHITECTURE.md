@@ -5473,6 +5473,14 @@ Step 1 only: the open browser, signed in nowhere. Linux only so far.
   that is held by `the_browse_driver_holds_the_browser_and_nothing_else` in
   setup, not by the interlock: a private reader added there would make
   `browse` declare private data, refused from most chats.
+- **Reserve both driver names at startup.** A configured subagent named
+  `browse` was silently overwritten. Reversing registration order would
+  let it replace the driver. `setup::build` refuses both `browse` and
+  `browse_site` before filtering profiles, even with the feature off.
+- **Private data alone is enough to refuse the first browse** under the
+  default interlock. `Agent::turn_taint` forecasts the driver's outside
+  input. The check for scheduled prompts happens earlier, before the
+  registry is built (see Triggers).
 - Off by `[features] browser` (default off), `--no-browse`, and
   `Lever::Browse`, which `mecha eval` throws and an experiment refuses to
   force on. Never on a persona's list.
@@ -10039,6 +10047,21 @@ it up here:
   records `carry_error` beside `notify_error`, and the run still runs: a
   briefing quietly back to repeating itself reads exactly like one that
   works.
+
+**A scheduled browser needs a prompt the owner wrote or accepted by
+hand.** `Trigger::proposal` survives a missing `accepted_by` line. Only
+`Acceptance::Owner` admits a proposal. Auto acceptance can carry outside
+content alone, or no mark at all after a private read, so checking
+`prompt_taint` would admit both. `Trigger::browse_refusal` also withholds
+the tool on every carrying run, including the first one. The runner sets
+`no_browse` before setup, so the session records `Lever::Browse` off and
+the job still runs.
+
+**Check carry against browser reach on save.** `TriggerStore::save` takes
+the global browser switch explicitly. With it on, a carrying schedule
+must have a nonempty tool list excluding `browse`. An empty list would
+pick up the browser the moment it was enabled. Keep that check out of
+load so an older file can still fire with the tool withheld.
 
 Two smaller ones worth not re-litigating. The cron parser is hand-rolled
 because every available crate speaks Quartz's dialect where the first field is

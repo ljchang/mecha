@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Browse signed-out sites on Linux.** Set `browser = true` under
+  `[features]` to offer `browse`. Each task gets a fresh browser profile.
+  Browsing defaults off. Use `--no-browse` to skip it for one run.
 - **A notification bell on every page of the web app.** A scheduled run
   that failed, did not finish, was blocked, or is waiting on you now shows
   as a toast when it happens, a count on the bell and in the tab's title,
@@ -448,6 +451,12 @@ Records these wrote still load.
 
 ### Fixed
 
+- Scheduled jobs only get `browse` if you wrote them or accepted the
+  proposal yourself. Jobs carrying their last answer run without it.
+  With browsing on, saving a carrying job requires a nonempty `tools`
+  list that leaves out `browse`.
+- Startup now asks you to rename a configured subagent called `browse`
+  or `browse_site`. Both names are reserved for browser tools.
 - **Browser startup errors** now include the jail's reason for refusing
   to start. When the relay is full, only the new connection is refused
   and the browser keeps running.
