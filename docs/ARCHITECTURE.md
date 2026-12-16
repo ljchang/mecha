@@ -10628,6 +10628,13 @@ session would put evidence from the same work on both sides. Even grouped
 counts are upper bounds because paraphrases and quoted results can hide
 a shared source. Missing outcome stores make the reading inconclusive.
 
+A store that is there and is not readable is unknown, and an unknown
+outcome store makes the reading inconclusive. A torn row inside a
+readable audit trail is different: the outbox and the verdict, closure
+and trigger ledgers are read the way their own readers read them, the
+row passed over and counted beside the figure it shortens. A marker or a
+question is never passed over, because it may name any session.
+
 "Service" has one meaning in the call counts and a narrower one in the
 arrangement counts. A tool named `<server>__<tool>` belongs to that
 server; every other tool, the whole harness included, is one service.

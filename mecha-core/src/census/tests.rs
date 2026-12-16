@@ -670,12 +670,20 @@ fn outcomes_join_at_their_own_scope() {
 fn missing_stores_are_unknown_and_marker_failures_stop_the_walk() {
     let f = Fixture::new();
     f.save(&session("a"));
-    fs::write(&f.paths.closures, "bad").unwrap();
-    fs::write(&f.paths.trigger_ledger, "bad").unwrap();
+    // Each store is there and is not what it should be: unknown, where a
+    // torn row inside a readable store is only passed over and counted.
+    for ledger in [
+        f.paths.closures.clone(),
+        f.paths.trigger_ledger.clone(),
+        f.paths.appraisals.join("verdicts.jsonl"),
+    ] {
+        let _ = fs::remove_file(&ledger);
+        fs::create_dir_all(&ledger).unwrap();
+    }
     fs::remove_dir(&f.paths.surfaces).unwrap();
     fs::write(&f.paths.surfaces, "bad").unwrap();
-    fs::write(f.paths.appraisals.join("verdicts.jsonl"), "bad").unwrap();
-    fs::write(f.paths.outbox.join("broken.json"), "bad").unwrap();
+    fs::remove_dir(&f.paths.outbox).unwrap();
+    fs::write(&f.paths.outbox, "bad").unwrap();
     let report = f.report();
     assert_eq!(report.reading, Reading::Inconclusive);
     assert_eq!(
@@ -847,7 +855,8 @@ fn missing_outcome_alone_overrides_thin_and_new_words_fail_closed() {
     assert!(report.unavailable.is_empty());
     assert_eq!(report.reading, Reading::ThinRecordMoreFirst);
     assert_eq!(report.measures.unwrap().outcomes.any, Some(1));
-    fs::write(&f.paths.closures, "bad").unwrap();
+    // The closure store is there and is no ledger: unknown, not empty.
+    fs::create_dir(&f.paths.closures).unwrap();
     let report = f.report();
     assert_eq!(report.reading, Reading::Inconclusive);
     let outcomes = report.measures.unwrap().outcomes;
@@ -1096,4 +1105,27 @@ fn harness_text_after_a_turn_with_no_calls_opens_no_second_run() {
     f.save(&again);
     let m = f.report().measures.unwrap();
     assert_eq!((m.eligible, m.excluded.several_runs), (1, 1));
+}
+
+#[test]
+fn a_torn_row_in_an_audit_trail_is_passed_over_and_counted_and_the_census_still_answers() {
+    let f = Fixture::new();
+    f.save(&session("a"));
+    // One bad line, one of them not even text, ahead of nothing else.
+    fs::write(&f.paths.closures, b"bad\n").unwrap();
+    fs::write(&f.paths.trigger_ledger, b"\xff\xfe torn\n{\"half\":\n").unwrap();
+    fs::write(f.paths.appraisals.join("verdicts.jsonl"), b"bad\n").unwrap();
+    fs::write(f.paths.outbox.join("broken.json"), "bad").unwrap();
+    let report = f.report();
+    assert!(report.unavailable.is_empty(), "{:?}", report.unavailable);
+    assert_eq!(report.reading, Reading::ThinRecordMoreFirst);
+    let m = report.measures.unwrap();
+    for join in [
+        m.outcomes.resolved_draft,
+        m.outcomes.expectation,
+        m.outcomes.task_closure,
+    ] {
+        assert_eq!(join.unwrap().unjoinable_rows, 1);
+    }
+    assert_eq!(m.independence_upper_bound.unwrap().carry_rows_unread, 2);
 }

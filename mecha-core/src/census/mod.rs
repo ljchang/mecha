@@ -231,6 +231,9 @@ pub struct Support {
 
 #[derive(Debug, Default, Serialize)]
 pub struct Independence {
+    /// Trigger-ledger rows that could not be read. Each may have been a
+    /// carry edge, so the groups below may be split finer than they are.
+    pub carry_rows_unread: usize,
     pub origin_groups: Distribution,
     pub clean_predictions: Predictions,
     pub arrangements: Option<Keys>,

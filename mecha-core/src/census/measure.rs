@@ -453,11 +453,14 @@ pub(super) fn groups(
     stores: &Stores<'_>,
     now: DateTime<Utc>,
 ) -> (Option<Independence>, usize) {
-    let Some(carries) = &stores.carries else {
+    let Some((carries, unread)) = &stores.carries else {
         return (None, 0);
     };
     let groups = components(&rows, carries);
-    let mut out = Independence::default();
+    let mut out = Independence {
+        carry_rows_unread: *unread,
+        ..Default::default()
+    };
     let mut train = BTreeSet::new();
     let mut test = BTreeSet::new();
     let mut recent = 0;

@@ -9,7 +9,7 @@ use crate::surface::SurfaceStore;
 use anyhow::{ensure, Result};
 use serde::de::DeserializeOwned;
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufReader, Read};
 use std::path::Path;
 
 // The memory recorders' bound (`memory_session::authority::SOURCE_MAX`).
@@ -43,7 +43,7 @@ pub(super) struct Stores<'a> {
     pub surfaces: Option<SurfaceStore>,
     open: BTreeSet<String>,
     writing_at_start: BTreeSet<String>,
-    pub carries: Option<BTreeMap<String, Vec<String>>>,
+    pub carries: Option<(BTreeMap<String, Vec<String>>, usize)>,
     pub drafts: Option<Drafts>,
     pub verdicts: Option<Index>,
     pub closures: Option<Index>,
@@ -67,49 +67,83 @@ fn absent(path: &Path) -> bool {
     matches!(path.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
 }
 
-fn files<T: DeserializeOwned>(dir: &Path, extension: &str, mut visit: impl FnMut(T)) -> Result<()> {
+/// Whether one row that cannot be parsed fails the store or is passed over
+/// and counted. A marker or a question may name any session, so one that
+/// cannot be read is `Stop`. An audit trail's own readers skip a torn row
+/// so that it cannot hide the rest; the census does the same and says how
+/// many (`Skip`).
+#[derive(Clone, Copy, PartialEq)]
+enum Torn {
+    Stop,
+    Skip,
+}
+
+/// Returns how many rows were passed over. The directory itself, and a
+/// file that is no regular file, fail the store under either rule.
+fn files<T: DeserializeOwned>(
+    dir: &Path,
+    extension: &str,
+    torn: Torn,
+    mut visit: impl FnMut(T),
+) -> Result<usize> {
+    let mut skipped = 0;
     if absent(dir) {
-        return Ok(());
+        return Ok(skipped);
     }
     for entry in directory(dir)? {
         let path = entry?.path();
         if path.extension().is_some_and(|ext| ext == extension) {
             regular(&path)?;
-            visit(serde_json::from_reader(BufReader::new(File::open(path)?))?);
+            match serde_json::from_reader(BufReader::new(File::open(path)?)) {
+                Ok(row) => visit(row),
+                Err(_) if torn == Torn::Skip => skipped += 1,
+                Err(e) => return Err(e.into()),
+            }
         }
     }
-    Ok(())
+    Ok(skipped)
 }
 
-fn ledger<T: DeserializeOwned>(path: &Path, mut visit: impl FnMut(T)) -> Result<()> {
+/// An append-only ledger, read as bytes: one invalid byte in an old torn
+/// line must not hide the lines after it. Returns the lines passed over.
+fn ledger<T: DeserializeOwned>(path: &Path, mut visit: impl FnMut(T)) -> Result<usize> {
+    let mut skipped = 0;
     if absent(path) {
-        return Ok(());
+        return Ok(skipped);
     }
     regular(path)?;
-    for line in BufReader::new(File::open(path)?).lines() {
-        let line = line?;
-        if !line.trim().is_empty() {
-            visit(serde_json::from_str(&line)?);
+    for line in fs::read(path)?.split(|&b| b == b'\n') {
+        if line.iter().all(u8::is_ascii_whitespace) {
+            continue;
+        }
+        match serde_json::from_slice(line) {
+            Ok(row) => visit(row),
+            Err(_) => skipped += 1,
         }
     }
-    Ok(())
+    Ok(skipped)
 }
 
 // live_writer_of sweeps stale markers. Checking the same pid and session
 // read-only also lets us refuse an unreadable entry in either directory.
 fn writers(dir: &Path) -> Result<BTreeSet<String>> {
     let mut ids = BTreeSet::new();
-    files(dir, "running", |marker: crate::runmarker::RunMarker| {
-        if let Some(id) = marker.session.filter(|_| crate::process_alive(marker.pid)) {
-            ids.insert(id);
-        }
-    })?;
+    files(
+        dir,
+        "running",
+        Torn::Stop,
+        |marker: crate::runmarker::RunMarker| {
+            if let Some(id) = marker.session.filter(|_| crate::process_alive(marker.pid)) {
+                ids.insert(id);
+            }
+        },
+    )?;
     Ok(ids)
 }
 
 fn question_ids(dir: &Path) -> Result<BTreeSet<String>> {
     let mut ids = BTreeSet::new();
-    files(dir, "json", |q: crate::questions::Question| {
+    files(dir, "json", Torn::Stop, |q: crate::questions::Question| {
         if q.is_open() {
             ids.insert(q.session_id);
         }
@@ -119,35 +153,42 @@ fn question_ids(dir: &Path) -> Result<BTreeSet<String>> {
 
 fn drafts(dir: &Path) -> Result<Drafts> {
     let mut index = Drafts::default();
-    files(dir, "json", |item: crate::outbox::OutboxItem| {
-        if matches!(item.status.as_str(), "sent" | "rejected") {
-            match (item.session_id, item.call_id) {
-                (Some(s), Some(c)) if !s.trim().is_empty() && !c.trim().is_empty() => {
-                    index.calls.entry(s).or_default().insert(c);
+    let skipped = files(
+        dir,
+        "json",
+        Torn::Skip,
+        |item: crate::outbox::OutboxItem| {
+            if matches!(item.status.as_str(), "sent" | "rejected") {
+                match (item.session_id, item.call_id) {
+                    (Some(s), Some(c)) if !s.trim().is_empty() && !c.trim().is_empty() => {
+                        index.calls.entry(s).or_default().insert(c);
+                    }
+                    _ => index.missing += 1,
                 }
-                _ => index.missing += 1,
             }
-        }
-    })?;
+        },
+    )?;
+    index.missing += skipped;
     Ok(index)
 }
 
 fn verdicts(root: &Path) -> Result<Index> {
     let mut index = Index::default();
     ensure!(absent(root) || root.symlink_metadata()?.is_dir());
-    ledger(
+    let skipped = ledger(
         &root.join("verdicts.jsonl"),
         |v: crate::expectation::Verdict| {
             index.insert(vec![v.session_id]);
         },
     )?;
+    index.missing += skipped;
     Ok(index)
 }
 
 fn closures(path: &Path) -> Result<Index> {
     let mut transitions = BTreeMap::new();
     let mut aborted = BTreeSet::new();
-    ledger(path, |entry| match entry {
+    let skipped = ledger(path, |entry| match entry {
         Entry::Transition(t) => {
             transitions.insert(t.id, t.sessions);
         }
@@ -157,6 +198,7 @@ fn closures(path: &Path) -> Result<Index> {
         _ => (),
     })?;
     let mut index = Index::default();
+    index.missing += skipped;
     // As in ClosureStore::transitions_from, an aborted move never happened.
     for (id, sessions) in transitions {
         if !aborted.contains(&id) {
@@ -166,14 +208,17 @@ fn closures(path: &Path) -> Result<Index> {
     Ok(index)
 }
 
-fn carries(path: &Path) -> Result<BTreeMap<String, Vec<String>>> {
+/// The carry edges, and how many ledger rows could not be read. A row
+/// passed over may have been an edge, so the count rides with the
+/// independence figures it could have changed.
+fn carries(path: &Path) -> Result<(BTreeMap<String, Vec<String>>, usize)> {
     let mut edges = BTreeMap::<_, Vec<_>>::new();
-    ledger(path, |r: crate::trigger::RunRecord| {
+    let skipped = ledger(path, |r: crate::trigger::RunRecord| {
         if let (Some(id), Some(source)) = (r.session_id, r.carried_from) {
             edges.entry(id).or_default().push(source);
         }
     })?;
-    Ok(edges)
+    Ok((edges, skipped))
 }
 
 impl<'a> Stores<'a> {
