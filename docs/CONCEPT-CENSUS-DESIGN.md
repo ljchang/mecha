@@ -58,7 +58,7 @@ funnel's rows are disjoint and sum to the admitted population.
 | # | Reason code | The check | Read from |
 |---|---|---|---|
 | 1 | `too_large` | The file is at most 32 MiB | File length |
-| 2 | `torn` | The file ends in a newline, has no empty line, and every line deserialises as a `session::Record` with no leniency and no duplicate key. A record kind this build cannot name fails here: the opposite of the usual rule that an unknown value degrades and never fails a record, on purpose, because a census that skipped what it could not read would count around it (§8, the build that wrote the records). For the records whose content the census rebuilds (`Message`, `Extend`, `LateResult`), nothing read may be dropped: every key and value on the line must survive re-encoding. A field the line lacks and the current type defaults is not a loss: a row written before a later field existed is an old row, not a torn one. Other records need only deserialise | More forgiving than `memory_session::recording::records`, which requires exact re-encoding of every record and would fail an old row; the census has its own comparison, restated in the census because that module is behind a build feature; not `Session::parse`, which skips bad lines |
+| 2 | `torn` | The file ends in a newline, has no empty line, and every line deserialises as a `session::Record` with no leniency and no duplicate key. A record kind this build cannot name fails here: the opposite of the usual rule that an unknown value degrades and never fails a record, on purpose, because a census that skipped what it could not read would count around it (§8, the build that wrote the records). For the records whose content the census rebuilds (`Message`, `Extend`, `LateResult`), nothing read may be dropped: every key and value on the line must survive re-encoding. A field the line lacks and the current type defaults is not a loss: a row written before a later field existed is an old row, not a torn one. Nor is a field the line has, holding nothing (`false`, `null`, empty), that the encoder now leaves out: that row predates the field being skipped when empty. An unknown field holding nothing passes by the same rule, and carries nothing. Other records need only deserialise | More forgiving than `memory_session::recording::records`, which requires exact re-encoding of every record and would fail an old row; the census has its own comparison, restated in the census because that module is behind a build feature; not `Session::parse`, which skips bad lines |
 | 3 | `kind_unknown` | `SessionMeta::kind` is recorded | Header |
 | 4 | `no_outcome` | At least one `Record::Outcome` | A run the provider failed, or a killed process, leaves none (`Session::record_outcome`) |
 | 5 | `several_runs` | Exactly one `Record::Outcome`, **and** exactly one user message that opens a run: the first message is a user message holding no `Block::ToolResult`, and no later user message without one carries words of the owner's (`agent::owner_text` is non-empty). A steer folds into the message carrying tool results, so it is no second opening; neither is the harness's own user-voice text after a turn that made no calls, which `agent::append_user_text` pushes as a message of its own. Harness text that `owner_text` cannot tell from the owner's still excludes the session: the error is toward leaving a session out | Messages in file order |
@@ -113,7 +113,7 @@ when any key below matches; groups are the connected components.
 | Trigger hand-over | `trigger::RunRecord::carried_from` | A run handed another session's final answer |
 | Thread | For a `Slack` session, the header title, which is the thread's key. For a `Mail` session, the handle at the end of the title: the title is the drafting verb and then the handle (`reply <handle>`), and the handle is the thread | Several drafts or replies on one thread; a reply and a forward of one mail |
 | Opening prompt | SHA-256 of `agent::owner_text` of the first user message, whitespace collapsed, compared in memory and never written. The owner's words only: the harness folds its own text into that message (the date reference, the situation brief, a delivery), and hashing the whole message would split one request into a group per day. A message with no owner text (one the harness composed) has no prompt key | The same request asked twice by any surface |
-| Delivery | Any user message holding text that `agent::is_recall_delivery` recognises (private today; step 3 exposes it) | Handled differently: see below |
+| Delivery | Any user message holding text that `agent::is_recall_delivery` recognises (private today; step 3 exposes it), or that carries `mailbox::DELIVERY_STEM`: another agent's message is another session's content too | Handled differently: see below |
 
 A session that **received a delivery** from an earlier run is not
 independent of whatever was delivered, and the record does not say which
@@ -259,7 +259,9 @@ session that received a delivery, and counted once per origin group
 that its earliest with any point; chosen on there being a next batch to
 read and never on how the retry went, so no group with something to
 score is lost to an earlier session that stopped at its failure). The third is the unit
-every threshold in §8 uses.
+every threshold in §8 uses. Because it prefers a scoreable point, its
+terminal, unsettled and several-tools rows run lower than the other two
+units' and are not to be compared across them.
 
 ### 7.4 Usable outcomes
 
