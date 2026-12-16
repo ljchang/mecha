@@ -1915,15 +1915,18 @@ mod tests {
     }
 
     /// A trigger store and a sessions directory in one scratch place.
-    fn carry_home(name: &str) -> (TriggerStore, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!(
-            "mecha-trigger-carry-{name}-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
+    /// The third value is the guard: the place is removed when it drops.
+    fn carry_home(
+        name: &str,
+    ) -> (
+        TriggerStore,
+        std::path::PathBuf,
+        mecha_core::testdir::TestDir,
+    ) {
+        let dir = mecha_core::testdir::TestDir::new(&format!("trigger-carry-{name}"));
         let store = TriggerStore::open(dir.join("triggers")).unwrap();
-        (store, dir.join("sessions"))
+        let sessions = dir.join("sessions");
+        (store, sessions, dir)
     }
 
     /// One finished run of `morning`: its transcript written as the runner
@@ -2103,7 +2106,7 @@ mod tests {
 
     #[test]
     fn a_carrying_trigger_s_first_turn_holds_the_last_answer_and_arms_for_it() {
-        let (store, sessions) = carry_home("holds");
+        let (store, sessions, _home) = carry_home("holds");
         ran(
             &store,
             &sessions,
@@ -2282,7 +2285,7 @@ mod tests {
     /// only ever parked has nothing to carry and no fault.
     #[test]
     fn unanswered_parks_spend_no_lookback_and_are_no_fault() {
-        let (store, sessions) = carry_home("parks");
+        let (store, sessions, _home) = carry_home("parks");
         let id = ran(
             &store,
             &sessions,
@@ -2312,7 +2315,7 @@ mod tests {
             "{err:#}"
         );
 
-        let (store, sessions) = carry_home("parks-only");
+        let (store, sessions, _home) = carry_home("parks-only");
         parked(&store, &sessions, "2026-03-02T12:00:00Z");
         assert!(
             last_answer(&store, &sessions, &morning(), chrono_tz::UTC)
@@ -2326,7 +2329,7 @@ mod tests {
     /// answered transcript's last words are what the next briefing needs.
     #[test]
     fn a_run_that_waited_on_a_question_is_carried() {
-        let (store, sessions) = carry_home("waited");
+        let (store, sessions, _home) = carry_home("waited");
         // Its only run parked a question: the old reader saw no `ok` run and
         // called this a first run with nothing to carry.
         let id = ran_as(
@@ -2350,7 +2353,7 @@ mod tests {
         let taint = armed_by(None);
         assert!(!taint.private && !taint.untrusted);
         // And a trigger with no earlier run is not a fault.
-        let (store, sessions) = carry_home("first");
+        let (store, sessions, _home) = carry_home("first");
         assert!(last_answer(&store, &sessions, &morning(), chrono_tz::UTC)
             .unwrap()
             .is_none());
@@ -2358,7 +2361,7 @@ mod tests {
 
     #[test]
     fn the_last_run_s_taint_comes_with_its_answer() {
-        let (store, sessions) = carry_home("taint");
+        let (store, sessions, _home) = carry_home("taint");
         let outside = mecha_core::agent::Taint {
             private: true,
             untrusted: true,
@@ -2381,7 +2384,7 @@ mod tests {
     fn a_run_that_recorded_no_taint_is_carried_as_untrusted() {
         // Recorded before taint was: the ledger row and the session's merged
         // taint both read clean, and neither is a record of anything.
-        let (store, sessions) = carry_home("unknown");
+        let (store, sessions, _home) = carry_home("unknown");
         ran(
             &store,
             &sessions,
@@ -2398,7 +2401,7 @@ mod tests {
     #[test]
     fn the_carry_reads_the_ledger_s_tail_past_a_torn_old_line() {
         use std::io::Write;
-        let (store, sessions) = carry_home("torn");
+        let (store, sessions, _home) = carry_home("torn");
         {
             let mut file = std::fs::OpenOptions::new()
                 .create(true)
@@ -2422,7 +2425,7 @@ mod tests {
 
     #[test]
     fn a_night_cut_short_is_stepped_over_to_the_last_run_that_answered() {
-        let (store, sessions) = carry_home("stepped");
+        let (store, sessions, _home) = carry_home("stepped");
         let good = ran(
             &store,
             &sessions,
@@ -2441,13 +2444,13 @@ mod tests {
     #[test]
     fn runs_with_nothing_to_carry_are_an_error_and_not_a_first_run() {
         // Every earlier run said nothing: told apart from "never ran".
-        let (store, sessions) = carry_home("silent");
+        let (store, sessions, _home) = carry_home("silent");
         let id = ran(&store, &sessions, "2026-03-02T12:00:00Z", "", CLEAN);
         let err = last_answer(&store, &sessions, &morning(), chrono_tz::UTC).unwrap_err();
         assert!(format!("{err:#}").contains(&format!("run {id} ended with no answer")));
 
         // And a transcript that is gone is said, by its id.
-        let (store, sessions) = carry_home("gone");
+        let (store, sessions, _home) = carry_home("gone");
         let id = ran(
             &store,
             &sessions,

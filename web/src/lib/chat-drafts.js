@@ -27,38 +27,27 @@ const SETTLED = new Set(['sent', 'rejected']);
  */
 export function draftEntry(d, held) {
   const said = { id: d.id, label: d.label ?? '', headline: d.headline ?? '' };
-  // Released once with no known outcome. The store still calls it pending,
-  // and it may be in somebody's inbox: a line that says so, never a card
-  // offering to send it again. The outbox is where it is settled.
-  if (d.delivery_uncertain && d.status !== 'rejected') {
+  // A release nobody could confirm may already be in somebody's inbox.
+  // While pending, the card offers reconciliation alone. Never reuse an
+  // older, sendable detail when the store has just said this, or keep the
+  // unconfirmed one once the owner has settled it.
+  if (d.delivery_uncertain && d.status !== 'pending' && d.status !== 'rejected') {
     return { kind: 'drafted', ...said, state: 'uncertain', status: d.status, when: null };
   }
   if (d.status === 'pending') {
-    // The object the page fetched is kept, unless it says the send was
-    // unconfirmed and the store no longer does: the owner settled it, so
-    // it is read again.
-    const kept = held?.draft && !held.draft.delivery_uncertain ? held.draft : null;
+    const kept = !!held?.draft?.delivery_uncertain === !!d.delivery_uncertain ? held?.draft ?? null : null;
     return {
       kind: 'draft',
       ...said,
       draft: kept,
-      busy: held?.busy ?? false,
-      // A failed release stays on its card. A failed read does not: with
-      // no object there is nothing to show it on, and the read is tried
-      // again.
-      error: kept ? (held.error ?? null) : null,
-      // What the store recorded of a release that failed. It outlives the
-      // page, which `error` does not.
+      // A failed release stays on its keyed card. A failed read does not:
+      // with no object there is nothing to show it on, and the read is
+      // tried again.
+      error: null,
+      // What the store recorded of a release that failed. It outlives
+      // the page, which the card's own error does not.
       failed: d.error ?? null,
-      later: held?.later ?? false,
-      // Who a reply goes to, as the card read it (`ReplyRecipients`), and
-      // the card's "read it again". Kept with the object they were read
-      // for: a rebuilt card with no list would offer no Send, and nothing
-      // would read one, because the draft on screen has not changed.
-      recipients: kept ? (held.recipients ?? null) : null,
-      rereadRecipients: held?.rereadRecipients ?? 0,
-      showSource: held?.showSource ?? false,
-      showArgs: held?.showArgs ?? false,
+      later: !d.delivery_uncertain && (held?.later ?? false),
     };
   }
   return {
@@ -124,14 +113,6 @@ export function supersededBy(drafts) {
  */
 export function unfilled(entries, inFlight = new Set()) {
   return entries.filter((e) => e.kind === 'draft' && e.id && !e.draft && !e.error && !inFlight.has(e.id));
-}
-
-/**
- * May this card be sent from here? Not when the store, or the object the
- * page fetched, says its last release has no known outcome.
- */
-export function unconfirmed(entry) {
-  return entry.draft?.delivery_uncertain === true;
 }
 
 /**

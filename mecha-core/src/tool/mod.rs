@@ -5,6 +5,7 @@
 //! the same trait object, so the agent loop never learns the difference.
 
 pub mod ask;
+pub mod browse;
 pub mod builtin;
 pub mod code;
 pub mod concepts;
@@ -544,11 +545,10 @@ pub trait Tool: Send + Sync {
         None
     }
 
-    /// The argument only the release of a reviewed draft may set, when this
-    /// tool has one ([`crate::carried::release_only_refusal`]). The loop
-    /// stages no draft that carries it.
-    fn release_only_arg(&self) -> Option<&'static str> {
-        None
+    /// Arguments reserved for a reviewed release. The loop stages no
+    /// draft carrying any of them ([`crate::carried::release_only_refusal`]).
+    fn release_only_arg(&self) -> &'static [&'static str] {
+        &[]
     }
 
     /// Whether a server outside the harness provides this tool (an MCP
@@ -681,6 +681,12 @@ pub trait Tool: Send + Sync {
     /// writes. A new tool that starts a child run must therefore override
     /// this, or a live replay will treat it as a read.
     fn runs_a_fresh_conversation(&self) -> bool {
+        false
+    }
+
+    /// Can a scripted refusal fire in a child this tool runs? Only for
+    /// startup diagnostics (`inert_rules`), never for dispatch.
+    fn has_child_tool(&self, _name: &str) -> bool {
         false
     }
 
@@ -2199,8 +2205,8 @@ impl FileDenyApprover {
     }
 }
 
-/// The rules that can never fire in a run because they name a tool no
-/// registered tool answers to — a typo, or a tool an arm's lever removed.
+/// Rules that can never fire because neither the run nor a child it can
+/// start has the named tool. Children inherit scripted refusals too.
 /// Nothing narrower: a read-only tool reaches an approver under a `prompt`
 /// rule or the interlock, and calling its rule inert told an operator to
 /// delete a live one (found on review). Checked by `setup::build` against
@@ -2214,10 +2220,8 @@ pub fn inert_rules<'a>(
         if r.tool == "*" {
             return None;
         }
-        match registry.get(&r.tool) {
-            None => Some((r, "names no tool in this run")),
-            Some(_) => None,
-        }
+        (registry.get(&r.tool).is_none() && !registry.iter().any(|t| t.has_child_tool(&r.tool)))
+            .then_some((r, "names no tool in this run"))
     })
 }
 

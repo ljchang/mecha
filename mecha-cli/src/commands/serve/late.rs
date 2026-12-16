@@ -377,9 +377,8 @@ mod tests {
         convo
     }
 
-    fn scratch_session(name: &str) -> (Session, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("mecha-late-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn scratch_session(name: &str) -> (Session, mecha_core::testdir::TestDir) {
+        let dir = mecha_core::testdir::TestDir::new(&format!("late-{name}"));
         let session = Session::create(
             &dir,
             mecha_core::session::SessionMeta {
@@ -387,7 +386,7 @@ mod tests {
                 created_at: chrono::Utc::now(),
                 provider: "scripted".into(),
                 model: "m".into(),
-                workspace: dir.clone(),
+                workspace: dir.to_path_buf(),
                 title: None,
                 kind: None,
             },

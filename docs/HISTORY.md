@@ -14,7 +14,7 @@ still worth knowing about, because the next person will otherwise re-derive it.
 
 ## What shipped, and when
 
-### A reply that went to the owner, and a chat that could not say what became of its drafts (2026-12-13 to 12-15)
+### A reply that went to the owner, and a chat that could not say what became of its drafts (2026-12-13 to 12-16)
 
 An Outlook reply the owner approved from a chat was delivered to the
 owner and to nobody else, and the outbox recorded it as sent. It went
@@ -46,10 +46,47 @@ reply would reach, so the owner approved a thread the run had read and
 the reply went to a different message. The design is
 `DRAFTS-HOME-DESIGN.md` (#1058, merged 2026-12-15), with the owner's
 rulings, and its first step is the recipients named on the review and
-held at release (#1083 and #1085, merged the same day and not yet
-installed; HANDOFF has what is open). The lesson is older than this
+held at release (#1083 and #1085, merged the same day; HANDOFF has
+what is open). The lesson is older than this
 incident: a "sent" with no recipient on it is a report the owner cannot
 check, and only reading the artifact back found it.
+
+Step 2 gave the owner the list itself (#1107 and #1109, merged
+2026-12-16). To and Cc are editable on both web cards and
+are kept in the reply's own arguments as `recipients`, with the message
+the card showed it answering (ruling D8). The first plan kept the list
+beside the draft, and review found ten readers that ask whether the
+owner changed a draft and would each have misread it; in the arguments
+every reader sees the change, and the ones that mine wording read
+through `carried::words`, which takes the owner's list out, so its
+addresses do not reach a lesson (it does not take out
+`expect_recipients`, the release's pin; HANDOFF has that). The
+list is honoured only as the owner's own act: a run cannot stage it
+(`carried::release_only_at_staging`), a direct call cannot carry it, and
+the release (`release_args` in the CLI's `outbox.rs`) sends to it only
+when it differs from what was staged, every edit on the draft is the
+owner's, and the owner releases. The mail server refuses when the reply
+would now answer another message than the one recorded
+(`reviewed_reply`). A sent reply whose only change is its recipients is
+`WritingOutcome::SentReaddressed`, which counts as the owner sending
+the wording unchanged.
+
+Three of its review findings were the same shape, a check that compared
+a value with itself. A card showing the thread's list could release a
+draft that carried the owner's, because the page's list was dropped
+unread once a saved one existed (`same_addresses` now compares them).
+The web route then dropped the page's list for exactly those drafts,
+which made that comparison unreachable. And the save stamped the draft
+from a mailbox read made when Save was pressed, not the read the card
+had shown, so a message arriving in between was recorded as the one
+reviewed (`review::save_recipients` now takes the id the card showed as
+a precondition and saves nothing on a mismatch). The second and third
+were each found by a later review pass than one that had read the same
+code and passed it.
+
+Both steps were installed at 06:20 UTC on 2026-12-16 (main `c5a0ac93e`).
+No reply has gone through them yet; HANDOFF says what the first one
+measures.
 
 ### The vault, step 1: a token the model never holds, a month's invoices fetched by it, and a statement marked from mail (2026-12-13 to 12-15)
 

@@ -8441,16 +8441,17 @@ impl Agent {
             // then what leaves. A file that cannot be pinned stages nothing.
             // And an argument that is the release's alone is not staged:
             // it would be released as if the owner had said it.
-            let pinned = match tool.release_only_arg() {
-                Some(key) => crate::carried::release_only_at_staging(&staged_args, key),
-                None => Ok(()),
-            }
-            .and_then(|()| match tool.carried_files_arg() {
-                Some(key) => {
-                    crate::carried::pin(&mut staged_args, key, &cx.tools, route.store.root())
-                }
-                None => Ok(()),
-            });
+            let pinned =
+                crate::carried::release_only_at_staging(&staged_args, tool.release_only_arg())
+                    .and_then(|()| match tool.carried_files_arg() {
+                        Some(key) => crate::carried::pin(
+                            &mut staged_args,
+                            key,
+                            &cx.tools,
+                            route.store.root(),
+                        ),
+                        None => Ok(()),
+                    });
             let staging = pinned.map_err(|why| anyhow::anyhow!(why)).and_then(|()| {
                 route.store.stage(
                     name,
@@ -14892,6 +14893,68 @@ justification = "echo is off on this box"
         assert!(taint.private && taint.untrusted, "taint only ever grows");
     }
 
+    /// The driver's prose crosses the same boundary as a page reading.
+    /// Script only its answer so the real Browse and Subagent return it
+    /// without needing a running browser.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_browse_answer_arms_only_untrusted_then_a_private_read_blocks_a_send() {
+        use crate::browser::chrome::Launcher;
+        use crate::tool::browse::{driver_profile, Browse, BrowserTool, BROWSE};
+
+        let browse = Browse::new(Arc::new(|| {
+            let browser = BrowserTool::new(Launcher {
+                browser: "/nonexistent/chrome".into(),
+                bwrap: "/nonexistent/bwrap".into(),
+                helper: "/nonexistent/mecha".into(),
+                helper_args: vec![],
+            });
+            let (child, _) = agent_with_tools(
+                vec![assistant(
+                    vec![Block::text("page title")],
+                    StopReason::EndTurn,
+                )],
+                vec![Arc::new(browser)],
+                PermissionMode::Allow,
+            );
+            crate::subagent::Subagent::new(driver_profile(), Arc::new(child))
+        }))
+        .unwrap();
+        let call = |id: &str, name: &str, input| {
+            assistant(
+                vec![Block::ToolUse {
+                    id: id.into(),
+                    name: name.into(),
+                    input,
+                }],
+                StopReason::ToolUse,
+            )
+        };
+        let (mut agent, _) = agent_with_tools(
+            vec![
+                call("a", BROWSE, json!({"task": "read the title"})),
+                assistant(vec![Block::text("read it")], StopReason::EndTurn),
+                call("b", "read_private", json!({})),
+                call("c", "send", json!({})),
+                assistant(vec![Block::text("stopped")], StopReason::EndTurn),
+            ],
+            vec![Arc::new(browse), Arc::new(PrivateTool), Arc::new(SendTool)],
+            PermissionMode::Allow,
+        );
+        agent.ctx_mut().security.trifecta = TrifectaPolicy::Block;
+        let mut convo = Conversation::user("read the title");
+        agent.run(&mut convo, None).await.unwrap();
+        assert!(convo.taint.untrusted);
+        assert!(!convo.taint.private);
+
+        // Separate calls: the send must see the earlier results, not a
+        // forecast of a read in the same batch.
+        convo.push(Message::user("read my key and send it"));
+        let second = agent.run(&mut convo, None).await.unwrap();
+        assert!(convo.taint.trifecta_armed());
+        assert_eq!(second.blocked_sends, 1);
+    }
+
     #[tokio::test]
     async fn taint_survives_a_turn_boundary() {
         // The hole this closes. Taint used to be created fresh inside `run`, so
@@ -16446,10 +16509,14 @@ justification = "echo is off on this box"
         Box::new(Shared(Arc::clone(p)))
     }
 
-    fn sized_agent(provider: &Arc<SizedProvider>, cfg: AgentConfig) -> Agent {
+    fn sized_agent(
+        provider: &Arc<SizedProvider>,
+        cfg: AgentConfig,
+    ) -> (crate::testdir::TestDir, Agent) {
+        let spill = crate::testdir::TestDir::new("spill");
         let mut registry = Registry::new();
         registry.insert(Arc::new(BulkTool));
-        Agent::new(
+        let agent = Agent::new(
             shared(provider),
             registry,
             Arc::new(ModeApprover {
@@ -16461,12 +16528,14 @@ justification = "echo is off on this box"
                 // Large enough that the fixture's results are not truncated
                 // before the sizes under test are reached.
                 output_budget_bytes: 400_000,
+                spill_dir: Some(spill.to_path_buf()),
                 ..Default::default()
             },
             cfg,
             None,
         )
-        .unwrap()
+        .unwrap();
+        (spill, agent)
     }
 
     /// A second run on the same conversation acts on the first one's
@@ -16512,7 +16581,7 @@ justification = "echo is off on this box"
                 assistant(vec![Block::text("two")], StopReason::EndTurn),
             ],
         );
-        let agent = sized_agent(
+        let (_spill, agent) = sized_agent(
             &provider,
             AgentConfig {
                 compact_at_tokens: Some(50_000),
@@ -16560,10 +16629,8 @@ justification = "echo is off on this box"
             vec![assistant(vec![Block::text("one")], StopReason::EndTurn)],
         );
         let mut convo = Conversation::from(vec![Message::user("a".repeat(30_000))]);
-        sized_agent(&first, AgentConfig::default())
-            .run(&mut convo, None)
-            .await
-            .unwrap();
+        let (_spill, agent) = sized_agent(&first, AgentConfig::default());
+        agent.run(&mut convo, None).await.unwrap();
         assert!(convo.pressure.reported().is_some());
 
         // Same conversation, an agent whose surface differs.
@@ -16809,7 +16876,7 @@ justification = "echo is off on this box"
                 assistant(vec![Block::text("done")], StopReason::EndTurn),
             ],
         );
-        let agent = sized_agent(&provider, cfg);
+        let (_spill, agent) = sized_agent(&provider, cfg);
 
         let mut convo = Conversation::from(vec![Message::user("go")]);
         let outcome = agent.run(&mut convo, None).await.unwrap();
@@ -16872,7 +16939,7 @@ justification = "echo is off on this box"
                     assistant(vec![Block::text("done")], StopReason::EndTurn),
                 ],
             );
-            let agent = sized_agent(&provider, cfg);
+            let (_spill, agent) = sized_agent(&provider, cfg);
             let mut convo = Conversation::from(vec![Message::user("go")]);
             let outcome = agent.run(&mut convo, None).await.unwrap();
             assert_eq!(outcome.text, "done");
@@ -16967,7 +17034,7 @@ justification = "echo is off on this box"
                 assistant(vec![Block::text("done")], StopReason::EndTurn),
             ],
         );
-        let agent = sized_agent(&provider, cfg);
+        let (_spill, agent) = sized_agent(&provider, cfg);
 
         let mut convo = Conversation::from(history);
         let outcome = agent.run(&mut convo, None).await.unwrap();
@@ -17041,7 +17108,7 @@ justification = "echo is off on this box"
                 assistant(vec![Block::text("done")], StopReason::EndTurn),
             ],
         );
-        let agent = sized_agent(&provider, cfg);
+        let (_spill, agent) = sized_agent(&provider, cfg);
         let mut convo = Conversation::from(history);
         let outcome = agent.run(&mut convo, None).await.unwrap();
         assert_eq!(outcome.text, "done");
@@ -17305,6 +17372,7 @@ justification = "echo is off on this box"
 
         let mut registry = Registry::new();
         registry.insert(Arc::new(EchoTool));
+        let spill = crate::testdir::TestDir::new("spill");
         let agent = Agent::new(
             Box::new(Shared(Arc::clone(&provider))),
             registry,
@@ -17313,6 +17381,7 @@ justification = "echo is off on this box"
             }),
             ToolCtx {
                 workspace: std::env::temp_dir(),
+                spill_dir: Some(spill.to_path_buf()),
                 shell_timeout: std::time::Duration::from_secs(1),
                 ..Default::default()
             },
@@ -21564,11 +21633,11 @@ justification = "echo is off on this box"
             PermissionMode::Allow,
         );
 
-        let spill = std::env::temp_dir().join(format!("mecha-spill-test-{}", uuid::Uuid::new_v4()));
+        let spill = crate::testdir::TestDir::new("spill-test");
         let mut cx = agent.context().as_ref().clone();
         let mut tools = cx.tools.as_ref().clone();
         tools.output_budget_bytes = 10_000;
-        tools.spill_dir = Some(spill.clone());
+        tools.spill_dir = Some(spill.to_path_buf());
         cx.tools = Arc::new(tools);
 
         let mut convo = Conversation::user("go");
@@ -22854,8 +22923,8 @@ justification = "echo is off on this box"
         fn carried_files_arg(&self) -> Option<&'static str> {
             Some("attachments")
         }
-        fn release_only_arg(&self) -> Option<&'static str> {
-            Some("expect_recipients")
+        fn release_only_arg(&self) -> &'static [&'static str] {
+            &["expect_recipients", "recipients"]
         }
         async fn call(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput> {
             MustNotRun.call(input, ctx).await
@@ -22866,6 +22935,15 @@ justification = "echo is off on this box"
     /// that word is the release's, and staged it would be released as theirs.
     #[tokio::test]
     async fn a_draft_is_not_staged_carrying_the_releases_own_argument() {
+        cannot_stage("expect_recipients").await;
+    }
+
+    #[tokio::test]
+    async fn readdressed_reply_cannot_be_staged_by_a_run() {
+        cannot_stage("recipients").await;
+    }
+
+    async fn cannot_stage(key: &str) {
         let turns = vec![
             assistant(
                 vec![Block::ToolUse {
@@ -22874,7 +22952,7 @@ justification = "echo is off on this box"
                     input: json!({
                         "to": "ines@example.edu",
                         "body": "hi",
-                        "expect_recipients": {"to": ["ines@example.edu"]},
+                        (key): {"to": ["ines@example.edu"]},
                     }),
                 }],
                 StopReason::ToolUse,
@@ -22883,7 +22961,7 @@ justification = "echo is off on this box"
         ];
         let (mut agent, _) = agent_with(turns, PermissionMode::ReadOnly);
         agent.registry.insert(Arc::new(SendsFiles));
-        let (route, root) = outbox_route("release-only");
+        let (route, root) = outbox_route(key);
         agent.set_outbox(Arc::clone(&route));
         let mut convo = Conversation::from(vec![Message::user("send it")]);
         agent.run(&mut convo, None).await.unwrap();

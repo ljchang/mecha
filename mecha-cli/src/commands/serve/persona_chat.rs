@@ -291,6 +291,8 @@ pub struct PersonaChats {
     /// The chat's picture settings (`sampling::chat_path`): the layer a
     /// persona's unset fields show and draw with. Unset (tests), none.
     chat_settings: Option<PathBuf>,
+    #[cfg(test)]
+    _test_root: Option<mecha_core::testdir::TestDir>,
 }
 
 /// A spoken turn's other end (§11): the voice facade's tap on the run's
@@ -1157,6 +1159,8 @@ impl PersonaChats {
             jobs: Default::default(),
             image_steps: mecha_core::imagegen::ImageConfig::default().steps,
             chat_settings: None,
+            #[cfg(test)]
+            _test_root: None,
         }
     }
 
@@ -1220,13 +1224,14 @@ impl PersonaChats {
     /// never be asked for.
     #[cfg(test)]
     pub fn for_tests() -> Self {
-        let root =
-            std::env::temp_dir().join(format!("mecha-persona-chat-{}", uuid::Uuid::new_v4()));
-        Self::with(
+        let root = mecha_core::testdir::TestDir::new("persona-chat");
+        let mut chats = Self::with(
             root.join("personas"),
             root.join("work"),
             Arc::new(|_, _| anyhow::bail!("this test opens no persona chat")),
-        )
+        );
+        chats._test_root = Some(root);
+        chats
     }
 
     /// `name` as a browsing surface may see it: `None` when missing, and

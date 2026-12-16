@@ -29,6 +29,17 @@
 
 import * as fx from './fixtures.js';
 
+// Who a staged reply goes to, as `mecha-mail reply-recipients` answers:
+// the newest sender, who wrote after the draft was staged.
+const threadRecipients = {
+  account: 'work',
+  to: ['ines@example.edu'],
+  cc: [],
+  answers: { id: 'AAMkADFiNjVk…', from: 'ines@example.edu', own: false },
+  reply_to: [],
+  follows_reply_to: false,
+};
+
 const json = (value) =>
   new Response(JSON.stringify(value), {
     status: 200,
@@ -154,9 +165,9 @@ export const ROUTES = [
     // `/api/mail/read` answers with `mecha mail show`'s text, not JSON — the
     // header block, then `--- ` message blocks — so render the fixture that way.
     (url) => {
-      const t = fx.mailRead[url.searchParams.get('thread')] ?? fx.mailRead['thr-8812'];
+      const t = fx.mailRead[url.searchParams.get('thread')] ?? fx.mailRead.fallback;
       // A thread the outbox rereads is served as mecha-mail writes it.
-      if (t.raw) return new Response(t.raw, { headers: { 'content-type': 'text/plain' } });
+      if (t.raw) return new Response(`account:   work\nthread:   ${url.searchParams.get('thread')}\n\n${t.raw}`, { headers: { 'content-type': 'text/plain' } });
       return new Response(`subject:   ${t.subject}\n\n--- ${t.meta}\nSubject: ${t.subject}\nMessage id (for mail_reply): ${url.searchParams.get('thread') ?? 'thr-8812'}\n\n${t.body}\n`, {
         headers: { 'content-type': 'text/plain' },
       });
@@ -166,20 +177,34 @@ export const ROUTES = [
   ['GET', /^\/api\/outbox$/, () => fx.outbox],
   // A draft's carried file: built into a URL and fetched by the viewer, so
   // `check-demo`'s scanner does not see it. Named here by hand.
-  ['GET', /^\/api\/outbox\/[^/]+\/file$/, () => new Response('the demo keeps no files', { status: 404 })],
-  // Who a staged reply goes to, as `mecha-mail reply-recipients` answers:
-  // the sender of the message it answers, here the editor who asked.
+  ['GET', /^\/api\/outbox\/([^/]+)\/file$/, (url, [id]) =>
+    id === 'ob-4417' && url.searchParams.get('name') === 'schedule.txt'
+      ? text(fx.reviewSchedule)
+      : new Response('no such file', { status: 404 })],
+  ['GET', /^\/api\/outbox\/[^/]+\/recipients$/, () => threadRecipients],
   [
-    'GET',
-    /^\/api\/outbox\/[^/]+\/recipients$/,
-    () => ({
-      account: 'work',
-      to: ['editor@jac.example.org'],
-      cc: [],
-      answers: { id: 'demo-message', from: 'editor@jac.example.org', own: false },
-      reply_to: [],
-      follows_reply_to: false,
-    }),
+    'POST',
+    /^\/api\/outbox\/([^/]+)\/recipients$/,
+    (_url, [id], init) => {
+      const draft = fx.outboxDetail[id];
+      if (!draft || draft.delivery_uncertain || draft.tool !== 'mail__mail_reply') {
+        return new Response('This draft cannot be re-addressed.', { status: 400 });
+      }
+      const { to = [], cc = [], answers_id: shown } = JSON.parse(init?.body ?? '{}');
+      if (!to.length || [...to, ...cc].some((a) => !/^[^@<>,\s]+@[^@<>,\s]+$/.test(a))) {
+        return new Response('Enter one address per entry and at least one in To.', { status: 400 });
+      }
+      const { id: message, from } = threadRecipients.answers;
+      if (shown !== message) {
+        return new Response('This reply would now answer a different message from the one this card showed.', { status: 409 });
+      }
+      const changed = cc.length > 0 || to.some((a) => a.trim().toLowerCase() !== from);
+      if (changed) draft.args.recipients = { to, cc, answers: { id: message, from } };
+      else delete draft.args.recipients;
+      draft.edited = changed;
+      draft.edited_by = 'owner';
+      return { ok: true, output: 'edited' };
+    },
   ],
   ['GET', /^\/api\/outbox\/([^/]+)$/, (_url, [id]) => fx.outboxDetail[id] ?? fx.outboxDetail['ob-4417']],
 
@@ -374,7 +399,7 @@ export const ROUTES = [
   // and End rather than the fixture conversation under an incognito key.
   ['GET', /^\/api\/chat\/([^/]+)$/, (_url, [key]) =>
     key.startsWith('incognito-')
-      ? { ...fx.transcript, entries: [], todo: [], taint: { private: false, untrusted: false }, usage: null, incognito: true }
+      ? { ...fx.transcript, entries: [], drafts: [], todo: [], taint: { private: false, untrusted: false }, usage: null, incognito: true }
       : fx.transcript],
   // The plan alone, as the transcript read above carries it — an incognito
   // chat's is empty, like the rest of it.

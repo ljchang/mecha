@@ -468,7 +468,7 @@ mod tests {
          "tie": "colleague", "label": null, "layer": null}
     ]}"#;
 
-    fn mara() -> (std::path::PathBuf, Persona) {
+    fn mara() -> (crate::testdir::TestDir, Persona) {
         let dir = scratch();
         crate::persona::create(&dir, &no_lib(), new("mara")).unwrap();
         fill_core(&dir, "mara");

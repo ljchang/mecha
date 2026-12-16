@@ -3,10 +3,10 @@ use rusqlite::{params, Connection};
 
 use super::*;
 
-fn scratch() -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("mecha-window-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir.join("series.sqlite")
+fn scratch() -> (crate::testdir::TestDir, std::path::PathBuf) {
+    let dir = crate::testdir::TestDir::new("window");
+    let db = dir.join("series.sqlite");
+    (dir, db)
 }
 
 fn at(t: DateTime<Utc>) -> String {
@@ -17,7 +17,7 @@ fn at(t: DateTime<Utc>) -> String {
 /// min, mean and max, and a stretch with no value is `None`.
 #[test]
 fn a_window_summarises_known_minutes_and_counts_unknown_ones() {
-    let db = scratch();
+    let (_dir, db) = scratch();
     let c = Connection::open(&db).unwrap();
     c.execute_batch(super::super::SCHEMA).unwrap();
     let now = Utc.with_ymd_and_hms(2026, 10, 12, 12, 0, 0).unwrap();
@@ -62,7 +62,7 @@ fn a_window_summarises_known_minutes_and_counts_unknown_ones() {
 
 #[test]
 fn no_series_is_said_and_now_is_not_a_window() {
-    let db = scratch();
+    let (_dir, db) = scratch();
     let now = Utc::now();
     assert!(read(&db, Measurement::CpuBusy, Window::H1, now)
         .unwrap()
@@ -74,7 +74,7 @@ fn no_series_is_said_and_now_is_not_a_window() {
 /// By kind of work, one summary per category, read from its named column.
 #[test]
 fn a_category_window_reads_each_kinds_column() {
-    let db = scratch();
+    let (_dir, db) = scratch();
     let c = Connection::open(&db).unwrap();
     c.execute_batch(super::super::SCHEMA).unwrap();
     let now = Utc.with_ymd_and_hms(2026, 10, 12, 12, 0, 0).unwrap();
@@ -114,7 +114,7 @@ fn a_category_window_reads_each_kinds_column() {
 /// window that names each model loaded in turn — a switch shows as two.
 #[test]
 fn model_rows_show_what_is_loaded_and_each_switch() {
-    let db = scratch();
+    let (_dir, db) = scratch();
     let c = Connection::open(&db).unwrap();
     c.execute_batch(super::super::SCHEMA).unwrap();
     let now = Utc.with_ymd_and_hms(2026, 10, 12, 12, 0, 0).unwrap();
@@ -163,7 +163,7 @@ fn model_rows_show_what_is_loaded_and_each_switch() {
 /// this machine", not a quiet window (review of #660).
 #[test]
 fn voice_is_withheld_and_absence_is_not_here() {
-    let db = scratch();
+    let (_dir, db) = scratch();
     let c = Connection::open(&db).unwrap();
     c.execute_batch(super::super::SCHEMA).unwrap();
     let now = Utc.with_ymd_and_hms(2026, 10, 12, 12, 0, 0).unwrap();

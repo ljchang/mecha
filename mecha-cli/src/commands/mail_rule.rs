@@ -1024,11 +1024,7 @@ while :; do sleep 1 & wait $!; done
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn mail_rules_hook_that_is_briefly_busy_is_run_once_it_is_free() {
-        let dir = std::env::temp_dir().join(format!(
-            "rule-hook-busy-{}",
-            mecha_core::session::Session::new_id()
-        ));
-        std::fs::create_dir(&dir).unwrap();
+        let dir = mecha_core::testdir::TestDir::new("rule-hook-busy");
         let fixture = dir.join("mecha-mail");
         std::fs::write(&fixture, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n").unwrap();
         std::fs::set_permissions(&fixture, std::fs::Permissions::from_mode(0o700)).unwrap();

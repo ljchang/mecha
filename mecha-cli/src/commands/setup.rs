@@ -1683,12 +1683,8 @@ mod tests {
         s
     }
 
-    fn scratch_home(tag: u32) -> std::path::PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("mecha-offer-test-{}-{tag}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn scratch_home(tag: u32) -> mecha_core::testdir::TestDir {
+        mecha_core::testdir::TestDir::new(&format!("offer-test-{tag}"))
     }
 
     /// **Two steps sharing one installer are two questions, not one.**

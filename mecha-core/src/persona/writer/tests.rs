@@ -2,7 +2,6 @@ use super::super::tests_support::{fill_core, new, no_lib, scratch};
 use super::*;
 use crate::message::{Block, CompletionRequest, StopReason};
 use crate::session::Record;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 // ── transcripts, as a chat writes them ───────────────────────────────────
@@ -226,7 +225,7 @@ fn a_reply_is_salvaged_entry_by_entry() {
 // ── applying ─────────────────────────────────────────────────────────────
 
 struct World {
-    dir: PathBuf,
+    dir: crate::testdir::TestDir,
     persona: Persona,
 }
 
@@ -897,7 +896,8 @@ fn a_message_with_a_block_this_build_does_not_know_keeps_the_rest() {
 
 #[test]
 fn a_test_chat_never_becomes_a_memory_and_an_unreadable_one_is_said() {
-    let dir = scratch().join("sessions");
+    let root = scratch();
+    let dir = root.join("sessions");
     std::fs::create_dir_all(&dir).unwrap();
     let meta = |id: &str, kind: &str| {
         format!(

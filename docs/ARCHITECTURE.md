@@ -5412,6 +5412,51 @@ whoever serves that page. A per-conversation budget of blind calls is the
 bound, and it has not shipped yet. `http_fetch` is unchanged: a URL from
 anywhere else goes through it and is refused when armed.
 
+## The browser
+
+`browse` (`tool/browse.rs`) is a driver run with one tool, `browser`, over
+real Chrome (`browser/`). The design and its rulings are
+`docs/BROWSER-DESIGN.md`; this section is what a change must not break.
+Step 1 only: the open browser, signed in nowhere. Linux only so far.
+
+- **The jail is the first layer, the flags the second.** Chrome runs in
+  `bwrap --unshare-all`, loopback included, and its one route out is a
+  socket file bound into the jail, on which the vetting proxy
+  (`browser/proxy.rs`) listens. A relay inside (`mecha browser-inside`,
+  answered at the top of `main` and refusing to run unless the jail told it
+  what to do) gives Chrome the loopback port `--proxy-server` needs. A flag
+  a later Chrome ignores costs pages, never a page reaching this machine.
+- **The proxy resolves, refuses on *any* internal answer, and connects only
+  to the addresses it vetted.** No setting loosens it; the owner's lists
+  only narrow, and an allowlist that lowers to nothing admits nothing (it
+  once admitted everything, review of #1087). `Host` is written from the
+  vetted address, never carried from the client.
+- **`--host-resolver-rules` must exclude the proxy's own address**, or no
+  page loads at all; inside the jail that address holds only the relay.
+- **Chrome's own requests are off by managed policy**, bound read-only into
+  the jail; flags did not stop them (Chrome 158 contacted its maker three
+  times with no page asking). A real-browser test fails on any host the
+  page did not ask for.
+- **Driven over a pipe, never a port** (`browser/cdp.rs`): fds 3 and 4. A
+  new pipe is often already 3 and 4, and `dup2` onto itself keeps
+  close-on-exec, so the ends are lifted to 20 and above first.
+- **A page cannot write a line of a reading** (`browser/page.rs`): every
+  name and text is a quoted JSON string, references come from the last
+  reading's map and never from text, and any action ends them. Only
+  `http`/`https` are opened.
+- **`browser` is `Chosen` unconditionally.** Never narrowed by its jail the
+  way `shell` is by a sandbox with no network: this jail keeps a route out
+  on purpose.
+- **`browse` is a fresh `Subagent` per call**, so a new browser and
+  profile per task, at most two at once. Its reach is derived from the
+  driver's registry. **The driver holds the browser and nothing else**, and
+  that is held by `the_browse_driver_holds_the_browser_and_nothing_else` in
+  setup, not by the interlock: a private reader added there would make
+  `browse` declare private data, refused from most chats.
+- Off by `[features] browser` (default off), `--no-browse`, and
+  `Lever::Browse`, which `mecha eval` throws and an experiment refuses to
+  force on. Never on a persona's list.
+
 ## mecha-mail
 
 `mecha-mail/` is a **library plus four thin MCP binaries**, and it is how
@@ -5526,17 +5571,29 @@ an address leaves no list. On Outlook the `Reply-To` is Graph's own
 `replyTo` property, the one Graph's reply follows; the header carries
 no completeness guarantee, so reading it would take "dropped" for
 "none". A `Reply-To` that names only the owner reaches nobody, so the
-sender is answered. The server
-cannot tell a release from a model's call, so the harness keeps
-the argument to the release (`effect::release_only_arg`,
-`carried::release_only_refusal`): the tool wrapper refuses it on any call
-without `ToolCtx::outbox_release`, and the loop stages no draft that
-carries it. The server does not list it in the tool's schema, which is
-what a model is shown by every mecha, one too old to refuse the argument
-included; it says it takes it in the entry's `_meta`
-(`mecha-factory.ai/release-only`), so a release can tell a server that
-knows it from an older one that would ignore it
-(`carried::server_takes_release_only`), and that release is refused.
+sender is answered.
+
+**An owner list replaces the rule and must still answer the reviewed
+message.** `reviewed_reply` finds the target with `reply_target` on the
+release's read. It compares the provider id with `recipients.answers.id`
+after selection, since selecting by the saved id would conceal a moved
+target. A failed read, missing or different message, failed `expect_from`
+check or empty To (`recipient_list`) stops the send on both providers.
+Gmail takes the owner's To and Cc through `gmail_reply_fields_to` with
+the original thread and reply headers.
+Outlook gives the existing reply draft the whole list (`Exactly`), clears
+Bcc, and checks the read-back with `recipients_refusal` before sending.
+Graph never also gets a reply-all request for a named list.
+
+**Both `expect_recipients` and `recipients` are release-only.** The server
+cannot tell a release from a model's call. The harness reserves both names
+in `effect::release_only_arg`. `carried::release_only_at_staging` refuses
+either at staging and `carried::release_only_refusal` refuses either without
+`ToolCtx::outbox_release`. The server announces both in the tool's
+`_meta` (`mecha-factory.ai/release-only`) and leaves both out of the
+model's schema. The wrapper checks each supplied name against the
+announcement (`carried::server_takes_release_only`). A server that only
+understands the pin would silently ignore an owner list.
 mecha reads a server's tools once, when it connects, so the refusal
 stands until mecha is restarted too. The review
 asks the same rule through `mecha-mail reply-recipients`, which is a
@@ -5822,9 +5879,8 @@ injection wants, so the review is made structural rather than expected:
   asked of the whole list, and a file taken off loses its kept copy unless
   another pending draft pins it or the draft was staged with it (then it
   goes when the draft resolves, `pins_of_item`). Files added or removed are
-  an edit and never a rewording: the send still counts as edited everywhere
-  an outcome is read, and the writing miner alone reads the draft through
-  `carried::without_files`. Which drafts take files is asked of the
+  an edit and never a rewording. The writing miner and the distiller
+  read the draft through `carried::words`. Which drafts take files is asked of the
   config without a registry (`carried::staged_arg`): a tool in mecha's
   table on a server the operator configured, so a third-party server with
   a tool of the same name is never handed pins. The first draft that
@@ -5955,6 +6011,30 @@ wrong org, unrecognised tenant, the public-client-flows switch and a sent
 description kept in parentheses. Google's loopback PKCE flow sends
 `access_type=offline&prompt=consent` because Google needs both to reliably
 return a refresh token every time.
+
+**The Mail tab shows waiting replies and forwards on their thread.**
+Both readers use `ThreadDrafts.svelte`. They join pending rows from
+`GET /api/outbox` by thread id and account. A draft without an account
+still has to name the thread. The ids come from the arguments of
+`mail_reply` and `mail_forward` alone. A forward that falls back to
+`mail_send` has no thread and appears only in the outbox. A card follows
+its named message. Without a message id, a reply follows the newest
+message and a forward follows the message its files come from. If the
+reader cannot locate the target, the card goes after the thread.
+The card's own recipient read and the outbox's release checks decide
+where the mail goes. Nothing in Mail sends through another path.
+
+**Every triage action hides its row and moves to the next thread.**
+Undo cancels the action during the hold. A reply or forward can take
+minutes to draft. When the owner returns to the thread under *In the
+outbox*, the reader shows the waiting draft.
+
+**Starting a drafting run says nothing about whether it staged a draft.**
+`/api/mail/act` answers while the run is still writing. The mail command
+records `draft_session` after staging, even on an already drafted thread.
+The reader fetches the outbox list on opening and after a card changes. If the
+owner reopens a thread while a draft is being written, the change in
+`draft_session` triggers another read even when the lane stays the same.
 
 **The compose window's recipient fields hold bare addresses, never
 `Name <addr>`.** The Outlook path splits `to` on commas and sends each piece
@@ -9144,6 +9224,14 @@ nothing. Editor shell-outs from the TUI go through `self_cli_interactive`,
 which inherits the real terminal — `.output()` hands `$EDITOR` a pipe for a
 screen and a closed stdin for a keyboard, which was a real bug.
 
+**Every web draft review uses `DraftCard.svelte`.** The outbox pane,
+the chat that staged the draft and its thread in Mail mount it by draft
+id, with the whole `GET /api/outbox/{id}` detail. A page adds controls
+through props and callbacks, such as Later in chat or the outbox's keys
+and hold with Undo.
+A reply went to its own writer after approval in chat, where the old card
+omitted the newer sender the outbox would have shown.
+
 **The web outbox sends in one press, armed or not — the TUI still confirms.**
 The two review surfaces differ in what "reviewed" costs, deliberately. Every
 draft the assistant writes is armed (it read the owner's mail to write it), so
@@ -9156,7 +9244,7 @@ mecha-mail ends every thread read with `--- end of thread · N messages`, the
 one line no body can reach, and a read that is clipped, or whose count does
 not match (a header forged inside a body adds a split), names nobody.
 
-**One press, then a held send: a web send waits `HOLD_MS` and `z` takes it
+**A send in the outbox pane waits `HOLD_MS` and `z` takes it
 back.** Since 2026-12-01 ↵ (and the Send button, which is the same path —
 `approve`) holds the send for five seconds, the draft leaves the list, and
 `commitHeld` makes it; *Undo* / `z` cancels and reopens the draft. A send
@@ -9168,6 +9256,9 @@ is the safe side. The keys are the shared keymap's
 (`web/src/lib/keymap.js`): `a` and ⌫ open *reject*, never send. Before this,
 `a` sent at once on the Outbox while `a` archived on the mail desk — one
 letter that was harmless in one tab and sent an email in the next.
+Chat and the Mail thread use the card's immediate Send. The mail desk's
+hold commits triage verbs through `/api/mail/act` and flushes on
+`pagehide`. It cannot take the card's captured outbox request.
 
 **`review now` reaches the web page and the call too, and the call is where
 it gets interesting.** `mecha serve` was the one surface with no release
@@ -9192,32 +9283,87 @@ not be read is `null`, said in words, never shown as a chat with no drafts.
 The live event still draws the card first; the read that follows replaces
 it by id.
 
-**A reply released from the web is held to the recipients its review
-showed** (`DRAFTS-HOME-DESIGN.md` §3.5). Both web cards read who the reply
+**A web release with no owner edit to the recipients is held to the list
+its review showed** (`DRAFTS-HOME-DESIGN.md` §3.5). Both cards read who the reply
 would reach (`ReplyRecipients.svelte`, `GET /api/outbox/{id}/recipients`,
 a route of the mail feature, which asks `mecha-mail reply-recipients` with
-the draft's own arguments),
-show the addresses in full as text, and send them with the approve.
+the draft's own arguments), show the addresses in full as text, and send
+them with the approval.
 `review::approve` passes them to `mecha outbox approve
 --expect-recipients`, and the release hands them to the tool beside the
 draft's arguments and never in them (`held_args`): in `args` every held
 release would read as the owner's edit. The mail server works the list
 out again at the send and refuses when it differs (§mecha-mail). Three
-refusals keep this from degrading silently. The page offers no Send for a
-reply whose recipients it could not read. The route refuses a reply that
-arrives without a list, since a page that showed none is how a reply
+refusals keep this from degrading silently. Without a saved list the page
+offers no Send if the read failed. The route refuses such a reply that
+arrives without a pin, since a page that showed nobody is how a reply
 reached its own writer (2026-12-13). And the release refuses a tool that
 does not keep the argument for a release (`Tool::release_only_arg`),
 because any other would drop it and send unheld; a mail server too old to
 take it is refused by the tool wrapper, which read the server's own word
-for it (§mecha-mail). A release that holds nothing drops a list the draft itself
-carries. The route knows a held reply by its tool's name
+for it (§mecha-mail). A release always discards any stored `expect_recipients`.
+The route knows a held reply by its tool's name
 (`review::held_reply`: a `mail_reply` on a thread), and the release by
 mecha's own table, which speaks only for the operator's mail server. So
 another server's tool of that name would be shown a list read from the
 owner's mailbox and then refused at release, sendable from the terminal
 alone. The terminal, the TUI, Slack and the call make no live read and
 release as they did.
+
+**Both cards save To and Cc through the same owner edit as the body.**
+`POST /api/outbox/{id}/recipients` takes the addresses from the page and
+the id of the message its card showed the reply answering.
+`review::save_recipients` reads the mailbox just as the card does and
+refuses a failed read. That read is a second one, made when Save is
+pressed, so it saves nothing when it finds another message than the
+card's: a message that arrived meanwhile would otherwise be recorded as
+the one the owner reviewed, and the release would compare it with itself
+(review of #1109). The id from the page is that precondition and is never
+what is recorded. The route compares To and Cc as separate sets, ignoring
+case and surrounding space. A match removes `args.recipients` if present
+and otherwise writes nothing. Saving a copy would count an unchanged
+reply as edited and skip the comparison at release. A difference writes
+the list with the message id and sender from that read through
+`mecha outbox edit --args-file`, so the CLI stamps the edit as usual.
+
+With a saved list the cards show those addresses immediately, from the
+draft, and send them back as the pin like any other list a card showed:
+`review::release_command` passes it on and the release compares it with
+the draft's own (`same_addresses`). A card left showing the thread's
+list after another saved the owner's is refused there and sends nothing
+(review of #1109). A failed read leaves Send available
+because the owner already named everyone. A read that finds a different
+message id stops Send and asks for another review. The release checks
+the message again even when the card could not read it.
+
+**Only the owner's edit and release can address a reply.** A reply's
+`args.recipients` holds To, Cc and the reviewed message together
+(`answers.id` and `answers.from`). Before `begin_delivery`, `Surface::release`
+checks the current item through `release_args`. The value must differ from
+the one in `args_before`, every edit must be stamped `Actor::Owner`
+(`edited_by` folds with `Actor::least`), and the releasing actor must be
+`Actor::Owner`. Without the comparison a body edit could grant a run's
+staged list the owner's stamp.
+`owners_edit` needs the resolution stamp, which a pending draft lacks.
+Failure refuses the entire send. Success passes only the owner's list,
+and never a pin. An approval that supplied `--expect-recipients` was made
+on a review that showed a list, so that pin must name the same To and Cc
+as the owner's list (`same_addresses`) or the release is refused: a page
+that showed the thread's list would otherwise send to another (review of
+#1107). A tool that does not keep `recipients` for a release would drop
+the key and send to the rule's list, so the owner's list is refused there.
+
+**Changing only the recipients changes the draft and keeps the writing.**
+`edited`, predictions, outcome attribution and the mail rules' ledger
+compare the full arguments. `writing_outcome` ignores only the reply's
+`recipients` for its second comparison. `SentReaddressed` counts as
+unchanged writing in `WritingTally::of` and `success::derive` checks the
+release stamp and the edit's stamp for the exemplar. It gives no drafting verdict.
+`owners_unchanged_release` still requires `SentUnchanged`.
+`carried::words` removes both file pins and the reply's whole list before
+`mineable_as_writing`, reflection or distillation compares or quotes the
+words. The same comparison identifies a file change even when recipients
+also changed. New messages and forwards keep their own `to` and `cc`.
 
 In a call the same offer has to be spoken and answered aloud, which is a
 different problem, because the answer arrives as *text in the model's own
@@ -9359,10 +9505,8 @@ reject on the live store had already been mined when this landed. The
 release is stamped the same way, and **an unchanged release is the owner's
 verdict only when the owner made it** (the owner's ruling, 2026-09-27):
 `OutboxItem::owners_unchanged_release` is `SentUnchanged` *and*
-`resolved_by == owner`, and every reader that counts an unchanged release as
-the owner's +1.0 or as an owner-verified success reads it — the appraisal's
-`edit`-channel sign, `success::derive` (standing successes and writing
-exemplars, and through them `planning::success_examples`) — while 2b-2's observed act reads a non-owner release, a
+`resolved_by == owner`. The appraisal reads this for its `edit`-channel
++1.0. 2b-2's observed act reads a non-owner release, a
 non-owner reject, and an edit that is not `owners_edit` (below) as an act
 whose author is unknown, never the owner's `released_unchanged`, `rejected`
 or `edited` (review of #352: a run's own act would otherwise be a free hit
@@ -11169,10 +11313,9 @@ learning store holds corrections only; an **owner-verified success** is the
 other half, and every kind is an act the owner already performs, in the
 store that owns it:
 
-- a model's message draft **sent unchanged by the owner**
-  (`OutboxItem::owners_unchanged_release`: `writing_outcome` is
-  `SentUnchanged` — a publish, a harness-authored item and an edited or
-  rejected draft are not — *and* the release is stamped `owner`; a run's
+- a model's message draft **sent as written by the owner**
+  (`success::sent_unchanged` takes `SentUnchanged` or `SentReaddressed`
+  and `derive` requires the release stamp `owner`. A run's
   shell approving its own draft is no success, and one whose actor cannot
   be read — every release from before the stamp — is listed as unknown,
   never standing, so the readout says what it left out). **The set starts
@@ -11222,9 +11365,9 @@ Decisions, each a bug if undone:
   question store: a torn header is `Missing`, so a torn smoke-test session's
   success would otherwise stand as real with nothing saying the read was
   short (`SessionIndex::skipped`, found on review).
-- **The exemplar is the draft, verbatim, and served to no run.** Each
-  standing draft sent unchanged carries a writing exemplar: its tool, the
-  arguments that went out, a `Situation` keyed on the drafting tool alone (as
+- **The exemplar keeps the draft's words verbatim and is served to no run.**
+  Each standing draft sent as written carries its tool, the arguments
+  without any owner-set reply list, a `Situation` keyed on the tool alone (as
   an edit's lesson is — the item records no surface, and its `workspace` is
   the drafting jail, which `reflect` never stamps as a key; built through
   `Situation::of_run`, never a literal, so `known_workspace` stays the only

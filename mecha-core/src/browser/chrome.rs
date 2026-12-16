@@ -29,6 +29,7 @@ use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -414,7 +415,7 @@ fn nonblocking(fd: &OwnedFd) -> io::Result<()> {
 /// A running browser, its wire, and its way out. Dropping it ends all
 /// three.
 pub struct Chrome {
-    cdp: Cdp,
+    cdp: Arc<Cdp>,
     proxy: Proxy,
     // Held for `kill_on_drop`: killing `bwrap` ends its namespace, and
     // with it the relay and every process of the browser.
@@ -503,7 +504,7 @@ impl Chrome {
         let from = tokio::net::unix::pipe::Receiver::from_owned_fd(replies_read)
             .context("the browser's pipe")?;
         let chrome = Chrome {
-            cdp: Cdp::over(from, to),
+            cdp: Arc::new(Cdp::over(from, to)),
             proxy,
             _child: child,
             scratch: scratch.to_path_buf(),
@@ -520,6 +521,11 @@ impl Chrome {
 
     pub fn cdp(&self) -> &Cdp {
         &self.cdp
+    }
+
+    /// The wire, shared with a [`super::page::Page`] that outlives a borrow.
+    pub fn cdp_handle(&self) -> Arc<Cdp> {
+        Arc::clone(&self.cdp)
     }
 
     /// What the proxy refused since the last call.
@@ -601,7 +607,7 @@ pub fn run_inside() -> Result<i32> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde_json::Value;
     use std::net::SocketAddr;
@@ -745,10 +751,10 @@ mod tests {
     }
 
     /// A launcher whose helper is this test binary, or `None` where this
-    /// machine has no browser or no `bwrap`. With
+    /// machine has no browser or no working `bwrap`. With
     /// `MECHA_TEST_REQUIRE_BACKENDS=1` a missing one is a failure, because
     /// in CI a skipped test reads exactly like a passing one.
-    fn real_launcher() -> Option<Launcher> {
+    pub(crate) fn real_launcher() -> Option<Launcher> {
         let require = std::env::var("MECHA_TEST_REQUIRE_BACKENDS").as_deref() == Ok("1");
         match Launcher::find().and_then(|l| l.preflight().map(|()| l)) {
             Ok(found) => Some(Launcher {

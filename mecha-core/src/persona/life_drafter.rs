@@ -346,7 +346,7 @@ mod tests {
     use crate::persona::tests_support::*;
     use crate::persona::Store;
 
-    fn mara() -> (std::path::PathBuf, Persona) {
+    fn mara() -> (crate::testdir::TestDir, Persona) {
         let dir = scratch();
         crate::persona::create(&dir, &no_lib(), new("mara")).unwrap();
         fill_core(&dir, "mara");

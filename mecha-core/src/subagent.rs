@@ -274,6 +274,10 @@ impl Tool for Subagent {
         true
     }
 
+    fn has_child_tool(&self, name: &str) -> bool {
+        self.agent.registry().get(name).is_some()
+    }
+
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
