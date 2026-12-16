@@ -84,8 +84,13 @@ sessions instead:
 - compactions counted in `RunStats` without a rewrite record.
 
 Expected, and stated now so it is not read as a finding later: the Slack
-connector appears to write no taint checkpoint, so its sessions should
-all land in `uncovered`. Multi-turn chats land in `several_runs` by
+connector appears to write no taint checkpoint, and its
+`Connector::session_for` opens a session per run and writes the thread's
+whole conversation into it first. So a thread's first run should land in
+`uncovered`, its later runs in `several_runs` (the earlier owner turns
+are in the file, and check 5 comes before check 9), and a run that
+errored in `no_outcome`, because the connector records an outcome only
+for a run that returned one. Multi-turn chats land in `several_runs` by
 design; the unit widens later (§5.4 of the design).
 
 ## 4. What each eligible session can show
