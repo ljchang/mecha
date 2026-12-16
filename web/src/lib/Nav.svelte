@@ -134,9 +134,10 @@
       border-top: none;
       border-right: 1px solid var(--accent-900);
       background: var(--void);
-      /* Room at the foot for the shell's gear, which docks to the rail on
-         this breakpoint rather than floating over the content. */
-      padding: 14px 8px 76px;
+      /* Room at the foot for the shell's gear and the notification bell
+         above it, which dock to the rail on this breakpoint rather than
+         floating over the content. */
+      padding: 14px 8px 118px;
     }
     .nav-item {
       /* A column: sharing the height would stretch each to fill the rail. */
