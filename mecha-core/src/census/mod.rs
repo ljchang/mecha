@@ -19,19 +19,6 @@ mod tests;
 
 const VERSION: u8 = 1;
 
-/// A delivery of the harness's, the memory store's included.
-/// `agent::is_recall_delivery` matches the store's two stems only under
-/// `memory-prototype`, and a census that could not see them would count
-/// the sessions that got them as independent, so they are matched here in
-/// every build, by the constants that write them.
-fn is_delivery(text: &str) -> bool {
-    use crate::tool::transcripts::{MEMORY_DELIVERY_STEM, MEMORY_ERROR_STEM};
-    crate::agent::is_recall_delivery(text)
-        || [MEMORY_DELIVERY_STEM, MEMORY_ERROR_STEM]
-            .iter()
-            .any(|stem| text.starts_with(stem.trim_end()))
-}
-
 pub struct Paths {
     pub sessions: PathBuf,
     pub surfaces: PathBuf,

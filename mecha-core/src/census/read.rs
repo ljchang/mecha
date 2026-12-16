@@ -93,8 +93,13 @@ fn files<T: DeserializeOwned>(
     for entry in directory(dir)? {
         let path = entry?.path();
         if path.extension().is_some_and(|ext| ext == extension) {
-            regular(&path)?;
-            match serde_json::from_reader(BufReader::new(File::open(path)?)) {
+            // A marker cleared, a question answered or a draft released
+            // while the walk was on names nothing any more. Only a file
+            // that is there and cannot be read is a failure.
+            let Some(file) = still_there(&path)? else {
+                continue;
+            };
+            match serde_json::from_reader(BufReader::new(file)) {
                 Ok(row) => visit(row),
                 Err(_) if torn == Torn::Skip => skipped += 1,
                 Err(e) => return Err(e.into()),
@@ -102,6 +107,19 @@ fn files<T: DeserializeOwned>(
         }
     }
     Ok(skipped)
+}
+
+/// The file, or `None` when it went away between the listing and the open.
+pub(super) fn still_there(path: &Path) -> Result<Option<File>> {
+    let gone = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+    match path.symlink_metadata() {
+        Err(e) if gone(&e) => return Ok(None),
+        meta => ensure!(meta?.is_file()),
+    }
+    match File::open(path) {
+        Err(e) if gone(&e) => Ok(None),
+        file => Ok(Some(file?)),
+    }
 }
 
 /// An append-only ledger, read as bytes: one invalid byte in an old torn

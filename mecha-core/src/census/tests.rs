@@ -966,9 +966,11 @@ fn a_home_with_no_sessions_directory_has_a_population_of_zero() {
 fn a_memory_delivery_is_recognised_in_a_build_without_the_feature() {
     use crate::tool::transcripts::{MEMORY_DELIVERY_STEM, MEMORY_ERROR_STEM};
     for stem in [MEMORY_DELIVERY_STEM, MEMORY_ERROR_STEM] {
-        assert!(is_delivery(&format!("{stem}what it found")));
+        assert!(crate::agent::is_recall_delivery(&format!(
+            "{stem}what it found"
+        )));
     }
-    assert!(!is_delivery("file the orchard report"));
+    assert!(!crate::agent::is_recall_delivery("file the orchard report"));
 }
 
 #[test]
@@ -1170,4 +1172,17 @@ fn a_surface_naming_no_server_tool_was_not_asked_about_arrangements() {
         (a.could_not_be_asked, a.observed.map(|o| o.neither)),
         (1, Some(0))
     );
+}
+
+#[test]
+fn a_store_file_that_went_away_mid_walk_is_gone_and_no_failure() {
+    let f = Fixture::new();
+    let gone = f.paths.task_markers.join("finished.running");
+    assert!(read::still_there(&gone).unwrap().is_none());
+    fs::write(&gone, "{}").unwrap();
+    assert!(read::still_there(&gone).unwrap().is_some());
+    // There and not a file is still a failure.
+    fs::remove_file(&gone).unwrap();
+    fs::create_dir(&gone).unwrap();
+    assert!(read::still_there(&gone).is_err());
 }

@@ -2391,10 +2391,12 @@ pub(crate) const STAGED_STEM: &str = "Drafted, not sent:";
 
 /// Whether `text` opens with one of the lines a recall is delivered under.
 pub(crate) fn is_recall_delivery(text: &str) -> bool {
-    #[cfg(feature = "memory-prototype")]
+    // The memory store's two stems, matched in every build: a build
+    // without the store still reads sessions a build with it recorded,
+    // and must not take its deliveries for the owner's words.
     if [
-        crate::memory_session::DELIVERY_STEM,
-        crate::memory_session::ERROR_STEM,
+        crate::tool::transcripts::MEMORY_DELIVERY_STEM,
+        crate::tool::transcripts::MEMORY_ERROR_STEM,
     ]
     .iter()
     .any(|stem| text.starts_with(stem.trim_end()))

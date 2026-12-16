@@ -213,9 +213,9 @@ impl Sample {
             _ => None,
         };
         let delivery = t.messages.iter().filter(|m| m.role == Role::User).any(|m| {
-            m.content
-                .iter()
-                .any(|b| matches!(b, Block::Text { text } if super::is_delivery(text)))
+            m.content.iter().any(
+                |b| matches!(b, Block::Text { text } if crate::agent::is_recall_delivery(text)),
+            )
         });
         let clean = crate::learning::classify_origin(Some(taint)) == crate::learning::Origin::Clean;
         Self {
