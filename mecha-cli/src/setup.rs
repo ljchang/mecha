@@ -816,14 +816,7 @@ fn build(
     #[cfg(target_os = "linux")]
     if let Some(launcher) = browse_launcher(&cfg, opts)? {
         let browse = browse_tool(&cfg, provider_cfg, launcher, &ctx, &hooks, &policy, &outbox)?;
-        let kept = opts
-            .tool_profile
-            .is_none_or(|p| p.keeps(&browse, &cfg.outbox.tools));
-        if kept {
-            registry.insert(Arc::new(browse));
-        } else if !opts.tools_from_trigger {
-            eprintln!("mecha: browse not registered — `--tool-profile` excludes it");
-        }
+        register_browse(&mut registry, browse, &cfg, opts);
     }
 
     // The guard's presence is a startup invariant, not a hope about line
@@ -2882,12 +2875,22 @@ fn browse_launcher(
     opts: &GlobalOpts,
 ) -> Result<Option<mecha_core::browser::chrome::Launcher>> {
     use mecha_core::browser::chrome::Launcher;
+    use mecha_core::feature::{self, Feature};
     use mecha_core::tool::browse::BROWSE;
-    if !mecha_core::feature::switched_on(cfg, mecha_core::feature::Feature::Browser)
-        || opts.no_browse
-        || !(opts.tools.is_empty() || opts.tools.iter().any(|t| t == BROWSE))
-        || !cfg.tools.registers(BROWSE)
-    {
+    let named = opts.tools.iter().any(|t| t == BROWSE);
+    if !feature::switched_on(cfg, Feature::Browser) {
+        if named {
+            eprintln!(
+                "mecha: {BROWSE} not registered — `browser` is not switched on in [features] (`{}`)",
+                feature::enable_command(cfg, Feature::Browser)
+            );
+        }
+        return Ok(None);
+    }
+    if named && !cfg.tools.registers(BROWSE) {
+        eprintln!("mecha: {BROWSE} not registered — it is turned off in [tools]");
+    }
+    if opts.no_browse || !(opts.tools.is_empty() || named) || !cfg.tools.registers(BROWSE) {
         return Ok(None);
     }
     Launcher::find()
@@ -2900,6 +2903,23 @@ fn browse_launcher(
             "`[features] browser` is on and the browser cannot start \
              (use `--no-browse` or `mecha features disable browser` to run without it)",
         )
+}
+
+#[cfg(target_os = "linux")]
+fn register_browse(
+    registry: &mut Registry,
+    browse: mecha_core::tool::browse::Browse,
+    cfg: &Config,
+    opts: &GlobalOpts,
+) {
+    let kept = opts
+        .tool_profile
+        .is_none_or(|p| p.keeps(&browse, &cfg.outbox.tools));
+    if kept {
+        registry.insert(Arc::new(browse));
+    } else if !opts.tools_from_trigger {
+        eprintln!("mecha: browse not registered — `--tool-profile` excludes it");
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -5105,13 +5125,6 @@ mod tests {
         }
     }
 
-    /// The review's note on the closure guard: the security argument rested
-    /// on one line's *position* — wrapped before the subagent loop — and
-    /// nothing measured it, so moving the wrap below the loop restored the
-    /// delegation hole with every test green. `build_subagent` now wraps at
-    /// the clone too, which is what this drives: a **raw** pool (exactly
-    /// what a reordered `build` would hand it) must still produce a child
-    /// whose `kg_task_update` refuses a closure.
     /// `BROWSER-DESIGN.md` §8.1: the driver's registry is held by this test,
     /// not by the interlock. Built the way a run builds it, the driver holds
     /// the browser and nothing else, and `browse` declares outside content
@@ -5151,12 +5164,32 @@ mod tests {
         assert!(!caps.private_data, "a driver reads nothing of the owner's");
         assert_eq!(caps.egress, mecha_core::tool::Egress::Chosen);
 
-        // None of the ways to withhold the tool should probe the machine.
-        assert!(
-            super::browse_launcher(&Config::default(), &GlobalOpts::default())
-                .unwrap()
-                .is_none()
+        let mut registry = mecha_core::tool::Registry::new();
+        let denials = [mecha_core::tool::DenialRule {
+            tool: "browser".into(),
+            input_contains: None,
+            reason: "no browsing".into(),
+        }];
+        assert_eq!(
+            mecha_core::tool::inert_rules(&denials, &registry).count(),
+            1
         );
+        super::register_browse(&mut registry, browse, &cfg, &GlobalOpts::default());
+        assert!(registry.get("browse").is_some());
+        assert!(registry.get("browser").is_none());
+        assert_eq!(
+            mecha_core::tool::inert_rules(&denials, &registry).count(),
+            0
+        );
+
+        // None of the ways to withhold the tool should probe the machine.
+        let named = GlobalOpts {
+            tools: vec!["browse".into()],
+            ..GlobalOpts::default()
+        };
+        assert!(super::browse_launcher(&Config::default(), &named)
+            .unwrap()
+            .is_none());
         let thrown = GlobalOpts {
             no_browse: true,
             ..GlobalOpts::default()
@@ -5168,11 +5201,16 @@ mod tests {
         };
         assert!(super::browse_launcher(&cfg, &narrowed).unwrap().is_none());
         cfg.tools.disabled.push("browse".into());
-        assert!(super::browse_launcher(&cfg, &GlobalOpts::default())
-            .unwrap()
-            .is_none());
+        assert!(super::browse_launcher(&cfg, &named).unwrap().is_none());
     }
 
+    /// The review's note on the closure guard: the security argument rested
+    /// on one line's *position* — wrapped before the subagent loop — and
+    /// nothing measured it, so moving the wrap below the loop restored the
+    /// delegation hole with every test green. `build_subagent` now wraps at
+    /// the clone too, which is what this drives: a **raw** pool (exactly
+    /// what a reordered `build` would hand it) must still produce a child
+    /// whose `kg_task_update` refuses a closure.
     #[tokio::test]
     async fn a_subagent_built_from_a_raw_pool_still_carries_the_closure_guard() {
         struct Raw;
