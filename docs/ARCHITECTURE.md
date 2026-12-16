@@ -6040,7 +6040,8 @@ where the mail goes. Nothing in Mail sends through another path.
 
 **Every triage action hides its row and moves to the next thread.**
 Undo cancels the action during the hold. A reply or forward can take
-minutes to draft. When the owner returns to the thread under *Drafted*, the reader shows the waiting draft.
+minutes to draft. When the owner returns to the thread under *Drafted*,
+the reader shows the waiting draft.
 
 **Starting a drafting run says nothing about whether it staged a draft.**
 `/api/mail/act` answers while the run is still writing. The mail command

@@ -663,7 +663,9 @@
   .titlerow { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
   .title { font-weight: 500; font-size: 17px; letter-spacing: -0.02em; }
   .left { font-size: 12px; color: var(--text-muted); }
-  .titlerow .left { margin-right: auto; }
+  /* On the first button, not on the count beside the title: the count is
+     absent while the inbox loads, and the buttons must not jump when it lands. */
+  .titlerow .ruleslink:first-of-type { margin-left: auto; }
   .ruleslink { background: none; border: 1px solid var(--accent-900); border-radius: var(--radius-chip); color: var(--accent-300); font-family: var(--mono); font-size: 12px; padding: 0 12px; min-height: 36px; cursor: pointer; }
   .lanes { display: flex; gap: 6px; overflow-x: auto; margin: 0 calc(-1 * var(--gutter-gear)) 0 0; padding-right: var(--gutter); -webkit-overflow-scrolling: touch; }
   .lanes::-webkit-scrollbar { display: none; }

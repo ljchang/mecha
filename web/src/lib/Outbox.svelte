@@ -484,7 +484,7 @@
               <button class="fchip" disabled={!canFilter} class:on={filter === k.id} onclick={() => pickKind(k.id)}>{k.label} <span>{counts[k.id] ?? 0}</span></button>
             {/if}
           {/each}
-          <span class="muted">{counts.nonMail} non-mail</span>
+          {#if counts.nonMail}<span class="muted">{counts.nonMail} non-mail</span>{/if}
         </div>
       {/if}
       <div class="rows" bind:this={listEl}>
