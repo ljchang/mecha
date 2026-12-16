@@ -41,7 +41,6 @@ function page(start) {
      let goneNote = 'incognito is unavailable: no local model';
      let entries = ['x'], streaming = 'y', usage = 1, taint = 1;
      let queue = [{ call_id: 'c1' }];
-     let affect = 1, valence = 1, sawAffectThisRun = true;
      let partialRun = true, liveFrom = 3;
      let chosenVersion = new Map([['images/a.png', 'images/a.png']]);
      const receivedInputs = new Set(), inputDelivery = new Map();
@@ -151,7 +150,7 @@ function is(actual, expected, what) {
      let entries = ['x'], streaming = 'y', draft = 'z', attachments = ['a'], todo = ['t'];
      let editing = { path: 'images/a.png' };
      let pictureNote = { path: 'images/a.png', why: 'no such file' };
-     let usage = 1, taint = 1, affect = 1, valence = 1;
+     let usage = 1, taint = 1;
      let vEntries = [{ who: 'user', text: 'KUMQUAT' }];
      let vTyped = 'KUMQUAT typed';
      let ended = 0;

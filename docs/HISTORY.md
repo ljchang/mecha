@@ -14,14 +14,53 @@ still worth knowing about, because the next person will otherwise re-derive it.
 
 ## What shipped, and when
 
-### The vault, step 1: a token the model never holds, a month's invoices fetched by it, and a statement marked from mail (2026-12-13 to 12-14)
+### A reply that went to the owner, and a chat that could not say what became of its drafts (2026-12-13 to 12-15)
+
+An Outlook reply the owner approved from a chat was delivered to the
+owner and to nobody else, and the outbox recorded it as sent. It went
+at 01:09 UTC on 2026-12-13 and was found by reading the sent message
+back. The mechanism: `mail_reply` with no `message_id` answers the newest message
+in the thread (`reply_target`), and the newest was one the owner had
+sent. Gmail's path built the recipient list itself and already answered
+an own message's recipients; Outlook's handed the addressing to Graph,
+which answered the sender, the owner. #1057 (merged `c06e6fb0c`) has
+mecha address that case on Outlook by the same rule (`reply_recipients`,
+lifted out of `gmail_reply_fields`; `outlook_reply_recipients` says when
+mecha names the list): the draft's recipients are set, read back, and
+sent only when they are exactly that set (`Exactly` in
+`graph_mail.rs`), it is refused when the owner's message did not come
+back with its recipients whole, and the result names who it went to.
+
+The owner had not seen it because the chat could not say. Its draft card
+came from one live event and lived only in the page, so after a reload
+neither the card nor its "sent" line came back, and the transcript kept
+only the model's sentence that a draft was waiting. #1059 (merged
+`83288ac39`) has `GET /api/chat/{key}` carry the drafts the chat's
+session staged and what the store says became of each
+(`review::chat_drafts`), and the page puts each under the call that
+staged it (`chat-drafts.js`). Both were installed at 18:30 UTC on
+2026-12-14.
+
+What neither fixed is the larger gap: the review never showed who a
+reply would reach, so the owner approved a thread the run had read and
+the reply went to a different message. The design is
+`DRAFTS-HOME-DESIGN.md` (#1058, merged 2026-12-15), with the owner's
+rulings, and its first step is the recipients named on the review and
+held at release (#1083 and #1085, merged the same day and not yet
+installed; HANDOFF has what is open). The lesson is older than this
+incident: a "sent" with no recipient on it is a report the owner cannot
+check, and only reading the artifact back found it.
+
+### The vault, step 1: a token the model never holds, a month's invoices fetched by it, and a statement marked from mail (2026-12-13 to 12-15)
 
 The owner's aim was the monthly card reconciliation without signing in
 to vendor sites by hand. `VAULT-DESIGN.md` is the plan (rulings V1 to
 V20), and step 1's code is all of it that is built: the vault and one
-vendor reached by API. **None of it is installed and none of it has run
-on real data**; step 1's gate, a real invoice landing in a chat, is
-still ahead, and HANDOFF holds what that needs.
+vendor reached by API. **None of it was installed or had run on real
+data when the stack merged**; it was installed the same day, and a fetch
+worked (the last paragraphs of this entry). Step 1's gate, a real
+invoice landing in a chat, is still ahead, and HANDOFF holds what that
+needs.
 
 The vault at rest came first, on 2026-12-13. #1030 (merged `c95dd879f`)
 made one list of addresses a fetch must not reach, shared by `http_fetch`
@@ -79,6 +118,24 @@ which one step on read as a statement with no charges. And the mark at
 first pinned the message but not the list the owner had looked at, which
 also comes of the vault's approved vendors and the month's other marks.
 Both are the same shape: the thing confirmed was not the thing reviewed.
+
+The owner installed the vault at 04:10 UTC on 2026-12-14, approved a
+first vendor's token and enabled `invoices`; the long-running units were
+restarted at 04:28 UTC on the owner's word, and a chat was then offered
+`vault__invoice_fetch`. The first fetch, by the owner's own command,
+failed after the first page of a paged invoice list ("there is no list
+where it says"). A one-page definition, placed by root and re-approved,
+fetched the month's invoice at 05:36 UTC on 2026-12-14: one PDF, saved
+owner-only. So the token's scope was enough, and the paged case is open
+in HANDOFF.
+
+That first start also warned that `vault__invoice_fetch` was a sender
+not routed through the outbox, which it is not: its destination is
+fixed in a definition root placed, and nothing it fetches leaves the
+box. #1053 (merged `5a32daa73`) has `Registry::senders` leave out a tool
+whose class resolves to `Workspace`. The install at 18:30 UTC that day
+already carried it, but that start's log was not read; the first start
+read after it, at 04:15 UTC on 2026-12-15, logged no warning.
 
 ### The calendar page: the owner's own events written from it, and mecha's items drawn on it (2026-12-11 to 12-15)
 

@@ -6,9 +6,7 @@
 //! the owner. `docs/GOAL-SYSTEM-DESIGN.md` §4 is the argument; the short form
 //! is that an outcome is not interpretable without the state it happened in.
 //! A run that failed under a saturated machine and one that failed on an idle
-//! one are the same row today, and they are not the same event: appraisal
-//! separates *regret* from *disappointment* on exactly whether an alternative
-//! existed.
+//! one can look identical without the load reading.
 //!
 //! **Read-only.** It writes no store, and it is recorded so that later rungs
 //! — predictive compaction, the diagnostician's brief, the appraiser — have a
