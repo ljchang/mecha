@@ -773,6 +773,10 @@ pub struct Facts {
     /// is checked every time a pool starts (`worker::verify`), not on every
     /// read of this row, which a page load makes.
     pub code_worker_installed: bool,
+    /// Launcher discovery, including the reason it failed. The jail itself
+    /// is checked at startup. No lookup while the switch is off.
+    #[cfg(target_os = "linux")]
+    pub browser: Option<Result<std::path::PathBuf, String>>,
     /// What the home holds of a memory store (`memory_home::store`): none of
     /// it, all of it, some of it, or unreadable. Never an open.
     pub memory_store: crate::memory_home::Store,
@@ -840,6 +844,9 @@ impl Facts {
                 std::fs::metadata(crate::interpreter::worker::installed_path(home))
                     .is_ok_and(|m| m.is_file() && m.len() == pin.binary_bytes)
             }),
+            #[cfg(target_os = "linux")]
+            browser: switched_on(global, Feature::Browser)
+                .then(|| crate::browser::chrome::Launcher::find().map(|l| l.browser)),
             memory_store: crate::memory_home::store(home),
             recall_index: match crate::tool::spans::standing(home) {
                 Ok(None) => RecallIndex::Absent,
@@ -2011,21 +2018,20 @@ fn tools_off(tool: &str) -> State {
 }
 
 #[cfg(target_os = "linux")]
-fn browser_state(cfg: &Config) -> State {
-    if !cfg.tools.registers(crate::tool::browse::BROWSE) {
+fn browser_state(facts: &Facts) -> State {
+    if !facts.config.tools.registers(crate::tool::browse::BROWSE) {
         return tools_off(crate::tool::browse::BROWSE);
     }
-    match crate::browser::chrome::Launcher::find() {
-        Ok(found) => on(format!(
-            "`browse`, with {} in a jail",
-            found.browser.display()
-        )),
-        Err(why) => off(why, "install Chrome or Chromium, and bubblewrap"),
+    let fix = "install Chrome or Chromium, and bubblewrap";
+    match &facts.browser {
+        Some(Ok(path)) => on(format!("`browse`, with {} in a jail", path.display())),
+        Some(Err(why)) => off(why, fix),
+        None => off("no browser found", fix),
     }
 }
 
 #[cfg(not(target_os = "linux"))]
-fn browser_state(_cfg: &Config) -> State {
+fn browser_state(_facts: &Facts) -> State {
     off(
         "the browser's jail is built for Linux only so far",
         "run mecha on Linux for browsing",
@@ -2323,7 +2329,7 @@ fn own_state(facts: &Facts, f: Feature) -> State {
         // a browser and `bwrap` on this machine. Whether `bwrap` can make a
         // jail is the tool's to say per call; asking here would start a
         // process on every read of this table.
-        Feature::Browser => browser_state(cfg),
+        Feature::Browser => browser_state(facts),
         // What registration asks, in its order, short of starting a worker
         // (no process here, ever): `[tools]`, a worker pinned for this
         // platform, the sandbox the interpreter needs
@@ -3291,6 +3297,25 @@ mod tests {
         cfg.mcp.push(mcp("mail2", "mecha-mail"));
         facts.mail_accounts = Some(1);
         assert_eq!(state(&at(&cfg, &facts), Feature::Mail).word(), "on");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_browser_row_uses_only_the_recorded_launcher_lookup() {
+        let mut facts = empty_machine();
+        set_switch(&mut facts.config, Feature::Browser, true);
+        assert_eq!(state(&facts, Feature::Browser).word(), "unready");
+        facts.browser = Some(Err("no bwrap".into()));
+        assert!(
+            matches!(state(&facts, Feature::Browser), State::Unready { reason, .. } if reason == "no bwrap")
+        );
+        facts.browser = Some(Ok("/fixture/chrome".into()));
+        assert_eq!(
+            state(&facts, Feature::Browser),
+            on("`browse`, with /fixture/chrome in a jail")
+        );
+        facts.config.tools.disabled.push("browse".into());
+        assert_eq!(state(&facts, Feature::Browser).word(), "unready");
     }
 
     /// `Facts::read` carries the configuration it was given, and `state`
