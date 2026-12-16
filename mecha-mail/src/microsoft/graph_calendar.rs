@@ -102,6 +102,80 @@ impl OutlookCalendarProvider {
         resp.json::<Value>().await.map_err(MailError::from)
     }
 
+    /// One event as Graph holds it, by id: an occurrence's place in its
+    /// series, or a series' master with its rule (`crate::series`).
+    pub async fn event_raw(&self, event_id: &str) -> Result<Value, MailError> {
+        self.get_json(&format!("{GRAPH}/me/events/{}", urlencode(event_id)))
+            .await
+    }
+
+    /// `event_raw`, with its times in `zone` as Graph names zones
+    /// (`Prefer: outlook.timezone`). Graph answers in UTC for a name it
+    /// does not know, so the caller checks the zone on what comes back.
+    pub async fn event_raw_in(&self, event_id: &str, zone: &str) -> Result<Value, MailError> {
+        let url = format!("{GRAPH}/me/events/{}", urlencode(event_id));
+        let request = self
+            .client
+            .get(url)
+            .bearer_auth(&self.access_token)
+            .header("Prefer", format!("outlook.timezone=\"{zone}\""));
+        let resp = send_with_retry(request).await?;
+        if !resp.status().is_success() {
+            let status = resp.status().as_u16();
+            let body = resp.text().await.unwrap_or_default();
+            return Err(MailError::ApiError {
+                status,
+                message: super::auth::humanize_aadsts(&body),
+            });
+        }
+        resp.json::<Value>().await.map_err(MailError::from)
+    }
+
+    /// A patch of exactly `body`.
+    pub async fn patch_raw(&self, event_id: &str, body: &Value) -> Result<Value, MailError> {
+        let url = format!("{GRAPH}/me/events/{}", urlencode(event_id));
+        self.sent(self.client.patch(url).json(body)).await
+    }
+
+    /// A new event of exactly `body`.
+    pub async fn insert_raw(
+        &self,
+        calendar_id: &str,
+        body: &Value,
+    ) -> Result<CalendarEvent, MailError> {
+        let url = if calendar_id.is_empty() || calendar_id == "primary" {
+            format!("{GRAPH}/me/events")
+        } else {
+            format!("{GRAPH}/me/calendars/{}/events", urlencode(calendar_id))
+        };
+        let made = self.sent(self.client.post(url).json(body)).await?;
+        Ok(parse_event(&made, calendar_id))
+    }
+
+    /// `patch_raw`, read back as the event it left.
+    pub async fn patch_event(
+        &self,
+        calendar_id: &str,
+        event_id: &str,
+        body: &Value,
+    ) -> Result<CalendarEvent, MailError> {
+        let left = self.patch_raw(event_id, body).await?;
+        Ok(parse_event(&left, calendar_id))
+    }
+
+    async fn sent(&self, request: reqwest::RequestBuilder) -> Result<Value, MailError> {
+        let resp = send_with_retry(request.bearer_auth(&self.access_token)).await?;
+        if !resp.status().is_success() {
+            let status = resp.status().as_u16();
+            let body = resp.text().await.unwrap_or_default();
+            return Err(MailError::ApiError {
+                status,
+                message: super::auth::humanize_aadsts(&body),
+            });
+        }
+        resp.json::<Value>().await.map_err(MailError::from)
+    }
+
     /// Every calendar, including read-only ones. Filtering out
     /// `canEdit == false` would hide subscribed calendars entirely; the role
     /// is reported instead so the model knows where a write could go.

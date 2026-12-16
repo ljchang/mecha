@@ -228,7 +228,8 @@ pub struct Judgement {
     /// (R26, refined by R36): is the candidate worse somewhere? Typed apart
     /// from `disposition`, because "did not beat the original" — a missing
     /// win — and "made something worse" — a regression — are opposite
-    /// findings.
+    /// findings. Recorded beside the disposition and never deciding it: the
+    /// point-wise comparison it once guarded was removed on 2026-12-14.
     pub guard: Guard,
 }
 
@@ -241,18 +242,18 @@ pub enum Guard {
     /// holdout with too little of the metric to confirm a gain**
     /// ([`MIN_INFORMATIVE_HOLDOUT`]) — deliberately: such a holdout cannot
     /// produce a win but can produce a loss, so it is a real regression
-    /// check; what it cannot do is *confirm*, and under R26/R36 confirming
-    /// is the point-wise comparison's job, not the numbers'. A holdout that
-    /// found a loss is `Regressed`; one that found none has held.
+    /// check; what it cannot do is *confirm* a gain, which is the
+    /// disposition's question and not the guard's. A holdout that found a
+    /// loss is `Regressed`; one that found none has held.
     Held,
-    /// Something got worse. Vetoes any point-wise win.
+    /// Something got worse.
     Regressed(Regression),
     /// A cost appeared on a metric the candidate did not predict, from
     /// nothing: the intended effect of some changes and a regression for
-    /// others, so a person's call whatever the point-wise comparison said.
+    /// others, so a person's call.
     NewCost(Metric),
     /// Too few paired episodes in a slice to rule a regression out —
-    /// unknown is never clean, so a point-wise win over it reaches a person.
+    /// unknown is never clean, so it reads as neither held nor regressed.
     Unmeasured,
 }
 
@@ -374,13 +375,13 @@ pub fn is_holdout(episode: &str, holdout_in: u64) -> bool {
 ///
 /// Two jobs, and only the second is `Accept`-only. It sets the typed
 /// [`Guard`] on **every** judgement — a breach is a regression even on
-/// numbers that did not carry the candidate, because a point-wise win may be
-/// about to (R26, R36) — and it rewrites the disposition of an `Accept`
-/// alone, exactly as before the guard was typed. Here rather than inside
-/// [`judge_slices`], because it is the one thing that needs [`RunStats`]: the
-/// generic gate sees one cost function and cannot ask about the metrics it was
-/// not given, and `mecha eval --ab-config` grades cases rather than runs so it
-/// has no `RunStats` to ask about.
+/// numbers that did not carry the candidate (R26, R36) — and it rewrites
+/// the disposition of an `Accept` alone, exactly as before the guard was
+/// typed. Here rather than inside [`judge_slices`], because it is the one
+/// thing that needs [`RunStats`]: the generic gate sees one cost function and
+/// cannot ask about the metrics it was not given, and `mecha eval
+/// --ab-config` grades cases rather than runs so it has no `RunStats` to ask
+/// about.
 ///
 /// **This is not a claim that the eval rig is untouched by this change as a
 /// whole.** `MIN_INFORMATIVE_HOLDOUT` *is* inside [`judge_slices`], so eval's
@@ -445,7 +446,7 @@ fn guard_regressions<'a>(
     }
     // The typed guard (R26's no-regression half, R36), whatever the
     // disposition: a breach is a regression even on a candidate the numbers
-    // did not carry, because a point-wise win may be about to.
+    // did not carry.
     match (breach, appeared) {
         (Some((metric, _, _)), _) => {
             if !matches!(j.guard, Guard::Regressed(_)) {
@@ -586,8 +587,7 @@ pub fn judge_drawn(
     // measurement against, and until the history was typed
     // a rejection reached the diagnostician as
     // "do not propose this again" — three of the four overridable knobs
-    // foreclosed on an instrument's failure. The guard is left as judged, so
-    // a point-wise win still carries it under R36.
+    // foreclosed on an instrument's failure. The guard is left as judged.
     //
     // **Replay only, which is why it is here and not in [`judge_slices`].**
     // Two replays of one recording that agree on everything were held to the

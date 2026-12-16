@@ -445,6 +445,19 @@ fn after_classify_candidates(
     Ok(ids.into_iter().collect())
 }
 
+fn staged_fate_in(store: &mecha_core::outbox::OutboxStore, item: &str) -> StagedFate {
+    match store.item(item) {
+        Ok(item) => match item.status.as_str() {
+            "pending" => StagedFate::Waiting,
+            "rejected" => StagedFate::Rejected,
+            "sent" if item.edited() => StagedFate::Edited,
+            "sent" => StagedFate::ReleasedUnchanged,
+            _ => StagedFate::Unknown,
+        },
+        Err(_) => StagedFate::Unknown,
+    }
+}
+
 fn provider_proves_header_absence(provider: Provider, read: HeaderRead) -> bool {
     matches!(provider, Provider::Google) && read == HeaderRead::Full
 }
@@ -502,16 +515,7 @@ impl Mailbox for RuleMailbox {
         else {
             return StagedFate::Unknown;
         };
-        match store.item(item) {
-            Ok(item) => match item.status.as_str() {
-                "pending" => StagedFate::Waiting,
-                "rejected" => StagedFate::Rejected,
-                "sent" if item.edited() => StagedFate::Edited,
-                "sent" => StagedFate::ReleasedUnchanged,
-                _ => StagedFate::Unknown,
-            },
-            Err(_) => StagedFate::Unknown,
-        }
+        staged_fate_in(&store, item)
     }
 
     fn proves_header_absence(&self, account: &str) -> bool {

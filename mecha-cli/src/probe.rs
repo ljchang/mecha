@@ -226,8 +226,8 @@ impl ProbePrep {
     /// *would this run, as it actually was, have got there unprompted* — and
     /// answering it with the rules removed replays a **weaker agent than the
     /// one that ran**, which diverges more readily and would bias every
-    /// verdict toward `Mattered`. That inflates regret out of an artifact of
-    /// the harness, in the field a label is derived from.
+    /// verdict toward `Mattered`. That infers a correction out of an artifact of
+    /// the harness.
     pub fn system_as_recorded(&self) -> String {
         self.recorded_system.clone()
     }
@@ -270,11 +270,6 @@ impl ProbePrep {
             ProbeMethod::Trace { point, .. } => match &point.kind {
                 ProbeKind::Steer => Validator::StructuralSteer,
                 ProbeKind::Denial { .. } => Validator::StructuralDenial,
-                ProbeKind::Draft { owner, .. } => match owner {
-                    mecha_core::counterfactual::OwnerAct::Released(_) => Validator::ReleasedDraft,
-                    mecha_core::counterfactual::OwnerAct::Rejected => Validator::RejectedDraft,
-                },
-                ProbeKind::Repeat { .. } => Validator::StructuralRepeat,
             },
             ProbeMethod::Followup { .. } => Validator::Judge,
             ProbeMethod::Artifact { .. } => Validator::ArtifactGold,
@@ -521,7 +516,7 @@ fn finish_prep(
     // session's later attach ran under its own system prompt and tool list,
     // and replaying its turns under the first attach's diverges for reasons
     // that say nothing about the steer — which a counterfactual verdict then
-    // reads as `Mattered`, inflating regret out of an artifact of the replay.
+    // reads as `Mattered`, inferring a correction out of an artifact of the replay.
     let Some(recorded) = transcript.config_covering(message_index).cloned() else {
         return Err("no RunConfig recorded".into());
     };
@@ -561,12 +556,6 @@ fn finish_prep(
                     .call_index
                     .checked_sub(1)
                     .and_then(|i| trajectory.calls.get(i))
-                    .and_then(|c| CallClass::of(&c.name, &c.input, &recorded_specs)),
-                // The staging call, or the repeat, as the run recorded it.
-                mecha_core::counterfactual::ProbeKind::Draft { .. }
-                | mecha_core::counterfactual::ProbeKind::Repeat { .. } => trajectory
-                    .calls
-                    .get(point.call_index)
                     .and_then(|c| CallClass::of(&c.name, &c.input, &recorded_specs)),
             };
             (Some(point.call_index), call)
@@ -609,9 +598,8 @@ fn prepare_mismatch(sessions_dir: &Path, r: &Reflexion) -> Result<Result<ProbePr
 }
 
 /// The artifact-task probe's preparation for a mismatch reflection: the
-/// step must name a mismatch that appears
-/// exactly once in a clean stretch of a fresh single-run recording that
-/// carries the owner's bound artifact case.
+/// step must name a mismatch that appears exactly once in a clean stretch of
+/// a fresh single-run recording that carries the owner's bound artifact case.
 fn artifact_prep(
     path: &Path,
     expected: &mecha_core::planning::StepFeedback,

@@ -125,8 +125,7 @@ request.chmod(0o600)
 PY
 "$MECHA_MEMORY_BIN" memory-session --request "$MECHA_MEMORY_ROOT/memory.json" init
 cd "$MECHA_MEMORY_ROOT/work-a"
-"$MECHA_MEMORY_BIN" --no-learned-rules --no-past-appraisals \
-  --no-success-examples \
+"$MECHA_MEMORY_BIN" --no-learned-rules \
   --workspace "$MECHA_MEMORY_ROOT/work-a" \
   run --episodic-memory "$MECHA_MEMORY_ROOT/memory.json" \
   --goal project:memory-demo "Remember that this demo uses a blue indicator."
@@ -137,9 +136,9 @@ configuration follows a router. Change into `work-b`, repeat the invocation with
 `--workspace "$MECHA_MEMORY_ROOT/work-b"` and a new goal, and ask it to query
 `goal_context` with
 `memory.query: "blue indicator"`. Retrieval remains evidence, not an instruction
-or a verified belief. Legacy goal-context lessons and appraisals cannot be
-silently certified as v2 provenance; the example explicitly disables those
-older consumers. Ordinary invocations without this opt-in are unchanged.
+or a verified belief. Legacy goal-context examples cannot be
+silently certified as v2 provenance; the example explicitly disables that
+older consumer. Ordinary invocations without this opt-in are unchanged.
 
 `memory-session --request FILE retry RUN_ID` retries only admission of a durable
 capture; it never repeats the action or calls a model. `forget RUN_ID` withdraws
@@ -323,7 +322,7 @@ For an existing owner-configured server named `graph` with tool prefixes enabled
   --episodic-memory "$MECHA_MEMORY_ROOT/memory.json" \
   --memory-graph-server graph \
   --no-code-tool --no-grants --no-messages --no-hooks --no-fallback \
-  --no-outbox --no-learned-rules --no-past-appraisals --no-success-examples \
+  --no-outbox --no-learned-rules \
   --tool goal_context --tool fs_read --tool graph__kg_search
 ```
 

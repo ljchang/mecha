@@ -99,9 +99,9 @@ impl OverrideKey {
 /// — it ran only under `mecha sessions appraise --appraise`, never inside a
 /// run — and it no longer runs at all (retired in row 2a-3), so there is
 /// nothing for a per-run lever to remove;
-/// and `sensors_in_brief`, `appraisals_in_brief` and `digests_in_brief` are *stage* levers
-/// (inputs to the diagnostician's brief), recorded on a trial's manifest rather than on a run,
-/// and wait for that store.
+/// and `sensors_in_brief` is a *stage* lever
+/// (an input to the diagnostician's brief), recorded on a trial's manifest rather than on a run,
+/// and waits for that store.
 ///
 /// Serialised by name — the same names [`Lever::as_str`] answers — because
 /// the record is an append-only wire format: a reader that meets a name it
@@ -175,18 +175,18 @@ pub enum Lever {
     /// what `mecha exp` compares before anything turns it on by default.
     /// Recording is not levered.
     SituationBrief,
-    /// `[agent] past_appraisals` unset or `false`, or `--no-past-appraisals`:
-    /// `goal_context` serves no past appraisal (`APPRAISAL-WIRING-DESIGN.md`
-    /// I2, built as 2c-2). Ships off for the reason [`Lever::SituationBrief`]
-    /// does — retrieved memory can cost more than it returns, so the arms
-    /// are measured before it is on. Nothing reaches the prefix either way.
+    /// Removed on 2026-12-14: `goal_context` served past appraisals behind
+    /// this lever (`[agent] past_appraisals`, off by default), and agent
+    /// memory and in-run appraisal replaced it. The name stays because it
+    /// is in nearly every recorded `levers_off` list — `lenient_levers`
+    /// reads a list holding an unknown name as no list at all — and in
+    /// every condition hash. Nothing reads it to build a run; every run
+    /// records it off ([`Lever::removed`]), as a default run always did.
     PastAppraisals,
-    /// `[agent] success_examples` unset or `false`, or
-    /// `--no-success-examples`: `goal_context` serves no planning success
-    /// example — the tool sequence of a clean session the owner verified
-    /// (`APPRAISAL-WIRING-DESIGN.md` L2, built as 2e-4b-1, R40). Ships off
-    /// for the reason [`Lever::PastAppraisals`] does; nothing reaches the
-    /// prefix either way.
+    /// Removed on 2026-12-14 with [`Lever::PastAppraisals`], and kept for
+    /// the same reason: `goal_context` served planning success examples
+    /// behind it (`[agent] success_examples`, off by default). Always
+    /// recorded off.
     SuccessExamples,
     /// `[agent] in_run_appraisal` unset or `false`, or
     /// `--no-in-run-appraisal`, or a build without memory: no appraiser is
@@ -272,6 +272,14 @@ impl Lever {
         Lever::CodeLibrary,
         Lever::InRunAppraisal,
     ];
+
+    /// A lever whose mechanism was removed and whose name is kept for the
+    /// records that hold it. Always off: every `levers_off` lists it, and
+    /// an experiment arm that asks for it on is refused, since the
+    /// treatment would do nothing.
+    pub fn removed(self) -> bool {
+        matches!(self, Lever::PastAppraisals | Lever::SuccessExamples)
+    }
 
     pub fn parse(name: &str) -> Option<Lever> {
         Self::ALL.into_iter().find(|l| l.as_str() == name)

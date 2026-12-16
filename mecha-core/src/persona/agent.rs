@@ -430,8 +430,8 @@ pub fn levers_off(
             Lever::PredictiveCompaction => !cfg.predictive_compaction,
             Lever::CarriedState => !cfg.carried_state,
             Lever::SituationBrief => !cfg.situation_brief,
-            Lever::PastAppraisals => !cfg.past_appraisals,
-            Lever::SuccessExamples => !cfg.success_examples,
+            // Removed levers: off in every record, a persona's included.
+            Lever::PastAppraisals | Lever::SuccessExamples => true,
             Lever::InRunAppraisal => !cfg.in_run_appraisal,
             Lever::Mcp | Lever::CompactTool => install_off.contains(lever),
         })
@@ -469,13 +469,8 @@ pub fn agent_config(base: &AgentConfig, system: String) -> AgentConfig {
         predictive_compaction,
         carried_state,
         sensors_in_brief: _,
-        appraisals_in_brief: _,
-        digests_in_brief: _,
         situation_brief: _,
-        past_appraisals: _,
-        success_examples: _,
         in_run_appraisal: _,
-        contrast_evidence: _,
     } = base.clone();
     AgentConfig {
         system_prompt: Some(system),
@@ -509,15 +504,10 @@ pub fn agent_config(base: &AgentConfig, system: String) -> AgentConfig {
         // Read the owner's charter, board, sensors and session corpus.
         goal_guidance: false,
         sensors_in_brief: false,
-        appraisals_in_brief: false,
-        digests_in_brief: false,
         situation_brief: false,
-        past_appraisals: false,
-        success_examples: false,
         // An appraisal quotes what the run read, into the assistant's
         // ledger: never a persona chat's words.
         in_run_appraisal: false,
-        contrast_evidence: false,
     }
 }
 
@@ -1360,8 +1350,6 @@ mod tests {
         let base = AgentConfig {
             goal_guidance: true,
             situation_brief: true,
-            past_appraisals: true,
-            success_examples: true,
             in_run_appraisal: true,
             boredom: true,
             step_checks: true,
@@ -1420,12 +1408,7 @@ mod tests {
             system_prompt: Some("assistant + charter + rules".into()),
             goal_guidance: true,
             situation_brief: true,
-            past_appraisals: true,
-            success_examples: true,
-            contrast_evidence: true,
             sensors_in_brief: true,
-            appraisals_in_brief: true,
-            digests_in_brief: true,
             boredom: true,
             step_checks: true,
             step_escalation: true,
@@ -1439,12 +1422,7 @@ mod tests {
         assert!(
             !(c.goal_guidance
                 || c.situation_brief
-                || c.past_appraisals
-                || c.success_examples
-                || c.contrast_evidence
                 || c.sensors_in_brief
-                || c.appraisals_in_brief
-                || c.digests_in_brief
                 || c.step_checks
                 || c.step_escalation)
         );

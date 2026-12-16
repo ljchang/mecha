@@ -524,7 +524,9 @@ def main():
         readout = run_appraise(args.mecha, home, one)
         if readout["appraised"] != 1:
             sys.exit(f"{t.name}: expected one appraisal over the synthesised outcome, got {readout}")
-        v = readout["valence"]
+        # The synthetic home has no draft, workflow or closure records.
+        total = sum(readout["channels"].values())
+        positives = readout["positive_errors"]
         appraiser = None
         if args.appraise:
             paid = run_appraise(
@@ -555,10 +557,6 @@ def main():
                 # higher = worse. `None` when the pass failed (a malformed
                 # reply twice), which is "not answered", never "nothing".
                 "sign": None if tally["failed"] or sign is None else -sign,
-                # `None` on a failed pass, like `sign`: the appraiser never
-                # ran `apply_appraiser`, so the valence here would be the free
-                # readout's own number filed as "the appraiser added zero".
-                "negative_with_appraiser": None if tally["failed"] else paid["valence"]["negative"],
                 "reasoning": paid.get("reasoning"),
             }
         rows.append(
@@ -576,14 +574,11 @@ def main():
                 "reconstructed": {k: v_ for k, v_ in stats.items() if k != "record"},
                 "reconstruction": extras,
                 "readout": {
-                    "labels": readout["labels"],
                     "channels": readout["channels"],
-                    "negative": v["negative"],
-                    "negatives": v["negatives"],
-                    "positive": v["positive"],
-                    "positives": v["positives"],
-                    "signed": v["signed_sessions"] == 1,
-                    "partial": v["partial"],
+                    "negatives": total - positives,
+                    "positives": positives,
+                    "signed": total > 0,
+                    "partial": readout.get("partial"),
                 },
                 "appraiser": appraiser,
             }
@@ -592,9 +587,8 @@ def main():
     # ── Predictors, all oriented "higher = worse" ──
     rc = lambda name: (lambda r: r["reconstructed"][name])
     predictors = [
-        ("readout", "valence.negative (of_session over the synthesised outcome)", lambda r: r["readout"]["negative"]),
+        ("readout", "negative error count", lambda r: r["readout"]["negatives"]),
         ("readout", "any signed error", lambda r: int(r["readout"]["signed"])),
-        ("readout", "label ≠ neutral", lambda r: int(r["readout"]["labels"].get("neutral", 0) == 0)),
         ("counter", "stop_cause early (not completed; None excluded)", lambda r: None if r["reconstructed"].get("stop_cause") is None else int(r["reconstructed"]["stop_cause"] in STOP_CAUSES_EARLY)),
         # The matched baseline for the `Interrupted` split (§3.3): the same
         # predictor with `interrupted` left out, so the pair above/below is
@@ -609,7 +603,7 @@ def main():
         ("counter", "compactions", rc("compactions")),
         ("counter", "output_tokens (summary; 0 when none)", lambda r: r["reconstructed"]["usage"]["output_tokens"]),
         ("counter", "input_tokens (summary; 0 when none)", lambda r: r["reconstructed"]["usage"]["input_tokens"]),
-        ("readout", "valence.negative, completed runs only (the clean-but-wrong regime)", lambda r: r["readout"]["negative"] if r["reconstructed"].get("stop_cause") == "completed" else None),
+        ("readout", "negative error count, completed runs only", lambda r: r["readout"]["negatives"] if r["reconstructed"].get("stop_cause") == "completed" else None),
         ("counter", "stop_cause interrupted (Harbor timeout/cancel; skipped by of_session)", lambda r: int(r["reconstructed"].get("stop_cause") == "interrupted")),
         ("harbor", "wall-clock seconds", lambda r: r["wall_seconds"]),
     ]
@@ -617,8 +611,6 @@ def main():
         predictors += [
             ("appraiser", "appraiser's signed error (−1 found positive · 0 nothing · +1 found negative)", lambda r: (r["appraiser"] or {}).get("sign")),
             ("appraiser", "found a negative error", lambda r: None if (r["appraiser"] or {}).get("sign") is None else int(r["appraiser"]["sign"] > 0)),
-            ("appraiser", "valence.negative with the appraiser's error added", lambda r: (r["appraiser"] or {}).get("negative_with_appraiser")),
-            ("appraiser", "… completed runs only", lambda r: (r["appraiser"] or {}).get("negative_with_appraiser") if r["reconstructed"].get("stop_cause") == "completed" else None),
         ]
     predictors += [
         ("harbor", "no summary record (process died)", lambda r: int(not r["reconstruction"]["has_summary"])),
@@ -645,8 +637,8 @@ def main():
         b["fail"] += int(r["failed"])
         b["rows"].append(r)
     for b in by_run.values():
-        d = discrimination(b["rows"], lambda r: r["readout"]["negative"], args.draws, args.seed)
-        b["auroc_negative"] = d and d["auroc"]
+        d = discrimination(b["rows"], lambda r: r["readout"]["negatives"], args.draws, args.seed)
+        b["auroc_negative_count"] = d and d["auroc"]
         del b["rows"]
 
     # ── Print ──
@@ -691,10 +683,10 @@ def main():
     for cause in sorted({c for c, _ in by_stop}):
         print(f"| {cause} | {by_stop[(cause, True)]} | {by_stop[(cause, False)]} |")
     print("\n## 4. By Harbor run\n")
-    print("| run | mecha | n | fail | AUROC of valence.negative |")
+    print("| run | mecha | n | fail | AUROC of negative error count |")
     print("|---|---|---|---|---|")
     for run, b in by_run.items():
-        print(f"| {run} | {b['version']} | {b['n']} | {b['fail']} | {fmt(b['auroc_negative'])} |")
+        print(f"| {run} | {b['version']} | {b['n']} | {b['fail']} | {fmt(b['auroc_negative_count'])} |")
     if args.appraise:
         tally = collections.Counter()
         for r in rows:
@@ -715,11 +707,7 @@ def main():
     for r in rows:
         for c, n in r["readout"]["channels"].items():
             channels[c] += n
-    labels = collections.Counter()
-    for r in rows:
-        for l, n in r["readout"]["labels"].items():
-            labels[l] += n
-    print(f"\nsigned errors by channel over the joined set: {dict(channels) or 'none'}  ·  labels: {dict(labels)}")
+    print(f"\nsigned errors by channel over the joined set: {dict(channels) or 'none'}")
     print(
         "\nnot reconstructible, left at default: tool_denied, tool_staged, malformed_tool_args, "
         "blocked_sends, the homeostat, context_overflows, boredom/step-escalation/check counters."
@@ -740,7 +728,6 @@ def main():
                     "by_stop_cause": {f"{c}/{'fail' if y else 'pass'}": n for (c, y), n in by_stop.items()},
                     "by_run": by_run,
                     "channels": dict(channels),
-                    "labels": dict(labels),
                     "appraiser_model": appraiser_model,
                     "rows": rows,
                 },

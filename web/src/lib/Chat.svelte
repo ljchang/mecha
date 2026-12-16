@@ -32,6 +32,8 @@
   import { parseGrantCommand, revocable } from './grants.js';
   import { rowSummary, ROUTING_KEYS } from './outbox-view.js';
   import { placeDrafts, supersededBy, unfilled, unconfirmed, draftedLine, draftClock } from './chat-drafts.js';
+  import ReplyRecipients from './ReplyRecipients.svelte';
+  import { mayRelease, approveRequest } from './reply-recipients.js';
   import { features } from './features.svelte.js';
   import { isShown } from './features.js';
   import { autoChip, autoCoversJobs, autoFrom, autoOffered } from './chat-auto.js';
@@ -124,23 +126,6 @@
   let todoOpen = $state(true);
   const MARK = { completed: '[x]', in_progress: '[~]', pending: '[ ]' };
   let taint = $state(null);
-  // §6.2's readout — the logo's tint. `null` means "nothing to say", which
-  // is the overwhelming common case (the server sends an event only when
-  // the label is not neutral, to avoid a wire event on every turn saying
-  // nothing); `sawAffectThisRun` is what tells `done` whether to fall back
-  // to that silence for a run that produced no event.
-  let affect = $state(null);
-  // The dimensional half of the same readout: `{positive, negative,
-  // positives, negatives, visible, partial?}`, or null when the run had
-  // nothing signed. Drawn as a two-sided bar by the owner's ruling for this
-  // surface (APPRAISAL-RESEARCH §3.1); the TUI shows the same numbers as
-  // text.
-  let valence = $state(null);
-  // Bar geometry: each side is its magnitude over this cap, clamped. The
-  // record's steps are ±0.5/±1.0 per error, so three is "several".
-  const VALENCE_CAP = 3;
-  const barWidth = (m) => `${Math.min(m / VALENCE_CAP, 1) * 100}%`;
-  let sawAffectThisRun = false;
   let usage = $state(null);
   let model = $state('');
   let draft = $state('');
@@ -680,15 +665,6 @@
         case 'notice':
           pushEntry({ kind: 'notice', text: ev.text });
           break;
-        case 'affect':
-          // `neutral` is a label saying nothing; the event is sent for its
-          // valence in that case, and the chip shows the numbers alone.
-          // The server omits `label` when it says nothing; the `neutral`
-          // guard stays for a binary that predates the omission.
-          affect = ev.label && ev.label !== 'neutral' ? ev.label : null;
-          valence = ev.valence && (ev.valence.positives || ev.valence.negatives) ? ev.valence : null;
-          sawAffectThisRun = true;
-          break;
         case 'titled':
           // The conversation has a name now. Reload the rail rather than
           // writing the name straight into the header: the rail is where
@@ -744,19 +720,6 @@
           flushStreaming();
           running = false;
           taint = { private: ev.taint_private, untrusted: ev.taint_untrusted };
-          // A run that produced no `affect` event was `Neutral` — the
-          // server never says so out loud, so silence is read as such here.
-          // Reset here rather than at run start: `WireEvent::Affect` is
-          // always sent before `Done` within one `begin_turn`, so by the
-          // time this fires the flag has already done its job for this
-          // run. Historically only spoken turns broadcast their start,
-          // so resetting at `Done` also covered observers of typed runs.
-          // It still covers an observer that joins after the start event.
-          if (!sawAffectThisRun) {
-            affect = null;
-            valence = null;
-          }
-          sawAffectThisRun = false;
           if (!ev.ok && ev.error) pushEntry({ kind: 'notice', text: ev.error });
           // The backstop for a call whose result never arrived: a
           // cancelled run, a dropped stream, a turn that ended mid-flight.
@@ -825,7 +788,9 @@
     const card = () => entries.find((e) => e.kind === 'draft' && e.id === id);
     entry.busy = true;
     try {
-      const res = await fetch(`/api/outbox/${id}/approve`, { method: 'POST' });
+      // A reply goes with the recipients this card read, and is held to
+      // them; one whose recipients were not read is not sent from here.
+      const res = await fetch(`/api/outbox/${id}/approve`, approveRequest(entry.draft.tool, entry.draft.args, entry.recipients));
       if (!res.ok) throw new Error((await res.text()).trim());
       // The card is replaced rather than ticked: it was a question, and a
       // question that has been answered is a fact about what happened.
@@ -836,6 +801,8 @@
       if (failed) {
         failed.busy = false;
         failed.error = String(e?.message ?? e);
+        // The thread may be why: read who the reply goes to again.
+        failed.rereadRecipients = (failed.rereadRecipients ?? 0) + 1;
       }
       // A release that failed may have left the store unsure whether it
       // went. Read the draft again, so the card stops offering Send if so.
@@ -945,15 +912,6 @@
     liveFrom = 0;
     // The last chat's version steps are not this one's.
     chosenVersion = new Map();
-    // Same rule as everywhere else this readout guards against staleness
-    // (the TUI's `/clear`, voice's `Hosted::Unknown` fall-through): the
-    // tint describes the *previous* conversation's last run, and nothing
-    // else here would clear it — `/api/chat/{key}` carries no affect
-    // field, and the new key's own SSE subscription emits `Affect` only
-    // once a run there finishes.
-    affect = null;
-    valence = null;
-    sawAffectThisRun = false;
     // Leaving an incognito chat by any door but End: what was typed or
     // attached there must not follow you into a chat that is recorded, where
     // pressing send would write it into a transcript (review of #326). An
@@ -1003,8 +961,6 @@
     todo = [];
     usage = null;
     taint = null;
-    affect = null;
-    valence = null;
   }
 
   function closeIncognito(why) {
@@ -2329,34 +2285,6 @@
     {/if}
     <span class="title" title={incognito ? 'incognito' : key}>{incognito ? 'Incognito' : heading}</span>
     <div class="meta">
-      <!-- §6.2's readout on the typed surface. The voice logo's tint only
-           renders inside the voice overlay, so a typed run that earned a
-           label used to broadcast an affect event nothing displayed. Same
-           contract as the TUI badge: the wire word, shown only when a run
-           earned one (null — neutral — is the overwhelming common case and
-           shows nothing), cleared by the next clean run. -->
-      {#if affect || valence}
-        <span
-          class="chip affect"
-          title={`how the last run went, by mecha's own appraisal of its record — clears on the next clean run${valence ? ` · ${valence.positives} positive, ${valence.negatives} negative signal(s)${valence.partial ? ', partial: some evidence was unavailable' : ''}` : ''}`}
-        >
-          {#if affect}{affect}{/if}
-          {#if valence}
-            <!-- A two-sided bar, negative to the left of a centre tick and
-                 positive to the right, so a run that went both ways shows
-                 both rather than netting them — the same rule `Valence`
-                 keeps in the record. Outline and hairline only: brand.md's
-                 "hazard amber never fills an area" applies to the negative
-                 side, which is drawn as a line. -->
-            <span class="valence" aria-label={`negative ${valence.negative.toFixed(1)}, positive ${valence.positive.toFixed(1)}`}>
-              <span class="neg" style:width={barWidth(valence.negative)}></span>
-              <span class="tick"></span>
-              <span class="pos" style:width={barWidth(valence.positive)}></span>
-            </span>
-            {#if valence.partial}<span class="partial">…</span>{/if}
-          {/if}
-        </span>
-      {/if}
       {#if taint?.untrusted || taint?.private}
         <span
           class="chip taint"
@@ -2907,6 +2835,7 @@
           {#each d.headers as [name, value]}
             <div class="dfield"><span class="dkey">{name}</span><span>{value}</span></div>
           {/each}
+          <ReplyRecipients id={entry.id} tool={d.tool} args={d.args} stamp={entry.rereadRecipients ?? 0} onread={(r) => (entry.recipients = r)} />
           {#if d.body}<div class="dbody">{d.body}</div>{/if}
           {#each d.other.filter(([k, v]) => !ROUTING_KEYS.includes(k) || (k === 'reply_all' && v === 'true')) as [name, value]}
             <div class="dfield"><span class="dkey">{name}</span><span>{value}</span></div>
@@ -2946,7 +2875,7 @@
             <button class="qbtn" disabled={entry.busy} onclick={() => keepDraft(entry)}>
               Later
             </button>
-            <button class="qbtn primary" disabled={entry.busy} onclick={() => releaseDraft(entry)}>
+            <button class="qbtn primary" disabled={entry.busy || !mayRelease(d.tool, d.args, entry.recipients)} onclick={() => releaseDraft(entry)}>
               {entry.busy ? 'sending…' : 'Send now'}
             </button>
           </div>
@@ -3169,19 +3098,11 @@
         <button
           class="logo"
           class:tappable={vState.name === 'idle'}
-          class:notable={affect || (valence && valence.negatives > 0)}
           disabled={vState.name !== 'idle'}
           onclick={reconnectVoice}
           aria-label={vState.name === 'idle' ? 'reconnect the call' : `mecha ${vState.label}`}
         >
           <svg viewBox="0 0 63 54" width="112" height="96" aria-hidden="true">
-            <!-- §6.2's readout. `affect` is `null` on the overwhelming
-                 common (neutral) case, which is what leaves the mark alone
-                 — never a word, never a fill change. brand.md: "hazard
-                 amber never fills an area — lines, ticks and single
-                 characters only," so the tint is a thin outline on the
-                 button (see `.logo.notable` below), not the mark's own
-                 solid fill, which an earlier version of this got wrong. -->
             <g fill="var(--accent-700)">
               <path d="M0 0h24l7.5 8.5L39 0h24v16H0z" />
               <path d="M0 20h14v15H0zM49 20h14v15H49zM0 39h14v15H0zM49 39h14v15H49z" />
@@ -3418,45 +3339,6 @@
     margin: 0;
     color: var(--text-muted);
     line-height: 1.45;
-  }
-  /* Deliberately NOT hazard amber — found on review: this chip sits in the
-     same row as the taint chip, and two amber chips side by side make "this
-     conversation holds untrusted content" (a security posture) and "the
-     last run went badly" (a mood) read as the same class of signal.
-     brand.md scopes amber to held sends, read-only, and the called-out
-     rule; the appraisal readout is none of those, so it takes the muted
-     outline instead. Outline-only either way — no fills. */
-  .chip.affect {
-    color: var(--text-muted);
-    border: 1px solid var(--text-muted);
-    background: none;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-  }
-  .chip.affect .valence {
-    display: inline-grid;
-    grid-template-columns: 24px 1px 24px;
-    align-items: center;
-    height: 8px;
-  }
-  .chip.affect .valence .neg {
-    justify-self: end;
-    height: 2px;
-    background: var(--hazard);
-  }
-  .chip.affect .valence .pos {
-    justify-self: start;
-    height: 2px;
-    background: var(--text-muted);
-  }
-  .chip.affect .valence .tick {
-    width: 1px;
-    height: 8px;
-    background: var(--text-muted);
-  }
-  .chip.affect .partial {
-    color: var(--text-muted);
   }
   .menubtn {
     background: none;
@@ -4493,15 +4375,6 @@
   }
   .logo.tappable {
     cursor: pointer;
-  }
-  /* §6.2's readout. A line, never a fill — brand.md's own rule for hazard
-     amber, and the reason this is an outline around the mark rather than
-     the mark's own colour. `outline-offset` keeps it a ring around the
-     button, not touching the SVG's paths at all. */
-  .logo.notable {
-    outline: 2px solid var(--hazard);
-    outline-offset: 4px;
-    border-radius: var(--radius);
   }
   .voice-overlay {
     position: absolute;

@@ -46,6 +46,15 @@ fn resolved(mut item: OutboxItem, status: &str, after: i64, by: Actor) -> Outbox
 }
 
 #[test]
+fn readdressed_is_an_edit_for_the_forecast() {
+    let d = crate::outbox::readdressed_reply();
+    assert_eq!(
+        observe(&d, hours(DAY), at(d.resolved_at.as_ref().unwrap()).unwrap()),
+        Observed::Act(ExpectedAct::Edited)
+    );
+}
+
+#[test]
 fn the_owners_act_is_read_inside_the_window_and_no_act_past_it() {
     let dir = root("observe");
     let store = OutboxStore::open(&dir).unwrap();
