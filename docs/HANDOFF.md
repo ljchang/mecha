@@ -231,8 +231,9 @@ build order, seven steps.
   list holds an address `mail_rules::engine::parsed_address` refuses can
   be re-addressed from the card and not reset from it ("Use thread
   recipients" answers 400); a card with a saved list offers Send before
-  its thread check lands, and for a list an editor other than the owner
-  wrote, where the release refuses; `review::save_recipients`' answer to
+  its thread check lands, which §3.5 rules and is not open, but it also
+  offers Send for a list an editor other than the owner wrote, where
+  the release refuses; `review::save_recipients`' answer to
   a draft that changed during its mailbox read has no test;
   `recipients.answers.from` is recorded and never compared;
   `carried::words` strips `recipients` and not `expect_recipients`; and
