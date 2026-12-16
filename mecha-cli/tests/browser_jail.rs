@@ -48,6 +48,41 @@ fn the_relay_does_nothing_outside_the_jail() {
     assert!(said.contains("only inside the jail"), "{said}");
 }
 
+/// No browser or network namespace needed. The real command must put
+/// exactly the v1 HELLO on stdout, refuse a bad peer and never try to
+/// launch the named program.
+#[test]
+fn the_inside_command_speaks_only_relay_on_stdio() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(env!("CARGO_BIN_EXE_mecha"))
+        .arg(INSIDE_COMMAND)
+        .env_clear()
+        .env(
+            mecha_core::browser::chrome::INSIDE_ENV,
+            json!({"browser": "/nonexistent", "args": []}).to_string(),
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = child.stdout.take().unwrap();
+    use std::io::Read;
+    let mut hello = [0; 22];
+    output.read_exact(&mut hello).unwrap();
+    assert_eq!(&hello, b"\0\0\0\0\0\0\0\0\x0dMECHA-RELAY\0\x01");
+    hello[21] = 2;
+    input.write_all(&hello).unwrap();
+    drop(input);
+    let out = child.wait_with_output().unwrap();
+    assert!(!out.status.success());
+    let why = String::from_utf8_lossy(&out.stderr);
+    assert!(why.contains("HELLO version mismatch"), "{why}");
+    assert_eq!(output.read(&mut hello).unwrap(), 0);
+}
+
 #[tokio::test]
 async fn a_jailed_browser_cannot_reach_this_machine() {
     let Some(launcher) = launcher() else { return };

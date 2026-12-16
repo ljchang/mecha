@@ -457,6 +457,9 @@ Records these wrote still load.
   list that leaves out `browse`.
 - Startup now asks you to rename a configured subagent called `browse`
   or `browse_site`. Both names are reserved for browser tools.
+- **Browser startup errors** now include the jail's reason for refusing
+  to start. When the relay is full, only the new connection is refused
+  and the browser keeps running.
 - **Browser rules and tool selection.** mecha rejects command patterns on
   the driver's `browser` tool at startup. A rule without a pattern covers
   every call. `--tool browse` now tells you when `[features]` or `[tools]`
