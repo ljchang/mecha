@@ -46,7 +46,8 @@ made on it (rulings 9 and 10, §14). Real work is tainted by its nature:
 the runs that do the most with tools are the ones that read mail and the
 graph. A miner that reads only clean sessions therefore has almost
 nothing to read. So the gate moves: **a tainted session is mined, every
-node and edge records where its content was first seen, and what a
+node and edge records the least trusted place its content has been
+seen, and what a
 session's taint decides is how a thing is delivered, not whether it is
 learned** (rule 11; §11's delivery classes). Free-text learned rules are
 untouched: `learning`'s clean-only rule stays as it is.
@@ -143,8 +144,8 @@ episodes, entities and outcomes, with a test for admission.
     when the session is forgotten, and not recaptured.
 11. **Taint travels with the node; it does not exclude the session**
     (ruling 9). A session that held outside content is mined like any
-    other. What it contributes is tagged with where the content was
-    first seen (§5.3), and that tag decides the delivery class (§11). A
+    other. What it contributes is tagged with the least
+    trusted place the content has been seen (§5.3), and that tag decides the delivery class (§11). A
     missing or unreadable tag is the most restrictive class, never the
     least. This rule is about concepts, entities and their edges only.
     It gives no model's prose a new way into a prompt (rule 8 stands),
@@ -276,7 +277,8 @@ Also: evidence locators and digests; completeness (full, partial,
 unknown); the four provenance facts of rule 7; times; and for concepts,
 a version and a status (§9).
 
-**Where content was first seen** (rule 11), one closed word on every
+**The least trusted place a value has been seen** (rule 11; the field
+is `least_trusted`), one closed word on every
 node and edge that holds a value, from the taint the session *recorded*
 at that message and the block the value sits in:
 
@@ -294,9 +296,17 @@ and `outside`, then `own_store`, then `owner`. One sighting in outside
 content makes a value `outside` however often the owner's own stores
 return it afterwards, because a file read back from local disk may be an
 attachment the same sender wrote: `fs_read` marks nothing as from
-outside. So the word does not say where a value was *first* seen in
-time; it says the least trusted place it has ever been seen, and the
-name is kept only because "first seen" is what the tag is asked for.
+outside. The field is named for that and not "first seen", because in
+this repository "first seen wins" already means the earliest sighting
+wins (`grounding::calls`), which is the relabelling this rule forbids.
+A value's reappearance in a concept delivery's own result is **not a
+sighting**: the delivery tools' results are registered and skipped by
+this reader, as their wording already is for the owner's speech and for
+independent evidence. Otherwise a confirmed delivery, whose result is
+not marked as from outside, would leave a lighter sighting behind, and
+forgetting the session that held the original `outside` one would then
+lighten the value.
+
 Nothing relabels a value downwards. The one way to a lighter delivery
 is the confirmed class of §11, which has its own bar.
 
@@ -436,7 +446,7 @@ into runs through a structural channel. So:
 | Scored | Come from a local quarantined pass over authorised training inputs only. Authorised is about who may read a record (rule 7); a session's taint does not remove it from training (rule 11). Parse in a bounded, closed, typed grammar: no unknown operator, no free string, no executable predicate, no invented reference, no recursion. Code rebuilds the bindings and checks the evidence itself |
 | Stored | Be kept as model-proposed. Every revision consulted, including rivals and counterexamples, is rechecked for currency, authority and scope, and registered for forgetting |
 | Shadow-matched | Be a frozen version that passed an independent test. Matches are logged, protected and forgettable, and influence no action, question, prompt or learning |
-| Delivered | Have complete coverage (every supporting record read, and the first-seen word of every value resolved; `unknown` is a resolution, §5.3), authorised dependencies, and admission by the computed rule of §9. What a run sees is rendered by the harness from verified bindings, at the delivery class its support earns (§11). No byte chosen by the proposer is ever rendered |
+| Delivered | Have complete coverage (every supporting record read, and the least-trusted word of every value resolved; `unknown` is a resolution, §5.3), authorised dependencies, and admission by the computed rule of §9. What a run sees is rendered by the harness from verified bindings, at the delivery class its support earns (§11). No byte chosen by the proposer is ever rendered |
 
 The existing concept code is the model for the checks
 (`memory::concept::{prepare_concept_mode, recheck_sources,
@@ -738,7 +748,7 @@ not be read).
 
 ### Delivery classes (rulings 9 and 10)
 
-What a delivery arms follows from the first-seen word (§5.3) of what it
+What a delivery arms follows from the least-trusted word (§5.3) of what it
 renders, through the one place a dispatched tool's result arms the
 conversation, `jobs::arm`: `private` when the tool **declares** it, and
 `untrusted` when the tool declares it **and** this result is marked as
@@ -800,16 +810,29 @@ the pull request among what the owner may overrule; the conservative
 alternative is to have no confirmed class and deliver every `outside`
 value at the unconfirmed one.
 
-| Class | What is rendered | First seen | Arms |
+| Class | What is rendered | `least_trusted` | Arms |
 |---|---|---|---|
 | Structure | Roles, a concept's shape, counts | `none` | Neither axis |
 | Own | A typed identifier | `owner` or `own_store` | `private` |
-| Confirmed | A typed identifier | `outside`, and confirmed by one of: an independent origin of a different kind; a structured source; or **the owner's recorded act on it** (below) | `private` |
+| Confirmed | A typed identifier | `outside`, and confirmed by one of: an independent origin of a different kind; a structured source **the correspondent does not populate**; or **the owner's recorded act on it** (all three narrowed below) | `private` |
 | Unconfirmed | A typed identifier | `outside` or `unknown`, not confirmed | `private` and `untrusted` (ruling 10) |
 
-The first two conditions are the knowledge graph's confirmed tier
-(§18). The third is deliberately narrower than that tier's "the owner's
-own text". `agent::owner_text` cannot tell what the owner wrote from
+The conditions are the knowledge graph's confirmed tier (§18), each
+read more narrowly here, because this class is the only way to a
+lighter delivery.
+
+A structured source confirms only when the person the identifier
+belongs to did not fill it in: the owner's contacts, a directory read
+through its own tool. The envelope of the message an identifier arrived
+in is structured and is **not** a confirmation: every sender would then
+be confirmed by the act of sending, and the class would swallow ruling
+10 instead of sitting beside it. The same field reads opposite ways in
+its two uses: the provider-reported sender is trusted for *merging*
+floor groups, where it limits a sender's reach, and not for
+*confirming* a value, where it would extend it.
+
+The third condition is deliberately narrower than that tier's "the
+owner's own text". `agent::owner_text` cannot tell what the owner wrote from
 what the owner pasted, and quoting the mail under discussion into a chat
 is ordinary use, so free owner text naming an identifier would confirm
 whatever a sender put in the mail. §5.3 accepts that signal for the
@@ -846,12 +869,19 @@ Four rules hold for every class.
 1. **An entity is rendered only as a typed identifier** that parses in
    the closed grammar for its kind (an address, a path within a
    workspace, a store's id). A name, a subject line or any other free
-   string is never rendered, whatever its first-seen word. This is what
+   string is never rendered, whatever its least-trusted word. This is what
    keeps "content" from meaning "prose".
-2. **No delivery supplies a recipient.** A value delivered by a concept
-   is never accepted by the harness as the destination of a staged or
-   direct send; the destination comes from the owner's words or the
-   thread being answered, as now.
+2. **The harness never takes a destination from a delivery.** No
+   staged or direct send is given a recipient by a concept. This binds
+   the harness only. `mail_send` and `mail_reply` take `to` from the
+   model, which is why they are `Egress::Chosen`, and nothing stops a
+   model reading a delivered address and typing it there. What bounds
+   that is what bounds any model-named destination: the interlock, and
+   the owner's release where sends are staged in the outbox. After an
+   unconfirmed delivery the interlock refuses every such send. After a
+   confirmed one it does not, in a conversation that held no outside
+   content: there the confirmed class's bar and the outbox are the
+   whole bound, and that is the cost of having the class.
 3. **No concept contains a tool whose recipient the model can name**
    (`Egress::Chosen`). The class is taken from the **widest declaration
    the tool can make**, not from the run it was recorded in: `shell` is
@@ -874,7 +904,7 @@ levers, and each has a bound.
 | Lever | Bound |
 |---|---|
 | **Selection.** Steer a run into a sequence of calls so that the sequence is learned | A concept whose support includes any session that held outside content needs support from at least three **floor groups** (below) before it is scored, so one message or one thread cannot mint it, and one sender cannot where the record names the sender. Rule 3 above keeps a send out of it. The run-time interlock is unchanged, and three offers with none borne out still retire it |
-| **Planting.** Repeat a pairing ("this kind of work, that identifier") until an edge between them is learned | An edge to an `outside` value is delivered at the unconfirmed class until an origin of a different kind confirms it, and rule 2 means it can never become a destination |
+| **Planting.** Repeat a pairing ("this kind of work, that identifier") until an edge between them is learned | An edge to an `outside` value is delivered at the unconfirmed class until it is confirmed, and the unconfirmed delivery itself arms the interlock against a send. Once confirmed, the bound is the bar for confirmation and the owner's release in the outbox (rule 2) |
 
 **Floor groups** are the census contract's origin groups (its §5), made
 coarser in two ways, because those groups were defined to count support
@@ -885,7 +915,9 @@ security argument must err the other way.
   source is read from a field the sender does not write: the mail
   provider's own sender for the message, never a header or name inside
   the body; and the host a fetch **requested**, never a host named in
-  the page or a redirect's target. Two groups that share one are merged
+  the page or a redirect's target; and likewise the sender the front
+  door (`frontdoor`) and the Slack transport report for a request or a
+  message. Two groups that share one are merged
   for the floor. A source parsed from the result's own bytes would let
   one sender name a new source in every message. Origin groups key mail by thread, so without this one sender on
   three threads would be three.
@@ -899,7 +931,9 @@ host become one source. What neither can do is separate sources the
 record does not name. A sender who writes from three addresses at three
 hosts still makes three groups. And a value that is `outside` only
 because the conversation already held outside content when a model
-wrote it has no source identifier to merge on at all, so for sessions
+wrote it or whose outside content came by a channel with no reported sender (a
+search result, a document), has no source identifier to merge on at
+all, so for sessions
 tainted that way the floor is no more than "three sessions". Those
 limits are real and are stated rather than closed; step 6 reports, beside each admitted concept, how
 many floor groups it had and how many sources those groups named.
@@ -940,7 +974,7 @@ measurement; step 8 measures it.
 | 3 | The walker and a **census** (`CONCEPT-CENSUS-DESIGN.md`; its arrangement counts use step 0's extractor): counts only, read-only, bounded, over completed sessions the existing readers already admit (`runlog::Scan::admits` and the narrower transcript rules), no session with an active writer, with the owner's go-ahead | A report: eligible sessions, repeated arrangements across services, usable outcomes, clean support, eligible prediction points, independent held-out matches |
 | 4 | Forgetting: suppression, dependency registration and deletion tests | See below. Covers nodes, manifest rows, indexes, queued work, weights, learned types, prediction records, shadow logs and the stable identifiers kept for graph entities (§5.1). Built before anything that names a session is written |
 | 5 | The evaluation contract (§8), the split manifest, then projection into the memory store | Frozen before any mining. The manifest names session identifiers, so it is protected and forgettable from its first write |
-| 6 | The miner over the pattern language. It is the first step that reads tainted sessions to learn from them, so `CLAUDE.md`'s "provenance gates learning" paragraph gains its named exception in this change (rulings 9 and 10: concepts, entities and edges, with first-seen words and the three-group floor; `learning` unchanged), with tests that a value's first-seen word is never less restrictive than any sighting of it supports, that an unreadable one is `unknown`, that a later `own_store` sighting never lightens an `outside` value, that one sender on three threads is one floor group, and that one sender whose messages name three different senders in their bodies is still one | On fixtures it finds the authored patterns and none of the negatives. On real records: at least one concept passes held-out prediction at the declared effect size, or the result is reported inconclusive against step 3's counts |
+| 6 | The miner over the pattern language. It is the first step that reads tainted sessions to learn from them, so `CLAUDE.md`'s "provenance gates learning" paragraph gains its named exception in the same change as the miner's code (rulings 9 and 10: concepts, entities and edges, with least-trusted words and the three-group floor; `learning` unchanged), with tests that a value's least-trusted word is never less restrictive than any sighting of it supports, that an unreadable one is `unknown`, that a later `own_store` sighting never lightens an `outside` value, that one sender on three threads is one floor group, and that one sender whose messages name three different senders in their bodies is still one | On fixtures it finds the authored patterns and none of the negatives. On real records: at least one concept passes held-out prediction at the declared effect size, or the result is reported inconclusive against step 3's counts |
 | 7 | A shadow reader: lookups logged, nothing shown. Only for concepts that passed step 6 | Shadow matches line up with what later happened at a stated rate |
 | 8 | The admission rule of §9 (shadow rate met, complete coverage, the floor of §11), the brake and the list the owner can read and revoke; then the first delivery experiment, after a failed result. This is the step where a lane admits itself, so `CLAUDE.md`'s "a lane must not promote itself" gains its second written exception here, and `docs/TRIFECTA.md` gains a row for each delivery class with its cost (§11), both in the same change, saying what makes it one: ruling 1, a measured gate (held-out prediction, then shadow at the declared rate) and a reversible demotion | Paired on/off, with lookalike tasks where the concept should not fire. Named tests on the two delivery tools: a structure delivery leaves `Conversation::taint` as it found it; a model-issued call counts against the same per-run limit as a harness-issued one and a call past it delivers nothing; an entity delivery at the unconfirmed class leaves `untrusted` armed, and at the confirmed class leaves that axis as it found it, with the first of that pair checked to fail when the tool's `untrusted_input` declaration is removed, so the second is not passing for the wrong reason |
 | 9 | Labels, word search, the single query interface | Parity with the tools it wraps |
@@ -992,10 +1026,10 @@ Rulings of 2026-12-16, after the first census run:
 
 | # | Question | Ruling |
 |---|---|---|
-| 9 | May the miner learn from sessions that held outside content? | **Yes: "we need to relax the security for the miner."** Not tool use alone: every node kind. Read as rule 11: mine the session, tag each value with where it was first seen, and gate at delivery |
+| 9 | May the miner learn from sessions that held outside content? | **Yes: "we need to relax the security for the miner."** Not tool use alone: every node kind. Read as rule 11: mine the session, tag each value with the least trusted place it has been seen, and gate at delivery |
 | 10 | An entity that outside content named and nothing has confirmed: withhold it, or deliver it and arm the `untrusted` axis? | **Deliver and arm the untrusted axis** |
 
-How ruling 9 is carried out (the first-seen words, the classes, the four
+How ruling 9 is carried out (the least-trusted words, the classes, the four
 rules and the three-group floor) is the author's design and is what this
 revision puts up for review.
 
