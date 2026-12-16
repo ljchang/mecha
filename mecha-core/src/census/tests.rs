@@ -953,24 +953,11 @@ fn a_home_with_no_sessions_directory_has_a_population_of_zero() {
     assert_eq!(report.population.unwrap().listed, 0);
 }
 
-#[cfg(feature = "memory-prototype")]
-#[test]
-fn the_restated_memory_stems_are_how_the_real_ones_begin() {
-    for (real, restated) in [
-        crate::memory_session::DELIVERY_STEM,
-        crate::memory_session::ERROR_STEM,
-    ]
-    .into_iter()
-    .zip(MEMORY_DELIVERIES)
-    {
-        assert!(real.starts_with(restated), "{real}");
-    }
-}
-
 #[test]
 fn a_memory_delivery_is_recognised_in_a_build_without_the_feature() {
-    for stem in MEMORY_DELIVERIES {
-        assert!(is_delivery(&format!("{stem} for this task.")));
+    use crate::tool::transcripts::{MEMORY_DELIVERY_STEM, MEMORY_ERROR_STEM};
+    for stem in [MEMORY_DELIVERY_STEM, MEMORY_ERROR_STEM] {
+        assert!(is_delivery(&format!("{stem}what it found")));
     }
     assert!(!is_delivery("file the orchard report"));
 }
@@ -1033,5 +1020,30 @@ fn a_call_the_harness_issued_is_no_call_of_the_runs_and_no_prediction_point() {
     assert_eq!(
         (m.eligible, m.calls.zero, m.predictions.with_point),
         (1, 1, 0)
+    );
+}
+
+#[test]
+fn a_group_is_represented_by_its_earliest_point_that_can_be_scored() {
+    let f = Fixture::new();
+    // The earlier session stopped at its failure: a point, nothing to score.
+    let mut gave_up = session("gave-up");
+    meta(&mut gave_up).created_at -= Duration::hours(1);
+    batch(&mut gave_up, &[("a", "x", json!({}), Some(("no", true)))]);
+    f.save(&gave_up);
+    // The same ask again, and this time the failed tool is tried once more.
+    let mut tried = session("tried");
+    tried[1] = gave_up[1].clone();
+    batch(&mut tried, &[("a", "x", json!({}), Some(("no", true)))]);
+    batch(&mut tried, &[("b", "x", json!({}), Some(("no", true)))]);
+    f.save(&tried);
+    let m = f.report().measures.unwrap();
+    let ind = m.independence_upper_bound.unwrap();
+    assert_eq!(ind.origin_groups.two, 1);
+    let p = ind.clean_predictions;
+    // Chosen on there being a next batch, not on how it went.
+    assert_eq!(
+        (p.with_point, p.terminal, p.scoreable, p.succeeded),
+        (1, 0, 1, 0)
     );
 }

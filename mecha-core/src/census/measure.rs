@@ -466,10 +466,14 @@ pub(super) fn groups(
                     .filter_map(|r| r.arrangement.as_ref().map(|a| &a.key)),
             );
         }
-        // One point per origin: the earliest clean session that has one.
-        // Chosen on having failed, never on being scoreable or on how the
-        // retry went, so the choice cannot favour an outcome.
-        let Some(first) = group.iter().find(|r| r.clean && r.point.is_some()) else {
+        // One point per origin: the earliest clean session whose point can
+        // be scored, else the earliest that has one. Chosen on there being
+        // a next batch to read, never on how the retry went.
+        let Some(first) = group
+            .iter()
+            .find(|r| r.clean && r.point.as_ref().is_some_and(Point::scoreable))
+            .or_else(|| group.iter().find(|r| r.clean && r.point.is_some()))
+        else {
             continue;
         };
         out.clean_predictions.add(first.point.as_ref());

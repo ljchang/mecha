@@ -19,18 +19,17 @@ mod tests;
 
 const VERSION: u8 = 1;
 
-/// How the memory store's two deliveries begin. `agent::is_recall_delivery`
-/// matches them only under `memory-prototype`, and a census that could not
-/// see them would count the sessions that got them as independent. They
-/// are restated so every build recognises them; a test under the feature
-/// holds them to the real stems.
-const MEMORY_DELIVERIES: [&str; 2] = [
-    "The harness searched your memory of earlier work",
-    "A call just failed. The harness searched your memory of earlier work",
-];
-
+/// A delivery of the harness's, the memory store's included.
+/// `agent::is_recall_delivery` matches the store's two stems only under
+/// `memory-prototype`, and a census that could not see them would count
+/// the sessions that got them as independent, so they are matched here in
+/// every build, by the constants that write them.
 fn is_delivery(text: &str) -> bool {
-    crate::agent::is_recall_delivery(text) || MEMORY_DELIVERIES.iter().any(|s| text.starts_with(s))
+    use crate::tool::transcripts::{MEMORY_DELIVERY_STEM, MEMORY_ERROR_STEM};
+    crate::agent::is_recall_delivery(text)
+        || [MEMORY_DELIVERY_STEM, MEMORY_ERROR_STEM]
+            .iter()
+            .any(|stem| text.starts_with(stem.trim_end()))
 }
 
 pub struct Paths {
