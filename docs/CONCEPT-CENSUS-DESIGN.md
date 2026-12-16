@@ -415,7 +415,7 @@ the entity identifiers it counts recurrence over. Like the
 opening-prompt key, they are compared in memory and never written: the
 report carries counts, and no identifier.
 
-What stays: every other check of §3, the origin groups of §5 (a
+What stays: every other check of §3, §7.5's clean-support counts, the origin groups of §5 (a
 trigger's runs remain one group; the design's §11 says why), the
 definitions of §6, read-only, counts only, and no figure from any run
 in a tracked file.
