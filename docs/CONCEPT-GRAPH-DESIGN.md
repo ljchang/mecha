@@ -286,7 +286,7 @@ at that message and the block the value sits in:
 | `owner` | The value is in text the owner typed (`agent::owner_text`) |
 | `own_store` | A tool result returned it and the result was not marked as from outside |
 | `outside` | A result marked as from outside returned it, or the conversation already held outside content when a model wrote it into an argument |
-| `unknown` | The record does not say. Treated as `outside` everywhere |
+| `unknown` | The record does not say. Delivered as `outside` is, and never confirmed: a value whose provenance cannot be read has nothing for a confirmation to be independent of |
 
 A value seen more than once keeps every sighting, and the word used is
 the **most restrictive** any sighting supports, in the order `unknown`
@@ -722,21 +722,27 @@ not be read).
 ### Delivery classes (rulings 9 and 10)
 
 What a delivery arms follows from the first-seen word (§5.3) of what it
-renders. The two axes arm by different mechanisms, and the classes are
-built on that difference and not on a union computed at render time.
-`private` is armed from a tool's **declared** `Capabilities` when the
-call is dispatched (`Agent::turn_taint`), before any result exists;
-`untrusted` is armed per result, from `ToolOutput::external`. A recall
-after a failed call is a dispatched tool (`ErrorRecall`'s `tool`). So
-there are **two registered tools**:
+renders, through the one place a dispatched tool's result arms the
+conversation, `jobs::arm`: `private` when the tool **declares** it, and
+`untrusted` when the tool declares it **and** this result is marked as
+from outside (`ToolOutput::external`). Both axes need the declaration;
+the mark only decides the second. A recall after a failed call is a
+dispatched tool (`ErrorRecall`'s `tool`), and a declaration is fixed
+when the tool is registered, so the classes cannot be a union computed
+at render time. There are **two registered tools**:
 
 - a **structure tool**, declaring neither axis, that can render only the
   structure class. It is the tool whose test is that a delivery leaves
   the conversation's taint as it found it;
-- an **entity tool**, declaring `private`, that renders identifiers. It
-  arms `private` on every call, whatever it renders, and marks its
-  result as from outside exactly when an unconfirmed identifier is in
-  it.
+- an **entity tool**, declaring `private` and `untrusted_input`, as
+  `concept_recall` does today, that renders identifiers. It arms
+  `private` on every call, whatever it renders, and arms `untrusted`
+  exactly when an unconfirmed identifier is in the result, by marking
+  that result as from outside (`ToolOutput::from_outside`). The
+  declaration is what the tool can return and the mark is what this
+  call did. A tool declaring `private` alone would arm nothing on the
+  untrusted axis however its result was marked, and ruling 10's cost
+  would silently go unpaid.
 
 Which tool a delivery goes through is the harness's choice from what
 the matched concept would render, never the model's.
@@ -832,9 +838,12 @@ security argument must err the other way.
 
 Both merge too much on purpose: two unrelated senders at one large mail
 host become one source. What neither can do is separate sources the
-record does not name, so a sender who writes from three addresses at
-three hosts still makes three groups. That limit is real and is stated
-rather than closed; step 6 reports, beside each admitted concept, how
+record does not name. A sender who writes from three addresses at three
+hosts still makes three groups. And a value that is `outside` only
+because the conversation already held outside content when a model
+wrote it has no source identifier to merge on at all, so for sessions
+tainted that way the floor is no more than "three sessions". Those
+limits are real and are stated rather than closed; step 6 reports, beside each admitted concept, how
 many floor groups it had and how many sources those groups named.
 
 The number three is the author's proposal, not a measurement. A
@@ -875,7 +884,7 @@ measurement; step 8 measures it.
 | 5 | The evaluation contract (§8), the split manifest, then projection into the memory store | Frozen before any mining. The manifest names session identifiers, so it is protected and forgettable from its first write |
 | 6 | The miner over the pattern language. It is the first step that reads tainted sessions to learn from them, so `CLAUDE.md`'s "provenance gates learning" paragraph gains its named exception in this change (rulings 9 and 10: concepts, entities and edges, with first-seen words and the three-group floor; `learning` unchanged), with tests that a value's first-seen word is never less restrictive than any sighting of it supports, that an unreadable one is `unknown`, that a later `own_store` sighting never lightens an `outside` value, and that one sender on three threads is one floor group | On fixtures it finds the authored patterns and none of the negatives. On real records: at least one concept passes held-out prediction at the declared effect size, or the result is reported inconclusive against step 3's counts |
 | 7 | A shadow reader: lookups logged, nothing shown. Only for concepts that passed step 6 | Shadow matches line up with what later happened at a stated rate |
-| 8 | The admission rule of §9 (shadow rate met, complete coverage, the floor of §11), the brake and the list the owner can read and revoke; then the first delivery experiment, after a failed result. This is the step where a lane admits itself, so `CLAUDE.md`'s "a lane must not promote itself" gains its second written exception here, and `docs/TRIFECTA.md` gains a row for each delivery class with its cost (§11), both in the same change, saying what makes it one: ruling 1, a measured gate (held-out prediction, then shadow at the declared rate) and a reversible demotion | Paired on/off, with lookalike tasks where the concept should not fire |
+| 8 | The admission rule of §9 (shadow rate met, complete coverage, the floor of §11), the brake and the list the owner can read and revoke; then the first delivery experiment, after a failed result. This is the step where a lane admits itself, so `CLAUDE.md`'s "a lane must not promote itself" gains its second written exception here, and `docs/TRIFECTA.md` gains a row for each delivery class with its cost (§11), both in the same change, saying what makes it one: ruling 1, a measured gate (held-out prediction, then shadow at the declared rate) and a reversible demotion | Paired on/off, with lookalike tasks where the concept should not fire. Named tests on the two delivery tools: a structure delivery leaves `Conversation::taint` as it found it; an entity delivery at the unconfirmed class leaves `untrusted` armed, and at the confirmed class leaves that axis as it found it, with the first of that pair checked to fail when the tool's `untrusted_input` declaration is removed, so the second is not passing for the wrong reason |
 | 9 | Labels, word search, the single query interface | Parity with the tools it wraps |
 | 10 | Proposed edges; reinterpretation; organising structure (§10) | Each its own measure |
 
@@ -908,7 +917,7 @@ other. That shows the fixtures exist, not that real work repeats. Step 3
 answers it, and a thin answer changes the plan: more recording first,
 and mining later.
 
-## 14. Rulings (owner, 2026-12-15)
+## 14. Rulings (owner, 2026-12-15 and 2026-12-16)
 
 | # | Question | Ruling |
 |---|---|---|

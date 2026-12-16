@@ -423,4 +423,3 @@ in a tracked file.
 The floors of §8 are restated for version 2 over the new independent
 unit before it runs. Whether they keep the same numbers is the author's
 proposal to make then and the owner's to overrule.
-
