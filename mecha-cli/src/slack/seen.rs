@@ -181,19 +181,15 @@ fn one_row(event_id: &str) -> bool {
 mod tests {
     use super::*;
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "mecha-slack-seen-{name}-{}-{}",
-            std::process::id(),
-            chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        dir.join("seen-events")
+    fn scratch(name: &str) -> (mecha_core::testdir::TestDir, PathBuf) {
+        let dir = mecha_core::testdir::TestDir::new(&format!("slack-seen-{name}"));
+        let path = dir.join("seen-events");
+        (dir, path)
     }
 
     #[test]
     fn an_event_seen_before_a_restart_is_not_a_first_sighting_after_it() {
-        let path = scratch("restart");
+        let (_dir, path) = scratch("restart");
         let mut before = SeenEvents::open(&path);
         assert!(before.first_time("Ev1"));
         assert!(!before.first_time("Ev1"));
@@ -216,7 +212,7 @@ mod tests {
 
     #[test]
     fn an_empty_id_always_passes_and_is_never_written() {
-        let path = scratch("empty");
+        let (_dir, path) = scratch("empty");
         let mut seen = SeenEvents::open(&path);
         assert!(seen.first_time(""));
         assert!(seen.first_time(""));
@@ -225,7 +221,7 @@ mod tests {
 
     #[test]
     fn the_ring_keeps_only_the_newest_ids_across_a_restart() {
-        let path = scratch("ring");
+        let (_dir, path) = scratch("ring");
         let mut seen = SeenEvents::open(&path);
         for i in 0..SEEN_EVENTS + 1 {
             assert!(seen.first_time(&format!("Ev{i}")));
@@ -238,7 +234,7 @@ mod tests {
 
     #[test]
     fn the_file_is_compacted_to_the_ring_rather_than_growing_forever() {
-        let path = scratch("compact");
+        let (_dir, path) = scratch("compact");
         let mut seen = SeenEvents::open(&path);
         for i in 0..COMPACT_AT {
             assert!(seen.first_time(&format!("Ev{i}")));
@@ -255,7 +251,7 @@ mod tests {
 
     #[test]
     fn an_id_with_a_newline_is_deduplicated_in_memory_and_forges_no_row() {
-        let path = scratch("newline");
+        let (_dir, path) = scratch("newline");
         let mut seen = SeenEvents::open(&path);
         assert!(seen.first_time("Ev1\nEv2"));
         assert!(!seen.first_time("Ev1\nEv2"));
@@ -271,7 +267,7 @@ mod tests {
     fn compaction_writes_no_forged_row_either() {
         // The ring holds the id whole; the file must hold none of it, on the
         // rewrite as on the append.
-        let path = scratch("newline-compact");
+        let (_dir, path) = scratch("newline-compact");
         let mut seen = SeenEvents::open(&path);
         for i in 0..COMPACT_AT - 2 {
             assert!(seen.first_time(&format!("Ev{i}")));
@@ -293,7 +289,7 @@ mod tests {
     #[test]
     fn an_unwritable_path_degrades_to_memory_and_still_deduplicates() {
         // The parent is a file, so the store can never be created.
-        let dir = scratch("unwritable");
+        let (_root, dir) = scratch("unwritable");
         std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
         std::fs::write(&dir, "").unwrap();
         let mut seen = SeenEvents::open(dir.join("seen-events"));

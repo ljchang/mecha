@@ -466,7 +466,7 @@ mod tests {
     use super::*;
     use crate::persona::tests_support::*;
 
-    fn made() -> PathBuf {
+    fn made() -> crate::testdir::TestDir {
         let dir = scratch();
         crate::persona::create(&dir, &no_lib(), new("mara")).unwrap();
         dir

@@ -16516,10 +16516,14 @@ justification = "echo is off on this box"
         Box::new(Shared(Arc::clone(p)))
     }
 
-    fn sized_agent(provider: &Arc<SizedProvider>, cfg: AgentConfig) -> Agent {
+    fn sized_agent(
+        provider: &Arc<SizedProvider>,
+        cfg: AgentConfig,
+    ) -> (crate::testdir::TestDir, Agent) {
+        let spill = crate::testdir::TestDir::new("spill");
         let mut registry = Registry::new();
         registry.insert(Arc::new(BulkTool));
-        Agent::new(
+        let agent = Agent::new(
             shared(provider),
             registry,
             Arc::new(ModeApprover {
@@ -16531,12 +16535,14 @@ justification = "echo is off on this box"
                 // Large enough that the fixture's results are not truncated
                 // before the sizes under test are reached.
                 output_budget_bytes: 400_000,
+                spill_dir: Some(spill.to_path_buf()),
                 ..Default::default()
             },
             cfg,
             None,
         )
-        .unwrap()
+        .unwrap();
+        (spill, agent)
     }
 
     /// A second run on the same conversation acts on the first one's
@@ -16582,7 +16588,7 @@ justification = "echo is off on this box"
                 assistant(vec![Block::text("two")], StopReason::EndTurn),
             ],
         );
-        let agent = sized_agent(
+        let (_spill, agent) = sized_agent(
             &provider,
             AgentConfig {
                 compact_at_tokens: Some(50_000),
@@ -16630,10 +16636,8 @@ justification = "echo is off on this box"
             vec![assistant(vec![Block::text("one")], StopReason::EndTurn)],
         );
         let mut convo = Conversation::from(vec![Message::user("a".repeat(30_000))]);
-        sized_agent(&first, AgentConfig::default())
-            .run(&mut convo, None)
-            .await
-            .unwrap();
+        let (_spill, agent) = sized_agent(&first, AgentConfig::default());
+        agent.run(&mut convo, None).await.unwrap();
         assert!(convo.pressure.reported().is_some());
 
         // Same conversation, an agent whose surface differs.
@@ -16879,7 +16883,7 @@ justification = "echo is off on this box"
                 assistant(vec![Block::text("done")], StopReason::EndTurn),
             ],
         );
-        let agent = sized_agent(&provider, cfg);
+        let (_spill, agent) = sized_agent(&provider, cfg);
 
         let mut convo = Conversation::from(vec![Message::user("go")]);
         let outcome = agent.run(&mut convo, None).await.unwrap();
@@ -16942,7 +16946,7 @@ justification = "echo is off on this box"
                     assistant(vec![Block::text("done")], StopReason::EndTurn),
                 ],
             );
-            let agent = sized_agent(&provider, cfg);
+            let (_spill, agent) = sized_agent(&provider, cfg);
             let mut convo = Conversation::from(vec![Message::user("go")]);
             let outcome = agent.run(&mut convo, None).await.unwrap();
             assert_eq!(outcome.text, "done");
@@ -17037,7 +17041,7 @@ justification = "echo is off on this box"
                 assistant(vec![Block::text("done")], StopReason::EndTurn),
             ],
         );
-        let agent = sized_agent(&provider, cfg);
+        let (_spill, agent) = sized_agent(&provider, cfg);
 
         let mut convo = Conversation::from(history);
         let outcome = agent.run(&mut convo, None).await.unwrap();
@@ -17111,7 +17115,7 @@ justification = "echo is off on this box"
                 assistant(vec![Block::text("done")], StopReason::EndTurn),
             ],
         );
-        let agent = sized_agent(&provider, cfg);
+        let (_spill, agent) = sized_agent(&provider, cfg);
         let mut convo = Conversation::from(history);
         let outcome = agent.run(&mut convo, None).await.unwrap();
         assert_eq!(outcome.text, "done");
@@ -17375,6 +17379,7 @@ justification = "echo is off on this box"
 
         let mut registry = Registry::new();
         registry.insert(Arc::new(EchoTool));
+        let spill = crate::testdir::TestDir::new("spill");
         let agent = Agent::new(
             Box::new(Shared(Arc::clone(&provider))),
             registry,
@@ -17383,6 +17388,7 @@ justification = "echo is off on this box"
             }),
             ToolCtx {
                 workspace: std::env::temp_dir(),
+                spill_dir: Some(spill.to_path_buf()),
                 shell_timeout: std::time::Duration::from_secs(1),
                 ..Default::default()
             },
@@ -21634,11 +21640,11 @@ justification = "echo is off on this box"
             PermissionMode::Allow,
         );
 
-        let spill = std::env::temp_dir().join(format!("mecha-spill-test-{}", uuid::Uuid::new_v4()));
+        let spill = crate::testdir::TestDir::new("spill-test");
         let mut cx = agent.context().as_ref().clone();
         let mut tools = cx.tools.as_ref().clone();
         tools.output_budget_bytes = 10_000;
-        tools.spill_dir = Some(spill.clone());
+        tools.spill_dir = Some(spill.to_path_buf());
         cx.tools = Arc::new(tools);
 
         let mut convo = Conversation::user("go");

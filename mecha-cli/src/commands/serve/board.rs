@@ -1472,10 +1472,15 @@ mod tests {
     /// A stand-in for this binary: `tasks list` answers with `board` (or
     /// fails when it is `None`), and anything else records its arguments and
     /// refuses the way a real `tasks work` does — one `mecha: ` line, exit 1.
-    fn stand_in(board: Option<&str>) -> (std::path::PathBuf, std::path::PathBuf) {
+    fn stand_in(
+        board: Option<&str>,
+    ) -> (
+        mecha_core::testdir::TestDir,
+        std::path::PathBuf,
+        std::path::PathBuf,
+    ) {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("mecha-task-work-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = mecha_core::testdir::TestDir::new("task-work");
         let (fake, argv, listed) = (dir.join("mecha"), dir.join("argv"), dir.join("board.json"));
         let list = match board {
             Some(board) => {
@@ -1514,7 +1519,7 @@ mod tests {
                 Err(e) => panic!("the stand-in could not be run: {e}"),
             }
         }
-        (fake, argv)
+        (dir, fake, argv)
     }
 
     /// The door, driven. It asks for the home's guard because every path
@@ -1548,7 +1553,7 @@ mod tests {
     async fn run_in_background_answers_with_the_reason_a_run_refused() {
         let home = crate::testenv::HomeGuard::new("task-work-refused");
         let board = r#"{"today":"2026-01-05","items":[{"id":"task-1a2b3c4d","name":"Book the room","status":"next","session":null}]}"#;
-        let (fake, argv) = stand_in(Some(board));
+        let (_dir, fake, argv) = stand_in(Some(board));
         super::super::review::JSON_CHILD_EXE
             .scope(fake, async {
                 let (status, said) = work(&home, "task-1a2b3c4d").await;
@@ -1630,7 +1635,7 @@ mod tests {
         // (`tasks::what_to_continue`), so this door only names it.
         let home = crate::testenv::HomeGuard::new("task-work-fresh");
         let board = r#"{"today":"2026-01-05","items":[{"id":"task-1a2b3c4d","name":"Book the room","status":"next","session":"s-earlier-run"}]}"#;
-        let (fake, argv) = stand_in(Some(board));
+        let (_dir, fake, argv) = stand_in(Some(board));
         super::super::review::JSON_CHILD_EXE
             .scope(fake, async {
                 let (status, _) = work(&home, "task-1a2b3c4d").await;
@@ -1654,7 +1659,7 @@ mod tests {
             .mark_running_for("task-1a2b3c4d", None, Some("s-someone-else"))
             .unwrap();
         let board = r#"{"today":"2026-01-05","items":[{"id":"task-1a2b3c4d","name":"Book the room","status":"next","session":null}]}"#;
-        let (fake, _argv) = stand_in(Some(board));
+        let (_dir, fake, _argv) = stand_in(Some(board));
         super::super::review::JSON_CHILD_EXE
             .scope(fake, async {
                 let (status, said) = work(&home, "task-1a2b3c4d").await;
@@ -1691,7 +1696,7 @@ mod tests {
             let board = format!(
                 r#"{{"today":"2026-01-05","items":[{{"id":"task-1a2b3c4d","name":"Book the room","status":"next","session":{named}}}]}}"#
             );
-            let (fake, argv) = stand_in(Some(&board));
+            let (_dir, fake, argv) = stand_in(Some(&board));
             super::super::review::JSON_CHILD_EXE
                 .scope(fake, async {
                     let (status, _) = work_in(&home, state.clone(), "task-1a2b3c4d").await;
@@ -1723,7 +1728,7 @@ mod tests {
         let board = format!(
             r#"{{"today":"2026-01-05","items":[{{"id":"task-1a2b3c4d","name":"Book the room","status":"next","session":"{session}"}}]}}"#
         );
-        let (fake, argv) = stand_in(Some(&board));
+        let (_dir, fake, argv) = stand_in(Some(&board));
         super::super::review::JSON_CHILD_EXE
             .scope(fake, async {
                 let (status, _) = work_in(&home, state.clone(), "task-1a2b3c4d").await;
@@ -1746,7 +1751,7 @@ mod tests {
     async fn run_in_background_does_not_read_a_truncated_board_as_no_such_task() {
         let home = crate::testenv::HomeGuard::new("task-work-truncated");
         let board = r#"{"today":"2026-01-05","truncated":true,"items":[{"id":"task-0000aaaa","name":"Another","status":"next"}]}"#;
-        let (fake, argv) = stand_in(Some(board));
+        let (_dir, fake, argv) = stand_in(Some(board));
         super::super::review::JSON_CHILD_EXE
             .scope(fake, async {
                 let (status, said) = work(&home, "task-1a2b3c4d").await;
@@ -1764,7 +1769,7 @@ mod tests {
     async fn run_in_background_refuses_a_closed_task_without_spawning() {
         let _home = crate::testenv::HomeGuard::new("task-work-closed");
         let board = r#"{"today":"2026-01-05","items":[{"id":"task-1a2b3c4d","name":"Book the room","status":"done","session":null}]}"#;
-        let (fake, argv) = stand_in(Some(board));
+        let (_dir, fake, argv) = stand_in(Some(board));
         super::super::review::JSON_CHILD_EXE
             .scope(fake, async {
                 let response = super::task_work(
@@ -1797,7 +1802,7 @@ mod tests {
         let session = super::super::chat::test_open_session(&chat, "t-1a2b3c4d").await;
         let mut state = super::super::tests::test_state();
         state.chat = Some(std::sync::Arc::clone(&chat));
-        let (fake, argv) = stand_in(Some("{}"));
+        let (_dir, fake, argv) = stand_in(Some("{}"));
         super::super::review::JSON_CHILD_EXE
             .scope(fake, async {
                 let hand_over = |state: &super::super::WebState| {
@@ -1884,7 +1889,7 @@ mod tests {
     #[tokio::test]
     async fn run_in_background_starts_nothing_when_the_board_cannot_be_read() {
         let home = crate::testenv::HomeGuard::new("task-work-unread");
-        let (fake, argv) = stand_in(None);
+        let (_dir, fake, argv) = stand_in(None);
         super::super::review::JSON_CHILD_EXE
             .scope(fake, async {
                 let (status, said) = work(&home, "task-1a2b3c4d").await;
@@ -1901,12 +1906,8 @@ mod tests {
 
     /// A private directory per test, on this repo's own convention — no
     /// `tempfile` dependency in the binary that reads the owner's stores.
-    fn tmpdir(name: &str) -> std::path::PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("mecha-board-test-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn tmpdir(name: &str) -> mecha_core::testdir::TestDir {
+        mecha_core::testdir::TestDir::new(&format!("board-test-{name}"))
     }
 
     fn session(dir: &std::path::Path, id: &str) -> Session {
