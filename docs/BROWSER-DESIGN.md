@@ -13,7 +13,12 @@ scheduled run does not yet consult `Trigger::accepted_by` before it
 holds `browse`, so with the feature on a job accepted without the owner
 reading it, or a trigger file with no acceptance recorded, browses
 where §8 says it is refused; and a carrying schedule is not yet refused
-when it is written. Until both are in, the feature stays off. Also not
+when it is written. Two of that row's interlock measurements are also
+missing: no test makes `browse` itself the refused call, either in an
+armed conversation or in one holding private data and nothing from
+outside. The behaviour follows from the tool's declared capabilities and
+the forecast in `Agent::turn_taint`, and §10 asks for it measured, not
+derived. Until all of these are in, the feature stays off. Also not
 built: the `download` action, the start-time refusal of a config
 subagent named `browse` (§8.1), and steps 2 onward.
 
