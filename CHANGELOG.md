@@ -428,6 +428,11 @@ Records these wrote still load.
 
 ### Fixed
 
+- **A scheduled run that did not finish no longer goes out as if it had.**
+  A run its time limit or a turn limit ended, one that produced no answer,
+  and one whose send was refused were recorded `ok` and delivered as the
+  answer. The delivery and the run's summary now open by saying how it
+  ended, and `mecha trigger runs` shows the same word beside the status.
 - **Cancelling a model switch keeps runs waiting until the switch stops.**
   `mecha model cancel-switch` asks a waiting switch to withdraw and clears
   files left by exited switchers. If a load has begun, it finishes before

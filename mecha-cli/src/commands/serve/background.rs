@@ -142,6 +142,11 @@ pub(super) struct RunRow {
     pub detail: Option<String>,
     /// A follow-up's workflow, for the workflow card.
     pub workflow: Option<String>,
+    /// How the run ended, from its record (`mecha_core::conclusion`). It is
+    /// what `state` cannot say: a `done` row whose run was cut off or
+    /// refused. `None` while it runs, and for a follow-up, whose workflow
+    /// events do not carry the counts it is derived from.
+    pub conclusion: Option<mecha_core::conclusion::Conclusion>,
 }
 
 impl RunRow {
@@ -158,6 +163,7 @@ impl RunRow {
             summary: None,
             detail: None,
             workflow: None,
+            conclusion: None,
         }
     }
 }
@@ -361,6 +367,7 @@ pub(super) fn trigger_row(
     row.taint = trigger_taint(r, sessions);
     row.summary = first_line(&r.summary);
     row.detail = detail;
+    row.conclusion = Some(r.conclusion());
     row
 }
 
@@ -1029,6 +1036,18 @@ mod tests {
         assert_eq!(asks.session.as_deref(), Some("20261120T090000-asks"));
         let bad = got.iter().find(|r| r.name == "bad").unwrap();
         assert_eq!(bad.detail.as_deref(), Some("provider timed out"));
+        // Each row carries how the run concluded, in the ledger's words.
+        use mecha_core::conclusion::Conclusion;
+        assert_eq!(bad.conclusion, Some(Conclusion::Failed));
+        assert_eq!(asks.conclusion, Some(Conclusion::NeedsYou));
+        let good = got.iter().find(|r| r.name == "good").unwrap();
+        assert_eq!(good.conclusion, Some(Conclusion::Done));
+        let future = got.iter().find(|r| r.name == "future").unwrap();
+        assert_eq!(
+            future.conclusion,
+            Some(Conclusion::Unknown),
+            "a status this build cannot name did not conclude done"
+        );
         // Newest first: the ledger's tail is read first.
         assert_eq!(got.first().unwrap().name, "future");
     }
