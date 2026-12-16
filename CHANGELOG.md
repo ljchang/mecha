@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Edit or discard a draft right in chat.** The card shows the files
+  the draft carries, and you can open them before you send.
 - **Change To and Cc on a reply card in the outbox or chat.** Save your
   own addresses or return to the thread's list. Only you can send a reply
   to your saved list. It stays in its thread and stops for review if it

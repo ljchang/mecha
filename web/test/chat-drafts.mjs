@@ -9,12 +9,12 @@
 // state the outbox has for each, and these are the rules for drawing them:
 // under the call that staged each, a card only while it waits, and never a
 // Send button on something already sent.
+import { draftCard } from '../src/lib/draft-card.js';
 import {
   draftEntry,
   placeDrafts,
   supersededBy,
   unfilled,
-  unconfirmed,
   draftedLine,
   draftClock,
 } from '../src/lib/chat-drafts.js';
@@ -61,12 +61,12 @@ const shape = (entries) => entries.map((e) => (e.kind === 'draft' || e.kind === 
 
 // ---- what a card keeps across a re-read ----
 {
-  const held = [{ kind: 'draft', id: 'd2', draft: { headline: 'Re: Plans' }, showSource: true, later: true, error: 'the send failed' }];
+  const held = [{ kind: 'draft', id: 'd2', draft: { headline: 'Re: Plans' }, later: true }];
   const card = placeDrafts(transcript, drafts, held).find((e) => e.id === 'd2');
   is(
-    [card.draft.headline, card.showSource, card.later, card.error],
-    ['Re: Plans', true, true, 'the send failed'],
-    'the fetched draft, what was opened, Later, and a failed send all stay on the card'
+    [card.draft.headline, card.later],
+    ['Re: Plans', true],
+    'the fetched draft and Later stay on the entry'
   );
   const unread = placeDrafts(transcript, drafts, [{ kind: 'draft', id: 'd2', draft: null, error: 'could not be read' }]).find(
     (e) => e.id === 'd2'
@@ -81,19 +81,15 @@ const shape = (entries) => entries.map((e) => (e.kind === 'draft' || e.kind === 
   const unsure = { ...drafts[1], delivery_uncertain: true, error: 'the send timed out' };
   const held = [{ kind: 'draft', id: 'd2', draft: { headline: 'Re: Plans' } }];
   const placed = placeDrafts(transcript, [drafts[0], unsure], held);
+  const waiting = placed.find((e) => e.id === 'd2');
+  is([waiting.kind, waiting.draft, waiting.later], ['draft', null, false], 'an uncertain delivery drops the old sendable detail');
+  const model = draftCard({ ...unsure, tool: 'mail__mail_send', body: 'Plans' });
+  is([model.send, model.canEdit, model.canDiscard], [null, false, false], 'the shared card offers reconciliation alone');
   is(
-    shape(placed).filter((s) => s.includes('d2')),
-    ['drafted:d2:uncertain'],
-    'it is a line, never a card with a Send button, whatever the page held'
-  );
-  is(
-    draftedLine(placed.find((e) => e.id === 'd2')),
+    draftedLine(draftEntry({ ...unsure, status: 'sent' })),
     'mecha could not confirm this was sent — Re: Plans. Check your sent mail, then settle it in the outbox',
-    'and the line says what to do'
+    'an unconfirmed outcome on a settled item still says what to do'
   );
-  is(unconfirmed({ kind: 'draft', id: 'd2', draft: { delivery_uncertain: true } }), true, 'a card whose fetched object says so is not sendable either');
-  is(unconfirmed({ kind: 'draft', id: 'd2', draft: { headline: 'x' } }), false, 'an ordinary waiting card is');
-  is(unconfirmed({ kind: 'draft', id: 'd2', draft: null }), false, 'and one not read yet is not called unconfirmed');
 
   // Settled in the outbox as not sent: it waits again, and is read again.
   const settled = placeDrafts(transcript, drafts, [{ kind: 'draft', id: 'd2', draft: { delivery_uncertain: true } }]).find(
