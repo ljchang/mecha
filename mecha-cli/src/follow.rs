@@ -181,7 +181,7 @@ pub struct Follower {
     holds_dir: Option<PathBuf>,
     /// A test's hold store is removed when the follower drops.
     #[cfg(test)]
-    holds_guard: Option<mecha_core::testdir::TestDir>,
+    _holds_guard: Option<mecha_core::testdir::TestDir>,
 }
 
 impl Follower {
@@ -218,7 +218,7 @@ impl Follower {
             warned,
             holds_dir: None,
             #[cfg(test)]
-            holds_guard: None,
+            _holds_guard: None,
         })
     }
 
@@ -418,7 +418,7 @@ impl Follower {
             warned: Mutex::new(HashSet::new()),
             // Never the mecha home's: see the field.
             holds_dir: Some(holds.to_path_buf()),
-            holds_guard: Some(holds),
+            _holds_guard: Some(holds),
         }
     }
 

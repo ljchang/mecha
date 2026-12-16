@@ -4861,7 +4861,8 @@ mod tests {
 
     #[test]
     fn legacy_outcome_loads() {
-        let session = Session::create(&tmpdir(), meta_with_id("20260101T000000-legacy")).unwrap();
+        let dir = tmpdir();
+        let session = Session::create(&dir, meta_with_id("20260101T000000-legacy")).unwrap();
         let mut row = serde_json::to_value(Record::Outcome(RunStats {
             duration_secs: Some(1.5),
             ..Default::default()
