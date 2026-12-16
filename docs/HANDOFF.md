@@ -212,6 +212,14 @@ build order, seven steps.
   core; #1085, merged `fd55578aa`, the cards, their route, and
   `mecha outbox approve --expect-recipients`). A held reply follows a
   `Reply-To` (D9) and the card says so.
+- **Step 2 is merged**: To and Cc editable on both web cards, kept in
+  the reply's arguments as `recipients` (D8; #1107, merged `12089a612`,
+  core, the release gate and the mail server; #1109, merged `f736ad039`,
+  the cards and `review::save_recipients`). HISTORY has how it holds.
+  A later install keeps the order above: an older `mecha-mail` does not
+  take `recipients`, and the release then refuses the draft and sends
+  nothing. The card was seen only in a headless browser against the
+  demo build.
 - **Both steps are installed** (06:20 UTC 2026-12-16, main `c5a0ac93e`):
   `mecha-mail` first, then `mecha`; `mecha-slack`, `mecha-triggers`,
   `mecha-drain`, `mecha-voice-worker` and `mecha-serve` restarted, since
@@ -223,14 +231,6 @@ build order, seven steps.
   test ran against a real mailbox and none was read for the install, so
   the first reply the owner sends from a card is the measure, on both
   providers.
-- **Step 2 is merged**: To and Cc editable on both web cards, kept in
-  the reply's arguments as `recipients` (D8; #1107, merged `12089a612`,
-  core, the release gate and the mail server; #1109, merged `f736ad039`,
-  the cards and `review::save_recipients`). HISTORY has how it holds.
-  A later install keeps the order above: an older `mecha-mail` does not
-  take `recipients`, and the release then refuses the draft and sends
-  nothing. The card was seen only in a headless browser against the
-  demo build.
 - **Steps 3 to 7 are open**, all ruled. Step 3 is next: one review card,
   and a reply's draft shown on its thread in the Mail tab.
 - **Left from step 2's review, none at the bar:** a thread whose own
