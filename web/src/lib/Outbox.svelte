@@ -486,7 +486,7 @@
 
   {#if detail}
     {#key detail.id}
-      <DraftCard bind:this={card} {detail} desk={{ wide, live, back, error }} onhold={approve} onchange={draftChanged} />
+      <DraftCard bind:this={card} {detail} {live} desk={{ wide, back, error }} onhold={approve} onchange={draftChanged} onwrite={(id) => delete cache[id]} />
     {/key}
   {:else if wide}
     <section class="pane empty-pane">

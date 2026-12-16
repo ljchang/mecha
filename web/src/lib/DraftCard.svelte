@@ -27,9 +27,13 @@
   // detail is the whole /api/outbox/{id} read. onchange gives the page a
   // fresh read or a decision, with any note that belongs beside it.
   // onhold lets the outbox delay the very send the card would make here.
-  // Its desk supplies the list's live thread cache, back button, key hints
-  // and the error from a held send. Chat adds onlater and its footnote.
-  let { detail, onchange, onhold, desk, onlater, footnote } = $props();
+  // Its desk supplies the back button, key hints and the error from a held
+  // send. Chat adds onlater and its footnote.
+  // live is the page's one map of thread reads, by draft id. It outlives
+  // a card, so a draft folded and opened again is not read again at once.
+  // onwrite tells the page a write to this draft is about to be sent, so
+  // a page that keeps a copy can drop it whatever the answer is.
+  let { detail, onchange, onhold, desk, live: threads, onwrite, onlater, footnote } = $props();
   const wide = $derived(desk?.wide);
   const id = untrack(() => detail.id);
   let alive = true;
@@ -97,7 +101,7 @@
   // The thread as it is now, for an unpinned reply: `mail_reply` answers the
   // newest message *when it is sent*, and a draft can sit for days. One
   // read-only `mecha mail show` per draft opened, reused for two minutes.
-  const live = untrack(() => desk?.live ?? new SvelteMap());
+  const live = untrack(() => threads ?? new SvelteMap());
   async function checkLive(d) {
     if (!checkThread || !shouldReread(live.get(id))) return;
     const account = d.args.account ?? threadOf(d.sources)?.account;
@@ -165,6 +169,10 @@
     busy = true;
     failure = '';
     notice = '';
+    // Whatever happens, the stored draft may have changed. A reload that
+    // fails after a write that landed must not leave the page a copy from
+    // before it (review of #1114).
+    onwrite?.(id);
     try {
       return await submit(action);
     } catch (e) {

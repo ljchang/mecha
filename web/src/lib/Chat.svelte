@@ -31,6 +31,7 @@
   import { carriesFiles, droppedFiles, withAttachments } from './attach.js';
   import { parseGrantCommand, revocable } from './grants.js';
   import DraftCard from './DraftCard.svelte';
+  import { SvelteMap } from 'svelte/reactivity';
   import { draftEntry, placeDrafts, supersededBy, unfilled, draftedLine, draftClock } from './chat-drafts.js';
   import { features } from './features.svelte.js';
   import { isShown } from './features.js';
@@ -775,6 +776,12 @@
       });
     }
   }
+
+  // Each draft card's read of its thread as it is now, by draft id. Kept
+  // here and not in the card: Later and "review it" unmount a card, and a
+  // card that forgot its last read would ask the mailbox again on every
+  // toggle (each is a `mecha mail show` and a provider round trip).
+  const draftThreads = new SvelteMap();
 
   function draftChanged(updated, note) {
     // A chat read may have rebuilt the entry during the save. Look it
@@ -2783,6 +2790,7 @@
         <div class="draft-review">
           <DraftCard
             detail={entry.failed ? { ...entry.draft, error: entry.failed } : entry.draft}
+            live={draftThreads}
             onchange={draftChanged}
             onlater={() => keepDraft(entry)}
           >

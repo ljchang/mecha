@@ -49,6 +49,9 @@ const makeCard = new Function('fetch', 'onchange', 'id', 'current', 'helpers', `
   const { draftCard, discardRequest, editRequest, demotionLine, withNotes } = helpers;
   let busy = false, failure = null, stale = false, notice = '', mode = 'read', heldStamp = 0;
   let detail, heldNow, send, sendRefusal, canEdit, onhold, rejectReason;
+  // What the page was told before each write, and what was on the wire then.
+  const writes = [];
+  const onwrite = (draft) => writes.push(draft);
   const alive = true, title = 'Plans';
   ${['submit', 'reload', 'act', 'approve', 'reject', 'save'].map((name) =>
     readOut('  async function ' + name + '(', undefined, review)).join('\n')}
@@ -61,6 +64,7 @@ const makeCard = new Function('fetch', 'onchange', 'id', 'current', 'helpers', `
     get busy() { return busy; },
     get error() { return failure; },
     get stamp() { return heldStamp; },
+    get writes() { return writes; },
     get recipients() { return heldNow; },
     set recipients(value) { heldNow = value; },
     set detail(value) { detail = value; },
@@ -302,6 +306,10 @@ function is(actual, expected, what) {
     await tick();
     const sending = p.release('d1');
     is(p.card('d1').busy, true, 'Send now marks the card busy');
+    // A page that keeps a copy of the draft drops it before the answer:
+    // a write that landed and a reload that failed must not leave it one
+    // from before the write (review of #1114).
+    is(p.card('d1').writes, ['d1'], 'and the page is told a write is going out');
     await reread(p);
     is(p.card('d1').busy, true, 'which a re-read carries onto the new card');
     take(p, '/api/outbox/d1/approve').resolve(reply(500));
