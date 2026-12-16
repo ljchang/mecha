@@ -213,7 +213,16 @@ impl Sample {
             })
             .map(ToString::to_string);
         let thread = match meta.kind {
-            Some(SessionKind::Mail | SessionKind::Slack) => meta.title.clone(),
+            Some(SessionKind::Slack) => meta.title.clone(),
+            // A mail title is the drafting verb and then the thread's
+            // handle ("reply <handle>"). The handle is the thread: a reply
+            // and a forward of one mail read the same thread.
+            Some(SessionKind::Mail) => meta
+                .title
+                .as_deref()
+                .and_then(|t| t.rsplit(' ').next())
+                .filter(|handle| !handle.is_empty())
+                .map(|handle| format!("mail {handle}")),
             _ => None,
         };
         let delivery = t.messages.iter().filter(|m| m.role == Role::User).any(|m| {

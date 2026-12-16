@@ -1238,3 +1238,27 @@ fn groups_are_cut_by_their_latest_session() {
     );
     assert_eq!((ind.test.groups, ind.test.clean_scoreable), (1, 1));
 }
+
+#[test]
+fn a_reply_and_a_forward_of_one_mail_thread_are_one_origin() {
+    let f = Fixture::new();
+    for (id, title) in [
+        ("m1", "reply ab12cd34"),
+        ("m2", "forward ab12cd34"),
+        ("m3", "reply ffff0000"),
+    ] {
+        let mut rs = session(id);
+        let m = meta(&mut rs);
+        m.kind = Some(SessionKind::Mail);
+        m.title = Some(title.into());
+        f.save(&rs);
+    }
+    let groups = f
+        .report()
+        .measures
+        .unwrap()
+        .independence_upper_bound
+        .unwrap()
+        .origin_groups;
+    assert_eq!((groups.total, groups.two, groups.one), (2, 1, 1));
+}
