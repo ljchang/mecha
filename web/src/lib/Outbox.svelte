@@ -3,6 +3,8 @@
   import { SvelteSet } from 'svelte/reactivity';
   import MailBody from './MailBody.svelte';
   import FileViewer from './FileViewer.svelte';
+  import ReplyRecipients from './ReplyRecipients.svelte';
+  import { mayRelease, approveRequest } from './reply-recipients.js';
   import { pickRefusal, read as readFile, forRequest } from './compose-files.js';
   import {
     kindOf, KINDS, editsAsEvent, eventFields, eventArgs, inclusiveEnd, whenLabel, eventZone,
@@ -14,6 +16,7 @@
   } from './outbox-view.js';
   import { verbOf, isHeldRepeat, HOLD_MS } from './keymap.js';
   import { orphaned } from './outbox-orphan.svelte.js';
+  import { outboxWant } from './outbox-want.svelte.js';
 
   // The outbox: every draft waiting on the owner, and the one place any of
   // them goes out. The page renders the whole reviewable object — taint
@@ -174,8 +177,12 @@
       const ids = new Set(pending.map((p) => p.id));
       for (const id of Object.keys(cache)) if (!ids.has(id)) delete cache[id];
       prefetch(pending.map((p) => p.id).filter((id) => !cache[id]));
+      // A card another page asked for comes before the desk's first one.
+      const want = outboxWant.id;
+      outboxWant.id = null;
+      if (want && pending.some((p) => p.id === want)) open(want);
       // At a desk the pane is never empty while there is something to read.
-      if (wide && !selectedId && visible.length) open(visible[0].id);
+      else if (wide && !selectedId && visible.length) open(visible[0].id);
     } catch (e) {
       listError = String(e?.message ?? e);
     }
@@ -365,9 +372,32 @@
   //
   // The press holds the send for HOLD_MS and moves on; `commitHeld` makes
   // it. The button goes through the same hold as ↵ — one way to send.
+  // Who the open reply goes to, as `ReplyRecipients` read it. A reply is
+  // sent from here only with that list, and the release is held to it.
+  // The read is kept with the draft it was made for: the next draft opens
+  // in the same place, and must not be sendable on the last one's list.
+  let heldRead = $state(null);
+  // Bumped by a send that failed, for the draft that failed and no
+  // other: its recipients are read again if it is the one on screen. On
+  // this page the failed draft is reopened, which reads it again by
+  // itself (its id is in the read's key), so this matters only if a later
+  // path reopens the same draft in place, as the chat's card does. Kept
+  // to its draft so a failure never re-reads the neighbour now on screen.
+  let heldStamp = $state({ id: null, n: 0 });
+  const heldNow = $derived(heldRead && heldRead.id === detail?.id ? heldRead.read : null);
+  const sendable = $derived(!!detail && mayRelease(detail.tool, detail.args, heldNow));
+
   async function approve(pending = null) {
     if (typeof pending !== 'string') pending = null;
     if (!detail || busy || detail.delivery_uncertain || sending.has(detail.id)) return;
+    if (!sendable) {
+      say(
+        heldNow?.status === 'error'
+          ? 'Who this reply goes to could not be read, so it cannot be sent. Try again on the card.'
+          : 'Who this reply goes to has not been read yet, so it cannot be sent.',
+      );
+      return;
+    }
     if (tooSoon(openedAt)) {
       say('This draft just opened — press again to send it.');
       return;
@@ -376,7 +406,10 @@
     if (held) commitHeld();
     const id = detail.id;
     const after = neighbourOf(id);
-    held = { id, title: title || 'the draft', note: pending, timer: setTimeout(commitHeld, HOLD_MS) };
+    // The request is made now, from the list on screen at the press: the
+    // draft on screen will be another one by the time the hold ends.
+    const request = approveRequest(detail.tool, detail.args, heldNow);
+    held = { id, title: title || 'the draft', note: pending, request, timer: setTimeout(commitHeld, HOLD_MS) };
     notice = null;
     error = null; // a retry must not sit under the last failure's reason
     next(after);
@@ -391,7 +424,7 @@
     held = null;
     delete cache[h.id];
     try {
-      const res = await fetch(`/api/outbox/${h.id}/approve`, { method: 'POST' });
+      const res = await fetch(`/api/outbox/${h.id}/approve`, h.request);
       const text = await res.text();
       if (!res.ok) throw new Error(text.trim());
       // Only once it went: a late `z` must not claim a failed send was sent.
@@ -410,6 +443,7 @@
       // in progress on another draft, though: that would throw the typing
       // away, so the failure is named and the draft waits in the list.
       const why = `“${h.title}” was not sent: ${String(e?.message ?? e)}`;
+      heldStamp = { id: h.id, n: heldStamp.n + 1 };
       if (!alive) {
         orphaned.unsent = { id: h.id, why };
         return;
@@ -974,6 +1008,7 @@
             <div class="card pad"><div class="kicker">notes</div><MailBody text={args.description} compact /></div>
           {/if}
         {:else if kind === 'mail'}
+          <ReplyRecipients id={detail.id} tool={detail.tool} args={detail.args} stamp={heldStamp.id === detail.id ? heldStamp.n : 0} onread={(read, id) => (heldRead = { id, read })} />
           {#if readThread}
             <section class="answering" aria-label="What this answers">
               <!-- Only a verified split may say who a reply goes back to: a
@@ -1057,7 +1092,7 @@
                 <span class="hint grow">Markdown — **bold**, [link](https://…), lists.{#if wide} <kbd>⌘/ctrl ↵</kbd> saves and sends.{/if}</span>
                 <button class="btn" onclick={() => (mode = 'read')}>Cancel{#if wide}<kbd>esc</kbd>{/if}</button>
                 <button class="btn" disabled={busy} onclick={() => saveProse()}>Save</button>
-                <button class="btn primary" disabled={busy} onclick={() => saveProse(true)}>{busy ? 'sending…' : `Save & ${approveLabel.toLowerCase()}`}</button>
+                <button class="btn primary" disabled={busy || !sendable} onclick={() => saveProse(true)}>{busy ? 'sending…' : `Save & ${approveLabel.toLowerCase()}`}</button>
               </div>
             {:else if detail.body}
               <div class="lbody"><MailBody text={detail.body} revealLinks /></div>
@@ -1159,7 +1194,7 @@
             <div class="btnrow">
               <button class="btn" onclick={() => (mode = 'read')}>Cancel{#if wide}<kbd>esc</kbd>{/if}</button>
               <button class="btn" disabled={busy} onclick={() => saveProse()}>Save</button>
-              <button class="btn primary" disabled={busy} onclick={() => saveProse(true)}>{busy ? 'sending…' : `Save & ${approveLabel.toLowerCase()}`}</button>
+              <button class="btn primary" disabled={busy || !sendable} onclick={() => saveProse(true)}>{busy ? 'sending…' : `Save & ${approveLabel.toLowerCase()}`}</button>
             </div>
           {:else if detail.body}
             <div class="card pad"><MailBody text={detail.body} revealLinks /></div>
@@ -1228,7 +1263,7 @@
               </form>
             </div>
           {:else if mode === 'read'}
-            <button class="btn primary big" disabled={busy} onclick={() => approve()}>
+            <button class="btn primary big" disabled={busy || !sendable} onclick={() => approve()}>
               {busy ? 'sending…' : approveLabel}{#if wide}<kbd>↵</kbd>{/if}
             </button>
             <button class="btn" disabled={busy || !canEdit} onclick={startEdit}>Edit{#if wide}<kbd>e</kbd>{/if}</button>

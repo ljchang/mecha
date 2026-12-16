@@ -282,16 +282,6 @@ pub struct GlobalOpts {
     #[arg(long, global = true)]
     pub no_situation_brief: bool,
 
-    /// Serve no past appraisal through `goal_context`, whatever `[agent]
-    /// past_appraisals` says (`Lever::PastAppraisals`).
-    #[arg(long, global = true)]
-    pub no_past_appraisals: bool,
-
-    /// Serve no planning success example through `goal_context`, whatever
-    /// `[agent] success_examples` says (`Lever::SuccessExamples`).
-    #[arg(long, global = true)]
-    pub no_success_examples: bool,
-
     /// Make no in-run appraiser for the run, whatever `[agent]
     /// in_run_appraisal` says (`Lever::InRunAppraisal`).
     #[arg(long, global = true)]

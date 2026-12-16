@@ -452,10 +452,11 @@ fn mail_program_failure(verb: &str, stderr: &str) -> MailProgramError {
     )
 }
 
-/// `mecha-mail <args>`, its standard output as bytes. The reader's two
-/// routes below are the owner looking at their own mailbox, so they ask the
+/// `mecha-mail <args>`, its standard output as bytes. Its callers are the
+/// owner looking at their own mailbox (the reader's two routes below, and
+/// `review::recipients` for who a staged reply reaches), so they ask the
 /// mail program itself and no agent, tool or model is in the path.
-async fn mail_program(args: &[&str]) -> Result<Vec<u8>, MailProgramError> {
+pub(super) async fn mail_program(args: &[&str]) -> Result<Vec<u8>, MailProgramError> {
     let executable = std::env::current_exe().map_err(|e| {
         MailProgramError::Failed(format!("this server could not find its own program: {e}"))
     })?;

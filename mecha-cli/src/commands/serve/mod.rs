@@ -1013,6 +1013,13 @@ fn api() -> gate::Owned {
         .at("/api/outbox", Owner::Core, get(review::list))
         .at("/api/outbox/{id}", Owner::Core, get(review::detail))
         .at("/api/outbox/{id}/file", Owner::Core, get(review::file))
+        // The mail program answers this one, so it is the mail feature's:
+        // with mail off the gate says so, and not "install mecha-mail".
+        .at(
+            "/api/outbox/{id}/recipients",
+            Owner::Of(Feature::Mail),
+            get(review::recipients),
+        )
         .at(
             "/api/outbox/{id}/approve",
             Owner::Core,
@@ -1178,6 +1185,11 @@ fn api() -> gate::Owned {
             "/api/calendar/events",
             Owner::Of(Feature::Mail),
             get(calendar::events),
+        )
+        .at(
+            "/api/calendar/jobs",
+            Owner::Of(Feature::Mail),
+            get(calendar::job_fires),
         )
         .at(
             "/api/calendar/choice",
@@ -2672,6 +2684,7 @@ mod tests {
             ("/api/jobs/delete", Owner::Core),
             ("/api/features", Owner::Core),
             ("/api/calendar/events", Owner::Of(Feature::Mail)),
+            ("/api/calendar/jobs", Owner::Of(Feature::Mail)),
             ("/api/calendar/choice", Owner::Of(Feature::Mail)),
             ("/api/calendar/event", Owner::Of(Feature::Mail)),
         ] {

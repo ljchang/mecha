@@ -313,16 +313,26 @@ pub fn pins_of(args: &Value) -> Vec<String> {
         .collect()
 }
 
-/// A draft's arguments without its files: what the writing miner
-/// compares and shows. The list of pins is the harness's
-/// bookkeeping (names, hashes, the owner's local paths); an owner adding
-/// or removing a file changed what is carried, never how the draft reads
-/// (review of #1000).
-pub fn without_files(args: &Value) -> Value {
+/// Keep the files when deciding whether the recipients alone changed.
+/// Other tools may have an ordinary argument with the same name.
+pub(crate) fn without_recipients(tool: &str, args: &Value) -> Value {
+    let mut args = args.clone();
+    if tool.rsplit("__").next() == Some("mail_reply") {
+        if let Some(map) = args.as_object_mut() {
+            map.remove("recipients");
+        }
+    }
+    args
+}
+
+/// The words a writing lesson or an episode may quote. The owner's
+/// addresses and the message they answered stay together under one key.
+/// A new message or a forward still has its own `to` and `cc`.
+pub fn words(tool: &str, args: &Value) -> Value {
     // By shape, not by key: a forward's `attachments` names which of the
     // message's files go, the owner cutting that set is a real edit to the
     // draft, and it holds no pin.
-    let mut words = args.clone();
+    let mut words = without_recipients(tool, args);
     // Every pin goes, whatever sits beside it: a list an owner's raw edit
     // left mixed still must not carry a path or a hash into mined text. A
     // list left empty goes too: taking the last file off leaves one by
@@ -467,10 +477,78 @@ pub fn server_refusal(args: &Value, key: &str, schema: &Value) -> Option<String>
         format!(
             "the installed mail server does not take `{key}` (it is older than this mecha), \
              so it would send the message without its files. Nothing was sent. Update the \
-             mail server, then release the draft again."
+             mail server and restart mecha, then release the draft again."
         )
     })
 }
+
+fn is_set(args: &Value, key: &str) -> bool {
+    // A null pin has always meant no pin. Any recipients key is an
+    // edit, even a malformed one, so refuse it at the same doors.
+    args.get(key)
+        .is_some_and(|v| key == "recipients" || !v.is_null())
+}
+
+/// Why a call that sets a release-only argument must not reach its server
+/// (`effect::release_only_arg`). `releasing` is whether this call is the
+/// release of a reviewed draft (`ToolCtx::outbox_release`). Any other call
+/// that sets it is refused: the argument is the release's word about what
+/// the owner approved, and a model that could say it would be approving
+/// for them. On a release, a server that does not say it takes the
+/// argument (`server_takes`, read from the tool's `_meta`) is refused too,
+/// as [`server_refusal`] refuses files: an older server would drop the
+/// argument and send the message unheld.
+pub fn release_only_refusal(
+    args: &Value,
+    keys: &[&str],
+    releasing: bool,
+    server_takes: &[&str],
+) -> Option<String> {
+    let key = keys
+        .iter()
+        .copied()
+        .find(|key| is_set(args, key) && (!releasing || !server_takes.contains(key)))?;
+    if !releasing {
+        return Some(format!(
+            "`{key}` is set when a reviewed draft is released, and never by a call. \
+             Nothing was sent. Leave it out."
+        ));
+    }
+    Some(format!(
+        "the installed mail server does not take `{key}` (it is older than this mecha), \
+         so it would send the message without holding it to what was reviewed. Nothing \
+         was sent. Update the mail server and restart mecha, then release the draft \
+         again."
+    ))
+}
+
+/// A draft is not staged carrying a release-only argument: whatever a run
+/// wrote there would reach the server on a release that sets none of its
+/// own, as if the owner had said it.
+pub fn release_only_at_staging(args: &Value, keys: &[&str]) -> Result<(), String> {
+    if let Some(key) = keys.iter().find(|key| is_set(args, key)) {
+        return Err(format!(
+            "`{key}` is set when a reviewed draft is released, and never by a call. Leave it out."
+        ));
+    }
+    Ok(())
+}
+
+/// Whether a `tools/list` entry says its server takes `key` from a release:
+/// the entry's `_meta` lists it under [`RELEASE_ONLY_META`]. Said there and
+/// not in the input schema, because the schema is what a model is shown,
+/// by every mecha including one too old to know the argument is not a
+/// model's to set (review of #1083).
+pub fn server_takes_release_only(tool: &Value, key: &str) -> bool {
+    tool["_meta"][RELEASE_ONLY_META]
+        .as_array()
+        .is_some_and(|keys| keys.iter().any(|k| k.as_str() == Some(key)))
+}
+
+/// The `_meta` key on a `tools/list` entry naming the arguments its server
+/// takes from the release of a reviewed draft and from nothing else. The
+/// mail server spells the same key; a test on each side pins the literal.
+pub const RELEASE_ONLY_META: &str = "mecha-factory.ai/release-only";
 
 /// How a draft's pinned files read to a reviewer at a terminal or by ear:
 /// `receipt.pdf (2 KB, from attachments/receipt.pdf)`, one per line. `None`
@@ -645,15 +723,18 @@ mod tests {
     fn the_words_of_a_draft_hold_no_pin() {
         let pin = json!({"name": "f.pdf", "path": "/home/ines/f.pdf", "size": 1, "sha256": "ab".repeat(32)});
         let only = json!({"body": "hi", "attachments": [pin]});
-        assert_eq!(without_files(&only), json!({"body": "hi"}));
+        assert_eq!(words("mail_reply", &only), json!({"body": "hi"}));
         let mixed = json!({"body": "hi", "attachments": [pin, "/tmp/stray.txt"]});
         assert_eq!(
-            without_files(&mixed),
+            words("mail_reply", &mixed),
             json!({"body": "hi", "attachments": ["/tmp/stray.txt"]})
         );
-        let forward = json!({"attachments": [{"number": 1, "name": "a.pdf"}]});
-        assert_eq!(without_files(&forward), forward);
-        assert_eq!(without_files(&json!({"attachments": []})), json!({}));
+        let forward = json!({"to":"desk@example.edu", "cc":"team@example.com",
+            "attachments": [{"number": 1, "name": "a.pdf"}]});
+        assert_eq!(words("mail_forward", &forward), forward);
+        let new = json!({"to":"desk@example.edu", "cc":"team@example.com"});
+        assert_eq!(words("mail_send", &new), new);
+        assert_eq!(words("mail_reply", &json!({"attachments": []})), json!({}));
     }
 
     #[test]
@@ -792,6 +873,69 @@ mod tests {
             attach(&mut plain, "attachments", None).unwrap();
             assert_eq!(plain, before);
         }
+    }
+
+    /// A release-only argument reaches a server on a release and on nothing
+    /// else, and only a server that says it takes it; it is never staged.
+    #[test]
+    fn a_release_only_argument_is_the_releases_alone() {
+        let keys = &["expect_recipients", "recipients"];
+        let held = json!({"body": "hi", "expect_recipients": {"to": ["priya@example.edu"]}});
+
+        let why = release_only_refusal(&held, keys, false, keys).unwrap();
+        assert_eq!(
+            why,
+            "`expect_recipients` is set when a reviewed draft is released, and never by a \
+             call. Nothing was sent. Leave it out."
+        );
+        assert_eq!(release_only_refusal(&held, keys, true, keys), None);
+        let why = release_only_refusal(&held, keys, true, &[]).unwrap();
+        assert!(
+            why.contains("older than this mecha") && why.contains("Nothing was sent."),
+            "{why}"
+        );
+        // Not set is not held: an ordinary call is untouched on every path,
+        // and an older server is no reason to refuse it.
+        for plain in [json!({"body": "hi"}), json!({"expect_recipients": null})] {
+            for releasing in [false, true] {
+                assert_eq!(release_only_refusal(&plain, keys, releasing, &[]), None);
+            }
+            assert!(release_only_at_staging(&plain, keys).is_ok());
+        }
+        let why = release_only_at_staging(&held, keys).unwrap_err();
+        assert!(why.contains("never by a call"), "{why}");
+        let both = json!({"expect_recipients": {}, "recipients": {}});
+        let why = release_only_refusal(&both, keys, true, &["expect_recipients"]).unwrap();
+        assert!(why.contains("`recipients`"), "{why}");
+        assert!(release_only_at_staging(&json!({"recipients":null}), keys).is_err());
+    }
+
+    /// A server says it takes the argument in the entry's `_meta`, where no
+    /// model reads, and anything else there is "it does not".
+    #[test]
+    fn a_server_says_what_it_takes_from_a_release_outside_its_schema() {
+        assert_eq!(RELEASE_ONLY_META, "mecha-factory.ai/release-only");
+        let key = "expect_recipients";
+        let says = |meta: Value| server_takes_release_only(&json!({"_meta": meta}), key);
+        assert!(says(json!({RELEASE_ONLY_META: ["expect_recipients"]})));
+        assert!(says(
+            json!({RELEASE_ONLY_META: ["other", "expect_recipients"]})
+        ));
+        for no in [
+            json!({}),
+            json!({RELEASE_ONLY_META: []}),
+            json!({RELEASE_ONLY_META: ["other"]}),
+            json!({RELEASE_ONLY_META: "expect_recipients"}),
+            json!({RELEASE_ONLY_META: true}),
+            json!(null),
+        ] {
+            assert!(!says(no.clone()), "{no}");
+        }
+        // The schema naming it is not the server saying so.
+        assert!(!server_takes_release_only(
+            &json!({"inputSchema": {"properties": {"expect_recipients": {}}}}),
+            key
+        ));
     }
 
     /// The jail decides what may be pinned, and a model cannot hand in a

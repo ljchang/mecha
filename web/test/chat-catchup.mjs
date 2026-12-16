@@ -16,6 +16,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { autoFrom } from '../src/lib/chat-auto.js';
 import { placeDrafts, supersededBy, unfilled } from '../src/lib/chat-drafts.js';
+import { approveRequest } from '../src/lib/reply-recipients.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const src = fs.readFileSync(path.join(here, '..', 'src', 'lib', 'Chat.svelte'), 'utf8');
@@ -50,6 +51,7 @@ function page({ drafts = false } = {}) {
     'placeDrafts',
     'supersededBy',
     'unfilled',
+    'approveRequest',
     `let entries = [], running = false, partialRun = false, liveFrom = 0, doneSeq = 0;
      let task, incognito, todo, taint, model, mode, auto, usage, error = null;
      let gone = false, key = 'k', viewSignal = null, loadGen = 0, todoGen = 0;
@@ -70,7 +72,7 @@ function page({ drafts = false } = {}) {
        get gone() { return gone; },
        done() { doneSeq += 1; },
      };`
-  )(fetch, autoFrom, placeDrafts, supersededBy, unfilled);
+  )(fetch, autoFrom, placeDrafts, supersededBy, unfilled, approveRequest);
   p.wire = wire;
   return p;
 }
@@ -271,6 +273,54 @@ function is(actual, expected, what) {
     await sending;
     is([card(p).busy, card(p).error], [false, 'nope'], 'a failed send frees the card on the page and says why');
     is(card(p).draft.error, 'the mailbox refused it', 'and the card is read again, for what the store now says');
+  }
+
+  // A reply is sent with the recipients its card read, so the release is
+  // held to them. One whose recipients were not read is not sent at all:
+  // nothing goes on the wire, the card says why, and it reads them again.
+  {
+    const held = { ...object, tool: 'mail__mail_reply', args: { thread_id: 't1', body_markdown: 'hi' } };
+    const p = await opened();
+    take(p, '/api/outbox/d1').resolve(reply(200, held));
+    await tick();
+    const unread = p.release('d1');
+    take(p, '/api/outbox/d1').resolve(reply(200, held));
+    await unread;
+    is(waiting(p, '/approve'), 0, 'a reply whose recipients were not read is not sent');
+    is(
+      [card(p).busy, card(p).error, card(p).rereadRecipients],
+      [false, 'its recipients were not read, so it was not sent', 1],
+      'the card says why and asks for them again'
+    );
+
+    card(p).recipients = { status: 'ok', to: ['priya@example.edu'], cc: [] };
+    const sending = p.release('d1');
+    const sent = take(p, '/api/outbox/d1/approve');
+    is(
+      [sent.opts.method, JSON.parse(sent.opts.body)],
+      ['POST', { recipients: { to: ['priya@example.edu'], cc: [] } }],
+      'with them read, the release carries the list the card showed'
+    );
+    // A re-read rebuilds the card. The list it read is kept with it: the
+    // draft on screen has not changed, so nothing would read one again.
+    await reread(p);
+    is(card(p).recipients?.to, ['priya@example.edu'], 'a re-read keeps the recipients the card read');
+    is(card(p).rereadRecipients, 1, 'and its count of reads asked for');
+    sent.resolve(reply(200));
+    await sending;
+    is(p.entries.at(-1).state, 'sent', 'and the card becomes the sent line');
+  }
+
+  // Anything that is not a reply goes as it did, with nothing to read first.
+  {
+    const p = await opened();
+    take(p, '/api/outbox/d1').resolve(reply(200, { ...object, tool: 'mail__mail_send', args: { to: 'priya@example.edu' } }));
+    await tick();
+    const sending = p.release('d1');
+    const sent = take(p, '/api/outbox/d1/approve');
+    is([sent.opts.method, sent.opts.body], ['POST', undefined], 'a new mail is released as before');
+    sent.resolve(reply(200));
+    await sending;
   }
 
   // The same race, and the send works: the card on the page becomes the line.

@@ -590,13 +590,10 @@ with per-run rates and explicit denominators, and each sensored
 [charter line](/docs/features/appraisal/charter)'s level beside its per-item
 reading (`charter_readings` in `--json`). See [Run quality](/docs/features/learning/run-quality).
 
-`appraise` is the third question: not what runs cost, nor how they went, but how
-they went **against what they were for** — the signed error per channel and the
-label derived from it. Nothing is stored; each appraisal is derived on the spot
-from transcripts, outcomes, drafts, questions, front-door records, clean
-correction reflections, and the charter. Read the separate positive/negative
-valence alongside the label counts, goal-confirmation coverage, and source
-readability flags. The one paid pass, `--probe`, is off by default; in
+`appraise` shows how runs went **against what they were for**. It derives
+signed errors from transcripts and recorded outcomes. Read the counts by
+channel and owner act alongside goal coverage and source readability.
+The paid pass, `--probe`, is off by default. In
 `--json` its `probe` object is `null` when it did not run, which is a
 different fact from finding nothing. `appraiser` is always `null`: that
 pass is retired, not merely skipped.
@@ -614,7 +611,7 @@ mecha sessions health --days 30
 mecha sessions health --json | jq '.by_model'
 mecha sessions appraise --days 30
 mecha sessions appraise --days 7 --probe --max-probes 10
-mecha sessions appraise --json | jq '.labels'
+mecha sessions appraise --json | jq '.channels'
 cat "$(mecha sessions path 20260805T091500)"
 mecha sessions programs --replay
 ```
@@ -1112,13 +1109,10 @@ due date every time somebody changed a status.
 
 **Closing a task appraises the run that served it.** The transition *into*
 `done` or `dropped` — and only that transition, once — builds an appraisal off
-the session the task was delegated to and prints the verdict. A `done` closure
-whose label names residue — or whose run was cut short — may stage a follow-up
-task for it; a `distress` closure does not, because a rejected draft or a steer
-is a verdict you already delivered with nothing in it to put on the board; a
-`dropped` one never does, because dropping is you declining the work rather than
-accepting mediocre work, and proposing a follow-up there would override the
-decision you just made. All of it is best-effort: the status change lands
+the linked session and prints positive and negative event counts. A `done`
+closure may stage a follow-up for work cut short. A rejected draft or a steer
+alone triggers none. A `dropped` closure never stages a follow-up.
+The status change lands whether or not the appraisal does. See
 whether or not the appraisal does. See
 [Appraisal reference](/docs/features/appraisal/reference#closing-a-task-appraises-it).
 
@@ -2521,8 +2515,8 @@ mecha model [list|use|cancel-switch] [ARGS] [--json]
 | `use` | `<NAME>` | A provider entry or a router model name. Loads it and waits until it is resident. |
 | `use` | `--now` | Don't wait for the runs using the loaded model: ask each to stop at its next safe point, give them 15 s, then switch. A reply in progress ends early. Without it, the switch waits for every run to finish, with no time limit. For a switch already waiting on the same model, `--now` hurries that switch instead of being refused as a second one. |
 | `use` | `--wait-secs <N>` | Give up on the *load* after this many seconds (default 600; a cold load measured 33–39 s). Separately bounds a loaded model that stays busy answering a request before the load: the router won't evict a busy model, so the switch asks again each second meanwhile, still cancellable and still hurried by `--now`. The wait for runs before either is not bounded. |
-| `cancel-switch` | | Withdraw every pending switch, on every router — the way out of one whose `mecha model use` is gone or whose file can't be read, which every run on that router would otherwise wait for. A live switch is better stopped with Ctrl-C where it runs. |
-| `list`, `use` | `--json` | Machine-readable output. An unreachable router is listed with `"reachable": false`. `list` also gives each router's `pending_switch` (its target, the runs it waits for, `readable: false` for a switch file nobody can read, which only `cancel-switch` clears, and `past_the_wait` once nothing is left to hurry or withdraw: the router has answered the load, or `--now` is about to unload the old model) and, per model, `would_not_follow`: why default runs would not follow it once it is loaded. The web chat's model chip reads this. |
+| `cancel-switch` | | Ask waiting switches on every router to withdraw and clear files left by exited switchers. A load already under way finishes before waiting runs start. Use `mecha model list` to check the result. |
+| `list`, `use` | `--json` | Machine-readable output. An unreachable router is listed with `"reachable": false`. `list` also gives each router's `pending_switch` (its target, the runs it waits for, `readable: false` for a switch file nobody can read, which `cancel-switch` clears if the switcher has exited, and `past_the_wait` once nothing is left to hurry or withdraw: the router has answered the load, or `--now` is about to unload the old model) and, per model, `would_not_follow`: why default runs would not follow it once it is loaded. The web chat's model chip reads this. |
 
 Behind a router, `--model` on any command selects as well as names: `mecha run
 --model qwen3.8-27b "…"` loads that model, evicting the one that was loaded,

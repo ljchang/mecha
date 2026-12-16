@@ -753,27 +753,6 @@ pub struct AgentConfig {
     /// is the whole ablation. The counters stay: this removes the sensors,
     /// never the record.
     pub sensors_in_brief: bool,
-    /// Hand the diagnostician the clean appraisals of the episodes its
-    /// candidate may be selected from (`diagnose::Evidence::with_appraisals`,
-    /// row 2f of `APPRAISAL-WIRING-DESIGN.md`) — the pool minus the uniform
-    /// holdout, never the holdout. On by default; off is a *stage* lever for
-    /// a lifetime experiment (`appraisals_in_brief`). Off withholds the section by
-    /// omission: the brief reads less, never something else. **No command
-    /// reads it now**: the nightly pass that drew the pool was removed with
-    /// `mecha harness`, and the key stays so a config naming it still loads.
-    pub appraisals_in_brief: bool,
-    /// Hand the diagnostician a closed-set digest of each episode its
-    /// candidate may be selected from (`diagnose::Evidence::with_digests`,
-    /// P9 of `HARNESS-EVOLUTION-DESIGN.md`) — the pool minus the uniform
-    /// holdout, never the holdout — and require its proposal to cite one.
-    /// On by default. A brief carrying them opens private **and untrusted**,
-    /// so on a night with digests the diagnostician's model-chosen fetch is
-    /// refused and its `web_search` runs blind backends at quick depth from
-    /// the first turn; off restores both, and withholds the digests and the
-    /// citation rule with them. Off is also a *stage* lever (`digests_in_brief`), so a
-    /// lifetime experiment can measure what the digests are worth. **No
-    /// command reads it now**, as `appraisals_in_brief` above.
-    pub digests_in_brief: bool,
     /// Deliver the situation brief a front-end assembled
     /// (`brief::SituationBrief`, recorded on every run that has one) into the
     /// run's first user turn, as words and bands (`brief::render`), in the
@@ -783,23 +762,6 @@ pub struct AgentConfig {
     /// `mecha exp` (`Lever::SituationBrief`) before it ships on. Off leaves
     /// the recording exactly as it was.
     pub situation_brief: bool,
-    /// Serve up to three past **clean** appraisals of the run's situation
-    /// and goal through `goal_context`, on demand — never pushed, never the
-    /// prefix (`APPRAISAL-WIRING-DESIGN.md` I2, built as 2c-2). **Off by
-    /// default**: retrieved memory can cost more than it returns, so it is
-    /// the lever stage of the design's "shadow, then measure, then arm"
-    /// (§1, decision 7), measured with and without by `mecha exp`
-    /// (`Lever::PastAppraisals`) before it ships on.
-    pub past_appraisals: bool,
-    /// Let `goal_context` serve **planning success examples**: the tool
-    /// sequence of a clean session the owner verified — a task closed
-    /// `done` and not reopened, a workflow closed, a question answered
-    /// whose session then completed — toward the goal asked about, in the
-    /// run's situation (`APPRAISAL-WIRING-DESIGN.md` L2, built as 2e-4b-1,
-    /// R40). On demand, never the prefix. **Off by default**, for the reason
-    /// `past_appraisals` is: measured with and without by `mecha exp`
-    /// (`Lever::SuccessExamples`) before it ships on.
-    pub success_examples: bool,
     /// Appraise the run while it runs: at each decision point the harness
     /// asks a quarantined pass what the moment means for the run's goals
     /// and stores the answer (`SITUATED-APPRAISAL-DESIGN.md` §6 step 1).
@@ -808,15 +770,6 @@ pub struct AgentConfig {
     /// the run is using. On, it still needs a local model serving at least
     /// two slots, and a build with memory.
     pub in_run_appraisal: bool,
-    /// Let `mecha reflect` set a verified success beside a correction in its
-    /// region: the reflector's behaviour frame gains one sentence and the
-    /// correction's message a block naming the owner's act and the success
-    /// session's tool sequence (`APPRAISAL-WIRING-DESIGN.md` L2, built as
-    /// 2e-4b-2, R43). A **stage** lever (`StageLever::ContrastEvidence`),
-    /// read by `reflect` and never by a run. **Off by default**: with it off
-    /// the reflector's prompt is the bytes it was, and it is turned on only
-    /// after a measured run.
-    pub contrast_evidence: bool,
 }
 
 impl Default for AgentConfig {
@@ -848,13 +801,8 @@ impl Default for AgentConfig {
             predictive_compaction: true,
             carried_state: true,
             sensors_in_brief: true,
-            appraisals_in_brief: true,
-            digests_in_brief: true,
             situation_brief: false,
-            past_appraisals: false,
-            success_examples: false,
             in_run_appraisal: false,
-            contrast_evidence: false,
         }
     }
 }
@@ -2430,13 +2378,24 @@ struct AgentLayer {
     predictive_compaction: Option<bool>,
     carried_state: Option<bool>,
     sensors_in_brief: Option<bool>,
-    appraisals_in_brief: Option<bool>,
-    digests_in_brief: Option<bool>,
     situation_brief: Option<bool>,
+    in_run_appraisal: Option<bool>,
+    /// Removed on 2026-12-14 with the mechanisms they switched (past
+    /// appraisals and planning success examples through `goal_context`,
+    /// contrast evidence for the reflector). Still read, so a config file
+    /// that names one loads instead of failing the start; never applied,
+    /// and one set to `true` is said once (the `[web] voices_dir`
+    /// precedent).
     past_appraisals: Option<bool>,
     success_examples: Option<bool>,
-    in_run_appraisal: Option<bool>,
     contrast_evidence: Option<bool>,
+    /// Removed the same way, with the two sections of the diagnostician's
+    /// brief they switched (clean appraisals; episode digests and the
+    /// citation rule). These two were on by default, and every rendered
+    /// config — a trial home's, `mecha config show` — wrote them as `true`,
+    /// so it is one set to `false` that is said once.
+    appraisals_in_brief: Option<bool>,
+    digests_in_brief: Option<bool>,
     timezone: Option<String>,
 }
 
@@ -2550,23 +2509,32 @@ impl ConfigLayer {
             if let Some(v) = a.sensors_in_brief {
                 t.sensors_in_brief = v;
             }
-            if let Some(v) = a.appraisals_in_brief {
-                t.appraisals_in_brief = v;
-            }
-            if let Some(v) = a.digests_in_brief {
-                t.digests_in_brief = v;
-            }
             if let Some(v) = a.situation_brief {
                 t.situation_brief = v;
             }
-            if let Some(v) = a.past_appraisals {
-                t.past_appraisals = v;
-            }
-            if let Some(v) = a.contrast_evidence {
-                t.contrast_evidence = v;
-            }
-            if let Some(v) = a.success_examples {
-                t.success_examples = v;
+            // Removed keys: read so the file loads, applied to nothing. Said
+            // when a file set one away from what its default was.
+            let removed: Vec<&str> = [
+                ("past_appraisals", a.past_appraisals == Some(true)),
+                ("success_examples", a.success_examples == Some(true)),
+                ("contrast_evidence", a.contrast_evidence == Some(true)),
+                ("appraisals_in_brief", a.appraisals_in_brief == Some(false)),
+                ("digests_in_brief", a.digests_in_brief == Some(false)),
+            ]
+            .into_iter()
+            .filter(|(_, set)| *set)
+            .map(|(key, _)| key)
+            .collect();
+            if !removed.is_empty() {
+                // Once per process, as the moved `[web] voices_dir` is: a
+                // long-lived `serve` re-reads the global file every turn.
+                static REMOVED: std::sync::Once = std::sync::Once::new();
+                REMOVED.call_once(|| {
+                    tracing::warn!(
+                        "[agent] {} was removed on 2026-12-14 and is ignored",
+                        removed.join(", ")
+                    )
+                });
             }
             if let Some(v) = a.in_run_appraisal {
                 t.in_run_appraisal = v;
@@ -3767,6 +3735,42 @@ mod tests {
             winner.voice.voices_dir.as_deref(),
             Some(Path::new("/srv/new"))
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The `[agent]` keys removed since 2026-12-14 still load — on or
+    /// off — and set nothing: the rendered config names none of them. Fails
+    /// with the keys dropped from the layer, where a file naming one is a
+    /// parse error at every start.
+    #[test]
+    fn the_removed_agent_keys_still_load_and_set_nothing() {
+        let dir = std::env::temp_dir().join(format!("mecha-removed-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        for value in ["true", "false"] {
+            std::fs::write(
+                &path,
+                format!(
+                    "[agent]\npast_appraisals = {value}\nsuccess_examples = {value}\n\
+                     contrast_evidence = {value}\nappraisals_in_brief = {value}\n\
+                     digests_in_brief = {value}\nmax_turns = 7\n"
+                ),
+            )
+            .unwrap();
+            let mut cfg = Config::default();
+            cfg.merge_file(&path, LayerTrust::Global).unwrap();
+            assert_eq!(cfg.agent.max_turns, 7, "the rest of [agent] applies");
+            let shown = toml::to_string(&cfg).unwrap();
+            for key in [
+                "past_appraisals",
+                "success_examples",
+                "contrast_evidence",
+                "appraisals_in_brief",
+                "digests_in_brief",
+            ] {
+                assert!(!shown.contains(key), "{key} is applied to nothing");
+            }
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

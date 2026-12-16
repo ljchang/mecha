@@ -596,7 +596,7 @@ item after a closure. Interventions become reflections (`reflect`, per
 `learning::Trigger`) and reflections become rules in the next run's cached
 prefix (`learn --auto`). The homeostat's aggregates enter the
 diagnostician's brief (`diagnose::Evidence`) and come out as config
-overrides (`harness ruminate`). Prioritised replay by |valence| (§3.9 of the
+overrides (`harness ruminate`, removed on 2026-12-14). Prioritised replay by |valence| (§3.9 of the
 appraisal review; a `feat/prioritised-replay` worktree exists at `main`
 with no commits) would decide which sessions those probes spend their
 budget on. None of it is visible inside the run it was computed from. The
@@ -638,7 +638,9 @@ and the gate are shared; only the driver differs.
 - **`lifetime`** — one *home* per (arm × seed × repetition), an ordered task
   sequence, and a **schedule** of loop stages between tasks: *after every
   task, `reflect`; after every fifth, `learn --auto` then `validate`; after
-  every tenth, `harness ruminate`.* Sequence and schedule live in the
+  every tenth, `harness ruminate`.* (That stage was removed on 2026-12-14:
+  `[schedule] ruminate` is still read and runs nothing.) Sequence and
+  schedule live in the
   manifest; the store is
   `~/.mecha/experiments/<exp>/trials/<trial>/home/`. Answers Q2.
 - **`ensemble`** — N actor processes, an isolated mailbox root, topology in
@@ -724,7 +726,8 @@ closures, workflows and questions), so a single trial's arm is the control
 until a lifetime's tasks close. `plan_reinjection`,
 `declared_checks` and `appraiser` are not levers until their switch
 exists. The stage levers as built are `reflect`, `learn`, `validate`,
-`retire`, `ruminate`, `sensors_in_brief`, `appraisals_in_brief`, `digests_in_brief` and `contrast_evidence` (`experiment::StageLever`; `appraisals_in_brief` since `APPRAISAL-WIRING-DESIGN.md` 2f, `digests_in_brief` since `HARNESS-EVOLUTION-DESIGN.md` P9, `contrast_evidence` since 2e-4b-2 — the one that ships off, so an arm measures it on through its environment's `config.toml` and names it in `stages_off` only to force it off).
+`retire`, `ruminate` (since 2026-12-14 a kept name that runs nothing, as
+`contrast_evidence` is), `sensors_in_brief`, `appraisals_in_brief`, `digests_in_brief` and `contrast_evidence` (`experiment::StageLever`; `appraisals_in_brief` since `APPRAISAL-WIRING-DESIGN.md` 2f, `digests_in_brief` since `HARNESS-EVOLUTION-DESIGN.md` P9, `contrast_evidence` since 2e-4b-2 — the one that ships off, so an arm measures it on through its environment's `config.toml` and names it in `stages_off` only to force it off).
 
 Loop-stage levers, `lifetime` only:
 
@@ -733,11 +736,11 @@ Loop-stage levers, `lifetime` only:
 | `reflect:<trigger>` | `reflect`, per `learning::Trigger` | one trigger's reflections — the way the follow-up channel (86% of live interventions, never counterfactually probed) gets its first measurement |
 | `learn` | `learn --auto` | consolidation into rules; reflections are still mined |
 | `validate` | `validate` | the probes, probation release, retirement |
-| `ruminate` | `harness ruminate` | config overrides |
+| `ruminate` | `harness ruminate` — removed on 2026-12-14; the name is kept and runs nothing | config overrides |
 | `followup_staging` | `tasks set` → `worth_a_follow_up` | the board item after a closure |
 | `prioritised_replay` | unbuilt | the \|valence\| ordering; the arm without it draws uniformly, which is `sample.rs` as it stands |
 | `sensors_in_brief` | **none** | the homeostat's and guilt's entry into `diagnose::Evidence` |
-| `appraisals_in_brief` | **none** | the clean appraisals' entry into `diagnose::Evidence` — the appraisal-off preset's reach into `harness ruminate` (2f) |
+| `appraisals_in_brief` | **none** | the clean appraisals' entry into `diagnose::Evidence` — the appraisal-off preset's reach into `harness ruminate` (2f; that command was removed on 2026-12-14) |
 | `contrast_evidence` | **none** | a verified success set beside a correction in its region when `reflect` runs (2e-4b-2, R43); off by default |
 
 **"The whole system off" is the bare arm, and it already exists** — it is

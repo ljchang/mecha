@@ -686,6 +686,13 @@ pub struct RunRecord {
     pub tool_calls: u32,
     #[serde(default)]
     pub tool_errors: u32,
+    /// Calls a policy, a hook or an approver refused. Kept apart from
+    /// `tool_errors` on that field's own rule, and `Option` because a row
+    /// from before the count was kept knows nothing: read as zero, it would
+    /// say a run was refused nothing, and [`crate::conclusion`] asks
+    /// whether a run was refused *everything*.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_denied: Option<u32>,
     /// The run decided it was done with its last call failed. See
     /// [`crate::agent::RunOutcome::ended_on_failed_call`] — worth recording
     /// here above all, because nobody is reading the answer that reported
@@ -747,6 +754,7 @@ impl RunRecord {
             staged: 0,
             tool_calls: 0,
             tool_errors: 0,
+            tool_denied: None,
             ended_on_failed_call: false,
             taint: Taint::default(),
             stop_cause: None,

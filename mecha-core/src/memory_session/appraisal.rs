@@ -315,6 +315,40 @@ impl SessionMemory {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn legacy_capture_loads() {
+        use crate::memory_session::{SessionMemory, SessionMemoryRequest};
+        let root = std::env::temp_dir().join(crate::session::Session::new_id());
+        for dir in ["db", "keys"] {
+            crate::create_private_dir(&root.join(dir)).unwrap();
+        }
+        let request = SessionMemoryRequest {
+            protocol: "ordinary-session-memory-v1".into(),
+            db: root.join("db/test.memory-prototype.sqlite"),
+            key_file: root.join("keys/key"),
+            authority: root.join("authority"),
+            domain: "fixture".into(),
+            account: "fixture".into(),
+            scopes: Default::default(),
+        };
+        SessionMemory::initialize(&request).unwrap();
+        let memory = SessionMemory::open_for_recovery(&request).unwrap();
+        let row = serde_json::json!({
+            "id": "apr-old", "session_id": "s1", "at": "2026-10-01T00:00:00Z",
+            "interpretation": "One check passed.", "lessons": ["retired"],
+            "affect": "neutral", "valence": {"positive": 1.0}
+        });
+        memory.keep("s1:appraisal".into(), row.to_string()).unwrap();
+        let kept = memory.appraisals_kept().unwrap();
+        assert_eq!((kept.unreadable, kept.appraisals.len()), (0, 1));
+        assert_eq!(kept.appraisals[0].interpretation, "One check passed.");
+        assert!(serde_json::to_value(&kept.appraisals[0])
+            .unwrap()
+            .get("lessons")
+            .is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     /// Recall leaves a connector out by its prefix, so the connector this
     /// module writes under must carry it: without this, a rename here
     /// would serve appraisal prose to any run that searched for its words.

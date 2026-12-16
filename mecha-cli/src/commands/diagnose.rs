@@ -14,7 +14,9 @@
 
 use crate::{setup, GlobalOpts};
 use anyhow::{Context, Result};
-use mecha_core::diagnose::{diagnose_system, lifted, parse_proposal, Evidence, Proposal};
+use mecha_core::diagnose::{
+    diagnose_system, lifted, parse_proposal, Evidence, Proposal, DIAGNOSE_INSTRUCTION,
+};
 use mecha_core::message::Block;
 use mecha_core::runlog::{Corpus, Scan};
 use mecha_core::session::Session;
@@ -450,27 +452,13 @@ pub enum DiagnosisOutcome {
     Quoted {
         run: String,
     },
-    /// Refused: the brief showed episodes and the proposal did not cite a
-    /// moment in one of them (P9) — refused before any measurement is paid
-    /// for, and never recorded, like a quoted one.
-    Uncited {
-        why: String,
-    },
     Proposal(Proposal),
 }
 
 /// The diagnostician's narrowed options: read-only, no outbox, no learned
-/// rules, no past appraisals, no success examples, global config only.
+/// rules, global config only.
 ///
 /// A function so the narrowing is testable without a provider.
-/// `no_past_appraisals` is the holdout half of row 2f (R38): the brief carries
-/// the draw's remainder only, and `goal_context` is a second reader of the
-/// same store with no holdout filter, so it is off here as `no_learned_rules`
-/// is — "the confirming slice is one its author never read about" holds for
-/// the run, not only for the brief (found on review of #329).
-/// `no_success_examples` is the same argument one store over (2e-4b-1): a
-/// success example names a session and its tool sequence, read through
-/// `goal_context` with no holdout filter, and a held-out episode can be one.
 fn diagnostician_opts(
     global: &GlobalOpts,
     system: String,
@@ -482,8 +470,6 @@ fn diagnostician_opts(
         system: Some(system),
         no_outbox: true,
         no_learned_rules: true,
-        no_past_appraisals: true,
-        no_success_examples: true,
         // Its run reads other sessions' records: not a run to appraise.
         no_in_run_appraisal: true,
         global_config_only: true,
@@ -608,31 +594,19 @@ pub async fn run_diagnostician(global: &GlobalOpts, evidence: &Evidence) -> Resu
     } else {
         "The provider adapter ignores effort. Do not propose effort changes: they cannot affect a run."
     };
-    // Through `Evidence::conversation`, which opens it carrying private data
-    // when a clean appraisal rides in the brief (row 2f): the interlock knows
-    // only what the conversation's taint tells it.
-    let mut convo = evidence.conversation(&format!("{}\n{applicability}", evidence.instruction()));
+    let mut convo = evidence.conversation(&format!("{DIAGNOSE_INSTRUCTION}\n{applicability}"));
     let outcome = prepared.agent.run(&mut convo, None).await?;
 
-    let Some(mut proposal) = parse_proposal(&outcome.text) else {
+    let Some(proposal) = parse_proposal(&outcome.text) else {
         return Ok(Diagnosis {
             reply: outcome.text,
             outcome: DiagnosisOutcome::NoProposal,
         });
     };
-    // `check_citation` also drops a citation when the brief showed nothing
-    // to cite.
-    if let Err(why) = evidence.check_citation(&mut proposal) {
-        return Ok(Diagnosis {
-            reply: outcome.text,
-            outcome: DiagnosisOutcome::Uncited { why },
-        });
-    }
 
     // What it read, so a lifted sentence can be caught. Every tool result in
     // the conversation — the source it opened, the pages it fetched, the
-    // searches it ran — and, through `lifted`, the appraisals its brief
-    // carried (row 2f): one check over one list of sources.
+    // searches it ran.
     // And what any program it ran read (`CODE-MODE-DESIGN.md` §7): a handle's
     // bytes never enter a result, but a program can `peek` them into one, or
     // lift them a pass at a time. A child's too, `trusted_output` or not:
@@ -653,7 +627,7 @@ pub async fn run_diagnostician(global: &GlobalOpts, evidence: &Evidence) -> Resu
         .map(String::as_str)
         .chain(convo.program_calls.iter().filter_map(|p| p.text()))
         .collect();
-    let quoted = lifted(&proposal, &refs, evidence);
+    let quoted = lifted(&proposal, &refs);
 
     Ok(Diagnosis {
         reply: outcome.text,
@@ -724,10 +698,6 @@ pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
                  sentence in the prompt prefix is the longest-lived thing in this system."
             );
         }
-        DiagnosisOutcome::Uncited { why } => {
-            println!("── proposal ──");
-            println!("REFUSED: {why}");
-        }
         DiagnosisOutcome::Proposal(proposal) => {
             println!("── proposal ──");
             println!("class:     {:?}", proposal.class);
@@ -775,24 +745,13 @@ pub fn shell_quote(value: &str) -> String {
 mod tests {
     use super::*;
 
-    /// Found on review of #329: the diagnostician's run is narrowed off past
-    /// appraisals as well as learned rules, so `goal_context` — a second
-    /// reader of the appraisal store with no holdout filter — cannot hand it
-    /// a held-out episode's appraisal on a night whose owner turned
-    /// `[agent] past_appraisals` on — nor, since 2e-4b-1, a held-out
-    /// session's tool sequence as a success example. And the other
-    /// narrowings stay.
+    /// The diagnostician's run is narrowed: no learned rules, no outbox,
+    /// read-only, the global config only.
     #[test]
-    fn the_diagnostician_reads_no_past_appraisals_through_goal_context() {
+    fn the_diagnostician_run_is_narrowed() {
         let global = GlobalOpts::default();
-        assert!(
-            !global.no_past_appraisals,
-            "not vacuous: the default reads them"
-        );
+        assert!(!global.no_learned_rules, "not vacuous");
         let opts = diagnostician_opts(&global, "sys".into(), None);
-        assert!(opts.no_past_appraisals);
-        assert!(!global.no_success_examples, "not vacuous either");
-        assert!(opts.no_success_examples);
         assert!(opts.no_learned_rules && opts.no_outbox && opts.read_only);
         assert!(opts.global_config_only && !opts.yes);
         assert_eq!(opts.system.as_deref(), Some("sys"));
