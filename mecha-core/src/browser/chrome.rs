@@ -720,7 +720,13 @@ pub async fn run_inside() -> Result<i32> {
     let (mut from, mut to) = (from, to);
     let connections = async {
         loop {
-            let (socket, _) = listener.accept().await?;
+            let Ok((socket, _)) = listener.accept().await else {
+                // One aborted connection, or a moment without descriptors,
+                // is not a browser that is gone. Asking again at once does
+                // not clear either.
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                continue;
+            };
             relay_connection(&mut opener, socket)?;
         }
     };
