@@ -19,7 +19,7 @@ no content, names no session, and writes nothing to the home.
 | It | Rule |
 |---|---|
 | Reads | Session files in `Session::default_dir()`, through `Session::list_counting`; the tool surfaces a session cites (`surface::SurfaceStore::load`); for eligibility (checks 7 and 11) and grouping, the question store, the run markers and the trigger ledger; for outcome joins, the outbox, the expectation verdicts and the closure ledger |
-| Never reads | Persona chats (`persona::Store::sessions_dir`, a different directory), experiment trial homes, the memory store, the knowledge graph, mail, anything over a network |
+| Never reads | Persona chats (`persona::Store::sessions_dir`, a different directory), any home but the one it is run in (run inside an experiment's trial home it counts that home's sessions, §2, and no other's), the memory store, the knowledge graph, mail, anything over a network |
 | Asks | No model and no server |
 | Writes | A report to standard output, and the same as JSON on request. Nothing under the mecha home, no ledger, no cache |
 | Puts in the report | Counts, and values from closed vocabularies in the code (`SessionKind`, `StopCause`, `concepts::Kind`, the exclusion reasons of §3). **Never** a session id, a title, a workspace path, a tool or server name, an argument, a result, a digest of any of those, or a pattern key |
@@ -97,7 +97,7 @@ Reported as counts of eligible sessions.
 | Has call records | Any per-call execution record is present. Zero until design step 1 is deployed; the reader for it is one function behind a version check |
 | Effects known | Always "unknown" in version 1 (design §4: not recoverable for past runs) |
 | Surface cited | `RunConfig::tools_hash` is recorded |
-| Shapes known | That hash loads from `SurfaceStore`. Absent is not empty: without it a tool's input shape (`concepts::ToolShape::of`) is unknown and the session cannot support an arrangement |
+| Shapes known | That hash loads from `SurfaceStore`. Absent is not empty: without it a tool's input shape (`concepts::ToolShape::of`) is unknown and the session cannot support an arrangement. `SurfaceStore::load` answers nothing for a blob that is absent, unreadable or torn alike, so this column cannot say which; the gap between it and "surface cited" is the size of the unknown, and §7.2's counts are read against it |
 | Result origin recorded | Every tool result has an entry in `Message::tool_provenance`. A missing entry reads as outside content, as `tool::pattern::calls` does |
 
 ## 5. Grouping: what counts as one origin
