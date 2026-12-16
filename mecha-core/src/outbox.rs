@@ -544,8 +544,8 @@ impl OutboxItem {
     pub fn mineable_as_writing(&self) -> bool {
         self.writing_outcome() == Some(WritingOutcome::SentEdited)
             && self.owners_edit()
-            && crate::carried::without_files(&self.args)
-                != crate::carried::without_files(&self.args_before)
+            && crate::carried::words(&self.tool, &self.args)
+                != crate::carried::words(&self.tool, &self.args_before)
     }
 
     /// Who edited this item — `None` when nobody did (no edit was recorded
@@ -661,10 +661,8 @@ impl OutboxItem {
     /// D3 carried to releases, 2026-09-27). `mecha outbox approve -y` is a
     /// command a model's `shell` can run, and a run that releases its own
     /// draft unchanged has not been told it drafted well by anyone. Every
-    /// reader that counts an unchanged release as the owner's +1.0 or as an
-    /// owner-verified success reads this, never `writing_outcome` alone; a
-    /// release from before the stamp (`resolved_by` absent) reads `unknown`
-    /// and counts as neither — fail closed.
+    /// reader that counts an unchanged release as the owner's +1.0 reads
+    /// this. Changing recipients is an act even when the writing stands.
     ///
     /// `writing_outcome` itself stays structural (what happened to the
     /// draft), so `WritingTally` keeps its denominator.
@@ -685,7 +683,7 @@ impl OutboxItem {
     pub fn drafting_verdict_signs(&self) -> bool {
         match self.status.as_str() {
             "rejected" => matches!(self.resolved_by, None | Some(Actor::Owner)),
-            "sent" if self.edited() => {
+            "sent" if self.writing_outcome() == Some(WritingOutcome::SentEdited) => {
                 self.owners_edit()
                     || (self.edited_by.is_none()
                         && matches!(self.resolved_by, None | Some(Actor::Owner)))
@@ -712,12 +710,9 @@ impl OutboxItem {
     /// that is a `SentUnchanged` too (#352), so this is never read as the
     /// owner's judgement on its own. The owner's verdict is
     /// [`Self::owners_unchanged_release`] (the release stamped `owner`) and,
-    /// for an edit, [`Self::owners_edit`]; every reader that counts a release
-    /// as the owner's +1.0, an owner-verified success or the owner's writing
-    /// reads those. Two readers take this alone: `WritingTally`, labelled as
-    /// the structural count it is ("sent unedited"), and
-    /// `success::sent_unchanged`, which yields only the *candidates* that
-    /// `success::derive` then gates on `owners_unchanged_release`.
+    /// for an edit, [`Self::owners_edit`]. `WritingTally` and
+    /// `success::sent_unchanged` count the words as unchanged when only
+    /// the recipients changed. `success::derive` also checks who released it.
     ///
     /// `None` for anything that says nothing about drafting — a pending item
     /// (undecided), a rejected one (never went out, and its reason is the
@@ -737,9 +732,15 @@ impl OutboxItem {
         if self.author() != Author::Model {
             return None;
         }
-        Some(match self.edited() {
-            true => WritingOutcome::SentEdited,
-            false => WritingOutcome::SentUnchanged,
+        Some(if !self.edited() {
+            WritingOutcome::SentUnchanged
+        } else if self.args.get("recipients") != self.args_before.get("recipients")
+            && crate::carried::without_recipients(&self.tool, &self.args)
+                == crate::carried::without_recipients(&self.tool, &self.args_before)
+        {
+            WritingOutcome::SentReaddressed
+        } else {
+            WritingOutcome::SentEdited
         })
     }
 }
@@ -782,7 +783,9 @@ pub enum WritingOutcome {
     /// It went out as drafted. Positive evidence of the owner's only under
     /// [`OutboxItem::owners_unchanged_release`].
     SentUnchanged,
-    /// It was rewritten before it went out. The owner's correction, which
+    /// The owner changed who the reply reached and left the writing alone.
+    SentReaddressed,
+    /// Something besides the recipients changed. The owner's correction, which
     /// `reflect` mines, only under [`OutboxItem::owners_edit`].
     SentEdited,
 }
@@ -804,7 +807,9 @@ impl WritingTally {
         let mut tally = WritingTally::default();
         for item in items {
             match item.writing_outcome() {
-                Some(WritingOutcome::SentUnchanged) => tally.unchanged += 1,
+                Some(WritingOutcome::SentUnchanged | WritingOutcome::SentReaddressed) => {
+                    tally.unchanged += 1
+                }
                 Some(WritingOutcome::SentEdited) => tally.edited += 1,
                 None => {}
             }
@@ -2147,10 +2152,133 @@ pub fn with_body(args: &Value, body: &str) -> Option<Value> {
     Some(args)
 }
 
+/// One edit shared by the readers of a draft's fate. Nothing about
+/// the words, stamps or timing distinguishes it from a plain release.
+#[cfg(test)]
+pub(crate) fn readdressed_reply() -> OutboxItem {
+    let args = serde_json::json!({"thread_id":"t1", "body_markdown":"Thursday works."});
+    let mut item: OutboxItem = serde_json::from_value(serde_json::json!({
+        "id":"d1", "session_id":"s1", "call_id":"c1", "tool":"mail__mail_reply",
+        "status":"sent", "args":args, "args_before":args, "summary":"a reply",
+        "created_at":"2026-09-20T12:00:00Z", "resolved_at":"2026-09-20T13:00:00Z",
+        "edited_by":"owner", "resolved_by":"owner"
+    }))
+    .unwrap();
+    item.args["recipients"] = serde_json::json!({
+        "to":["desk@example.edu"], "cc":["chair@example.com"],
+        "answers":{"id":"m1","from":"sender@example.edu"}
+    });
+    item
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn readdressed_counts_as_unchanged_writing_only() {
+        let mut item = readdressed_reply();
+        assert!(item.edited() && item.owners_edit());
+        assert_eq!(
+            item.writing_outcome(),
+            Some(WritingOutcome::SentReaddressed)
+        );
+        assert!(!item.owners_unchanged_release());
+        assert!(!item.mineable_as_writing());
+        assert_eq!(
+            WritingTally::of([&item]),
+            WritingTally {
+                unchanged: 1,
+                edited: 0
+            }
+        );
+        item.args["body_markdown"] = json!("Friday works.");
+        assert!(item.mineable_as_writing());
+        assert_eq!(item.writing_outcome(), Some(WritingOutcome::SentEdited));
+    }
+
+    fn assessed_reply() -> OutboxItem {
+        use crate::anticipation::{Evidence, Prediction, Source, Verification};
+        let mut item = readdressed_reply();
+        item.status = "pending".into();
+        item.resolved_by = None;
+        item.resolved_at = None;
+        let evidence = Evidence {
+            verification: Verification::Passed,
+            verification_evidence: Some("checked the date".into()),
+            ..Default::default()
+        };
+        let p = Prediction::new(item.args_before.clone(), evidence, Source::Owner, true);
+        item.predictions.push(p.into());
+        item
+    }
+
+    #[test]
+    fn readdressed_guided_reply_needs_a_fresh_assessment() {
+        let item = assessed_reply();
+        let why = item.ensure_prediction_ready().unwrap_err().to_string();
+        assert!(why.contains("draft changed since assessment"), "{why}");
+        assert!(!why.contains("recipients"));
+    }
+
+    #[test]
+    fn readdressed_reply_changes_the_prediction() {
+        let item = assessed_reply();
+        let p = item.predictions[0].known().unwrap();
+        assert_eq!(
+            item.prediction_resolution(p),
+            crate::anticipation::Resolution::Changed
+        );
+    }
+
+    #[test]
+    fn readdressed_outcome_cannot_be_attributed_to_the_model() {
+        use crate::anticipation::{OutcomeInput, Verdict};
+        let root = scratch("readdressed-outcome");
+        let store = OutboxStore::open(&root).unwrap();
+        let draft = readdressed_reply();
+        let item = store
+            .stage(
+                &draft.tool,
+                OutboxKind::Message,
+                draft.args_before,
+                Taint::default(),
+                Provenance::default(),
+            )
+            .unwrap();
+        store
+            .update_args(&item.id, draft.args, Actor::Owner)
+            .unwrap();
+        // Assess after the edit so only the attribution check can refuse it.
+        let assessed = store
+            .anticipate(&item.id, Default::default(), false)
+            .unwrap();
+        store.begin_delivery(&item.id).unwrap();
+        store.resolve(&item.id, "sent", None, Actor::Owner).unwrap();
+        let mut input = OutcomeInput {
+            prediction_id: assessed
+                .predictions
+                .last()
+                .unwrap()
+                .known()
+                .unwrap()
+                .id
+                .clone(),
+            verdict: Verdict::ErrorExposed,
+            evidence: "The date was wrong.".into(),
+            attributable_to_mecha: true,
+            supersedes: None,
+        };
+        let why = store
+            .record_outcome(&item.id, input.clone())
+            .unwrap_err()
+            .to_string();
+        assert!(why.contains("unchanged model-authored"), "{why}");
+        input.attributable_to_mecha = false;
+        store.record_outcome(&item.id, input).unwrap();
+        let _ = std::fs::remove_dir_all(root);
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let dir =

@@ -408,7 +408,7 @@ pub fn tool_definitions(names: &[String], file: &crate::accounts::AccountsFile) 
             // Taken from mecha's release of a reviewed reply and from
             // nothing else, so it is said here and left out of the schema
             // above, which is what a model is shown (`held_to`).
-            "_meta": {(crate::mcp::RELEASE_ONLY_KEY): ["expect_recipients"]}
+            "_meta": {(crate::mcp::RELEASE_ONLY_KEY): ["expect_recipients", "recipients"]}
         },
         {
             "name": "mail_forward",
@@ -2461,12 +2461,10 @@ pub(crate) fn reply_addressing_of(
     }))
 }
 
-/// The list a release was approved for, as `expect_recipients` carries it:
+/// The To and Cc on a pin or an owner edit.
 /// `{"to": [..], "cc": [..]}`, addresses as text. `Err` names what is wrong
 /// with it. No To refuses: it names nobody the owner approved.
-pub(crate) fn expected_recipients(
-    arg: &Value,
-) -> Result<crate::microsoft::graph_mail::Exactly, String> {
+fn recipient_list(arg: &Value, key: &str) -> Result<crate::microsoft::graph_mail::Exactly, String> {
     let list = |field: &str| -> Result<Vec<String>, String> {
         match arg.get(field) {
             None | Some(Value::Null) => Ok(Vec::new()),
@@ -2476,18 +2474,20 @@ pub(crate) fn expected_recipients(
                     a.as_str()
                         .map(|a| a.trim().to_string())
                         .filter(|a| !a.is_empty())
-                        .ok_or_else(|| format!("expect_recipients.{field} must be addresses"))
+                        .ok_or_else(|| format!("{key}.{field} must be addresses"))
                 })
                 .collect(),
-            Some(_) => Err(format!("expect_recipients.{field} must be a list")),
+            Some(_) => Err(format!("{key}.{field} must be a list")),
         }
     };
     if !arg.is_object() {
-        return Err("expect_recipients must be an object with `to` and `cc`".into());
+        return Err(format!("{key} must be an object with `to` and `cc`"));
     }
     let (to, cc) = (list("to")?, list("cc")?);
     if to.is_empty() {
-        return Err("expect_recipients names nobody in `to`".into());
+        return Err(format!(
+            "{key} names nobody in `to`. A reply needs at least one To address."
+        ));
     }
     Ok(crate::microsoft::graph_mail::Exactly { to, cc })
 }
@@ -2525,6 +2525,88 @@ pub(crate) fn expect_recipients_refusal(
     ))
 }
 
+/// Find the message the reply would answer before looking at the owner's
+/// list. Using the recorded id as the selector would hide a moved thread.
+pub(crate) fn reviewed_reply<'a>(
+    args: &Value,
+    thread_id: &str,
+    emails: &'a [Email],
+    self_address: Option<&str>,
+    reply_all: bool,
+    from_only: bool,
+) -> Result<(&'a Email, Option<crate::microsoft::graph_mail::Exactly>), String> {
+    let wanted = args.get("message_id").and_then(Value::as_str);
+    let target = reply_target(emails, wanted).ok_or_else(|| match wanted {
+        Some(mid) => format!("no message `{mid}` in thread {thread_id}"),
+        None => format!("thread {thread_id} has no messages"),
+    })?;
+    // The sender the owner approved, checked against the one the selector
+    // found (a narrowing). An owner's list does not stand in for it: where
+    // a draft carries one it is checked as before.
+    if let Some(expected) = args.get("expect_from") {
+        let expected = expected
+            .as_str()
+            .ok_or("expect_from must be a string address")?;
+        if let Some(why) = expect_from_refusal(target, expected) {
+            return Err(why);
+        }
+    }
+    // The owner's own list (DRAFTS-HOME-DESIGN.md §3.5). It chooses who
+    // the reply reaches, so the rule is not asked and nothing is compared
+    // with it. Only a release may carry it, and only when the owner's own
+    // edit wrote it: the harness checks both, since this server cannot tell
+    // a release from any other call. It is left out of the schema and said
+    // in the entry's `_meta` (`mcp::RELEASE_ONLY_KEY`).
+    if let Some(edit) = args.get("recipients") {
+        let list = recipient_list(edit, "recipients")?;
+        // Each entry becomes one mailbox in a header on Gmail and one
+        // address on a Graph draft. Neither may expand to a second address.
+        for address in list.to.iter().chain(&list.cc) {
+            if mecha_core::mail_rules::engine::parsed_address(address).is_none() {
+                return Err("recipients needs one bare address per To or Cc entry".into());
+            }
+        }
+        let answers = &edit["answers"];
+        let id = answers["id"]
+            .as_str()
+            .filter(|id| !id.trim().is_empty())
+            .ok_or("recipients.answers.id must name the message reviewed")?;
+        if !answers["from"].is_string() {
+            return Err("recipients.answers.from must record the sender reviewed".into());
+        }
+        // The list was chosen for one message. With no comparison against
+        // the rule, this is the only check that notices the thread moving.
+        if id != target.provider_id {
+            return Err(
+                "this reply would answer a different message from the one reviewed. \
+                        Nothing was sent. Review it again."
+                    .into(),
+            );
+        }
+        return Ok((target, Some(list)));
+    }
+    // A narrowing, never a widening: the reply answers one person, the
+    // message's From (MAIL-RULES-DESIGN.md §5.4). A mail rule's staged
+    // reply sets it.
+    if from_only {
+        if let Some(why) = from_only_refusal(target, self_address, reply_all) {
+            return Err(why);
+        }
+    }
+    // The list the owner approved on a review that showed it, against the
+    // list the thread gives now. It never names a recipient: mecha's rule
+    // does. A release can tell a server that knows the argument from an
+    // older one that would ignore it and send, while no model is shown it.
+    let held = held_to(
+        args.get("expect_recipients"),
+        target,
+        self_address,
+        reply_all,
+        from_only,
+    )?;
+    Ok((target, held))
+}
+
 /// What `expect_recipients` decides for a reply to `target`: `Ok(None)`
 /// when the call carries none, `Ok(Some(list))` when the thread still gives
 /// the list that was approved, and `Err` with the refusal otherwise.
@@ -2538,7 +2620,7 @@ pub(crate) fn held_to(
     let Some(arg) = arg.filter(|v| !v.is_null()) else {
         return Ok(None);
     };
-    let approved = expected_recipients(arg)?;
+    let approved = recipient_list(arg, "expect_recipients")?;
     let now = held_recipients(target, self_address, reply_all, from_only)?;
     match expect_recipients_refusal(&now, &approved) {
         Some(why) => Err(why),
@@ -3736,64 +3818,35 @@ impl MailTools {
                 // The thread read finds the account the reply goes out from —
                 // the one the thread arrived in — the target message, and, for
                 // Gmail, the addressing to synthesize the reply from.
-                let (account, emails) =
-                    match self.locate_thread(account_arg.as_deref(), &thread_id).await {
-                        Ok(found) => found,
-                        // Reads only: a thread no account can find refuses the
-                        // reply before it is attempted.
-                        Err(e) => return refuse(e),
-                    };
+                let (account, emails) = match self
+                    .locate_thread(account_arg.as_deref(), &thread_id)
+                    .await
+                {
+                    Ok(found) => found,
+                    // Reads only: a thread no account can find refuses the
+                    // reply before it is attempted, held or not, and says
+                    // the read is what failed.
+                    Err(e) => {
+                        return refuse(format!("could not read the thread this reply answers: {e}"))
+                    }
+                };
                 let reply_all = args
                     .get("reply_all")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
-                let wanted = str_arg("message_id");
-                let target = reply_target(&emails, wanted.as_deref());
-                let Some(target) = target else {
-                    return refuse(match wanted {
-                        Some(mid) => format!("no message `{mid}` in thread {thread_id}"),
-                        None => format!("thread {thread_id} has no messages"),
-                    });
-                };
-                // A narrowing, never a widening: the reply answers one
-                // person, the message's From (MAIL-RULES-DESIGN.md §5.4).
-                // A mail rule's staged reply sets it.
                 let from_only = args
                     .get("from_only")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
-                if from_only {
-                    if let Some(why) =
-                        from_only_refusal(target, account.address.as_deref(), reply_all)
-                    {
-                        return refuse(why);
-                    }
-                }
-                // The recipient the owner approved, checked against the one
-                // the selector found (a narrowing, like `from_only`).
-                if let Some(expected) = args.get("expect_from") {
-                    let Some(expected) = expected.as_str() else {
-                        return refuse("expect_from must be a string address".to_string());
-                    };
-                    if let Some(why) = expect_from_refusal(target, expected) {
-                        return refuse(why);
-                    }
-                }
-                // The list the owner approved on a review that showed it,
-                // against the list the thread gives now. It never names a
-                // recipient: mecha's rule does. It is left out of the
-                // schema and said in the entry's `_meta`
-                // (`mcp::RELEASE_ONLY_KEY`), so a release can tell a server
-                // that knows it from an older one that would ignore it and
-                // send, while no model is shown it.
-                let held = match held_to(
-                    args.get("expect_recipients"),
-                    target,
+                let (target, held) = match reviewed_reply(
+                    args,
+                    &thread_id,
+                    &emails,
                     account.address.as_deref(),
                     reply_all,
                     from_only,
                 ) {
-                    Ok(held) => held,
+                    Ok(reply) => reply,
                     Err(why) => return refuse(why),
                 };
 
@@ -3819,7 +3872,8 @@ impl MailTools {
                         // addressed it, so the result says to whom. It goes
                         // by the draft that keeps the quoted message, files
                         // or none.
-                        let addressed = !from_only && only.is_some();
+                        let addressed =
+                            (!from_only || args.get("recipients").is_some()) && only.is_some();
                         // Recipients mecha names are the whole list, so
                         // Graph is not also asked for everyone.
                         let reply_all = reply_all && only.is_none();
@@ -6065,6 +6119,113 @@ mod tests {
         assert_eq!(to, "priya@x.edu, bob@y.com");
     }
 
+    fn owner_list() -> Value {
+        json!({"to":["desk@example.edu","office@example.com"],"cc":["chair@example.edu"],
+            "answers":{"id":"1","from":"sender@example.edu"}})
+    }
+
+    #[test]
+    fn readdressed_gmail_reply_has_only_the_owners_headers_in_thread() {
+        let original = crate::google::gmail::parse_gmail_message(
+            crate::google::gmail::HeaderRead::Full,
+            &json!({"id":"1","threadId":"t1","payload":{"headers":[
+                {"name":"From","value":"sender@example.edu"},
+                {"name":"Subject","value":"Plans"},
+                {"name":"Message-ID","value":"<original@example.edu>"}
+            ]}}),
+        );
+        let messages = [original];
+        let args = json!({"recipients":owner_list(), "expect_from":"sender@example.edu"});
+        let (target, only) = reviewed_reply(&args, "t1", &messages, None, false, true).unwrap();
+        let (to, cc, subject) = gmail_reply_fields_to(target, &only.unwrap());
+        let raw = crate::google::gmail::build_gmail_raw_message(
+            &to,
+            &subject,
+            "Yes.",
+            cc.as_deref(),
+            None,
+            target.message_id.as_deref(),
+        )
+        .unwrap();
+        assert!(raw
+            .starts_with("To: desk@example.edu, office@example.com\r\nCc: chair@example.edu\r\n"));
+        assert!(raw.contains("In-Reply-To: <original@example.edu>"));
+        assert!(!raw.contains("Bcc:") && !raw.contains("sender@example.edu"));
+    }
+
+    #[test]
+    fn readdressed_replies_require_one_to_address_and_a_recorded_target() {
+        let gmail = email("sender@example.edu", &[], &[], "Plans");
+        let outlook = crate::microsoft::graph_mail::parse_outlook_message(&json!({
+            "id":"1","from":{"emailAddress":{"address":"sender@example.edu"}}
+        }));
+        for message in [gmail, outlook] {
+            let messages = [message];
+            let mut args = json!({"recipients": owner_list()});
+            let refusal = |args: &Value| {
+                reviewed_reply(args, "t1", &messages, None, false, false).unwrap_err()
+            };
+            args["recipients"]["to"] = json!([]);
+            let why = refusal(&args);
+            assert!(why.contains("at least one To address"), "{why}");
+            args["recipients"]["to"] = json!(["a@example.edu, b@example.edu"]);
+            assert!(refusal(&args).contains("one bare address"));
+            args["recipients"] = owner_list();
+            args["recipients"]["answers"] = Value::Null;
+            assert!(refusal(&args).contains("answers.id"));
+            args["recipients"] = Value::Null;
+            assert!(refusal(&args).contains("must be an object"));
+        }
+    }
+
+    #[test]
+    fn readdressed_reply_checks_the_selected_message_and_expect_from() {
+        let original = email("sender@example.edu", &[], &[], "Plans");
+        let mut later = original.clone();
+        later.provider_id = "2".into();
+        let thread = [original, later];
+        let mut args = json!({"recipients":owner_list()});
+        assert!(reviewed_reply(&args, "t1", &[], None, false, false)
+            .unwrap_err()
+            .contains("no messages"));
+        let check = |args: &Value| reviewed_reply(args, "t1", &thread, None, false, false);
+        assert!(check(&args).unwrap_err().contains("different message"));
+        args["message_id"] = json!("missing");
+        assert!(check(&args).unwrap_err().contains("no message"));
+        args["message_id"] = json!("1");
+        assert_eq!(check(&args).unwrap().0.provider_id, "1");
+        args["expect_from"] = json!("other@example.edu");
+        assert!(check(&args).unwrap_err().contains("expect_from"));
+    }
+
+    #[test]
+    fn untouched_reply_still_compares_the_pin() {
+        let messages = [email("sender@example.edu", &[], &[], "Plans")];
+        let args = json!({"expect_recipients":owner_list()});
+        let why = reviewed_reply(&args, "t1", &messages, None, false, false).unwrap_err();
+        assert!(
+            why.contains("desk@example.edu") && why.contains("sender@example.edu"),
+            "{why}"
+        );
+    }
+
+    #[tokio::test]
+    async fn readdressed_reply_still_needs_a_readable_thread() {
+        for provider in [Provider::Google, Provider::Outlook] {
+            let mut tools = tools_over(&["work"], None);
+            tools.accounts[0].provider = provider;
+            let args = json!({"thread_id":"t1","body_markdown":"Yes.","account":"gone",
+                "recipients":owner_list()});
+            let refusal = tools.dispatch("mail_reply", &args).await.unwrap();
+            assert!(refusal.is_error && refusal.not_dispatched);
+            assert!(
+                refusal.text.contains("could not read the thread"),
+                "{}",
+                refusal.text
+            );
+        }
+    }
+
     /// A reply approved on a review that showed its recipients goes only
     /// while the thread still gives that list. The case it exists for: the
     /// approval was made looking at a reply to one person, and by the
@@ -6207,8 +6368,11 @@ mod tests {
         let reply = defs.iter().find(|d| d["name"] == "mail_reply").unwrap();
         assert_eq!(
             reply["_meta"]["mecha-factory.ai/release-only"],
-            json!(["expect_recipients"])
+            json!(["expect_recipients", "recipients"])
         );
+        assert!(reply["inputSchema"]["properties"]
+            .get("recipients")
+            .is_none());
         for def in &defs {
             assert!(
                 !def["inputSchema"].to_string().contains("expect_recipients"),

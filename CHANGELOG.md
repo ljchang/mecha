@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The owner can re-address a staged reply through `mecha outbox edit --json`.**
+  Only the owner can release that edit. The reply stays in its thread and
+  stops if it would answer a different message. Changing only To or Cc
+  keeps the draft's wording out of writing corrections.
 - **Session files record what happened to each tool call.** You can tell
   which calls ran, which went to the outbox, which you declined and which
   the harness blocked. Each entry includes the order calls finished and

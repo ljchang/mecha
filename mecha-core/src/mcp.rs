@@ -1182,6 +1182,10 @@ impl McpClient {
                 let background =
                     asks_background && effect != Some(crate::tool::effect::Effect::Workspace);
 
+                let release_only = self
+                    .first_party
+                    .map(|s| crate::tool::effect::release_only_arg(s, &remote_name))
+                    .unwrap_or_default();
                 Some(McpTool {
                     says_saved: self
                         .first_party
@@ -1189,10 +1193,12 @@ impl McpClient {
                     carries_files: self
                         .first_party
                         .is_some_and(|s| crate::tool::effect::carries_files(s, &remote_name)),
-                    release_only: self
-                        .first_party
-                        .and_then(|s| crate::tool::effect::release_only_arg(s, &remote_name))
-                        .map(|key| (key, crate::carried::server_takes_release_only(&t, key))),
+                    release_only,
+                    server_takes: release_only
+                        .iter()
+                        .copied()
+                        .filter(|key| crate::carried::server_takes_release_only(&t, key))
+                        .collect(),
                     background,
                     persona: None,
                     effect,
@@ -1548,11 +1554,10 @@ struct McpTool {
     /// mecha's own table says this tool sends workspace files
     /// (`effect::carries_files`): pinned at staging, attached at release.
     carries_files: bool,
-    /// The argument mecha's own table keeps for the release of a reviewed
-    /// draft (`effect::release_only_arg`), refused on any other call, and
-    /// whether this server says it takes it
-    /// (`carried::server_takes_release_only`).
-    release_only: Option<(&'static str, bool)>,
+    /// The table reserves these even on an older server. Check support
+    /// per argument so a server that knows the pin can still enforce it.
+    release_only: &'static [&'static str],
+    server_takes: Vec<&'static str>,
     /// The server asked for this tool's calls to run as background jobs.
     background: bool,
     /// The persona this form serves, when a persona chat holds it (§9).
@@ -1641,8 +1646,8 @@ impl Tool for McpTool {
         self.carries_files.then_some(crate::carried::ARG)
     }
 
-    fn release_only_arg(&self) -> Option<&'static str> {
-        self.release_only.map(|(key, _)| key)
+    fn release_only_arg(&self) -> &'static [&'static str] {
+        self.release_only
     }
 
     async fn call(&self, mut input: Value, ctx: &ToolCtx) -> Result<ToolOutput> {
@@ -1650,19 +1655,17 @@ impl Tool for McpTool {
         // server cannot tell the two apart, so it is stopped here. On a
         // release the server's own word is asked, as it is for the files
         // below: one that does not take the argument would send unheld.
-        if let Some((key, server_takes)) = self.release_only {
-            if let Some(why) = crate::carried::release_only_refusal(
-                &input,
-                key,
-                ctx.outbox_release.is_some(),
-                server_takes,
-            ) {
-                // The harness's own refusal: counted with denials, not as
-                // a tool that failed.
-                let mut out = ToolOutput::refusal(why);
-                out.not_dispatched = true;
-                return Ok(out);
-            }
+        if let Some(why) = crate::carried::release_only_refusal(
+            &input,
+            self.release_only,
+            ctx.outbox_release.is_some(),
+            &self.server_takes,
+        ) {
+            // The harness's own refusal: counted with denials, not as
+            // a tool that failed.
+            let mut out = ToolOutput::refusal(why);
+            out.not_dispatched = true;
+            return Ok(out);
         }
         // Before anything else, the deferral included: a send with files
         // leaves only on the release of a reviewed draft, with the bytes the
@@ -2503,6 +2506,8 @@ for line in sys.stdin:
                 "annotations": {"openWorldHint": True}}
         if "marked" in sys.argv:
             tool["_meta"] = {"mecha-factory.ai/release-only": ["expect_recipients"]}
+        if "both" in sys.argv:
+            tool["_meta"] = {"mecha-factory.ai/release-only": ["expect_recipients", "recipients"]}
         result = {"tools": [tool]}
     elif method == "tools/call":
         got = msg["params"].get("arguments", {})
@@ -2512,6 +2517,35 @@ for line in sys.stdin:
     sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": result}) + "\n")
     sys.stdout.flush()
 "#;
+
+    #[tokio::test]
+    async fn readdressed_calls_require_release_and_support_for_the_second_key() {
+        let root = attachment_root("owner-list");
+        let releasing = ToolCtx {
+            outbox_release: Some(root.join("outbox")),
+            ..in_chat(&root)
+        };
+        let args = json!({"recipients":{"to":["desk@example.edu"]}});
+        for mark in ["both", "marked"] {
+            let tool = scripted_tool(&root, "mecha-mail", REPLY_SERVER, true, &[mark]).await;
+            for input in [args.clone(), json!({"recipients":null})] {
+                let out = tool.call(input, &in_chat(&root)).await.unwrap();
+                assert!(
+                    out.is_error && out.not_dispatched && out.content.contains("never by a call"),
+                    "{}",
+                    out.content
+                );
+            }
+            let out = tool.call(args.clone(), &releasing).await.unwrap();
+            if mark == "both" {
+                assert!(
+                    out.content.contains("REACHED") && out.content.contains("desk@example.edu")
+                );
+            } else {
+                assert!(out.not_dispatched && out.content.contains("older than this mecha"));
+            }
+        }
+    }
 
     /// The held list reaches the mail server on a release and on nothing
     /// else, through the tool a run is really given: mecha's table, the
@@ -2534,7 +2568,10 @@ for line in sys.stdin:
 
         // The operator's mail server, saying it takes the list.
         let tool = scripted_tool(&root, "mecha-mail", REPLY_SERVER, true, &["marked"]).await;
-        assert_eq!(tool.release_only_arg(), Some("expect_recipients"));
+        assert_eq!(
+            tool.release_only_arg(),
+            &["expect_recipients", "recipients"]
+        );
         assert!(
             !tool
                 .input_schema()
@@ -2583,7 +2620,7 @@ for line in sys.stdin:
         // tool the table speaks for.
         let root = attachment_root("release-only-theirs");
         let theirs = scripted_tool(&root, "mecha-mail", REPLY_SERVER, false, &["marked"]).await;
-        assert_eq!(theirs.release_only_arg(), None);
+        assert!(theirs.release_only_arg().is_empty());
     }
 
     /// `source` as a server connected under `program`, as the operator's
