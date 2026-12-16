@@ -11,10 +11,14 @@ use std::sync::Arc;
 struct Fixture {
     root: std::path::PathBuf,
     cfg: McpServerConfig,
+    _scratch: Option<mecha_core::testdir::TestDir>,
 }
 impl Fixture {
     fn new(mode: &str) -> Self {
-        Self::in_workspace(support::tmpdir("selected-graph"), mode)
+        let dir = mecha_core::testdir::TestDir::new("selected-graph");
+        let mut fixture = Self::in_workspace(dir.to_path_buf(), mode);
+        fixture._scratch = Some(dir);
+        fixture
     }
 
     fn in_workspace(root: std::path::PathBuf, mode: &str) -> Self {
@@ -33,7 +37,11 @@ impl Fixture {
             env: [("GRAPH_FIXTURE_MODE".into(), mode.into())].into(),
             ..Default::default()
         };
-        Self { root, cfg }
+        Self {
+            root,
+            cfg,
+            _scratch: None,
+        }
     }
 }
 

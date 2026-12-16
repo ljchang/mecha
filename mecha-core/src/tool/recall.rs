@@ -263,15 +263,15 @@ mod tests {
     use crate::session::{Record, SessionMeta};
     use crate::tool::ToolCtx;
 
-    fn write_transcript(records: &[Record]) -> PathBuf {
-        let path =
-            std::env::temp_dir().join(format!("mecha-recall-{}.jsonl", uuid::Uuid::new_v4()));
+    fn write_transcript(records: &[Record]) -> (crate::testdir::TestDir, PathBuf) {
+        let dir = crate::testdir::TestDir::new("recall");
+        let path = dir.join("transcript.jsonl");
         let body: String = records
             .iter()
             .map(|r| serde_json::to_string(r).unwrap() + "\n")
             .collect();
         std::fs::write(&path, body).unwrap();
-        path
+        (dir, path)
     }
 
     fn meta() -> Record {
@@ -300,7 +300,7 @@ mod tests {
     #[tokio::test]
     async fn finds_content_a_rewrite_dropped() {
         let dropped = Message::assistant(vec![Block::text("the magic number is 74656")]);
-        let path = write_transcript(&[
+        let (_dir, path) = write_transcript(&[
             meta(),
             Record::Message(Message::user("compute the magic number")),
             Record::Message(dropped),
@@ -334,7 +334,7 @@ mod tests {
     #[tokio::test]
     async fn a_rewritten_duplicate_matches_once() {
         let kept = Message::user("the anchor phrase");
-        let path = write_transcript(&[
+        let (_dir, path) = write_transcript(&[
             meta(),
             Record::Message(kept.clone()),
             Record::Rewrite {
@@ -351,7 +351,7 @@ mod tests {
 
     #[tokio::test]
     async fn matching_is_case_insensitive_and_labelled_by_block_kind() {
-        let path = write_transcript(&[
+        let (_dir, path) = write_transcript(&[
             meta(),
             Record::Message(Message::tool_results(vec![Block::ToolResult {
                 tool_use_id: "t1".into(),
@@ -367,7 +367,7 @@ mod tests {
 
     #[tokio::test]
     async fn zero_matches_reports_the_corpus_size_not_an_error() {
-        let path = write_transcript(&[meta(), Record::Message(Message::user("hello"))]);
+        let (_dir, path) = write_transcript(&[meta(), Record::Message(Message::user("hello"))]);
         let out = run(&Recall::new(path), json!({"query": "absent"})).await;
         assert!(!out.is_error);
         assert!(out.content.contains("no matches"));
@@ -384,7 +384,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_empty_query_is_refused() {
-        let path = write_transcript(&[meta()]);
+        let (_dir, path) = write_transcript(&[meta()]);
         let out = run(&Recall::new(path), json!({"query": "  "})).await;
         assert!(out.is_error);
     }
@@ -394,7 +394,7 @@ mod tests {
         let records: Vec<Record> = std::iter::once(meta())
             .chain((0..5).map(|i| Record::Message(Message::user(format!("needle row {i}")))))
             .collect();
-        let path = write_transcript(&records);
+        let (_dir, path) = write_transcript(&records);
         let out = run(
             &Recall::new(path),
             json!({"query": "needle", "max_matches": 2}),

@@ -743,22 +743,15 @@ mod tests {
     use crate::tool::ask::Asker;
     use crate::tool::ToolCtx;
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "mecha-questions-test-{name}-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        dir
-    }
-
-    fn store(name: &str) -> QuestionStore {
-        QuestionStore::open(scratch(name)).unwrap()
+    fn store(name: &str) -> (crate::testdir::TestDir, std::sync::Arc<QuestionStore>) {
+        let dir = crate::testdir::TestDir::new(&format!("questions-test-{name}"));
+        let store = QuestionStore::open(dir.as_path()).unwrap();
+        (dir, std::sync::Arc::new(store))
     }
 
     #[test]
     fn a_parked_question_is_open_and_carries_its_session() {
-        let s = store("park");
+        let (_dir, s) = store("park");
         let q = s
             .park(
                 "Which address should the letter go to?",
@@ -780,7 +773,7 @@ mod tests {
 
     #[test]
     fn answering_records_the_words_and_closes_it_once() {
-        let s = store("answer");
+        let (_dir, s) = store("answer");
         let q = s
             .park(
                 "Which one?",
@@ -808,7 +801,7 @@ mod tests {
     /// transcript a resume reads back.
     #[test]
     fn abandoning_leaves_the_answer_empty() {
-        let s = store("abandon");
+        let (_dir, s) = store("abandon");
         let q = s
             .park(
                 "Which one?",
@@ -841,7 +834,7 @@ mod tests {
 
     #[test]
     fn a_question_is_found_by_its_printed_tail() {
-        let s = store("tail");
+        let (_dir, s) = store("tail");
         let q = s
             .park("a?", vec![], "sess", None, None, Taint::default(), None)
             .unwrap();
@@ -851,7 +844,7 @@ mod tests {
 
     #[test]
     fn an_ambiguous_prefix_is_an_error_rather_than_a_guess() {
-        let s = store("find");
+        let (_dir, s) = store("find");
         let a = s
             .park("a?", vec![], "sess", None, None, Taint::default(), None)
             .unwrap();
@@ -872,7 +865,7 @@ mod tests {
     /// uncancelled and the slot held.
     #[tokio::test]
     async fn asking_parks_the_question_and_stops_the_run() {
-        let s = std::sync::Arc::new(store("asker"));
+        let (_dir, s) = store("asker");
         let asker = ParkingAsker::new(std::sync::Arc::clone(&s), "sess-7", Some("task-3".into()));
 
         let cancel = tokio_util::sync::CancellationToken::new();
@@ -910,7 +903,7 @@ mod tests {
     /// next to it — a pair no reader has to recover from prose.
     #[tokio::test]
     async fn a_parked_question_keeps_the_goal_beside_the_answer() {
-        let s = std::sync::Arc::new(store("goal"));
+        let (_dir, s) = store("goal");
         let asker = ParkingAsker::new(std::sync::Arc::clone(&s), "sess-8", Some("task-4".into()));
         let ctx = ToolCtx {
             workspace: PathBuf::from("/w/a"),
@@ -986,7 +979,7 @@ mod tests {
     /// pointer seeds nothing.
     #[test]
     fn a_resume_is_seeded_with_the_answered_questions_pointer() {
-        let s = store("seed");
+        let (_dir, s) = store("seed");
         let q = s
             .park(
                 "I take the goal to be: x (serves task:t4)\n\nWhich?",
@@ -1051,8 +1044,7 @@ mod tests {
     /// reason.
     #[tokio::test]
     async fn a_store_that_cannot_write_leaves_the_run_alive() {
-        let dir = scratch("broken");
-        let s = std::sync::Arc::new(QuestionStore::open(&dir).unwrap());
+        let (dir, s) = store("broken");
         std::fs::remove_dir_all(&dir).unwrap();
 
         let asker = ParkingAsker::new(s, "sess-7", None);
@@ -1076,7 +1068,7 @@ mod tests {
     /// looking clean. The later stamp only sharpens it.
     #[tokio::test]
     async fn taint_is_recorded_when_the_question_is_parked() {
-        let s = std::sync::Arc::new(store("taint"));
+        let (_dir, s) = store("taint");
         let asker = ParkingAsker::new(std::sync::Arc::clone(&s), "sess-7", None);
         let ctx = ToolCtx {
             taint: Some(Taint {
@@ -1101,7 +1093,7 @@ mod tests {
     /// post-run stamp that two `?` operators could skip.
     #[tokio::test]
     async fn a_context_with_no_taint_parks_as_untrusted() {
-        let s = std::sync::Arc::new(store("taint-unknown"));
+        let (_dir, s) = store("taint-unknown");
         let asker = ParkingAsker::new(std::sync::Arc::clone(&s), "sess-7", None);
         asker
             .ask_in(&ToolCtx::default(), "Which address?", &[])
@@ -1117,7 +1109,7 @@ mod tests {
     /// grows, and so must this.
     #[tokio::test]
     async fn the_stamp_can_only_add_taint_never_remove_it() {
-        let s = std::sync::Arc::new(store("taint-merge"));
+        let (_dir, s) = store("taint-merge");
         let asker = ParkingAsker::new(std::sync::Arc::clone(&s), "sess-7", None);
         asker
             .ask_in(&ToolCtx::default(), "Which address?", &[])
@@ -1132,7 +1124,7 @@ mod tests {
         );
 
         // And it does still sharpen a known-clean one upward.
-        let s2 = std::sync::Arc::new(store("taint-merge-2"));
+        let (_dir2, s2) = store("taint-merge-2");
         let a2 = ParkingAsker::new(std::sync::Arc::clone(&s2), "sess-8", None);
         let clean = ToolCtx {
             taint: Some(Taint::default()),
@@ -1180,7 +1172,7 @@ mod tests {
     /// asker, a delegation's, still parks `background`.
     #[tokio::test]
     async fn an_asker_built_to_resume_as_a_chat_parks_chat_questions() {
-        let s = std::sync::Arc::new(store("resume-chat"));
+        let (_dir, s) = store("resume-chat");
         let chat =
             ParkingAsker::new(std::sync::Arc::clone(&s), "sess-c", None).resuming(Resume::Chat);
         let ctx = ToolCtx {
@@ -1201,7 +1193,7 @@ mod tests {
     /// read the open copy by the time the answer lands.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_taint_stamp_never_reopens_an_answered_question() {
-        let s = std::sync::Arc::new(store("stamp-race"));
+        let (_dir, s) = store("stamp-race");
         let asker =
             ParkingAsker::new(std::sync::Arc::clone(&s), "sess-r", None).resuming(Resume::Chat);
         let ctx = ToolCtx {
@@ -1238,7 +1230,7 @@ mod tests {
     /// owner their question.
     #[test]
     fn answer_with_runs_first_only_while_open_and_a_failure_keeps_it_open() {
-        let s = store("answer-with");
+        let (_dir, s) = store("answer-with");
         let q = s
             .park("Which?", vec![], "sess", None, None, Taint::default(), None)
             .unwrap();

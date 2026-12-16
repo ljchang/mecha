@@ -196,10 +196,8 @@ pub fn latest_of(records: &[Record]) -> HashMap<String, Verdict> {
 mod tests {
     use super::*;
 
-    fn tempdir() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("mecha-results-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn tempdir() -> crate::testdir::TestDir {
+        crate::testdir::TestDir::new("results")
     }
 
     fn rec(run: &str, verdict: Verdict) -> Record {

@@ -179,6 +179,9 @@ pub struct Follower {
     /// (#939, 2026-12-05). Outside a moved home they landed in the
     /// developer's own `~/.mecha/holds`, where a real switch waits on them.
     holds_dir: Option<PathBuf>,
+    /// A test's hold store is removed when the follower drops.
+    #[cfg(test)]
+    holds_guard: Option<mecha_core::testdir::TestDir>,
 }
 
 impl Follower {
@@ -214,6 +217,8 @@ impl Follower {
             generations,
             warned,
             holds_dir: None,
+            #[cfg(test)]
+            holds_guard: None,
         })
     }
 
@@ -400,6 +405,7 @@ impl Follower {
             slots: None,
             _mcp: Vec::new(),
         };
+        let holds = mecha_core::testdir::TestDir::new("test-holds");
         Follower {
             opts: GlobalOpts::default(),
             pinned: true,
@@ -411,10 +417,8 @@ impl Follower {
             generations: AtomicU64::new(1),
             warned: Mutex::new(HashSet::new()),
             // Never the mecha home's: see the field.
-            holds_dir: Some(std::env::temp_dir().join(format!(
-                "mecha-test-holds-{}",
-                uuid::Uuid::new_v4().simple()
-            ))),
+            holds_dir: Some(holds.to_path_buf()),
+            holds_guard: Some(holds),
         }
     }
 

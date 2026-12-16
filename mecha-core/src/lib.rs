@@ -232,6 +232,8 @@ pub mod success;
 pub mod surface;
 pub mod system;
 pub mod tenure;
+#[doc(hidden)]
+pub mod testdir;
 pub(crate) mod text;
 pub mod title;
 pub mod tomlform;

@@ -20,7 +20,7 @@ fn home(dir: &Path) -> PathBuf {
 
 /// A first collection under `toml`, so the store holds the inventory the
 /// page lists from.
-fn collected(name: &str, toml: &str) -> PathBuf {
+fn collected(name: &str, toml: &str) -> crate::testdir::TestDir {
     let dir = scratch(name);
     select(&dir, toml);
     collect_and_record(&dir, &fake(&dir, &healthy()), now());

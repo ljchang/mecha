@@ -867,10 +867,12 @@ mod tests {
                 let text = super::super::files::read(&src, None, "all", None)
                     .await
                     .unwrap();
-                index_file(dir.clone(), &src, text, None).await.unwrap();
+                index_file(dir.to_path_buf(), &src, text, None)
+                    .await
+                    .unwrap();
             }
         }
-        let tool = FileSearch::new(dir.clone(), "mara".into(), None, 0);
+        let tool = FileSearch::new(dir.to_path_buf(), "mara".into(), None, 0);
         let ctx = ToolCtx::default();
         let out = tool.call(json!({"query": "urchins"}), &ctx).await.unwrap();
         assert!(!out.is_error, "{}", out.content);
@@ -964,7 +966,7 @@ mod tests {
         let first = "document: scan.pdf \u{b7} pdf \u{b7} 2 page(s) \u{b7} sha256 x\n\
             \n=== page 1 of 2 \u{b7} text layer (the file's own words) ===\nUrchins graze kelp.\n\
             \n=== page 2 of 2 \u{b7} text layer (the file's own words) ===\n(no text layer on this page)\n";
-        index_file(dir.clone(), &src, first.into(), None)
+        index_file(dir.to_path_buf(), &src, first.into(), None)
             .await
             .unwrap();
         {
@@ -985,7 +987,9 @@ mod tests {
             "(no text layer on this page)",
             "Otters keep the barrens in check.",
         );
-        index_file(dir.clone(), &src, grown, None).await.unwrap();
+        index_file(dir.to_path_buf(), &src, grown, None)
+            .await
+            .unwrap();
         let index = Index::open(&dir).unwrap();
         let (hits, _) = index
             .search(std::slice::from_ref(&sha), "otters", None, 3)

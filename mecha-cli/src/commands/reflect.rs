@@ -1457,12 +1457,8 @@ mod tests {
         );
     }
 
-    fn scratch(tag: &str) -> PathBuf {
-        std::env::temp_dir().join(format!(
-            "{tag}-{}-{}",
-            std::process::id(),
-            chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
-        ))
+    fn scratch(tag: &str) -> mecha_core::testdir::TestDir {
+        mecha_core::testdir::TestDir::new(tag)
     }
 
     fn session_in(dir: &Path, jail: &str, matched: Option<&str>) -> Session {
@@ -1518,7 +1514,7 @@ mod tests {
         use mecha_core::message::{Block, Message};
         use mecha_core::outbox::{OutboxKind, OutboxStore, Provenance};
         let root = scratch("reflect-reject-attribution");
-        let store = OutboxStore::open(&root).unwrap();
+        let store = OutboxStore::open(root.as_path()).unwrap();
         let draft = serde_json::json!({
             "to": "sam@example.edu",
             "body": "Dana is at Northwind Labs, so write to her there."
@@ -1639,7 +1635,7 @@ mod tests {
         use mecha_core::agent::Taint;
         use mecha_core::outbox::{OutboxKind, OutboxStore, Provenance};
         let root = scratch("reflect-reject");
-        let store = OutboxStore::open(&root).unwrap();
+        let store = OutboxStore::open(root.as_path()).unwrap();
         let stage = |taint: Taint| {
             let staged = store
                 .stage(
