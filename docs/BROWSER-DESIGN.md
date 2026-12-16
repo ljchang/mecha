@@ -7,9 +7,15 @@ ruled on every decision the day it was written (§0); §10 is the order.
 `[features] browser`, off by default: the vetting proxy, Chrome in its
 jail, the page reading, the `browser` and `browse` tools, their
 registration, and the task-set gate (`mecha-core/src/browser/`,
-`tool/browse.rs`, `tool/browse_gate.rs`). Not built: the `download`
-action, the write-time refusal of a carrying schedule (§8 item 2), and
-steps 2 onward.
+`tool/browse.rs`, `tool/browse_gate.rs`). **Not built, and step 1's
+gate row in §10 is unmet until it is:** both halves of §8 item 2. A
+scheduled run does not yet consult `Trigger::accepted_by` before it
+holds `browse`, so with the feature on a job accepted without the owner
+reading it, or a trigger file with no acceptance recorded, browses
+where §8 says it is refused; and a carrying schedule is not yet refused
+when it is written. Until both are in, the feature stays off. Also not
+built: the `download` action, the start-time refusal of a config
+subagent named `browse` (§8.1), and steps 2 onward.
 
 The owner's words (2026-12-14): "I want to allow general browsing I think.
 It will make the system more flexible and resilient to different ways to
@@ -286,8 +292,8 @@ live view (§7).
 
 This is the owner's "help with debugging", and it is where this meets
 `AUTOPILOT-DESIGN.md`, the design for the page that shows unattended
-runs. It is not on main yet; it arrives with #1079, the run conclusion
-change.
+runs. Its first step, the run conclusion, is in `main` (#1079); the
+page that shows a run card is not built.
 
 - **A run card shows the browser while it runs**: the page, the address,
   the last action. The owner can pause, take the controls, and hand them
@@ -386,7 +392,10 @@ So the driver of a site session is a **site-bound run**, and the
 exemption is made at both of those dispatches, in code:
 
 - *Inside the driver*, the interlock and the leak guard pass the site's
-  browser, which is the only tool there.
+  browser, which is the only tool there. The pass holds only where the
+  run's registry is exactly one tool and that tool is the instance the
+  harness built: a driver holding any second tool fails the exemption
+  and does not inherit it.
 - *In the parent*, a `browse_site` call is gated on what the
   conversation already holds, on what any other call in the same batch
   would add, and on what any job still pending from an earlier turn
@@ -464,11 +473,15 @@ write waits in Needs you, and the run ends `needs-you`.
   be caught only in the parent, by its derived reach. So the rule is held
   by a test that names each driver's whole registry, and not by the
   interlock. **And the exemption is not keyed on a name.** A registry is
-  last-write-wins and config subagents register after the built-ins, so a
-  `[[subagents]]` profile named `browse_site`, holding `fs_read` and
-  `http_fetch`, would otherwise replace the driver and inherit its
-  exemption from a line of TOML, which this repo refuses everywhere else
-  (an exemption, like `Blind`, is earned in code). The parent-side gate
+  last-write-wins. Today the config subagents register first and the
+  built-in driver after them, so a `[[subagents]]` profile named
+  `browse` is overwritten by the harness's own (silently, which the
+  start-time refusal below ends). That order is not what the exemption
+  may rest on: registered the other way round, a profile named
+  `browse_site`, holding `fs_read` and `http_fetch`, would replace the
+  driver and inherit its exemption from a line of TOML, which this repo
+  refuses everywhere else (an exemption, like `Blind`, is earned in
+  code). The parent-side gate
   checks a marker only the in-code constructor sets, by the instance the
   harness built, never the tool's name; and the start refuses a config
   subagent named `browse` or `browse_site`.
