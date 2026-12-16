@@ -105,9 +105,14 @@ export function canEditRecipients(draft) {
 }
 
 /** The editor shows full addresses. Reset puts the thread's list here
- * for review before the same save, so the server decides what changed. */
-export function recipientFields(list) {
-  return { to: list.to.join(', '), cc: list.cc.join(', ') };
+ * for review before the same save, so the server decides what changed.
+ * `answers` is the message this card showed the reply answering when the
+ * edit began: the thread's as last read, or the saved one when the thread
+ * could not be read. The save carries it back, and the server saves
+ * nothing when its own read of the thread finds another message. */
+export function recipientFields(list, read) {
+  const live = read?.status === 'ok' ? read.answerId : null;
+  return { to: list.to.join(', '), cc: list.cc.join(', '), answers: live ?? list.answerId };
 }
 
 function post(body) {
@@ -117,7 +122,8 @@ function post(body) {
 export function saveRecipientsRequest(fields) {
   const split = (text) => text.split(/[,\n]/).map((s) => s.trim()).filter(Boolean);
   const to = split(fields.to);
-  return to.length ? post({ to, cc: split(fields.cc) }) : null;
+  const shown = typeof fields.answers === 'string' && fields.answers.trim() ? fields.answers : null;
+  return to.length && shown ? post({ to, cc: split(fields.cc), answers_id: shown }) : null;
 }
 
 /**

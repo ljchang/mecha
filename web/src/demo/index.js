@@ -187,11 +187,14 @@ export const ROUTES = [
       if (!draft || draft.delivery_uncertain || draft.tool !== 'mail__mail_reply') {
         return new Response('This draft cannot be re-addressed.', { status: 400 });
       }
-      const { to = [], cc = [] } = JSON.parse(init?.body ?? '{}');
+      const { to = [], cc = [], answers_id: shown } = JSON.parse(init?.body ?? '{}');
       if (!to.length || [...to, ...cc].some((a) => !/^[^@<>,\s]+@[^@<>,\s]+$/.test(a))) {
         return new Response('Enter one address per entry and at least one in To.', { status: 400 });
       }
       const { id: message, from } = threadRecipients.answers;
+      if (shown !== message) {
+        return new Response('This reply would now answer a different message from the one this card showed.', { status: 409 });
+      }
       const changed = cc.length > 0 || to.some((a) => a.trim().toLowerCase() !== from);
       if (changed) draft.args.recipients = { to, cc, answers: { id: message, from } };
       else delete draft.args.recipients;

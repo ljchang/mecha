@@ -157,25 +157,35 @@ check('only a saved reply list replaces reply-all', () => [
 ], [true, false, false]);
 
 check('save sends full To and Cc addresses only', () => {
-  const req = saveRecipientsRequest({ to: ' desk@example.com, office@example.edu, ', cc: 'team@example.edu' });
+  const req = saveRecipientsRequest({ to: ' desk@example.com, office@example.edu, ', cc: 'team@example.edu', answers: 'm1' });
   return [req.method, req.headers['content-type'], JSON.parse(req.body)];
-}, ['POST', 'application/json', { to: ['desk@example.com', 'office@example.edu'], cc: ['team@example.edu'] }]);
+}, ['POST', 'application/json', { to: ['desk@example.com', 'office@example.edu'], cc: ['team@example.edu'], answers_id: 'm1' }]);
 
-check('no To means no save', () => saveRecipientsRequest({ to: ' ,  ,\n', cc: 'team@example.edu' }), null);
+check('no To means no save', () => saveRecipientsRequest({ to: ' ,  ,\n', cc: 'team@example.edu', answers: 'm1' }), null);
+
+// The server stamps the draft from its own read when Save is pressed. A
+// save that did not say which message this card showed would let a message
+// that arrived meanwhile be recorded as the one reviewed.
+check('a save names the message the card showed, or is not offered', () => [
+  recipientFields(live, live).answers,
+  recipientFields(recipientReview(saved, moved, 'owner').list, moved).answers,
+  recipientFields(recipientReview(saved, offline, 'owner').list, offline).answers,
+  ...[undefined, '', '  ', 7].map((answers) => saveRecipientsRequest({ to: 'desk@example.com', cc: '', answers })),
+], ['m1', 'm2', 'm1', null, null, null, null]);
 
 check('the saved list appears before a read and replaces thread notes', () => {
   const before = recipientReview(saved, null, 'owner');
   const after = recipientReview(saved, live, 'owner');
   return [recipientFields(before.list), recipientFields(after.list), after.notes, before.reset];
 }, [
-  { to: 'desk@example.com', cc: 'team@example.edu' }, { to: 'desk@example.com', cc: 'team@example.edu' },
+  { to: 'desk@example.com', cc: 'team@example.edu', answers: 'm1' }, { to: 'desk@example.com', cc: 'team@example.edu', answers: 'm1' },
   ['You changed who this reply goes to.'], null,
 ]);
 
 check('reset saves the thread addresses through the same route', () => {
   const reset = recipientReview(saved, live, 'owner').reset;
-  return JSON.parse(saveRecipientsRequest(recipientFields(reset)).body);
-}, { to: live.to, cc: live.cc });
+  return JSON.parse(saveRecipientsRequest(recipientFields(reset, live)).body);
+}, { to: live.to, cc: live.cc, answers_id: 'm1' });
 
 check('offline Send needs a saved list and is held to it', () => [
   mayRelease(tool, reply, offline), mayRelease(tool, saved, offline),

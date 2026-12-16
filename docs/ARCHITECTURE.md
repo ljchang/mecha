@@ -9231,9 +9231,15 @@ alone. The terminal, the TUI, Slack and the call make no live read and
 release as they did.
 
 **Both cards save To and Cc through the same owner edit as the body.**
-`POST /api/outbox/{id}/recipients` takes only the addresses from the page.
+`POST /api/outbox/{id}/recipients` takes the addresses from the page and
+the id of the message its card showed the reply answering.
 `review::save_recipients` reads the mailbox just as the card does and
-refuses a failed read. It compares To and Cc as separate sets, ignoring
+refuses a failed read. That read is a second one, made when Save is
+pressed, so it saves nothing when it finds another message than the
+card's: a message that arrived meanwhile would otherwise be recorded as
+the one the owner reviewed, and the release would compare it with itself
+(review of #1109). The id from the page is that precondition and is never
+what is recorded. The route compares To and Cc as separate sets, ignoring
 case and surrounding space. A match removes `args.recipients` if present
 and otherwise writes nothing. Saving a copy would count an unchanged
 reply as edited and skip the comparison at release. A difference writes

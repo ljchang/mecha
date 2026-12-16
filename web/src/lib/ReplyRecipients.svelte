@@ -52,7 +52,7 @@
   });
 
   function start(list) {
-    fields = list ? recipientFields(list) : null;
+    fields = list ? recipientFields(list, read) : null;
     error = '';
     note = '';
   }
@@ -67,7 +67,12 @@
       if (!saved) {
         const res = await fetch(`${path}/recipients`, request);
         const text = await res.text();
-        if (!res.ok) throw new Error(text.trim() || `the server answered ${res.status}`);
+        if (!res.ok) {
+          // A refused save may mean the thread moved: read it again, so
+          // Cancel shows the card as it now is.
+          if (current === id) again += 1;
+          throw new Error(text.trim() || `the server answered ${res.status}`);
+        }
         if (current === id) {
           saved = true;
           note = demotionLine(text) ?? '';
@@ -132,7 +137,7 @@
     {#if fields}
       <label class="rl"><span class="rk">To</span><textarea rows="2" bind:value={fields.to} disabled={saving || saved} spellcheck="false"></textarea></label>
       <label class="rl"><span class="rk">Cc</span><textarea rows="2" bind:value={fields.cc} disabled={saving || saved} spellcheck="false"></textarea></label>
-      <div class="rnote">Separate addresses with commas.{#if !request} Add at least one To address.{/if}</div>
+      <div class="rnote">Separate addresses with commas.{#if !fields.answers} The message this reply answers was not read, so a change cannot be saved.{:else if !request} Add at least one To address.{/if}</div>
       <div class="actions">
         {#if saved}
           <!-- After a successful write, Cancel would offer Send on the old list. -->

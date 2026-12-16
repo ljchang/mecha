@@ -1120,9 +1120,10 @@ pub async fn attach(
 /// the exact arguments on screen); `--yes` hands that confirmation to the
 /// CLI, exactly as the TUI modal does.
 ///
-/// **A reply without an owner list is released only with the recipients its review
-/// showed** (`recipients`, the answer of [`recipients`]): the release is
-/// held to that list and refused when the thread now gives another
+/// **A reply is released only with the recipients its review showed**
+/// (`recipients`: the answer of [`recipients`], or the owner's saved list
+/// when the card showed that): the release is held to that list and
+/// refused when the thread, or the draft, now gives another
 /// (`DRAFTS-HOME-DESIGN.md` §3.5). A reply approved here without one was
 /// approved on a page that could not say who it goes to, which is how a
 /// reply reached its own writer on 2026-12-13, so it is refused and not
@@ -1407,6 +1408,17 @@ async fn recipient_edit(
         ));
     }
     let (to, cc) = recipient_list(page).map_err(|why| refuse(StatusCode::BAD_REQUEST, why))?;
+    // The message the card showed this reply answering. A precondition and
+    // never the stamp: with it the page can cause a refusal, nothing else.
+    let shown = page["answers_id"]
+        .as_str()
+        .filter(|id| !id.trim().is_empty())
+        .ok_or_else(|| {
+            refuse(
+                StatusCode::BAD_REQUEST,
+                "the page did not say which message its recipients were read for",
+            )
+        })?;
     let answer = read.await?;
     let unreadable = || {
         refuse(
@@ -1420,6 +1432,16 @@ async fn recipient_edit(
         .filter(|id| !id.trim().is_empty())
         .ok_or_else(unreadable)?;
     let from = answer["answers"]["from"].as_str().ok_or_else(unreadable)?;
+    // This read is a second one: the card's list came from an earlier read.
+    // A message that arrived between them would be recorded as the one the
+    // owner reviewed, and every later check would compare it with itself.
+    if id != shown {
+        return Err(refuse(
+            StatusCode::CONFLICT,
+            "this reply would now answer a different message from the one this card showed. \
+             Nothing was saved. Read the thread again before changing who it goes to.",
+        ));
+    }
     let set = |list: &[String]| {
         list.iter()
             .map(|s| s.to_ascii_lowercase())
@@ -1441,8 +1463,10 @@ async fn recipient_edit(
     Ok(Some(args))
 }
 
-/// POST /api/outbox/{id}/recipients — the page names only To and Cc.
-/// The message they were chosen for comes from the same read as the rule.
+/// POST /api/outbox/{id}/recipients — the page names To and Cc, and the
+/// message its card showed the reply answering (`answers_id`). What is
+/// recorded comes from the mailbox read made here, and nothing is saved
+/// when that read finds another message than the card's.
 pub async fn save_recipients(
     State(state): St,
     UrlPath(id): UrlPath<String>,
@@ -2262,7 +2286,7 @@ mod tests {
     async fn matching_the_thread_writes_nothing_or_removes_the_saved_list() {
         let mut reply = item("d1", "pending", "2026-01-01T00:00:00Z");
         let page = json!({"to": [" office@example.com ", "DESK@example.edu", "desk@example.edu"],
-            "cc": [" Team@example.edu "]});
+            "cc": [" Team@example.edu "], "answers_id": "m1"});
         let read = || async { Ok(thread_list()) };
         assert_eq!(recipient_edit(&reply, &page, read()).await.unwrap(), None);
         let before = reply.args.clone();
@@ -2280,6 +2304,7 @@ mod tests {
         let page = json!({
             "to": [" team@example.edu "], "cc": ["desk@example.edu", "Office@example.com"],
             "answers": {"id": "other", "from": "another@example.com"},
+            "answers_id": "m1",
             "body_markdown": "different"
         });
         let mut expected = reply.args.clone();
@@ -2298,7 +2323,7 @@ mod tests {
     #[tokio::test]
     async fn a_failed_or_incomplete_read_cannot_save_recipients() {
         let reply = item("d1", "pending", "2026-01-01T00:00:00Z");
-        let page = json!({"to": ["other@example.com"], "cc": []});
+        let page = json!({"to": ["other@example.com"], "cc": [], "answers_id": "m1"});
         let failed = async { Err(Box::new(StatusCode::SERVICE_UNAVAILABLE.into_response())) };
         assert_eq!(
             recipient_edit(&reply, &page, failed)
@@ -2321,6 +2346,41 @@ mod tests {
         }
     }
 
+    /// Review of #1109: the stamp came from the read made when Save was
+    /// pressed, so a message that arrived while the owner typed was recorded
+    /// as the one reviewed. The page says which message its card showed, and
+    /// a save for any other writes nothing; a page that says none is refused
+    /// before the mailbox is read.
+    #[tokio::test]
+    async fn a_save_for_a_message_the_card_did_not_show_writes_nothing() {
+        let mut reply = item("d1", "pending", "2026-01-01T00:00:00Z");
+        let mut page = json!({"to": ["other@example.com"], "cc": [], "answers_id": "m0"});
+        let moved = |reply: &OutboxItem, page: &Value| {
+            let (reply, page) = (reply.clone(), page.clone());
+            async move {
+                recipient_edit(&reply, &page, async { Ok(thread_list()) })
+                    .await
+                    .unwrap_err()
+                    .status()
+            }
+        };
+        assert_eq!(moved(&reply, &page).await, StatusCode::CONFLICT);
+        // Going back to the thread's list is a save too.
+        reply.args["recipients"] = json!({"to": ["another@example.com"], "cc": []});
+        page["to"] = thread_list()["to"].clone();
+        page["cc"] = thread_list()["cc"].clone();
+        assert_eq!(moved(&reply, &page).await, StatusCode::CONFLICT);
+        for unsaid in [Value::Null, json!(""), json!("  "), json!(7)] {
+            page["answers_id"] = unsaid;
+            let refusal = recipient_edit(&reply, &page, async {
+                panic!("read mail for a page that named no message")
+            })
+            .await
+            .unwrap_err();
+            assert_eq!(refusal.status(), StatusCode::BAD_REQUEST);
+        }
+    }
+
     /// Review of #1109: the thread's own list is compared and never sent
     /// from here, so an address the page's check would refuse does not make
     /// a good read a failed one; and a page that names no Cc names none.
@@ -2330,7 +2390,7 @@ mod tests {
         let mut thread = thread_list();
         thread["to"] = json!(["\"front desk\"@example.edu"]);
         thread["cc"] = json!([]);
-        let page = json!({"to": ["desk@example.com"]});
+        let page = json!({"to": ["desk@example.com"], "answers_id": "m1"});
         let saved = recipient_edit(&reply, &page, async { Ok(thread.clone()) })
             .await
             .unwrap()
@@ -2341,7 +2401,7 @@ mod tests {
                 "answers": {"id": "m1", "from": "desk@example.edu"}})
         );
         // The page still cannot name such an address itself.
-        let page = json!({"to": ["\"front desk\"@example.edu"], "cc": []});
+        let page = json!({"to": ["\"front desk\"@example.edu"], "cc": [], "answers_id": "m1"});
         let refusal = recipient_edit(&reply, &page, async { Ok(thread) })
             .await
             .unwrap_err();
@@ -2351,7 +2411,7 @@ mod tests {
     #[tokio::test]
     async fn only_a_pending_reply_with_a_to_and_bare_addresses_can_change_recipients() {
         let mut reply = item("d1", "pending", "2026-01-01T00:00:00Z");
-        let mut page = json!({"to": ["desk@example.com"], "cc": []});
+        let mut page = json!({"to": ["desk@example.com"], "cc": [], "answers_id": "m1"});
         for (field, value, why) in [
             ("to", json!([]), "at least one To"),
             ("to", json!(["Desk <desk@example.com>"]), "one bare address"),
@@ -2371,7 +2431,7 @@ mod tests {
                 .await
                 .unwrap();
             assert!(String::from_utf8_lossy(&body).contains(why));
-            page = json!({"to": ["desk@example.com"], "cc": []});
+            page = json!({"to": ["desk@example.com"], "cc": [], "answers_id": "m1"});
         }
         reply.status = "sent".into();
         assert_eq!(
