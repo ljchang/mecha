@@ -632,13 +632,20 @@ check has a control.
    with no `--no-sandbox`. That is one more layer than the Linux host has,
    where AppArmor forces it off. `bwrap` also runs in the VM, except for a
    fresh `/proc` (`Can't mount proc`), and is not needed there.
-8. **Policy works as on Linux.** The VM's `/etc` is ours, so step 1's
-   policy goes to `/etc/chromium/policies/managed`. Without it, Chromium
-   asked for `clients2.google.com/time`, a component download from
-   `edgedl.me.gvt1.com` and `update.googleapis.com`. With it, all but one
-   `update.googleapis.com` went. That one may be Debian's build rather than
-   a missing policy, since step 1 measured Google's Chrome (§12.4). Step
-   7's gate fails until it is gone or the owner amends the gate (§12.4).
+8. **Policy works as on Linux.** The VM's `/etc` is ours, so step 1's policy
+   goes to `/etc/chromium/policies/managed`. Without it, Chromium asked for
+   `clients2.google.com/time`, a component download from
+   `edgedl.me.gvt1.com` and `update.googleapis.com`. With it, one component
+   remains: the "Optimization Guide On DeviceModels Manifest" (id
+   `ceofaddefefcbblgcgnibnonglccbfja`, found by its key hash in the binary).
+   Its installer registers it with no feature, pref, policy or switch check,
+   and `--disable-component-update` and four `--disable-features` sets left
+   it (measured; the `GenAILocalFoundationalModelSettings` policy left it
+   too, but that its mounted file loaded was not checked). Refused, it shows
+   as a `CONNECT update.googleapis.com:443` and a plain-HTTP `POST` retry of
+   the same check. A real page adds a `CONNECT redirector.gvt1.com:443`, not
+   yet traced to its source. Step 7's gate fails until the owner rules
+   (§12.4).
 
 ### 12.3 The design
 
@@ -790,25 +797,34 @@ what narrow the first step; nothing here removes the second.
   named for the run, stopped by name at the run's end whatever the
   client's fate, and any VM left by a run that died is stopped when mecha
   starts.
-- **Concurrent starts**: research M-C2 (boots serialize in the service) and
-  `apple/container#1884` (hangs). Step 7's gate requires the named timeout;
-  its length is set from M-C2.
+- **Concurrent starts**: research M-C2 and `apple/container#1884` (hangs).
+  Measured on 1.7.1 with the browser image: one start-and-exit takes 0.65 s;
+  8 at once all succeed, the last at 4.8 s; 16 at once, twice, all 32
+  succeed, the last at 9.1 s. Boots serialize, at about 0.55 s each, and
+  none hung. Step 7's gate still requires the named timeout, set from these
+  figures with margin. Also measured: `run --rm` returns before its VM is
+  deleted, which stays listed for up to 20 s, so the reaper treats a VM
+  whose owner is gone but whose delete is under way as no error.
 - **Image upkeep.** A pinned Chromium needs rebuilding for security fixes;
   the `update` skill gains the step.
 - **CPU**: M-C6 (the `--cpus` ceiling holds); §12.3 sets `--cpus` from it.
 - **Memory per run**: M-C5 (whether the guest's OOM killer enforces
-  `--memory`) and M-C13 (host memory per VM, idle and at peak). A browser
-  leans on both harder than a monty worker: Chromium is large and a browse
-  can last minutes. A page that reaches the ceiling must end the call with
-  a named failure, never a hang; the values of `--memory` and `--cpus` are
-  set from M-C13.
-- **The last `update.googleapis.com`.** Which feature asks it in Debian's
-  Chromium, and the policy or flag that stops it. If none does, the choice
-  is another pinned source (Playwright's Chromium for arm64, which would
-  also make Linux and the VM run one browser build, BRM1's words taken
-  literally), or the residual stated, with the proxy refusing that one
-  host for the open browser as the evidence. The owner rules then; the
-  gate does not pass on a reinterpretation.
+  `--memory`) and M-C13 (host memory per VM, idle and at peak). Measured
+  inside the guest: the idle VM uses 58 to 105 MB; Chromium loading one
+  Wikipedia article (1.3 MB of DOM, about 60 image fetches) peaks at 230 to
+  285 MB more, and the page loads whole at `-m 512m`, `768m`, `1g` and `2g`.
+  That is one page, not a browse of minutes; the host-side figure (M-C13)
+  and M-C5 remain. A page that reaches the ceiling must end the call with a
+  named failure, never a hang; the values of `--memory` and `--cpus` are set
+  from M-C13.
+- **The last `update.googleapis.com`.** Answered: it is the on-device model
+  manifest (§12.2 item 8), and no policy or flag in Chromium stops it. Brave
+  stops it by patching the source with a deny list of component ids. Left is
+  the choice: another pinned source (Playwright's Chromium for arm64, which
+  would also make Linux and the VM run one browser build, BRM1's words taken
+  literally, if that build lacks the component), or the residual stated,
+  with the proxy refusing those hosts for the open browser as the evidence.
+  The owner rules then; the gate does not pass on a reinterpretation.
 
 **The Macs this does not cover.** `container` needs macOS 26 or later,
 Apple silicon, an administrator's install (its package writes to
