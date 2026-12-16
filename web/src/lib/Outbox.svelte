@@ -206,6 +206,14 @@
     noticeTimer = setTimeout(() => (notice = null), 6000);
   }
 
+  // The card is about to write to a draft. Whatever the answer, the
+  // stored draft may have changed, and the last action's failure is no
+  // longer about what is on screen.
+  function written(id) {
+    delete cache[id];
+    error = null;
+  }
+
   function draftChanged(updated, note) {
     if (updated.status !== 'pending') {
       delete cache[updated.id];
@@ -486,7 +494,7 @@
 
   {#if detail}
     {#key detail.id}
-      <DraftCard bind:this={card} {detail} {live} desk={{ wide, back, error }} onhold={approve} onchange={draftChanged} onwrite={(id) => delete cache[id]} />
+      <DraftCard bind:this={card} {detail} {live} desk={{ wide, back, error }} onhold={approve} onchange={draftChanged} onwrite={written} />
     {/key}
   {:else if wide}
     <section class="pane empty-pane">

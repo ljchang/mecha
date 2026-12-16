@@ -1,5 +1,12 @@
 <script module>
   export { hazardGlyph, kindGlyph };
+
+  // One thread read at a time, across every card on the page. The outbox
+  // shows one card; a chat shows one for each draft it staged, and each
+  // read is a `mecha mail show` subprocess and a provider round trip
+  // (review of #1114).
+  let turn = Promise.resolve();
+  const inTurn = (job) => (turn = turn.then(job, job));
 </script>
 
 <script>
@@ -41,7 +48,9 @@
   let failure = $state(null);
   let notice = $state('');
   let stale = $state(''); // why the stored copy could not be read after a write
-  const error = $derived(withNotes(failure ?? desk?.error ?? '', stale).trim());
+  // `||`, not `??`: a write empties `failure` to '', and the page's own
+  // error (a reread that failed) must still show under it (review of #1114).
+  const error = $derived(withNotes(failure || desk?.error || '', stale).trim());
 
   // Who the open reply goes to, as `ReplyRecipients` read it. A reply is
   // sent from here only with the list this card showed: that one, or the
@@ -106,15 +115,25 @@
     if (!checkThread || !shouldReread(live.get(id))) return;
     const account = d.args.account ?? threadOf(d.sources)?.account;
     if (!account) return;
+    // Marked before the wait for a turn, so a second check does not queue
+    // a second read of the same draft.
     live.set(id, { status: 'loading', at: Date.now() });
-    try {
-      const q = new URLSearchParams({ thread: d.args.thread_id, account });
-      const res = await fetch(`/api/mail/read?${q}`);
-      if (!res.ok) throw new Error((await res.text()).trim());
-      live.set(id, { status: 'ok', thread: liveThread(await res.text(), account), at: Date.now() });
-    } catch {
-      live.set(id, { status: 'error', at: Date.now() });
-    }
+    await inTurn(async () => {
+      // The card went away while it waited: read nothing, and leave no
+      // "loading" behind for the next card of this draft to trust.
+      if (!alive) {
+        live.delete(id);
+        return;
+      }
+      try {
+        const q = new URLSearchParams({ thread: d.args.thread_id, account });
+        const res = await fetch(`/api/mail/read?${q}`);
+        if (!res.ok) throw new Error((await res.text()).trim());
+        live.set(id, { status: 'ok', thread: liveThread(await res.text(), account), at: Date.now() });
+      } catch {
+        live.set(id, { status: 'error', at: Date.now() });
+      }
+    });
   }
   // Only for a draft that stays selected: `show` runs on every j/k, held
   // keys included, and each reread is a `mecha mail show` subprocess and a
