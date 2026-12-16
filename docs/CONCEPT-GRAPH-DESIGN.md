@@ -679,8 +679,9 @@ any supporting run's was, or when a record could not be read).
 | 10 | Proposed edges; reinterpretation; organising structure (§10) | Each its own measure |
 
 Steps 0 and 2 touch no records. Steps 3 and 5 read the owner's sessions,
-so they are not free of risk as v1 claimed: they copy no content and
-write counts and identifiers only. Reading the owner's sessions is its
+so they are not free of risk as v1 claimed: they copy no content. Step
+3 writes counts only and names no session, which is why it may run
+before step 4; step 5 writes identifiers, and so comes after it. Reading the owner's sessions is its
 own consent, separate from rule 5, which is about admission. That
 consent is given for the census: ruling 2 names it. For step 5's
 manifest it is the author's reading and not a ruling: ruling 5 ("fine

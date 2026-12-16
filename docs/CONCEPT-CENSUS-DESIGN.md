@@ -63,7 +63,7 @@ funnel's rows are disjoint and sum to the admitted population.
 | 4 | `no_outcome` | At least one `Record::Outcome` | A run the provider failed, or a killed process, leaves none (`Session::record_outcome`) |
 | 5 | `several_runs` | Exactly one `Record::Outcome`, **and** exactly one user message that opens a run: the first message is a user message holding no `Block::ToolResult`, and no later user message without one carries words of the owner's (`agent::owner_text` is non-empty). A steer folds into the message carrying tool results, so it is no second opening; neither is the harness's own user-voice text after a turn that made no calls, which `agent::append_user_text` pushes as a message of its own. Harness text that `owner_text` cannot tell from the owner's still excludes the session: the error is toward leaving a session out | Messages in file order |
 | 6 | `rewritten` | No `Record::Rewrite` and no `Record::GoalContextClear` | Either means the messages on file are not the conversation the run had: a rewrite replaced history (compaction, a rollback), a clear dropped it. Version 1 rebuilds neither. Counted, so the cost of leaving these out is known |
-| 7 | `parked` | The outcome's `stop_cause` is not `StopCause::Parked`, and no `questions::Question` naming this session `is_open()` | Outcome; question store |
+| 7 | `parked` | The outcome's `stop_cause` is not `StopCause::Parked`, and no `questions::Question` naming this session `is_open()` | Outcome; question store, read strictly. `QuestionStore::items` skips an entry it cannot read, and a skipped question may be the one naming this session, so the census reads the store itself and a question that cannot be read **stops the census**, as a marker does |
 | 8 | `owed` | No tool result still beginning `imagegen::BEING_MADE` without a `Record::LateResult` for it, and no `Record::PendingNote` after the outcome (`Transcript::pending_notes`) | Records |
 | 9 | `uncovered` | A `Record::Taint` checkpoint covers the last message: `TaintTimeline::covering(last)` is `Some` | Unknown provenance is never clean, and a session with unknown provenance cannot be placed in §7.5 |
 | 10 | `untimed` | The outcome's `RunStats::ended_at` is recorded. Outcomes written before the field have none, and without it the quiet period of check 12 cannot be asked. Its own row because "an old row has no end time" and "a run is in flight" are opposite findings | Outcome |
@@ -189,6 +189,18 @@ Uses the pattern language's extractor. For each eligible session
 with shapes known, `tool::pattern::extract` over its server-named tools,
 with the refusal set of §6: the session's staged calls and the calls the
 harness issued itself.
+
+A **server-named tool** is one named `<server>__<tool>`. That is narrower
+than what the live extractor uses, which asks each tool whether a server
+provides it (`Tool::provided_by_a_server`): a server configured to keep
+its tools' raw names has no such name, and a recorded surface holds
+names, descriptions and schemas and no server flag. So a session whose
+surface names no tool that way was not asked, and is counted under
+"could not be asked", never under "neither"; the report gives how many
+surfaces could be asked beside how many were readable; and every
+arrangement count is a lower bound on what the miner would see.
+Recording the flag on the surface would close this for sessions
+recorded afterwards. Version 1 does not.
 
 - Sessions showing `Kind::Bracket`, `Kind::Linked`, neither; and sessions
   that could not be asked (shapes unknown).
@@ -324,7 +336,8 @@ lookups. Each has a column or a funnel row above that says how many
 sessions it leaves out, so the next version is chosen by what is being
 lost.
 
-Three of the stores are stricter than "unknown, never zero" (§1), each
-on purpose: a marks ledger or a marker store that cannot be read stops
-the census, because any session might be the one it names; and an
-outcome store that cannot be read makes the reading inconclusive.
+Some stores are stricter than "unknown, never zero" (§1), each on
+purpose: a marks ledger, a marker store or a question store that cannot
+be read stops the census, because any session might be the one it
+names; and an outcome store that cannot be read makes the reading
+inconclusive.
