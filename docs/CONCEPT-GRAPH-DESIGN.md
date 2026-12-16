@@ -149,9 +149,12 @@ It is not an execution log.
 Two consequences.
 
 **A new per-call execution record, for future runs.** Versioned. This is
-the first thing to build. The run-conclusion work can share it: #1079
-derives a run's conclusion from its record, and the verifier planned on
-top of that ("Autopilot") is drafted outside this repository.
+the first thing to build. The run-conclusion work can share it:
+`conclusion::Conclusion` (#1079, merged) derives a run's conclusion from
+its record, and `AUTOPILOT-DESIGN.md` is the page that shows it. The
+verifier planned on top of that is a separate draft outside this
+repository; `AUTOPILOT-DESIGN.md` does not describe it, and the name
+"Autopilot verifier" in ruling 3 (§14) means that draft.
 
 | Field | Detail |
 |---|---|
