@@ -13,20 +13,13 @@ fn now() -> DateTime<Utc> {
 }
 
 struct Fixture {
-    root: PathBuf,
+    root: crate::testdir::TestDir,
     paths: Paths,
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        fs::remove_dir_all(&self.root).unwrap();
-    }
 }
 
 impl Fixture {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("census-{}", uuid::Uuid::new_v4()));
-        fs::create_dir(&root).unwrap();
+        let root = crate::testdir::TestDir::new("census");
         let dir = |name: &str| {
             let path = root.join(name);
             fs::create_dir(&path).unwrap();
