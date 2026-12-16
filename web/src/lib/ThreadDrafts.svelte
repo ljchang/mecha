@@ -3,7 +3,7 @@
   import { apiFetch as fetch } from './api.js';
   import DraftCard from './DraftCard.svelte';
   import { liveThread, threadOf, toolSuffix } from './outbox-view.js';
-  import { threadDrafts, placeDrafts } from './thread-drafts.js';
+  import { threadDrafts, placeDrafts, AFTER_THREAD } from './thread-drafts.js';
 
   // Key this reader by account and thread. Only a new drafting session
   // matters on a queue refresh: the queue gets new objects every minute.
@@ -56,6 +56,9 @@
 
   $effect(() => {
     session;
+    // A new drafting session brings a new card. "Sent." above it would be
+    // about the last one.
+    notice = '';
     untrack(load);
     return () => request.abort();
   });
@@ -87,8 +90,10 @@
   {@render cards(i)}
 {:else}
   {@render children(null, -1)}
-  {@render cards(-1)}
 {/each}
+<!-- A draft whose message is not on the page, or cannot be told: after
+     the thread, under no message. -->
+{@render cards(AFTER_THREAD)}
 
 <style>
   .trouble { color: var(--hazard); font-size: 13px; }

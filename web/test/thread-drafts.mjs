@@ -5,7 +5,7 @@ import { compileModule } from 'svelte/compiler';
 import { ROUTES } from '../src/demo/index.js';
 import { keyOf } from '../src/lib/mail-desk.js';
 import { parseThread } from '../src/lib/mail-thread.js';
-import { placeDrafts, threadDrafts } from '../src/lib/thread-drafts.js';
+import { placeDrafts, threadDrafts, AFTER_THREAD } from '../src/lib/thread-drafts.js';
 import { draftCard } from '../src/lib/draft-card.js';
 import { liveThread } from '../src/lib/outbox-view.js';
 
@@ -50,14 +50,42 @@ await check('pinned replies and forwards follow their message in staging order',
   assert.equal(placed.size, 1);
 });
 
-await check('missing and unpinned targets follow the newest message before the count', () => {
+await check('an unpinned reply follows the newest message, and a named message that is gone follows none', () => {
   const parsed = parseThread([
     'account: work', '', '--- first', 'Message id (for mail_reply): m1', '', 'hello',
     '--- second', 'Message id (for mail_reply): ', '', 'again', '--- end of thread · 2 messages',
   ].join('\n'));
-  const drafts = [detail(reply), detail({ ...reply, id: 'missing', message_id: 'gone' })];
-  assert.deepEqual(placeDrafts(drafts, thread, parsed.messages).get(1), drafts);
-  assert.deepEqual(placeDrafts(drafts, thread, []).get(-1), drafts);
+  const unpinned = detail(reply);
+  const gone = detail({ ...reply, id: 'missing', message_id: 'gone' });
+  const placed = placeDrafts([unpinned, gone], thread, parsed.messages);
+  assert.deepEqual([placed.get(1), placed.get(AFTER_THREAD)], [[unpinned], [gone]]);
+  assert.deepEqual(placeDrafts([unpinned, gone], thread, []).get(AFTER_THREAD), [unpinned, gone]);
+});
+
+// Review of #1115: an unpinned forward was placed by the reply's rule, under
+// the newest message, while its own card named the message its files come
+// from. The place asks what the card asks (`forwardedMessage`).
+await check('an unpinned forward follows the message its files come from, or no message at all', () => {
+  const listing = (n, name) => `Attachments (fetch one by its number with mail_attachment_get, or forward it with mail_forward):\n  [${n}] ${name} · application/pdf · 86 KB`;
+  const msg = (who, id, body) => `--- [work] From: ${who} <${id}@example.com> · 2026-09-21T10:00:00Z\nCalendar date: x\nSubject: S\nMessage id (for mail_reply): ${id}\n\n${body}`;
+  const read = (bodies) => [...bodies.map((b, i) => msg('Priya', `m${i + 1}`, b)), `--- end of thread · ${bodies.length} messages`].join('\n\n');
+  const forward = (text, args) => ({
+    id: 'f', status: 'pending', tool: 'mail__mail_forward', created_at: '2026-12-01T09:00:00Z',
+    args: { thread_id: 't', account: 'work', ...args },
+    sources: [{ tool: 'mail__mail_get_thread', text }],
+  });
+  const page = [{ id: 'm1' }, { id: 'm2' }, { id: 'm3' }, { footer: true }];
+  const files = { attachments: [{ number: 1, name: 'Quote.pdf' }] };
+  const told = forward(read([`Quote attached.\n\n${listing(1, 'Quote.pdf')}`, 'Thanks.', 'Any news?']), files);
+  assert.deepEqual([...placeDrafts([told], thread, page).keys()], [0], 'under the message that carries the file, not the newest');
+  // Two messages list the file, or none does: the card says it cannot
+  // tell, and the place says nothing either.
+  const twice = forward(read([listing(1, 'Quote.pdf'), listing(1, 'Quote.pdf'), 'Any news?']), files);
+  const none = forward(read(['Hello.', 'Thanks.', 'Any news?']), files);
+  const unread = { ...told, sources: [] };
+  for (const draft of [twice, none, unread]) {
+    assert.deepEqual([...placeDrafts([draft], thread, page).keys()], [AFTER_THREAD]);
+  }
 });
 
 await check('a settled or retargeted detail cannot mount on the old thread', () => {
