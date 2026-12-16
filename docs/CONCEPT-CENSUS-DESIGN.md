@@ -405,7 +405,10 @@ changes four things:
 Check 9 (`uncovered`) stays, so no session in the population has
 unknown taint; the design's `unknown` least-trusted word is per value, for
 a result whose provenance entry is absent in a session that is otherwise
-covered. The two are different readers at different grain.
+covered, for a value a model alone wrote, and for a sighting in history
+no longer on the loaded list (which check 6 keeps out of this
+population in any case). The two are different readers at different
+grain.
 
 Version 2 extends what the census **holds in memory** (§1), and says
 so: beside one transcript at a time, the per-session rows of counts and

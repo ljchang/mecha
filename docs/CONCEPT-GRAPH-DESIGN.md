@@ -333,15 +333,30 @@ Nothing relabels a value downwards. The one way to a lighter delivery
 is the vouched class of §11, which has its own bar.
 
 **A sighting that cannot be placed is `unknown`.** The taint timeline
-is indexed on the message list a session loads to, after any rewrite.
-§4 lets the miner read history a compaction dropped
-(`Session::messages_ever`), and that list has other indices: asking
-the timeline about a position from it returns the taint of a different
-message, and because `covering` takes the first checkpoint after an
-index, the error is towards a cleaner one. So a sighting is given a
-word only where its message can be placed on the loaded list. A
-sighting in dropped history is read as `Session::messages_ever_before`
-reads what it cannot place, as unreadable, and its word is `unknown`.
+is indexed on the message list a session loads to. §4 lets the miner
+read history that is no longer on that list (`Session::messages_ever`),
+and a position from one list means nothing on the other. After a
+compaction alone the error happens to be safe: `messages_ever` keeps
+first-seen order and the timeline's merged taint survives a rewrite,
+so a too-large index reads equal or more taint. It is not safe after
+`Record::GoalContextClear`, which resets the merged taint and drops
+the checkpoints: a sighting from before the clear, asked about at its
+old position, reads the lighter taint that came after. So the rule
+does not depend on which case it is. A sighting is given a word only
+where its message can be placed on the loaded list; anywhere else it
+is read as `Session::messages_ever_before` reads what it cannot place,
+as unreadable, and its word is `unknown`.
+
+**An argument a model wrote is not a sighting in a clean
+conversation.** A model writes identifiers into arguments, and where
+one came from is not in the argument (`value_match` says as much). In a
+conversation that held outside content the argument is an `outside`
+sighting, as the table says. In one that did not, it adds no sighting
+at all: the value takes its word from where else it has been seen, in
+the owner's text or in a result. A value seen nowhere but a model's
+argument is `unknown`. That is rule 8 applied to identifiers: what a
+model wrote is not the owner's and not a store's, whatever the
+conversation held.
 
 Two readers supply the word, and step 6 needs both. Whether a result
 was marked as from outside is `Message::tool_provenance`, per result; an
@@ -1135,7 +1150,7 @@ measurement; step 8 measures it.
 | 3 | The walker and a **census** (`CONCEPT-CENSUS-DESIGN.md`; its arrangement counts use step 0's extractor): counts only, read-only, bounded, over completed sessions the existing readers already admit (`runlog::Scan::admits` and the narrower transcript rules), no session with an active writer, with the owner's go-ahead | A report: eligible sessions, repeated arrangements across services, usable outcomes, clean support, eligible prediction points, independent held-out matches |
 | 4 | Forgetting: suppression, dependency registration and deletion tests | See below. Covers nodes, manifest rows, indexes, queued work, weights, learned types, prediction records, shadow logs and the stable identifiers kept for graph entities (§5.1). Built before anything that names a session is written |
 | 5 | The evaluation contract (§8), the split manifest, then projection into the memory store | Frozen before any mining. The manifest names session identifiers, so it is protected and forgettable from its first write |
-| 6 | The miner over the pattern language. It is the first step that reads tainted sessions to learn from them, so `CLAUDE.md`'s "provenance gates learning" paragraph gains its named exception in the same change as the miner's code (rulings 9 and 10: concepts, entities and edges, with least-trusted words and the three-group floor; `learning` unchanged), with tests that a value's least-trusted word is never less restrictive than any sighting of it supports, that an unreadable one is `unknown`, that a later `own_store` sighting never lightens an `outside` value, that one sender on three threads is one floor group, that one sender whose messages name three different senders in their bodies is still one, that mail sessions with no recorded source are one floor group between them, that a value appearing only in owner text after outside content entered the conversation is `outside`, that a value whose only sighting is in a message a compaction dropped is `unknown`, that three sessions fetching three hosts after reading outside content are one floor group, that a value at corroboration `confirmed` with no structured source and no recorded owner act is delivered unvouched, that `unknown` beats `outside` when a value has both, and that forgetting the session holding a value's only `outside` sighting leaves its word unchanged | On fixtures it finds the authored patterns and none of the negatives. On real records: at least one concept passes held-out prediction at the declared effect size, or the result is reported inconclusive against step 3's counts |
+| 6 | The miner over the pattern language. It is the first step that reads tainted sessions to learn from them, so `CLAUDE.md`'s "provenance gates learning" paragraph gains its named exception in the same change as the miner's code (rulings 9 and 10: concepts, entities and edges, with least-trusted words and the three-group floor; `learning` unchanged), with tests that a value's least-trusted word is never less restrictive than any sighting of it supports, that an unreadable one is `unknown`, that a later `own_store` sighting never lightens an `outside` value, that one sender on three threads is one floor group, that one sender whose messages name three different senders in their bodies is still one, that mail sessions with no recorded source are one floor group between them, that a value appearing only in owner text after outside content entered the conversation is `outside`, that a value whose only sighting is in a message a compaction dropped, or one from before a goal-context clear, is `unknown`, that a value seen only in a model's argument in a clean conversation is `unknown` and one also seen in the owner's text there is `owner`, that three sessions fetching three hosts after reading outside content are one floor group, that a value at corroboration `confirmed` with no structured source and no recorded owner act is delivered unvouched, that `unknown` beats `outside` when a value has both, and that forgetting the session holding a value's only `outside` sighting leaves its word unchanged | On fixtures it finds the authored patterns and none of the negatives. On real records: at least one concept passes held-out prediction at the declared effect size, or the result is reported inconclusive against step 3's counts |
 | 7 | A shadow reader: lookups logged, nothing shown. Only for concepts that passed step 6 | Shadow matches line up with what later happened at a stated rate |
 | 8 | The admission rule of §9 (shadow rate met, complete coverage, the floor of §11), the brake and the list the owner can read and revoke; then the first delivery experiment, after a failed result. This is the step where a lane admits itself, so `CLAUDE.md`'s "a lane must not promote itself" gains its second written exception here, and `docs/TRIFECTA.md` gains a row for each delivery class with its cost (§11), both in the same change, saying what makes it one: ruling 1, a measured gate (held-out prediction, then shadow at the declared rate) and a reversible demotion | Paired on/off, with lookalike tasks where the concept should not fire. Named tests on the two delivery tools: a structure delivery leaves `Conversation::taint` as it found it; neither delivery tool appears in the tool list sent to the model from any door that builds a run (`run`, `chat`, the TUI, `serve`, batch, eval, triggers, the front door, persona chat, the Slack transport), and a model's call naming one is refused as an unknown tool; a structure delivery dispatched from the harness's slot arms nothing, checked to fail if its declaration is not what arming reads; a delivery rendering an own and an unvouched identifier is folded under the unvouched stem; a conversation resumed with an unvouched entity delivery in it and no readable taint record comes back armed on both axes, and with a vouched or an own one on `private` alone; an entity edge with tainted support from one floor group is not delivered; an entity delivery at the unvouched class leaves `untrusted` armed, and at the vouched class leaves that axis as it found it, with the first of that pair checked to fail when the tool's `untrusted_input` declaration is removed, so the second is not passing for the wrong reason |
 | 9 | Labels, word search, the single query interface | Parity with the tools it wraps |
