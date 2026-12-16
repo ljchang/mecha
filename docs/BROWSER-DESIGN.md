@@ -844,10 +844,11 @@ what narrow the first step; nothing here removes the second.
   an ad frame with an opaque origin, so they are the page's, and the proxy
   rules on them as on any host. Headless Chrome for Testing takes one start
   address (two exit with code 13); a run opens more by CDP, as step 1 does.
-  Still owed: Chromium's sandbox and the memory figure for this build
-  (measured above for Debian's Chromium and for the headless shell), and a
-  headed run, which needs a display the VM has none of (§7's live view is a
-  screencast, so needs none). The same build exists for Linux x86_64, so
+  Under §12.3's flags its renderers run in their own user and PID namespaces
+  with `Seccomp: 2` and `NoNewPrivs: 1`, so item 7 holds for it, and it
+  peaked at 255 to 308 MB in the guest on the Wikipedia article. Still owed:
+  a headed run, which needs a display the VM has none of (§7's live view is
+  a screencast, so needs none). The same build exists for Linux x86_64, so
   both walls could run it, removing "the browser build" from BRM2's three
   differences; that changes step 1's browser, so it is the Linux side's to
   take up. The owner rules between it and the residual stated; the gate does
