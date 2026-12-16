@@ -710,7 +710,7 @@ loops independently.
 - The same failure on new targets over three turns also reaches rung 1.
   This includes reworded calls blocked by policy. Your own refusals stay
   out of this check.
-- Mecha records the strongest crossing each turn, up to three per run.
+- Mecha records the strongest crossing each turn, with no limit per run.
   The outcome's `boredom_rungs` holds `count` and `highest`. A run with no
   crossings records zero and `null`. To disable detection, set `boredom = false`
   under `[agent]` or pass `--no-boredom`.

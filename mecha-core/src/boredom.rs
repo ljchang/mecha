@@ -58,10 +58,6 @@ const STUCK: u32 = 3;
 /// The second threshold for an identical outcome.
 pub(crate) const STILL_STUCK: u32 = 6;
 
-/// Keep the original per-run limit so the same turns yield the same
-/// crossings as they did when the harness sent a notice for each one.
-const MAX_CROSSINGS: u32 = 3;
-
 /// The readings for one run or episode. Zero crossings means the detector
 /// ran and found none. Rung numbers follow §9.1, independent of tie-breaking.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -314,7 +310,7 @@ impl Boredom {
         &mut self,
         turn: impl IntoIterator<Item = Outcome<'a>>,
     ) -> Option<(Rung, String)> {
-        if !self.enabled || self.rungs.count >= MAX_CROSSINGS {
+        if !self.enabled {
             return None;
         }
         self.turn += 1;
@@ -404,17 +400,21 @@ impl Boredom {
 impl Rung {
     /// Reconstruct a legacy notice for exact matching by
     /// `memory_session::inline_notes`. Never send this text to a run.
+    /// The counts are the ones the notice was sent with, held apart, so
+    /// tuning `STUCK` or `STILL_STUCK` leaves recorded notices matching.
     pub fn notice(self, tool: &str, escapes: &Escapes) -> String {
+        const SENT_STUCK: u32 = 3;
+        const SENT_STILL_STUCK: u32 = 6;
         match self {
             Rung::Change => format!(
                 "{NOTICE_STEM} `{tool}` has now returned exactly the same thing \
-                 {STUCK} times. Do not start the task over — keep what you have \
+                 {SENT_STUCK} times. Do not start the task over — keep what you have \
                  worked out, and either take a different route to this one piece or \
                  revise the plan if the step itself is the wrong shape."
             ),
             Rung::Delegate => {
                 let mut s = format!(
-                    "{NOTICE_STEM} `{tool}` has returned the same thing {STILL_STUCK} \
+                    "{NOTICE_STEM} `{tool}` has returned the same thing {SENT_STILL_STUCK} \
                      times now, and changing the approach inside this conversation has \
                      not moved it."
                 );
@@ -791,14 +791,22 @@ mod tests {
     }
 
     #[test]
-    fn crossings_keep_the_original_per_run_limit() {
+    fn a_late_worse_stall_is_still_read() {
+        // The old limit of three bounded what the harness said. As a
+        // sensor bound it hid a rung 3 reached after three rung 1s.
         let mut b = Boredom::new(true);
         for key in 0..5 {
             for _ in 0..STUCK {
                 turn(&mut b, key);
             }
         }
-        assert_eq!(b.rungs().unwrap().count, MAX_CROSSINGS);
+        assert_eq!(b.rungs().unwrap().count, 5);
+        assert_eq!(b.rungs().unwrap().highest, Some(1));
+        for _ in STUCK..STILL_STUCK {
+            turn(&mut b, 4);
+        }
+        assert_eq!(b.rungs().unwrap().count, 6);
+        assert_eq!(b.rungs().unwrap().highest, Some(3));
     }
 
     #[test]
