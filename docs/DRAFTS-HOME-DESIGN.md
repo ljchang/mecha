@@ -3,10 +3,11 @@
 *2026-12-14. Where the owner reviews what mecha drafted: beside the thing
 the draft is about, and no longer on one page of its own.*
 
-> **Status: ruled 2026-12-14. Steps 1 and 2 of §6 are built** (the
-> recipients named on a reply's review and held at release, and the
-> owner's own To and Cc; `HISTORY.md`, the 2026-12-13 to 12-16 entry).
-> Steps 3 to 7 are not built, and `HANDOFF.md` has what is open.
+> **Status: ruled 2026-12-14. Steps 1 to 3 of §6 are built** (the
+> recipients named on a reply's review and held at release, the
+> owner's own To and Cc, and one review card with a draft shown on its
+> Mail thread; `HISTORY.md`, the 2026-12-13 to 12-16 entry).
+> Steps 4 to 7 are not built, and `HANDOFF.md` has what is open.
 > §5 holds the owner's rulings,
 > and the sections above it are written to them. Two fixes found by the
 > same report shipped as their own pull requests: an Outlook reply to the
