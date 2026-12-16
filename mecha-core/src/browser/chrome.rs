@@ -18,6 +18,8 @@
 //!
 //! The inside program alone sets up Chrome's debugging descriptors. It
 //! runs unchanged behind either bwrap or the future Linux VM.
+//! Core's real-browser tests strip the test helper's libtest banner before
+//! HELLO. The CLI's `browser_jail` tests use the production wire unchanged.
 
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -28,11 +30,12 @@ use std::sync::Arc;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use tokio::io::AsyncReadExt;
 use tokio_util::sync::CancellationToken;
 
 use super::cdp::Cdp;
 use super::proxy::{Policy, Proxy, Refusal};
-use super::relay::Driver;
+use super::relay::{Driver, Opener};
 
 /// A browser to use instead of the first one found.
 pub const BROWSER_ENV: &str = "MECHA_BROWSER";
@@ -151,6 +154,7 @@ impl Launcher {
     /// Everything found, or the reason a browser cannot be started here.
     /// The reason is what a model and the owner are told.
     pub fn find() -> std::result::Result<Launcher, String> {
+        audit_arch().map_err(|e| e.to_string())?;
         let browser = find_browser().ok_or_else(|| {
             format!("no Chrome or Chromium on this machine (set {BROWSER_ENV} to name one)")
         })?;
@@ -172,6 +176,7 @@ impl Launcher {
     /// the binary and no jail, and the browser's own failure to start would
     /// not say so.
     pub fn preflight(&self) -> std::result::Result<(), String> {
+        audit_arch().map_err(|e| e.to_string())?;
         let out = std::process::Command::new(&self.bwrap)
             .args(["--unshare-all", "--ro-bind", "/", "/", "true"])
             .stdin(Stdio::null())
@@ -447,14 +452,67 @@ impl Chrome {
             .env_clear()
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn()
             .with_context(|| format!("starting {}", launcher.bwrap.display()))?;
+        let mut stderr = child.stderr.take().context("browser relay stderr")?;
+        const LIMIT: usize = 4096;
+        let mut said = Vec::new();
+        let result = {
+            // Drain even after the cap, or a noisy helper can block before
+            // HELLO. Chrome itself never inherits this pipe.
+            let drain = async {
+                let _ = (&mut stderr)
+                    .take(LIMIT as u64)
+                    .read_to_end(&mut said)
+                    .await;
+                let _ = tokio::io::copy(&mut stderr, &mut tokio::io::sink()).await;
+            };
+            let start = Self::connect(launcher, child, proxy, stop, scratch);
+            tokio::pin!(start, drain);
+            tokio::select! {
+                _ = &mut drain => start.await,
+                result = &mut start => {
+                    // The last diagnostic can race EOF on stdout. Don't
+                    // wait forever for an inherited stderr to close.
+                    if result.is_err() {
+                        let _ = tokio::time::timeout(std::time::Duration::from_millis(250), drain).await;
+                    }
+                    result
+                }
+            }
+        };
+        if result.is_ok() {
+            tokio::spawn(async move {
+                let _ = tokio::io::copy(&mut stderr, &mut tokio::io::sink()).await;
+            });
+        }
+        result.map_err(|err| {
+            let mut text = String::from_utf8_lossy(&said)
+                .trim()
+                .escape_debug()
+                .to_string();
+            text.truncate(text.floor_char_boundary(LIMIT));
+            if text.is_empty() {
+                err
+            } else {
+                anyhow::anyhow!("{err:#} (browser startup stderr: \"{text}\")")
+            }
+        })
+    }
+
+    async fn connect(
+        _launcher: &Launcher,
+        mut child: tokio::process::Child,
+        proxy: Arc<Proxy>,
+        stop: CancellationToken,
+        scratch: &Path,
+    ) -> Result<Chrome> {
         let from = child.stdout.take().context("browser relay stdout")?;
         let to = child.stdin.take().context("browser relay stdin")?;
         #[cfg(test)]
-        let from = tests::after_test_banner(launcher, from).await?;
+        let from = tests::after_test_banner(_launcher, from).await?;
         let handler = proxy.clone();
         let (driver, cdp) = Driver::outside(from, to, move |stream| handler.serve(stream)).await?;
         let wall = tokio::spawn(async move {
@@ -506,6 +564,19 @@ impl Drop for Chrome {
     }
 }
 
+fn audit_arch() -> Result<u32> {
+    if cfg!(target_arch = "x86_64") {
+        Ok(0xc000_003e) // AUDIT_ARCH_X86_64
+    } else if cfg!(all(target_arch = "aarch64", target_endian = "little")) {
+        Ok(0xc000_00b7) // AUDIT_ARCH_AARCH64
+    } else {
+        bail!(
+            "unsupported audit architecture for the browser seccomp filter: {}",
+            std::env::consts::ARCH
+        )
+    }
+}
+
 /// The VM has no network, but vsock would still reach its host. Apply the
 /// same restriction on Linux, before spawning Chrome. TSYNC includes any
 /// threads Tokio already started. A positive return names a thread that
@@ -517,13 +588,7 @@ impl Drop for Chrome {
 /// a caller that did not know the other door. The browser does not use it.
 fn install_filter() -> Result<()> {
     use libc::{sock_filter, sock_fprog};
-    let arch = if cfg!(target_arch = "x86_64") {
-        0xc000_003e // AUDIT_ARCH_X86_64
-    } else if cfg!(all(target_arch = "aarch64", target_endian = "little")) {
-        0xc000_00b7 // AUDIT_ARCH_AARCH64
-    } else {
-        bail!("unsupported audit architecture for the browser seccomp filter");
-    };
+    let arch = audit_arch()?;
     let load = |offset| sock_filter {
         code: (libc::BPF_LD | libc::BPF_W | libc::BPF_ABS) as u16,
         jt: 0,
@@ -655,11 +720,8 @@ pub async fn run_inside() -> Result<i32> {
     let (mut from, mut to) = (from, to);
     let connections = async {
         loop {
-            let (mut socket, _) = listener.accept().await?;
-            let mut stream = opener.open()?;
-            tokio::spawn(async move {
-                let _ = tokio::io::copy_bidirectional(&mut socket, &mut stream).await;
-            });
+            let (socket, _) = listener.accept().await?;
+            relay_connection(&mut opener, socket)?;
         }
     };
     // EOF on either debugging pipe means there is no browser left to
@@ -671,6 +733,21 @@ pub async fn run_inside() -> Result<i32> {
         result = tokio::io::copy(&mut calls, &mut to) => { result?; bail!("browser CDP input closed") }
         result = tokio::io::copy(&mut from, &mut replies) => { result?; bail!("browser CDP output closed") }
     }
+}
+
+fn relay_connection(
+    opener: &mut Opener,
+    mut socket: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+) -> io::Result<()> {
+    let mut stream = match opener.open() {
+        Ok(stream) => stream,
+        Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    tokio::spawn(async move {
+        let _ = tokio::io::copy_bidirectional(&mut socket, &mut stream).await;
+    });
+    Ok(())
 }
 
 #[cfg(test)]
@@ -859,6 +936,95 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn a_full_relay_refuses_one_socket_then_accepts_another() {
+        use crate::browser::relay::MAX_LIVE;
+        use tokio::io::{duplex, split};
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let (a, b) = duplex(4096);
+            let (ar, aw) = split(a);
+            let (br, bw) = split(b);
+            let (tx, mut peers) = tokio::sync::mpsc::unbounded_channel();
+            let ((inside, mut cdp, mut opener), (outside, mut other)) = tokio::try_join!(
+                Driver::inside(ar, aw),
+                Driver::outside(br, bw, move |s| tx.send(s).unwrap())
+            )
+            .unwrap();
+            tokio::spawn(inside.run());
+            tokio::spawn(outside.run());
+
+            // CDP holds the first slot. Keep both ends of every other stream live.
+            let mut held = Vec::new();
+            for _ in 1..MAX_LIVE {
+                held.push((opener.open().unwrap(), peers.recv().await.unwrap()));
+            }
+            let (mut client, socket) = duplex(16);
+            relay_connection(&mut opener, socket).unwrap();
+            assert_eq!(client.read(&mut [0]).await.unwrap(), 0);
+            cdp.write_u8(7).await.unwrap();
+            assert_eq!(other.read_u8().await.unwrap(), 7);
+
+            // Wait for RESET to reach the inside before trying the next socket.
+            let (mut local, peer) = held.pop().unwrap();
+            drop(peer);
+            assert_eq!(
+                local.read_u8().await.unwrap_err().kind(),
+                io::ErrorKind::ConnectionReset
+            );
+            let (mut client, socket) = duplex(16);
+            relay_connection(&mut opener, socket).unwrap();
+            client.write_u8(8).await.unwrap();
+            assert_eq!(peers.recv().await.unwrap().read_u8().await.unwrap(), 8);
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn launch_reports_bounded_startup_stderr_before_and_after_hello() {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let dir = crate::testdir::TestDir::new("browser-startup");
+        for (phase, handshake, expected) in [
+            ("early", "", "HELLO failed"),
+            (
+                "late",
+                "/bin/dd bs=1 count=22 2>/dev/null",
+                "the browser did not start",
+            ),
+        ] {
+            let mut launcher = launcher();
+            launcher.bwrap = dir.join(phase);
+            let mut script = std::fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .mode(0o700)
+                .open(&launcher.bwrap)
+                .unwrap();
+            // Echo the outside's HELLO for the second case. Write more than
+            // a pipe can hold before exiting, including terminal control bytes.
+            writeln!(script, "#!/bin/sh\n{handshake}\nprintf 'fixture refusal\\033[31m\\n%02097152dEND' 1 >&2\nexit 1").unwrap();
+            drop(script);
+            let err = tokio::time::timeout(
+                Duration::from_secs(5),
+                Chrome::launch(&launcher, Policy::new(&[], &[]), CancellationToken::new()),
+            )
+            .await
+            .unwrap()
+            .err()
+            .expect("the fixture refused startup");
+            let why = format!("{err:#}");
+            assert!(
+                why.contains(expected) && why.contains("fixture refusal"),
+                "{why}"
+            );
+            assert!(!why.contains('\x1b') && !why.contains("END"));
+            assert!(why.len() < 5000, "unbounded error of {} bytes", why.len());
+        }
+    }
+
+    #[tokio::test]
     async fn the_relay_refuses_to_run_outside_the_jail() {
         // No instructions at all, which is every run but the jail's.
         if std::env::var_os(INSIDE_ENV).is_none() {
@@ -878,6 +1044,8 @@ pub(crate) mod tests {
 
     // Only libtest prints a banner before entering the helper. Consume
     // exactly its --quiet prefix here, never in the protocol decoder.
+    // LineWriter flushes its newline before the relay writes fd 1 directly.
+    // process::exit in inside_the_jail skips libtest's trailing summary.
     pub(super) async fn after_test_banner(
         launcher: &Launcher,
         mut from: tokio::process::ChildStdout,

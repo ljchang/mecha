@@ -5425,16 +5425,23 @@ Step 1 only: the open browser, signed in nowhere. Linux only so far.
   the command before configuration, requires the jail's instructions and
   binds the proxy port on its own loopback. Chrome's flags direct requests
   there. The wall prevents a page that ignores them from going elsewhere.
+  There is no shared socket path to validate. The relay uses inherited
+  pipes, and the inside cannot name a host socket in its instructions.
 - **Block AF_VSOCK before starting Chrome.** A VM without networking can
   still reach its host over vsock. The inside sets no-new-privileges and
-  installs an inherited seccomp filter on both paths. An unknown audit
-  architecture or a failed install stops startup.
+  installs an inherited seccomp filter on both paths. `Launcher` rejects
+  unsupported audit architectures up front. A failed install stops startup.
+  Through `Browser.getVersion`, a launch error includes up to 4 KiB of
+  escaped stderr from bwrap or the inside. Drain past the cap so the child
+  can reach HELLO or exit. Chrome's own stderr stays disconnected.
 - **The relay multiplexes bytes. Only the proxy may dial a host.** In
   `browser/relay.rs`, HELLO on stream 0 checks the protocol and version.
   Stream 1 carries CDP. Only the inside may open further streams, one per
   loopback connection. All go to the outside vetting proxy. Each direction
   gets 256 KiB per stream, replenished as the reader drains it. Waiting
   on one stream in the frame reader would let a slow site stop CDP.
+  At the live stream limit, refuse only the new loopback connection.
+  Propagating that local error would kill the browser and every CDP call.
   RESET aborts one stream. A protocol error or a broken pipe ends the
   wall and fails outstanding and future calls on that connection.
 - **The proxy resolves, refuses on *any* internal answer, and connects only

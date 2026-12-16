@@ -41,7 +41,7 @@ const MAX_PAYLOAD: usize = 65536;
 const CREDIT: usize = 256 * 1024;
 // Bound even an untrusted peer opening streams without sending a byte.
 // Leave room above the proxy's 96 seats for its Busy responses.
-const MAX_LIVE: usize = 128;
+pub(super) const MAX_LIVE: usize = 128;
 const MAX_IDS: usize = 1 << 20;
 
 fn invalid(why: &str) -> io::Error {
@@ -231,7 +231,18 @@ impl State {
         if id <= CDP || self.live.contains_key(&id) || self.retired.contains_key(&id) {
             return Err(invalid("reserved or reused stream id"));
         }
-        if self.live.len() >= MAX_LIVE || self.retired.len() >= MAX_IDS {
+        if self.retired.len() >= MAX_IDS {
+            return Err(invalid("retired stream limit exceeded"));
+        }
+        if self.live.len() >= MAX_LIVE {
+            // A local caller can refuse just this socket. A peer that
+            // exceeds the limit is still a protocol error.
+            if opening {
+                return Err(io::Error::new(
+                    ErrorKind::WouldBlock,
+                    "stream limit exceeded",
+                ));
+            }
             return Err(invalid("stream limit exceeded"));
         }
         self.live.insert(
@@ -453,7 +464,7 @@ pub struct Opener {
 impl Opener {
     pub fn open(&mut self) -> io::Result<Stream> {
         let id = self.next;
-        self.next = id
+        let next = id
             .checked_add(1)
             .ok_or_else(|| invalid("stream ids exhausted"))?;
         let mut state = self.shared.state.lock().unwrap();
@@ -461,6 +472,7 @@ impl Opener {
             return Err(io::Error::new(ErrorKind::ConnectionReset, why.clone()));
         }
         state.insert(id, true)?;
+        self.next = next;
         self.shared.ready.notify_one();
         Ok(Stream {
             shared: self.shared.clone(),

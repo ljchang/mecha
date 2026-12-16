@@ -510,6 +510,7 @@ where
         Ask::Plain { head, .. } => upstream.write_all(&head).await,
     };
     if opened.is_err() || upstream.write_all(&rest).await.is_err() {
+        let _ = stream.shutdown().await;
         return;
     }
     let _ = tokio::io::copy_bidirectional(&mut stream, &mut upstream).await;
