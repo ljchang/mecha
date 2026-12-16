@@ -397,7 +397,7 @@ changes four things:
 
 | Change | Version 1 | Version 2 |
 |---|---|---|
-| The independent unit (§7.3, §7.6) | Clean, no delivery received, once per origin group | No delivery received, once per origin group, reported for all sessions and beside it for clean ones. A delivery is also a tool result of either concept delivery tool (design §11), which a model can call itself; §5's stem at the start of a user message does not see those |
+| The independent unit (§7.3, §7.6) | Clean, no delivery received, once per origin group | No delivery received, once per origin group, reported for all sessions and beside it for clean ones. The stems of the design's delivery tools (§11) join §5's delivery row |
 | Arrangement support (§7.2) | By origin groups, clean only for the independence lines | The same, plus how many keys reach three **floor groups** (the design's §11: origin groups merged where they share a named source of outside content, and keyless sessions of one kind counted once), with both the origin-group and the floor-group count shown. The session that received a delivery is left out here as in §7.3 |
 | Entities | Not measured | Counts of deterministic identifiers by least-trusted word (design §5.3) and by kind, and how many recur across origin groups. Counts only: no identifier is written |
 | The episode unit (§3 check 5) | A session holding several runs is excluded | Unchanged in version 2. Widening to one run inside a multi-run session needs the boundary rule of the design's §5.4 first, and is its own change |
